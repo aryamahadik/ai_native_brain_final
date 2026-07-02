@@ -83,7 +83,7 @@ export default function Shell({ admin, meta, onReload }) {
         </div>
         <div className="side-foot">
           <div className="side-user">
-            <div className="av" style={{ width: 32, height: 32 }}>{initials(admin.name, admin.email)}</div>
+            <div className="av" >{initials(admin.name, admin.email)}</div>
             <div className="who">
               <b className="truncate">{admin.name || admin.email}</b>
               <span className="truncate">{(meta.roles.find((r) => r.key === admin.admin_role) || {}).label || admin.admin_role}</span>

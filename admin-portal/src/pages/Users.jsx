@@ -66,19 +66,19 @@ export default function Users({ can, toast }) {
       </div>
 
       {/* status filter chips */}
-      <div className="row gap8 wrap" style={{ marginBottom: 14 }}>
+      <div className="row gap8 wrap" >
         {STATUS_OPTS.map((s) => (
           <button key={s.value} className={`chip ${status === s.value ? '' : ''}`}
             onClick={() => setStatus(s.value)}
-            style={status === s.value ? { borderColor: 'var(--accent)', color: 'var(--accent)', background: 'var(--accent-weak)' } : undefined}>
-            {s.dot && <span style={{ width: 7, height: 7, borderRadius: '50%', background: s.dot }} />}
+            >
+            {s.dot && <span  />}
             {s.label}
-            {s.value !== 'all' && <b style={{ color: 'inherit' }}>{fmtInt(counts[s.value] || 0)}</b>}
+            {s.value !== 'all' && <b >{fmtInt(counts[s.value] || 0)}</b>}
             {s.value === 'all' && <b>{fmtInt(counts.all || 0)}</b>}
           </button>
         ))}
         <button className="chip" onClick={() => setAdminsOnly((v) => !v)}
-          style={adminsOnly ? { borderColor: 'var(--accent)', color: 'var(--accent)', background: 'var(--accent-weak)' } : undefined}>
+          >
           <Icon name="shield" size={12} /> Admins {fmtInt(counts.admins || 0)}
         </button>
       </div>
@@ -89,8 +89,8 @@ export default function Users({ can, toast }) {
             <Icon name="search" size={15} />
             <input className="input" placeholder="Search by name, email, or user ID…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <div style={{ width: 168 }}><Select value={plan} onChange={setPlan} options={planOpts} size="sm" /></div>
-          <div style={{ width: 150 }}><Select value={sort} onChange={setSort} options={SORT_OPTS} size="sm" /></div>
+          <div ><Select value={plan} onChange={setPlan} options={planOpts} size="sm" /></div>
+          <div ><Select value={sort} onChange={setSort} options={SORT_OPTS} size="sm" /></div>
         </div>
 
         {loading && !data ? <Loading /> : !data?.rows?.length ? (
@@ -111,7 +111,7 @@ export default function Users({ can, toast }) {
                       <div className="av">{initials(u.name, u.email)}</div>
                       <div className="who">
                         <b className="row gap6">{u.name}
-                          {u.is_admin && <Icon name="shield" size={12} style={{ color: 'var(--accent)' }} title="Admin" />}
+                          {u.is_admin && <Icon name="shield" size={12}  title="Admin" />}
                         </b>
                         <span>{u.email}{!u.email_verified && ' · unverified'}</span>
                       </div>
@@ -120,14 +120,14 @@ export default function Users({ can, toast }) {
                   <td><StatusBadge status={u.status} /></td>
                   <td>
                     <span className="row gap6"><PlanBadge plan={u.plan} />
-                      {u.has_discount && <Icon name="gift" size={13} style={{ color: 'var(--violet)' }} title="Has discount" />}
-                      {u.has_overrides && <Icon name="gauge" size={13} style={{ color: 'var(--teal)' }} title="Limit/feature overrides" />}
+                      {u.has_discount && <Icon name="gift" size={13}  title="Has discount" />}
+                      {u.has_overrides && <Icon name="gauge" size={13}  title="Limit/feature overrides" />}
                     </span>
                   </td>
                   <td className="num">{fmtInt(u.workspaces_owned)}</td>
-                  <td className="muted" style={{ fontSize: 12.5 }}>{fmtDate(u.created_at)}</td>
-                  <td className="muted" style={{ fontSize: 12.5 }}>{u.last_login_at ? timeAgo(u.last_login_at) : 'Never'}</td>
-                  <td className="right"><Icon name="chevRight" size={15} style={{ color: 'var(--ink-4)' }} /></td>
+                  <td className="muted" >{fmtDate(u.created_at)}</td>
+                  <td className="muted" >{u.last_login_at ? timeAgo(u.last_login_at) : 'Never'}</td>
+                  <td className="right"><Icon name="chevRight" size={15}  /></td>
                 </tr>
               ))}
             </tbody>
@@ -136,7 +136,7 @@ export default function Users({ can, toast }) {
 
         {data && (
           <div className="tfoot">
-            <span className="grow muted" style={{ fontSize: 12.5 }}>
+            <span className="grow muted" >
               {fmtInt(data.total)} user{data.total === 1 ? '' : 's'}{loading && ' · loading…'}
             </span>
             <Pager page={data.page} totalPages={data.total_pages} onPage={setPage} />

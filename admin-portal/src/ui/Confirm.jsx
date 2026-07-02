@@ -39,18 +39,18 @@ export function ConfirmModal({
           <div>{message}</div>
         </div>
       )}
-      {!danger && message && <p className="muted" style={{ margin: 0 }}>{message}</p>}
+      {!danger && message && <p className="muted" >{message}</p>}
       {children}
       {requireReason && (
         <div className="field">
-          <label>Reason {requireReason === 'required' && <span style={{ color: 'var(--bad)' }}>*</span>}</label>
+          <label>Reason {requireReason === 'required' && <span >*</span>}</label>
           <textarea className="textarea" value={reason} onChange={(e) => setReason(e.target.value)}
             placeholder={reasonPlaceholder} rows={2} />
         </div>
       )}
       {confirmMatch && (
         <div className="field">
-          <label>Type <b className="mono" style={{ color: 'var(--ink)' }}>{confirmMatch}</b> to confirm</label>
+          <label>Type <b className="mono" >{confirmMatch}</b> to confirm</label>
           <input className="input input--mono" value={typed} onChange={(e) => setTyped(e.target.value)}
             placeholder={confirmMatch} autoFocus autoComplete="off" />
         </div>

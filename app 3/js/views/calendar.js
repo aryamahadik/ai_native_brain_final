@@ -193,7 +193,7 @@
     var host = $('sideBody'); if (!host) return;
     syncSidebarWidth();
     if (scheduling) { host.innerHTML = renderScheduler(); bindScheduler(); bindGuestsBlock(); bindAvailability(); return; }
-    var h = '<div class="cal-mw-hd"><span class="cal-mw-title">Meet with</span><span style="font-size:10px;color:var(--ink-4)">' + overlayPeople.length + '/8</span></div>' +
+    var h = '<div class="cal-mw-hd"><span class="cal-mw-title">Meet with</span><span>' + overlayPeople.length + '/8</span></div>' +
       '<div class="cal-mw-search"><input class="input" id="mwSearch" placeholder="Search people…"></div>' +
       '<div class="cal-mw-list" id="mwList"></div>';
     host.innerHTML = h;
@@ -207,8 +207,8 @@
     overlayPeople.forEach(function (p) {
       h += '<div class="cal-mw-row added" title="' + esc(p.email) + '">' +
         '<button type="button" class="cal-mw-eye" data-eye="' + p.id + '" title="Show / hide overlay">' + (p.visible === false ? eyeOff() : eyeOn()) + '</button>' +
-        '<span class="cal-mw-av" style="background:' + p.color + '">' + initials(p.name) + '</span>' +
-        '<span class="cal-mw-dot" style="background:' + p.color + '"></span>' +
+        '<span class="cal-mw-av">' + initials(p.name) + '</span>' +
+        '<span class="cal-mw-dot"></span>' +
         '<div class="cal-mw-info"><div class="cal-mw-nm">' + esc(p.name) + '</div><div class="cal-mw-em">' + esc(p.email) + '</div></div>' +
         '<button type="button" class="cal-mw-x" data-rm="' + p.id + '" title="Remove">×</button></div>';
     });
@@ -219,7 +219,7 @@
       if (!rows.length) h += '<div class="cal-mw-empty">No people match “' + esc(q) + '”</div>';
       rows.forEach(function (m) {
         h += '<div class="cal-mw-row" title="' + esc(m.email) + '">' +
-          '<span class="cal-mw-av" style="background:' + m.c + '">' + initials(m.name) + '</span>' +
+          '<span class="cal-mw-av">' + initials(m.name) + '</span>' +
           '<div class="cal-mw-info"><div class="cal-mw-nm">' + esc(m.name) + '</div><div class="cal-mw-em">' + esc(m.email) + '</div></div>' +
           '<button type="button" class="cal-mw-add" data-add="' + m.id + '" title="Compare this calendar">+</button></div>';
       });
@@ -269,8 +269,8 @@
     var vp = visiblePeople();
     if (!vp.length) { host.innerHTML = ''; return; }
     var h = '<div class="cal-legend"><span class="cal-legend-lbl">Comparing</span>' +
-      '<span class="cal-legend-chip"><span class="cal-av" style="width:18px;height:18px;background:' + ME.c + ';font-size:9px">' + initials(ME.name) + '</span><span>You</span></span>';
-    vp.forEach(function (p) { h += '<span class="cal-legend-chip" title="' + esc(p.email) + '"><span class="cal-legend-dot" style="background:' + p.color + '"></span><span class="cal-av" style="width:18px;height:18px;background:' + p.color + ';font-size:9px">' + initials(p.name) + '</span><span>' + esc(p.name) + '</span></span>'; });
+      '<span class="cal-legend-chip"><span class="cal-av">' + initials(ME.name) + '</span><span>You</span></span>';
+    vp.forEach(function (p) { h += '<span class="cal-legend-chip" title="' + esc(p.email) + '"><span class="cal-legend-dot"></span><span class="cal-av">' + initials(p.name) + '</span><span>' + esc(p.name) + '</span></span>'; });
     h += '</div>'; host.innerHTML = h;
   }
 
@@ -305,9 +305,9 @@
   function monthChip(o, comparing) {
     var rsvpCls = o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ' cal-chip--' + o._rsvp : '';
     if (o.allDay) {
-      return '<button type="button" class="cal-chip allday' + rsvpCls + '" data-ev="' + o._tkey + '" style="--evc:' + o._color + '" title="' + esc(o.title) + '">' + (comparing && o._owner && !o._owner.isMe ? '<span class="cal-av" style="width:14px;height:14px;background:' + o._color + ';font-size:8px">' + initials(o._owner.name) + '</span>' : '') + '<span class="cal-chip-title">' + esc(o.title) + '</span></button>';
+      return '<button type="button" class="cal-chip allday' + rsvpCls + '" data-ev="' + o._tkey + '" title="' + esc(o.title) + '">' + (comparing && o._owner && !o._owner.isMe ? '<span class="cal-av">' + initials(o._owner.name) + '</span>' : '') + '<span class="cal-chip-title">' + esc(o.title) + '</span></button>';
     }
-    return '<button type="button" class="cal-chip' + rsvpCls + '" data-ev="' + o._tkey + '" title="' + esc(o.title) + (o._owner && !o._owner.isMe ? ' · ' + esc(o._owner.name) : '') + '"><span class="cal-chip-dot" style="background:' + o._color + '"></span>' + (comparing && o._owner && !o._owner.isMe ? '<span class="cal-av" style="width:14px;height:14px;background:' + o._color + ';font-size:8px">' + initials(o._owner.name) + '</span>' : '') + '<span class="cal-chip-time">' + fmtTime(o._start) + '</span><span class="cal-chip-title">' + esc(o.title) + '</span></button>';
+    return '<button type="button" class="cal-chip' + rsvpCls + '" data-ev="' + o._tkey + '" title="' + esc(o.title) + (o._owner && !o._owner.isMe ? ' · ' + esc(o._owner.name) : '') + '"><span class="cal-chip-dot"></span>' + (comparing && o._owner && !o._owner.isMe ? '<span class="cal-av">' + initials(o._owner.name) + '</span>' : '') + '<span class="cal-chip-time">' + fmtTime(o._start) + '</span><span class="cal-chip-title">' + esc(o.title) + '</span></button>';
   }
   function findOcc(tkey) { var rg = rangeOf(); return taggedOccurrences(rg).find(function (o) { return o._tkey === tkey; }); }
 
@@ -336,17 +336,17 @@
        Week view (7 columns) and teams overlay (per-person headers) still need it. */
     var head = '';
     if (!(view === 'day' && !teamsMode)) {
-      head = '<div class="cal-tg-head" style="grid-template-columns:' + cols + '"><div class="cal-tg-gutter"></div>';
+      head = '<div class="cal-tg-head"><div class="cal-tg-gutter"></div>';
       columns.forEach(function (col) {
         if (teamsMode) {
-          head += '<div class="cal-tg-dayhd cal-tg-teamhd"><span class="cal-av" style="width:26px;height:26px;background:' + col.color + ';font-size:11px">' + initials(col.name) + '</span><span class="cal-tg-team-name" style="color:' + col.color + '">' + esc(col.name) + '</span></div>';
+          head += '<div class="cal-tg-dayhd cal-tg-teamhd"><span class="cal-av">' + initials(col.name) + '</span><span class="cal-tg-team-name">' + esc(col.name) + '</span></div>';
         } else {
           head += '<div class="cal-tg-dayhd' + (sameDay(col.day, today) ? ' today' : '') + '" data-dayhd="' + dateKey(col.day) + '"><span class="cal-tg-dow">' + WEEKDAYS[col.day.getDay()] + '</span><span class="cal-tg-date">' + col.day.getDate() + '</span></div>';
         }
       });
       head += '</div>';
     }
-    var allday = '<div class="cal-tg-allday" style="grid-template-columns:' + cols + '"><div class="cal-tg-gutter cal-tg-allday-lbl">all-day</div>';
+    var allday = '<div class="cal-tg-allday"><div class="cal-tg-gutter cal-tg-allday-lbl">all-day</div>';
     columns.forEach(function (col) {
       var cd = teamsMode ? cursor : col.day;
       var items;
@@ -354,41 +354,41 @@
       else items = tag.filter(function (o) { return o.allDay; });
       items = items.filter(function (o) { return startOfDay(o._start) <= startOfDay(cd) && startOfDay(o._end) >= startOfDay(cd); });
       allday += '<div class="cal-tg-allday-cell" data-allday="' + dateKey(cd) + '">';
-      items.forEach(function (o) { allday += '<button type="button" class="cal-chip allday" data-ev="' + o._tkey + '" style="--evc:' + (o._color || o.color) + '" title="' + esc(o.title) + '"><span class="cal-chip-title">' + esc(o.title) + '</span></button>'; });
+      items.forEach(function (o) { allday += '<button type="button" class="cal-chip allday" data-ev="' + o._tkey + '" title="' + esc(o.title) + '"><span class="cal-chip-title">' + esc(o.title) + '</span></button>'; });
       allday += '</div>';
     });
     allday += '</div>';
     var now = new Date(); var nowMins = now.getHours() * 60 + now.getMinutes();
-    var body = '<div class="cal-tg-scroll"><div class="cal-tg-body" style="height:' + (24 * HOUR_PX) + 'px;grid-template-columns:' + cols + '">';
+    var body = '<div class="cal-tg-scroll"><div class="cal-tg-body">';
     body += '<div class="cal-tg-gutter cal-tg-hours">';
-    for (var hh = 0; hh < 24; hh++) { body += '<div class="cal-tg-hour" style="height:' + HOUR_PX + 'px"><span>' + (hh === 0 ? '' : ((hh % 12) || 12) + ' ' + (hh < 12 ? 'AM' : 'PM')) + '</span></div>'; }
+    for (var hh = 0; hh < 24; hh++) { body += '<div class="cal-tg-hour"><span>' + (hh === 0 ? '' : ((hh % 12) || 12) + ' ' + (hh < 12 ? 'AM' : 'PM')) + '</span></div>'; }
     body += '</div>';
     columns.forEach(function (col) {
       var dayItems = colTimed(col);
       var showProposed = scheduling && schedStart && schedEnd && sameDay(startOfDay(schedStart), teamsMode ? cursor : col.day);
       body += '<div class="cal-tg-col" data-col="' + (teamsMode ? 'team' : dateKey(col.day)) + '">';
-      for (var h2 = 0; h2 < 24; h2++) body += '<div class="cal-tg-line" style="top:' + (h2 * HOUR_PX) + 'px"></div>';
+      for (var h2 = 0; h2 < 24; h2++) body += '<div class="cal-tg-line"></div>';
       dayItems.forEach(function (o) {
         var g = blockGeom(o); var wd = 100 / (o._cols || 1);
         var otherOwner = comparing && !teamsMode && o._owner && !o._owner.isMe;
         var evcls = 'cal-tg-ev'; if (otherOwner) evcls += ' cal-tg-ev--other'; if (o._mine) evcls += ' cal-tg-ev--drag';
         if (o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted') evcls += ' cal-tg-ev--' + o._rsvp;
-        body += '<button type="button" class="' + evcls + '" data-ev="' + o._tkey + '" title="' + esc(o.title) + ' · ' + fmtTimeRange(o._start, o._end) + '" style="top:' + g.top + 'px;height:' + g.height + 'px;left:calc(' + ((o._col || 0) * wd) + '% + 2px);width:calc(' + wd + '% - 4px);--evc:' + (o._color || o.color) + '">' +
-          '<span class="cal-tg-ev-row">' + (otherOwner && g.height > 26 ? '<span class="cal-av" style="width:15px;height:15px;background:' + o._color + ';font-size:8px">' + initials(o._owner.name) + '</span>' : '') + '<span class="cal-tg-ev-title">' + esc(o.title) + '</span></span>' +
+        body += '<button type="button" class="' + evcls + '" data-ev="' + o._tkey + '" title="' + esc(o.title) + ' · ' + fmtTimeRange(o._start, o._end) + '">' +
+          '<span class="cal-tg-ev-row">' + (otherOwner && g.height > 26 ? '<span class="cal-av">' + initials(o._owner.name) + '</span>' : '') + '<span class="cal-tg-ev-title">' + esc(o.title) + '</span></span>' +
           (g.height > 30 ? '<span class="cal-tg-ev-time">' + fmtTimeRange(o._start, o._end) + '</span>' : '') + '</button>';
       });
       if (showProposed) {
         var sMin = schedStart.getHours() * 60 + schedStart.getMinutes();
         var eMin = Math.max(sMin + 15, schedEnd.getHours() * 60 + schedEnd.getMinutes());
-        body += '<div class="cal-tg-proposed" style="top:' + ((sMin / 60) * HOUR_PX) + 'px;height:' + (((eMin - sMin) / 60) * HOUR_PX) + 'px"><span>New event</span></div>';
+        body += '<div class="cal-tg-proposed"><span>New event</span></div>';
       }
       if ((teamsMode ? sameDay(cursor, today) : sameDay(col.day, today))) {
-        body += '<div class="cal-tg-now" style="top:' + ((nowMins / 60) * HOUR_PX) + 'px"><span class="cal-tg-now-dot"></span></div>';
+        body += '<div class="cal-tg-now"><span class="cal-tg-now-dot"></span></div>';
       }
       body += '</div>';
     });
     body += '</div></div>';
-    var styleVar = teamsMode ? ' style="--cal-cols:' + colCount + '"' : '';
+    var styleVar = teamsMode ? '' : '';
     host.innerHTML = '<div class="' + cls + '"' + styleVar + '>' + head + allday + body + '</div>';
     var sc = host.querySelector('.cal-tg-scroll'); if (sc) sc.scrollTop = 7.5 * HOUR_PX;
     host.querySelectorAll('[data-ev]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); openDetail(findOccFlex(b.getAttribute('data-ev'))); }; });
@@ -524,9 +524,9 @@
     var ICO_EVENT = '<rect x="3.5" y="4.5" width="13" height="12" rx="1.5"/><path d="M3.5 8h13M7 2.8v3M13 2.8v3"/>';
     var kindIco = kind === 'focus' ? ICO_FOCUS : (kind === 'ooo' ? ICO_OOO : (kind === 'meeting' ? ICO_VIDEO : ICO_EVENT));
     var h = '<div class="cal-sched cal-sched--' + kind + '">' +
-      '<div class="cal-sched-top"><span class="cal-sched-kind">' + ico(kindIco) + (isNew ? 'New ' : 'Edit ') + (KIND_LBL[kind] || 'event') + '</span><span style="position:relative;display:inline-flex"><button type="button" class="cal-pillbtn cal-sched-date" id="schDate">' + dateLbl + chev('d') + '</button></span></div>' +
+      '<div class="cal-sched-top"><span class="cal-sched-kind">' + ico(kindIco) + (isNew ? 'New ' : 'Edit ') + (KIND_LBL[kind] || 'event') + '</span><span><button type="button" class="cal-pillbtn cal-sched-date" id="schDate">' + dateLbl + chev('d') + '</button></span></div>' +
       '<input class="cal-sched-title" id="schTitle" placeholder="' + (kind === 'ooo' ? 'Out of office' : (kind === 'focus' ? 'Focus time' : 'Add title')) + '" value="' + esc(ev._title) + '">' +
-      '<div class="cal-sched-field"><span class="cal-sched-accent" style="background:' + ev._color + '"></span>' +
+      '<div class="cal-sched-field"><span class="cal-sched-accent"></span>' +
         '<div class="cal-sched-when">' +
         (!ev._allDay ? '<div class="cal-sched-times">' + startDD + '<span class="cal-when-to">to</span>' + endDD + '</div>' : '<div class="cal-allday-flag">All day · ' + dateLbl + '</div>') +
         '</div></div>' +
@@ -593,7 +593,7 @@
           var mb = MEMBERS.find(function (m) { return m.id === r.id; }) || {};
           var isAdded = overlayPeople.some(function (p) { return p.id === r.id; });
           return '<button type="button" class="cal-initrow' + (isAdded ? ' added' : '') + '" data-grole="' + r.id + '">' +
-            '<span class="cal-av" style="width:26px;height:26px;font-size:9px;background:' + (mb.c || '#888') + '">' + initials(mb.name || r.id) + '</span>' +
+            '<span class="cal-av">' + initials(mb.name || r.id) + '</span>' +
             '<span class="cal-initrow-info"><span class="cal-initrow-nm">' + esc(mb.name || r.id) + '</span><span class="cal-initrow-rl">' + r.role + '</span></span>' +
             '<span class="cal-initrow-add">' + (isAdded ? ICO_CHECK : ICO_PLUS) + '</span></button>';
         }).join('') + '</div>';
@@ -602,9 +602,9 @@
   }
   function renderGuestsBlock() {
     var ev = scheduling;
-    var hostChip = '<span class="cal-gchip cal-gchip--host"><span class="cal-av" style="width:20px;height:20px;font-size:9px;background:' + ME.c + '">' + initials(ME.name) + '</span>You<span class="cal-gtag">host</span></span>';
+    var hostChip = '<span class="cal-gchip cal-gchip--host"><span class="cal-av">' + initials(ME.name) + '</span>You<span class="cal-gtag">host</span></span>';
     var guestChips = overlayPeople.map(function (p) {
-      return '<span class="cal-gchip"><span class="cal-av" style="width:20px;height:20px;font-size:9px;background:' + p.color + '">' + initials(p.name) + '</span>' + esc(p.name.split(' ')[0]) + '<button type="button" class="cal-gchip-x" data-grm="' + p.id + '" aria-label="Remove">×</button></span>';
+      return '<span class="cal-gchip"><span class="cal-av">' + initials(p.name) + '</span>' + esc(p.name.split(' ')[0]) + '<button type="button" class="cal-gchip-x" data-grm="' + p.id + '" aria-label="Remove">×</button></span>';
     }).join('');
     return '<div class="cal-guests">' +
       '<div class="cal-guests-lbl">Guests <span>' + overlayPeople.length + ' invited</span></div>' +
@@ -620,7 +620,7 @@
     var avail = MEMBERS.filter(function (m) { return !m.is_me && !overlayPeople.some(function (p) { return p.id === m.id; }); })
       .filter(function (m) { return m.name.toLowerCase().indexOf(ql) >= 0 || m.email.toLowerCase().indexOf(ql) >= 0; });
     if (!avail.length) { res.innerHTML = '<div class="cal-gempty">No matches</div>'; res.classList.remove('hidden'); return; }
-    res.innerHTML = avail.slice(0, 6).map(function (m) { return '<button type="button" class="cal-gresult" data-gadd="' + m.id + '"><span class="cal-av" style="width:24px;height:24px;font-size:9px;background:' + m.c + '">' + initials(m.name) + '</span><span><div>' + esc(m.name) + '</div><div class="cal-gresult-em">' + esc(m.email) + '</div></span></button>'; }).join('');
+    res.innerHTML = avail.slice(0, 6).map(function (m) { return '<button type="button" class="cal-gresult" data-gadd="' + m.id + '"><span class="cal-av">' + initials(m.name) + '</span><span><div>' + esc(m.name) + '</div><div class="cal-gresult-em">' + esc(m.email) + '</div></span></button>'; }).join('');
     res.classList.remove('hidden');
     qsa('#gResults [data-gadd]').forEach(function (b) { b.onmousedown = function (e) { e.preventDefault(); addGuest(b.getAttribute('data-gadd')); }; });
   }
@@ -744,8 +744,8 @@
       var first = new Date(y, m, 1).getDay();
       var cells = Array.from({ length: 42 }, function (_, i) { return new Date(y, m, 1 - first + i); });
       var today = new Date();
-      var h = '<div class="cal-pop cal-datepop" id="datePop" style="position:absolute;z-index:300;width:240px" role="dialog">' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><button type="button" class="cal-iconbtn" data-dm="-1">' + chev('l') + '</button><span style="font-family:var(--font-display);font-weight:600;font-size:13px;color:var(--ink)">' + MONTHS[m] + ' ' + y + '</span><button type="button" class="cal-iconbtn" data-dm="1">' + chev('r') + '</button></div>' +
+      var h = '<div class="cal-pop cal-datepop" id="datePop" role="dialog">' +
+        '<div><button type="button" class="cal-iconbtn" data-dm="-1">' + chev('l') + '</button><span>' + MONTHS[m] + ' ' + y + '</span><button type="button" class="cal-iconbtn" data-dm="1">' + chev('r') + '</button></div>' +
         '<div class="cal-mini-dow">' + WEEKDAYS.map(function (d) { return '<span>' + d[0] + '</span>'; }).join('') + '</div><div class="cal-mini-grid">';
       cells.forEach(function (d) { var cls = ['cal-mini-cell']; if (d.getMonth() !== m) cls.push('out'); if (sameDay(d, schedStart)) cls.push('sel'); if (sameDay(d, today)) cls.push('today'); h += '<button type="button" class="' + cls.join(' ') + '" data-pick="' + dateKey(d) + '">' + d.getDate() + '</button>'; });
       h += '</div></div>';
@@ -808,7 +808,7 @@
         (amOrg ? '<div class="cal-evpop-acts"><button type="button" class="cal-iconbtn" id="evEdit" aria-label="Edit"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4l3 3M4 16l1-3 8-8 2 2-8 8-3 1Z"/></svg></button><button type="button" class="cal-iconbtn" id="evDelete" aria-label="Delete"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h11M8 6V4.6h4V6M6 6l.7 9h6.6L15 6"/></svg></button></div>' : '<span class="cal-evpop-kind">' + (amGuest ? 'Invitation' : 'Event') + '</span>') +
         '<button type="button" class="cal-iconbtn" id="evClose" aria-label="Close"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg></button>' +
       '</div><div class="cal-evpop-body">' +
-        '<div class="cal-evpop-title"><span class="cal-dot" style="background:' + occ.color + '"></span><h3>' + esc(occ.title || '(no title)') + '</h3></div>' +
+        '<div class="cal-evpop-title"><span class="cal-dot"></span><h3>' + esc(occ.title || '(no title)') + '</h3></div>' +
         '<div class="cal-evpop-time">' + dateLabel + '<br>' + timeLabel + '</div>';
     if (canJoin) h += '<button type="button" class="cal-meet-join" id="evJoin">' + joinIcon() + (occ.meeting_state === 'live' ? 'Join now' : 'Join meeting') + '</button>';
     else if (mustRespond) h += '<div class="cal-evpop-hint">Respond <b>Yes</b> below to get the join link when it\'s time.</div>';
@@ -826,10 +826,10 @@
     if (occ.location) h += '<div class="cal-sched-readrow"><span class="cal-sched-readlbl">Location</span><span>' + esc(occ.location) + '</span></div>';
     if (att.length) {
       h += '<div class="cal-guests-block"><div class="cal-guests-sum">' + att.length + ' guest' + (att.length > 1 ? 's' : '') + ((counts.accepted || counts.declined || counts.maybe) ? ' · ' + (counts.accepted || 0) + ' yes' + (counts.declined ? ' · ' + counts.declined + ' no' : '') + (counts.maybe ? ' · ' + counts.maybe + ' maybe' : '') : '') + '</div>';
-      att.forEach(function (a) { var b = BADGE[statusOf(a)]; var mm = byId.get(a.id) || {}; h += '<div class="cal-guest-line"><span class="cal-guest-av-wrap"><span class="cal-av" style="width:24px;height:24px;background:' + (mm.c || '#888') + ';font-size:10px">' + initials(a.name) + '</span>' + (b ? '<span class="cal-guest-badge" style="background:' + b.bg + '"><svg viewBox="0 0 16 16" width="9" height="9" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="' + b.d + '"/></svg></span>' : '') + '</span><span class="cal-guest-info"><span class="cal-guest-nm">' + esc(a.name || a.email) + (a.id === me ? ' (you)' : '') + '</span><span class="cal-guest-rl">' + (a.role === 'organizer' ? 'Organizer' : (a.role === 'required' ? 'Required' : 'Optional')) + '</span></span></div>'; });
+      att.forEach(function (a) { var b = BADGE[statusOf(a)]; var mm = byId.get(a.id) || {}; h += '<div class="cal-guest-line"><span class="cal-guest-av-wrap"><span class="cal-av">' + initials(a.name) + '</span>' + (b ? '<span class="cal-guest-badge"><svg viewBox="0 0 16 16" width="9" height="9" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="' + b.d + '"/></svg></span>' : '') + '</span><span class="cal-guest-info"><span class="cal-guest-nm">' + esc(a.name || a.email) + (a.id === me ? ' (you)' : '') + '</span><span class="cal-guest-rl">' + (a.role === 'organizer' ? 'Organizer' : (a.role === 'required' ? 'Required' : 'Optional')) + '</span></span></div>'; });
       h += '</div>';
     }
-    if (occ.description) h += '<div class="cal-sched-readrow"><span class="cal-sched-readlbl">Notes</span><span style="white-space:pre-wrap">' + esc(occ.description) + '</span></div>';
+    if (occ.description) h += '<div class="cal-sched-readrow"><span class="cal-sched-readlbl">Notes</span><span>' + esc(occ.description) + '</span></div>';
     if (occ.notifications && occ.notifications.length) h += '<div class="cal-sched-readrow"><span class="cal-sched-readlbl">Reminder</span><span>' + occ.notifications.map(function (n) { return n.minutes + ' min before'; }).join(' · ') + '</span></div>';
     if ((occ.organizer || {}).name) h += '<div class="cal-sched-readrow"><span class="cal-sched-readlbl">Calendar</span><span>' + esc(occ.organizer.name) + '</span></div>';
     h += '</div></div></div>';
@@ -849,7 +849,7 @@
     var h = '<div class="cal-daypop-scrim" id="dayScrim"><div class="cal-daypop" role="dialog">' +
       '<div class="cal-daypop-hd"><div><div class="cal-daypop-dow">' + WEEKDAYS_FULL[date.getDay()] + '</div><div class="cal-daypop-num">' + MONTHS_SHORT[date.getMonth()] + ' ' + date.getDate() + '</div></div><button type="button" class="cal-iconbtn" id="dayClose" aria-label="Close"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>' +
       '<div class="cal-daypop-list">';
-    items.forEach(function (o) { h += '<button type="button" class="cal-daypop-row" data-day-ev="' + o._tkey + '"><span class="cal-daypop-dot" style="background:' + o._color + '"></span><span class="cal-daypop-time">' + (o.allDay ? 'all-day' : fmtTime(o._start)) + '</span><span class="cal-daypop-ttl">' + esc(o.title || '(no title)') + '</span></button>'; });
+    items.forEach(function (o) { h += '<button type="button" class="cal-daypop-row" data-day-ev="' + o._tkey + '"><span class="cal-daypop-dot"></span><span class="cal-daypop-time">' + (o.allDay ? 'all-day' : fmtTime(o._start)) + '</span><span class="cal-daypop-ttl">' + esc(o.title || '(no title)') + '</span></button>'; });
     h += '</div></div></div>';
     popHost().innerHTML = h;
     $('dayScrim').onmousedown = function (e) { if (e.target === e.currentTarget) closePopover(); };
@@ -921,10 +921,10 @@
           '<button type="button" class="cal-create cal-create--full" id="createBtn"><svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M9 4v10M4 9h10"/></svg>Create</button>' +
           '<button type="button" class="cal-create-caret" id="createCaret" aria-label="Create options"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg></button>' +
           '<div class="cal-pop cal-create-menu hidden" id="createMenu" role="menu">' +
-            '<button type="button" data-kind="event"><span class="cal-create-ico" style="background:#3b6390"></span>Event</button>' +
-            '<button type="button" data-kind="meeting"><span class="cal-create-ico" style="background:#2f6f86"></span>Video meeting</button>' +
-            '<button type="button" data-kind="focus"><span class="cal-create-ico" style="background:#6f5388"></span>Focus time</button>' +
-            '<button type="button" data-kind="ooo"><span class="cal-create-ico" style="background:#a8443a"></span>Out of office</button>' +
+            '<button type="button" data-kind="event"><span class="cal-create-ico"></span>Event</button>' +
+            '<button type="button" data-kind="meeting"><span class="cal-create-ico"></span>Video meeting</button>' +
+            '<button type="button" data-kind="focus"><span class="cal-create-ico"></span>Focus time</button>' +
+            '<button type="button" data-kind="ooo"><span class="cal-create-ico"></span>Out of office</button>' +
           '</div></div></div>' +
         '<div class="cal-side-section"><div class="cal-mini" id="miniMonth"></div></div>' +
         '<div class="cal-side-section cal-side-grow" id="sideBody"></div>' +
@@ -949,7 +949,7 @@
           '<button type="button" class="cal-bell" id="bellBtn" aria-label="Invites" title="Invites & RSVP updates"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8a4.5 4.5 0 0 1 9 0c0 4 1.7 5.2 1.7 5.2H3.8S5.5 12 5.5 8Z"/><path d="M8.4 16a1.8 1.8 0 0 0 3.2 0"/></svg><span class="cal-bell-dot"></span></button>' +
           '<div class="cal-viewseg" id="viewSeg"><button type="button" class="cal-viewseg-btn" data-view="month">Month</button><button type="button" class="cal-viewseg-btn" data-view="week">Week</button><button type="button" class="cal-viewseg-btn on" data-view="day">Day</button></div>' +
         '</div>' +
-        '<div class="cal-surface"><div id="legendBar"></div><div id="gridHost" style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column"></div></div>' +
+        '<div class="cal-surface"><div id="legendBar"></div><div id="gridHost"></div></div>' +
         '<div id="popoverHost"></div>' +
       '</div>';
     $('todayBtn').onclick = function () { cursor = new Date(); miniView = startOfMonth(cursor); renderAll(); };

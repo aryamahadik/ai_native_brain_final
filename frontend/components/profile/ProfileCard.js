@@ -5,7 +5,6 @@ import { Avatar } from '@/lib/avatars';
 import { getMember, openDMWith, openOwnProfileSettings } from '@/lib/userProfile';
 import StatusDot, { usePresenceStatus } from '@/components/StatusDot';
 import { getUserCustom } from '@/lib/presence';
-import './profile.css';
 
 const STATUS_LABEL = { online: 'Online', away: 'Away', dnd: 'Do Not Disturb', in_call: 'In a call', invisible: 'Invisible', offline: 'Offline' };
 
@@ -25,8 +24,7 @@ const I = {
   edit: <><path d="M14 4 20 10 9 21H3v-6z" /><path d="m13 5 6 6" /></>,
 };
 const Ic = ({ k, w = 16 }) => (
-  <svg viewBox="0 0 24 24" width={w} height={w} fill="none" stroke="currentColor"
-       strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{I[k]}</svg>
+  <></>
 );
 
 // The profile card itself (scrim + centered card, click-outside + Esc to close).
@@ -46,53 +44,53 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
   const liveStatus = usePresenceStatus(user.id) || 'offline';   // subscribes → re-renders on change
   const cs = getUserCustom(user.id) || {};
   return (
-    <div className="prof-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="prof-card" role="dialog" aria-modal="true" aria-label={`${user.name || 'Member'} profile`}>
-        <button className="prof-x" onClick={onClose} aria-label="Close"><Ic k="x" w={15} /></button>
+    <div  onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div  role="dialog" aria-modal="true" aria-label={`${user.name || 'Member'} profile`}>
+        <button  onClick={onClose} aria-label="Close"><Ic k="x" w={15} /></button>
 
-        <div className="prof-hero">
-          <span className="prof-av">
+        <div >
+          <span >
             <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={78} />
             <StatusDot status={liveStatus} size={20} ring="var(--canvas)" />
           </span>
-          <h2 className="prof-name">{user.name || 'Member'}</h2>
-          {user.title ? <p className="prof-title">{user.title}</p> : null}
-          <div className="prof-status">
-            <span className={`prof-status-dot av-dot av-dot--${liveStatus} av-dot--inline`} aria-hidden="true" />
-            <span className="prof-status-txt">{(cs.emoji || cs.text) ? <>{cs.emoji ? `${cs.emoji} ` : ''}{cs.text || STATUS_LABEL[liveStatus]}</> : STATUS_LABEL[liveStatus]}</span>
+          <h2 >{user.name || 'Member'}</h2>
+          {user.title ? <p >{user.title}</p> : null}
+          <div >
+            <span  aria-hidden="true" />
+            <span >{(cs.emoji || cs.text) ? <>{cs.emoji ? `${cs.emoji} ` : ''}{cs.text || STATUS_LABEL[liveStatus]}</> : STATUS_LABEL[liveStatus]}</span>
           </div>
-          <div className="prof-badges">
-            {role ? <span className={`prof-role prof-role--${role}`}>{cap(role)}</span> : null}
-            {isMe ? <span className="prof-you">You</span> : null}
+          <div >
+            {role ? <span >{cap(role)}</span> : null}
+            {isMe ? <span >You</span> : null}
           </div>
         </div>
 
-        <div className="prof-body">
-          {user.bio ? <p className="prof-bio">{user.bio}</p> : null}
-          <div className="prof-rows">
+        <div >
+          {user.bio ? <p >{user.bio}</p> : null}
+          <div >
             {user.email ? (
-              <button type="button" className="prof-row prof-row--btn" onClick={copyEmail} title="Copy email address">
-                <span className="prof-row-ic"><Ic k="mail" /></span>
-                <span className="prof-row-val">{user.email}</span>
-                <span className="prof-row-act">{copied ? 'Copied' : 'Copy'}</span>
+              <button type="button"  onClick={copyEmail} title="Copy email address">
+                <span ><Ic k="mail" /></span>
+                <span >{user.email}</span>
+                <span >{copied ? 'Copied' : 'Copy'}</span>
               </button>
             ) : null}
             {user.joined_at ? (
-              <div className="prof-row">
-                <span className="prof-row-ic"><Ic k="cal" /></span>
-                <span className="prof-row-val">Joined {fmtJoined(user.joined_at)}</span>
+              <div >
+                <span ><Ic k="cal" /></span>
+                <span >Joined {fmtJoined(user.joined_at)}</span>
               </div>
             ) : null}
           </div>
         </div>
 
-        <div className="prof-foot">
+        <div >
           {isMe ? (
-            <button type="button" className="prof-btn prof-btn--primary" onClick={onEdit}>
+            <button type="button"  onClick={onEdit}>
               <Ic k="edit" w={15} /> Edit profile
             </button>
           ) : (
-            <button type="button" className="prof-btn prof-btn--primary" onClick={onMessage}>
+            <button type="button"  onClick={onMessage}>
               <Ic k="send" w={15} /> Send message
             </button>
           )}

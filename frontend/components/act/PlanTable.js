@@ -31,9 +31,9 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
   const totalHours = top.reduce((a, t) => a + (t.dev_hours || 0), 0);
 
   return (
-    <div className="atmos-ui act-plan">
-      <div className="row between" style={{ alignItems: 'center', marginBottom: 12 }}>
-        <span className="eyebrow">Plan the work — set hours, dependencies &amp; owners, then compute</span>
+    <div >
+      <div  >
+        <span >Plan the work — set hours, dependencies &amp; owners, then compute</span>
         <Button variant="accent" pill icon="chart" disabled={busy} onClick={compute}>{busy ? 'Computing…' : 'Compute schedule'}</Button>
       </div>
       <Table>
@@ -46,19 +46,19 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
             return (
               <tr key={t.id}>
                 <td>
-                  <span className="mono" style={{ fontSize: 'var(--t-2xs)', color: 'var(--text-3)', marginRight: 6 }}>{t.human_id || t.task_ref}</span>
-                  <span className="strong">{t.title}</span>
+                  <span  >{t.human_id || t.task_ref}</span>
+                  <span >{t.title}</span>
                 </td>
                 <td><TaskChip color={fm.color}>{fm.label}</TaskChip></td>
                 <td>
-                  <span className="row gap2" style={{ alignItems: 'center' }}>
-                    <input className="input" type="number" min="0" defaultValue={t.dev_hours || 0} style={{ width: 62, height: 26 }}
+                  <span  >
+                    <input  type="number" min="0" defaultValue={t.dev_hours || 0} 
                       onBlur={(e) => setHours(t.id, e.target.value)} />
-                    <span className="mono faint" style={{ fontSize: 9 }} title={dhm.label}>{dhm.overridden ? 'you' : `n=${dhm.n_similar ?? 0}`}</span>
+                    <span   title={dhm.label}>{dhm.overridden ? 'you' : `n=${dhm.n_similar ?? 0}`}</span>
                   </span>
                 </td>
                 <td>
-                  <div className="row gap1" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div  >
                     {(t.blocked_by || []).map((b) => {
                       const bt = tasks.find((x) => x.id === b);
                       return (
@@ -72,16 +72,16 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
                       options={sibs.filter((s) => !(t.blocked_by || []).includes(s.id)).map((s) => ({ value: s.id, label: `${s.task_ref} ${s.title.slice(0, 20)}` }))} />
                   </div>
                 </td>
-                <td style={{ position: 'relative' }}>
-                  <button className="act-plan-asgbtn" onClick={() => setPickFor(pickFor === t.id ? null : t.id)}>
-                    {t.assignee?.id ? <><ActAvatar person={t.assignee} size={20} /> <span>{t.assignee.name}</span></> : <span className="faint">Assign…</span>}
+                <td >
+                  <button  onClick={() => setPickFor(pickFor === t.id ? null : t.id)}>
+                    {t.assignee?.id ? <><ActAvatar person={t.assignee} size={20} /> <span>{t.assignee.name}</span></> : <span >Assign…</span>}
                     <Icon name="chevDown" size={13} />
                   </button>
                   {pickFor === t.id && (
-                    <div className="act-plan-pop" style={{ borderRadius: 0 }}>
+                    <div  >
                       <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id}
                         onPick={(c) => { setAssignee(t.id, c); setPickFor(null); }} />
-                      <div className="act-plan-pop-clear"><button onClick={() => { setAssignee(t.id, null); setPickFor(null); }}>Clear</button></div>
+                      <div ><button onClick={() => { setAssignee(t.id, null); setPickFor(null); }}>Clear</button></div>
                     </div>
                   )}
                 </td>
@@ -90,8 +90,8 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
           })}
         </tbody>
       </Table>
-      <div className="faint" style={{ marginTop: 12, fontSize: 'var(--t-xs)' }}>
-        Total estimate: <b className="mono" style={{ color: 'var(--text-strong)' }}>{totalHours}h</b> across {top.length} tasks
+      <div  >
+        Total estimate: <b  >{totalHours}h</b> across {top.length} tasks
       </div>
     </div>
   );

@@ -1,12 +1,4 @@
 'use client';
-// /atmos-lab — dev-only verification harness for the atmos-ui library.
-// Each unit renders here beside its app3 spec so we can confirm the scoped
-// CSS + tokens + density + overlays reproduce the reference. UNIT 1 validates
-// the FOUNDATION: scoped styles resolve, fonts load, density + theme toggle,
-// and the OverlayHost portal centers/zooms with sharp corners.
-//
-// Raw atmosphor markup is used deliberately here — it proves the verbatim CSS
-// renders. Later units replace these with the real atmos-ui React components.
 import React, { useRef, useState } from 'react';
 import {
   AtmosProvider, AtmosRoot, useAtmos, Icon,
@@ -25,9 +17,9 @@ const resolveMember = ({ name }) =>
 
 function Spec({ title, children }) {
   return (
-    <div className="card card--pad" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-      <div className="eyebrow">{title}</div>
-      <div className="row wrap gap3" style={{ alignItems: 'center' }}>{children}</div>
+    <div  >
+      <div >{title}</div>
+      <div  >{children}</div>
     </div>
   );
 }
@@ -81,7 +73,7 @@ function LabBody() {
     const h = openModal({
       eyebrow: 'NEW INITIATIVE',
       title: 'Create initiative',
-      body: <p className="lead">Portaled to the overlay host at <code>&lt;body&gt;</code>, self-zoomed to density,
+      body: <p >Portaled to the overlay host at <code>&lt;body&gt;</code>, self-zoomed to density,
         sharp corners, centered on the true viewport. Esc or scrim closes.</p>,
       foot: (
         <>
@@ -93,21 +85,21 @@ function LabBody() {
   };
 
   return (
-    <AtmosRoot style={{ minHeight: '100vh', background: 'var(--ground)', padding: 'var(--s6)' }}>
-      <div style={{ maxWidth: 980, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 'var(--s5)' }}>
-        <div className="row between" style={{ alignItems: 'flex-end' }}>
+    <AtmosRoot >
+      <div >
+        <div  >
           <div>
-            <div className="eyebrow eyebrow--accent">ATMOS-UI · LAB</div>
-            <h1 style={{ marginTop: 6 }}>UNIT 1 — Foundation</h1>
-            <p className="muted" style={{ marginTop: 4 }}>Scoped tokens · verbatim CSS · density · overlay host</p>
+            <div >ATMOS-UI · LAB</div>
+            <h1 >UNIT 1 — Foundation</h1>
+            <p  >Scoped tokens · verbatim CSS · density · overlay host</p>
           </div>
-          <div className="row gap2">
-            <div className="seg">
+          <div >
+            <div >
               {[0.8, 0.9, 1].map((d) => (
-                <button key={d} className={`seg__item${density === d ? ' seg__item--active' : ''}`} onClick={() => setDensity(d)}>{Math.round(d * 100)}%</button>
+                <button key={d}  onClick={() => setDensity(d)}>{Math.round(d * 100)}%</button>
               ))}
             </div>
-            <button className="btn btn--icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle theme">
+            <button  onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle theme">
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
             </button>
           </div>
@@ -156,7 +148,7 @@ function LabBody() {
             value={seg}
             onChange={setSeg}
           />
-          <span className="muted mono" style={{ fontSize: 'var(--t-xs)' }}>→ {seg}</span>
+          <span  >→ {seg}</span>
         </Spec>
 
         <Spec title="Status markers — StatusPill · PillFlag · Label · TaskChip · Badge">
@@ -174,18 +166,18 @@ function LabBody() {
         </Spec>
 
         <Spec title="Type — instruments (mono) vs voice (Inter)">
-          <span className="eyebrow">EYEBROW LABEL</span>
-          <span className="eyebrow eyebrow--accent">ACCENT EYEBROW</span>
-          <span className="mono">SIG-4120 · 14:02</span>
-          <span className="bracket">bracketed</span>
-          <span className="metric__value metric__value--accent">0.74</span>
+          <span >EYEBROW LABEL</span>
+          <span >ACCENT EYEBROW</span>
+          <span >SIG-4120 · 14:02</span>
+          <span >bracketed</span>
+          <span >0.74</span>
         </Spec>
 
         <Spec title="Fields — Input · Textarea · Search · Switch · Checkbox (controlled, no native select)">
-          <Field label="LABEL" style={{ width: 190 }}>
+          <Field label="LABEL" >
             <Input value={txt} onChange={(e) => setTxt(e.target.value)} placeholder="Input…" />
           </Field>
-          <Textarea value={txt} onChange={(e) => setTxt(e.target.value)} placeholder="Textarea…" style={{ width: 190 }} />
+          <Textarea value={txt} onChange={(e) => setTxt(e.target.value)} placeholder="Textarea…"  />
           <Search value={txt} onChange={(e) => setTxt(e.target.value)} />
           <Switch checked={on} onChange={setOn} />
           <Checkbox checked={ck} onChange={setCk} />
@@ -199,7 +191,7 @@ function LabBody() {
           <Avatar name="Alan Turing" size="lg" />
           <Avatar name="Radia Perlman" size="xl" />
           <AvatarStack names={['Ada Lovelace', 'Grace Hopper', 'Alan Turing', 'Katherine Johnson']} />
-          <span className="row gap1"><Presence status="online" /><Presence status="away" /><Presence status="dnd" /><Presence status="offline" /></span>
+          <span ><Presence status="online" /><Presence status="away" /><Presence status="dnd" /><Presence status="offline" /></span>
         </Spec>
 
         <Spec title="BrandLogo (favicon) · FileBadge (typed color)">
@@ -218,10 +210,10 @@ function LabBody() {
 
         <Spec title="KPIs — one hairline frame, border-left segments, ONE accent hero number">
           <KPIs
-            style={{ width: '100%' }}
+            
             items={[
               { label: 'Signals today', value: '1.2M', accent: true, sub: <Delta dir="up">▲ 18.4%</Delta> },
-              { label: 'Active runs', value: '06', sub: <span className="status" style={{ fontSize: 'var(--t-2xs)' }}><span className="dot dot--accent" />live</span> },
+              { label: 'Active runs', value: '06', sub: <span  ><span  />live</span> },
               { label: 'Entities', value: '658' },
               { label: 'Topics', value: '33', sub: <Delta dir="down">▼ 2</Delta> },
             ]}
@@ -229,32 +221,32 @@ function LabBody() {
         </Spec>
 
         <Spec title="MergedList (one box, hairline dividers) · ExpandableRow · AttachmentRow">
-          <MergedList style={{ width: 260 }}>
-            <div className="tk__row" style={{ padding: '10px 14px' }}><span className="strong">Promo validation</span><span className="mono faint">AT-355</span></div>
-            <div className="tk__row" style={{ padding: '10px 14px' }}><span className="strong">Checkout timeout</span><span className="mono faint">AT-361</span></div>
-            <div className="tk__row" style={{ padding: '10px 14px' }}><span className="strong">Cart abandon spike</span><span className="mono faint">AT-370</span></div>
+          <MergedList >
+            <div  ><span >Promo validation</span><span >AT-355</span></div>
+            <div  ><span >Checkout timeout</span><span >AT-361</span></div>
+            <div  ><span >Cart abandon spike</span><span >AT-370</span></div>
           </MergedList>
-          <ExpandableRow style={{ width: 260 }} src="🔧" title="v2.2.1 cart-fix commit" meta={<><span className="mono faint">github</span><span className="route-card__dot">·</span><span className="mono faint">2h ago</span></>}>
+          <ExpandableRow  src="🔧" title="v2.2.1 cart-fix commit" meta={<><span >github</span><span >·</span><span >2h ago</span></>}>
             <p>Revealed detail region — the chevron rotates on open.</p>
           </ExpandableRow>
-          <div style={{ width: 220 }}>
+          <div >
             <AttachmentRow file={{ name: 'checkout-incident.pdf', ext: 'pdf', size: '212 KB' }} tag="EVIDENCE" />
             <AttachmentRow file={{ name: 'signals.csv', ext: 'csv' }} tag="DATA" />
           </div>
         </Spec>
 
         <Spec title="DrailCard (rail) · States — EmptyState · Thinking · Spinner · Skeleton">
-          <DrailCard boxed style={{ width: 200 }}>
+          <DrailCard boxed >
             <DrailSection>
-              <div className="eyebrow" style={{ marginBottom: 8 }}>DETAILS</div>
-              <div className="tk__row"><span className="muted">Confidence</span><span className="mono strong">0.74</span></div>
-              <div className="tk__row"><span className="muted">Sources</span><span className="mono strong">4</span></div>
+              <div  >DETAILS</div>
+              <div ><span >Confidence</span><span >0.74</span></div>
+              <div ><span >Sources</span><span >4</span></div>
             </DrailSection>
           </DrailCard>
-          <div style={{ width: 200 }}><EmptyState icon="inbox" title="Nothing yet">Connect a source to begin.</EmptyState></div>
+          <div ><EmptyState icon="inbox" title="Nothing yet">Connect a source to begin.</EmptyState></div>
           <Thinking />
           <Spinner />
-          <div style={{ width: 160, display: 'flex', flexDirection: 'column', gap: 6 }}><Skeleton width="70%" /><Skeleton /><Skeleton width="45%" /></div>
+          <div ><Skeleton width="70%" /><Skeleton /><Skeleton width="45%" /></div>
         </Spec>
 
         <Spec title="Select — the only dropdown (no native select); visual on trigger + in menu">
@@ -284,13 +276,13 @@ function LabBody() {
           <Button ref={menuBtn} icon="dots" onClick={openContext}>Context menu</Button>
           <Button icon="filter" onClick={openSearch}>Search menu (8)</Button>
           <Button icon="users" onClick={openScored}>Scored (assign)</Button>
-          <span className="thinking"><i /><i /><i /></span>
+          <span ><i /><i /><i /></span>
         </Spec>
 
         <Spec title="Modal · Drawer · Toast — declarative + imperative">
           <Button variant="accent" icon="plus" onClick={() => setModalOpen(true)}>Modal (declarative)</Button>
           <Button icon="edit" onClick={openImperativeModal}>Modal (imperative)</Button>
-          <Button icon="layers" onClick={() => openDrawer({ eyebrow: 'DETAILS', title: 'Signal SIG-4120', body: <p className="lead">Right slide-in drawer, body-mounted + self-zoomed, hairline border-left.</p> })}>Drawer</Button>
+          <Button icon="layers" onClick={() => openDrawer({ eyebrow: 'DETAILS', title: 'Signal SIG-4120', body: <p >Right slide-in drawer, body-mounted + self-zoomed, hairline border-left.</p> })}>Drawer</Button>
           <Button icon="bell" onClick={() => toast('Saved', { kind: 'success' })}>Toast success</Button>
           <Button icon="bell" onClick={() => toast('Something failed', { kind: 'danger' })}>Toast danger</Button>
           <Button icon="calendar" onClick={(e) => openDate(e.currentTarget, { value: due, onPick: (v) => setDue(v || '') })}>{due ? `Due ${due}` : 'Pick date'}</Button>
@@ -312,11 +304,11 @@ function LabBody() {
           title="Create initiative"
           footer={<><Button onClick={() => setModalOpen(false)}>Cancel</Button><Button variant="accent" onClick={() => { setModalOpen(false); toast('Initiative created', { kind: 'success' }); }}>Create</Button></>}
         >
-          <p className="lead">A declarative <code>&lt;Modal open&gt;</code> controlled by React state — same host, zoom, and sharp corners as the imperative one.</p>
+          <p >A declarative <code>&lt;Modal open&gt;</code> controlled by React state — same host, zoom, and sharp corners as the imperative one.</p>
         </Modal>
 
-        <div className="hairline" />
-        <p className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>
+        <div  />
+        <p  >
           Everything above is raw atmosphor markup rendered through the scoped `.atmos-ui` CSS — proves the foundation.
           Later units replace these with real atmos-ui React components.
         </p>

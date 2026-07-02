@@ -26,15 +26,15 @@ function extOf(name) { const m = /\.([a-z0-9]+)$/i.exec(name || ''); return m ? 
 
 function Section({ title, count, open, children }) {
   return (
-    <details className="lcr-sec" open={open}>
-      <summary className="lcr-sec-h">
-        <span className="lcr-sec-t eyebrow">{title}</span>
-        <span className="lcr-sec-side">
-          {count != null && <Badge className="lcr-count">{count}</Badge>}
-          <span className="lcr-chev"><Icon name="chevron" size={13} /></span>
+    <details  open={open}>
+      <summary >
+        <span >{title}</span>
+        <span >
+          {count != null && <Badge >{count}</Badge>}
+          <span ><Icon name="chevron" size={13} /></span>
         </span>
       </summary>
-      <div className="lcr-sec-body">{children}</div>
+      <div >{children}</div>
     </details>
   );
 }
@@ -46,22 +46,22 @@ function FilesSection({ files, onOpenImage }) {
     const c = catOf(ext);
     (groups[c] = groups[c] || []).push({ ...f, _ext: ext });
   });
-  if (!files.length) return <div className="lcr-empty">Nothing shared here yet.</div>;
+  if (!files.length) return <div >Nothing shared here yet.</div>;
   return (
     <>
       {CAT_ORDER.filter((c) => groups[c]).map((c) => (
         <React.Fragment key={c}>
-          <div className="lcr-fcat"><span className="lcr-fcat-t">{c}</span><span className="lcr-fcat-n">{groups[c].length}</span></div>
+          <div ><span >{c}</span><span >{groups[c].length}</span></div>
           {groups[c].map((f) => {
             const url = fileUrl(f.url);
             const isImg = (f.content_type || '').startsWith('image/');
             return (
-              <div key={f.id + f.message_id} className="lcr-file" title={f.filename}
+              <div key={f.id + f.message_id}  title={f.filename}
                 onClick={() => { if (isImg && onOpenImage) onOpenImage(url); else window.open(url, '_blank', 'noopener'); }}>
                 <FileBadge ext={f._ext} size={26} />
-                <div className="lcr-file-main">
-                  <div className="lcr-file-name">{f.filename}</div>
-                  <div className="lcr-file-meta">{(f.author_name || '').split(' ')[0] || 'Someone'} · {fmtShort(f.created_at)}</div>
+                <div >
+                  <div >{f.filename}</div>
+                  <div >{(f.author_name || '').split(' ')[0] || 'Someone'} · {fmtShort(f.created_at)}</div>
                 </div>
                 <Icon name="arrowr" size={12} />
               </div>
@@ -74,15 +74,15 @@ function FilesSection({ files, onOpenImage }) {
 }
 
 function PinsSection({ pins, onJumpTo }) {
-  if (!pins.length) return <div className="lcr-empty">Nothing pinned yet — hover a message and pick “Pin”.</div>;
+  if (!pins.length) return <div >Nothing pinned yet — hover a message and pick “Pin”.</div>;
   return (
     <>
       {pins.map((p) => (
-        <div key={p.id} className="lcr-pin" onClick={() => onJumpTo && onJumpTo(p.id)} title="Jump to message">
-          <span className="lcr-pin-q">“</span>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="lcr-pin-t">{p.e2ee ? 'Encrypted message' : (p.content || (p.gif ? 'GIF' : p.sticker ? 'Sticker' : 'Attachment'))}</div>
-            <div className="lcr-file-meta">{p.author_name} · {fmtShort(p.created_at)}</div>
+        <div key={p.id}  onClick={() => onJumpTo && onJumpTo(p.id)} title="Jump to message">
+          <span >“</span>
+          <div >
+            <div >{p.e2ee ? 'Encrypted message' : (p.content || (p.gif ? 'GIF' : p.sticker ? 'Sticker' : 'Attachment'))}</div>
+            <div >{p.author_name} · {fmtShort(p.created_at)}</div>
           </div>
         </div>
       ))}
@@ -97,18 +97,18 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
   if (!candidates.length) return null;
   return (
     <div>
-      <Button size="sm" icon={<Icon name="plus" size={14} />} className="lcr-add" style={{ width: '100%', justifyContent: 'flex-start' }}
+      <Button size="sm" icon={<Icon name="plus" size={14} />}  
         onClick={() => { setOpen((o) => !o); setPicked(new Set()); }}>{label}</Button>
       {open && (
-        <div className="lcr-addlist">
+        <div >
           {candidates.map((u) => (
-            <div key={u.id} className="lcr-mem" style={{ cursor: 'pointer' }} onClick={() => toggle(u.id)}>
+            <div key={u.id}   onClick={() => toggle(u.id)}>
               <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={26} />
-              <div className="lcr-mem-main"><div className="lcr-mem-name">{u.name}</div></div>
-              <span className={`lcr-check ${picked.has(u.id) ? 'lcr-on' : ''}`}>{picked.has(u.id) ? <Icon name="check" size={12} /> : ''}</span>
+              <div ><div >{u.name}</div></div>
+              <span >{picked.has(u.id) ? <Icon name="check" size={12} /> : ''}</span>
             </div>
           ))}
-          <Button variant="accent" pill size="sm" disabled={!picked.size} style={{ width: '100%', justifyContent: 'center', marginTop: 6 }}
+          <Button variant="accent" pill size="sm" disabled={!picked.size} 
             onClick={() => { onAdd(Array.from(picked)); setOpen(false); }}>
             Add {picked.size || ''}
           </Button>
@@ -184,16 +184,16 @@ export default function DetailsRail({
     const isOwnerRole = u.role === 'owner';
     const isCreator = channel && channel.created_by === u.id;
     return (
-      <div key={u.id} className="lcr-mem" onClick={() => onOpenProfile && onOpenProfile(u.id)} style={{ cursor: 'pointer' }}>
+      <div key={u.id}  onClick={() => onOpenProfile && onOpenProfile(u.id)} >
         <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
-        <div className="lcr-mem-main">
-          <div className="lcr-mem-name">
+        <div >
+          <div >
             {u.name}{u.id === me ? ' (you)' : ''}
-            {(isOwnerRole || isCreator) && <span className="lcr-mem-admin">{isOwnerRole ? 'owner' : 'creator'}</span>}
+            {(isOwnerRole || isCreator) && <span >{isOwnerRole ? 'owner' : 'creator'}</span>}
           </div>
-          {u.email && <div className="lcr-file-meta">{u.email}</div>}
+          {u.email && <div >{u.email}</div>}
         </div>
-        <span className={`lcr-pres lcr-pres--${st}`} />
+        <span  />
       </div>
     );
   };
@@ -204,22 +204,22 @@ export default function DetailsRail({
     const pu = rosterMap[peer] || {};
     const st = presence[peer] || 'offline';
     return (
-      <aside className="lcr">
-        <div className="lcr-head">
-          <div className="lcr-head-t">Profile</div>
-          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
+      <aside >
+        <div >
+          <div >Profile</div>
+          <IconButton variant="ghost" size="sm"  title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
         </div>
-        <div className="lcr-scroll">
-          <div className="lcr-prof">
+        <div >
+          <div >
             <Avatar name={pu.name || view.title} id={peer} avatar={pu.avatar} seed={pu.email || pu.name} size={64} />
-            <div className="lcr-prof-name">{pu.name || view.title}</div>
-            <div className="lcr-prof-status"><span className={`lcr-pres lcr-pres--${st}`} />{st === 'dnd' ? 'do not disturb' : st}</div>
-            <div className="lcr-prof-meta">
-              {pu.email && <div className="lcr-about-row"><span className="lcr-faint">Email</span><span>{pu.email}</span></div>}
-              {view.room.e2ee && <div className="lcr-about-row"><span className="lcr-faint">Encryption</span><span>End-to-end</span></div>}
-              <div className="lcr-about-row"><span className="lcr-faint">Conversation since</span><span>{fmtShort(createdAt) || '—'}</span></div>
+            <div >{pu.name || view.title}</div>
+            <div ><span  />{st === 'dnd' ? 'do not disturb' : st}</div>
+            <div >
+              {pu.email && <div ><span >Email</span><span>{pu.email}</span></div>}
+              {view.room.e2ee && <div ><span >Encryption</span><span>End-to-end</span></div>}
+              <div ><span >Conversation since</span><span>{fmtShort(createdAt) || '—'}</span></div>
             </div>
-            <Button pill style={{ width: '100%', justifyContent: 'center', marginTop: 12 }} onClick={() => onOpenProfile && onOpenProfile(peer)}>
+            <Button pill  onClick={() => onOpenProfile && onOpenProfile(peer)}>
               View full profile
             </Button>
           </div>
@@ -234,20 +234,20 @@ export default function DetailsRail({
   if (isGroup) {
     const candidates = roster.filter((u) => u.id !== me && !memberIds.includes(u.id));
     return (
-      <aside className="lcr">
-        <div className="lcr-head">
-          <div className="lcr-head-title">
-            <div className="lcr-head-t">{view.title}</div>
-            <div className="lcr-faint" style={{ fontSize: 10 }}>{members.length} people</div>
+      <aside >
+        <div >
+          <div >
+            <div >{view.title}</div>
+            <div  >{members.length} people</div>
           </div>
-          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
+          <IconButton variant="ghost" size="sm"  title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
         </div>
-        <div className="lcr-scroll">
+        <div >
           <Section title="MEMBERS" count={members.length} open>
-            <div className="lcr-rule"><Icon name="members" size={12} /><span>Group chats — <b>anyone</b> in the group can add people.</span></div>
+            <div ><Icon name="members" size={12} /><span>Group chats — <b>anyone</b> in the group can add people.</span></div>
             <AddPeople candidates={candidates} onAdd={addGroupMembers} label="Add people" />
             {members.map(MemberRow)}
-            <Button variant="danger" style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
+            <Button variant="danger" 
               onClick={async () => {
                 if (await confirmDialog('Leave this group? You will stop receiving its messages.', { title: 'Leave group', confirmLabel: 'Leave', danger: true })) onLeaveRoom && onLeaveRoom(view.id);
               }}>
@@ -264,50 +264,50 @@ export default function DetailsRail({
   // ── channel rail ──
   const candidates = channel && channel.is_private ? roster.filter((u) => u.id !== me && !memberIds.includes(u.id)) : [];
   return (
-    <aside className="lcr">
-      <div className="lcr-head">
-        <div className="lcr-head-title">
-          <div className="lcr-head-t">#{view.title}</div>
-          <div className="lcr-faint" style={{ fontSize: 10 }}>{members.length} members</div>
+    <aside >
+      <div >
+        <div >
+          <div >#{view.title}</div>
+          <div  >{members.length} members</div>
         </div>
-        <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
+        <IconButton variant="ghost" size="sm"  title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
       </div>
-      <div className="lcr-scroll">
+      <div >
         {channel && channel.photo && (
-          <div className="lcr-banner"><img src={channel.photo} alt="" loading="lazy" onError={(e) => { e.target.parentNode.style.display = 'none'; }} /></div>
+          <div ><></></div>
         )}
         <Section title="ABOUT" open>
           {topicDraft == null ? (
-            <p className="lcr-about">
-              {channel && channel.topic ? channel.topic : <span className="lcr-faint">No topic yet.</span>}
+            <p >
+              {channel && channel.topic ? channel.topic : <span >No topic yet.</span>}
               {isAdmin && (
-                <button className="lcr-link-btn" onClick={() => setTopicDraft((channel && channel.topic) || '')}>
+                <button  onClick={() => setTopicDraft((channel && channel.topic) || '')}>
                   <Icon name="edit" size={12} /> edit
                 </button>
               )}
             </p>
           ) : (
-            <div className="lcr-editrow">
-              <input className="lcr-input" autoFocus value={topicDraft} placeholder="What is this channel about?"
+            <div >
+              <input  autoFocus value={topicDraft} placeholder="What is this channel about?"
                 onChange={(e) => setTopicDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') saveTopic(); if (e.key === 'Escape') setTopicDraft(null); }} />
               <Button variant="accent" size="sm" onClick={saveTopic}>Save</Button>
             </div>
           )}
-          <div className="lcr-about-row"><span className="lcr-faint">Created</span><span>{fmtShort(createdAt) || '—'}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
-          <div className="lcr-about-row"><span className="lcr-faint">Visibility</span><span>{channel && channel.is_private ? 'Private' : 'Public'}</span></div>
-          {channel && channel.slowmode > 0 && <div className="lcr-about-row"><span className="lcr-faint">Slowmode</span><span>{channel.slowmode}s</span></div>}
+          <div ><span >Created</span><span>{fmtShort(createdAt) || '—'}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
+          <div ><span >Visibility</span><span>{channel && channel.is_private ? 'Private' : 'Public'}</span></div>
+          {channel && channel.slowmode > 0 && <div ><span >Slowmode</span><span>{channel.slowmode}s</span></div>}
           {isAdmin && (
             photoDraft == null ? (
-              <div className="lcr-about-row">
-                <span className="lcr-faint">Photo</span>
-                <button className="lcr-link-btn" onClick={() => setPhotoDraft((channel && channel.photo) || '')}>
+              <div >
+                <span >Photo</span>
+                <button  onClick={() => setPhotoDraft((channel && channel.photo) || '')}>
                   {channel && channel.photo ? 'change' : 'add'}
                 </button>
               </div>
             ) : (
-              <div className="lcr-editrow" style={{ marginTop: 8 }}>
-                <input className="lcr-input" autoFocus value={photoDraft} placeholder="Image URL…"
+              <div  >
+                <input  autoFocus value={photoDraft} placeholder="Image URL…"
                   onChange={(e) => setPhotoDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') savePhoto(); if (e.key === 'Escape') setPhotoDraft(null); }} />
                 <Button variant="accent" size="sm" onClick={savePhoto}>Save</Button>
@@ -316,13 +316,13 @@ export default function DetailsRail({
           )}
         </Section>
         <Section title="MEMBERS" count={members.length} open>
-          <div className="lcr-rule">
+          <div >
             <Icon name="members" size={12} />
             <span>Who can add — <b>channels:</b> admins only · <b>group chats:</b> anyone.</span>
           </div>
           {channel && channel.is_private
             ? (isAdmin && <AddPeople candidates={candidates} onAdd={addChannelMembers} />)
-            : <div className="lcr-empty" style={{ padding: '2px 0 8px', textAlign: 'left' }}>Everyone in the workspace is a member.</div>}
+            : <div  >Everyone in the workspace is a member.</div>}
           {members.map(MemberRow)}
         </Section>
         <Section title="PINNED" count={pins.length}><PinsSection pins={pins} onJumpTo={onJumpTo} /></Section>

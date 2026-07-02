@@ -15,8 +15,8 @@ export default function FileBadge({ ext, size = 30, className = '', style, ...re
   const c = FILECOL[e] || '#6c665e';
   return (
     <span
-      className={['filebadge', className].filter(Boolean).join(' ')}
-      style={{ width: size, height: size, background: c, ...style }}
+      
+      
       {...rest}
     >
       <span>{e.toUpperCase().slice(0, 4)}</span>

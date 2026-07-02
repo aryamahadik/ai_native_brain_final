@@ -38,7 +38,7 @@ export default function Settings({ admin, meta, can, toast }) {
               <dt>Name</dt><dd>{admin.name}</dd>
               <dt>Email</dt><dd>{admin.email}</dd>
               <dt>Role</dt><dd><span className="row gap8"><Badge tone="accent" icon="shield">{(meta.roles.find((r) => r.key === admin.admin_role) || {}).label || admin.admin_role}</Badge>{admin.is_bootstrap && <Badge tone="warn">Bootstrap</Badge>}</span></dd>
-              <dt>Permissions</dt><dd><span className="mono" style={{ fontSize: 12 }}>{admin.permissions.length} of {meta.permission_catalog.length}</span></dd>
+              <dt>Permissions</dt><dd><span className="mono" >{admin.permissions.length} of {meta.permission_catalog.length}</span></dd>
             </dl>
           </div>
         </div>
@@ -51,15 +51,15 @@ export default function Settings({ admin, meta, can, toast }) {
         </div>
       </div>
 
-      <div className="card" style={{ marginTop: 18 }}>
+      <div className="card" >
         <div className="card-head"><div className="grow"><h3>Platform flags</h3><div className="sub">{canManage ? 'Toggle platform-wide behavior.' : 'Read-only — needs the “Platform settings” permission.'}</div></div></div>
         {settings === null ? <div className="card-pad"><Spinner /></div> : (
           <div>
             {FLAGS.map((f) => {
               const val = f.key in settings ? !!settings[f.key] : f.def
               return (
-                <div key={f.key} className="row between" style={{ padding: '14px 20px', borderTop: '1px solid var(--line)' }}>
-                  <div><b style={{ fontSize: 13.5 }}>{f.label}</b><div className="muted" style={{ fontSize: 12 }}>{f.desc}</div></div>
+                <div key={f.key} className="row between" >
+                  <div><b >{f.label}</b><div className="muted" >{f.desc}</div></div>
                   <label className="toggle"><input type="checkbox" checked={val} disabled={!canManage} onChange={(e) => toggleSetting(f.key, e.target.checked)} /><span className="tk" /></label>
                 </div>
               )
@@ -68,7 +68,7 @@ export default function Settings({ admin, meta, can, toast }) {
         )}
       </div>
 
-      <div className="alert alert--accent" style={{ marginTop: 18 }}>
+      <div className="alert alert--accent" >
         <Icon name="info" className="a-ico" />
         <div><b>Audited by design.</b> Every change you make in this console — status changes, plan and discount edits, limit overrides, deletions — is written to the immutable audit log with your name, the target, a before/after diff, and your reason.</div>
       </div>
@@ -82,7 +82,7 @@ function ThemePicker() {
   return (
     <div className="row gap8">
       {[['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']].map(([t, ic, label]) => (
-        <button key={t} className="action-tile" style={{ flex: 1, borderColor: theme === t ? 'var(--accent)' : undefined, background: theme === t ? 'var(--accent-weak)' : undefined }} onClick={() => set(t)}>
+        <button key={t} className="action-tile"  onClick={() => set(t)}>
           <Icon name={ic} size={18} /><div className="at-body"><b>{label}</b><span>{theme === t ? 'Active' : 'Switch'}</span></div>
         </button>
       ))}

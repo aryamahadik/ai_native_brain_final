@@ -59,17 +59,17 @@
         '<div class="inbox-list-col">' +
           '<div class="row between inbox-list-col__head">' +
             '<div class="col gap1"><span class="eyebrow">' + esc(folderLabel().toUpperCase()) + '</span>' +
-              '<h2 style="font-size:17px" class="row gap2" >Inbox' + (unread ? '<span class="ntag ntag--accent" style="font-size:var(--t-2xs)">' + unread + '</span>' : '') + '</h2></div>' +
+              '<h2 class="row gap2" >Inbox' + (unread ? '<span class="ntag ntag--accent">' + unread + '</span>' : '') + '</h2></div>' +
             '<button class="btn btn--sm" data-readall' + (unread ? '' : ' disabled') + '>' + icon('check', 13) + 'Mark all read</button></div>' +
-          '<div class="inbox-list-col__search"><span class="input input--sm row gap2" style="align-items:center">' + icon('search', 13) +
-            '<input data-search placeholder="Search inbox" value="' + esc(IST.q || '') + '" style="border:0;background:none;outline:none;flex:1;color:inherit;font:inherit"></span></div>' +
+          '<div class="inbox-list-col__search"><span class="input input--sm row gap2">' + icon('search', 13) +
+            '<input data-search placeholder="Search inbox" value="' + esc(IST.q || '') + '"></span></div>' +
           '<div data-list class="inbox-list-col__scroll">' + (list.length ? list.map(itemRow).join('') : emptyList()) + '</div></div>' +
         '<div class="split__main nread-wrap"><div data-reading class="nread-col">' +
           readingPane(S.state.inbox.find(function (i) { return i.id === IST.selected; })) + '</div></div>' +
       '</div>';
     wire(root);
   }
-  function emptyList() { return '<div class="empty" style="padding:48px 24px"><div class="empty__icon">' + icon('inbox', 20) + '</div><p>Nothing in ' + esc(folderLabel().toLowerCase()) + '.</p></div>'; }
+  function emptyList() { return '<div class="empty"><div class="empty__icon">' + icon('inbox', 20) + '</div><p>Nothing in ' + esc(folderLabel().toLowerCase()) + '.</p></div>'; }
 
   function itemRow(i) {
     var t = T(i.kind);
@@ -82,13 +82,13 @@
         '<div class="inbox-item__top">' + (i.unread ? '<span class="dot dot--accent"></span>' : '') +
           '<span class="ntag ntag--' + t.tint + '">' + esc(t.label) + '</span>' +
           '<span class="inbox-item__when">' + esc(i.when) + '</span></div>' +
-        '<div class="inbox-item__t" style="margin-top:3px">' + esc(i.title) + '</div>' +
+        '<div class="inbox-item__t">' + esc(i.title) + '</div>' +
         '<div class="inbox-item__sub">' + esc(i.body) + '</div></div></div></div>';
   }
 
   /* ================= READING PANE ================= */
   function readingPane(i) {
-    if (!i) return '<div class="empty"><div class="empty__icon">' + icon('inbox', 22) + '</div><h3 style="font-size:16px">Inbox zero</h3><p>Nothing selected in this folder.</p></div>';
+    if (!i) return '<div class="empty"><div class="empty__icon">' + icon('inbox', 22) + '</div><h3>Inbox zero</h3><p>Nothing selected in this folder.</p></div>';
     var t = T(i.kind), init = i.initiative ? S.getInitiative(i.initiative) : null;
     return '<div class="fade-in nread">' +
       notifHeader(i, t) +
@@ -106,10 +106,10 @@
     return '<div class="nhead">' +
       '<span class="nhead__medal nmedal nmedal--' + t.tint + '">' + icon(t.icon, 20) + '</span>' +
       '<div class="nhead__main">' +
-        '<div class="row gap2" style="align-items:center"><span class="eyebrow">' + esc(t.label.toUpperCase()) + '</span>' + ent +
-          '<span class="faint mono" style="font-size:var(--t-2xs)">' + esc(i.when) + ' ago</span></div>' +
+        '<div class="row gap2"><span class="eyebrow">' + esc(t.label.toUpperCase()) + '</span>' + ent +
+          '<span class="faint mono">' + esc(i.when) + ' ago</span></div>' +
         '<h1 class="nhead__title">' + esc(i.title) + '</h1>' +
-        '<div class="row gap2 nhead__src">' + src + '<span class="faint" style="font-size:var(--t-xs)">' + esc(i.body) + '</span></div>' +
+        '<div class="row gap2 nhead__src">' + src + '<span class="faint">' + esc(i.body) + '</span></div>' +
       '</div></div>';
   }
   function sourceLead(i) {
@@ -142,9 +142,9 @@
   /* ================= PER-KIND HERO CARDS ================= */
   function statTriplet(rows) {
     return '<div class="row gap5 nstats">' + rows.map(function (r, k) {
-      return (k ? '<div class="vline" style="height:38px"></div>' : '') +
+      return (k ? '<div class="vline"></div>' : '') +
         '<div class="col gap1"><span class="metric__label">' + esc(r.label) + '</span>' +
-        '<span class="metric__value ' + (r.accent ? 'metric__value--accent' : '') + '" style="font-size:24px">' + esc(String(r.v)) + '</span></div>';
+        '<span class="metric__value ' + (r.accent ? 'metric__value--accent' : '') + '">' + esc(String(r.v)) + '</span></div>';
     }).join('') + '</div>';
   }
 
@@ -156,10 +156,10 @@
         (a.routed ? '<span class="chip chip--mono chip--ok">ROUTED</span>' : '<span class="chip chip--mono">OPEN</span>') + '</div>';
     }).join('');
     return '<div class="card card--pad nhero">' +
-      '<div class="row between" style="margin-bottom:12px"><span class="eyebrow">CAPTURED FROM MEETING</span>' +
-        '<span class="status" style="font-size:var(--t-xs)">' + icon('clock', 13) + esc(m.dur) + '</span></div>' +
+      '<div class="row between"><span class="eyebrow">CAPTURED FROM MEETING</span>' +
+        '<span class="status">' + icon('clock', 13) + esc(m.dur) + '</span></div>' +
       statTriplet([{ label: 'Action items', v: m.actions }, { label: 'Signals', v: m.signals, accent: true }, { label: 'Decisions', v: m.decisions }]) +
-      (its ? '<div class="nlist" style="margin-top:14px">' + its + '</div>' : '') + '</div>';
+      (its ? '<div class="nlist">' + its + '</div>' : '') + '</div>';
   }
   function meetingActions() {
     return '<button class="btn btn--accent btn--pill" data-open="meeting">' + icon('file', 13) + 'Open summary</button>' +
@@ -169,9 +169,9 @@
 
   function mentionHero(i) {
     return '<div class="card card--pad nhero nquote">' +
-      '<div class="row gap2" style="margin-bottom:8px">' + U.avatar(memberName(i.who) || i.from) +
-        '<div class="col gap1" style="gap:1px"><span class="strong" style="font-size:var(--t-sm)">' + esc(i.from) + '</span>' +
-        '<span class="faint mono" style="font-size:var(--t-2xs)">in #' + esc(i.thread || 'thread') + ' · ' + esc(i.when) + ' ago</span></div></div>' +
+      '<div class="row gap2">' + U.avatar(memberName(i.who) || i.from) +
+        '<div class="col gap1"><span class="strong">' + esc(i.from) + '</span>' +
+        '<span class="faint mono">in #' + esc(i.thread || 'thread') + ' · ' + esc(i.when) + ' ago</span></div></div>' +
       '<p class="nquote__body">' + esc(i.quote || i.body) + '</p></div>';
   }
   function mentionActions(i) {
@@ -181,9 +181,9 @@
 
   function signalHero(i) {
     var conf = i.conf != null ? i.conf : 0.7, ready = i.ready;
-    return '<div class="card card--pad nhero row gap5" style="align-items:center">' +
+    return '<div class="card card--pad nhero row gap5">' +
       U.gauge(conf, { size: 120, label: 'CONFIDENCE', display: conf.toFixed(2) }) +
-      '<div class="col gap2" style="flex:1">' +
+      '<div class="col gap2">' +
         '<div class="col gap1"><span class="eyebrow">THRESHOLD</span>' +
           '<span class="strong">Crossed ' + (i.threshold != null ? i.threshold.toFixed(2) : '0.70') + ' — now ' + conf.toFixed(2) + '</span></div>' +
         (i.solution ? '<div class="col gap1"><span class="eyebrow">SUBJECT</span><span>' + esc(i.solution) + '</span></div>' : '') +
@@ -199,12 +199,12 @@
   function decisionHero(i) {
     var conf = i.conf != null ? i.conf : 0.75;
     return '<div class="card card--pad nhero">' +
-      '<div class="row between" style="margin-bottom:12px"><span class="eyebrow">RECOMMENDED SOLUTION</span>' +
+      '<div class="row between"><span class="eyebrow">RECOMMENDED SOLUTION</span>' +
         '<span class="chip chip--mono">' + (i.options || 1) + ' CANDIDATES SCORED</span></div>' +
-      '<div class="row between" style="align-items:center">' +
-        '<div class="col gap1"><span class="strong" style="font-size:16px">' + esc(i.solution || '—') + '</span>' +
-          '<span class="faint" style="font-size:var(--t-xs)">Clears the decision bar — approve to generate Act tasks.</span></div>' +
-        '<div class="col gap1" style="align-items:flex-end;flex:none"><span class="metric__value metric__value--accent" style="font-size:30px">' + conf.toFixed(2) + '</span>' +
+      '<div class="row between">' +
+        '<div class="col gap1"><span class="strong">' + esc(i.solution || '—') + '</span>' +
+          '<span class="faint">Clears the decision bar — approve to generate Act tasks.</span></div>' +
+        '<div class="col gap1"><span class="metric__value metric__value--accent">' + conf.toFixed(2) + '</span>' +
           '<span class="metric__label">CONFIDENCE</span></div></div></div>';
   }
   function decisionActions(i) {
@@ -221,11 +221,11 @@
         propRow('Status', '<span class="status-pill">' + esc(i.status || '—') + '</span>') +
         propRow('Assignee', U.avatar(memberName(i.assignee) || 'A', { cls: 'avatar--xs' }) + ' <span>' + esc(memberName(i.assignee) || i.assignee || '—') + '</span>') +
         propRow('Due', '<span class="mono">' + esc(i.due || '—') + '</span>') +
-        (b ? propRow('Blocked by', '<span class="ent-code">' + esc(b.code) + '</span> <span>' + esc(b.name) + '</span> <span class="faint mono" style="font-size:var(--t-2xs)">· ' + esc(memberName(b.who) || b.who) + '</span>', true) : '') +
+        (b ? propRow('Blocked by', '<span class="ent-code">' + esc(b.code) + '</span> <span>' + esc(b.name) + '</span> <span class="faint mono">· ' + esc(memberName(b.who) || b.who) + '</span>', true) : '') +
       '</div></div>';
   }
   function propRow(k, v, danger) {
-    return '<div class="nprop ' + (danger ? 'nprop--danger' : '') + '"><span class="nprop__k">' + esc(k) + '</span><span class="nprop__v row gap1" style="align-items:center">' + v + '</span></div>';
+    return '<div class="nprop ' + (danger ? 'nprop--danger' : '') + '"><span class="nprop__k">' + esc(k) + '</span><span class="nprop__v row gap1">' + v + '</span></div>';
   }
   function taskActions(i) {
     var id = i.initiative;
@@ -236,13 +236,13 @@
   function launchHero(i) {
     var good = i.good, col = good ? 'var(--success)' : 'var(--danger)';
     return '<div class="card card--pad nhero">' +
-      '<div class="row between" style="margin-bottom:10px"><span class="eyebrow">POST-SHIP METRIC</span>' +
-        '<span class="pill-flag" style="color:' + col + ';background:color-mix(in srgb,' + col + ' 14%,transparent)">' +
+      '<div class="row between"><span class="eyebrow">POST-SHIP METRIC</span>' +
+        '<span class="pill-flag">' +
           icon(good ? 'arrowUp' : 'arrowDn', 12) + (good ? 'Improving' : 'Regressing') + '</span></div>' +
-      '<div class="row between" style="align-items:flex-end">' +
-        '<div class="col gap1"><span class="strong" style="font-size:15px">' + esc(i.metric || 'Metric') + '</span>' +
-          '<span class="metric__value" style="font-size:28px;color:' + col + '">' + esc(i.delta || '') + '</span></div>' +
-        '<div style="flex:none">' + U.spark(i.series || [1, 2, 3], { w: 180, h: 48, color: col }) + '</div></div></div>';
+      '<div class="row between">' +
+        '<div class="col gap1"><span class="strong">' + esc(i.metric || 'Metric') + '</span>' +
+          '<span class="metric__value">' + esc(i.delta || '') + '</span></div>' +
+        '<div>' + U.spark(i.series || [1, 2, 3], { w: 180, h: 48, color: col }) + '</div></div></div>';
   }
   function launchActions(i) {
     var id = i.initiative;
@@ -254,11 +254,11 @@
     var st = i.status || 'error';
     var map = { error: { c: 'var(--danger)', t: 'Disconnected' }, auth: { c: 'var(--warn)', t: 'Needs re-auth' }, synced: { c: 'var(--success)', t: 'Healthy' } };
     var s = map[st] || map.error;
-    return '<div class="card card--pad nhero row gap2" style="align-items:center">' +
+    return '<div class="card card--pad nhero row gap2">' +
       '<span class="nlogo">' + U.brandLogo(i.tool || 'Datadog', 30) + '</span>' +
-      '<div class="col gap1" style="flex:1"><div class="row gap2" style="align-items:center"><span class="strong">' + esc(i.tool || 'Integration') + '</span>' +
-        '<span class="pill-flag" style="color:' + s.c + ';background:color-mix(in srgb,' + s.c + ' 14%,transparent)"><span class="dot" style="background:' + s.c + '"></span>' + s.t + '</span></div>' +
-        '<span class="faint" style="font-size:var(--t-xs)">' + esc(i.detail || '') + '</span></div></div>';
+      '<div class="col gap1"><div class="row gap2"><span class="strong">' + esc(i.tool || 'Integration') + '</span>' +
+        '<span class="pill-flag"><span class="dot"></span>' + s.t + '</span></div>' +
+        '<span class="faint">' + esc(i.detail || '') + '</span></div></div>';
   }
   function integrationActions(i) {
     return '<button class="btn btn--accent btn--pill" data-act="reconnect">' + icon('plug', 13) + 'Reconnect</button>' +
@@ -268,10 +268,10 @@
   function digestHero(i) {
     var rows = (i.stats || []).map(function (s) {
       return '<a class="nrow nrow--link" href="' + esc(s.route || '#') + '">' +
-        '<span class="metric__value ' + (s.accent ? 'metric__value--accent' : '') + '" style="font-size:22px;min-width:34px;text-align:right">' + esc(String(s.n)) + '</span>' +
+        '<span class="metric__value ' + (s.accent ? 'metric__value--accent' : '') + '">' + esc(String(s.n)) + '</span>' +
         '<span class="nrow__t">' + esc(s.label) + '</span>' + icon('arrowR', 13) + '</a>';
     }).join('');
-    return '<div class="card card--pad nhero"><div class="row between" style="margin-bottom:6px">' +
+    return '<div class="card card--pad nhero"><div class="row between">' +
       '<span class="eyebrow">SINCE YOU WERE AWAY</span></div><div class="nlist">' + rows + '</div></div>';
   }
   function digestActions() {

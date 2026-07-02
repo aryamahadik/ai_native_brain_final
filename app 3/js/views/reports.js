@@ -21,7 +21,7 @@
     var tr = U.$('[data-open="' + id + '"]', root);
     var btn = U.$('[data-regen="' + id + '"]', root);
     if (tr) tr.classList.add('is-regen');
-    if (btn) { btn.disabled = true; btn.title = 'Regenerating…'; btn.innerHTML = '<span class="spin" style="display:inline-flex">' + w.icon('refresh', 13) + '</span>'; }
+    if (btn) { btn.disabled = true; btn.title = 'Regenerating…'; btn.innerHTML = '<span class="spin">' + w.icon('refresh', 13) + '</span>'; }
     U.toast('Regenerating “' + r.title + '” against latest data…');
     setTimeout(function () {
       r.busy = false;
@@ -41,17 +41,17 @@
         '<div class="phead"><div class="phead__title"><div class="eyebrow">SYNTHESIS</div><h1>Reports</h1>' +
           '<div class="phead__sub"><span class="num">' + REPORTS.length + '</span><span>reports</span><span>·</span><span>cited &amp; downloadable</span></div></div>' +
           '<button class="btn btn--accent btn--pill" data-new>' + w.icon('spark', 14) + 'New report</button></div>' +
-        '<div class="search" style="width:300px;margin-bottom:12px">' + w.icon('search', 14) + '<input class="input" data-rq placeholder="Search reports…" value="' + esc(RST.q) + '"></div>' +
-        (rows.length ? '' : '<div class="empty" style="padding:32px;text-align:center;color:var(--text-3);font-size:var(--t-sm)">No reports match “' + esc(RST.q) + '”.</div>') +
+        '<div class="search">' + w.icon('search', 14) + '<input class="input" data-rq placeholder="Search reports…" value="' + esc(RST.q) + '"></div>' +
+        (rows.length ? '' : '<div class="empty">No reports match “' + esc(RST.q) + '”.</div>') +
         (rows.length ?
         '<table class="tbl tbl--card"><thead><tr><th>Report</th><th>Confidence</th><th>Author</th><th>Generated</th><th class="td-right">Size</th><th></th></tr></thead><tbody>' +
           rows.map(function (r) {
-            return '<tr data-open="' + r.id + '" style="cursor:pointer"><td><div class="row gap3">' + U.fileBadge(r.kind, 30) + '<div class="col"><span class="strong" style="font-size:var(--t-sm)">' + esc(r.title) + '</span><span class="mono faint" style="font-size:var(--t-micro)">' + esc(r.cat).toUpperCase() + ' · ' + r.kind.toUpperCase() + '</span></div></div></td>' +
-              '<td><span class="ini-conf"><span class="ini-conf__n ' + confCls(r.conf) + '">' + r.conf.toFixed(1) + '</span><span class="faint mono" style="font-size:9px">R/10</span></span></td>' +
-              '<td><span class="row gap2">' + U.avatar(S.member(r.by).name, { cls: 'avatar--sm' }) + '<span style="font-size:var(--t-xs);color:var(--text-2)">' + esc(S.member(r.by).name.split(' ')[0]) + '</span></span></td>' +
-              '<td class="mono faint" style="font-size:var(--t-xs)">' + esc(r.when) + (r.fresh ? ' <span class="chip chip--mono chip--accent" style="font-size:9px;padding:1px 5px">UPDATED</span>' : '') + '</td>' +
+            return '<tr data-open="' + r.id + '"><td><div class="row gap3">' + U.fileBadge(r.kind, 30) + '<div class="col"><span class="strong">' + esc(r.title) + '</span><span class="mono faint">' + esc(r.cat).toUpperCase() + ' · ' + r.kind.toUpperCase() + '</span></div></div></td>' +
+              '<td><span class="ini-conf"><span class="ini-conf__n ' + confCls(r.conf) + '">' + r.conf.toFixed(1) + '</span><span class="faint mono">R/10</span></span></td>' +
+              '<td><span class="row gap2">' + U.avatar(S.member(r.by).name, { cls: 'avatar--sm' }) + '<span>' + esc(S.member(r.by).name.split(' ')[0]) + '</span></span></td>' +
+              '<td class="mono faint">' + esc(r.when) + (r.fresh ? ' <span class="chip chip--mono chip--accent">UPDATED</span>' : '') + '</td>' +
               '<td class="td-right td-num muted">' + r.size + '</td>' +
-              '<td class="td-right"><div class="row gap1" style="justify-content:flex-end"><button class="btn btn--icon btn--ghost btn--sm" data-regen="' + r.id + '" title="Regenerate from latest data">' + w.icon('refresh', 13) + '</button><button class="btn btn--sm" data-dl="' + r.id + '">' + w.icon('upload', 13) + 'Download</button><button class="btn btn--icon btn--ghost btn--sm" data-more="' + r.id + '">' + w.icon('dots', 15) + '</button></div></td></tr>';
+              '<td class="td-right"><div class="row gap1"><button class="btn btn--icon btn--ghost btn--sm" data-regen="' + r.id + '" title="Regenerate from latest data">' + w.icon('refresh', 13) + '</button><button class="btn btn--sm" data-dl="' + r.id + '">' + w.icon('upload', 13) + 'Download</button><button class="btn btn--icon btn--ghost btn--sm" data-more="' + r.id + '">' + w.icon('dots', 15) + '</button></div></td></tr>';
           }).join('') + '</tbody></table>' : '') + '</div>';
     var rq = U.$('[data-rq]', root); if (rq) rq.addEventListener('input', function () { RST.q = this.value; render(root); var n = U.$('[data-rq]', root); if (n) { n.focus(); n.setSelectionRange(RST.q.length, RST.q.length); } });
     U.$$('[data-open]', root).forEach(function (tr) { tr.addEventListener('click', function (e) { if (e.target.closest('[data-dl],[data-more]')) return; var r = REPORTS.find(function (x) { return x.id === this.getAttribute('data-open'); }.bind(this)); U.fileViewer({ name: r.title + '.pdf', kind: 'pdf', size: r.size, by: S.member(r.by).name }); }); });

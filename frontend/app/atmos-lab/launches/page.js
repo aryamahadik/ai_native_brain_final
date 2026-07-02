@@ -122,7 +122,7 @@ export default function LaunchesPreview() {
   const ready = useLaunchesMock();
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         {ready && <LaunchesPage onOpenInitiative={() => {}} />}
       </div>
     </AtmosProvider>

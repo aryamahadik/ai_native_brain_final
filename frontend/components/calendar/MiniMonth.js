@@ -18,19 +18,19 @@ export default function MiniMonth({ value, onPick, rangeStart, rangeEnd }) {
   const inRange = (d) => rangeStart && rangeEnd && startOfDay(d) >= startOfDay(rangeStart) && startOfDay(d) < startOfDay(rangeEnd);
 
   return (
-    <div className="cal-mini">
-      <div className="cal-mini-hd">
-        <span className="cal-mini-title">{MONTHS[m]} {y}</span>
-        <div className="cal-mini-nav">
-          <IconButton variant="ghost" size="sm" icon="chevLeft" className="cal-mini-arrow" onClick={() => setView(addMonths(view, -1))} aria-label="Previous month" />
-          <IconButton variant="ghost" size="sm" icon="chevRight" className="cal-mini-arrow" onClick={() => setView(addMonths(view, 1))} aria-label="Next month" />
+    <div >
+      <div >
+        <span >{MONTHS[m]} {y}</span>
+        <div >
+          <IconButton variant="ghost" size="sm" icon="chevLeft"  onClick={() => setView(addMonths(view, -1))} aria-label="Previous month" />
+          <IconButton variant="ghost" size="sm" icon="chevRight"  onClick={() => setView(addMonths(view, 1))} aria-label="Next month" />
         </div>
       </div>
-      <div className="cal-mini-dow">{WEEKDAYS.map((d) => <span key={d}>{d[0]}</span>)}</div>
-      <div className="cal-mini-grid">
+      <div >{WEEKDAYS.map((d) => <span key={d}>{d[0]}</span>)}</div>
+      <div >
         {cells.map((d, i) => (
           <button type="button" key={i}
-            className={`cal-mini-cell${d.getMonth() !== m ? ' out' : ''}${sameDay(d, value) ? ' sel' : ''}${sameDay(d, today) ? ' today' : ''}${inRange(d) ? ' inrange' : ''}`}
+            
             onClick={() => onPick(addDays(startOfDay(d), 0))}>{d.getDate()}</button>
         ))}
       </div>

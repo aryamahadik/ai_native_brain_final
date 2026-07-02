@@ -60,14 +60,14 @@
     }).join('');
   }
   function chipHtml(c) {
-    return '<span class="tcode">' + (c.dot ? '<span class="tcode__dot" style="background:' + esc(c.dot) + '"></span>' : '') + esc(c.txt) + '</span>';
+    return '<span class="tcode">' + (c.dot ? '<span class="tcode__dot"></span>' : '') + esc(c.txt) + '</span>';
   }
   function favicon(dom) { return 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(dom) + '&sz=64'; }
   /* ----- legacy step output (chips/results/findings) ----- */
   function stepOut(s) {
     if (s.chips) return '<div class="tstep__out"><div class="tchip-row">' + s.chips.map(function (c) { return '<span class="tchip">' + esc(c) + '</span>'; }).join('') + '</div></div>';
     if (s.results) return '<div class="tstep__out">' + s.results.map(function (r) { return '<div class="tres">' + w.icon('link', 13) + '<span>' + esc(r.t) + '</span><span class="tres__d">' + esc(r.d) + '</span></div>'; }).join('') + '</div>';
-    if (s.findings) return '<div class="tstep__out">' + s.findings.map(function (f) { return '<div class="tfind"><span class="dot" style="margin-top:5px"></span><span>' + esc(f) + '</span></div>'; }).join('') + '</div>';
+    if (s.findings) return '<div class="tstep__out">' + s.findings.map(function (f) { return '<div class="tfind"><span class="dot"></span><span>' + esc(f) + '</span></div>'; }).join('') + '</div>';
     return '';
   }
   /* ===== step-specific output visualizers — each step kind gets its OWN way of
@@ -89,9 +89,9 @@
       case 'recall': // memory/conversation search → recalled snippets
         return '<div class="ro ro-recall">' + o.items.map(function (m) { return '<div class="ro-msg"><span class="ro-msg__who">' + esc(m.who) + '</span><span class="ro-msg__t">' + esc(m.t) + '</span><span class="ro-msg__meta">' + esc(m.meta) + '</span></div>'; }).join('') + '</div>';
       case 'matches': // grep → file:line matches with snippet
-        return '<div class="ro ro-matches">' + o.items.map(function (m) { return '<div class="ro-match"><span class="ro-match__f">' + (m.dot ? '<span class="tcode__dot" style="background:' + esc(m.dot) + '"></span>' : '') + esc(m.file) + '</span><code class="ro-match__c">' + esc(m.snip) + '</code></div>'; }).join('') + '</div>';
+        return '<div class="ro ro-matches">' + o.items.map(function (m) { return '<div class="ro-match"><span class="ro-match__f">' + (m.dot ? '<span class="tcode__dot"></span>' : '') + esc(m.file) + '</span><code class="ro-match__c">' + esc(m.snip) + '</code></div>'; }).join('') + '</div>';
       case 'code': // read → a code region with line numbers
-        return '<div class="ro ro-code"><div class="ro-code__h">' + (o.dot ? '<span class="tcode__dot" style="background:' + esc(o.dot) + '"></span>' : '') + esc(o.file) + '</div><pre class="ro-code__b">' + o.lines.map(function (l) { return '<span class="ro-code__ln">' + esc(l.n) + '</span>' + esc(l.t) + (l.hi ? '' : ''); }).join('\n') + '</pre></div>';
+        return '<div class="ro ro-code"><div class="ro-code__h">' + (o.dot ? '<span class="tcode__dot"></span>' : '') + esc(o.file) + '</div><pre class="ro-code__b">' + o.lines.map(function (l) { return '<span class="ro-code__ln">' + esc(l.n) + '</span>' + esc(l.t) + (l.hi ? '' : ''); }).join('\n') + '</pre></div>';
       case 'bash': // run_bash → a terminal block
         return '<div class="ro ro-bash"><div class="ro-bash__cmd"><span class="ro-bash__p">$</span>' + esc(o.cmd) + '</div>' + (o.out ? '<div class="ro-bash__out">' + o.out.map(esc).join('<br>') + '</div>' : '') + (o.exit != null ? '<div class="ro-bash__exit">exit ' + esc(o.exit) + '</div>' : '') + '</div>';
       case 'repo': // clone_repo → a repo card
@@ -103,9 +103,9 @@
       case 'finding': // a grounded finding with its evidence
         return '<div class="ro ro-finding">' + w.icon('star', 13) + '<div><div class="ro-finding__t">' + esc(o.t) + '</div>' + (o.src ? '<div class="ro-finding__s">' + esc(o.src) + '</div>' : '') + '</div></div>';
       case 'ocr': // OCR → extracted page blocks preview
-        return '<div class="ro ro-ocr">' + roHead('file', o.label || 'Extracted blocks') + '<div class="ro-ocr__pages">' + o.pages.map(function (pg) { return '<div class="ro-ocr__pg">' + pg.map(function (wd) { return '<i style="width:' + wd + '%"></i>'; }).join('') + '</div>'; }).join('') + '</div></div>';
+        return '<div class="ro ro-ocr">' + roHead('file', o.label || 'Extracted blocks') + '<div class="ro-ocr__pages">' + o.pages.map(function (pg) { return '<div class="ro-ocr__pg">' + pg.map(function (wd) { return '<i></i>'; }).join('') + '</div>'; }).join('') + '</div></div>';
       case 'bars': // breakdown → horizontal bar list
-        return '<div class="ro ro-barlist">' + (o.label ? roHead('chart', o.label) : '') + o.items.map(function (b) { return '<div class="ro-bar"><span>' + esc(b.l) + '</span><i style="width:' + b.pct + '%"></i><b>' + esc(b.v) + '</b></div>'; }).join('') + '</div>';
+        return '<div class="ro ro-barlist">' + (o.label ? roHead('chart', o.label) : '') + o.items.map(function (b) { return '<div class="ro-bar"><span>' + esc(b.l) + '</span><i></i><b>' + esc(b.v) + '</b></div>'; }).join('') + '</div>';
       case 'funnel': // PPR recall → node reduction
         return '<div class="ro ro-funnel"><span class="ro-funnel__a">' + esc(o.from) + '</span>' + w.icon('arrowR', 14) + '<span class="ro-funnel__b">' + esc(o.to) + '</span><span class="ro-funnel__l">' + esc(o.l || 'nodes kept') + '</span></div>';
       case 'hyps': // hypotheses → ranked list with confidence
@@ -136,7 +136,7 @@
       var wd = s.widget;
       out += '<div class="twidget"><div class="twidget__h">' + w.icon('grid', 12) + esc(wd.title) + '</div>' +
         (wd.kpis ? '<div class="tkpis">' + wd.kpis.map(function (k) { return '<div class="tkpi"><b>' + esc(k.v) + '</b><span>' + esc(k.l) + '</span></div>'; }).join('') + '</div>' : '') +
-        (wd.bars ? '<div class="tbars">' + wd.bars.map(function (b) { return '<div class="tbar"><span>' + esc(b.l) + '</span><i style="width:' + b.pct + '%"></i><b>' + esc(b.v) + '</b></div>'; }).join('') + '</div>' : '') +
+        (wd.bars ? '<div class="tbars">' + wd.bars.map(function (b) { return '<div class="tbar"><span>' + esc(b.l) + '</span><i></i><b>' + esc(b.v) + '</b></div>'; }).join('') + '</div>' : '') +
       '</div>';
     }
     if (s.out) out += outBox(s.out);
@@ -183,7 +183,7 @@
         '<span class="trace__title">' + (live ? (opts.liveLabel || 'Reasoning') : 'Reasoned across ' + steps.length + ' steps') + '</span>' +
         (live ? '<span class="thinking"><i></i><i></i><i></i></span>' : '') +
         '<span class="trace__meta">' + (live ? 'LIVE' : (total / 1000).toFixed(1) + 'S · ' + steps.length + ' STEPS') + '</span>' + w.icon('chevDown', 14) + '</div>' +
-      '<div class="trace__body" data-tracebody style="' + (open ? '' : 'display:none') + '">' +
+      '<div class="trace__body" data-tracebody>' +
         (route ? routeHtml(route) : '') +
         steps.map(function (s) { return stepHtml(s, s.state || 'done', open); }).join('') + '</div></div>';
   }
@@ -222,13 +222,13 @@
         '<button class="btn btn--icon btn--ghost btn--sm" data-railtoggle title="Collapse panel">' + w.icon('chevRight', 15) + '</button></div>' +
       railSec('CONNECTED SOURCES', '<span class="chip chip--mono">4</span>',
         [['Stripe', '2m'], ['Sentry', '5m'], ['Zendesk', '12m'], ['Notion', '1h']].map(function (s) {
-          return '<div class="src-row" data-source="' + esc(s[0]) + '" title="Open ' + esc(s[0]) + ' nodes in Data" style="display:flex;align-items:center;gap:8px;padding:6px 4px;margin:0 -4px;border-radius:var(--r-sm);cursor:pointer">' + U.brandLogo(s[0], 18) + '<span style="font-size:var(--t-xs);color:var(--text)">' + s[0] + '</span><span class="status none" style="margin-left:auto;font-size:9px"><span class="dot dot--success"></span>' + s[1] + '</span>' + w.icon('arrowR', 12) + '</div>';
+          return '<div class="src-row" data-source="' + esc(s[0]) + '" title="Open ' + esc(s[0]) + ' nodes in Data">' + U.brandLogo(s[0], 18) + '<span>' + s[0] + '</span><span class="status none"><span class="dot dot--success"></span>' + s[1] + '</span>' + w.icon('arrowR', 12) + '</div>';
         }).join('')) +
       (lastAns && lastAns.cites ? railSec('PROVENANCE', '<span class="chip chip--mono">' + lastAns.cites.length + '</span>',
-        lastAns.cites.map(function (c) { return '<div class="tres" data-fileopen="' + esc(c.src) + '" style="margin-bottom:6px;cursor:pointer">' + U.fileBadge(c.src.split('.').pop(), 22) + '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(c.src) + '</span><span class="tres__d">' + esc(c.loc) + '</span></div>'; }).join('')) : '') +
+        lastAns.cites.map(function (c) { return '<div class="tres" data-fileopen="' + esc(c.src) + '">' + U.fileBadge(c.src.split('.').pop(), 22) + '<span>' + esc(c.src) + '</span><span class="tres__d">' + esc(c.loc) + '</span></div>'; }).join('')) : '') +
       railSec('SUGGESTED FOLLOW-UPS', '',
         ['Draft remediation for Amberline §7.2', 'Which initiative owns each fix?', 'Compare to last quarter’s review'].map(function (q) {
-          return '<div class="suggest__card" data-ask="' + esc(q) + '" style="margin-bottom:8px"><div class="row gap2" style="font-size:var(--t-xs);color:var(--text-2)">' + w.icon('arrowR', 13) + esc(q) + '</div></div>';
+          return '<div class="suggest__card" data-ask="' + esc(q) + '"><div class="row gap2">' + w.icon('arrowR', 13) + esc(q) + '</div></div>';
         }).join('')) +
       '</aside>';
   }
@@ -264,14 +264,14 @@
     }
   }
   function emptyChat() {
-    return '<div style="padding-top:8vh"><div class="row gap3" style="margin-bottom:6px"><span class="msg__avatar" style="width:30px;height:30px"><i style="width:12px;height:12px"></i></span><h2 style="font-size:22px">Ask Atmos anything</h2></div>' +
-      '<p class="lead" style="margin-bottom:4px">Every answer reasons across your connected sources and traces back to provenance.</p>' +
+    return '<div><div class="row gap3"><span class="msg__avatar"><i></i></span><h2>Ask Atmos anything</h2></div>' +
+      '<p class="lead">Every answer reasons across your connected sources and traces back to provenance.</p>' +
       '<div class="suggest">' + [
         ['Any clauses in our vendor contracts that conflict with our standard terms?', 'web_search · read · analyze'],
         ['What drove the Q3 churn spike?', 'brain · analyze · reason'],
         ['Summarize open SOC-2 control gaps', 'read · synthesize'],
         ['Which initiatives are decision-ready?', 'brain · compute']
-      ].map(function (s) { return '<div class="suggest__card" data-ask="' + esc(s[0]) + '"><div style="font-size:var(--t-sm);color:var(--text);font-weight:500;line-height:1.4">' + esc(s[0]) + '</div><div class="tstep__tool" style="margin-top:7px">' + esc(s[1]) + '</div></div>'; }).join('') + '</div></div>';
+      ].map(function (s) { return '<div class="suggest__card" data-ask="' + esc(s[0]) + '"><div>' + esc(s[0]) + '</div><div class="tstep__tool">' + esc(s[1]) + '</div></div>'; }).join('') + '</div></div>';
   }
 
   function wire(root, thread) {
@@ -535,8 +535,8 @@
     var lastAns = null; (thread.messages || []).forEach(function (m) { if (m.role === 'assistant') lastAns = m; });
     var c = lastAns && lastAns.cites ? lastAns.cites.find(function (x) { return String(x.n) === String(n); }) : null;
     U.drawer({ eyebrow: 'CITATION [' + n + ']', title: c ? c.src : 'Source ' + n, body:
-      '<div class="col gap4"><div class="card card--fill card--pad"><div class="eyebrow" style="margin-bottom:8px">EXTRACTED PASSAGE · ' + (c ? esc(c.loc) : '') + '</div>' +
-      '<p style="font-size:var(--t-sm);line-height:1.6;color:var(--text)">“…liability of the Provider shall not exceed the fees paid in the preceding three (3) months…”</p></div>' +
+      '<div class="col gap4"><div class="card card--fill card--pad"><div class="eyebrow">EXTRACTED PASSAGE · ' + (c ? esc(c.loc) : '') + '</div>' +
+      '<p>“…liability of the Provider shall not exceed the fees paid in the preceding three (3) months…”</p></div>' +
       '<div class="status"><span class="dot dot--success"></span>Grounded · matched to standard-terms floor</div>' +
       '<button class="btn btn--pill">Open in Data ' + w.icon('arrowR', 13) + '</button></div>' });
   }
@@ -643,20 +643,20 @@
     var recent = S.state.threads.filter(function (t) { return !t.pinned && hit(t); });
     function row(t) {
       var prev = previewOf(t);
-      return '<div class="chatthread-wrap" style="position:relative">' +
+      return '<div class="chatthread-wrap">' +
         '<a class="chatthread ' + (t.id === cur ? 'chatthread--active' : '') + '" href="#/chat/' + t.id + '">' +
         '<div class="chatthread__b"><div class="chatthread__top"><span class="chatthread__t">' + esc(t.title) + '</span><span class="chatthread__time">' + esc(t.when) + '</span></div>' +
         '<div class="chatthread__prev">' + esc(prev.slice(0, 72)) + '</div></div></a>' +
-        '<button class="btn btn--icon btn--ghost btn--sm" data-tmenu="' + t.id + '" title="Options" style="position:absolute;right:5px;top:5px">' + w.icon('dots', 14) + '</button></div>';
+        '<button class="btn btn--icon btn--ghost btn--sm" data-tmenu="' + t.id + '" title="Options">' + w.icon('dots', 14) + '</button></div>';
     }
     var anyHit = pinned.length || recent.length;
     el.innerHTML = U.subnavShell({
       sub: 'AI WORKSPACE', title: 'Chat',
       actions: '<a class="btn btn--icon btn--ghost btn--sm" href="#/chat" title="New thread">' + w.icon('plus', 15) + '</a>',
-      body: '<div class="search" style="margin:4px 4px 8px;position:relative">' + w.icon('search', 13) + '<input class="input" data-tq placeholder="Search chats…" value="' + esc(CHATST.tq || '') + '">' + (CHATST.tq ? '<button class="btn btn--icon btn--ghost btn--sm" data-tqclear title="Clear">' + w.icon('x', 12) + '</button>' : '') + '</div>' +
+      body: '<div class="search">' + w.icon('search', 13) + '<input class="input" data-tq placeholder="Search chats…" value="' + esc(CHATST.tq || '') + '">' + (CHATST.tq ? '<button class="btn btn--icon btn--ghost btn--sm" data-tqclear title="Clear">' + w.icon('x', 12) + '</button>' : '') + '</div>' +
         (anyHit ? ((pinned.length ? '<div class="subnav__group">Pinned</div>' + pinned.map(row).join('') : '') +
           (recent.length ? '<div class="subnav__group">Recent</div>' + recent.map(row).join('') : ''))
-          : '<div class="empty" style="padding:24px 8px"><p class="faint" style="font-size:var(--t-sm)">No chats match “' + esc(CHATST.tq) + '”.</p></div>')
+          : '<div class="empty"><p class="faint">No chats match “' + esc(CHATST.tq) + '”.</p></div>')
     });
     var tq = U.$('[data-tq]', el); if (tq) tq.addEventListener('input', function () { CHATST.tq = this.value; w.SUBNAV.chat(el, arg); var n = U.$('[data-tq]', el); if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch (e) {} } });
     var tqc = U.$('[data-tqclear]', el); if (tqc) tqc.addEventListener('click', function () { CHATST.tq = ''; w.SUBNAV.chat(el, arg); var n = U.$('[data-tq]', el); if (n) n.focus(); });

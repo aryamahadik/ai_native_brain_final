@@ -29,20 +29,20 @@ export default function ChatNav({
     const hasUnread = (u.unread || 0) > 0 && !isActive;
     const p = previews[key];
     return (
-      <div key={c.id} className={`lcn-row ${isActive ? 'lcn-active' : ''} ${hasUnread ? 'lcn-unread' : ''}`}
+      <div key={c.id} 
         onClick={() => onSelectChannel(c)}>
-        <span className="lcn-av"><ChannelTile channel={c} /></span>
-        <span className="lcn-main">
-          <span className="lcn-top">
-            <span className="lcn-name">{c.name}</span>
-            <span className="lcn-time">{fmtShort(p ? p.created_at : c.last_message_at)}</span>
+        <span ><ChannelTile channel={c} /></span>
+        <span >
+          <span >
+            <span >{c.name}</span>
+            <span >{fmtShort(p ? p.created_at : c.last_message_at)}</span>
           </span>
-          <span className="lcn-last">{previewLine(p, rosterMap, true)}</span>
+          <span >{previewLine(p, rosterMap, true)}</span>
         </span>
-        {hasUnread && <Badge accent className="lcn-badge">{u.unread > 99 ? '99+' : u.unread}</Badge>}
+        {hasUnread && <Badge accent >{u.unread > 99 ? '99+' : u.unread}</Badge>}
         {isAdmin && (
-          <span className="lcn-row-actions" onClick={(e) => e.stopPropagation()}>
-            <IconButton variant="ghost" size="sm" className="lcn-mini" title="Delete channel"
+          <span  onClick={(e) => e.stopPropagation()}>
+            <IconButton variant="ghost" size="sm"  title="Delete channel"
               icon={<Icon name="trash" size={14} />}
               onClick={async () => {
                 if (await confirmDialog(`Delete #${c.name}? All its messages are removed.`, { title: 'Delete channel', confirmLabel: 'Delete', danger: true })) onDeleteChannel(c.id);
@@ -64,20 +64,20 @@ export default function ChatNav({
     const status = peer ? (presence[peer] || 'offline') : null;
     const p = previews[key];
     return (
-      <div key={r.id} className={`lcn-row ${isActive ? 'lcn-active' : ''} ${hasUnread ? 'lcn-unread' : ''}`}
+      <div key={r.id} 
         onClick={() => onSelectRoom(r)}>
-        <span className="lcn-av">
+        <span >
           <Avatar name={title} id={r.id} avatar={peerU.avatar} seed={peerU.email || title} size={30}
             status={r.kind === 'dm' ? status : undefined} group={r.kind === 'group'} />
         </span>
-        <span className="lcn-main">
-          <span className="lcn-top">
-            <span className="lcn-name">{title}</span>
-            <span className="lcn-time">{fmtShort(p ? p.created_at : r.last_message_at)}</span>
+        <span >
+          <span >
+            <span >{title}</span>
+            <span >{fmtShort(p ? p.created_at : r.last_message_at)}</span>
           </span>
-          <span className="lcn-last">{previewLine(p, rosterMap, r.kind === 'group')}</span>
+          <span >{previewLine(p, rosterMap, r.kind === 'group')}</span>
         </span>
-        {hasUnread && <Badge accent className="lcn-badge">{u.unread > 99 ? '99+' : u.unread}</Badge>}
+        {hasUnread && <Badge accent >{u.unread > 99 ? '99+' : u.unread}</Badge>}
       </div>
     );
   };
@@ -91,19 +91,19 @@ export default function ChatNav({
   const fresh = Object.values(rosterMap).filter((x) => x.id && x.id !== me && !roomPeerIds.has(x.id));
 
   return (
-    <div className="lcn">
-      <div className="lcn-head">
-        <div className="lcn-title">
-          <span className="lcn-sub">{workspaceName || 'Team'}</span>
-          <span className="lcn-t">Live chat</span>
+    <div >
+      <div >
+        <div >
+          <span >{workspaceName || 'Team'}</span>
+          <span >Live chat</span>
         </div>
-        <div className="lcn-actions">
-          {isAdmin && <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="New channel" icon={<Icon name="hashplus" size={16} />} onClick={() => onCreateChannel()} />}
-          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="New message" icon={<Icon name="compose" size={16} />} onClick={onNewConversation} />
+        <div >
+          {isAdmin && <IconButton variant="ghost" size="sm"  title="New channel" icon={<Icon name="hashplus" size={16} />} onClick={() => onCreateChannel()} />}
+          <IconButton variant="ghost" size="sm"  title="New message" icon={<Icon name="compose" size={16} />} onClick={onNewConversation} />
         </div>
       </div>
-      <div className="lcn-scroll">
-        <div className="lcn-group">Channels</div>
+      <div >
+        <div >Channels</div>
         {uncategorized.map(ChannelRow)}
         {categories.map((cat) => {
           const list = byCat(cat.id);
@@ -111,31 +111,31 @@ export default function ChatNav({
           const isCol = collapsed.has(cat.id);
           return (
             <div key={cat.id}>
-              <div className="lcn-group lcn-group--cat" onClick={() => toggle(cat.id)}>
-                <Icon name="chevron" size={11} className={`lcn-chevron ${isCol ? 'lcn-collapsed' : ''}`} />
+              <div  onClick={() => toggle(cat.id)}>
+                <Icon name="chevron" size={11}  />
                 {cat.name}
               </div>
               {(isCol ? list.filter((c) => (unread[`channel:${c.id}`] || {}).unread > 0 || activeKey === `channel:${c.id}`) : list).map(ChannelRow)}
             </div>
           );
         })}
-        {!channels.length && <div className="lcn-note">No channels yet{isAdmin ? ' — create one with the # button above.' : '.'}</div>}
+        {!channels.length && <div >No channels yet{isAdmin ? ' — create one with the # button above.' : '.'}</div>}
 
-        <div className="lcn-group" style={{ marginTop: 10 }}>Direct messages</div>
+        <div  >Direct messages</div>
         {(rooms || []).map(RoomRow)}
-        {!rooms.length && <div className="lcn-note">No conversations yet — message a teammate below.</div>}
+        {!rooms.length && <div >No conversations yet — message a teammate below.</div>}
 
         {fresh.length > 0 && (
           <>
-            <div className="lcn-group" style={{ marginTop: 10 }}>Teammates</div>
+            <div  >Teammates</div>
             {fresh.map((u) => (
-              <div key={u.id} className="lcn-row" onClick={() => onSelectRoom({ _peer: u.id })}>
-                <span className="lcn-av">
+              <div key={u.id}  onClick={() => onSelectRoom({ _peer: u.id })}>
+                <span >
                   <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} status={presence[u.id] || 'offline'} />
                 </span>
-                <span className="lcn-main">
-                  <span className="lcn-top"><span className="lcn-name">{u.name}</span></span>
-                  <span className="lcn-last">Start a conversation</span>
+                <span >
+                  <span ><span >{u.name}</span></span>
+                  <span >Start a conversation</span>
                 </span>
               </div>
             ))}

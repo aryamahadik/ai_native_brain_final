@@ -3,7 +3,6 @@
 import { Avatar } from '@/lib/avatars';
 import { openUserProfile } from '@/lib/userProfile';
 import StatusDot from '@/components/StatusDot';
-import './profile/profile.css';
 
 // A drop-in for <Avatar> that represents a REAL workspace user: clicking it opens that user's
 // profile card (name · title · role · email · joined · bio · Send message), and it shows that user's
@@ -15,12 +14,12 @@ export default function UserAvatar({ user, size = 40, rounded = true, className,
   const u = user || {};
   const inner = (
     <Avatar id={u.avatar} seed={u.email || u.name || u.id} size={size} rounded={rounded}
-            className={className} style={style} title={title || u.name} />
+              title={title || u.name} />
   );
   if (!u.id) return inner;
   const open = (e) => { e.preventDefault(); e.stopPropagation(); openUserProfile(u); };
   return (
-    <span role="button" tabIndex={0} className={`user-av${rounded ? '' : ' user-av--sq'}`}
+    <span role="button" tabIndex={0} 
           onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}
           aria-label={`View ${u.name || 'profile'}`} title={title || u.name || 'View profile'}>
       {inner}

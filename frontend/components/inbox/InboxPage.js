@@ -1,11 +1,4 @@
 'use client';
-// Inbox — notification center, re-skinned onto atmos-ui (Path A: data/state/handlers
-// UNCHANGED, only presentation swapped). Adopts app3's Inbox design language: the
-// `.inbox-split` two-pane shell (SubnavShell folder rail · `.inbox-list-col` list ·
-// `.nread` centered reading pane), tinted `.nmedal` medallions, `.ntag` type tags,
-// per-kind hero cards (`.nhero`/`.nstats`/`.nquote`/`.nprops`/`.nrow`), atmos Gauge for
-// signal confidence, BrandLogo for integration tools, Avatar for people, atmos Buttons.
-// Scoped under `.atmos-ui`; structural layout classes live in atmos.generated.css.
 
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toast } from '@/lib/notify';
@@ -19,7 +12,6 @@ import {
   Button, Avatar, BrandLogo, Gauge, Spark,
   EmptyState, Skeleton, Icon,
 } from '@/components/atmos-ui';
-import './inbox.css';
 
 // ── taxonomy (keep in sync with backend `kind` values) ───────────────────────
 const MEETING_KINDS = new Set([
@@ -85,12 +77,12 @@ function relTime(ts) {
 function PersonAvatar({ person, size = 32 }) {
   const p = person || {};
   const seed = p.name || p.id || p.email || '?';
-  return <Avatar name={seed} size={size <= 20 ? 'xs' : size <= 26 ? 'sm' : 'md'} style={{ width: size, height: size }} />;
+  return <Avatar name={seed} size={size <= 20 ? 'xs' : size <= 26 ? 'sm' : 'md'}  />;
 }
 
 function SystemAvatar({ size = 32 }) {
   return (
-    <span className="nmedal nmedal--neutral" style={{ width: size, height: size, borderRadius: size <= 22 ? 6 : 9 }}>
+    <span  >
       <Icon name="spark" size={Math.round(size * 0.55)} />
     </span>
   );
@@ -106,7 +98,7 @@ function ActorAvatar({ n, size = 32 }) {
 function Medal({ type, size = 'md' }) {
   const cls = `nmedal nmedal--${type.tint || 'neutral'}${size === 'lg' ? ' nhead__medal' : size === 'xs' ? ' nmedal--xs' : ''}`;
   const dim = size === 'lg' ? 54 : size === 'xs' ? 22 : 34;
-  return <span className={cls} style={size === 'md' ? { width: dim, height: dim } : undefined}><Icon name={type.icon} size={size === 'lg' ? 20 : 15} /></span>;
+  return <span  ><Icon name={type.icon} size={size === 'lg' ? 20 : 15} /></span>;
 }
 
 // ── list row ──────────────────────────────────────────────────────────────────
@@ -114,20 +106,20 @@ function InboxItemRow({ n, active, onClick }) {
   const t = resolveType(n.kind);
   return (
     <div
-      className={`inbox-item${!n.read ? ' inbox-item--unread' : ''}${active ? ' inbox-item--active' : ''}`}
+      
       onClick={onClick}
       role="button"
       tabIndex={0}
     >
-      <span className="inbox-item__icon nmedal"><Icon name={t.icon} size={15} /></span>
-      <div className="inbox-item__body">
-        <div className="inbox-item__top">
-          {!n.read ? <span className="dot dot--accent" /> : null}
-          <span className={`ntag ntag--${t.tint}`}>{t.label}</span>
-          <span className="inbox-item__when">{relTime(n.created_at)}</span>
+      <span ><Icon name={t.icon} size={15} /></span>
+      <div >
+        <div >
+          {!n.read ? <span  /> : null}
+          <span >{t.label}</span>
+          <span >{relTime(n.created_at)}</span>
         </div>
-        <div className="inbox-item__t" style={{ marginTop: 3 }}>{n.title || t.label}</div>
-        {n.body ? <div className="inbox-item__sub">{n.body}</div> : null}
+        <div  >{n.title || t.label}</div>
+        {n.body ? <div >{n.body}</div> : null}
       </div>
     </div>
   );
@@ -136,13 +128,13 @@ function InboxItemRow({ n, active, onClick }) {
 // ── reading-pane heroes ─────────────────────────────────────────────────────────
 function StatTriplet({ rows }) {
   return (
-    <div className="row gap5 nstats">
+    <div >
       {rows.map((r, i) => (
-        <div key={r.label} className="row gap5" style={{ alignItems: 'flex-start' }}>
-          {i > 0 ? <span className="vline" style={{ height: 38 }} /> : null}
-          <div className="col gap1">
-            <span className="metric__label">{r.label}</span>
-            <span className={`metric__value${r.accent ? ' metric__value--accent' : ''}`} style={{ fontSize: 24 }}>{r.v}</span>
+        <div key={r.label}  >
+          {i > 0 ? <span   /> : null}
+          <div >
+            <span >{r.label}</span>
+            <span  >{r.v}</span>
           </div>
         </div>
       ))}
@@ -154,10 +146,10 @@ function MeetingHero({ n }) {
   const m = n.meta || {};
   const items = m.action_items || [];
   return (
-    <div className="card card--pad nhero">
-      <div className="row between" style={{ marginBottom: 12 }}>
-        <span className="eyebrow">CAPTURED FROM MEETING</span>
-        {m.dur ? <span className="status" style={{ fontSize: 'var(--t-xs)' }}><Icon name="clock" size={13} />{m.dur}</span> : null}
+    <div >
+      <div  >
+        <span >CAPTURED FROM MEETING</span>
+        {m.dur ? <span  ><Icon name="clock" size={13} />{m.dur}</span> : null}
       </div>
       <StatTriplet rows={[
         { label: 'Action items', v: m.actions ?? items.length ?? 0 },
@@ -165,11 +157,11 @@ function MeetingHero({ n }) {
         { label: 'Decisions', v: m.decisions ?? 0 },
       ]} />
       {items.length ? (
-        <div className="nlist" style={{ marginTop: 14 }}>
+        <div  >
           {items.map((a, i) => (
-            <div key={i} className="nrow">
-              <span className="nrow__t">{a.t}</span>
-              <span className={`chip chip--mono${a.routed ? ' chip--ok' : ''}`}>{a.routed ? 'ROUTED' : 'OPEN'}</span>
+            <div key={i} >
+              <span >{a.t}</span>
+              <span >{a.routed ? 'ROUTED' : 'OPEN'}</span>
             </div>
           ))}
         </div>
@@ -183,25 +175,25 @@ function MentionHero({ n, reply, onReplyChange, onReplySend, replyBusy }) {
   const quote = m.quote || n.body;
   return (
     <>
-      <div className="card card--pad nhero nquote">
-        <div className="row gap2" style={{ marginBottom: 8 }}>
+      <div >
+        <div  >
           <ActorAvatar n={n} size={28} />
-          <div className="col gap1" style={{ gap: 1 }}>
-            <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{n.actor?.name || 'Someone'}</span>
-            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>in #{m.thread || m.channel_name || 'thread'} · {relTime(n.created_at)} ago</span>
+          <div  >
+            <span  >{n.actor?.name || 'Someone'}</span>
+            <span  >in #{m.thread || m.channel_name || 'thread'} · {relTime(n.created_at)} ago</span>
           </div>
         </div>
-        <p className="nquote__body">{quote}</p>
+        <p >{quote}</p>
       </div>
-      <div className="col gap2" style={{ marginBottom: 16 }}>
+      <div  >
         <textarea
-          className="textarea"
+          
           rows={3}
           placeholder="Write a reply…"
           value={reply}
           onChange={(e) => onReplyChange(e.target.value)}
         />
-        <Button variant="accent" pill icon="share" disabled={!reply.trim() || replyBusy} onClick={onReplySend} style={{ alignSelf: 'flex-start' }}>
+        <Button variant="accent" pill icon="share" disabled={!reply.trim() || replyBusy} onClick={onReplySend} >
           {replyBusy ? 'Sending…' : 'Send reply'}
         </Button>
       </div>
@@ -214,21 +206,21 @@ function SignalHero({ n }) {
   const conf = m.conf ?? 0.74;
   const threshold = m.threshold ?? 0.7;
   return (
-    <div className="card card--pad nhero row gap5" style={{ alignItems: 'center' }}>
+    <div  >
       <Gauge value={conf} size={120} label="CONFIDENCE" display={conf.toFixed(2)} />
-      <div className="col gap2" style={{ flex: 1 }}>
-        <div className="col gap1">
-          <span className="eyebrow">THRESHOLD</span>
-          <span className="strong">Crossed {threshold.toFixed(2)} — now {conf.toFixed(2)}</span>
+      <div  >
+        <div >
+          <span >THRESHOLD</span>
+          <span >Crossed {threshold.toFixed(2)} — now {conf.toFixed(2)}</span>
         </div>
         {m.solution ? (
-          <div className="col gap1">
-            <span className="eyebrow">SUBJECT</span>
+          <div >
+            <span >SUBJECT</span>
             <span>{m.solution}</span>
           </div>
         ) : null}
         {m.ready !== false ? (
-          <span className="pill-flag pill-flag--accent"><Icon name="check" size={12} />Decision-ready</span>
+          <span ><Icon name="check" size={12} />Decision-ready</span>
         ) : null}
       </div>
     </div>
@@ -239,19 +231,19 @@ function DecisionHero({ n }) {
   const m = n.meta || {};
   const conf = m.conf ?? 0.78;
   return (
-    <div className="card card--pad nhero">
-      <div className="row between" style={{ marginBottom: 12 }}>
-        <span className="eyebrow">RECOMMENDED SOLUTION</span>
-        <span className="chip chip--mono">{m.options || 1} CANDIDATES SCORED</span>
+    <div >
+      <div  >
+        <span >RECOMMENDED SOLUTION</span>
+        <span >{m.options || 1} CANDIDATES SCORED</span>
       </div>
-      <div className="row between" style={{ alignItems: 'center' }}>
-        <div className="col gap1">
-          <span className="strong" style={{ fontSize: 16 }}>{m.solution || n.title}</span>
-          <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Clears the decision bar — approve to generate Act tasks.</span>
+      <div  >
+        <div >
+          <span  >{m.solution || n.title}</span>
+          <span  >Clears the decision bar — approve to generate Act tasks.</span>
         </div>
-        <div className="col gap1" style={{ alignItems: 'flex-end', flex: 'none' }}>
-          <span className="metric__value metric__value--accent" style={{ fontSize: 30 }}>{conf.toFixed(2)}</span>
-          <span className="metric__label">CONFIDENCE</span>
+        <div  >
+          <span  >{conf.toFixed(2)}</span>
+          <span >CONFIDENCE</span>
         </div>
       </div>
     </div>
@@ -261,22 +253,22 @@ function DecisionHero({ n }) {
 function TaskHero({ n }) {
   const m = n.meta || {};
   return (
-    <div className={`card card--pad nhero${m.atrisk ? ' nhero--risk' : ''}`}>
-      {m.atrisk ? <div className="nbanner nbanner--risk"><Icon name="flag" size={13} />At risk — scheduled finish is past the committed date.</div> : null}
-      <div className="nprops">
-        <div className="nprop"><span className="nprop__k">Status</span><span className="nprop__v"><span className="status-pill">{m.status || 'In Progress'}</span></span></div>
-        <div className="nprop">
-          <span className="nprop__k">Assignee</span>
-          <span className="nprop__v row gap1" style={{ alignItems: 'center' }}>
+    <div >
+      {m.atrisk ? <div ><Icon name="flag" size={13} />At risk — scheduled finish is past the committed date.</div> : null}
+      <div >
+        <div ><span >Status</span><span ><span >{m.status || 'In Progress'}</span></span></div>
+        <div >
+          <span >Assignee</span>
+          <span  >
             {m.assignee ? <><Avatar name={m.assignee} size="xs" /><span>{m.assignee}</span></> : <span>—</span>}
           </span>
         </div>
-        <div className="nprop"><span className="nprop__k">Due</span><span className="nprop__v mono">{m.due || '—'}</span></div>
+        <div ><span >Due</span><span >{m.due || '—'}</span></div>
         {m.blocker ? (
-          <div className="nprop nprop--danger">
-            <span className="nprop__k">Blocked by</span>
-            <span className="nprop__v">
-              {m.blocker.code ? <span className="ent-code">{m.blocker.code}</span> : null} <span>{m.blocker.name || m.blocker.code}</span>
+          <div >
+            <span >Blocked by</span>
+            <span >
+              {m.blocker.code ? <span >{m.blocker.code}</span> : null} <span>{m.blocker.name || m.blocker.code}</span>
             </span>
           </div>
         ) : null}
@@ -291,19 +283,19 @@ function LaunchHero({ n }) {
   const col = good ? 'var(--success)' : 'var(--danger)';
   const series = m.series || [12, 14, 16, 18, 21];
   return (
-    <div className="card card--pad nhero">
-      <div className="row between" style={{ marginBottom: 10 }}>
-        <span className="eyebrow">POST-SHIP METRIC</span>
-        <span className="pill-flag" style={{ color: col }}>
+    <div >
+      <div  >
+        <span >POST-SHIP METRIC</span>
+        <span  >
           <Icon name={good ? 'arrowUp' : 'arrowDn'} size={12} />{good ? 'Improving' : 'Regressing'}
         </span>
       </div>
-      <div className="row between" style={{ alignItems: 'flex-end' }}>
-        <div className="col gap1">
-          <span className="strong" style={{ fontSize: 15 }}>{m.metric || 'Metric'}</span>
-          <span className="metric__value" style={{ fontSize: 28, color: col }}>{m.delta || ''}</span>
+      <div  >
+        <div >
+          <span  >{m.metric || 'Metric'}</span>
+          <span  >{m.delta || ''}</span>
         </div>
-        <div style={{ flex: 'none' }}><Spark values={series} w={180} h={48} color={col} /></div>
+        <div ><Spark values={series} w={180} h={48} color={col} /></div>
       </div>
     </div>
   );
@@ -319,14 +311,14 @@ function IntegrationHero({ n }) {
   };
   const s = map[st] || map.error;
   return (
-    <div className="card card--pad nhero row gap2" style={{ alignItems: 'center' }}>
-      <span className="nlogo"><BrandLogo name={m.tool || 'Datadog'} size={30} /></span>
-      <div className="col gap1" style={{ flex: 1 }}>
-        <div className="row gap2" style={{ alignItems: 'center' }}>
-          <span className="strong">{m.tool || n.title}</span>
-          <span className="pill-flag" style={{ color: s.c }}><span className="dot" style={{ background: s.c }} />{s.t}</span>
+    <div  >
+      <span ><BrandLogo name={m.tool || 'Datadog'} size={30} /></span>
+      <div  >
+        <div  >
+          <span >{m.tool || n.title}</span>
+          <span  ><span   />{s.t}</span>
         </div>
-        <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{m.detail || n.body}</span>
+        <span  >{m.detail || n.body}</span>
       </div>
     </div>
   );
@@ -335,15 +327,15 @@ function IntegrationHero({ n }) {
 function DigestHero({ n }) {
   const stats = (n.meta || {}).stats || [];
   return (
-    <div className="card card--pad nhero">
-      <div className="row between" style={{ marginBottom: 6 }}>
-        <span className="eyebrow">SINCE YOU WERE AWAY</span>
+    <div >
+      <div  >
+        <span >SINCE YOU WERE AWAY</span>
       </div>
-      <div className="nlist">
+      <div >
         {stats.map((s, i) => (
-          <a key={i} className="nrow nrow--link" href={s.route || '#'} onClick={(e) => { if (s.route) { e.preventDefault(); window.location.hash = s.route; } }}>
-            <span className={`metric__value${s.accent ? ' metric__value--accent' : ''}`} style={{ fontSize: 22, minWidth: 34, textAlign: 'right' }}>{s.n}</span>
-            <span className="nrow__t">{s.label}</span>
+          <a key={i}  href={s.route || '#'} onClick={(e) => { if (s.route) { e.preventDefault(); window.location.hash = s.route; } }}>
+            <span  >{s.n}</span>
+            <span >{s.label}</span>
             <Icon name="arrowR" size={13} />
           </a>
         ))}
@@ -355,11 +347,11 @@ function DigestHero({ n }) {
 function RoutedCard({ initiativeId, initiativeName, onOpen }) {
   if (!initiativeId) return null;
   return (
-    <div className="card card--fill card--pad nrouted">
-      <div className="row between">
-        <div className="col gap1">
-          <span className="eyebrow">ROUTED TO INITIATIVE</span>
-          <span className="strong">{initiativeName || initiativeId}</span>
+    <div >
+      <div >
+        <div >
+          <span >ROUTED TO INITIATIVE</span>
+          <span >{initiativeName || initiativeId}</span>
         </div>
         <Button pill iconRight="arrowR" onClick={() => onOpen(initiativeId, 'Identify')}>Open</Button>
       </div>
@@ -374,9 +366,9 @@ function ReadingPane({
 }) {
   if (!n) {
     return (
-      <div className="empty">
-        <div className="empty__icon"><Icon name="inbox" size={22} /></div>
-        <h3 style={{ fontSize: 16 }}>Inbox zero</h3>
+      <div >
+        <div ><Icon name="inbox" size={22} /></div>
+        <h3 >Inbox zero</h3>
         <p>Nothing selected in this folder.</p>
       </div>
     );
@@ -400,29 +392,29 @@ function ReadingPane({
   else if (cat === 'digest') hero = <DigestHero n={n} />;
   else if (n.meeting) {
     hero = (
-      <div className="card card--pad nhero">
-        <div className="strong" style={{ fontSize: 16 }}>{n.meeting.title}</div>
-        <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 6 }}>{n.body}</p>
+      <div >
+        <div  >{n.meeting.title}</div>
+        <p  >{n.body}</p>
         {n.joinable ? (
-          <Button variant="accent" pill icon="video" onClick={onJoin} style={{ marginTop: 12 }}>Join now</Button>
+          <Button variant="accent" pill icon="video" onClick={onJoin} >Join now</Button>
         ) : null}
       </div>
     );
   }
 
   return (
-    <div className="fade-in nread">
-      <div className="nhead">
+    <div >
+      <div >
         <Medal type={t} size="lg" />
-        <div className="nhead__main">
-          <div className="row gap2" style={{ alignItems: 'center' }}>
-            <span className="eyebrow">{t.label.toUpperCase()}</span>
-            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{relTime(n.created_at)} ago</span>
+        <div >
+          <div  >
+            <span >{t.label.toUpperCase()}</span>
+            <span  >{relTime(n.created_at)} ago</span>
           </div>
-          <h1 className="nhead__title">{n.title || t.label}</h1>
-          <div className="row gap2 nhead__src">
+          <h1 >{n.title || t.label}</h1>
+          <div >
             <ActorAvatar n={n} size={18} />
-            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{hasPerson(n.actor) ? n.actor.name : 'Atmos'} · {n.body}</span>
+            <span  >{hasPerson(n.actor) ? n.actor.name : 'Atmos'} · {n.body}</span>
           </div>
         </div>
       </div>
@@ -431,12 +423,12 @@ function ReadingPane({
       <RoutedCard initiativeId={initId} initiativeName={initName} onOpen={onOpenInitiative} />
 
       {tags.length ? (
-        <div className="row gap2 nread__tags">
-          {tags.map((tg) => <span key={tg} className="chip chip--mono">{String(tg).toUpperCase()}</span>)}
+        <div >
+          {tags.map((tg) => <span key={tg} >{String(tg).toUpperCase()}</span>)}
         </div>
       ) : null}
 
-      <div className="nread__foot">
+      <div >
         {cat === 'meeting' && m.page_id ? (
           <Button variant="accent" pill icon="file" onClick={() => onOpenInitiative(initId, 'Identify')}>Open summary</Button>
         ) : null}
@@ -468,13 +460,13 @@ function ReadingPane({
           <Button variant="accent" pill icon="video" onClick={onJoin}>Join meeting</Button>
         ) : null}
 
-        <span className="vline" style={{ height: 20 }} />
+        <span   />
         <Button variant="ghost" size="sm" icon="share" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>Share</Button>
         <Button variant="ghost" size="sm" onClick={onMarkUnread}>Mark unread</Button>
         <Button variant="ghost" size="sm" icon="archive" onClick={onArchive}>Archive</Button>
         <Button variant="danger" size="sm" icon="trash" onClick={onDelete}>Delete</Button>
       </div>
-      <div className="nread__hint faint">Select a notification to review it · Archive keeps it, Delete removes it</div>
+      <div >Select a notification to review it · Archive keeps it, Delete removes it</div>
     </div>
   );
 }
@@ -619,8 +611,8 @@ export default function InboxPage({
   const folderLabel = [...VIEW_FILTERS, ...CAT_FILTERS].find((f) => f.id === filter)?.label || 'All';
 
   return (
-    <div className="atmos-ui ib-v3">
-      <div className="split inbox-split">
+    <div >
+      <div >
         <SubnavShell sub="NOTIFICATIONS" title="Inbox">
           <SubnavGroup>Views</SubnavGroup>
           {VIEW_FILTERS.map((f) => (
@@ -632,7 +624,7 @@ export default function InboxPage({
               badgeAccent={f.accent && counts.unread > 0}
               active={filter === f.id}
               onClick={() => { setFilter(f.id); setSelId(null); }}
-              style={{ cursor: 'pointer' }}
+              
             />
           ))}
           <SubnavGroup>Categories</SubnavGroup>
@@ -644,41 +636,41 @@ export default function InboxPage({
               badge={counts[f.id] || 0}
               active={filter === f.id}
               onClick={() => { setFilter(f.id); setSelId(null); }}
-              style={{ cursor: 'pointer' }}
+              
             />
           ))}
         </SubnavShell>
 
-        <div className="inbox-list-col">
-          <div className="row between inbox-list-col__head">
-            <div className="col gap1">
-              <span className="eyebrow">{folderLabel.toUpperCase()}</span>
-              <h2 style={{ fontSize: 17 }} className="row gap2">
+        <div >
+          <div >
+            <div >
+              <span >{folderLabel.toUpperCase()}</span>
+              <h2  >
                 Inbox
-                {counts.unread ? <span className="ntag ntag--accent" style={{ fontSize: 'var(--t-2xs)' }}>{counts.unread}</span> : null}
+                {counts.unread ? <span  >{counts.unread}</span> : null}
               </h2>
             </div>
             <Button size="sm" icon="check" disabled={!counts.unread} onClick={markAll}>Mark all read</Button>
           </div>
-          <div className="inbox-list-col__search">
-            <span className="input input--sm row gap2" style={{ alignItems: 'center' }}>
+          <div >
+            <span  >
               <Icon name="search" size={13} />
               <input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Search inbox"
-                style={{ border: 0, background: 'none', outline: 'none', flex: 1, color: 'inherit', font: 'inherit' }}
+                
               />
             </span>
           </div>
-          <div className="inbox-list-col__scroll">
+          <div >
             {items === null ? (
-              [...Array(6)].map((_, i) => <Skeleton key={i} height={64} style={{ margin: '10px 16px' }} />)
+              [...Array(6)].map((_, i) => <Skeleton key={i} height={64}  />)
             ) : filtered.length === 0 ? (
-              <EmptyState icon="inbox" style={{ padding: '48px 24px' }}>Nothing in {folderLabel.toLowerCase()}.</EmptyState>
+              <EmptyState icon="inbox" >Nothing in {folderLabel.toLowerCase()}.</EmptyState>
             ) : (
               filtered.map((n) => (
-                <div className="swipe" key={n.id}>
+                <div  key={n.id}>
                   <InboxItemRow n={n} active={n.id === selId} onClick={() => select(n)} />
                 </div>
               ))
@@ -686,8 +678,8 @@ export default function InboxPage({
           </div>
         </div>
 
-        <div className="split__main nread-wrap">
-          <div className="nread-col">
+        <div >
+          <div >
             <ReadingPane
               n={selected}
               reply={reply}

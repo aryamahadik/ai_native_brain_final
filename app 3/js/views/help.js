@@ -242,14 +242,14 @@
     if (t === 'p') return '<p>' + inline(b[1]) + '</p>';
     if (t === 'quote') return '<div class="doc__quote">' + inline(b[1]) + '</div>';
     if (t === 'list') return '<ul class="dx-list">' + b[1].map(function (i) { return '<li>' + inline(i) + '</li>'; }).join('') + '</ul>';
-    if (t === 'cols') return '<div class="doc__cols">' + b[1].map(function (c) { return '<div><div class="strong" style="font-size:var(--t-sm);margin-bottom:4px">' + esc(c[0]) + '</div><p style="font-size:var(--t-body);margin:0;color:var(--text-2);line-height:1.6">' + inline(c[1]) + '</p></div>'; }).join('') + '</div>';
+    if (t === 'cols') return '<div class="doc__cols">' + b[1].map(function (c) { return '<div><div class="strong">' + esc(c[0]) + '</div><p>' + inline(c[1]) + '</p></div>'; }).join('') + '</div>';
     if (t === 'callout') {
-      var kinds = { info: ['ℹ️', ''], tip: ['💡', ''], warn: ['⚠️', ' style="background:var(--warn-weak);border-color:color-mix(in srgb,var(--warn) 30%,transparent)"'], accent: ['◆', ' style="background:var(--accent-weak);border-color:var(--accent-line)"'] };
+      var kinds = { info: ['ℹ️', ''], tip: ['💡', ''], warn: ['⚠️', ''], accent: ['◆', ''] };
       var k = kinds[b[1]] || kinds.info;
       return '<div class="callout"' + k[1] + '><span class="callout__i">' + k[0] + '</span><span>' + inline(b[2]) + '</span></div>';
     }
     if (t === 'steps') return '<div class="dx-steps">' + b[1].map(function (s) { return '<div class="dx-step"><div class="dx-step__t">' + inline(s[0]) + '</div><div class="dx-step__d">' + inline(s[1]) + '</div></div>'; }).join('') + '</div>';
-    if (t === 'params') return '<table class="dx-params"><thead><tr><th style="width:36%">Field</th><th>Description</th></tr></thead><tbody>' +
+    if (t === 'params') return '<table class="dx-params"><thead><tr><th>Field</th><th>Description</th></tr></thead><tbody>' +
       b[1].map(function (p) { return '<tr><td><span class="dx-pname">' + esc(p[0]) + '</span>' + (p[2] ? '<span class="dx-req">required</span>' : '') + '<span class="dx-ptype">' + esc(p[1]) + '</span></td><td>' + inline(p[3]) + '</td></tr>'; }).join('') + '</tbody></table>';
     if (t === 'code') return '<div class="dx-code"><div class="dx-code__bar"><span class="dx-code__lang">' + esc(b[1]) + '</span><button class="dx-code__copy" data-copy>' + w.icon('copy', 12) + 'Copy</button></div><pre><code>' + highlight(b[2]) + '</code></pre></div>';
     return '';
@@ -264,7 +264,7 @@
     var next = idx < ORDER.length - 1 ? doc(ORDER[idx + 1]) : null, nextId = idx < ORDER.length - 1 ? ORDER[idx + 1] : null;
 
     root.innerHTML =
-      '<div class="view__pad view__pad--wide" style="padding-top:20px">' +
+      '<div class="view__pad view__pad--wide">' +
         '<div class="dx-grid">' +
           '<article class="dx fade-in">' +
             '<div class="dx-bc"><span class="dx-bc__c">Docs</span><span class="dx-bc__sep">' + w.icon('chevRight', 11) + '</span><span class="dx-bc__c">' + esc(d.cat) + '</span></div>' +
@@ -284,10 +284,10 @@
           '<aside class="dx-rail">' +
             (heads.length ? '<div class="dx-toc"><div class="dx-toc__h">On this page</div>' +
               heads.map(function (h) { return '<a data-toc="' + h.id + '">' + esc(h.label) + '</a>'; }).join('') + '</div>' : '') +
-            '<div class="drail__card"><div class="strong" style="margin-bottom:4px">Still stuck?</div>' +
-              '<p class="faint" style="font-size:var(--t-xs);margin-bottom:12px;line-height:1.5">Ask Atmos, or reach a human — we reply in under an hour.</p>' +
-              '<button class="btn btn--accent btn--pill" data-ask style="width:100%;justify-content:center">' + w.icon('spark', 14) + 'Ask Atmos</button>' +
-              '<button class="btn btn--pill" data-contact style="width:100%;justify-content:center;margin-top:8px">Contact support</button></div>' +
+            '<div class="drail__card"><div class="strong">Still stuck?</div>' +
+              '<p class="faint">Ask Atmos, or reach a human — we reply in under an hour.</p>' +
+              '<button class="btn btn--accent btn--pill" data-ask>' + w.icon('spark', 14) + 'Ask Atmos</button>' +
+              '<button class="btn btn--pill" data-contact>Contact support</button></div>' +
           '</aside>' +
         '</div>' +
       '</div>';
@@ -339,13 +339,13 @@
     var tree = CATS.map(function (c) {
       var items = c.items.filter(match);
       if (!items.length) return '';
-      return '<div class="dx-nav__cat">' + w.icon(c.icon, 13) + c.label + '<span class="tab__count" style="margin-left:auto">' + items.length + '</span></div>' +
+      return '<div class="dx-nav__cat">' + w.icon(c.icon, 13) + c.label + '<span class="tab__count">' + items.length + '</span></div>' +
         items.map(function (id) { var d = DOCS[id]; return U.subItem({ icon: 'file', label: d.title, active: HT.sel === id, attr: ' data-doc="' + id + '"' }); }).join('');
     }).join('');
-    if (!tree) tree = '<div class="empty" style="padding:24px 8px"><p class="faint" style="font-size:var(--t-sm)">No pages match “' + esc(HT.q) + '”.</p></div>';
+    if (!tree) tree = '<div class="empty"><p class="faint">No pages match “' + esc(HT.q) + '”.</p></div>';
 
     el.innerHTML = U.subnavShell({ sub: 'DOCUMENTATION', title: 'Help & docs',
-      body: '<div class="search" style="margin:4px 4px 6px;position:relative"><span style="position:absolute;left:9px;top:8px;color:var(--text-3)">' + w.icon('search', 13) + '</span><input class="input" data-q placeholder="Search docs…" value="' + esc(HT.q) + '" style="height:30px;padding-left:28px"></div>' + tree });
+      body: '<div class="search"><span>' + w.icon('search', 13) + '</span><input class="input" data-q placeholder="Search docs…" value="' + esc(HT.q) + '"></div>' + tree });
 
     var qi = U.$('[data-q]', el);
     if (qi) qi.addEventListener('input', function () { HT.q = this.value; w.SUBNAV.help(el); var n = U.$('[data-q]', el); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });

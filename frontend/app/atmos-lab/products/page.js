@@ -19,7 +19,7 @@ export default function ProductsPreview() {
   };
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)', display: 'flex' }}>
+      <div >
         <ProductsPage
           workspaceId="lab"
           workspaceName="Atmos Lab"

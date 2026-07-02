@@ -13,28 +13,28 @@ export default function TriageView() {
   const [bugs, setBugs] = useState(null);
   useEffect(() => { api.getTriage().then((r) => setBugs(r.bugs || [])).catch(() => setBugs([])); }, []);
   if (!bugs) return (
-    <div className="atmos-ui act-triage">
-      <div className="row gap2" style={{ padding: '18px 4px', color: 'var(--text-3)', fontSize: 'var(--t-sm)' }}>
+    <div >
+      <div  >
         <Spinner size={14} /> Loading triage…
       </div>
     </div>
   );
   if (!bugs.length) return (
-    <div className="atmos-ui act-triage">
+    <div >
       <EmptyState icon="flag" title="No loose bugs">
         Every regression is routed to its task automatically. Orphaned or human-filed loose bugs would land here.
       </EmptyState>
     </div>
   );
   return (
-    <div className="atmos-ui act-triage">
+    <div >
       <MergedList>
         {bugs.map((b) => (
-          <div key={b.id} className="row gap3" style={{ padding: '10px 13px', alignItems: 'center' }}>
-            <Icon name="flag" size={14} style={{ color: 'var(--danger)', flex: 'none' }} />
-            <span className="mono" style={{ fontSize: 'var(--t-2xs)', color: 'var(--text-3)', flex: 'none' }}>{b.task_ref}</span>
-            <span className="strong" style={{ fontSize: 'var(--t-sm)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.title}</span>
-            <span className="mono faint" style={{ fontSize: 'var(--t-2xs)', flex: 'none' }}>{fmtDate(b.created_at)}</span>
+          <div key={b.id}  >
+            <Icon name="flag" size={14}  />
+            <span  >{b.task_ref}</span>
+            <span  >{b.title}</span>
+            <span  >{fmtDate(b.created_at)}</span>
           </div>
         ))}
       </MergedList>

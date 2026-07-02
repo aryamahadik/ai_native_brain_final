@@ -26,7 +26,7 @@ export default function ReportsSubnav({ filter, onFilter, onNew }) {
             badgeAccent={filter === t.id}
             active={filter === t.id}
             onClick={() => onFilter(t.id)}
-            style={{ cursor: 'pointer' }}
+            
           />
         );
       })}

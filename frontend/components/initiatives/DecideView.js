@@ -1,24 +1,11 @@
 'use client';
 
-/*
-  Decide → Solutions tab. Shows the initiative's SOLUTIONS: the DEFAULT set generated from the investigation
-  at create (the PM picks the starting / current one), plus solutions that new signals attached to, branched
-  to, or seeded. Each attached signal carries a 4-level WORTH verdict (green/yellow/grey/red) + a grounded
-  "how it helps" note. Built + cached server-side (no LLM re-run on view) — this is a pure read + a select.
-
-  Re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only presentation swapped). Adopts app3's
-  Decide design language: `.sol-list` merged candidate list, `.sol-block`/`hyprow__*` rows, `.route-card`
-  signal-routing cards, `.detail-hero`/`.block-card`/`.block--box` detail, `.kpis` metrics, `.drail`/
-  `.drail-card` right rail, atmos Button/Chip/Avatar/Gauge. Scoped under `.atmos-ui`; structural layout
-  containers kept in decide.css.
-*/
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getSolutions, getHypotheses, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, Icon, EmptyState } from '@/components/atmos-ui';
-import './decide.css';
 
 // ── data colours (kept as tokens — the worth scale + relation carry meaning) ──
 const WORTH = {
@@ -72,70 +59,70 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
   const memberCount = a.member_count || (a.members ? a.members.length : 0);
   const worthScore = a.worth_score != null ? `R ${Number(a.worth_score).toFixed(1)}` : null;
   return (
-    <div className={`route-card${open ? ' open' : ''}`}>
-      <div className="route-card__head" onClick={() => setOpen(!open)} role="button" tabIndex={0}
+    <div >
+      <div  onClick={() => setOpen(!open)} role="button" tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}>
-        <span className="route-card__src" aria-hidden="true">{src.icon}</span>
-        <div className="grow" style={{ minWidth: 0 }}>
-          <div className="route-card__t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
-          <div className="route-card__meta">
-            <span style={{ color: rel.color }}>{rel.label}</span>
-            <span className="route-card__dot">·</span>
-            <span style={{ color: w.color }}>{w.label}</span>
+        <span  aria-hidden="true">{src.icon}</span>
+        <div  >
+          <div >{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
+          <div >
+            <span >{rel.label}</span>
+            <span >·</span>
+            <span >{w.label}</span>
             {worthScore && (
               <>
-                <span className="route-card__dot">·</span>
-                <span className="dec-route-score mono">{worthScore}</span>
+                <span >·</span>
+                <span >{worthScore}</span>
               </>
             )}
             {routing && !routing.hideTarget && (
               <>
-                <span className="route-card__arrow"><Icon name="arrowR" size={11} /></span>
-                <span style={{ color: routing.color, fontWeight: 500 }}>{routing.label}</span>
+                <span ><Icon name="arrowR" size={11} /></span>
+                <span >{routing.label}</span>
               </>
             )}
             {isLive && (
               <>
-                <span className="route-card__dot">·</span>
-                <span className="dec-route-live mono">LIVE</span>
+                <span >·</span>
+                <span >LIVE</span>
               </>
             )}
             {a.count > 0 && (
               <>
-                <span className="route-card__dot">·</span>
+                <span >·</span>
                 <span>{a.count} record{a.count > 1 ? 's' : ''}</span>
               </>
             )}
             {memberCount > 0 && (
               <>
-                <span className="route-card__dot">·</span>
-                <span className="muted">{memberCount} attached</span>
+                <span >·</span>
+                <span >{memberCount} attached</span>
               </>
             )}
           </div>
         </div>
-        <span className="route-card__exp"><Icon name="chevDown" size={14} /></span>
+        <span ><Icon name="chevDown" size={14} /></span>
       </div>
-      {open && a.how && <div className="route-card__why">{a.how}</div>}
+      {open && a.how && <div >{a.how}</div>}
       {open && a.members && a.members.length > 0 && (
-        <div className="dec-route-members">
+        <div >
           {a.members.map((m, mi) => (
-            <div className="dec-route-member" key={mi}>
-              <span className="dec-route-member-src">{src.icon}</span>
-              <span className="dec-route-member-label">{m.label}</span>
-              {m.count > 1 && <span className="dec-route-member-count mono">×{m.count}</span>}
+            <div  key={mi}>
+              <span >{src.icon}</span>
+              <span >{m.label}</span>
+              {m.count > 1 && <span >×{m.count}</span>}
             </div>
           ))}
         </div>
       )}
-      <div className="route-card__act">
+      <div >
         <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
           onClick={() => onAccept && onAccept(a)}>
           {acceptBusy ? 'Adding…' : 'Accept · create task'}
         </Button>
         <Button variant="ghost" size="sm" disabled={rejectBusy}
           onClick={() => onReject && onReject(a)}>Reject</Button>
-        <span className="route-card__rec">{a.worth === 'green' ? 'recommended' : 'review first'}</span>
+        <span >{a.worth === 'green' ? 'recommended' : 'review first'}</span>
       </div>
     </div>
   );
@@ -161,46 +148,46 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter }) {
   const anchoredCount = hyps.filter((h) => h.anchored).length;
 
   return (
-    <div className="dec-align">
-      <div className="dec-align-head">
-        <div className="dec-align-head-l">
-          <span className="eyebrow" style={{ display: 'block' }}>Hypothesis alignment</span>
-          <span className="dec-align-sub faint">Every hypothesis this solution is scored against — the best fit is highlighted.</span>
+    <div >
+      <div >
+        <div >
+          <span  >Hypothesis alignment</span>
+          <span >Every hypothesis this solution is scored against — the best fit is highlighted.</span>
         </div>
-        <span className="seg seg--box" role="tablist" aria-label="Alignment filter">
+        <span  role="tablist" aria-label="Alignment filter">
           <button type="button" role="tab" aria-selected={filter === 'all'}
-            className={`seg__item${filter === 'all' ? ' seg__item--active' : ''}`}
+            
             onClick={() => onSetFilter('all')}>All</button>
           <button type="button" role="tab" aria-selected={filter === 'anchored'}
-            className={`seg__item${filter === 'anchored' ? ' seg__item--active' : ''}`}
+            
             onClick={() => onSetFilter('anchored')} disabled={!anchoredCount}>Anchored only</button>
         </span>
       </div>
       {list.length === 0 ? (
-        <p className="faint" style={{ margin: 0, fontSize: 'var(--t-xs)' }}>
+        <p  >
           {filter === 'anchored'
             ? 'No anchored hypothesis to show — switch the filter to "All".'
             : 'No hypotheses scored against this solution yet.'}
         </p>
       ) : (
-        <div className="dec-align-cards">
+        <div >
           {list.map((h) => {
             const aligned = sol.best_fit_hyp_id != null && h.id === sol.best_fit_hyp_id;
             const score = fitById[h.id];
             return (
-              <div key={h.id} className={`route-card dec-hcard${aligned ? ' dec-hcard--best' : ''}`}>
-                <div className="dec-hcard-top">
+              <div key={h.id} >
+                <div >
                   <Chip mono accent={!!h.anchored}>
                     {h.anchored ? `ANCHORED · ${h.human_id || h.id}` : (h.human_id || h.id)}
                   </Chip>
                   {h.id === topConfId && <Chip mono active>TOP CONFIDENCE</Chip>}
                   {aligned && <Chip mono accent>BEST FIT</Chip>}
-                  <span className="dec-hcard-score mono">{score != null ? score.toFixed(2) : ''}</span>
+                  <span >{score != null ? score.toFixed(2) : ''}</span>
                 </div>
-                <div className="hcard__t">{h.statement}</div>
+                <div >{h.statement}</div>
                 {h.rationale && (
-                  <p className="dec-hcard-r faint">
-                    {aligned && <b className="strong" style={{ color: 'var(--accent)' }}>This solution best fits this hypothesis. </b>}
+                  <p >
+                    {aligned && <b  >This solution best fits this hypothesis. </b>}
                     {h.rationale}
                   </p>
                 )}
@@ -239,62 +226,62 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
   const effort = deriveEffort(sol);
   const totalReview = atts.length + (pendingSignals || []).length;
   return (
-    <div className="sol-block">
-      <div className="sol-block__head">
-        <span className="hyprow__rank" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+    <div >
+      <div >
+        <span  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
           {sol.is_current ? <Icon name="star" size={15} /> : index + 1}
         </span>
-        <div className="grow hyprow__main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
-          style={{ cursor: 'pointer' }}
+        <div  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
-          <div className="hyprow__t">{sol.statement}</div>
-          <div className="hyprow__m">
-            <span className="ent-code">{sol.human_id || sol.id}</span>
+          <div >{sol.statement}</div>
+          <div >
+            <span >{sol.human_id || sol.id}</span>
             {sol.is_current && <Chip mono accent>CURRENT</Chip>}
             <AlignChip sol={sol} hyps={hyps} />
             <span>Effort {effort}</span>
             <span>·</span>
-            <span className="status">
-              <span className={`dot dot--${verdict.kind}`} />
+            <span >
+              <span  />
               {verdict.label}
             </span>
             {atts.length > 0 && (
               <>
                 <span>·</span>
-                <span style={{ color: 'var(--success)' }}>{atts.length} attached</span>
+                <span >{atts.length} attached</span>
               </>
             )}
             {(pendingSignals || []).length > 0 && (
               <>
                 <span>·</span>
-                <span style={{ color: 'var(--accent)' }}>{(pendingSignals || []).length} pending</span>
+                <span >{(pendingSignals || []).length} pending</span>
               </>
             )}
           </div>
         </div>
         {totalReview > 0 && (
-          <Button size="sm" className={`sol-block__toggle${reviewOpen ? ' open' : ''}`}
+          <Button size="sm" 
             onClick={(e) => { e.stopPropagation(); onToggleReview(); }}>
-            <span className="dot dot--accent" />
+            <span  />
             {totalReview} to review <Icon name="chevDown" size={13} />
           </Button>
         )}
         {hyps.length > 0 && (
-          <Button size="sm" icon="layers" iconRight="chevDown" className={`sol-block__toggle${alignOpen ? ' open' : ''}`}
+          <Button size="sm" icon="layers" iconRight="chevDown" 
             onClick={(e) => { e.stopPropagation(); onToggleAlign(); }}>
             Alignment
           </Button>
         )}
-        <span className="hyprow__chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
-          style={{ cursor: 'pointer' }}
+        <span  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }} aria-label="Open solution detail">
           <Icon name="chevRight" size={16} />
         </span>
       </div>
       {reviewOpen && totalReview > 0 && (
-        <div className="sol-block__sigs">
-          <div className="sig-grid">
+        <div >
+          <div >
             {(pendingSignals || []).map((a) => (
               <RouteCard key={a.signal_id} a={a}
                 routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
@@ -315,7 +302,7 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
         </div>
       )}
       {alignOpen && hyps.length > 0 && (
-        <div className="sol-block__sigs">
+        <div >
           <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} />
         </div>
       )}
@@ -327,35 +314,35 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   return (
-    <div className="sol-block sol-block--new">
-      <div className="sol-block__head">
-        <span className="hyprow__rank" onClick={onToggle} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
+    <div >
+      <div >
+        <span  onClick={onToggle} role="button" tabIndex={0} >
           <Icon name="plus" size={14} />
         </span>
-        <div className="grow hyprow__main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
-          <div className="hyprow__t">New solution · {sol.statement}</div>
-          <div className="hyprow__m">
+        <div  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0} >
+          <div >New solution · {sol.statement}</div>
+          <div >
             <Chip mono>NEW</Chip>
             <span>contradicts every hypothesis</span>
             <span>·</span>
-            <span className="status">
-              <span className={`dot dot--${verdict.kind}`} />
+            <span >
+              <span  />
               {verdict.label}
             </span>
           </div>
         </div>
-        <span className={`sol-block__toggle hyprow__chev${open ? ' open' : ''}`} onClick={onToggle} role="button" tabIndex={0}
-          style={{ cursor: 'pointer' }} aria-expanded={open}>
+        <span  onClick={onToggle} role="button" tabIndex={0}
+           aria-expanded={open}>
           <Icon name="chevDown" size={14} />
         </span>
-        <span className="hyprow__chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
-          style={{ cursor: 'pointer' }} aria-label="Open solution detail">
+        <span  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+           aria-label="Open solution detail">
           <Icon name="chevRight" size={16} />
         </span>
       </div>
       {open && atts.length > 0 && (
-        <div className="sol-block__sigs">
-          <div className="sig-grid">
+        <div >
+          <div >
             {atts.map((a) => (
               <RouteCard key={a.signal_id} a={a}
                 routing={{ label: 'new solution', color: 'var(--success)', hideTarget: false }}
@@ -395,71 +382,71 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
     : (typeof hyp?.confidence === 'number' ? hyp.confidence : null);
 
   return (
-    <div className="fade-in dec-detail">
-      <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} className="dec-back">All solutions</Button>
+    <div >
+      <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} >All solutions</Button>
 
-      <div className="detail-grid">
-        <div className="col" style={{ gap: 0, minWidth: 0 }}>
-          <div className="detail-hero">
-            <div className="row gap2 wrap" style={{ marginBottom: 11 }}>
-              <Chip mono className="ent-chip">{sol.human_id || sol.id}</Chip>
+      <div >
+        <div  >
+          <div >
+            <div  >
+              <Chip mono >{sol.human_id || sol.id}</Chip>
               {sol.is_current
                 ? <Chip mono accent>CURRENT</Chip>
                 : <Chip mono>CANDIDATE</Chip>}
               {sol.origin === 'signal' && <Chip mono>FROM SIGNAL</Chip>}
             </div>
-            <h2 className="dec-hero-title">{sol.statement}</h2>
-            {sol.detail && <p className="lead" style={{ marginBottom: 0 }}>{sol.detail}</p>}
+            <h2 >{sol.statement}</h2>
+            {sol.detail && <p  >{sol.detail}</p>}
           </div>
 
-          <div className="block-card">
+          <div >
             {tm?.metric_name && (
-              <section className="block block--box">
-                <div className="block__head"><span className="eyebrow">NORTH STAR · WHAT WE&apos;RE TARGETING</span></div>
-                <div className="dec-block-title strong">{tm.metric_name}</div>
-                <div className="kpis">
-                  <div className="kpi">
-                    <span className="kpi__l">At investigation</span>
-                    <span className="kpi__v kpi__v--accent">{tm.value_display || tm.value || ''}</span>
+              <section >
+                <div ><span >NORTH STAR · WHAT WE&apos;RE TARGETING</span></div>
+                <div >{tm.metric_name}</div>
+                <div >
+                  <div >
+                    <span >At investigation</span>
+                    <span >{tm.value_display || tm.value || ''}</span>
                   </div>
                   {tm.definition && (
-                    <div className="kpi">
-                      <span className="kpi__l">Definition</span>
-                      <span className="kpi__v dec-kpi-v--sub">
+                    <div >
+                      <span >Definition</span>
+                      <span >
                         {tm.definition.length > 48 ? `${tm.definition.slice(0, 48)}…` : tm.definition}
                       </span>
                     </div>
                   )}
                 </div>
-                {tm.formula && <p className="dec-formula mono">{tm.formula}</p>}
+                {tm.formula && <p >{tm.formula}</p>}
               </section>
             )}
 
             {(ps.what || snap.root_cause) && (
-              <section className="block block--box">
-                <div className="block__head"><span className="eyebrow">THE IMPACT</span></div>
-                <div className="dec-block-title strong">What changes if we ship this</div>
-                <div className="dec-block-body">
-                  {ps.what && <p><b className="strong">Problem:</b> {ps.what}</p>}
-                  {snap.root_cause && <p><b className="strong">Root cause:</b> {snap.root_cause}</p>}
+              <section >
+                <div ><span >THE IMPACT</span></div>
+                <div >What changes if we ship this</div>
+                <div >
+                  {ps.what && <p><b >Problem:</b> {ps.what}</p>}
+                  {snap.root_cause && <p><b >Root cause:</b> {snap.root_cause}</p>}
                 </div>
               </section>
             )}
 
             {sol.detail && (
-              <section className="block block--box">
-                <div className="block__head"><span className="eyebrow">HOW IT WORKS</span></div>
-                <div className="dec-block-body">{sol.detail}</div>
+              <section >
+                <div ><span >HOW IT WORKS</span></div>
+                <div >{sol.detail}</div>
               </section>
             )}
           </div>
 
           {pend.length > 0 && (
-            <div className="block-card">
-              <section className="block block--box">
-                <div className="block__head"><span className="eyebrow">PENDING REVIEW · {pend.length}</span></div>
-                <p className="dec-block-body faint" style={{ marginBottom: 10 }}>Signals from Validate mapped to this solution — accept to attach them as evidence, or reject.</p>
-                <div className="sig-grid">
+            <div >
+              <section >
+                <div ><span >PENDING REVIEW · {pend.length}</span></div>
+                <p  >Signals from Validate mapped to this solution — accept to attach them as evidence, or reject.</p>
+                <div >
                   {pend.map((a) => (
                     <RouteCard key={a.signal_id} a={a}
                       routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
@@ -474,11 +461,11 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
             </div>
           )}
 
-          <div className="block-card">
-            <section className="block block--box">
-              <div className="block__head"><span className="eyebrow">ATTACHED SIGNALS · {atts.length}</span></div>
+          <div >
+            <section >
+              <div ><span >ATTACHED SIGNALS · {atts.length}</span></div>
               {atts.length > 0 ? (
-                <div className="sig-grid">
+                <div >
                   {atts.map((a) => (
                     <RouteCard key={a.signal_id} a={a}
                       routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: true }}
@@ -490,40 +477,40 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
                   ))}
                 </div>
               ) : (
-                <p className="dec-block-body faint">No signals attached yet.</p>
+                <p >No signals attached yet.</p>
               )}
             </section>
           </div>
         </div>
 
-        <aside className="drail">
-          <div className="drail-card">
-            <div className="drail__card">
-              <span className="eyebrow">AT A GLANCE</span>
-              <div className="statgrid">
-                <div className="dec-stat">
-                  <span className="metric__label">Signals</span>
-                  <span className="dec-stat-v mono">{atts.length}</span>
+        <aside >
+          <div >
+            <div >
+              <span >AT A GLANCE</span>
+              <div >
+                <div >
+                  <span >Signals</span>
+                  <span >{atts.length}</span>
                 </div>
-                <div className="dec-stat">
-                  <span className="metric__label">Support</span>
-                  <span className="dec-stat-v mono">{sol.support || 0}</span>
+                <div >
+                  <span >Support</span>
+                  <span >{sol.support || 0}</span>
                 </div>
-                <div className="dec-stat">
-                  <span className="metric__label">Origin</span>
-                  <span className="dec-stat-v dec-stat-v--sm mono">{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
+                <div >
+                  <span >Origin</span>
+                  <span >{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
                 </div>
-                <div className="dec-stat">
-                  <span className="metric__label">Status</span>
-                  <span className="dec-stat-v dec-stat-v--sm mono">{sol.is_current ? 'Current' : 'Candidate'}</span>
+                <div >
+                  <span >Status</span>
+                  <span >{sol.is_current ? 'Current' : 'Candidate'}</span>
                 </div>
               </div>
             </div>
             {hyp?.statement && (
-              <div className="drail__card">
-                <span className="eyebrow">ADDRESSES HYPOTHESIS</span>
-                <div className="dec-hyplink">
-                  <div className="hcard__t" style={{ fontSize: 'var(--t-sm)', marginBottom: 8 }}>{hyp.statement}</div>
+              <div >
+                <span >ADDRESSES HYPOTHESIS</span>
+                <div >
+                  <div  >{hyp.statement}</div>
                   {(hyp.confidence_pct || hyp.confidence) && (
                     <Chip mono accent={hypConf == null || hypConf >= 0.7}>
                       {hyp.anchored ? 'ANCHORED · ' : ''}
@@ -534,20 +521,20 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
               </div>
             )}
           </div>
-          <div className="drail__card dec-drail-solo">
-            <span className="eyebrow">ACTIONS</span>
-            <div className="col gap2 dec-drail-actions">
+          <div >
+            <span >ACTIONS</span>
+            <div >
               {sol.is_current ? (
-                <Button variant="accent" pill iconRight="arrowR" style={{ justifyContent: 'center' }} onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
+                <Button variant="accent" pill iconRight="arrowR"  onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
                   {moveBusy ? 'Working…' : 'Move to Act'}
                 </Button>
               ) : (
-                <Button variant="primary" pill icon="target" style={{ justifyContent: 'center' }} onClick={() => onSelect(sol)} disabled={busy}>
+                <Button variant="primary" pill icon="target"  onClick={() => onSelect(sol)} disabled={busy}>
                   {busy ? '…' : 'Make current'}
                 </Button>
               )}
               {sol.origin === 'signal' && (
-                <Button pill icon="trash" style={{ justifyContent: 'center' }} onClick={() => onRemove(sol)} disabled={busy}>
+                <Button pill icon="trash"  onClick={() => onRemove(sol)} disabled={busy}>
                   Remove from Decide
                 </Button>
               )}
@@ -693,12 +680,12 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
     finally { if (mounted.current) setBusyId(null); }
   };
 
-  if (err) return <div className="atmos-ui iv-dec2"><div className="dec-error" role="alert">{err}</div></div>;
+  if (err) return <div ><div  role="alert">{err}</div></div>;
   if (!data) {
     return (
-      <div className="atmos-ui iv-dec2">
-        <div className="skel dec-skel-head" />
-        {[...Array(3)].map((_, i) => <div key={i} className="skel dec-skel" />)}
+      <div >
+        <div  />
+        {[...Array(3)].map((_, i) => <div key={i}  />)}
       </div>
     );
   }
@@ -710,7 +697,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
 
   if (detailSol) {
     return (
-      <div className="atmos-ui iv-dec2">
+      <div >
         <SolutionDetail
           sol={detailSol}
           initiative={initiative}
@@ -736,10 +723,10 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
   const proposed = sols.filter((s) => s.origin === 'signal');
 
   return (
-    <div className="atmos-ui iv-dec2">
+    <div >
       {sols.length > 0 && !intro.has_current && (
-        <div className="dec-pick">
-          <Icon name="spark" size={15} /> Pick your starting solution — choose the one you&apos;ll pursue with <b className="strong">Make current</b>.
+        <div >
+          <Icon name="spark" size={15} /> Pick your starting solution — choose the one you&apos;ll pursue with <b >Make current</b>.
         </div>
       )}
 
@@ -749,20 +736,20 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
         </EmptyState>
       ) : (
         <>
-          <section className="dec-section">
-            <div className="block__head">
-              <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Solution candidates</h3>
-              <span className="tab__count">{candidates.length}</span>
-              <span className="grow" />
+          <section >
+            <div >
+              <h3 >Solution candidates</h3>
+              <span >{candidates.length}</span>
+              <span  />
               <Button size="sm" icon="plus" onClick={() => toast('Add a candidate solution')}>Add candidate</Button>
             </div>
-            <p className="dec-sub faint">
+            <p >
               Ways to solve the anchored hypothesis — &ldquo;{hyp?.statement || initiative?.problem_statement?.what || initiative?.name || 'this initiative'}&rdquo;.
-              Signals from validation are routed here — expand <b className="strong">&ldquo;to review&rdquo;</b> to accept (creates a task) or reject. Click a solution for detail.
+              Signals from validation are routed here — expand <b >&ldquo;to review&rdquo;</b> to accept (creates a task) or reject. Click a solution for detail.
             </p>
 
             {candidates.length > 0 ? (
-              <div className="sol-list">
+              <div >
                 {candidates.map((s, i) => (
                   <SolBlockRow key={s.id} sol={s} index={i}
                     pendingSignals={pending[s.id] || []}
@@ -782,8 +769,8 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
                 ))}
               </div>
             ) : (
-              <div className="sol-list">
-                <div className="dec-empty-row faint">
+              <div >
+                <div >
                   Default solutions will appear here after the investigation generates them.
                 </div>
               </div>
@@ -791,15 +778,15 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
           </section>
 
           {proposed.length > 0 && (
-            <section className="dec-section">
-              <div className="block__head">
-                <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Proposed new solutions</h3>
-                <span className="tab__count">{proposed.length}</span>
+            <section >
+              <div >
+                <h3 >Proposed new solutions</h3>
+                <span >{proposed.length}</span>
               </div>
-              <p className="dec-sub faint">
+              <p >
                 Signal-born solution clusters carried from Validate. Accept signals to add Act tasks, or open the solution for detail.
               </p>
-              <div className="sol-list">
+              <div >
                 {proposed.map((s) => (
                   <ProposedNewBlock key={s.id} sol={s}
                     open={!!proposedOpen[s.id]}

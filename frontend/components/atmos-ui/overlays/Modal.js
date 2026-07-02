@@ -1,12 +1,4 @@
 'use client';
-// Modal — `UI.modal({eyebrow,title,body,foot})` + `.modal` (atmosphor.css).
-// Centered dialog, 1.5px --frame border, radius 0, --shadow-modal, spring-in.
-// Portaled to the overlay host (unzoomed <body>) and self-zoomed to density, so
-// left/top:50% centers on the true viewport. Esc + scrim close.
-// Every "+" / create action opens a fill-in Modal.
-//
-// Declarative:  <Modal open onClose eyebrow title footer={<…/>}>{body}</Modal>
-// Imperative :  const openModal = useModal(); openModal({title, body, foot, onClose})
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from '../Icon';
@@ -22,17 +14,17 @@ function ModalContent({ eyebrow = 'ATMOS', title, footer, onClose, children, wid
 
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal" role="dialog" aria-modal="true" style={{ zoom, ...(width ? { width } : null) }}>
-        <div className="modal__head">
+      <div  onClick={onClose} />
+      <div  role="dialog" aria-modal="true" >
+        <div >
           <div>
-            {eyebrow && <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>{eyebrow}</div>}
-            <h2 style={{ fontSize: 21 }}>{title}</h2>
+            {eyebrow && <div  >{eyebrow}</div>}
+            <h2 >{title}</h2>
           </div>
           <IconButton icon="x" variant="ghost" onClick={onClose} aria-label="Close" />
         </div>
-        <div className="modal__body">{children}</div>
-        {footer && <div className="modal__foot">{footer}</div>}
+        <div >{children}</div>
+        {footer && <div >{footer}</div>}
       </div>
     </>
   );

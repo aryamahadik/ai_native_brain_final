@@ -45,16 +45,16 @@ export default function ShellDemo() {
         topbar={
           <>
             <Search placeholder="Search initiatives…" />
-            <span className="topbar__spacer" style={{ flex: 1 }} />
+            <span   />
             <Button icon="refresh" size="sm">Run AI Brain</Button>
             <Button variant="accent" icon="plus" size="sm">New</Button>
           </>
         }
       >
-        <div style={{ padding: 'var(--s6)', display: 'flex', flexDirection: 'column', gap: 'var(--s5)' }}>
+        <div >
           <div>
-            <div className="eyebrow eyebrow--accent">INITIATIVE · IN-142</div>
-            <h1 style={{ marginTop: 6 }}>Promo-code failures at checkout</h1>
+            <div >INITIATIVE · IN-142</div>
+            <h1 >Promo-code failures at checkout</h1>
           </div>
           <Tabs value={tab} onChange={setTab} tabs={[{ value: 'overview', label: 'Overview' }, { value: 'signals', label: 'Signals', count: 42 }, { value: 'measure', label: 'Measure' }]} />
           <KPIs items={[

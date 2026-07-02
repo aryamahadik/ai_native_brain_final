@@ -18,12 +18,11 @@ import EmojiPicker from './EmojiPicker';
 import Dropdown from '@/components/ui/Dropdown';
 import { Button, Icon, IconButton, Search, Spinner, EmptyState } from '@/components/atmos-ui';
 import { PAGE_TEMPLATES } from './pageTemplates';
-import './pages.css';
 
 // tree-row glyphs kept local (the rail uses tiny custom carets/twist that the atmos
 // Icon set doesn't cover 1:1). Chrome + overlays route through atmos-ui.
 function Ic({ d, size = 16 }) {
-  return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>;
+  return <></>;
 }
 const I = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -77,9 +76,8 @@ function Floating({ anchor, className, role, zIndex = 250, gap = 4, onDismiss, c
   }, [anchor, gap]);
   // portal lands OUTSIDE the .atmos-ui root, so re-scope the atmos styles here
   return createPortal(
-    <div className="atmos-ui" style={{ position: 'fixed', top: pos ? pos.top : 0, left: pos ? pos.left : 0,
-      visibility: pos ? 'visible' : 'hidden', zIndex }}>
-      <div ref={ref} className={className} role={role} style={{ position: 'relative' }}>
+    <div  >
+      <div ref={ref}  role={role} >
         {children}
       </div>
     </div>,
@@ -100,22 +98,22 @@ function InitRailPicker({ onPick, busyId }) {
   }, []);
   const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
   return (
-    <div className="menu menu--search" style={{ position: 'static', minWidth: 260 }}>
-      <div className="menu__search">
+    <div className="menu menu--search" >
+      <div >
         <Icon name="target" size={13} />
-        <input className="menu__sinput" autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input  autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div className="menu__list">
-        {items === null ? <div className="menu__item-sub" style={{ padding: '12px 10px' }}>Loading…</div>
-          : filtered.length === 0 ? <div className="menu__item-sub" style={{ padding: '12px 10px', lineHeight: 1.5 }}>No initiatives yet. Create one from a completed investigation in the Initiatives section.</div>
+      <div >
+        {items === null ? <div  >Loading…</div>
+          : filtered.length === 0 ? <div  >No initiatives yet. Create one from a completed investigation in the Initiatives section.</div>
             : filtered.map((it) => (
-              <div key={it.id} className="menu__item" role="button" aria-disabled={!!busyId}
-                style={busyId ? { opacity: 0.6, pointerEvents: busyId === it.id ? 'auto' : 'none' } : undefined}
+              <div key={it.id}  role="button" aria-disabled={!!busyId}
+                
                 onClick={() => !busyId && onPick(it)}>
                 <Icon name="target" size={14} />
-                <span className="menu__item-t" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <span  >
                   <span>{it.label}</span>
-                  <span className="menu__item-sub" style={{ position: 'static', textTransform: 'capitalize' }}>{it.sub || 'initiative'}{it.signals ? ` · ${(it.signals).toLocaleString()} signals` : ''}</span>
+                  <span  >{it.sub || 'initiative'}{it.signals ? ` · ${(it.signals).toLocaleString()} signals` : ''}</span>
                 </span>
                 {busyId === it.id ? <Spinner size={13} /> : null}
               </div>
@@ -343,7 +341,7 @@ export default function PagesPage({ onNavigate }) {
       <div key={p.id}>
         <div
           className={`pg-rail-item${active === p.id ? ' on' : ''}${isFolder ? ' pg-rail-item--folder' : ''}${dragId === p.id ? ' pg-rail-item--dragging' : ''}${dropping ? ' pg-rail-item--drop' : ''}`}
-          style={{ paddingLeft: 6 + depth * 15 }}
+          
           role="button" tabIndex={0}
           draggable={p.id !== transcriptId && p.id !== initiativesId}
           onDragStart={(e) => { e.stopPropagation(); dragRef.current = p.id; setDragId(p.id); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); } catch { /* ignore */ } }}
@@ -354,29 +352,29 @@ export default function PagesPage({ onNavigate }) {
           onClick={() => { if (isFolder) { setExpanded((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); } else setActive(p.id); }}
           onContextMenu={(e) => openMenu(p.id, e)}
         >
-          <button className={`pg-rail-tw${hasTwist ? '' : ' pg-rail-tw--leaf'}${open ? ' open' : ''}`} title={hasTwist ? (open ? 'Collapse' : 'Expand') : ''}
+          <button  title={hasTwist ? (open ? 'Collapse' : 'Expand') : ''}
             onClick={(e) => { e.stopPropagation(); if (hasTwist) setExpanded((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); }}>
-            {hasTwist ? <Ic d={I.caret} size={12} /> : <span className="pg-rail-dot" />}
+            {hasTwist ? <Ic d={I.caret} size={12} /> : <span  />}
           </button>
-          <button className="pg-rail-ic" title={isFolder ? 'Change folder icon' : ''}
+          <button  title={isFolder ? 'Change folder icon' : ''}
             onClick={(e) => { if (isFolder) { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: p.id, x: r.left, top: r.top, bottom: r.bottom }); } }}>
             {p.icon || (isFolder ? (open ? '📂' : '📁') : '📄')}
           </button>
           {renaming === p.id ? (
-            <input className="pg-rail-rename" autoFocus defaultValue={p.title || ''}
+            <input  autoFocus defaultValue={p.title || ''}
               onClick={(e) => e.stopPropagation()}
               onFocus={(e) => e.target.select()}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitRename(p.id, e.currentTarget.value); } if (e.key === 'Escape') setRenaming(null); }}
               onBlur={(e) => commitRename(p.id, e.currentTarget.value)} />
           ) : (
-            <span className="pg-rail-name">{p.title || (isFolder ? 'Untitled folder' : 'Untitled')}</span>
+            <span >{p.title || (isFolder ? 'Untitled folder' : 'Untitled')}</span>
           )}
-          {p.visibility === 'private' ? <span className="pg-rail-lock" title={isFolder ? 'Private folder — only you' : 'Private — only you'}>🔒</span> : null}
-          <span className="pg-rail-add" role="button" tabIndex={-1} title={p.id === initiativesId ? 'Add an initiative' : (isFolder ? 'Add inside' : 'Add a sub-page')} onClick={(e) => { e.stopPropagation(); if (p.id === initiativesId) openInitPick(e); else createWith({ parent_id: p.id }); }}><Ic d={I.plus} size={13} /></span>
-          <span className="pg-rail-more" role="button" tabIndex={-1} title="More" onClick={(e) => openMenu(p.id, e)}><Ic d={I.more} size={14} /></span>
+          {p.visibility === 'private' ? <span  title={isFolder ? 'Private folder — only you' : 'Private — only you'}>🔒</span> : null}
+          <span  role="button" tabIndex={-1} title={p.id === initiativesId ? 'Add an initiative' : (isFolder ? 'Add inside' : 'Add a sub-page')} onClick={(e) => { e.stopPropagation(); if (p.id === initiativesId) openInitPick(e); else createWith({ parent_id: p.id }); }}><Ic d={I.plus} size={13} /></span>
+          <span  role="button" tabIndex={-1} title="More" onClick={(e) => openMenu(p.id, e)}><Ic d={I.more} size={14} /></span>
         </div>
         {open && kids.length ? kids.map((k) => renderNode(k, depth + 1)) : null}
-        {open && isFolder && !kids.length && !flat ? <div className="pg-rail-emptyfolder" style={{ paddingLeft: 6 + (depth + 1) * 15 + 22 }}>Empty</div> : null}
+        {open && isFolder && !kids.length && !flat ? <div  >Empty</div> : null}
       </div>
     );
   };
@@ -390,72 +388,72 @@ export default function PagesPage({ onNavigate }) {
   const rootItems = childrenOf(null).filter((p) => p.id !== transcriptId && p.id !== initiativesId);   // tree minus the pinned folders
 
   return (
-    <div className="atmos-ui pg-page">
-      <aside className="pg-rail">
-        <div className="pg-rail-top">
-          <span className="eyebrow">WORKSPACE · PAGES</span>
-          <div className="pg-new-wrap" ref={newMenuRef}>
+    <div >
+      <aside >
+        <div >
+          <span >WORKSPACE · PAGES</span>
+          <div  ref={newMenuRef}>
             <IconButton variant="ghost" size="sm" icon="plus" title="New page or folder" disabled={creating} onClick={() => setNewMenu((v) => !v)} />
             {newMenu ? (
-              <div className="menu pg-new-menu" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0 }}>
-                <div className="menu__item" role="button" onClick={() => createWith({ is_folder: true })}>
-                  <span className="pg-new-opt-ic">📁</span><span className="menu__item-t">New folder</span>
+              <div className="menu pg-new-menu" >
+                <div  role="button" onClick={() => createWith({ is_folder: true })}>
+                  <span >📁</span><span >New folder</span>
                 </div>
-                <div className="menu__sep" />
-                <div className="eyebrow" style={{ padding: '6px 10px 4px' }}>Start from a template</div>
+                <div  />
+                <div  >Start from a template</div>
                 {PAGE_TEMPLATES.map((t) => (
-                  <div key={t.id} className="menu__item" role="button" onClick={() => createWith({ template: t })}>
-                    <span className="pg-new-opt-ic">{t.icon}</span><span className="menu__item-t">{t.name}</span>
+                  <div key={t.id}  role="button" onClick={() => createWith({ template: t })}>
+                    <span >{t.icon}</span><span >{t.name}</span>
                   </div>
                 ))}
               </div>
             ) : null}
           </div>
         </div>
-        <div className="pg-rail-search">
+        <div >
           <Search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search pages" />
         </div>
-        <div className="pg-rail-filter">
+        <div >
           {/* atmos Select needs AtmosProvider (added with the shell later); the legacy
               Dropdown is provider-free and already NOT a native <select> */}
-          <Dropdown value={filter} onChange={setFilter} options={PAGE_FILTERS} ariaLabel="Filter pages" className="pg-rail-filter-dd" />
-          {filtering ? <span className="pg-rail-filter-n mono">{flatMatches.length}</span> : null}
+          <Dropdown value={filter} onChange={setFilter} options={PAGE_FILTERS} ariaLabel="Filter pages"  />
+          {filtering ? <span >{flatMatches.length}</span> : null}
         </div>
-        <div className={`pg-rail-list${dropId === '__root__' && canDrop(dragRef.current, '__root__') ? ' pg-rail-list--drop' : ''}`}
+        <div 
           onDragOver={(e) => { if (dragRef.current && canDrop(dragRef.current, '__root__')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropId !== '__root__') setDropId('__root__'); } }}
           onDragLeave={(e) => { if (dropId === '__root__' && !e.currentTarget.contains(e.relatedTarget)) setDropId(null); }}
           onDrop={(e) => { if (dragRef.current && canDrop(dragRef.current, '__root__')) { e.preventDefault(); doMove(dragRef.current, '__root__'); } }}>
           {pages === null ? (
-            [...Array(4)].map((_, i) => <div key={i} className="pg-rail-skel" />)
+            [...Array(4)].map((_, i) => <div key={i}  />)
           ) : filtering ? (
-            flatMatches.length ? flatMatches.map((p) => renderNode(p, 0, true)) : <div className="pg-rail-empty muted">{filter !== 'all' ? `No ${(PAGE_FILTERS.find((f) => f.value === filter) || {}).label.replace(/^[^ ]+ /, '').toLowerCase()} pages` : 'No matching pages'}</div>
+            flatMatches.length ? flatMatches.map((p) => renderNode(p, 0, true)) : <div >{filter !== 'all' ? `No ${(PAGE_FILTERS.find((f) => f.value === filter) || {}).label.replace(/^[^ ]+ /, '').toLowerCase()} pages` : 'No matching pages'}</div>
           ) : rootItems.length === 0 ? (
-            <div className="pg-rail-empty muted">No pages yet</div>
+            <div >No pages yet</div>
           ) : (
             rootItems.map((p) => renderNode(p, 0))
           )}
         </div>
         {(transcript || initiatives) && !filtering ? (
-          <div className="pg-rail-pinned">
+          <div >
             {initiatives ? renderNode(initiatives, 0) : null}
             {transcript ? renderNode(transcript, 0) : null}
           </div>
         ) : null}
       </aside>
 
-      <main className="pg-main">
-        {err && <div className="pg-err mono" role="alert">{err}</div>}
+      <main >
+        {err && <div  role="alert">{err}</div>}
         {active && byId[active] && !byId[active].is_folder ? (
           <PageEditor key={active} pid={active} onMeta={onMeta} onDeleted={() => onDelete(active)}
             crumbs={crumbs} onOpenCrumb={(id) => { const t = byId[id]; if (t && !t.is_folder) setActive(id); }}
             onAddSubpage={() => createWith({ parent_id: active })}
             onCreateChild={(title) => onCreateChild(active, title)} onNavigate={onNavigate} />
         ) : (
-          <div className="pg-blank">
+          <div >
             <EmptyState icon="file" title="Your pages live here">
               Create pages and folders, drag items between folders, and write like in Notion — headings, lists,
               to-dos, tables, databases, equations and more. Everything is stored as structured blocks, not files.
-              <div style={{ marginTop: 'var(--s3)' }}>
+              <div >
                 <Button variant="accent" pill icon="plus" onClick={() => createWith({})}>New page</Button>
               </div>
             </EmptyState>
@@ -466,25 +464,25 @@ export default function PagesPage({ onNavigate }) {
       {menu && menuItem ? (
         <Floating anchor={menu} className="menu pg-ctx" role="menu" zIndex={240} gap={2} onDismiss={() => setMenu(null)}>
           {menu.id === initiativesId ? (
-            <><div className="menu__item" role="button" onClick={(e) => { openInitPick(e); }}><Icon name="target" size={14} /><span className="menu__item-t">Add initiative</span></div><div className="menu__sep" /></>
+            <><div  role="button" onClick={(e) => { openInitPick(e); }}><Icon name="target" size={14} /><span >Add initiative</span></div><div  /></>
           ) : null}
-          <div className="menu__item" role="button" onClick={() => createWith({ parent_id: menu.id })}><Ic d={I.doc} size={14} /><span className="menu__item-t">New page inside</span></div>
-          <div className="menu__item" role="button" onClick={() => createWith({ parent_id: menu.id, is_folder: true })}><Ic d={I.folderPlus} size={14} /><span className="menu__item-t">New folder inside</span></div>
-          <div className="menu__sep" />
-          <div className="menu__item" role="button" onClick={(e) => { const it = menuItem; setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: it.id, x: r.left, top: r.top, bottom: r.bottom }); }}><Ic d={I.smile} size={14} /><span className="menu__item-t">Change icon</span></div>
-          <div className="menu__item" role="button" onClick={() => { setRenaming(menu.id); setMenu(null); }}><Ic d={I.pencil} size={14} /><span className="menu__item-t">Rename</span></div>
+          <div  role="button" onClick={() => createWith({ parent_id: menu.id })}><Ic d={I.doc} size={14} /><span >New page inside</span></div>
+          <div  role="button" onClick={() => createWith({ parent_id: menu.id, is_folder: true })}><Ic d={I.folderPlus} size={14} /><span >New folder inside</span></div>
+          <div  />
+          <div  role="button" onClick={(e) => { const it = menuItem; setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: it.id, x: r.left, top: r.top, bottom: r.bottom }); }}><Ic d={I.smile} size={14} /><span >Change icon</span></div>
+          <div  role="button" onClick={() => { setRenaming(menu.id); setMenu(null); }}><Ic d={I.pencil} size={14} /><span >Rename</span></div>
           {(menuItem.is_folder && menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (
-            <div className="menu__item" role="button" onClick={() => onSetVisibility(menu.id, menuItem.visibility === 'private' ? 'public' : 'private')}>
+            <div  role="button" onClick={() => onSetVisibility(menu.id, menuItem.visibility === 'private' ? 'public' : 'private')}>
               <Icon name={menuItem.visibility === 'private' ? 'globe' : 'eye'} size={14} />
-              <span className="menu__item-t">{menuItem.visibility === 'private' ? 'Make folder public' : 'Make folder private'}</span>
+              <span >{menuItem.visibility === 'private' ? 'Make folder public' : 'Make folder private'}</span>
             </div>
           ) : null}
-          {(menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (<><div className="menu__sep" /><div className="menu__item menu__item--danger" role="button" onClick={() => onDelete(menu.id)}><Ic d={I.trash} size={14} /><span className="menu__item-t">Delete</span></div></>) : null}
+          {(menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (<><div  /><div  role="button" onClick={() => onDelete(menu.id)}><Ic d={I.trash} size={14} /><span >Delete</span></div></>) : null}
         </Floating>
       ) : null}
 
       {iconPick ? (
-        <Floating anchor={iconPick} className="pg-rail-iconpick" zIndex={250} gap={4} onDismiss={() => setIconPick(null)}>
+        <Floating anchor={iconPick}  zIndex={250} gap={4} onDismiss={() => setIconPick(null)}>
           <EmojiPicker onPick={(emoji) => changeIcon(iconPick.id, emoji)} onRemove={() => changeIcon(iconPick.id, '')} onClose={() => setIconPick(null)} />
         </Floating>
       ) : null}

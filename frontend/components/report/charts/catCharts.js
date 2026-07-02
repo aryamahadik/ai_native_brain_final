@@ -1,20 +1,5 @@
 'use client';
 
-/* ────────────────────────────────────────────────────────────────────────
-   Categorical chart renderers for ChartBlock.
-
-   Each renderer is `({ data, encoding, citations, onOpenCitation }) => JSX`
-   and renders ONLY what the block carries — defensive `?.`/defaults, never
-   invents a series. ChartBlock dispatches on `block.chart.type` and passes
-   `block.chart.data` + `block.chart.encoding` (and the block's citations).
-
-   Exports (the dispatch contract — see catCharts stub header + AGENT_BRIEF):
-     BarChartView · GroupedBarChartView · StackedBarChartView · ColumnChartView
-     DonutChartView · FunnelChartView · LollipopChartView · TableView
-
-   Colors come from vizTheme so the charts track the live Apple theme in both
-   dark + light; the surrounding chrome uses Apple tokens via CSS variables.
-   ──────────────────────────────────────────────────────────────────────── */
 
 import {
   Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Pie, PieChart,
@@ -25,96 +10,8 @@ import {
   CHART_FONTS, CHART_TNUM, fmtCompact, truncLabel,
 } from '@/components/viz/vizTheme';
 
-/* ── one-shot CSS (keyframes + reduced-motion guard) injected once ── */
-const STYLE_ID = 'rb-catcharts-style';
-const STYLE_CSS = `
-/* the chart card chrome (.rb-chart), title (.rb-title), reason (.rb-reason) and the
-   citation footer (.rb-foot) are owned by ChartBlock; the cat renderers are BARE
-   inside .rb-chart-canvas — matching the lineCharts renderers. Tabular numerics +
-   the app type scale (--t-sm/--t-xs) everywhere figures or labels appear. */
-.rb-chart-empty {
-  color: var(--ink-4); font-size: var(--t-sm, 14px);
-  padding: var(--s-6, 32px) var(--s-4, 16px); text-align: center;
-}
-/* ── donut: plot (with center total) + a values key, side-by-side, stacking in a
-   very narrow column so the legend never crushes the ring. ── */
-.rb-donut {
-  display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s-4, 16px) var(--s-5, 24px); padding: var(--s-1, 4px) 0;
-}
-.rb-donut-plot { position: relative; flex: 1 1 200px; min-width: 180px; }
-.rb-donut-center {
-  position: absolute; inset: 0; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; pointer-events: none; gap: 1px;
-}
-.rb-donut-total {
-  font-size: var(--t-subtitle, 21px); font-weight: 700; color: var(--ink);
-  letter-spacing: -0.018em; font-variant-numeric: tabular-nums; line-height: 1.05;
-}
-.rb-donut-totlbl { font-size: var(--t-2xs, 11px); color: var(--ink-4); font-weight: 500; }
-.rb-donut-key {
-  flex: 1 1 160px; min-width: 150px; list-style: none; margin: 0; padding: 0;
-  display: flex; flex-direction: column; gap: var(--s-2, 8px);
-}
-.rb-donut-keyrow { display: flex; align-items: center; gap: var(--s-2, 8px); min-width: 0; }
-.rb-donut-swatch { width: 9px; height: 9px; border-radius: 3px; flex: 0 0 auto; }
-.rb-donut-keylbl {
-  flex: 1 1 auto; min-width: 0; color: var(--ink-2); font-size: var(--t-sm, 14px);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.rb-donut-keyval {
-  flex: 0 0 auto; color: var(--ink); font-size: var(--t-sm, 14px); font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
 
-/* bespoke SVG funnel */
-.rb-funnel { display: flex; flex-direction: column; gap: var(--s-1, 4px); padding: var(--s-1, 4px) 0; }
-.rb-funnel-row { display: flex; align-items: center; gap: var(--s-3, 12px); }
-.rb-funnel-bar-wrap { flex: 1; min-width: 0; position: relative; height: 34px; }
-.rb-funnel-bar {
-  height: 100%; border-radius: var(--r-sm, 8px); display: flex; align-items: center;
-  padding: 0 var(--s-3, 12px); color: #fff; font-variant-numeric: tabular-nums;
-  font-size: var(--t-sm, 14px); font-weight: 600; white-space: nowrap;
-  transform-origin: left center; animation: rb-funnel-grow var(--dur-3, .42s) var(--ease-out, ease) both;
-}
-@keyframes rb-funnel-grow { from { transform: scaleX(.4); opacity: 0; } to { transform: none; opacity: 1; } }
-.rb-funnel-label { width: 30%; min-width: 88px; max-width: 200px; color: var(--ink-2); font-size: var(--t-sm, 14px); line-height: 1.3; }
-.rb-funnel-drop {
-  width: 56px; text-align: right; font-size: var(--t-xs, 12px);
-  color: var(--ink-4); font-variant-numeric: tabular-nums;
-}
-.rb-funnel-drop b { color: var(--danger); font-weight: 600; }
-/* universal small table — sentence-case muted heads (.rb-label rhythm), ink-2 body. */
-.rb-table-wrap { overflow-x: auto; }
-.rb-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm, 14px); font-variant-numeric: tabular-nums; }
-.rb-table th, .rb-table td {
-  text-align: left; padding: 7px var(--s-3, 12px);
-  border-bottom: 1px solid var(--hairline); white-space: nowrap;
-}
-.rb-table th { color: var(--ink-3); font-weight: 600; font-size: var(--t-xs, 12px); letter-spacing: -0.005em; }
-.rb-table td { color: var(--ink); }
-.rb-table td.rb-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
-.rb-table tr:last-child td { border-bottom: none; }
-.rb-table-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: -1px; }
-@media (prefers-reduced-motion: reduce) {
-  .rb-funnel-bar { animation: none !important; }
-}
-`;
 
-function Style() {
-  if (typeof document !== 'undefined' && !document.getElementById(STYLE_ID)) {
-    const el = document.createElement('style');
-    el.id = STYLE_ID;
-    el.textContent = STYLE_CSS;
-    document.head.appendChild(el);
-  }
-  return null;
-}
-
-/* recharts draws to SVG/canvas (no live CSS vars), so chart text size — like color
-   via vizTheme — is resolved to the app's type SCALE here. ONE shared definition
-   (CHART_FONTS) keeps every chart in the report at one size. Numerics carry
-   tabular-nums so figures align in the narrow chat column. */
 const FONT = {
   tick: CHART_FONTS.tick, label: CHART_FONTS.axisLabel, legend: CHART_FONTS.legend,
   tipLabel: CHART_FONTS.tipLabel, tipBody: CHART_FONTS.tipBody,
@@ -184,19 +81,13 @@ function toCatRows(data, encoding) {
 }
 
 function Empty() {
-  return <div className="rb-chart-empty">No data to plot.</div>;
+  return <div >No data to plot.</div>;
 }
 
-// ChartBlock owns the chart chrome: the on-canvas wrapper (.rb-chart), the title
-// (.rb-title) + reason (.rb-reason), and the end-of-block citation footer (.rb-foot).
-// It mounts a cat renderer BARE inside .rb-chart-canvas — exactly like the lineCharts
-// renderers. So Frame only injects the one-shot stylesheet; no outer card, no nested
-// .rb-chart, and NO citation row here (that would double the chips ChartBlock draws).
 function Frame({ children }) {
   return (
     <>
-      <Style />
-      {children}
+{children}
     </>
   );
 }
@@ -205,6 +96,7 @@ function Frame({ children }) {
    BAR — sorted horizontal bars. data.rows[{label,value}] / series tuples.
    ════════════════════════════════════════════════════════════════════════ */
 export function BarChartView({ data, encoding, citations, onOpenCitation }) {
+  return null;
   const rows = toCatRows(data, encoding)
     .slice()
     .sort((a, b) => b.value - a.value);
@@ -250,7 +142,7 @@ export function BarChartView({ data, encoding, citations, onOpenCitation }) {
               offset={8}
               fill={c.muted}
               fontSize={FONT.tick}
-              style={{ fontVariantNumeric: TNUM }}
+              
               formatter={(v) => fmtCompact(v)}
             />
           </Bar>
@@ -262,6 +154,7 @@ export function BarChartView({ data, encoding, citations, onOpenCitation }) {
 
 /* LOLLIPOP — a horizontal-bar variant (thin stems + dots), same data path. */
 export function LollipopChartView({ data, encoding, citations, onOpenCitation }) {
+  return null;
   const rows = toCatRows(data, encoding)
     .slice()
     .sort((a, b) => b.value - a.value);
@@ -270,23 +163,20 @@ export function LollipopChartView({ data, encoding, citations, onOpenCitation })
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
     <Frame>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s-2, 8px)', padding: '2px 0' }}>
+      <div >
         {rows.map((r) => (
-          <div key={r.label} style={{ display: 'flex', alignItems: 'center', gap: 'var(--s-3, 12px)' }}>
+          <div key={r.label} >
             <div
-              style={{
-                width: '32%', minWidth: 96, maxWidth: 200, color: 'var(--ink-2)', fontSize: 'var(--t-sm, 14px)',
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}
+              
               title={r.label}
             >
               {r.label}
             </div>
-            <div style={{ flex: 1, position: 'relative', height: 14, display: 'flex', alignItems: 'center' }}>
-              <div style={{ height: 2, width: `${(r.value / max) * 100}%`, background: withAlpha(c.accent, 0.45), borderRadius: 2 }} />
-              <span style={{ width: 11, height: 11, borderRadius: '50%', background: c.accent, marginLeft: -2, flex: '0 0 auto', boxShadow: `0 0 0 3px ${withAlpha(c.accent, 0.16)}` }} />
+            <div >
+              <div  />
+              <span  />
             </div>
-            <div style={{ width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--ink)', fontSize: 'var(--t-sm, 14px)', fontWeight: 600 }}>
+            <div >
               {r.value}
             </div>
           </div>
@@ -298,6 +188,7 @@ export function LollipopChartView({ data, encoding, citations, onOpenCitation })
 
 /* COLUMN — vertical bars (same data as bar, rotated). */
 export function ColumnChartView({ data, encoding, citations, onOpenCitation }) {
+  return null;
   const rows = toCatRows(data, encoding);
   if (!rows.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
@@ -337,7 +228,7 @@ export function ColumnChartView({ data, encoding, citations, onOpenCitation }) {
               offset={6}
               fill={c.muted}
               fontSize={FONT.tick}
-              style={{ fontVariantNumeric: TNUM }}
+              
               formatter={(v) => fmtCompact(v)}
             />
           </Bar>
@@ -448,18 +339,15 @@ function CohortBars({ data, encoding, citations, onOpenCitation, stacked }) {
 }
 
 export function GroupedBarChartView(props) {
+  return null;
   return <CohortBars {...props} stacked={false} />;
 }
 
 export function StackedBarChartView(props) {
+  return null;
   return <CohortBars {...props} stacked />;
 }
 
-/* ════════════════════════════════════════════════════════════════════════
-   DONUT — PieChart innerRadius. data.series[{source|integration,count}]
-   OR data.series[[label,value]]. Slice color = intColor(integration) when an
-   integration is present, else the categorical palette.
-   ════════════════════════════════════════════════════════════════════════ */
 function toDonut(data, encoding) {
   if (!data) return [];
   const arr = Array.isArray(data.series) ? data.series : (Array.isArray(data.rows) ? data.rows : (Array.isArray(data) ? data : []));
@@ -479,6 +367,7 @@ function toDonut(data, encoding) {
 const DONUT_PALETTE = (c) => [c.accent, c.fail, c.success, c.neutral, c.muted];
 
 export function DonutChartView({ data, encoding, citations, onOpenCitation }) {
+  return null;
   const slices = toDonut(data, encoding);
   if (!slices.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
@@ -491,8 +380,8 @@ export function DonutChartView({ data, encoding, citations, onOpenCitation }) {
   // "how many" at a glance without reading the legend.
   return (
     <Frame>
-      <div className="rb-donut">
-        <div className="rb-donut-plot">
+      <div >
+        <div >
           <ResponsiveContainer width="100%" height={188}>
             <PieChart>
               <Pie
@@ -515,17 +404,17 @@ export function DonutChartView({ data, encoding, citations, onOpenCitation }) {
               <Tooltip {...tip} />
             </PieChart>
           </ResponsiveContainer>
-          <div className="rb-donut-center" aria-hidden="true">
-            <span className="rb-donut-total">{fmtCompact(total)}</span>
-            <span className="rb-donut-totlbl">total</span>
+          <div  aria-hidden="true">
+            <span >{fmtCompact(total)}</span>
+            <span >total</span>
           </div>
         </div>
-        <ul className="rb-donut-key">
+        <ul >
           {slices.map((s, idx) => (
-            <li key={`${s.name}-${idx}`} className="rb-donut-keyrow">
-              <span className="rb-donut-swatch" style={{ background: colorOf(s, idx) }} />
-              <span className="rb-donut-keylbl" title={s.name}>{s.name}</span>
-              <span className="rb-donut-keyval">{fmtCompact(s.value)}</span>
+            <li key={`${s.name}-${idx}`} >
+              <span   />
+              <span  title={s.name}>{s.name}</span>
+              <span >{fmtCompact(s.value)}</span>
             </li>
           ))}
         </ul>
@@ -559,13 +448,14 @@ function toFunnel(data) {
 }
 
 export function FunnelChartView({ data, encoding, citations, onOpenCitation }) {
+  return null;
   const stages = toFunnel(data);
   if (!stages.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const max = Math.max(1, ...stages.map((s) => s.value));
   return (
     <Frame>
-      <div className="rb-funnel">
+      <div >
         {stages.map((s, i) => {
           const prev = i > 0 ? stages[i - 1].value : null;
           const drop = prev != null && prev > 0 ? Math.round(((prev - s.value) / prev) * 100) : null;
@@ -574,19 +464,19 @@ export function FunnelChartView({ data, encoding, citations, onOpenCitation }) {
           const t = stages.length > 1 ? i / (stages.length - 1) : 0;
           const fill = i === stages.length - 1 ? c.success : withAlpha(c.accent, 1 - t * 0.35);
           return (
-            <div className="rb-funnel-row" key={`${s.label}-${i}`}>
-              <span className="rb-funnel-label" title={s.label}>{s.label}</span>
-              <div className="rb-funnel-bar-wrap">
+            <div  key={`${s.label}-${i}`}>
+              <span  title={s.label}>{s.label}</span>
+              <div >
                 <div
-                  className="rb-funnel-bar"
-                  style={{ width: `${pct * 100}%`, background: fill, animationDelay: `${i * 70}ms` }}
+                  
+                  
                 >
                   {s.value}
                 </div>
               </div>
-              <span className="rb-funnel-drop">
+              <span >
                 {drop != null ? (
-                  drop > 0 ? <><b>−{drop}%</b></> : <span style={{ color: 'var(--success)' }}>+{Math.abs(drop)}%</span>
+                  drop > 0 ? <><b>−{drop}%</b></> : <span >+{Math.abs(drop)}%</span>
                 ) : ''}
               </span>
             </div>
@@ -643,8 +533,8 @@ export function TableView({ data, encoding, citations, onOpenCitation }) {
   const firstKey = cols[0]?.key;
   return (
     <Frame>
-      <div className="rb-table-wrap">
-        <table className="rb-table">
+      <div >
+        <table >
           <thead>
             <tr>
               {cols.map((col) => (
@@ -660,9 +550,9 @@ export function TableView({ data, encoding, citations, onOpenCitation }) {
                   const numeric = col.key !== firstKey && isNumericVal(raw);
                   const show = raw == null ? '' : (typeof raw === 'object' ? JSON.stringify(raw) : cleanLabel(String(raw)));
                   return (
-                    <td key={col.key} className={numeric ? 'rb-num' : undefined}>
+                    <td key={col.key} >
                       {col.key === firstKey && r.integration ? (
-                        <span className="rb-table-dot" style={{ background: intColor(r.integration) }} />
+                        <span   />
                       ) : null}
                       {show}
                     </td>

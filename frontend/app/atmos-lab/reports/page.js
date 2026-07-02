@@ -9,7 +9,7 @@ import ReportsPage from '../../../components/reports/ReportsPage';
 export default function ReportsPreview() {
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <ReportsPage />
       </div>
     </AtmosProvider>

@@ -11,27 +11,27 @@
       '<div class="view__pad view__pad--wide">' +
         '<div class="phead"><div class="phead__title"><div class="eyebrow">WORKSPACE</div><h1>Team</h1></div>' +
           '<button class="btn btn--accent btn--pill" data-invite>' + w.icon('plus', 14) + 'Invite member</button></div>' +
-        '<div class="kpis" style="margin-bottom:18px">' +
+        '<div class="kpis">' +
           '<div class="kpi"><span class="kpi__l">Members</span><span class="kpi__v">' + String(S.state.members.length).padStart(2, '0') + '</span></div>' +
           '<div class="kpi"><span class="kpi__l">Admins</span><span class="kpi__v">03</span></div>' +
           '<div class="kpi"><span class="kpi__l">Pending invites</span><span class="kpi__v">' + String(PENDING.length).padStart(2, '0') + '</span></div>' +
-          '<div class="kpi"><span class="kpi__l">Seats used</span><span class="kpi__v">6 <span style="font-size:14px;color:var(--text-3)">/ 8</span></span></div>' +
+          '<div class="kpi"><span class="kpi__l">Seats used</span><span class="kpi__v">6 <span>/ 8</span></span></div>' +
         '</div>' +
-        '<div class="card card--pad row between" style="margin-bottom:16px;align-items:center">' +
-          '<div class="col gap1"><span class="eyebrow">PLAN</span><span class="strong" style="font-size:var(--t-subtitle)">Growth · 8 seats</span><span class="faint" style="font-size:var(--t-xs)">Unlimited initiatives, SSO, and audit log included.</span></div>' +
-          '<div class="col gap2" style="align-items:flex-end"><div class="row gap1">' + Array.from({ length: 8 }, function (_, i) { return '<span style="width:16px;height:6px;border-radius:3px;display:inline-block;background:' + (i < 6 ? 'var(--accent)' : 'var(--fill-2)') + '"></span>'; }).join('') + '</div><span class="faint mono" style="font-size:var(--t-xs)">6 of 8 seats used</span></div>' +
+        '<div class="card card--pad row between">' +
+          '<div class="col gap1"><span class="eyebrow">PLAN</span><span class="strong">Growth · 8 seats</span><span class="faint">Unlimited initiatives, SSO, and audit log included.</span></div>' +
+          '<div class="col gap2"><div class="row gap1">' + Array.from({ length: 8 }, function (_, i) { return '<span></span>'; }).join('') + '</div><span class="faint mono">6 of 8 seats used</span></div>' +
         '</div>' +
         (TT.filter === 'pending' ? pendingTable() :
-        '<div class="search" style="width:280px;margin-bottom:12px">' + w.icon('search', 14) + '<input class="input" data-tq placeholder="Search members…" value="' + esc(TT.q) + '"></div>' +
-        (members().length ? '' : '<div class="empty" style="padding:32px;text-align:center;color:var(--text-3);font-size:var(--t-sm)">No members match “' + esc(TT.q) + '”.</div>') +
+        '<div class="search">' + w.icon('search', 14) + '<input class="input" data-tq placeholder="Search members…" value="' + esc(TT.q) + '"></div>' +
+        (members().length ? '' : '<div class="empty">No members match “' + esc(TT.q) + '”.</div>') +
         (members().length ?
         '<table class="tbl tbl--card"><thead><tr><th>Member</th><th>Role</th><th>Permission</th><th>Status</th><th>Last active</th><th></th></tr></thead><tbody>' +
           members().map(function (m) { var e = EXTRA[m.id];
-            return '<tr><td><div class="row gap3 person-row" data-person="' + m.id + '" style="cursor:pointer">' + U.avatar(m.name, {}) + '<div class="col"><span class="strong" style="font-size:var(--t-sm)">' + esc(m.name) + '</span><span class="mono faint" style="font-size:var(--t-micro)">' + esc(e.email) + '</span></div></div></td>' +
+            return '<tr><td><div class="row gap3 person-row" data-person="' + m.id + '">' + U.avatar(m.name, {}) + '<div class="col"><span class="strong">' + esc(m.name) + '</span><span class="mono faint">' + esc(e.email) + '</span></div></div></td>' +
               '<td><span class="role-pill">' + esc(m.role) + '</span></td>' +
-              '<td><span style="font-size:var(--t-sm);color:var(--text-2)">' + esc(e.perm) + '</span></td>' +
-              '<td><span class="status" style="font-size:var(--t-xs)"><span class="pres pres--' + e.pres + '"></span>' + e.pres + '</span></td>' +
-              '<td class="mono faint" style="font-size:var(--t-xs)">' + esc(e.last) + (e.last === 'now' ? '' : ' ago') + '</td>' +
+              '<td><span>' + esc(e.perm) + '</span></td>' +
+              '<td><span class="status"><span class="pres pres--' + e.pres + '"></span>' + e.pres + '</span></td>' +
+              '<td class="mono faint">' + esc(e.last) + (e.last === 'now' ? '' : ' ago') + '</td>' +
               '<td class="td-right"><button class="btn btn--icon btn--ghost btn--sm" data-mmenu="' + m.id + '">' + w.icon('dots', 15) + '</button></td></tr>';
           }).join('') + '</tbody></table>' : '')) +
       '</div>';
@@ -41,7 +41,7 @@
   }
   function pendingTable() {
     return '<table class="tbl"><thead><tr><th>Email</th><th>Invited as</th><th>Sent</th><th></th></tr></thead><tbody>' + PENDING.map(function (p) {
-      return '<tr><td class="mono" style="font-size:var(--t-sm);color:var(--text-2)">' + esc(p.email) + '</td><td><span class="role-pill">' + esc(p.role) + '</span></td><td class="mono faint" style="font-size:var(--t-xs)">' + p.when + ' ago</td><td class="td-right"><button class="btn btn--sm">Resend</button> <button class="btn btn--sm btn--ghost">Revoke</button></td></tr>';
+      return '<tr><td class="mono">' + esc(p.email) + '</td><td><span class="role-pill">' + esc(p.role) + '</span></td><td class="mono faint">' + p.when + ' ago</td><td class="td-right"><button class="btn btn--sm">Resend</button> <button class="btn btn--sm btn--ghost">Revoke</button></td></tr>';
     }).join('') + '</tbody></table>';
   }
   function inviteModal() {

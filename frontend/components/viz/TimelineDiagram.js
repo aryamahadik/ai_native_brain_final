@@ -21,41 +21,41 @@ export default function TimelineDiagram({ events = [], onSelect, selectedId }) {
   const hasTags = events.some((ev) => ev.tag);
 
   return (
-    <div className="iviz-tlt">
-      <table className="iviz-tlt-table">
+    <div >
+      <table >
         <thead>
           <tr>
-            <th className="iviz-tlt-th">Time</th>
-            <th className="iviz-tlt-th">Source</th>
-            <th className="iviz-tlt-th">Record</th>
-            {hasTags && <th className="iviz-tlt-th">Role</th>}
-            <th className="iviz-tlt-th">What happened</th>
+            <th >Time</th>
+            <th >Source</th>
+            <th >Record</th>
+            {hasTags && <th >Role</th>}
+            <th >What happened</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((ev, i) => (
             <tr
               key={ev.id || i}
-              className={`iviz-tlt-row${sel === ev.id ? ' iviz-tlt-row--on' : ''}${ev.id ? ' iviz-tlt-row--click' : ''}`}
+              
               onClick={() => pick(ev.id)}
             >
-              <td className="iviz-tlt-time">{fmtTime(ev.time) || ''}</td>
-              <td className="iviz-tlt-src">{ev.source || ev.integration || 'record'}</td>
-              <td className="iviz-tlt-ref">{ev.ref || ''}</td>
+              <td >{fmtTime(ev.time) || ''}</td>
+              <td >{ev.source || ev.integration || 'record'}</td>
+              <td >{ev.ref || ''}</td>
               {hasTags && (
-                <td className="iviz-tlt-tagcell">
+                <td >
                   {ev.tag ? (
-                    <span className={`iviz-tag iviz-tag--${ev.tag}`}>{ev.tag.replace('_', '-')}</span>
+                    <span >{ev.tag.replace('_', '-')}</span>
                   ) : null}
                 </td>
               )}
-              <td className="iviz-tlt-label">{cleanLabel(ev.label)}</td>
+              <td >{cleanLabel(ev.label)}</td>
             </tr>
           ))}
         </tbody>
       </table>
       {long && (
-        <button type="button" className="iviz-tlt-more" onClick={() => setOpen((o) => !o)}>
+        <button type="button"  onClick={() => setOpen((o) => !o)}>
           {open ? 'Show less' : `Show all ${events.length} events`}
         </button>
       )}

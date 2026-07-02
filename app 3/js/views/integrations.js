@@ -196,7 +196,7 @@
     var r = root(); if (!r) return;
     var st = catalogStats();
     var groups = groupByCategory(visible());
-    var html = '<div class="view__pad view__pad--wide fade-in" style="max-width:1100px">' +
+    var html = '<div class="view__pad view__pad--wide fade-in">' +
       '<div class="phead"><div class="phead__title"><div class="eyebrow">SETUP</div><h1>Integrations</h1>' +
         '<div class="phead__sub"><span class="status"><span class="dot dot--success"></span><b class="strong">' + st.connected + '</b>/' + st.total + ' connected</span><span>·</span><span><b class="strong">' + fmt(st.records) + '</b> records</span><span>·</span><span><b class="strong">' + st.streams + '</b> streams</span></div></div>' +
         '<div class="row gap2"><button class="btn" data-syncall>' + ic(I.sync, 14) + 'Sync all</button>' +
@@ -204,7 +204,7 @@
 
     groups.forEach(function (g) {
       var cat = g[0], rows = g[1];
-      html += '<div class="block"><div class="block__head row between" style="margin-bottom:14px"><div class="eyebrow">' + esc(cat) + '</div><span class="chip chip--mono">' + rows.length + '</span></div>' +
+      html += '<div class="block"><div class="block__head row between"><div class="eyebrow">' + esc(cat) + '</div><span class="chip chip--mono">' + rows.length + '</span></div>' +
         '<div class="ig-grid">' + rows.map(cardHtml).join('') + '</div></div>';
     });
     html += '</div>';
@@ -217,11 +217,11 @@
   function cardHtml(it) {
     var conn = isConnected(it);
     return '<div class="card card--pad ig-card" data-slug="' + it.slug + '" tabindex="0">' +
-      '<div class="row between" style="margin-bottom:10px"><div class="row gap3">' + U.brandLogo(it.name, 38) +
-        '<div class="col gap1"><span class="strong">' + esc(it.name) + '</span><span class="mono faint" style="font-size:var(--t-micro)">' + esc(it.category).toUpperCase() + '</span></div></div>' +
+      '<div class="row between"><div class="row gap3">' + U.brandLogo(it.name, 38) +
+        '<div class="col gap1"><span class="strong">' + esc(it.name) + '</span><span class="mono faint">' + esc(it.category).toUpperCase() + '</span></div></div>' +
         (conn ? '<span class="ig-tick" title="Connected">' + ic('check', 13) + '</span>' : '<span class="ig-plus" title="Not connected">+</span>') + '</div>' +
-      '<p class="faint" style="font-size:var(--t-sm);line-height:1.5;margin-bottom:12px;min-height:38px">' + esc(it.description) + '</p>' +
-      '<div class="row between" style="border-top:1px solid var(--hairline);padding-top:10px"><span class="mono faint" style="font-size:var(--t-micro)">' + it.stream_count + ' streams · ' + fmt(it.raw_count) + ' rows</span>' +
+      '<p class="faint">' + esc(it.description) + '</p>' +
+      '<div class="row between"><span class="mono faint">' + it.stream_count + ' streams · ' + fmt(it.raw_count) + ' rows</span>' +
         '<span class="ig-cta ' + (conn ? 'ig-cta--manage' : '') + '">' + (conn ? 'Manage' : 'Connect') + ' ' + ic('arrowR', 11) + '</span></div></div>';
   }
 
@@ -246,13 +246,13 @@
       var ql = q.toLowerCase();
       var matches = APPS.filter(function (it) { return !ql || it.name.toLowerCase().indexOf(ql) > -1 || it.category.toLowerCase().indexOf(ql) > -1 || it.slug.indexOf(ql) > -1; });
       var groups = groupByCategory(matches);
-      var body = '<div class="search" style="margin-bottom:12px;position:relative">' + ic('search', 14) + '<input class="input" data-pq placeholder="Search ' + APPS.length + ' integrations…" value="' + esc(q) + '">' + (q ? '<button class="btn btn--icon btn--ghost btn--sm" data-pclear title="Clear search">' + ic('x', 12) + '</button>' : '') + '</div>';
-      body += matches.length === 0 ? '<p class="faint" style="padding:14px 2px">No integrations match “' + esc(q) + '”.</p>' :
+      var body = '<div class="search">' + ic('search', 14) + '<input class="input" data-pq placeholder="Search ' + APPS.length + ' integrations…" value="' + esc(q) + '">' + (q ? '<button class="btn btn--icon btn--ghost btn--sm" data-pclear title="Clear search">' + ic('x', 12) + '</button>' : '') + '</div>';
+      body += matches.length === 0 ? '<p class="faint">No integrations match “' + esc(q) + '”.</p>' :
         groups.map(function (g) {
-          return '<div class="eyebrow" style="margin:14px 0 6px">' + esc(g[0]) + '</div>' + g[1].map(function (it) {
+          return '<div class="eyebrow">' + esc(g[0]) + '</div>' + g[1].map(function (it) {
             return '<div class="ig-prow" data-pick="' + it.slug + '">' + U.brandLogo(it.name, 30) +
-              '<div class="col gap1" style="flex:1;min-width:0"><span class="strong" style="font-size:var(--t-sm)">' + esc(it.name) + '</span><span class="faint" style="font-size:var(--t-xs)">' + esc(it.description) + '</span></div>' +
-              (isConnected(it) ? '<span class="status" style="font-size:var(--t-xs)">' + ic('check', 12) + 'Connected</span>' : '<span class="ig-cta">Connect ' + ic('arrowR', 12) + '</span>') + '</div>';
+              '<div class="col gap1"><span class="strong">' + esc(it.name) + '</span><span class="faint">' + esc(it.description) + '</span></div>' +
+              (isConnected(it) ? '<span class="status">' + ic('check', 12) + 'Connected</span>' : '<span class="ig-cta">Connect ' + ic('arrowR', 12) + '</span>') + '</div>';
           }).join('');
         }).join('');
       U.$('[data-pickbody]', m.node).innerHTML = body;
@@ -302,15 +302,15 @@
       (endpoint ? '<span class="chip chip--mono">' + esc(D.dlt_source) + esc(endpoint) + '</span>' : '');
 
     var header = '<div class="dhead">' +
-      '<div class="row between" style="margin-bottom:16px;gap:14px;flex-wrap:wrap">' +
+      '<div class="row between">' +
         '<a class="ig-back" data-back>' + ic('chevLeft', 13) + 'All integrations</a>' +
         '<div class="ig-actions">' + actions + '</div></div>' +
       '<div class="dhead__top"><div class="dhead__title">' +
         '<div class="eyebrow">' + esc(D.category).toUpperCase() + '</div>' +
-        '<div class="row gap3" style="align-items:center">' + U.brandLogo(D.name, 42) +
+        '<div class="row gap3">' + U.brandLogo(D.name, 42) +
           '<span class="dhead__name">' + esc(D.name) + '</span>' +
           '<span class="status-pill ' + (connected ? 'status-pill--ok' : 'status-pill--off') + '"><span class="dot ' + (connected ? 'dot--success' : '') + '"></span>' + (connected ? 'Healthy' : 'Not connected') + '</span></div>' +
-        '<div class="dhead__meta"><span class="mono faint" style="font-size:var(--t-xs)">' + esc(D.api_base_url) + '</span>' + metaChips + '</div>' +
+        '<div class="dhead__meta"><span class="mono faint">' + esc(D.api_base_url) + '</span>' + metaChips + '</div>' +
       '</div>' +
       '<div class="dhead__stats">' +
         dstat('Records', fmt(totalRecords), 'accent') +
@@ -322,7 +322,7 @@
     if (D.tab === 'Overview') pane = overviewPane(c, totalRecords, enabledCount, endpoint, connected);
     else if (D.tab === 'Field mapping') pane = fieldMapPane();
     else if (D.tab === 'Products') pane = productsPane();
-    else pane = '<div class="empty"><div class="empty__icon">' + ic('file', 22) + '</div><div class="strong">' + D.tab + '</div><p class="faint" style="max-width:340px;margin:6px auto 0;font-size:var(--t-sm)">' + (TAB_BLURB[D.tab] || '') + '</p><span class="chip chip--mono" style="margin-top:12px">Coming soon</span></div>';
+    else pane = '<div class="empty"><div class="empty__icon">' + ic('file', 22) + '</div><div class="strong">' + D.tab + '</div><p class="faint">' + (TAB_BLURB[D.tab] || '') + '</p><span class="chip chip--mono">Coming soon</span></div>';
 
     r.innerHTML = '<div class="detail fade-in">' + header + '<div class="dbody">' + pane + '</div></div>';
     refreshSub();
@@ -331,13 +331,13 @@
 
   /* ---------- overview ---------- */
   function dstat(k, v, mod) {
-    return '<div class="dstat"><span class="dstat__l">' + k + '</span><span class="dstat__v"' + (mod === 'accent' ? ' style="color:var(--accent)"' : '') + '>' + v + '</span></div>';
+    return '<div class="dstat"><span class="dstat__l">' + k + '</span><span class="dstat__v"' + (mod === 'accent' ? '' : '') + '>' + v + '</span></div>';
   }
   function kpi(k, v, sub, mod) {
-    return '<div class="kpi"><span class="kpi__l">' + k + '</span><span class="kpi__v ' + (mod ? 'kpi__v--' + mod : '') + '">' + v + '</span>' + (sub ? '<span class="faint" style="font-size:var(--t-micro)">' + sub + '</span>' : '') + '</div>';
+    return '<div class="kpi"><span class="kpi__l">' + k + '</span><span class="kpi__v ' + (mod ? 'kpi__v--' + mod : '') + '">' + v + '</span>' + (sub ? '<span class="faint">' + sub + '</span>' : '') + '</div>';
   }
   function tkProp(k, v, meta) {
-    return '<div class="tk-prop"><span class="tk-prop__k">' + k + '</span><span class="tk-prop__v">' + v + (meta ? '<span class="faint" style="font-size:var(--t-micro)">' + meta + '</span>' : '') + '</span></div>';
+    return '<div class="tk-prop"><span class="tk-prop__k">' + k + '</span><span class="tk-prop__v">' + v + (meta ? '<span class="faint">' + meta + '</span>' : '') + '</span></div>';
   }
   function railRow(icon, label, attr) {
     return '<' + (attr.indexOf('href') > -1 ? 'a' : 'button') + ' class="ig-rail" ' + attr + '>' + ic(icon, 14) + '<span>' + label + '</span>' + ic('arrowR', 12) + '</' + (attr.indexOf('href') > -1 ? 'a' : 'button') + '>';
@@ -345,16 +345,16 @@
   function overviewPane(c, totalRecords, enabledCount, endpoint, connected) {
     var eventsToday = D._eventsToday;
     var freq = U.dd({ value: D.interval, sm: true, width: 132, placeholder: 'Manual', options: [['off', 'Manual'], ['15m', 'Every 15 min'], ['1h', 'Every hour'], ['6h', 'Every 6 hours'], ['24h', 'Daily']].map(function (o) { return { value: o[0], label: o[1] }; }), onChange: function (v) { D.interval = v; U.toast('Auto-sync updated'); } });
-    return '<div class="detail-grid"><div class="col ig-pagecard" style="gap:0;min-width:0">' +
+    return '<div class="detail-grid"><div class="col ig-pagecard">' +
         /* live ops metrics — single hairline-framed row, no per-tile boxes */
-        '<div class="kpis" style="margin-bottom:4px">' +
+        '<div class="kpis">' +
           kpi('Last sync', dateShort(c.last_sync_at), c.last_sync_at ? dateTime(c.last_sync_at) : 'never synced') +
           kpi('Events today', fmt(eventsToday), 'ingested', 'accent') +
           kpi('Latency p95', connected ? (120 + Math.round(Math.random() * 180)) + 'ms' : '—', 'response time') +
           kpi('Sync state', D.paused ? 'Paused' : 'Live', connected ? 'auto-sync ' + (D.interval === 'off' ? 'manual' : D.interval) : 'not connected') +
         '</div>' +
         '<div class="block"><div class="block__head"><div class="eyebrow">ABOUT THIS CONNECTION</div></div>' +
-          '<p class="faint" style="font-size:var(--t-sm);line-height:1.65;margin-bottom:14px;max-width:640px">' + esc(D.description) + '</p>' +
+          '<p class="faint">' + esc(D.description) + '</p>' +
           '<div class="tk-props">' +
             tkProp('Account', '<span class="mono">' + esc(D.api_base_url) + '</span>') +
             tkProp('DLT endpoint', '<span class="mono">' + esc(D.dlt_source) + esc(endpoint || '') + '</span>') +
@@ -364,7 +364,7 @@
             tkProp('Plan', catalogStats().connected + ' of ∞ integrations') +
           '</div></div>' +
         '<div class="block"><div class="block__head row between"><div class="eyebrow">SYNC ACTIVITY · 14D</div>' +
-          '<div class="row gap2">' + freq + '<span class="status-pill ' + (D.paused ? '' : 'status-pill--ok') + '" style="font-size:var(--t-xs)">' + ic('bolt', 11) + (D.paused ? 'Paused' : 'Live') + '</span></div></div>' +
+          '<div class="row gap2">' + freq + '<span class="status-pill ' + (D.paused ? '' : 'status-pill--ok') + '">' + ic('bolt', 11) + (D.paused ? 'Paused' : 'Live') + '</span></div></div>' +
           syncChart(D.runs) + '</div>' +
         '<div class="block"><div class="block__head"><div class="eyebrow">RECENT ACTIVITY</div></div>' + activityList(D.runs) + '</div>' +
       '</div>' +
@@ -376,7 +376,7 @@
           railRow(I.pulse, 'Live event stream', 'data-rail="logs"') +
         '</div>' +
         '<div class="drail__card"><span class="eyebrow">PRODUCT ACCESS</span>' +
-          '<div class="tk-prop" style="min-height:34px"><span class="tk-prop__k"><span class="dot dot--accent"></span>' + esc(D.name) + '</span><span class="tk-prop__v mono">' + fmt(totalRecords) + '</span></div>' +
+          '<div class="tk-prop"><span class="tk-prop__k"><span class="dot dot--accent"></span>' + esc(D.name) + '</span><span class="tk-prop__v mono">' + fmt(totalRecords) + '</span></div>' +
         '</div>' +
         '<div class="drail__card"><span class="eyebrow">DOCUMENTATION</span>' +
           railRow('file', 'Setup guide', 'href="' + D.docs_url + '" target="_blank" rel="noreferrer"') +
@@ -397,15 +397,15 @@
     var max = Math.max.apply(null, [1].concat(buckets.map(function (b) { return b.total; })));
     var bars = buckets.map(function (b) {
       var h = Math.round((b.total / max) * 100), cls = b.fail ? 'ig-bar--fail' : b.total === 0 ? 'ig-bar--none' : '';
-      return '<div class="ig-bar ' + cls + '" style="height:' + (b.total === 0 ? 6 : Math.max(h, 4)) + '%" title="' + dateShort(b.d.toISOString()) + ' · ' + fmt(b.total) + ' rows' + (b.fail ? ' · failed' : '') + '"></div>';
+      return '<div class="ig-bar ' + cls + '" title="' + dateShort(b.d.toISOString()) + ' · ' + fmt(b.total) + ' rows' + (b.fail ? ' · failed' : '') + '"></div>';
     }).join('');
-    return '<div class="ig-chart"><div class="ig-chart__bars">' + bars + '</div><div class="row between mono faint" style="font-size:var(--t-micro);margin-top:6px"><span>' + dateShort(buckets[0].d.toISOString()) + '</span><span>' + dateShort(buckets[days - 1].d.toISOString()) + '</span></div></div>';
+    return '<div class="ig-chart"><div class="ig-chart__bars">' + bars + '</div><div class="row between mono faint"><span>' + dateShort(buckets[0].d.toISOString()) + '</span><span>' + dateShort(buckets[days - 1].d.toISOString()) + '</span></div></div>';
   }
   function activityList(runs) {
-    if (!runs || !runs.length) return '<p class="faint" style="font-size:var(--t-sm)">No sync runs yet — hit “Sync now” to pull data.</p>';
+    if (!runs || !runs.length) return '<p class="faint">No sync runs yet — hit “Sync now” to pull data.</p>';
     return runs.slice(0, 6).map(function (rn) {
       var ok = rn.status !== 'failed';
-      return '<div class="row between" style="padding:8px 0;border-bottom:1px solid var(--hairline)"><span class="row gap2" style="font-size:var(--t-sm)"><span class="dot ' + (ok ? 'dot--success' : 'dot--danger') + '"></span><b class="strong">' + rn.status + '</b> · ' + fmt(rn.records_total || 0) + ' loaded' + (rn.dry_run ? ' · dry run' : '') + '</span><span class="mono faint" style="font-size:var(--t-micro)">' + dateTime(rn.started_at) + '</span></div>';
+      return '<div class="row between"><span class="row gap2"><span class="dot ' + (ok ? 'dot--success' : 'dot--danger') + '"></span><b class="strong">' + rn.status + '</b> · ' + fmt(rn.records_total || 0) + ' loaded' + (rn.dry_run ? ' · dry run' : '') + '</span><span class="mono faint">' + dateTime(rn.started_at) + '</span></div>';
     }).join('');
   }
 
@@ -420,7 +420,7 @@
   }
   function fillBar(rate) {
     var pct = Math.round((rate || 0) * 100), cls = pct === 0 ? 'ig-fill--zero' : pct < 40 ? 'ig-fill--low' : '';
-    return '<span class="ig-fill ' + cls + '" title="' + pct + '% populated"><i style="width:' + Math.max(pct, 3) + '%"></i></span>';
+    return '<span class="ig-fill ' + cls + '" title="' + pct + '% populated"><i></i></span>';
   }
   function checkBox(state, path, turnOn) {
     var inner = state === 'on' ? ic('check', 11) : state === 'partial' ? '<span class="ig-check__dash"></span>' : '';
@@ -436,13 +436,13 @@
     var matches = !q || field.name.toLowerCase().indexOf(q) > -1 || (field.description || '').toLowerCase().indexOf(q) > -1 || descendants.some(function (p) { return p.toLowerCase().indexOf(q) > -1; });
     if (!matches) return '';
     var open = forceOpen || (D.fopen[field.path] !== undefined ? D.fopen[field.path] : depth < 1);
-    var html = '<div class="ig-field" style="padding-left:' + (10 + depth * 18) + 'px">' +
+    var html = '<div class="ig-field">' +
       checkBox(state, field.path, state !== 'on') +
       '<span class="ig-field__main">' +
-        (hasKids ? '<span class="ig-twirl ' + (open ? 'ig-twirl--open' : '') + '" data-twirl="' + esc(field.path) + '">' + ic('chevRight', 11) + '</span>' : '<span style="width:14px;flex:none"></span>') +
+        (hasKids ? '<span class="ig-twirl ' + (open ? 'ig-twirl--open' : '') + '" data-twirl="' + esc(field.path) + '">' + ic('chevRight', 11) + '</span>' : '<span></span>') +
         '<span class="ig-fname ' + (field.seen_in_data === false ? 'faint' : '') + '">' + esc(field.name) + '</span>' +
         '<span class="ig-ftype">' + field.type + (field.element ? '[]' : '') + '</span>' +
-        (field.description ? '<span class="faint" style="font-size:var(--t-xs)">— ' + esc(field.description) + '</span>' : '') +
+        (field.description ? '<span class="faint">— ' + esc(field.description) + '</span>' : '') +
       '</span>' +
       '<span class="ig-fmeta">' +
         (field.is_id ? '<span class="chip chip--mono">id</span>' : '') +
@@ -454,12 +454,12 @@
   }
   function fieldSelector() {
     var schema = currentSchema(), fields = schema.fields, every = allPaths(fields);
-    if (!fields.length) return '<p class="faint" style="padding:14px">No fields discovered.</p>';
+    if (!fields.length) return '<p class="faint">No fields discovered.</p>';
     var sel = selectedSet(), selCount = every.filter(function (p) { return sel.has(p); }).length;
     var rows = ''; fields.forEach(function (fl) { rows += fieldRow(fl, 0, sel, !!D.fq); });
     return '<div class="ig-fp__head"><div><div class="strong">' + esc(schema.display_name) + '</div>' +
-        '<div class="faint" style="font-size:var(--t-xs)"><b class="strong">' + selCount + '</b> of ' + every.length + ' fields selected · ' + schema.discovered_count + ' seen · ' + schema.documented_unseen_count + ' documented · ' + schema.total_records.toLocaleString() + ' records</div></div>' +
-      '<div class="row gap2"><div class="search" style="width:160px">' + ic('search', 13) + '<input class="input" data-fsearch placeholder="Search fields…" value="' + esc(D.fq) + '"></div>' +
+        '<div class="faint"><b class="strong">' + selCount + '</b> of ' + every.length + ' fields selected · ' + schema.discovered_count + ' seen · ' + schema.documented_unseen_count + ' documented · ' + schema.total_records.toLocaleString() + ' records</div></div>' +
+      '<div class="row gap2"><div class="search">' + ic('search', 13) + '<input class="input" data-fsearch placeholder="Search fields…" value="' + esc(D.fq) + '"></div>' +
         '<button class="btn btn--sm btn--ghost" data-selall>All</button><button class="btn btn--sm btn--ghost" data-selnone>None</button></div></div>' +
       '<div class="ig-fp__body">' + rows + '</div>' +
       (schema.edge_cases && schema.edge_cases.length ? '<details class="ig-notes"><summary>' + schema.edge_cases.length + ' edge cases & gotchas for this stream</summary><ul>' + schema.edge_cases.slice(0, 12).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul></details>' : '');
@@ -469,15 +469,15 @@
       var s = D.sel[st.stream] || {}, selFields = s.selected_fields;
       return '<div class="ig-stream ' + (D.active === st.stream ? 'ig-stream--on' : '') + '" data-stream="' + st.stream + '" tabindex="0">' +
         '<button class="ig-toggle ' + (s.enabled ? 'ig-toggle--on' : '') + '" data-toggle="' + st.stream + '" aria-pressed="' + !!s.enabled + '"></button>' +
-        '<div class="col gap1" style="flex:1;min-width:0"><span class="strong" style="font-size:var(--t-sm)">' + esc(st.display_name) + '</span>' +
-          '<span class="faint" style="font-size:var(--t-micro)">' + (st.total_records ? fmt(st.total_records) + ' records · ' + st.curated_field_count + ' fields' : st.curated_field_count + ' fields · not synced') + '</span></div>' +
+        '<div class="col gap1"><span class="strong">' + esc(st.display_name) + '</span>' +
+          '<span class="faint">' + (st.total_records ? fmt(st.total_records) + ' records · ' + st.curated_field_count + ' fields' : st.curated_field_count + ' fields · not synced') + '</span></div>' +
         (s.enabled ? '<span class="chip chip--mono">' + (selFields == null ? 'all' : selFields.length) + '</span>' : '') + '</div>';
     }).join('');
     var cur = D.sel[D.active] || {};
     return '<div class="ig-fm">' +
       '<aside class="ig-fm__rail"><div class="ig-fm__head"><span class="eyebrow">STREAMS</span><span class="chip chip--mono">' + D.streams.length + '</span></div><div class="ig-fm__streams">' + streams + '</div></aside>' +
       '<section class="ig-fm__main">' + fieldSelector() +
-        '<div class="ig-syncbar"><div class="faint" style="font-size:var(--t-xs)"><b class="strong">' + titleCase(D.active) + '</b> · ' + (cur.enabled ? 'enabled' : 'disabled') + ' · ' + (cur.selected_fields == null ? 'all fields' : cur.selected_fields.length + ' fields') +
+        '<div class="ig-syncbar"><div class="faint"><b class="strong">' + titleCase(D.active) + '</b> · ' + (cur.enabled ? 'enabled' : 'disabled') + ' · ' + (cur.selected_fields == null ? 'all fields' : cur.selected_fields.length + ' fields') +
           (D.saved ? '<span class="ig-saved">' + (D.saved === 'saving' ? 'Saving…' : '✓ Saved') + '</span>' : '') + '</div>' +
           '<button class="btn btn--sm btn--accent" data-fmsync>' + (D.syncing ? 'Syncing…' : 'Sync now') + '</button></div></section></div>';
   }
@@ -496,20 +496,20 @@
     var added = PRODUCTS.filter(function (p) { return cov[p.id]; });
     var body;
     if (!added.length) {
-      body = '<div class="empty"><div class="empty__icon">' + ic('file', 22) + '</div><div class="strong">No products added</div><p class="faint" style="font-size:var(--t-sm);margin-top:6px">Add a product so ' + esc(D.name) + '’s data feeds its investigations.</p></div>';
+      body = '<div class="empty"><div class="empty__icon">' + ic('file', 22) + '</div><div class="strong">No products added</div><p class="faint">Add a product so ' + esc(D.name) + '’s data feeds its investigations.</p></div>';
     } else {
       body = '<div class="ig-pa-list">' + added.map(function (p) {
         var on = cov[p.id] === 'enabled';
-        return '<div class="ig-pa ' + (on ? '' : 'ig-pa--off') + '"><span class="ig-pa__sw" style="background:' + p.color + '">' + U.initials(p.name) + '</span>' +
-          '<div class="col gap1" style="flex:1;min-width:0"><span class="strong" style="font-size:var(--t-sm)">' + esc(p.name) + '</span><span class="faint" style="font-size:var(--t-micro)">' + (on ? esc(D.name) + ' feeds this product' : 'Disabled — ' + esc(D.name) + ' paused') + '</span></div>' +
+        return '<div class="ig-pa ' + (on ? '' : 'ig-pa--off') + '"><span class="ig-pa__sw">' + U.initials(p.name) + '</span>' +
+          '<div class="col gap1"><span class="strong">' + esc(p.name) + '</span><span class="faint">' + (on ? esc(D.name) + ' feeds this product' : 'Disabled — ' + esc(D.name) + ' paused') + '</span></div>' +
           '<button class="ig-toggle ' + (on ? 'ig-toggle--on' : '') + '" data-prodtoggle="' + p.id + '"></button>' +
           '<button class="btn btn--icon btn--ghost btn--sm" data-proddel="' + p.id + '" title="Remove">' + ic('x', 14) + '</button></div>';
       }).join('') + '</div>';
     }
-    return '<div class="block" style="margin-bottom:0">' +
+    return '<div class="block">' +
       '<div class="block__head row between"><div class="eyebrow">PRODUCTS FED</div>' +
         '<div class="row gap2"><span class="chip chip--mono">' + added.length + ' added</span><button class="btn btn--sm btn--accent" data-addprod>' + ic('plus', 13) + 'Add product</button></div></div>' +
-      '<p class="faint" style="font-size:var(--t-sm);max-width:560px;line-height:1.6;margin-bottom:14px">The products ' + esc(D.name) + ' feeds. Enable a product and its investigations pull from ' + esc(D.name) + '; disable to pause it, or remove it from this integration.</p>' +
+      '<p class="faint">The products ' + esc(D.name) + ' feeds. Enable a product and its investigations pull from ' + esc(D.name) + '; disable to pause it, or remove it from this integration.</p>' +
       body + '</div>';
   }
   function openProductPicker() {
@@ -519,14 +519,14 @@
     function paint() {
       var ql = q.toLowerCase();
       var list = PRODUCTS.filter(function (p) { return !ql || p.name.toLowerCase().indexOf(ql) > -1 || (p.area || '').toLowerCase().indexOf(ql) > -1; });
-      var body = '<div class="row gap2" style="margin-bottom:10px"><input class="input grow ig-input" data-pdraft placeholder="Create a new product…" value="' + esc(draft) + '"><button class="btn btn--sm btn--accent" data-pcreate' + (draft.trim() ? '' : ' disabled') + '>Create</button></div>' +
-        '<div class="search" style="margin-bottom:12px;position:relative">' + ic('search', 14) + '<input class="input" data-pq placeholder="Search your products…" value="' + esc(q) + '">' + (q ? '<button class="btn btn--icon btn--ghost btn--sm" data-pqclear title="Clear search">' + ic('x', 12) + '</button>' : '') + '</div>';
-      body += list.length === 0 ? '<p class="faint" style="padding:10px 2px">No products match “' + esc(q) + '”.</p>' :
+      var body = '<div class="row gap2"><input class="input grow ig-input" data-pdraft placeholder="Create a new product…" value="' + esc(draft) + '"><button class="btn btn--sm btn--accent" data-pcreate' + (draft.trim() ? '' : ' disabled') + '>Create</button></div>' +
+        '<div class="search">' + ic('search', 14) + '<input class="input" data-pq placeholder="Search your products…" value="' + esc(q) + '">' + (q ? '<button class="btn btn--icon btn--ghost btn--sm" data-pqclear title="Clear search">' + ic('x', 12) + '</button>' : '') + '</div>';
+      body += list.length === 0 ? '<p class="faint">No products match “' + esc(q) + '”.</p>' :
         list.map(function (p) {
           var added = !!cov[p.id];
-          return '<div class="ig-prow" data-prod="' + p.id + '"' + (added ? ' style="opacity:.5"' : '') + '><span class="ig-pa__sw" style="background:' + p.color + '">' + U.initials(p.name) + '</span>' +
-            '<div class="col gap1" style="flex:1;min-width:0"><span class="strong" style="font-size:var(--t-sm)">' + esc(p.name) + '</span><span class="faint" style="font-size:var(--t-xs)">' + esc(p.area || 'No area') + '</span></div>' +
-            (added ? '<span class="status" style="font-size:var(--t-xs)">' + ic('check', 12) + 'Added</span>' : '<span class="ig-cta">Add ' + ic('plus', 12) + '</span>') + '</div>';
+          return '<div class="ig-prow" data-prod="' + p.id + '"' + (added ? '' : '') + '><span class="ig-pa__sw">' + U.initials(p.name) + '</span>' +
+            '<div class="col gap1"><span class="strong">' + esc(p.name) + '</span><span class="faint">' + esc(p.area || 'No area') + '</span></div>' +
+            (added ? '<span class="status">' + ic('check', 12) + 'Added</span>' : '<span class="ig-cta">Add ' + ic('plus', 12) + '</span>') + '</div>';
         }).join('');
       U.$('[data-ppbody]', m.node).innerHTML = body;
       var pq = U.$('[data-pq]', m.node); if (pq) pq.addEventListener('input', function () { q = this.value; paint(); U.$('[data-pq]', m.node).focus(); });
@@ -614,7 +614,7 @@
     var vals = {}; fields.forEach(function (fl) { vals[fl.key] = ''; });
     var guideOpen = true;
     var m = U.modal({ eyebrow: 'CONNECT', title: 'Connect ' + D.name, body: '<div data-cbody></div>',
-      foot: [(doc && doc.setupUrl ? U.el('<a class="rlink" href="' + doc.setupUrl + '" target="_blank" rel="noreferrer" style="margin-right:auto;align-self:center;font-size:var(--t-xs)">Open setup page ↗</a>') : U.el('<span style="margin-right:auto"></span>')), U.el('<button class="btn btn--pill" data-close>Cancel</button>'), (function () { var b = U.el('<button class="btn btn--accent btn--pill" data-csubmit disabled>' + ic('plug', 13) + 'Connect</button>'); b.addEventListener('click', submit); return b; })()] });
+      foot: [(doc && doc.setupUrl ? U.el('<a class="rlink" href="' + doc.setupUrl + '" target="_blank" rel="noreferrer">Open setup page ↗</a>') : U.el('<span></span>')), U.el('<button class="btn btn--pill" data-close>Cancel</button>'), (function () { var b = U.el('<button class="btn btn--accent btn--pill" data-csubmit disabled>' + ic('plug', 13) + 'Connect</button>'); b.addEventListener('click', submit); return b; })()] });
     function submit() {
       var any = false; for (var k in vals) if (vals[k].trim()) any = true; if (!any) return;
       m.close();
@@ -623,16 +623,16 @@
       U.toast('Connected ✓ — now test or sync', { kind: 'success' }); renderDetail(); refreshSub();
     }
     function paint() {
-      var html = '<p class="faint" style="font-size:var(--t-sm);line-height:1.5;margin-bottom:14px">' + ((doc && doc.tagline) || ('Enter your ' + (AUTH_LABEL[D.auth_type] || '').toLowerCase() + ' credentials.')) + ' They’re stored on the connection and used to sync.</p>';
+      var html = '<p class="faint">' + ((doc && doc.tagline) || ('Enter your ' + (AUTH_LABEL[D.auth_type] || '').toLowerCase() + ' credentials.')) + ' They’re stored on the connection and used to sync.</p>';
       if (doc) {
         html += '<div class="ig-guide"><button class="ig-guide__head" data-guidetoggle><span class="ig-twirl ' + (guideOpen ? 'ig-twirl--open' : '') + '">' + ic('chevRight', 12) + '</span>How to get these credentials' +
-          (doc.setupUrl ? '<a href="' + doc.setupUrl + '" target="_blank" rel="noreferrer" class="rlink" style="margin-left:auto" data-stop>Open setup page ↗</a>' : '') + '</button>' +
-          (guideOpen ? '<ol class="ig-guide__steps">' + (doc.steps || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' + (doc.note ? '<div class="callout callout--accent" style="margin-top:8px">⚠️ ' + esc(doc.note) + '</div>' : '') : '') + '</div>';
+          (doc.setupUrl ? '<a href="' + doc.setupUrl + '" target="_blank" rel="noreferrer" class="rlink" data-stop>Open setup page ↗</a>' : '') + '</button>' +
+          (guideOpen ? '<ol class="ig-guide__steps">' + (doc.steps || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' + (doc.note ? '<div class="callout callout--accent">⚠️ ' + esc(doc.note) + '</div>' : '') : '') + '</div>';
       }
-      html += '<form data-cform style="margin-top:14px">' + fields.map(function (fl, i) {
-        return '<label class="col gap1" style="margin-bottom:12px"><span class="row gap2" style="font-size:var(--t-xs);color:var(--text-2)">' + esc(fl.label || fl.key) + (fl.secret ? '<span class="chip chip--mono">secret</span>' : '') + '</span>' +
+      html += '<form data-cform>' + fields.map(function (fl, i) {
+        return '<label class="col gap1"><span class="row gap2">' + esc(fl.label || fl.key) + (fl.secret ? '<span class="chip chip--mono">secret</span>' : '') + '</span>' +
           '<input class="input ig-input" type="' + (fl.secret ? 'password' : 'text') + '" placeholder="' + esc(fl.placeholder || '') + '" autocomplete="off" data-field="' + fl.key + '"' + (i === 0 ? ' data-first' : '') + ' value="' + esc(vals[fl.key] || '') + '">' +
-          (doc && doc.fieldHelp && doc.fieldHelp[fl.key] ? '<span class="faint" style="font-size:var(--t-xs)">' + esc(doc.fieldHelp[fl.key]) + '</span>' : '') + '</label>';
+          (doc && doc.fieldHelp && doc.fieldHelp[fl.key] ? '<span class="faint">' + esc(doc.fieldHelp[fl.key]) + '</span>' : '') + '</label>';
       }).join('') + '</form>';
       U.$('[data-cbody]', m.node).innerHTML = html;
       var gt = U.$('[data-guidetoggle]', m.node); if (gt) gt.addEventListener('click', function (e) { if (e.target.closest('[data-stop]')) return; guideOpen = !guideOpen; paint(); });
@@ -651,7 +651,7 @@
       ? { title: 'Disconnect ' + D.name + '?', body: 'This removes the connection and its stream selections. Synced data is not deleted — use Purge for that.', label: 'Disconnect', danger: false }
       : { title: 'Purge ' + D.name + ' data?', body: 'Deletes all of this integration’s synced records and knowledge-graph data. The connection (and credentials) stays — you can re-sync to pull fresh data.', label: 'Purge data', danger: true };
     var go = U.el('<button class="btn btn--pill ' + (cfg.danger ? 'btn--danger' : 'btn--accent') + '">' + cfg.label + '</button>');
-    var m = U.modal({ eyebrow: 'CONFIRM', title: cfg.title, body: '<p class="faint" style="font-size:var(--t-sm);line-height:1.6">' + cfg.body + '</p>',
+    var m = U.modal({ eyebrow: 'CONFIRM', title: cfg.title, body: '<p class="faint">' + cfg.body + '</p>',
       foot: [U.el('<button class="btn btn--pill" data-close>Cancel</button>'), go] });
     go.addEventListener('click', function () {
       m.close();

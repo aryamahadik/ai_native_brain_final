@@ -3,7 +3,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 
-import './report.css';
 import SectionBlock from './SectionBlock';
 
 import ProseBlock from './blocks/ProseBlock';
@@ -21,7 +20,7 @@ import CoverageStrip from './blocks/CoverageStrip';
    ssr:false keeps recharts out of the server render. */
 const ChartBlock = dynamic(() => import('./blocks/ChartBlock'), {
   ssr: false,
-  loading: () => <div className="rb-stub" data-kind="chart"><span className="rb-stub-tag">chart</span></div>,
+  loading: () => <div  data-kind="chart"><span >chart</span></div>,
 });
 
 /* ────────────────────────────────────────────────────────────────
@@ -98,7 +97,7 @@ export default function ReportView({ report, result, onOpenCitation, leadWithPro
   }, [allSections, leadWithProse]);
 
   if (!lead.length && !breakdown.length) {
-    return <div className="report-empty">No report sections to display.</div>;
+    return <div >No report sections to display.</div>;
   }
 
   // forceOpen = render the section open with no accordion chrome (the lead always
@@ -115,32 +114,30 @@ export default function ReportView({ report, result, onOpenCitation, leadWithPro
         onAction={handleAction}
         index={i}
         forceOpen={forceOpen}
-        style={{ animationDelay: `${delay}ms` }}
+        
       />
     );
   };
 
   return (
-    <div className="report-view" data-archetype={report?.archetype || undefined}>
+    <div  data-archetype={report?.archetype || undefined}>
       {lead.map((section, i) => renderSection(section, i, true))}
 
       {breakdown.length > 0 && (
-        <div className="report-appendix">
+        <div >
           <button
             type="button"
-            className="report-appendix-toggle"
+            
             onClick={() => setShowBreakdown((v) => !v)}
             aria-expanded={showBreakdown}
           >
-            <svg className="report-appendix-chevron" aria-hidden="true">
-              <use href="#i-chev-right" />
-            </svg>
+            <></>
             <span>
               {showBreakdown ? 'Hide the full breakdown' : 'Show the full breakdown'}
             </span>
           </button>
           {showBreakdown && (
-            <div className="report-appendix-body">
+            <div >
               {breakdown.map((section, i) => renderSection(section, lead.length + i))}
             </div>
           )}

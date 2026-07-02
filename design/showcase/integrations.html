@@ -1,33 +1,12 @@
 <!DOCTYPE html><html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/app/globals.css">
-<link rel="stylesheet" href="/frontend/components/integrations/integrations.css">
-<link rel="stylesheet" href="/frontend/components/IntegrationsPage.css">
-<link rel="stylesheet" href="/frontend/components/sources.css">
-<style>html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
-  /* showcase-only framing */
-  .sc-wrap{max-width:1180px;margin:0 auto;padding:48px 32px 40px}
-  .sc-band > .sc-eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:11px;font-weight:400;letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-4);margin-bottom:14px}
-  .sc-band > .sc-eyebrow::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent)}
-  .sc-band > h1{font-family:var(--font-display);font-weight:500;font-size:clamp(40px,5vw,56px);letter-spacing:-0.032em;line-height:0.98;margin:0}
-  .sc-band > p{font-size:13.5px;color:var(--ink-2);line-height:1.6;max-width:70ch;margin:10px 0 0}
-  .sc-rule{height:1px;background:var(--hairline);margin:0}
-  .sc-lbl{font-family:var(--font-mono);font-size:10.5px;font-weight:400;letter-spacing:0.05em;color:var(--ink-4);margin:0 0 14px;text-transform:uppercase}
-  .ig-root{display:block}
-  /* logo tile fills for the showcase initials (no network brand fetch) */
-  .lg-amplitude{background:#1f6bff!important;color:#fff!important}
-  .lg-stripe{background:#635bff!important;color:#fff!important}
-  .lg-github{background:#1b1f24!important;color:#fff!important}
-  .lg-sentry{background:#362d59!important;color:#fff!important}
-  .lg-jira{background:#0c66e4!important;color:#fff!important}
-  .lg-notion{background:#101010!important;color:#fff!important}
-  .lg-linear{background:#5e6ad2!important;color:#fff!important}
-  .lg-zendesk{background:#03363d!important;color:#fff!important}
-  .lg-slack{background:#4a154b!important;color:#fff!important}
-  .lg-mixpanel{background:#7856ff!important;color:#fff!important}
-</style>
+
+
+
+
+
+
 </head><body>
 <div class="ig-root">
 
@@ -40,7 +19,7 @@
     </div>
 
     <!-- landing head: slim metrics (left) + Add integration (right) -->
-    <div class="ig-landhead" style="margin-top:30px">
+    <div class="ig-landhead">
       <div class="ig-statline" aria-hidden="true">
         <span class="ig-sm"><b>15</b><i>/18</i> connected</span>
         <span class="ig-sm-dot">·</span>
@@ -104,7 +83,7 @@
 
         <div class="ig-card" role="button" tabindex="0" aria-label="Connect PostHog">
           <div class="ig-card-top">
-            <div class="ig-logo ig-logo--init" style="background:#1d4aff">PO</div>
+            <div class="ig-logo ig-logo--init">PO</div>
             <div class="ig-card-id">
               <div class="ig-card-name">PostHog</div>
               <div class="ig-card-cat">Analytics</div>
@@ -175,7 +154,7 @@
 
     <!-- status pill specimens -->
     <p class="sc-lbl">Status pills</p>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+    <div>
       <span class="ig-pill ig-pill--connected">Connected</span>
       <span class="ig-pill ig-pill--configured">Configured</span>
       <span class="ig-pill ig-pill--not_connected">Not connected</span>
@@ -185,7 +164,7 @@
   <div class="sc-rule"></div>
 
   <!-- ============ RUN AI BRAIN — FULL-BLEED deep-green hero + lifted stat band + pipeline ===== -->
-  <div class="intg-content" style="gap:48px">
+  <div class="intg-content">
 
     <!-- full-bleed deep-green feature band -->
     <div class="intg-hero">
@@ -270,7 +249,7 @@
   <div class="sc-rule"></div>
 
   <!-- ============ SOURCES & SCRAPES — navy hero band + docked search + editorial body ===== -->
-  <div class="src-page" style="height:auto;overflow:visible">
+  <div class="src-page">
     <header class="src-hero">
       <div class="src-hero-grid">
         <div class="src-hero-text">
@@ -326,7 +305,7 @@
       </div>
       <div class="src-rescol">
         <div class="src-col-h">Extracted data <span class="src-col-h-n">23</span></div>
-        <div class="src-results" style="overflow:visible">
+        <div class="src-results">
           <div class="src-card">
             <div class="src-card-top"><span class="src-type">review</span><span class="src-sent src-sent--pos">positive</span><span class="src-rating">★ 4.6 / 5</span><span class="src-date">Jun 12, 2026</span></div>
             <div class="src-card-title">Colours held up after 40 washes</div>

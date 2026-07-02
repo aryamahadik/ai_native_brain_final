@@ -1,6 +1,5 @@
 'use client';
 
-import './LookupResults.css';
 
 function fmtDate(ts) {
   if (!ts) return '';
@@ -21,21 +20,21 @@ export default function LookupResults({ result, onOpenRecord }) {
   const shown = groups.reduce((n, g) => n + (g.records?.length || 0), 0);
   let rowIndex = 0;
   return (
-    <div className="lookup-results">
-      <div className="lr-head">
-        <span className="lr-head-label">
+    <div >
+      <div >
+        <span >
           {total} record{total === 1 ? '' : 's'} across {tools} tool{tools === 1 ? '' : 's'}
         </span>
-        {shown < total && <span className="lr-head-shown">{shown} shown</span>}
+        {shown < total && <span >{shown} shown</span>}
       </div>
-      <div className="lr-body">
+      <div >
         {groups.map((g) => {
           const n = g.records?.length || 0;
           return (
-            <section key={g.integration} className="lr-group">
-              <header className="lr-group-head">
-                <span className="lr-int">{g.integration}</span>
-                <span className="lr-count">{n < g.count ? `${n} of ${g.count}` : g.count}</span>
+            <section key={g.integration} >
+              <header >
+                <span >{g.integration}</span>
+                <span >{n < g.count ? `${n} of ${g.count}` : g.count}</span>
               </header>
               {(g.records || []).map((r) => {
                 const i = rowIndex++;
@@ -43,15 +42,15 @@ export default function LookupResults({ result, onOpenRecord }) {
                   <button
                     key={r.id}
                     type="button"
-                    className="lr-row"
-                    style={{ '--lr-i': Math.min(i, 18) }}
+                    
+                    
                     onClick={() => onOpenRecord?.(r)}
                     title={r.label}
                   >
-                    {r.external_id && <span className="lr-ext">{r.external_id}</span>}
-                    <span className="lr-label">{r.label}</span>
-                    {r.timestamp && <span className="lr-date">{fmtDate(r.timestamp)}</span>}
-                    <svg className="ic lr-chev" aria-hidden="true"><use href="#i-chev-right" /></svg>
+                    {r.external_id && <span >{r.external_id}</span>}
+                    <span >{r.label}</span>
+                    {r.timestamp && <span >{fmtDate(r.timestamp)}</span>}
+                    <></>
                   </button>
                 );
               })}

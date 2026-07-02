@@ -13,8 +13,6 @@ const PMTYPE_GLYPH = {
   metric: 'tabler:chart-line',
   signal: 'tabler:antenna-bars-5',
 };
-// glyph tint must be a HEX (Iconify ?color= can't parse a CSS var) AND darkened — the SVG glyph tile
-// (.data-valgraph-glyph) is LIGHT in both themes, so pale colours need ≥3:1 contrast against it.
 function glyphHex(n) {
   return glyphTint(ENTITY_COLORS[n.entity_type] || TYPE_RING[n.pmType] || '#9aa0a6', true);
 }
@@ -93,6 +91,7 @@ function shortLabel(s, n = 22) {
 }
 
 export default function ValidationGraph({ nodes, onNodeClick, selectedId }) {
+  return null;
   const [hoverId, setHoverId] = useState(null);
 
   const layout = useMemo(() => {
@@ -122,114 +121,28 @@ export default function ValidationGraph({ nodes, onNodeClick, selectedId }) {
 
   if (layout.empty) {
     return (
-      <div className="data-valgraph-empty">
-        <svg className="ic data-valgraph-empty-ico" aria-hidden="true"><use href="#i-share" /></svg>
+      <div >
+        <></>
         <p>No nodes match these filters.</p>
-        <p className="data-valgraph-empty-hint">The graph shares the table’s filters — clear one to see nodes.</p>
+        <p >The graph shares the table’s filters — clear one to see nodes.</p>
       </div>
     );
   }
 
   return (
-    <div className="data-valgraph-shell">
-      <svg
-        className="data-valgraph-svg"
-        viewBox={`0 0 ${W} ${H}`}
-        role="img"
-        aria-label="Validation knowledge graph"
-      >
-        {layout.links.map((l, i) => {
-          const active = focusId && (l.s.id === focusId || l.t.id === focusId);
-          return (
-            <line
-              key={i}
-              x1={l.s.x}
-              y1={l.s.y}
-              x2={l.t.x}
-              y2={l.t.y}
-              className={`data-valgraph-edge${l.rel === 'backbone' ? ' data-valgraph-edge--backbone' : ''}${active ? ' data-valgraph-edge--active' : ''}`}
-            />
-          );
-        })}
-        {layout.N.map((n) => {
-          const r = nodeRadius(n);
-          const ty = pmTypeMeta(n.pmType);
-          const ring = ty[2];
-          const d = r * 2;
-          const fx = n.x - r;
-          const fy = n.y - r;
-          const isFocus = focusId === n.id;
-          const dim = focusId && !isFocus && !layout.links.some((l) =>
-            (l.s.id === focusId && l.t.id === n.id) || (l.t.id === focusId && l.s.id === n.id));
-          return (
-            <g
-              key={n.id}
-              className={`data-valgraph-node${isFocus ? ' data-valgraph-node--focus' : ''}${dim ? ' data-valgraph-node--dim' : ''}`}
-              onClick={() => handleClick(n)}
-              onMouseEnter={() => setHoverId(n.id)}
-              onMouseLeave={() => setHoverId(null)}
-              style={{ cursor: 'pointer' }}
-            >
-              <circle
-                cx={n.x}
-                cy={n.y}
-                r={r + 2}
-                fill="var(--canvas)"
-                stroke={ring}
-                strokeWidth={2.4}
-              />
-              <foreignObject x={fx} y={fy} width={d} height={d} style={{ pointerEvents: 'none' }}>
-                <div
-                  xmlns="http://www.w3.org/1999/xhtml"
-                  className="data-valgraph-glyph"
-                  style={{ width: d, height: d }}
-                >
-                  {n.pmType === 'signal' ? (
-                    <DataBrandLogo
-                      name={n.pmSource}
-                      slug={n.pmSourceSlug}
-                      size={Math.round(r * 1.5)}
-                    />
-                  ) : (
-                    <img
-                      className="data-valgraph-glyph-ic"
-                      src={glyphUrl(PMTYPE_GLYPH[n.pmType] || 'tabler:circle-dot', glyphHex(n), 64)}
-                      width={Math.round(r * 1.3)}
-                      height={Math.round(r * 1.3)}
-                      alt=""
-                    />
-                  )}
-                </div>
-              </foreignObject>
-              <text
-                x={n.x}
-                y={n.y + r + 12}
-                textAnchor="middle"
-                className="data-valgraph-label"
-              >
-                {shortLabel(n.label)}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      <div className="data-valgraph-legend">
+    <div >
+      <></>
+      <div >
         {['entity', 'signal', 'document', 'metric'].map((t) => {
           const meta = pmTypeMeta(t);
           return (
-            <span key={t} className="data-valgraph-legend-item">
-              <img
-                className="data-valgraph-legend-ic"
-                src={glyphUrl(PMTYPE_GLYPH[t] || 'tabler:circle-dot', glyphTint(TYPE_RING[t] || '#9aa0a6', true), 64)}
-                width={12}
-                height={12}
-                alt=""
-              />
+            <span key={t} >
+              <></>
               {meta[1]}
             </span>
           );
         })}
-        <span className="data-valgraph-legend-caption">size = connections · edges = shared source</span>
+        <span >size = connections · edges = shared source</span>
       </div>
     </div>
   );

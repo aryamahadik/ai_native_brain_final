@@ -1,12 +1,4 @@
 'use client';
-// Button — CSS `.btn` (atmosphor.css). Two registers + variants, verbatim classes.
-//   register: box (default `--r`) for dense operator surfaces · pill (`--r-pill`)
-//             for human-facing / primary / onboarding flows.
-//   variant:  default(box, bordered) · primary(--ink-panel) · accent(--accent, the
-//             ONE CTA) · ghost(recedes) · danger(--danger).
-//   size:     sm(26px) · md(30px, default) · lg(36px).
-// Icons are 14px inside a .btn (CSS enforces .btn svg{14px}); pass a name or node.
-// One solid action per context — see DESIGN-RULES §Buttons.
 import React from 'react';
 import Icon from '../Icon';
 
@@ -26,7 +18,7 @@ const Button = React.forwardRef(function Button(
     .filter(Boolean)
     .join(' ');
   return (
-    <button ref={ref} type={type} className={cls} {...rest}>
+    <button ref={ref} type={type}  {...rest}>
       {renderIcon(icon, 14)}
       {children}
       {renderIcon(iconRight, 14)}

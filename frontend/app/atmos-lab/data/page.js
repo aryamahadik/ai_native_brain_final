@@ -12,7 +12,7 @@ import DataPage from '../../../components/data/DataPage';
 export default function DataPreview() {
   return (
     <AtmosProvider density={1}>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <DataPage />
       </div>
     </AtmosProvider>

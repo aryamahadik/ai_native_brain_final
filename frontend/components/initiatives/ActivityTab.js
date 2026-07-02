@@ -85,8 +85,8 @@ export default function ActivityTab({ iid, initiative }) {
 
   if (loading) {
     return (
-      <div className="atmos-ui iv-act">
-        <Skeleton height={52} style={{ marginBottom: 8 }} />
+      <div >
+        <Skeleton height={52}  />
         <Skeleton height={52} />
       </div>
     );
@@ -94,7 +94,7 @@ export default function ActivityTab({ iid, initiative }) {
 
   if (events.length === 0) {
     return (
-      <div className="atmos-ui iv-act">
+      <div >
         <EmptyState icon="activity" title="No activity yet">
           Activity on this initiative will appear here.
         </EmptyState>
@@ -124,32 +124,32 @@ export default function ActivityTab({ iid, initiative }) {
   };
 
   return (
-    <div className="atmos-ui iv-act">
-      <div className="block__head iv-act-head">
+    <div >
+      <div >
         <h3>Activity</h3>
-        <span className="tab__count">{events.length}</span>
+        <span >{events.length}</span>
       </div>
       {grouped.map((group) => (
-        <div key={group.label} className="iv-act-group">
-          <div className="iv-act-group-label">
-            <span className="iv-act-group-line" />
-            <span className="eyebrow">{group.label}</span>
-            <span className="iv-act-group-line" />
+        <div key={group.label} >
+          <div >
+            <span  />
+            <span >{group.label}</span>
+            <span  />
           </div>
-          <div className="au-list iv-act-rows">
+          <div >
             {group.items.map((e, i) => {
               const action = CATEGORY_ACTIONS[e.action] || CATEGORY_ACTIONS.default;
               const color = toneColors[action.tone] || toneColors.muted;
               return (
-                <div key={e.id || i} className="iv-act-row">
-                  <span className="iv-act-ico" style={{ color }}>
+                <div key={e.id || i} >
+                  <span  >
                     <Icon name={action.icon} size={15} />
                   </span>
-                  <div className="iv-act-body">
-                    <div className="iv-act-title">{e.title || action.label}</div>
-                    {e.detail && <div className="iv-act-detail faint">{e.detail}</div>}
+                  <div >
+                    <div >{e.title || action.label}</div>
+                    {e.detail && <div >{e.detail}</div>}
                   </div>
-                  <div className="iv-act-time mono faint">{formatTime(e.created_at)}</div>
+                  <div >{formatTime(e.created_at)}</div>
                 </div>
               );
             })}

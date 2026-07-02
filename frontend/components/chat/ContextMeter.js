@@ -38,63 +38,59 @@ export default function ContextMeter({ meter, model, models }) {
   const catPct = (t) => { const v = (100 * (t || 0)) / denom; return v > 0 && v < 1 ? v.toFixed(1) : Math.round(v); };
 
   return (
-    <div className="cw-meter" ref={ref}>
-      <button type="button" className="cw-meter-btn" onClick={() => setOpen((o) => !o)}
+    <div  ref={ref}>
+      <button type="button"  onClick={() => setOpen((o) => !o)}
         title={`Context window: ${fmtTokens(used)} / ${fmtTokens(context)} (${pct}%)`} aria-label="Context window usage">
-        <svg className="cw-meter-ring" viewBox="0 0 24 24" aria-hidden="true">
-          <circle className="cw-ring-track" cx="12" cy="12" r="9" />
-          <circle className="cw-ring-fill" cx="12" cy="12" r="9"
-            style={{ strokeDasharray: 56.55, strokeDashoffset: 56.55 * (1 - Math.min(100, pct) / 100) }} />
-        </svg>
+        <></>
       </button>
 
       {open && (
-        <div className="cw-meter-pop" role="dialog">
-          <div className="cw-meter-tabs">
-            <button className={`cw-meter-tab${tab === 'usage' ? ' on' : ''}`} onClick={() => setTab('usage')}>Context window</button>
-            <button className={`cw-meter-tab${tab === 'prompts' ? ' on' : ''}`} onClick={() => setTab('prompts')}>Prompts</button>
+        <div  role="dialog">
+          <div >
+            <button  onClick={() => setTab('usage')}>Context window</button>
+            <button  onClick={() => setTab('prompts')}>Prompts</button>
           </div>
 
           {tab === 'usage' ? (
-            <div className="cw-meter-usage">
-              <div className="cw-meter-head">
-                <span className="mono">{fmtTokens(used)} / {fmtTokens(context)}</span>
-                <span className="cw-meter-pct2 mono">{pct}%</span>
+            <div >
+              <div >
+                <span >{fmtTokens(used)} / {fmtTokens(context)}</span>
+                <span >{pct}%</span>
               </div>
-              <div className="cw-meter-track">
+              <div >
                 {cats.filter((c) => c.key !== 'free').map((c) => (
-                  <span key={c.key} className="cw-meter-seg"
-                    style={{ width: `${(100 * (c.tokens || 0)) / denom}%`, background: c.color }} />
+                  <span key={c.key} 
+                     />
                 ))}
               </div>
-              <ul className="cw-meter-cats">
+              <ul >
                 {cats.map((c) => (
-                  <li key={c.key} className="cw-meter-cat">
-                    <span className="cw-meter-dot" style={{ background: c.color }} />
-                    <span className="cw-meter-cat-label">{c.label}</span>
-                    <span className="cw-meter-cat-val mono">{fmtTokens(c.tokens)}</span>
-                    <span className="cw-meter-cat-pct mono">{catPct(c.tokens)}%</span>
+                  <li key={c.key} >
+                    <span   />
+                    <span >{c.label}</span>
+                    <span >{fmtTokens(c.tokens)}</span>
+                    <span >{catPct(c.tokens)}%</span>
                   </li>
                 ))}
               </ul>
-              <div className="cw-meter-foot">
+              <div >
                 {m?.label || model} · context {fmtTokens(context)} · tokenizer {meter?.tokenizer || 'mistral'}
               </div>
             </div>
           ) : (
-            <div className="cw-meter-prompts">
-              {!prompts ? <div className="cw-meter-loading">Loading prompts…</div> : (
+            <div >
+              {!prompts ? <div >Loading prompts…</div> : (
                 <>
-                  <div className="cw-meter-foot">{prompts.prompts.length} prompts · {fmtTokens(prompts.total_tokens)} tokens total</div>
-                  <ul className="cw-meter-plist">
+                  <div >{prompts.prompts.length} prompts · {fmtTokens(prompts.total_tokens)} tokens total</div>
+                  <ul >
                     {prompts.prompts.map((p) => (
-                      <li key={p.name} className="cw-meter-prow">
-                        <button className="cw-meter-phead" onClick={() => setExpanded(expanded === p.name ? null : p.name)}>
-                          <span className="cw-meter-pname mono">{p.name}</span>
-                          <span className="cw-meter-pscope">{p.scope}</span>
-                          <span className="cw-meter-ptok mono">{fmtTokens(p.tokens)}</span>
+                      <li key={p.name} >
+                        <button  onClick={() => setExpanded(expanded === p.name ? null : p.name)}>
+                          <span >{p.name}</span>
+                          <span >{p.scope}</span>
+                          <span >{fmtTokens(p.tokens)}</span>
                         </button>
-                        {expanded === p.name && <pre className="cw-meter-ptext">{p.text}</pre>}
+                        {expanded === p.name && <pre >{p.text}</pre>}
                       </li>
                     ))}
                   </ul>

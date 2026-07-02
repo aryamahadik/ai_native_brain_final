@@ -15,7 +15,7 @@ export function Modal({ title, sub, children, footer, onClose, width }) {
   return (
     <div className="modal-wrap">
       <div className="scrim" onClick={onClose} />
-      <div className="modal" style={width ? { width } : undefined} role="dialog" aria-modal="true">
+      <div className="modal"  role="dialog" aria-modal="true">
         <div className="modal-head row between">
           <div>
             <h3>{title}</h3>
@@ -40,9 +40,9 @@ export function Drawer({ title, sub, badge, children, footer, onClose }) {
       <aside className="drawer" role="dialog" aria-modal="true" tabIndex={-1} ref={ref}>
         <div className="drawer-head">
           <div className="grow">
-            {sub && <div className="eyebrow" style={{ marginBottom: 4 }}>{sub}</div>}
-            <div className="row gap8" style={{ alignItems: 'center' }}>
-              <h3 className="serif" style={{ margin: 0, fontSize: 20, fontWeight: 500 }}>{title}</h3>
+            {sub && <div className="eyebrow" >{sub}</div>}
+            <div className="row gap8" >
+              <h3 className="serif" >{title}</h3>
               {badge}
             </div>
           </div>

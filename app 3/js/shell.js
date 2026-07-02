@@ -72,11 +72,11 @@
 
     return '<aside class="side">' +
       '<div class="brand"><span class="brand__mark"><i></i></span><span class="brand__name">Atmos</span></div>' +
-      '<div class="ws" data-ws><span class="ws__tile" style="background:#1b1815">AC</span>' +
+      '<div class="ws" data-ws><span class="ws__tile">AC</span>' +
         '<div><div class="ws__name">' + S.state.workspace + '</div><div class="ws__plan">Growth plan</div></div>' +
         '<span class="ws__chev">' + w.icon('chevDown', 14) + '</span></div>' +
       '<nav class="nav">' + navHtml + '</nav>' +
-      '<div class="acct" data-acct><span class="acct__av"><span class="avatar avatar--sm" style="background:' + U.avColor('Alberto Ruiz') + '">AR</span><span class="acct__pres"></span></span>' +
+      '<div class="acct" data-acct><span class="acct__av"><span class="avatar avatar--sm">AR</span><span class="acct__pres"></span></span>' +
         '<div class="acct__meta"><div class="acct__name">Alberto Ruiz</div><div class="acct__status">Online</div></div></div>' +
       '</aside>';
   }
@@ -111,7 +111,7 @@
       '<div class="topbar__spacer"></div>' +
       '<div class="cmd" data-cmd>' + w.icon('search', 14) + '<span>Search or jump to…</span><kbd>⌘K</kbd></div>' +
       '<button class="btn btn--icon btn--ghost" data-quickadd title="Quick add">' + w.icon('plus', 16) + '</button>' +
-      '<button class="btn btn--icon btn--ghost" data-bell title="Notifications" style="position:relative">' + w.icon('bell', 16) + '<span class="dot dot--accent" style="position:absolute;top:5px;right:5px"></span></button>' +
+      '<button class="btn btn--icon btn--ghost" data-bell title="Notifications">' + w.icon('bell', 16) + '<span class="dot dot--accent"></span></button>' +
       '<button class="btn btn--sm" data-density title="Display density (Auto adapts to screen size)">' + zoomLabel() + '</button>' +
       '<button class="btn btn--icon btn--ghost" data-theme title="Theme">' + w.icon(S.state.theme === 'dark' ? 'sun' : 'moon', 16) + '</button>' +
       '</header>';
@@ -123,7 +123,7 @@
     /* full-screen routes (no shell chrome) */
     if (r.section === 'auth') {
       app.setAttribute('data-subnav', '0');
-      app.innerHTML = '<div class="view" id="view" style="width:100%"></div>';
+      app.innerHTML = '<div class="view" id="view"></div>';
       (w.VIEWS.auth || w.VIEWS.placeholder)(U.$('#view'));
       return;
     }

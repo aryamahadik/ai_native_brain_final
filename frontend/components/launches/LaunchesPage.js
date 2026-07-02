@@ -1,8 +1,4 @@
 'use client';
-// Launches — re-skinned onto atmos-ui (Path A: data/state/handlers/API UNCHANGED, only
-// presentation swapped). Adopts app3's Launches design language: `.phead` header, `.seg--box`
-// outcome segment, `.ctxbar` filter context, `.lgrid` outcome-graph grid, atmos EmptyState /
-// Skeleton. Scoped under `.atmos-ui`; the shell/split structural containers stay in launches.css.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getLaunches } from '@/lib/launchesApi';
 import { lockMeasure, takeMeasureReading } from '@/lib/initiativesApi';
@@ -11,7 +7,6 @@ import { Avatar as RealAvatar } from '@/lib/avatars';
 import { Icon, Button, Chip, Skeleton, EmptyState } from '@/components/atmos-ui';
 import LaunchesSubnav from './LaunchesSubnav';
 import MeasureGraphCard from './MeasureGraphCard';
-import './launches.css';
 
 const IMPACT_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
 
@@ -84,10 +79,10 @@ export default function LaunchesPage({ onOpenInitiative }) {
 
   if (data === null) {
     return (
-      <div className="atmos-ui lx-page">
-        <div className="view__pad view__pad--wide">
-          <Skeleton style={{ height: 120, marginBottom: 16 }} />
-          <Skeleton style={{ height: 48, maxWidth: 320 }} />
+      <div >
+        <div >
+          <Skeleton  />
+          <Skeleton  />
         </div>
       </div>
     );
@@ -104,8 +99,8 @@ export default function LaunchesPage({ onOpenInitiative }) {
   ];
 
   return (
-    <div className="atmos-ui lx-page">
-      <div className="lx-shell">
+    <div >
+      <div >
         <LaunchesSubnav
           counts={counts}
           byOwner={data.by_owner || []}
@@ -119,59 +114,59 @@ export default function LaunchesPage({ onOpenInitiative }) {
           onClear={() => setFilters((f) => ({ ...f, product: 'all', owner: 'all', impact: 'all' }))}
         />
 
-        <div className="lx-main">
-          <div className="view__pad view__pad--wide">
-            <div className="phead">
-              <div className="phead__title">
-                <div className="eyebrow">POST-SHIP OUTCOMES</div>
+        <div >
+          <div >
+            <div >
+              <div >
+                <div >POST-SHIP OUTCOMES</div>
                 <h1>Launches</h1>
-                <div className="phead__sub">
-                  <span className="num">{counts.all || 0}</span>
+                <div >
+                  <span >{counts.all || 0}</span>
                   <span>tracked metric{counts.all === 1 ? '' : 's'}</span>
                   <span>·</span>
                   <span>from {data.initiative_count || 0} initiative{data.initiative_count === 1 ? '' : 's'}</span>
                   {counts.regressing > 0 && (
                     <>
                       <span>·</span>
-                      <span style={{ color: 'var(--danger)' }}>{counts.regressing} regressing</span>
+                      <span >{counts.regressing} regressing</span>
                     </>
                   )}
                   {counts.candidates > 0 && (
                     <>
                       <span>·</span>
-                      <span style={{ color: 'var(--accent)', fontWeight: 500 }}>{counts.candidates} ready to track</span>
+                      <span >{counts.candidates} ready to track</span>
                     </>
                   )}
                 </div>
               </div>
-              <span className="seg seg--box">
+              <span >
                 {SEG.map(([k, label, n]) => (
                   <button
                     key={k}
                     type="button"
-                    className={`seg__item${filters.outcome === k ? ' seg__item--active' : ''}`}
+                    
                     onClick={() => setFilters((f) => ({ ...f, outcome: k }))}
                   >
-                    {label} <span className="seg__n">{n}</span>
+                    {label} <span >{n}</span>
                   </button>
                 ))}
               </span>
             </div>
 
             {ctxChips.length > 0 && (
-              <div className="ctxbar">
-                <span className="row gap2" style={{ flexWrap: 'wrap', fontSize: 'var(--t-sm)' }}>
+              <div >
+                <span  >
                   <Icon name="filter" size={14} />
                   {ctxChips.map((c, i) => (
-                    <span key={c.kind} className="row gap2">
-                      {i > 0 && <span className="faint">·</span>}
-                      <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
+                    <span key={c.kind} >
+                      {i > 0 && <span >·</span>}
+                      <span  >
                         {c.kind === 'owner' ? 'Owner' : c.kind === 'product' ? 'Product' : 'Impact'}
                       </span>
                       {c.kind === 'owner' && (
-                        <RealAvatar id={c.avatar?.avatar} seed={c.label} size={18} rounded style={{ borderRadius: '50%' }} />
+                        <RealAvatar id={c.avatar?.avatar} seed={c.label} size={18} rounded  />
                       )}
-                      <b className="strong">{c.label}</b>
+                      <b >{c.label}</b>
                     </span>
                   ))}
                 </span>
@@ -184,8 +179,8 @@ export default function LaunchesPage({ onOpenInitiative }) {
             {error && (
               <div
                 role="alert"
-                className="row gap2"
-                style={{ marginBottom: 14, padding: '10px 14px', border: '1px solid var(--danger-weak)', background: 'var(--danger-weak)', color: 'var(--danger)', fontSize: 'var(--t-sm)', borderRadius: 'var(--r)' }}
+                
+                
               >
                 {error}
               </div>
@@ -199,7 +194,7 @@ export default function LaunchesPage({ onOpenInitiative }) {
               <>
                 {!candidateOnlyLane && (
                   shownTracked.length > 0 ? (
-                    <div className="lgrid">
+                    <div >
                       {shownTracked.map((m) => (
                         <MeasureGraphCard
                           key={m.initiative_id}
@@ -220,15 +215,15 @@ export default function LaunchesPage({ onOpenInitiative }) {
                 )}
 
                 {showCandidateStrip && shownCandidates.length > 0 && (
-                  <section style={{ marginTop: 26 }}>
+                  <section >
                     <div
-                      className="row gap3"
-                      style={{ flexWrap: 'wrap', alignItems: 'baseline', paddingTop: 18, marginTop: 6, borderTop: '1px dashed var(--hairline)', marginBottom: 12 }}
+                      
+                      
                     >
-                      <span className="eyebrow eyebrow--accent">READY TO TRACK</span>
-                      <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Derived metrics awaiting a lock — locking sets the baseline and starts the outcome graph.</span>
+                      <span >READY TO TRACK</span>
+                      <span  >Derived metrics awaiting a lock — locking sets the baseline and starts the outcome graph.</span>
                     </div>
-                    <div className="lgrid">
+                    <div >
                       {shownCandidates.map((m) => (
                         <MeasureGraphCard
                           key={m.initiative_id}

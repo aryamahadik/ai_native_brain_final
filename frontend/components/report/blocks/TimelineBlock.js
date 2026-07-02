@@ -105,9 +105,9 @@ export default function TimelineBlock({ block, onOpenCitation }) {
 
   if (!events.length) {
     return (
-      <div className="rb-tl rb-tl--empty">
-        <span className="rb-tl-emptytxt">No timed events.</span>
-        <style jsx>{styles}</style>
+      <div >
+        <span >No timed events.</span>
+        <></>
       </div>
     );
   }
@@ -115,8 +115,8 @@ export default function TimelineBlock({ block, onOpenCitation }) {
   const isCapped = !showAll && events.length > DEFAULT_CAP;
 
   return (
-    <div className="rb-tl">
-      <ol className="rb-tl-list">
+    <div >
+      <ol >
         {shown.map(({ ev, gapBefore }, i) => {
           const key = ev.id || `${ev.ref || ev.source || 'ev'}-${i}`;
           const isPivot = !!ev.is_pivot;
@@ -130,36 +130,32 @@ export default function TimelineBlock({ block, onOpenCitation }) {
           return (
             <li
               key={key}
-              className={`rb-tl-row${isPivot ? ' rb-tl-row--pivot' : ''}${gapBefore ? ' rb-tl-row--gap' : ''}`}
-              style={{ animationDelay: `${delay}ms` }}
+              
+              
             >
               {/* The shared spine + the integration-colored node. The spine runs
                  the full row height behind the node so consecutive rows form one
                  continuous, perfectly-aligned line. */}
-              <div className="rb-tl-rail" aria-hidden="true">
-                <span className={`rb-tl-spine${isLast ? ' rb-tl-spine--last' : ''}`} />
-                {gapBefore ? <span className="rb-tl-skip" title="events omitted">⋮</span> : null}
+              <div  aria-hidden="true">
+                <span  />
+                {gapBefore ? <span  title="events omitted">⋮</span> : null}
                 <span
-                  className={`rb-tl-dot${isPivot ? ' rb-tl-dot--pivot' : ''}`}
-                  style={
-                    isPivot
-                      ? { background: color, boxShadow: `0 0 0 4px ${withAlpha(color, 0.20)}, 0 0 0 2px var(--canvas)` }
-                      : { background: color }
-                  }
+                  
+                  
                   title={ev.integration || undefined}
                 />
               </div>
 
-              <div className="rb-tl-body">
+              <div >
                 {/* The meta line: DATE-first (the report's shared mono/tabular
                    timestamp face) + the pivot marker, so a reader scans the
                    spine by date and the pivots jump out at a glance. */}
-                <div className="rb-tl-meta">
-                  {dateLabel ? <time className="rb-tl-date rb-mono">{dateLabel}</time> : null}
+                <div >
+                  {dateLabel ? <time >{dateLabel}</time> : null}
                   {pivotLabel ? (
                     <span
-                      className="rb-tl-pivot"
-                      style={{ color, background: withAlpha(color, 0.12) }}
+                      
+                      
                     >
                       {pivotLabel}
                     </span>
@@ -168,16 +164,16 @@ export default function TimelineBlock({ block, onOpenCitation }) {
 
                 {/* The event itself — label wraps cleanly; the cite chip rides
                    at the end of the same flow line and never clips at narrow. */}
-                <div className="rb-tl-line">
-                  {label ? <span className="rb-tl-label" title={cleanLabel(ev.label)}>{label}</span> : null}
+                <div >
+                  {label ? <span  title={cleanLabel(ev.label)}>{label}</span> : null}
                   {ev.ref ? (
-                    <span className="rb-tl-cite">
+                    <span >
                       <CiteChip refId={ev.ref} onOpen={onOpenCitation} />
                     </span>
                   ) : null}
                 </div>
 
-                {ev.source ? <span className="rb-tl-source">{cleanLabel(ev.source)}</span> : null}
+                {ev.source ? <span >{cleanLabel(ev.source)}</span> : null}
               </div>
             </li>
           );
@@ -189,34 +185,25 @@ export default function TimelineBlock({ block, onOpenCitation }) {
       {events.length > DEFAULT_CAP ? (
         <button
           type="button"
-          className="rb-tl-more"
+          
           onClick={() => setShowAll((v) => !v)}
           aria-expanded={showAll}
         >
-          <svg
-            className="rb-tl-more-chev"
-            aria-hidden="true"
-            style={{
-              transform: showAll ? 'rotate(90deg)' : 'rotate(0deg)',
-              transition: reduced ? 'none' : 'transform var(--dur-2) var(--ease-out)',
-            }}
-          >
-            <use href="#i-chev-right" />
-          </svg>
+          <></>
           {isCapped ? `Show all ${events.length} events` : 'Show fewer'}
         </button>
       ) : null}
 
       {citations.length ? (
-        <div className="rb-foot">
-          <span className="rb-foot-label">Sources</span>
+        <div >
+          <span >Sources</span>
           {citations.map((c) => (
             <CiteChip key={c} refId={c} onOpen={onOpenCitation} />
           ))}
         </div>
       ) : null}
 
-      <style jsx>{styles}</style>
+      <></>
     </div>
   );
 }
@@ -230,11 +217,6 @@ const styles = `
     padding: 0;
   }
 
-  /* Each row = [rail | body]. The rail is a fixed 18px column so EVERY date,
-     marker, label, cite and source hangs off one shared left edge — the spine
-     is dead-centre of that column and the body column starts at the same x for
-     every row. Generous row spacing (s-5) gives the airy feel; the last row
-     drops it. */
   .rb-tl-row {
     display: grid;
     grid-template-columns: 18px minmax(0, 1fr);
@@ -272,9 +254,6 @@ const styles = `
   /* Last row: stop the line at the node so it doesn't trail into empty space. */
   .rb-tl-spine--last { bottom: auto; height: 9px; }
 
-  /* Centre via transform (NOT a size-dependent negative margin) so a 9px
-     regular dot and an 11px pivot dot share the EXACT same centre x on the
-     spine — no sub-pixel drift between row sizes. */
   .rb-tl-dot {
     position: absolute;
     left: 50%;
@@ -320,8 +299,6 @@ const styles = `
     gap: var(--s-2);
     min-width: 0;
   }
-  /* .rb-mono supplies the mono family + tabular numerics (the report's shared
-     timestamp typography); this rule carries ONLY the date's prominence. */
   .rb-tl-date {
     font-size: var(--t-xs);
     font-weight: 600;

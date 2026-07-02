@@ -5,7 +5,6 @@ import {
   tokenizeProse,
   splitParagraphs,
 } from '@/lib/parseCaseFile';
-import './InvestigationAnswer.css';
 
 function CiteChip({ id, citations, onOpenCitation }) {
   const meta = citations?.[id];
@@ -13,7 +12,7 @@ function CiteChip({ id, citations, onOpenCitation }) {
   const kind = id.startsWith('E') ? 'telemetry' : 'fact';
   return (
     <span
-      className={`case-cite case-cite--${kind}${clickable ? ' case-cite--click' : ''}`}
+      
       onClick={clickable ? () => onOpenCitation(meta) : undefined}
       onKeyDown={clickable ? (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenCitation(meta); }
@@ -28,13 +27,13 @@ function CiteChip({ id, citations, onOpenCitation }) {
 }
 
 function WhenChip({ text }) {
-  return <time className="case-when">{text}</time>;
+  return <time >{text}</time>;
 }
 
 function RichParagraph({ text, citations, onOpenCitation }) {
   const tokens = tokenizeProse(text);
   return (
-    <p className="case-p">
+    <p >
       {tokens.map((tok, i) => {
         if (tok.kind === 'text') return <span key={i}>{tok.value}</span>;
         if (tok.kind === 'bold') return <strong key={i}>{tok.value}</strong>;
@@ -77,30 +76,30 @@ function CaseBody({ content, citations, onOpenCitation }) {
   return (
     <>
       {parsed.lead && (
-        <div className="case-lead">
+        <div >
           <ProseBlock text={parsed.lead} citations={citations} onOpenCitation={onOpenCitation} />
         </div>
       )}
       {parsed.happened && (
-        <section className="case-section">
-          <h2 className="case-heading">What happened</h2>
-          <div className="case-section-body">
+        <section >
+          <h2 >What happened</h2>
+          <div >
             <ProseBlock text={parsed.happened} citations={citations} onOpenCitation={onOpenCitation} />
           </div>
         </section>
       )}
       {parsed.impact && (
-        <section className="case-section">
-          <h2 className="case-heading">Measured impact</h2>
-          <div className="case-section-body">
+        <section >
+          <h2 >Measured impact</h2>
+          <div >
             <ProseBlock text={parsed.impact} citations={citations} onOpenCitation={onOpenCitation} />
           </div>
         </section>
       )}
       {parsed.verdict && (
-        <section className="case-verdict">
-          <h2 className="case-heading">Verdict</h2>
-          <div className="case-verdict-body">
+        <section >
+          <h2 >Verdict</h2>
+          <div >
             <ProseBlock text={parsed.verdict} citations={citations} onOpenCitation={onOpenCitation} />
           </div>
         </section>
@@ -109,12 +108,11 @@ function CaseBody({ content, citations, onOpenCitation }) {
   );
 }
 
-/** Premium chat answer — live cite/time styling while typewriter reveals text. */
 export default function InvestigationAnswer({ content, citations, onOpenCitation, typing = false }) {
   return (
-    <div className={`case-file${typing ? ' case-file--streaming' : ''}`}>
+    <div >
       <CaseBody content={content} citations={citations} onOpenCitation={onOpenCitation} />
-      {typing && <span className="streaming-cursor" />}
+      {typing && <span  />}
     </div>
   );
 }

@@ -1,5 +1,3 @@
-// Local inline-SVG icon set for the Act section (stroke=currentColor, 24-grid, round caps) — same idiom
-// as the rest of the app's sprite style, self-contained so Act has no cross-component icon coupling.
 import React from 'react';
 
 const P = {
@@ -33,11 +31,7 @@ const P = {
 export function Ic({ k, size = 16, fill = false, style, className }) {
   const d = P[k] || P.dot;
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" className={className} style={style} aria-hidden="true"
-      fill={fill ? 'currentColor' : 'none'} stroke={fill ? 'none' : 'currentColor'}
-      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <path d={d} />
-    </svg>
+    <></>
   );
 }
 

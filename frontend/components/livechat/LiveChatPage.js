@@ -1,6 +1,5 @@
 'use client';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import './livechat.css';
 import api from '@/lib/livechatApi';
 import { createLiveChatSocket } from '@/lib/livechatSocket';
 import ChatNav from './Sidebars';
@@ -497,11 +496,11 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   }, [typing, view]);
   const activeKey = view ? `${view.kind === 'room' ? 'room' : 'channel'}:${view.id}` : null;
 
-  if (error) return <div className="atmos-ui lc-root"><div className="lc-empty"><EmptyState icon="bell" title="Chat unavailable">{error}</EmptyState></div></div>;
-  if (!boot) return <div className="atmos-ui lc-root"><div className="lc-loading"><Spinner size={22} /></div></div>;
+  if (error) return <div ><div ><EmptyState icon="bell" title="Chat unavailable">{error}</EmptyState></div></div>;
+  if (!boot) return <div ><div ><Spinner size={22} /></div></div>;
 
   return (
-    <div className="atmos-ui lc-root">
+    <div >
       <ChatNav workspaceName={wsName} categories={categories} channels={channels} rooms={rooms}
         previews={previews} unread={unread} presence={presence} rosterMap={rosterMap} me={me}
         activeKey={activeKey} isAdmin={isAdmin}
@@ -512,9 +511,9 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         onDeleteChannel={onDeleteChannel} />
 
       {/* main */}
-      <div className="lc-main">
+      <div >
         {view ? (
-          <div className="lc-body">
+          <div >
             <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
               isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
               channels={channels} initiatives={initiatives} hasMore={hasMore} loadingMore={loadingMore}
@@ -532,7 +531,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
             )}
           </div>
         ) : (
-          <div className="lc-empty"><EmptyState icon="inbox" title="No conversation open">Pick a channel or start a DM.</EmptyState></div>
+          <div ><EmptyState icon="inbox" title="No conversation open">Pick a channel or start a DM.</EmptyState></div>
         )}
       </div>
 
@@ -550,8 +549,8 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
 
       {/* lightbox */}
       {lightbox && (
-        <div className="lc-scrim" style={{ zIndex: 700 }} onClick={() => setLightbox(null)}>
-          <img src={lightbox} alt="" style={{ maxWidth: '90vw', maxHeight: '90vh', borderRadius: 0 }} />
+        <div   onClick={() => setLightbox(null)}>
+          <></>
         </div>
       )}
     </div>

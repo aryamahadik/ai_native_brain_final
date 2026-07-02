@@ -2,18 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
-import './WorkspaceTransition.css';
 
-/*
-  WorkspaceTransition — a full-screen, premium illustrated loading scene shown when the user
-  SWITCHES, CREATES, or JOINS a workspace. A little companion walks an endless parallax landscape
-  (the "journey into your workspace"), following a glowing knowledge-orb, while curated tips +
-  quotes rotate underneath. It buys a few seconds for the new workspace's data to load and makes
-  the transition feel intentional and delightful (in the spirit of Mistral's walking-cat loader).
-
-  Pure CSS/SVG animation — no deps. Theme-aware via the app's design tokens. Honors
-  prefers-reduced-motion (animations pause; the message + quotes still rotate).
-*/
 
 const QUOTES = [
   'Great products begin with a great question.',
@@ -64,37 +53,37 @@ export default function WorkspaceTransition({ name, logo, slug, kind = 'switch',
   const eyebrow = KIND[kind] || KIND.switch;
 
   return (
-    <div className={`wst-overlay wst-${phase === 'out' ? 'leaving' : 'entering'}`}
+    <div 
          role="status" aria-live="polite" aria-label={`${eyebrow}: ${name || ''}`}>
       {/* ── the illustrated scene ───────────────────────────────────────────── */}
-      <div className="wst-scene" aria-hidden="true">
-        <div className="wst-sky" />
-        <div className="wst-celestial" />
-        <div className="wst-stars">{Array.from({ length: 26 }).map((_, i) => (
-          <span key={i} style={{ '--i': i, left: `${(i * 61 + 7) % 100}%`, top: `${(i * 47 + 4) % 60}%` }} />
+      <div  aria-hidden="true">
+        <div  />
+        <div  />
+        <div >{Array.from({ length: 26 }).map((_, i) => (
+          <span key={i}  />
         ))}</div>
-        <div className="wst-clouds" />
-        <div className="wst-ground" />
-        <div className="wst-bushes" />
+        <div  />
+        <div  />
+        <div  />
         <Walker />
-        <div className="wst-motes">{Array.from({ length: 10 }).map((_, i) => (
-          <span key={i} style={{ '--i': i, left: `${(i * 47 + 6) % 100}%`, bottom: `${20 + (i * 13) % 18}%` }} />
+        <div >{Array.from({ length: 10 }).map((_, i) => (
+          <span key={i}  />
         ))}</div>
       </div>
 
       {/* ── the message panel ───────────────────────────────────────────────── */}
-      <div className="wst-panel">
-        <div className="wst-logo">
-          <div className="wst-logo-glow" aria-hidden="true" />
+      <div >
+        <div >
+          <div  aria-hidden="true" />
           <WorkspaceLogo id={logo} seed={slug || name || 'workspace'} size={64} rounded={false} />
         </div>
-        <div className="wst-eyebrow">{eyebrow}</div>
-        <h1 className="wst-title">{name || 'your workspace'}</h1>
-        <div className="wst-quote" key={qi}>{quote}</div>
+        <div >{eyebrow}</div>
+        <h1 >{name || 'your workspace'}</h1>
+        <div  key={qi}>{quote}</div>
         {/* the single, pixel-art loading animation — a retro wave sweeping across pixel blocks */}
-        <div className="wst-pxload" aria-hidden="true">
+        <div  aria-hidden="true">
           {Array.from({ length: 16 }).map((_, i) => (
-            <i key={i} style={{ animationDelay: `${(i * 0.075).toFixed(3)}s` }} />
+            <i key={i}  />
           ))}
         </div>
       </div>
@@ -157,15 +146,10 @@ function renderGrid(rows, yOff = 0) {
 function Walker() {
   const W = 21, H = 16;
   return (
-    <div className="wst-walker">
-      <div className="wst-orb-px" aria-hidden="true"><i /></div>
-      <svg className="wst-cat" viewBox={`0 0 ${W * PX} ${H * PX}`} width={W * PX} height={H * PX}
-           shapeRendering="crispEdges" role="img" aria-hidden="true">
-        {renderGrid(CAT_BODY)}
-        <g className="wst-legs wst-legs--a">{renderGrid(CAT_LEGS_A, 12)}</g>
-        <g className="wst-legs wst-legs--b">{renderGrid(CAT_LEGS_B, 12)}</g>
-      </svg>
-      <div className="wst-shadow-px" aria-hidden="true" />
+    <div >
+      <div  aria-hidden="true"><i /></div>
+      <></>
+      <div  aria-hidden="true" />
     </div>
   );
 }

@@ -1,38 +1,16 @@
 <!DOCTYPE html><html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/app/globals.css">
-<link rel="stylesheet" href="/frontend/components/auth/AuthFlow.css">
-<link rel="stylesheet" href="/frontend/components/auth/Onboarding.css">
-<link rel="stylesheet" href="/frontend/components/auth/AccountModal.css">
-<style>
-  html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}
-  body{margin:0}
-  /* the real brand wordmark is a PNG asset the app server resolves; the showcase
-     renders it as styled text so the design reads correctly stand-alone */
-  .sc-wordmark{
-    font-family:var(--font-display);font-weight:500;font-size:24px;letter-spacing:-0.03em;
-    color:var(--ink);line-height:1;display:inline-block;
-  }
-  /* each front-door surface is shown as a STATIC stacked pane for screenshotting,
-     re-statically positioning the otherwise position:fixed shells */
-  .sc-pane{position:relative;height:760px;border-bottom:1px solid var(--hairline);overflow:hidden;}
-  .sc-pane .auth-shell, .sc-pane .onb-shell{position:absolute;inset:0;}
-  .sc-label{
-    position:absolute;top:var(--s-5);left:var(--s-5);z-index:30;
-    font-family:var(--font-mono);font-size:var(--t-2xs);letter-spacing:0.06em;text-transform:uppercase;
-    color:var(--ink-4);display:inline-flex;align-items:center;gap:7px;
-    background:color-mix(in srgb,var(--canvas) 78%,transparent);padding:4px 8px;border-radius:var(--r-xs);
-  }
-  .sc-label::before{content:"";width:6px;height:6px;border-radius:2px;background:var(--accent);}
-  /* a static AccountModal stage */
-  .sc-modalstage{position:relative;padding:var(--s-8) var(--s-5);background:var(--parchment);display:grid;place-items:center;}
-</style>
+
+
+
+
+
+
 </head><body>
 
 <!-- inline icon sprite (the app mounts this globally; here it makes <use href="#i-…"> resolve) -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<svg width="0" height="0" aria-hidden="true">
   <symbol id="i-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
@@ -184,7 +162,7 @@
 
 <!-- ============ ACCOUNT MODAL · settings overlay (AccountModal) ============ -->
 <div class="sc-modalstage">
-  <span class="sc-label" style="position:static;margin:0 0 var(--s-5);align-self:start">Account settings · overlay</span>
+  <span class="sc-label">Account settings · overlay</span>
   <div class="acct-modal" role="dialog" aria-modal="true" aria-label="Account settings">
     <div class="acct-head">
       <div>

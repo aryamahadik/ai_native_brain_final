@@ -1,6 +1,5 @@
 'use client';
 
-import '@/components/kg/kgLogoGraph.css';
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import ForceGraph2D from '@/lib/forceGraphDynamic';
@@ -25,6 +24,7 @@ export default function KgLogoGraph({
   emptyMessage = 'No nodes match these filters.',
   emptyHint = 'Clear a filter or run the AI Brain to populate this workspace’s graph.',
 }) {
+  return null;
   const fgRef = useRef(null);
   const wrapRef = useRef(null);
   const fittedRef = useRef(false);
@@ -142,37 +142,37 @@ export default function KgLogoGraph({
   const canvasH = dims.h - (showToolbar ? 44 : 0);
 
   return (
-    <div className={`kg-logo-graph ${shellClass} ${className}`.trim()} ref={wrapRef}>
+    <div  ref={wrapRef}>
       {showToolbar && (
-        <div className="kg-logo-graph__bar">
-          <div className="kg-logo-graph__bar-lead">
-            <span className="kg-logo-graph__eyebrow">{loading ? 'Loading' : 'Live graph'}</span>
-            <span className="kg-logo-graph__counts">
+        <div >
+          <div >
+            <span >{loading ? 'Loading' : 'Live graph'}</span>
+            <span >
               {loading ? (
-                <span className="kg-logo-graph__loading-txt">Building…</span>
+                <span >Building…</span>
               ) : (
                 <>
                   <b>{data.nodes.length.toLocaleString()}</b> nodes
-                  <span className="kg-logo-graph__sep">·</span>
+                  <span >·</span>
                   <b>{data.links.length.toLocaleString()}</b> edges
                 </>
               )}
             </span>
-            {truncated && !loading && <span className="kg-logo-graph__trunc">Top by connectivity</span>}
+            {truncated && !loading && <span >Top by connectivity</span>}
           </div>
-          <div className="kg-logo-graph__tools">
-            <button type="button" className="kg-logo-graph__tool" onClick={() => zoomBy(1.25)} aria-label="Zoom in">+</button>
-            <button type="button" className="kg-logo-graph__tool" onClick={() => zoomBy(1 / 1.25)} aria-label="Zoom out">−</button>
-            <button type="button" className="kg-logo-graph__tool" onClick={fit} aria-label="Fit view">Fit</button>
+          <div >
+            <button type="button"  onClick={() => zoomBy(1.25)} aria-label="Zoom in">+</button>
+            <button type="button"  onClick={() => zoomBy(1 / 1.25)} aria-label="Zoom out">−</button>
+            <button type="button"  onClick={fit} aria-label="Fit view">Fit</button>
           </div>
         </div>
       )}
 
       {isEmpty ? (
-        <div className="kg-logo-graph__empty">
-          <svg className="ic kg-logo-graph__empty-ico" aria-hidden="true"><use href="#i-share" /></svg>
+        <div >
+          <></>
           <p>{emptyMessage}</p>
-          <p className="kg-logo-graph__empty-hint">{emptyHint}</p>
+          <p >{emptyHint}</p>
         </div>
       ) : null}
 
@@ -222,11 +222,11 @@ export default function KgLogoGraph({
       )}
 
       {showLegend && !isEmpty && (
-        <div className="kg-logo-graph__legend">
-          <span className="kg-logo-graph__legend-item"><span className="kg-logo-graph__dot" style={{ background: '#f5a623' }} />Topic</span>
-          <span className="kg-logo-graph__legend-item"><span className="kg-logo-graph__dot" style={{ background: '#e8835a' }} />Entity</span>
-          <span className="kg-logo-graph__legend-item"><span className="kg-logo-graph__dot" style={{ background: '#1863dc' }} />Signal</span>
-          <span className="kg-logo-graph__legend-caption">logo = integration · icon = node type · zoom in for labels</span>
+        <div >
+          <span ><span   />Topic</span>
+          <span ><span   />Entity</span>
+          <span ><span   />Signal</span>
+          <span >logo = integration · icon = node type · zoom in for labels</span>
         </div>
       )}
     </div>

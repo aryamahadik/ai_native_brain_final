@@ -202,57 +202,57 @@ export default function Composer({
   };
 
   return (
-    <div className="lc-composer">
+    <div >
       {replyTo && (
-        <div className="lc-reply-bar">
-          <span><Icon name="reply" size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />Replying to <b>{replyTo.author_name}</b></span>
-          <IconButton variant="ghost" size="sm" className="lcn-icon-btn" title="Cancel reply" icon={<Icon name="x" size={15} />} onClick={onCancelReply} />
+        <div >
+          <span><Icon name="reply" size={14}  />Replying to <b>{replyTo.author_name}</b></span>
+          <IconButton variant="ghost" size="sm"  title="Cancel reply" icon={<Icon name="x" size={15} />} onClick={onCancelReply} />
         </div>
       )}
       {atts.length > 0 && (
-        <div className="lc-att-tray">
+        <div >
           {atts.map((a) => (
-            <div className="lc-att-chip" key={a.id}>
-              <button className="lc-att-chip-x" onClick={() => setAtts((x) => x.filter((y) => y.id !== a.id))}><Icon name="x" size={13} /></button>
-              {(a.content_type || '').startsWith('image/') ? <img src={(process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000') + a.url} alt="" /> : <div style={{ textAlign: 'center', padding: '14px 0', color: 'var(--lc-muted)' }}><Icon name="file" size={30} /></div>}
-              <div className="lc-att-chip-name">{a.filename}</div>
+            <div  key={a.id}>
+              <button  onClick={() => setAtts((x) => x.filter((y) => y.id !== a.id))}><Icon name="x" size={13} /></button>
+              {(a.content_type || '').startsWith('image/') ? <></> : <div ><Icon name="file" size={30} /></div>}
+              <div >{a.filename}</div>
             </div>
           ))}
-          {uploading && <div className="lc-att-chip"><div className="lc-spinner" /></div>}
+          {uploading && <div ><div  /></div>}
         </div>
       )}
 
       {tags.length > 0 && (
-        <div className="lc-tag-bar">
-          <span className="lc-tag-bar-lead"><Icon name="spark" size={12} />Captured as signal</span>
+        <div >
+          <span ><Icon name="spark" size={12} />Captured as signal</span>
           {tags.map((t) => {
             const stage = t.stage || 'identify';
             const stageColor = STAGE_COLORS[String(stage).toLowerCase()] || STAGE_COLORS.identify;
             return (
-              <span className="lc-tag-chip" key={t.id}>
-                <span className="lc-tag-chip-ic" aria-hidden="true" style={{ color: stageColor }}><Icon name="target" size={12} /></span>
-                <span className="lc-tag-chip-name">{t.name}</span>
-                {t.stage && <span className="lc-tag-chip-stage" style={{ background: `${stageColor}22`, color: stageColor }}>{t.stage}</span>}
-                <button className="lc-tag-chip-x" onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={12} /></button>
+              <span  key={t.id}>
+                <span  aria-hidden="true" ><Icon name="target" size={12} /></span>
+                <span >{t.name}</span>
+                {t.stage && <span  >{t.stage}</span>}
+                <button  onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={12} /></button>
               </span>
             );
           })}
-          <button className="lc-tag-bar-add" onClick={() => { setTagQ(''); setTagModal(true); }} title="Tag another initiative"><Icon name="plus" size={13} /></button>
+          <button  onClick={() => { setTagQ(''); setTagModal(true); }} title="Tag another initiative"><Icon name="plus" size={13} /></button>
         </div>
       )}
 
       {ac && (
-        <div className="lc-ac">
-          <div className="lc-ac-label">{ac.kind === 'mention' ? 'Members' : ac.kind === 'emoji' ? 'Emoji' : ac.kind === 'slash' ? 'Commands' : 'Channels'}</div>
+        <div >
+          <div >{ac.kind === 'mention' ? 'Members' : ac.kind === 'emoji' ? 'Emoji' : ac.kind === 'slash' ? 'Commands' : 'Channels'}</div>
           {ac.items.map((it, i) => (
-            <div key={it.id || it.char || it.cmd || i} className={`lc-ac-item ${i === ac.active ? 'lc-active' : ''} ${ac.kind === 'slash' ? 'lc-ac-cmd' : ''}`}
+            <div key={it.id || it.char || it.cmd || i} 
               onMouseEnter={() => setAc({ ...ac, active: i })} onMouseDown={(e) => { e.preventDefault(); applyAc(it); }}>
-              {ac.kind === 'mention' && (it.special ? <span className="lc-ac-emoji"><Icon name="at" size={18} /></span> : <Avatar name={it.name} id={it.id} avatar={it.avatar} seed={it.email || it.name} size={22} />)}
-              {ac.kind === 'emoji' && <span className="lc-ac-emoji">{it.char}</span>}
-              {ac.kind === 'channel' && <span className="lc-ac-emoji"><Icon name="hash" size={16} /></span>}
-              {ac.kind === 'slash' && <span className="lc-ac-emoji" aria-hidden="true">{it.iconName ? <Icon name={it.iconName} size={16} /> : (it.icon || '/')}</span>}
+              {ac.kind === 'mention' && (it.special ? <span ><Icon name="at" size={18} /></span> : <Avatar name={it.name} id={it.id} avatar={it.avatar} seed={it.email || it.name} size={22} />)}
+              {ac.kind === 'emoji' && <span >{it.char}</span>}
+              {ac.kind === 'channel' && <span ><Icon name="hash" size={16} /></span>}
+              {ac.kind === 'slash' && <span  aria-hidden="true">{it.iconName ? <Icon name={it.iconName} size={16} /> : (it.icon || '/')}</span>}
               {ac.kind === 'slash' ? (
-                <span className="lc-ac-cmd-text"><b>/{it.cmd}</b><span className="lc-ac-cmd-desc">{it.desc}</span></span>
+                <span ><b>/{it.cmd}</b><span >{it.desc}</span></span>
               ) : (
                 <span>{ac.kind === 'mention' ? `@${it.name}` : ac.kind === 'emoji' ? `:${it.name}:` : `#${it.name}`}</span>
               )}
@@ -261,17 +261,17 @@ export default function Composer({
         </div>
       )}
 
-      <div className="lc-comp-box" onMouseDown={(e) => {
+      <div  onMouseDown={(e) => {
         // clicking dead space in the box focuses the textarea (dummy behavior) — but never steal
         // focus from real controls or the expression picker's own search inputs
         if (taRef.current && e.target !== taRef.current && !e.target.closest('button, input, textarea, .lc-picker')) { e.preventDefault(); taRef.current.focus(); }
       }}>
-        <textarea ref={taRef} className="lc-comp-input" rows={1} value={text} placeholder={cooldown > 0 ? `Slowmode — wait ${cooldown}s` : (placeholder || 'Message')}
+        <textarea ref={taRef}  rows={1} value={text} placeholder={cooldown > 0 ? `Slowmode — wait ${cooldown}s` : (placeholder || 'Message')}
           onChange={onChange} onKeyDown={onKeyDown} disabled={disabled} />
-        <div className="lc-comp-bar">
-          <button className="lc-comp-btn lc-comp-attach" title="Attach a file" onClick={() => fileRef.current && fileRef.current.click()} disabled={disabled}><Icon name="plus" size={16} /></button>
+        <div >
+          <button  title="Attach a file" onClick={() => fileRef.current && fileRef.current.click()} disabled={disabled}><Icon name="plus" size={16} /></button>
           <input ref={fileRef} type="file" multiple hidden onChange={onFiles} />
-          <button className="lc-comp-btn" title="Mention someone" disabled={disabled} onClick={() => {
+          <button  title="Mention someone" disabled={disabled} onClick={() => {
             const el = taRef.current;
             if (!el) return;
             const caret = el.selectionStart != null ? el.selectionStart : text.length;
@@ -279,40 +279,40 @@ export default function Composer({
             setText(next);
             requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret + 1, caret + 1); updateAutocomplete(next, caret + 1); });
           }}><Icon name="at" size={16} /></button>
-          <button className={`lc-comp-capture ${tags.length ? 'lc-comp-capture--on' : ''}`} title="Attach this message to an initiative as a signal"
+          <button  title="Attach this message to an initiative as a signal"
             disabled={disabled} onClick={() => { setTagQ(''); setTagModal(true); }}>
             <Icon name="spark" size={13} />Capture as signal
           </button>
-          <span style={{ flex: 1 }} />
-          {e2ee && <span className="lc-e2ee-badge" title="End-to-end encrypted" style={{ marginRight: 2 }}><Icon name="lock" size={14} /></span>}
-          <span className="lc-comp-hint">⏎ send</span>
-          <button className={`lc-comp-btn ${picker ? 'lc-active' : ''}`} title="Emoji · GIF · Sticker" onClick={() => setPicker((p) => !p)} disabled={disabled}><Icon name="smiley" size={18} /></button>
-          <button className="lc-comp-send" title="Send" onClick={doSend} disabled={disabled || cooldown > 0 || (!text.trim() && !atts.length)}><Icon name="send" size={16} /></button>
+          <span  />
+          {e2ee && <span  title="End-to-end encrypted" ><Icon name="lock" size={14} /></span>}
+          <span >⏎ send</span>
+          <button  title="Emoji · GIF · Sticker" onClick={() => setPicker((p) => !p)} disabled={disabled}><Icon name="smiley" size={18} /></button>
+          <button  title="Send" onClick={doSend} disabled={disabled || cooldown > 0 || (!text.trim() && !atts.length)}><Icon name="send" size={16} /></button>
         </div>
         {picker && <ExpressionPicker mode="full" onPick={onPickExpression} onClose={() => setPicker(false)} />}
       </div>
 
       {tagModal && (
-        <div className="lc-tagmodal-scrim" onMouseDown={closeTagModal}>
-          <div className="lc-tagmodal" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Tag an initiative">
-            <div className="lc-tagmodal-head">
-              <span className="lc-tagmodal-badge" aria-hidden="true"><Icon name="target" size={19} /></span>
-              <div className="lc-tagmodal-headmeat">
-                <span className="lc-tagmodal-title">Capture as a signal</span>
-                <div className="lc-tagmodal-sub">Attach this message to an initiative — Atmos analyzes it as a signal and routes it into the investigation.</div>
+        <div  onMouseDown={closeTagModal}>
+          <div  onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Tag an initiative">
+            <div >
+              <span  aria-hidden="true"><Icon name="target" size={19} /></span>
+              <div >
+                <span >Capture as a signal</span>
+                <div >Attach this message to an initiative — Atmos analyzes it as a signal and routes it into the investigation.</div>
               </div>
-              <button className="lc-tagmodal-x" onClick={closeTagModal} title="Close"><Icon name="x" size={16} /></button>
+              <button  onClick={closeTagModal} title="Close"><Icon name="x" size={16} /></button>
             </div>
-            <div className="lc-tagmodal-searchwrap">
-              <span className="lc-tagmodal-search-ic"><Icon name="search" size={15} /></span>
-              <input className="lc-tagmodal-search" autoFocus placeholder="Search initiatives…" value={tagQ}
+            <div >
+              <span ><Icon name="search" size={15} /></span>
+              <input  autoFocus placeholder="Search initiatives…" value={tagQ}
                 onChange={(e) => setTagQ(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && tagModalOptions[0]) { e.preventDefault(); toggleTag(tagModalOptions[0]); } }} />
             </div>
-            <div className="lc-tagmodal-list">
+            <div >
               {tagModalOptions.length === 0 ? (
-                <div className="lc-tag-empty">
-                  <span className="lc-tag-empty-ic" aria-hidden="true"><Icon name="target" size={22} /></span>
+                <div >
+                  <span  aria-hidden="true"><Icon name="target" size={22} /></span>
                   {initiatives.length ? 'No initiatives match your search.' : 'No initiatives yet — create one in the Initiatives section.'}
                 </div>
               ) : tagModalOptions.map((i) => {
@@ -320,23 +320,23 @@ export default function Composer({
                 const stage = i.stage || i.type || 'identify';
                 const stageColor = STAGE_COLORS[String(stage).toLowerCase()] || STAGE_COLORS.identify;
                 return (
-                  <button key={i.id} className={`lc-tagmodal-opt${on ? ' on' : ''}`} onClick={() => toggleTag(i)}>
-                    <span className="lc-tagmodal-opt-ic" aria-hidden="true" style={{ color: stageColor, background: `${stageColor}1f` }}><Icon name="target" size={16} /></span>
-                    <span className="lc-tagmodal-opt-meat">
-                      <span className="lc-tagmodal-opt-name">{i.name}</span>
-                      <span className="lc-tagmodal-opt-meta">
-                        {(i.product_name || i.product_id) && <span className="lc-tagmodal-prod">{i.product_name || i.product_id}</span>}
-                        <span className="lc-tagmodal-stage" style={{ background: `${stageColor}22`, color: stageColor }}><span className="lc-tagmodal-stage-dot" style={{ background: stageColor }} />{stage}</span>
+                  <button key={i.id}  onClick={() => toggleTag(i)}>
+                    <span  aria-hidden="true" ><Icon name="target" size={16} /></span>
+                    <span >
+                      <span >{i.name}</span>
+                      <span >
+                        {(i.product_name || i.product_id) && <span >{i.product_name || i.product_id}</span>}
+                        <span  ><span   />{stage}</span>
                       </span>
                     </span>
-                    <span className={`lc-tagmodal-check${on ? ' on' : ''}`} aria-hidden="true">{on ? <Icon name="check" size={13} /> : null}</span>
+                    <span  aria-hidden="true">{on ? <Icon name="check" size={13} /> : null}</span>
                   </button>
                 );
               })}
             </div>
-            <div className="lc-tagmodal-foot">
-              <span className="lc-tagmodal-count">{tags.length ? `${tags.length} initiative${tags.length === 1 ? '' : 's'} attached` : 'Select initiatives to attach'}</span>
-              <button className="lc-tagmodal-done" onClick={closeTagModal}>Done</button>
+            <div >
+              <span >{tags.length ? `${tags.length} initiative${tags.length === 1 ? '' : 's'} attached` : 'Select initiatives to attach'}</span>
+              <button  onClick={closeTagModal}>Done</button>
             </div>
           </div>
         </div>

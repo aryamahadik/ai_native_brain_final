@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import './AuthFlow.css';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import authApi from '@/lib/authApi';
 
@@ -107,77 +106,72 @@ export default function AuthFlow({ onAuthed }) {
   };
 
   return (
-    <div className="auth-shell">
+    <div >
 
       {/* ── LEFT: full-bleed dark brand panel ─────────────────────────────── */}
-      <aside className="auth-brandpanel" aria-hidden="true">
-        <div className="auth-bp-grid" />
-        <div className="auth-bp-top">
-          <span className="auth-bp-wordmark">Atmosphor</span>
-          <span className="auth-bp-tag">PM intelligence console</span>
+      <aside  aria-hidden="true">
+        <div  />
+        <div >
+          <span >Atmosphor</span>
+          <span >PM intelligence console</span>
         </div>
 
-        <div className="auth-bp-body">
-          <p className="auth-bp-kicker">[ ai investigator ]</p>
-          <h2 className="auth-bp-head">
+        <div >
+          <p >[ ai investigator ]</p>
+          <h2 >
             Ask why,<br />not just what.
           </h2>
-          <p className="auth-bp-lede">
+          <p >
             One brain over 18 product tools. It traces a question across your data
             and returns the root cause — cited, never guessed.
           </p>
         </div>
 
         {/* quiet thin-line console / agent motif */}
-        <div className="auth-bp-console">
-          <div className="auth-bp-console-bar">
-            <span className="auth-bp-console-dot" />
-            <span className="auth-bp-console-label">investigation · live</span>
+        <div >
+          <div >
+            <span  />
+            <span >investigation · live</span>
           </div>
-          <ul className="auth-bp-trace">
-            <li><span className="auth-bp-trace-node" />Scope topics</li>
-            <li><span className="auth-bp-trace-node" />Traverse the graph</li>
-            <li><span className="auth-bp-trace-node" />Weigh the evidence</li>
-            <li className="is-final"><span className="auth-bp-trace-node" />Cite the answer</li>
+          <ul >
+            <li><span  />Scope topics</li>
+            <li><span  />Traverse the graph</li>
+            <li><span  />Weigh the evidence</li>
+            <li ><span  />Cite the answer</li>
           </ul>
         </div>
 
-        <div className="auth-bp-foot">
-          <span>Grounded</span><span className="auth-bp-foot-sep" />
-          <span>Isolated workspaces</span><span className="auth-bp-foot-sep" />
+        <div >
+          <span>Grounded</span><span  />
+          <span>Isolated workspaces</span><span  />
           <span>No hallucination</span>
         </div>
       </aside>
 
       {/* ── RIGHT: stark white form column ────────────────────────────────── */}
-      <main className="auth-formcol">
-        <form className="auth-card" onSubmit={submit}>
-          <div className="auth-brand"><AtmosphorLogo height={30} /></div>
+      <main >
+        <form  onSubmit={submit}>
+          <div ><AtmosphorLogo height={30} /></div>
 
-          <header className="auth-head">
-            <span className="auth-eyebrow">{eyebrows[mode]}</span>
-            <h1 className="auth-title">{titles[mode]}</h1>
-            <p className="auth-sub">{subtitles[mode]}</p>
+          <header >
+            <span >{eyebrows[mode]}</span>
+            <h1 >{titles[mode]}</h1>
+            <p >{subtitles[mode]}</p>
           </header>
 
           {googleEnabled && (mode === 'login' || mode === 'signup') && (
-            <div className="auth-oauth">
-              <button type="button" className="auth-oauth-btn" onClick={startGoogle} disabled={googleBusy || busy}>
-                <svg className="auth-oauth-icon" viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
-                  <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z" />
-                  <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.81.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z" />
-                  <path fill="#FBBC05" d="M3.97 10.72A5.41 5.41 0 0 1 3.68 9c0-.6.1-1.18.29-1.72V4.95H.96A9 9 0 0 0 0 9c0 1.45.35 2.83.96 4.05l3.01-2.33z" />
-                  <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z" />
-                </svg>
+            <div >
+              <button type="button"  onClick={startGoogle} disabled={googleBusy || busy}>
+                <></>
                 <span>{googleBusy ? 'Redirecting…' : `Continue with Google`}</span>
               </button>
-              <div className="auth-divider"><span>or</span></div>
+              <div ><span>or</span></div>
             </div>
           )}
 
-          <div className="auth-fields">
+          <div >
             {(mode === 'login' || mode === 'signup' || mode === 'forgot') && (
-              <label className="auth-field">
+              <label >
                 <span>Email</span>
                 <input type="email" autoComplete="email" required value={email}
                        onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" autoFocus />
@@ -185,7 +179,7 @@ export default function AuthFlow({ onAuthed }) {
             )}
 
             {mode === 'signup' && (
-              <label className="auth-field">
+              <label >
                 <span>Name <em>(optional)</em></span>
                 <input type="text" autoComplete="name" value={name}
                        onChange={(e) => setName(e.target.value)} placeholder="Your name" />
@@ -193,7 +187,7 @@ export default function AuthFlow({ onAuthed }) {
             )}
 
             {(mode === 'login' || mode === 'signup' || mode === 'reset') && (
-              <label className="auth-field">
+              <label >
                 <span>Password</span>
                 <input type="password" required minLength={8}
                        autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
@@ -203,7 +197,7 @@ export default function AuthFlow({ onAuthed }) {
             )}
 
             {(mode === 'signup' || mode === 'reset') && (
-              <label className="auth-field">
+              <label >
                 <span>Confirm password</span>
                 <input type="password" required minLength={8} autoComplete="new-password"
                        value={confirm} onChange={(e) => setConfirm(e.target.value)}
@@ -212,22 +206,22 @@ export default function AuthFlow({ onAuthed }) {
             )}
 
             {mode === 'login' && (
-              <button type="button" className="auth-link auth-link--right" onClick={() => go('forgot')}>
+              <button type="button"  onClick={() => go('forgot')}>
                 Forgot password?
               </button>
             )}
           </div>
 
-          {error && <div className="auth-msg auth-msg--err">{error}</div>}
-          {info && <div className="auth-msg auth-msg--ok">{info}</div>}
+          {error && <div >{error}</div>}
+          {info && <div >{info}</div>}
           {devLink && (
-            <div className="auth-msg auth-msg--dev">
+            <div >
               Dev (no email configured): <a href={devLink}>open reset link</a>
             </div>
           )}
 
-          <button type="submit" className="auth-submit" disabled={busy}>
-            <span className="auth-submit-label">
+          <button type="submit"  disabled={busy}>
+            <span >
               {busy ? 'Please wait…'
                 : mode === 'login' ? 'Sign in'
                 : mode === 'signup' ? 'Create account'
@@ -235,21 +229,19 @@ export default function AuthFlow({ onAuthed }) {
                 : 'Update password'}
             </span>
             {!busy && (
-              <svg className="auth-submit-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                <use href="#i-arrow-right" />
-              </svg>
+              <></>
             )}
           </button>
 
-          <div className="auth-foot">
+          <div >
             {mode === 'login' && (
-              <span>New here? <button type="button" className="auth-link" onClick={() => go('signup')}>Create an account</button></span>
+              <span>New here? <button type="button"  onClick={() => go('signup')}>Create an account</button></span>
             )}
             {mode === 'signup' && (
-              <span>Already have an account? <button type="button" className="auth-link" onClick={() => go('login')}>Sign in</button></span>
+              <span>Already have an account? <button type="button"  onClick={() => go('login')}>Sign in</button></span>
             )}
             {(mode === 'forgot' || mode === 'reset') && (
-              <button type="button" className="auth-link" onClick={() => go('login')}>← Back to sign in</button>
+              <button type="button"  onClick={() => go('login')}>← Back to sign in</button>
             )}
           </div>
         </form>

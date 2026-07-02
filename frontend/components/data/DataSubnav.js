@@ -15,11 +15,11 @@ function FilterVisual({ def, value, slugByName }) {
   if (def.key === 'steward') return <StewardAvatar name={value} size={20} />;
   if (def.key === 'type') {
     const m = pmTypeMeta(value);
-    return <span className="dot" style={{ background: m[2] }} />;
+    return <span   />;
   }
   if (def.key === 'status') {
     const m = pmStatusMeta(value);
-    return <span className="dot" style={{ background: m[2] }} />;
+    return <span   />;
   }
   return null;
 }
@@ -28,15 +28,15 @@ function FilterVisual({ def, value, slugByName }) {
 function FilterRow({ def, value, label, count, on, slugByName, onToggle }) {
   return (
     <div
-      className={`subitem${on ? ' subitem--active' : ''}`}
+      
       onClick={() => onToggle(def.key, value)}
     >
-      <span className="subitem__icon" style={{ alignItems: 'center', justifyContent: 'center' }}>
+      <span  >
         <FilterVisual def={def} value={value} slugByName={slugByName} />
       </span>
-      <span className="subitem__main"><span className="subitem__t">{label}</span></span>
-      {on && <span className="subitem__check"><Icon name="check" size={13} /></span>}
-      <span className={`subitem__badge${on ? ' subitem__badge--accent' : ''}`}>{count}</span>
+      <span ><span >{label}</span></span>
+      {on && <span ><Icon name="check" size={13} /></span>}
+      <span >{count}</span>
     </div>
   );
 }
@@ -84,10 +84,10 @@ export default function DataSubnav({
 
       {sectionTab === 'nodes' && (
         <>
-          <div className="subnav__group" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div  >
             <span>Filters{activePmCount > 0 ? ` · ${activePmCount} on` : ''}</span>
             {activePmCount > 0 && (
-              <button type="button" className="link" style={{ fontSize: 'var(--t-xs)', fontWeight: 600 }} onClick={onClearPmFilters}>Clear all</button>
+              <button type="button"   onClick={onClearPmFilters}>Clear all</button>
             )}
           </div>
           {filterDefs.map((def) => {
@@ -97,7 +97,7 @@ export default function DataSubnav({
               .filter((o) => o.count > 0 || sel.includes(o.value));
             if (!opts.length) return null;
             return (
-              <div key={def.key} className="data-subnav-filter-group">
+              <div key={def.key} >
                 <SubnavGroup>{def.title}{sel.length ? ` · ${sel.length}` : ''}</SubnavGroup>
                 {opts.map((o) => (
                   <FilterRow
@@ -133,14 +133,14 @@ export default function DataSubnav({
             return (
               <div
                 key={t.host}
-                className={`subitem${on ? ' subitem--active' : ''}`}
+                
                 onClick={() => onScrapeTarget(t.host)}
               >
-                <span className="subitem__icon" style={{ alignItems: 'center', justifyContent: 'center' }}>
+                <span  >
                   <DataBrandLogo name={t.host} size={16} />
                 </span>
-                <span className="subitem__main"><span className="subitem__t">{t.host}</span></span>
-                <span className={`subitem__badge${on ? ' subitem__badge--accent' : ''}`}>{t.count}</span>
+                <span ><span >{t.host}</span></span>
+                <span >{t.count}</span>
               </div>
             );
           })}

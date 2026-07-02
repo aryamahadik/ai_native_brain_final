@@ -1,13 +1,6 @@
 'use client';
-// Dashboard (Overview) — re-skinned onto atmos-ui (Path A: data/state/handlers/effects
-// UNCHANGED, only presentation swapped). Adopts app3's Overview design language: `.phead`
-// header, `.seg--box` range control, `.kpis` hairline metric strip (one accent hero),
-// `.dash-grid` throughput + activity, `.barchart` chart, `.actfeed` feed, three grounded
-// `.card--pad` panels (decision-ready · source health · stage mix), `.ini-conf` confidence,
-// BrandLogo for sources. Scoped under `.atmos-ui`; structural layout kept in dashboard.css.
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import './dashboard.css';
 import { getDashboard } from '@/lib/dashboardApi';
 import { toast } from '@/lib/notify';
 import {
@@ -92,18 +85,18 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
   const pipelines = data?.pipelines_live ?? 0;
 
   return (
-    <div className="atmos-ui db-page">
-      <div className="view__pad view__pad--wide">
+    <div >
+      <div >
         {/* ── Header ── */}
-        <div className="phead">
-          <div className="phead__title">
-            <div className="eyebrow"><span className="dot dot--accent" style={{ marginRight: 6 }} />{dateLabel} · {pipelines} {pipelines === 1 ? 'pipeline' : 'pipelines'} live</div>
+        <div >
+          <div >
+            <div ><span   />{dateLabel} · {pipelines} {pipelines === 1 ? 'pipeline' : 'pipelines'} live</div>
             <h1>Good {greeting}, {firstName}</h1>
           </div>
-          <div className="row gap2">
-            <span className="seg seg--box" role="tablist" aria-label="Time range">
+          <div >
+            <span  role="tablist" aria-label="Time range">
               {RANGES.map(([val, lbl]) => (
-                <button key={val} className={`seg__item${range === val ? ' seg__item--active' : ''}`}
+                <button key={val} 
                         onClick={() => setRange(val)} role="tab" aria-selected={range === val}>{lbl}</button>
               ))}
             </span>
@@ -115,9 +108,9 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
         </div>
 
         {error ? (
-          <div className="db-error">
+          <div >
             <Icon name="flag" size={18} />
-            <div><b>Couldn’t load the dashboard.</b><div className="db-error-msg faint">{error}</div></div>
+            <div><b>Couldn’t load the dashboard.</b><div >{error}</div></div>
             <Button size="sm" onClick={() => load()}>Try again</Button>
           </div>
         ) : (
@@ -125,29 +118,29 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
             {/* ── KPI strip (one hairline frame, hero = orange) ── */}
             <KPIs>
               <Kpi label="Signals" value={loading ? '' : fmtBig(k.signals?.value)}
-                   accent sub={<span className="kpi-sub faint">{k.signals?.source === 'raw' ? 'synced records' : 'in the graph'}</span>}
+                   accent sub={<span >{k.signals?.source === 'raw' ? 'synced records' : 'in the graph'}</span>}
                    onClick={() => nav('data')} loading={loading} />
               <Kpi label="Active runs" value={loading ? '' : pad2(k.active_runs?.value)}
-                   sub={<span className="status"><span className="dot dot--accent" />live</span>}
+                   sub={<span ><span  />live</span>}
                    onClick={() => nav('integrations')} loading={loading} />
               <Kpi label="Confidence" value={loading ? '' : (k.confidence?.value ?? 0).toFixed(2)}
-                   sub={<span className="kpi-sub faint">{`${k.confidence?.n || 0} tracked`}</span>}
+                   sub={<span >{`${k.confidence?.n || 0} tracked`}</span>}
                    onClick={() => nav('initiatives')} loading={loading} />
               <Kpi label="Escalations" value={loading ? '' : String(k.escalations?.value ?? 0)}
-                   sub={<span className="kpi-sub faint">need attention</span>} onClick={() => nav('initiatives')} loading={loading} />
+                   sub={<span >need attention</span>} onClick={() => nav('initiatives')} loading={loading} />
               <Kpi label="Decision-ready" value={loading ? '' : pad2(k.decision_ready?.value)}
-                   sub={<span className="kpi-sub faint mono">{`of ${k.decision_ready?.total ?? 0}`}</span>}
+                   sub={<span >{`of ${k.decision_ready?.total ?? 0}`}</span>}
                    onClick={() => nav('initiatives')} loading={loading} />
             </KPIs>
 
             {/* ── Throughput + Recent activity ── */}
-            <div className="dash-grid">
+            <div >
               <Throughput series={data?.throughput} loading={loading} />
               <ActivityCard items={data?.activity} q={actq} setQ={setActq} loading={loading} onAll={() => nav('activity')} />
             </div>
 
             {/* ── Decision-ready · Sources · Where time goes ── */}
-            <div className="dash-grid db-grid--3">
+            <div >
               <DecisionReady items={data?.decision_ready_list} loading={loading} onOpen={onOpenInitiative} onAll={() => nav('initiatives')} />
               <Sources items={data?.sources} loading={loading} onAll={() => nav('integrations')} />
               <TimeGoes items={data?.time_allocation} loading={loading} onAll={() => nav('initiatives')} />
@@ -160,13 +153,12 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
 }
 
 // tiny spinning refresh glyph
-function Spinner() { return <Icon name="refresh" size={13} className="spin" />; }
+function Spinner() { return <Icon name="refresh" size={13}  />; }
 
-// ── KPI cell (composes atmos KPI; clickable via .kpi--link) ──
 function Kpi({ label, value, sub, accent, onClick, loading }) {
   return (
     <KPI
-      className="kpi--link"
+      
       label={<>{label} <Icon name="arrowR" size={11} /></>}
       accent={accent}
       value={loading ? <Skeleton width={72} height={26} /> : value}
@@ -175,7 +167,7 @@ function Kpi({ label, value, sub, accent, onClick, loading }) {
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick && onClick(); } }}
-      style={{ cursor: 'pointer' }}
+      
     />
   );
 }
@@ -186,33 +178,33 @@ function Throughput({ series, loading }) {
   const max = Math.max(1, ...s.map((c) => Math.max(c.processed, c.baseline)));
   const empty = !loading && s.length > 0 && s.every((c) => c.processed === 0);
   return (
-    <section className="card card--pad">
-      <div className="row between" style={{ marginBottom: 6 }}>
-        <div className="block__head" style={{ margin: 0 }}><h3>Throughput</h3></div>
-        <div className="row gap3">
-          <span className="status"><span className="dot dot--accent" />processed</span>
-          <span className="status"><span className="dot" />baseline</span>
+    <section >
+      <div  >
+        <div  ><h3>Throughput</h3></div>
+        <div >
+          <span ><span  />processed</span>
+          <span ><span  />baseline</span>
         </div>
       </div>
       {loading ? (
-        <div className="barchart db-chart--skel">{[...Array(7)].map((_, i) => <span key={i} className="db-bar-skel skel" style={{ height: `${25 + (i * 9) % 60}%` }} />)}</div>
+        <div >{[...Array(7)].map((_, i) => <span key={i}   />)}</div>
       ) : (
-        <div className="barchart" role="img" aria-label="Throughput by period">
+        <div  role="img" aria-label="Throughput by period">
           {s.map((c, i) => {
             const ph = Math.max(3, (c.processed / max) * 100);
             const bh = c.processed > 0 ? Math.min(100, (c.baseline / c.processed) * 100) : 0;
             return (
-              <div className="barchart__col" key={i} title={`${c.w}: ${c.processed} processed · ${c.baseline} baseline`}>
-                <div className="barchart__stack" style={{ height: `${ph}%` }}>
-                  <div className="barchart__seg" style={{ height: `${bh}%`, background: 'var(--fill-2)' }} />
-                  <div className="barchart__seg" style={{ height: `${100 - bh}%`, background: 'var(--accent)' }} />
+              <div  key={i} title={`${c.w}: ${c.processed} processed · ${c.baseline} baseline`}>
+                <div  >
+                  <div   />
+                  <div   />
                 </div>
-                <span className="barchart__x">{c.w}</span>
+                <span >{c.w}</span>
               </div>
             );
           })}
-          {empty && <div className="db-chart-empty faint">No activity in this range yet</div>}
-          {s.length === 0 && <div className="db-chart-empty faint">No data yet</div>}
+          {empty && <div >No activity in this range yet</div>}
+          {s.length === 0 && <div >No data yet</div>}
         </div>
       )}
     </section>
@@ -225,29 +217,29 @@ function ActivityCard({ items, q, setQ, loading, onAll }) {
   const ql = (q || '').toLowerCase();
   const filtered = list.filter((a) => !ql || (a.title + ' ' + (a.detail || '')).toLowerCase().includes(ql));
   return (
-    <section className="card card--pad">
-      <div className="row between" style={{ marginBottom: 8 }}>
-        <div className="block__head" style={{ margin: 0 }}><h3>Recent activity</h3></div>
-        <Search style={{ maxWidth: 190 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter activity…" />
+    <section >
+      <div  >
+        <div  ><h3>Recent activity</h3></div>
+        <Search  value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter activity…" />
       </div>
       {loading ? (
-        <div>{[...Array(5)].map((_, i) => <Skeleton key={i} height={28} style={{ marginBottom: 8, animationDelay: `${i * 70}ms` }} />)}</div>
+        <div>{[...Array(5)].map((_, i) => <Skeleton key={i} height={28}  />)}</div>
       ) : filtered.length ? (
         <div>
           {filtered.map((a) => (
-            <div className="actfeed__row" key={a.id}>
-              <span className={`dot${a.dot ? ` dot--${a.dot}` : ''}`} style={{ marginTop: 5 }} />
-              <div className="grow">
-                <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text)' }}>{a.title}</div>
-                {a.detail && <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 2 }}>{a.detail}</div>}
+            <div  key={a.id}>
+              <span   />
+              <div >
+                <div >{a.title}</div>
+                {a.detail && <div  >{a.detail}</div>}
               </div>
-              <span className="actfeed__when">{relTime(a.ts)}</span>
+              <span >{relTime(a.ts)}</span>
             </div>
           ))}
-          <button className="db-more" onClick={onAll}>View all activity<Icon name="arrowR" size={13} /></button>
+          <button  onClick={onAll}>View all activity<Icon name="arrowR" size={13} /></button>
         </div>
       ) : (
-        <div className="db-empty faint">{list.length ? 'No matching activity.' : 'No activity yet — as your team works, it shows up here.'}</div>
+        <div >{list.length ? 'No matching activity.' : 'No activity yet — as your team works, it shows up here.'}</div>
       )}
     </section>
   );
@@ -257,23 +249,23 @@ function ActivityCard({ items, q, setQ, loading, onAll }) {
 function DecisionReady({ items, loading, onOpen, onAll }) {
   const list = items || [];
   return (
-    <section className="card card--pad">
-      <div className="block__head" style={{ marginBottom: 6 }}><h3>Decision-ready initiatives</h3></div>
+    <section >
+      <div  ><h3>Decision-ready initiatives</h3></div>
       {loading ? (
-        <div>{[...Array(3)].map((_, i) => <Skeleton key={i} height={30} style={{ marginTop: 8 }} />)}</div>
+        <div>{[...Array(3)].map((_, i) => <Skeleton key={i} height={30}  />)}</div>
       ) : list.length ? (
         <div>
           {list.map((it) => (
-            <button className="row between db-prow" key={it.id} onClick={() => (onOpen ? onOpen(it.id) : null)} type="button">
-              <span style={{ fontSize: 'var(--t-sm)', color: 'var(--text)' }}>{it.name || 'Untitled initiative'}</span>
-              <span className={`ini-conf__n${it.confidence_pct >= 70 ? ' ini-conf__n--ready' : ''}`} style={{ minWidth: 0 }}>
+            <button  key={it.id} onClick={() => (onOpen ? onOpen(it.id) : null)} type="button">
+              <span >{it.name || 'Untitled initiative'}</span>
+              <span  >
                 {(it.confidence_pct / 100).toFixed(2)}
               </span>
             </button>
           ))}
         </div>
       ) : (
-        <div className="db-empty faint">No decision-ready initiatives yet.</div>
+        <div >No decision-ready initiatives yet.</div>
       )}
     </section>
   );
@@ -285,24 +277,24 @@ function Sources({ items, loading, onAll }) {
   const LABEL = { healthy: 'healthy', syncing: 'syncing', error: 'error', idle: 'idle' };
   const DOT = { healthy: 'success', syncing: 'accent', error: 'danger', idle: 'muted' };
   return (
-    <section className="card card--pad">
-      <div className="block__head" style={{ marginBottom: 6 }}><h3>Source sync health</h3></div>
+    <section >
+      <div  ><h3>Source sync health</h3></div>
       {loading ? (
-        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={28} style={{ marginTop: 8 }} />)}</div>
+        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={28}  />)}</div>
       ) : list.length ? (
         <div>
           {list.map((s) => (
-            <div className="row between db-srow" key={s.slug}>
-              <span className="row gap2" style={{ fontSize: 'var(--t-sm)' }}><BrandLogo name={s.slug} size={16} />{s.name}</span>
-              <span className="status">
-                <span className={`dot${DOT[s.status] && DOT[s.status] !== 'muted' ? ` dot--${DOT[s.status]}` : ''}`} />
+            <div  key={s.slug}>
+              <span  ><BrandLogo name={s.slug} size={16} />{s.name}</span>
+              <span >
+                <span  />
                 {LABEL[s.status] || s.status}
               </span>
             </div>
           ))}
         </div>
       ) : (
-        <button className="db-empty db-empty--btn faint" onClick={onAll}>No sources connected — connect one →</button>
+        <button  onClick={onAll}>No sources connected — connect one →</button>
       )}
     </section>
   );
@@ -312,23 +304,23 @@ function Sources({ items, loading, onAll }) {
 function TimeGoes({ items, loading, onAll }) {
   const list = items || [];
   return (
-    <section className="card card--pad">
-      <div className="block__head" style={{ marginBottom: 6 }}><h3>Where time goes</h3></div>
+    <section >
+      <div  ><h3>Where time goes</h3></div>
       {loading ? (
-        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={26} style={{ marginTop: 10 }} />)}</div>
+        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={26}  />)}</div>
       ) : list.length ? (
-        <div style={{ paddingTop: 4 }}>
+        <div >
           {list.map((t, i) => (
-            <div className="db-trow" key={t.label}>
-              <div className="row between" style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', marginBottom: 3 }}>
-                <span>{t.label}</span><span className="mono">{t.pct}%</span>
+            <div  key={t.label}>
+              <div  >
+                <span>{t.label}</span><span >{t.pct}%</span>
               </div>
-              <div className="bar"><span className="bar__fill" style={{ width: `${t.pct}%`, background: i === 0 ? 'var(--accent)' : 'var(--fill-2)' }} /></div>
+              <div ><span   /></div>
             </div>
           ))}
         </div>
       ) : (
-        <div className="db-empty faint">No active initiatives to allocate yet.</div>
+        <div >No active initiatives to allocate yet.</div>
       )}
     </section>
   );

@@ -1,13 +1,5 @@
 'use client';
-// Integrations — re-skinned onto atmos-ui (Path A: data / state / hooks / handlers /
-// API calls UNCHANGED, only presentation swapped). The topbar + "Run AI Brain" tab
-// adopt the atmosphor design language (`.phead` hero, `.kpis` stats, `.dot`/`.eyebrow`/
-// `.mono` instruments, atmos `Button`/`Spinner`/`Chip`/`StatusPill`, `.ig-grid` sources).
-// The "Connect & Sync" tab renders the self-scoped IntegrationConnect. Root is wrapped
-// in `.atmos-ui`; structural containers (`.intg-page`/`.intg-scroll`/`.intg-content`)
-// are kept from IntegrationsPage.css.
 import { useState, useEffect, useRef } from 'react';
-import './IntegrationsPage.css';
 import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/chatApi';
 import IntegrationConnect from './integrations/IntegrationConnect';
 import { Button, IconButton, Chip, Spinner, BrandLogo, StatusPill, Icon } from '@/components/atmos-ui';
@@ -59,33 +51,33 @@ function itemStr(x) {
 function Field({ label, value }) {
   let body;
   if (value == null || value === '') {
-    body = <span className="wt-muted"></span>;
+    body = <span ></span>;
   } else if (Array.isArray(value)) {
     body = value.length
-      ? <div className="wt-chips">{value.map((x, i) => <span className="wt-chip" key={i}>{itemStr(x)}</span>)}</div>
-      : <span className="wt-muted">none</span>;
+      ? <div >{value.map((x, i) => <span  key={i}>{itemStr(x)}</span>)}</div>
+      : <span >none</span>;
   } else if (typeof value === 'object') {
     const entries = Object.entries(value);
     const deep = entries.some(([, v]) => v && typeof v === 'object' && !Array.isArray(v));
     body = deep
-      ? <pre className="wt-json">{JSON.stringify(value, null, 2)}</pre>
-      : <div className="wt-subfields">{entries.map(([k, v]) => <Field key={k} label={k} value={v} />)}</div>;
+      ? <pre >{JSON.stringify(value, null, 2)}</pre>
+      : <div >{entries.map(([k, v]) => <Field key={k} label={k} value={v} />)}</div>;
   } else {
-    body = <div className="wt-val">{String(value)}</div>;
+    body = <div >{String(value)}</div>;
   }
-  return <div className="wt-field"><span className="wt-flabel">{label}</span><div className="wt-fbody">{body}</div></div>;
+  return <div ><span >{label}</span><div >{body}</div></div>;
 }
 
 function StageCard({ stage, last }) {
   return (
-    <div className="wt-stage">
-      <div className="wt-card">
-        <div className="wt-card-title">{stage.title}</div>
+    <div >
+      <div >
+        <div >{stage.title}</div>
         <Field label="in" value={stage.input} />
         <Field label="out" value={stage.output} />
-        {stage.note && <div className="wt-note">{stage.note}</div>}
+        {stage.note && <div >{stage.note}</div>}
       </div>
-      {!last && <div className="wt-feed">feeds the next stage ↓</div>}
+      {!last && <div >feeds the next stage ↓</div>}
     </div>
   );
 }
@@ -152,10 +144,10 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
   ];
 
   return (
-    <div className="atmos-ui intg-page">
-      <div className="intg-topbar">
-        <span className="intg-topbar-title eyebrow">{tab === 'brain' ? 'RUN AI BRAIN' : 'INTEGRATIONS'}</span>
-        <div className="intg-topbar-actions row gap2">
+    <div >
+      <div >
+        <span >{tab === 'brain' ? 'RUN AI BRAIN' : 'INTEGRATIONS'}</span>
+        <div >
           {tab === 'connect' ? (
             <Button variant="accent" pill size="sm" icon="bolt" onClick={() => setTab('brain')}>Run AI Brain</Button>
           ) : (
@@ -167,87 +159,87 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
         </div>
       </div>
 
-      <div className="intg-scroll">
+      <div >
         {tab === 'connect' && (
-          <div className="intg-content">
+          <div >
             <IntegrationConnect />
           </div>
         )}
         {tab === 'brain' && (
-        <div className="intg-content view__pad view__pad--wide">
-          <div className="phead intg-hero">
-            <div className="phead__title intg-hero-text">
-              <span className="eyebrow">WRITE PATH · KNOWLEDGE GRAPH</span>
+        <div >
+          <div >
+            <div >
+              <span >WRITE PATH · KNOWLEDGE GRAPH</span>
               <h1>Run the AI Brain</h1>
-              <p className="faint intg-hero-desc" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.6, maxWidth: 640 }}>
-                The complete write path over <strong className="strong">{fmt(data?.total_raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
+              <p  >
+                The complete write path over <strong >{fmt(data?.total_raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
               </p>
             </div>
-            <div className="intg-hero-action col gap1" style={{ alignItems: 'flex-end' }}>
+            <div  >
               <Button variant="accent" pill onClick={onRun} disabled={running} icon={running ? <Spinner size={14} /> : 'bolt'}>
                 {running ? 'Running…' : 'Run AI Brain'}
               </Button>
-              <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>15 stages · a few minutes</span>
+              <span  >15 stages · a few minutes</span>
             </div>
           </div>
 
-          <div className="kpis intg-stats">
+          <div >
             {stats.map((s) => (
-              <div key={s.label} className="kpi">
-                <span className="kpi__l">{s.label}</span>
-                <span className={`kpi__v ${s.accent ? 'kpi__v--accent' : ''}`}>{fmt(s.value)}</span>
+              <div key={s.label} >
+                <span >{s.label}</span>
+                <span >{fmt(s.value)}</span>
               </div>
             ))}
           </div>
 
           {error && (
-            <div className="callout callout--accent"><span className="callout__i">⚠️</span>{error}</div>
+            <div ><span >⚠️</span>{error}</div>
           )}
 
           {status?.stages?.length > 0 && (
-            <div className="ig-pagecard intg-result" style={{ padding: '18px 22px' }}>
-              <div className="faint intg-result-msg" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>
+            <div  >
+              <div  >
                 {status.running ? 'Pipeline running…' : status.error ? 'Pipeline failed' : 'Pipeline complete'}
                 {counts.raw != null && (
-                  <> {' · '}raw <strong className="strong">{fmt(counts.raw)}</strong> → dedup index <strong className="strong">{fmt(counts.dedup_index)}</strong> → clean <strong className="strong">{fmt(counts.signal_clean)}</strong> ({fmt(counts.duplicates)} dups)</>
+                  <> {' · '}raw <strong >{fmt(counts.raw)}</strong> → dedup index <strong >{fmt(counts.dedup_index)}</strong> → clean <strong >{fmt(counts.signal_clean)}</strong> ({fmt(counts.duplicates)} dups)</>
                 )}
               </div>
-              <div className="intg-stages">
+              <div >
                 {status.stages.map((s, i) => (
-                  <div key={s.id} className="row gap2 intg-stage" style={{ padding: '7px 0', borderTop: i ? '1px solid var(--hairline)' : undefined }}>
-                    <span className="intg-stage-num" style={{ width: 20, flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div key={s.id}  >
+                    <span  >
                       {s.status === 'running' ? <Spinner size={13} />
-                        : s.status === 'done' ? <Icon name="check" size={14} className="ok" />
+                        : s.status === 'done' ? <Icon name="check" size={14}  />
                         : s.status === 'failed' ? <Icon name="x" size={14} />
-                        : <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{i + 1}</span>}
+                        : <span  >{i + 1}</span>}
                     </span>
-                    <span className="intg-stage-label" style={{ flex: 1, fontSize: 'var(--t-sm)' }}>{s.label}</span>
-                    <span className="mono faint intg-stage-status" style={{ fontSize: 'var(--t-micro)' }}>{summarize(s)}</span>
+                    <span  >{s.label}</span>
+                    <span  >{summarize(s)}</span>
                   </div>
                 ))}
               </div>
-              {status.error && <div className="callout callout--accent" style={{ marginTop: 12 }}><span className="callout__i">⚠️</span>{status.error}</div>}
+              {status.error && <div  ><span >⚠️</span>{status.error}</div>}
             </div>
           )}
 
           {trace?.stages?.length > 0 && (
-            <div className="wt">
-              <div className="wt-head row between">
+            <div >
+              <div >
                 <div>
-                  <div className="eyebrow" style={{ color: 'var(--text-strong)', marginBottom: 4 }}>DATA-FLOW WALKTHROUGH</div>
-                  <div className="strong wt-title" style={{ fontSize: 'var(--t-subtitle)' }}>Watch one record flow through the brain</div>
-                  <div className="faint wt-sub" style={{ fontSize: 'var(--t-sm)' }}>A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
+                  <div  >DATA-FLOW WALKTHROUGH</div>
+                  <div  >Watch one record flow through the brain</div>
+                  <div  >A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
                 </div>
                 <Button size="sm" icon={traceLoading ? <Spinner size={13} /> : 'refresh'} onClick={rollTrace} disabled={traceLoading}>
                   {traceLoading ? 'Picking…' : 'Another example'}
                 </Button>
               </div>
-              <div className="wt-id row gap2" style={{ margin: '14px 0' }}>
-                <span className="row gap2"><BrandLogo name={trace.integration} size={18} /><span className="strong">{trace.integration}</span></span>
+              <div  >
+                <span ><BrandLogo name={trace.integration} size={18} /><span >{trace.integration}</span></span>
                 <Chip mono>route {trace.route}</Chip>
-                <span className="mono faint wt-id-label" style={{ fontSize: 'var(--t-xs)' }}>{trace.label}</span>
+                <span  >{trace.label}</span>
               </div>
-              <div className="wt-stages">
+              <div >
                 {trace.stages.map((s, i) => (
                   <StageCard key={s.key} stage={s} last={i === trace.stages.length - 1} />
                 ))}
@@ -255,21 +247,21 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
             </div>
           )}
 
-          <div className="block__head row between intg-section-head" style={{ marginTop: 8 }}>
-            <span className="eyebrow">SOURCES</span>
-            <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{(data?.integrations?.length ?? 18)} integrations · raw payloads</span>
+          <div  >
+            <span >SOURCES</span>
+            <span  >{(data?.integrations?.length ?? 18)} integrations · raw payloads</span>
           </div>
-          <div className="ig-grid intg-grid">
+          <div >
             {(data?.integrations || []).map((i) => (
-              <div key={i.slug} className="card card--pad row between intg-card" style={{ gap: 10 }}>
-                <span className="row gap3">
+              <div key={i.slug}  >
+                <span >
                   <BrandLogo name={i.slug} size={34} />
-                  <span className="col gap1">
-                    <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{i.slug}</span>
-                    <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{fmt(i.raw_count)} records</span>
+                  <span >
+                    <span  >{i.slug}</span>
+                    <span  >{fmt(i.raw_count)} records</span>
                   </span>
                 </span>
-                <span className="dot dot--success" title="Synced" />
+                <span  title="Synced" />
               </div>
             ))}
           </div>

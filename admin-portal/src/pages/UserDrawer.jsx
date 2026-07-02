@@ -34,10 +34,10 @@ export default function UserDrawer({ id, can, toast, onClose, onChanged }) {
       {!d ? <Loading rows={6} /> : (
         <>
           {/* identity strip */}
-          <div className="row gap20 wrap" style={{ marginBottom: 18 }}>
-            <div className="av" style={{ width: 52, height: 52, fontSize: 19 }}>{initials(u.name, u.email)}</div>
-            <div className="grow" style={{ minWidth: 0 }}>
-              <div className="row gap8 wrap" style={{ marginBottom: 4 }}>
+          <div className="row gap20 wrap" >
+            <div className="av" >{initials(u.name, u.email)}</div>
+            <div className="grow" >
+              <div className="row gap8 wrap" >
                 <PlanBadge plan={d.subscription.plan} />
                 {u.is_admin && <Badge tone="accent" icon="shield">{u.admin_role || 'admin'}</Badge>}
                 {u.email_verified ? <Badge tone="ok" icon="check">Verified</Badge> : <Badge tone="warn">Unverified</Badge>}
@@ -48,7 +48,7 @@ export default function UserDrawer({ id, can, toast, onClose, onChanged }) {
           </div>
 
           {/* tabs */}
-          <div className="tabs" style={{ marginBottom: 18 }}>
+          <div className="tabs" >
             {TABS.map((t) => (
               <button key={t.key} className={`tab ${tab === t.key ? 'on' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>
             ))}
@@ -103,11 +103,11 @@ function ProfileTab({ d, can, setModal }) {
 
       {(d.workspaces_owned.length > 0 || d.workspaces_joined.length > 0) && (
         <div>
-          <div className="lbl" style={{ marginBottom: 8 }}>Workspaces</div>
+          <div className="lbl" >Workspaces</div>
           <div className="card">
             {[...d.workspaces_owned, ...d.workspaces_joined].map((w) => (
-              <div key={w.id} className="row between" style={{ padding: '11px 16px', borderBottom: '1px solid var(--line)' }}>
-                <div><b style={{ fontSize: 13 }}>{w.name}</b> <span className="muted mono" style={{ fontSize: 11 }}>/{w.slug}</span></div>
+              <div key={w.id} className="row between" >
+                <div><b >{w.name}</b> <span className="muted mono" >/{w.slug}</span></div>
                 <span className="row gap8">
                   <Badge tone={w.is_owner ? 'accent' : ''}>{w.role}</Badge>
                   {w.seat_type === 'power' && <Badge>power seat</Badge>}
@@ -122,7 +122,7 @@ function ProfileTab({ d, can, setModal }) {
       {(can('suspend_users') || can('delete_users')) && (
         <div className="dangerzone">
           <div className="dz-head"><Icon name="alert" size={13} /> Danger zone</div>
-          <div className="actiongrid" style={{ padding: 12, gap: 8 }}>
+          <div className="actiongrid" >
             {can('suspend_users') && u.status !== 'active' && (
               <ActionTile icon="play" title="Reactivate account" sub="Restore access" onClick={() => setModal({ type: 'status', status: 'active' })} />
             )}
@@ -152,7 +152,7 @@ function MoneyTab({ d, can, setModal }) {
         ['Subscription', s.status ? <Badge tone={s.status === 'active' ? 'ok' : 'warn'}>{s.status}</Badge> : '—'],
         ['Plan fee', d.plan ? `$${fmtInt(d.plan.platform_fee)}/mo` : '—'],
         ['Trial ends', s.trial_ends_at ? fmtDate(s.trial_ends_at) : '—'],
-        ['Credit balance', <b style={{ color: d.credits_cents ? 'var(--ok)' : 'inherit' }}>{fmtMoney(d.credits_cents)}</b>],
+        ['Credit balance', <b >{fmtMoney(d.credits_cents)}</b>],
       ]} />
 
       {disc && (
@@ -160,7 +160,7 @@ function MoneyTab({ d, can, setModal }) {
           <Icon name="gift" className="a-ico" />
           <div className="grow">
             <b>{disc.label || `${disc.value}${disc.type === 'percent' ? '%' : '$'} off`}</b>
-            <div className="muted" style={{ fontSize: 12 }}>{disc.duration === 'months' ? `${disc.months} months` : titleCase(disc.duration)}{disc.reason ? ` · ${disc.reason}` : ''}</div>
+            <div className="muted" >{disc.duration === 'months' ? `${disc.months} months` : titleCase(disc.duration)}{disc.reason ? ` · ${disc.reason}` : ''}</div>
           </div>
           {can('manage_discounts') && <button className="btn btn--sm" onClick={() => setModal({ type: 'clear_discount' })}>Remove</button>}
         </div>
@@ -174,13 +174,13 @@ function MoneyTab({ d, can, setModal }) {
 
       {d.credit_history?.length > 0 && (
         <div>
-          <div className="lbl" style={{ marginBottom: 8 }}>Credit ledger</div>
+          <div className="lbl" >Credit ledger</div>
           <div className="card">
             {d.credit_history.map((c) => (
-              <div key={c.id} className="row between" style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>
-                <div><b style={{ color: c.amount_cents >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{c.amount_cents >= 0 ? '+' : ''}{fmtMoney(c.amount_cents)}</b>
-                  {c.reason && <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>{c.reason}</span>}</div>
-                <span className="muted mono" style={{ fontSize: 11 }}>{timeAgo(c.ts)}</span>
+              <div key={c.id} className="row between" >
+                <div><b >{c.amount_cents >= 0 ? '+' : ''}{fmtMoney(c.amount_cents)}</b>
+                  {c.reason && <span className="muted" >{c.reason}</span>}</div>
+                <span className="muted mono" >{timeAgo(c.ts)}</span>
               </div>
             ))}
           </div>
@@ -213,7 +213,7 @@ function LimitsTab({ d, can, setModal }) {
                 <tr key={r.key}>
                   <td>{r.label}</td>
                   <td className="muted">{fmtLimit(el.base[r.key])}</td>
-                  <td className={overridden ? 'ov' : ''}>{fmtLimit(el.effective[r.key])}{overridden && <Icon name="bolt" size={12} style={{ marginLeft: 6 }} title="Overridden" />}</td>
+                  <td className={overridden ? 'ov' : ''}>{fmtLimit(el.effective[r.key])}{overridden && <Icon name="bolt" size={12}  title="Overridden" />}</td>
                   <td className="num">{fmtInt(r.usage)}</td>
                 </tr>
               )
@@ -229,13 +229,13 @@ function LimitsTab({ d, can, setModal }) {
 
       {feats && (
         <div>
-          <div className="lbl" style={{ marginBottom: 8 }}>Effective features</div>
+          <div className="lbl" >Effective features</div>
           <div className="statrow">
-            <div className="st"><div className="l">Scraping</div><div className="v" style={{ fontSize: 14 }}>{titleCase(feats.scraping)}</div></div>
-            <div className="st"><div className="l">Custom integrations</div><div className="v" style={{ fontSize: 14, color: feats.custom_integrations ? 'var(--ok)' : 'var(--ink-4)' }}>{feats.custom_integrations ? 'On' : 'Off'}</div></div>
-            <div className="st"><div className="l">SSO</div><div className="v" style={{ fontSize: 14, color: feats.sso ? 'var(--ok)' : 'var(--ink-4)' }}>{feats.sso ? 'On' : 'Off'}</div></div>
+            <div className="st"><div className="l">Scraping</div><div className="v" >{titleCase(feats.scraping)}</div></div>
+            <div className="st"><div className="l">Custom integrations</div><div className="v" >{feats.custom_integrations ? 'On' : 'Off'}</div></div>
+            <div className="st"><div className="l">SSO</div><div className="v" >{feats.sso ? 'On' : 'Off'}</div></div>
           </div>
-          {d.overrides?.features && <div className="muted" style={{ fontSize: 11.5, marginTop: 8 }}><Icon name="bolt" size={11} /> Some features are overridden for this account.</div>}
+          {d.overrides?.features && <div className="muted" ><Icon name="bolt" size={11} /> Some features are overridden for this account.</div>}
         </div>
       )}
     </div>
@@ -271,10 +271,10 @@ function SecurityTab({ d, can, setModal, toast, reload }) {
       <div className="card">
         {d.sessions.length === 0 ? <div className="card-pad muted">No active sessions.</div> :
           d.sessions.map((s) => (
-            <div key={s.id} className="row between" style={{ padding: '11px 16px', borderBottom: '1px solid var(--line)' }}>
-              <div className="row gap8"><Icon name="key" size={15} style={{ color: 'var(--ink-4)' }} />
-                <div><div style={{ fontSize: 12.5 }} className="truncate">{(s.ua || 'Unknown device').slice(0, 54)}</div>
-                  <div className="muted mono" style={{ fontSize: 11 }}>{s.ip || 'no ip'} · {timeAgo(s.created_at)}</div></div></div>
+            <div key={s.id} className="row between" >
+              <div className="row gap8"><Icon name="key" size={15}  />
+                <div><div  className="truncate">{(s.ua || 'Unknown device').slice(0, 54)}</div>
+                  <div className="muted mono" >{s.ip || 'no ip'} · {timeAgo(s.created_at)}</div></div></div>
             </div>
           ))}
       </div>
@@ -288,9 +288,9 @@ function SecurityTab({ d, can, setModal, toast, reload }) {
       {resetLink && (
         <div className="alert alert--accent">
           <Icon name="key" className="a-ico" />
-          <div className="grow" style={{ minWidth: 0 }}>
+          <div className="grow" >
             <b>Password reset link</b>
-            <div style={{ marginTop: 4 }}><Copyable value={resetLink}>{resetLink}</Copyable></div>
+            <div ><Copyable value={resetLink}>{resetLink}</Copyable></div>
           </div>
         </div>
       )}
@@ -329,8 +329,8 @@ function NotesTab({ d, can, apply, toast, id }) {
     <div className="stack">
       {can('edit_users') && (
         <div>
-          <div className="lbl" style={{ marginBottom: 8 }}>Tags</div>
-          <div className="chiprow" style={{ marginBottom: 8 }}>
+          <div className="lbl" >Tags</div>
+          <div className="chiprow" >
             {tags.map((t) => (
               <span key={t} className="chip">{t}<button className="x" onClick={() => saveTags(tags.filter((x) => x !== t))}><Icon name="x" size={11} /></button></span>
             ))}
@@ -340,8 +340,8 @@ function NotesTab({ d, can, apply, toast, id }) {
       )}
 
       <div>
-        <div className="lbl" style={{ marginBottom: 8 }}>Internal notes</div>
-        <div className="row gap8" style={{ alignItems: 'flex-end' }}>
+        <div className="lbl" >Internal notes</div>
+        <div className="row gap8" >
           <textarea className="textarea" rows={2} placeholder="Add an internal note (admins only)…" value={body} onChange={(e) => setBody(e.target.value)} />
           <button className="btn btn--accent" onClick={add} disabled={busy || !body.trim()}>{busy ? <Spinner /> : <Icon name="plus" size={15} />} Add</button>
         </div>
@@ -350,11 +350,11 @@ function NotesTab({ d, can, apply, toast, id }) {
       {d.notes?.length ? (
         <div className="card">
           {d.notes.map((n) => (
-            <div key={n.id} style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
-              <div className="row between"><b style={{ fontSize: 12.5 }}>{n.actor}</b>
-                <span className="row gap8"><span className="muted mono" style={{ fontSize: 11 }}>{timeAgo(n.ts)}</span>
+            <div key={n.id} >
+              <div className="row between"><b >{n.actor}</b>
+                <span className="row gap8"><span className="muted mono" >{timeAgo(n.ts)}</span>
                   <button className="iconbtn" onClick={() => del(n.id)}><Icon name="trash" size={13} /></button></span></div>
-              <div style={{ fontSize: 13, marginTop: 4, whiteSpace: 'pre-wrap' }}>{n.body}</div>
+              <div >{n.body}</div>
             </div>
           ))}
         </div>
@@ -438,7 +438,7 @@ function StatusModal({ d, id, status, toast, apply, onClose }) {
         <div className="field"><label>Suspend for (days)</label>
           <input className="input" type="number" min={1} value={days} onChange={(e) => setDays(e.target.value)} /></div>
       )}
-      <div className="field"><label>Reason {status !== 'active' && <span style={{ color: 'var(--bad)' }}>(recorded in audit)</span>}</label>
+      <div className="field"><label>Reason {status !== 'active' && <span >(recorded in audit)</span>}</label>
         <textarea className="textarea" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why?" /></div>
     </Modal>
   )
@@ -505,7 +505,7 @@ function PlanModal({ d, id, toast, apply, onClose }) {
     <Modal title="Change plan" sub="Assigns the plan directly (mock checkout — no charge)." onClose={onClose}
       footer={<FormFooter onClose={onClose} onSave={save} busy={busy} label="Apply plan" />}>
       <div className="field"><label>Plan</label><Select value={plan} onChange={setPlan} options={planOpts} /></div>
-      <div className="grid-2" style={{ gap: 12 }}>
+      <div className="grid-2" >
         <div className="field"><label>Subscription status</label><Select value={status} onChange={setStatus} options={statusOpts} /></div>
         <div className="field"><label>Trial days (optional)</label><input className="input" type="number" min={0} value={trial} onChange={(e) => setTrial(e.target.value)} /></div>
       </div>
@@ -529,12 +529,12 @@ function DiscountModal({ d, id, toast, apply, onClose }) {
   }, toast, onClose)
   return (
     <Modal title="Grant discount" onClose={onClose} footer={<FormFooter onClose={onClose} onSave={save} busy={busy} label="Grant discount" />}>
-      <div className="grid-2" style={{ gap: 12 }}>
+      <div className="grid-2" >
         <div className="field"><label>Type</label><Select value={type} onChange={setType} options={typeOpts} /></div>
         <div className="field"><label>{type === 'percent' ? 'Percent off' : 'Amount off ($)'}</label>
           <input className="input" type="number" min={1} max={type === 'percent' ? 100 : undefined} value={value} onChange={(e) => setValue(e.target.value)} /></div>
       </div>
-      <div className="grid-2" style={{ gap: 12 }}>
+      <div className="grid-2" >
         <div className="field"><label>Duration</label><Select value={duration} onChange={setDuration} options={durOpts} /></div>
         {duration === 'months' && <div className="field"><label>Months</label><input className="input" type="number" min={1} value={months} onChange={(e) => setMonths(e.target.value)} /></div>}
       </div>
@@ -555,7 +555,7 @@ function CreditModal({ d, id, toast, apply, onClose }) {
       footer={<FormFooter onClose={onClose} onSave={save} busy={busy} label="Grant credit" />}>
       <div className="field"><label>Amount ($)</label><input className="input" type="number" value={dollars} onChange={(e) => setDollars(e.target.value)} /></div>
       <div className="field"><label>Reason</label><input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. goodwill, outage credit" /></div>
-      <div className="muted" style={{ fontSize: 12 }}>Current balance: <b>{fmtMoney(d.credits_cents)}</b> → new balance <b>{fmtMoney(d.credits_cents + Math.round(Number(dollars || 0) * 100))}</b></div>
+      <div className="muted" >Current balance: <b>{fmtMoney(d.credits_cents)}</b> → new balance <b>{fmtMoney(d.credits_cents + Math.round(Number(dollars || 0) * 100))}</b></div>
     </Modal>
   )
 }

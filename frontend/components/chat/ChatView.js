@@ -35,14 +35,12 @@ function Favicon({ src, domain }) {
   const [bad, setBad] = useState(false);
   if (!src || bad) {
     return (
-      <span className="cw-fav cw-fav--fallback" aria-hidden="true">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-          <circle cx="8" cy="8" r="6.2" /><path d="M1.8 8h12.4M8 1.8c2.2 2 2.2 10.4 0 12.4M8 1.8c-2.2 2-2.2 10.4 0 12.4" />
-        </svg>
+      <span  aria-hidden="true">
+        <></>
       </span>
     );
   }
-  return <img className="cw-fav" src={src} alt="" title={domain} loading="lazy" onError={() => setBad(true)} />;
+  return <></>;
 }
 
 // ── Message action toolbar (copy · like · dislike · regenerate · sources) ─────
@@ -57,8 +55,7 @@ const ACT_ICONS = {
 };
 function ActIcon({ k }) {
   return (
-    <svg className="cw-act-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ACT_ICONS[k]}</svg>
+    <></>
   );
 }
 
@@ -87,10 +84,10 @@ function SourcesPill({ sources, onToggle, active }) {
   const favs = []; const seen = new Set();
   for (const s of sources) { const d = s.domain || s.url; if (d && !seen.has(d)) { seen.add(d); favs.push(s); } if (favs.length >= 3) break; }
   return (
-    <button type="button" className={`cw-srcpill${active ? ' cw-srcpill--active' : ''}`} aria-pressed={active}
+    <button type="button"  aria-pressed={active}
       onClick={() => onToggle && onToggle()} title={active ? 'Hide sources' : 'View sources'}>
-      <span className="cw-srcpill-favs">{favs.map((s, i) => <Favicon key={i} src={s.favicon} domain={s.domain} />)}</span>
-      <span className="cw-srcpill-n">{sources.length} sources</span>
+      <span >{favs.map((s, i) => <Favicon key={i} src={s.favicon} domain={s.domain} />)}</span>
+      <span >{sources.length} sources</span>
     </button>
   );
 }
@@ -124,12 +121,8 @@ function SourcesPanel({ sources, onClose }) {
   // a content switch (clicking a DIFFERENT turn's pill while open) re-arms the close guard
   useEffect(() => { closingRef.current = false; }, [sources]);
   useEffect(() => {
-    // offset the panel below the top command bar (.topbar, ~60px) so it doesn't cover the nav/search.
     const tb = document.querySelector('.topbar');
     if (tb) setTopOffset(Math.max(0, Math.round(tb.getBoundingClientRect().bottom)));
-    // Web Animations API for the slide-IN — reliable regardless of paint timing / stale CSS bundle (a
-    // CSS-transition-from-initial-state was jumping instead of animating; a keyframe would need chat.css
-    // which doesn't reload in the preview). Plays once on mount; the panel rests at translateX(0).
     if (ref.current && ref.current.animate) {
       ref.current.animate(
         [{ transform: 'translateX(100%)', opacity: 0.3 }, { transform: 'translateX(0)', opacity: 1 }],
@@ -146,31 +139,29 @@ function SourcesPanel({ sources, onClose }) {
   // against THAT ancestor (not the viewport), which pushed the panel's header — and its ✕ — off-screen.
   // Rendering into <body> makes the panel truly viewport-fixed, so the header + ✕ are always visible.
   return createPortal(
-    <aside ref={ref} className="cw-srcpanel" role="dialog" aria-label="Sources"
-      style={{ position: 'fixed', top: topOffset, right: 0, bottom: 0, width: 'min(400px, 92vw)', zIndex: 100,
-        background: 'var(--canvas)', borderLeft: '1px solid var(--hairline-strong)', borderTop: '1px solid var(--hairline)',
-        boxShadow: '-18px 0 50px rgba(0,0,0,0.22)', display: 'flex', flexDirection: 'column' }}>
-      <div className="cw-srcpanel-head"
-        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 14px 12px', borderBottom: '1px solid var(--hairline)', flex: 'none', background: 'var(--canvas)' }}>
-          <span className="cw-srcpanel-title" style={{ fontWeight: 600, fontSize: 'var(--t-md, 16px)', color: 'var(--ink)' }}>Sources</span>
-          <span className="cw-srcpanel-count" style={{ fontSize: 'var(--t-xs, 12px)', color: 'var(--ink-4)', background: 'var(--sunken, var(--pearl))', borderRadius: 20, padding: '1px 8px' }}>{sources.length}</span>
-          <button type="button" className="cw-srcpanel-x" onClick={close} aria-label="Close sources" title="Close"
-            style={{ marginLeft: 'auto', border: '1px solid var(--hairline-strong)', background: 'var(--sunken, var(--pearl))', color: 'var(--ink-2, var(--ink))', cursor: 'pointer', display: 'grid', placeItems: 'center', width: 30, height: 30, borderRadius: 8 }}>
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+    <aside ref={ref}  role="dialog" aria-label="Sources"
+      >
+      <div 
+        >
+          <span  >Sources</span>
+          <span  >{sources.length}</span>
+          <button type="button"  onClick={close} aria-label="Close sources" title="Close"
+            >
+            <></>
           </button>
         </div>
-        <div className="cw-srcpanel-list"
-          style={{ flex: 1, overflowY: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div 
+          >
           {sources.map((s, i) => (
-            <a key={`${s.url || s.domain}-${i}`} href={s.url} target="_blank" rel="noopener noreferrer" className="cw-srccard"
-              style={{ display: 'block', textDecoration: 'none', padding: '11px 12px', border: '1px solid var(--hairline)', borderRadius: 'var(--r-sm, 10px)' }}>
-              <div className="cw-srccard-top" style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 5 }}>
+            <a key={`${s.url || s.domain}-${i}`} href={s.url} target="_blank" rel="noopener noreferrer" 
+              >
+              <div  >
                 <Favicon src={s.favicon} domain={s.domain} />
-                <span className="cw-srccard-dom" style={{ fontSize: 'var(--t-xs, 12px)', color: 'var(--ink-4)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pretty(s.domain) || 'source'}</span>
-                {s.read ? <span className="cw-srccard-read" style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--accent)', border: '1px solid var(--accent-weak-line, var(--hairline))', borderRadius: 5, padding: '0 5px' }}>read</span> : null}
+                <span  >{pretty(s.domain) || 'source'}</span>
+                {s.read ? <span  >read</span> : null}
               </div>
-              <div className="cw-srccard-title" style={{ fontSize: 'var(--t-sm, 14px)', fontWeight: 550, color: 'var(--ink)', lineHeight: 1.35, marginBottom: s.snippet ? 4 : 0 }}>{s.title || pretty(s.domain)}</div>
-              {s.snippet ? <div className="cw-srccard-snip" style={{ fontSize: 'var(--t-xs, 12px)', color: 'var(--ink-3, var(--ink-4))', lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{s.snippet}</div> : null}
+              <div  >{s.title || pretty(s.domain)}</div>
+              {s.snippet ? <div  >{s.snippet}</div> : null}
             </a>
           ))}
         </div>
@@ -188,12 +179,12 @@ function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback,
     setCopied(true); setTimeout(() => setCopied(false), 1400);
   };
   return (
-    <div className="cw-actions">
-      <button type="button" className="cw-act" title={copied ? 'Copied!' : 'Copy'} onClick={doCopy}><ActIcon k={copied ? 'check' : 'copy'} /></button>
-      <button type="button" className={`cw-act${feedback === 'up' ? ' cw-act--on' : ''}`} title="Good response" onClick={() => onFeedback(feedback === 'up' ? null : 'up')}><ActIcon k="up" /></button>
-      <button type="button" className={`cw-act${feedback === 'down' ? ' cw-act--on cw-act--down' : ''}`} title="Bad response" onClick={() => onFeedback(feedback === 'down' ? null : 'down')}><ActIcon k="down" /></button>
-      {onRegenerate ? <button type="button" className="cw-act" title="Regenerate response" onClick={onRegenerate}><ActIcon k="regen" /></button> : null}
-      {onGenerateInitiative ? <button type="button" className="cw-act cw-act--initiative" title="Generate initiative" onClick={onGenerateInitiative}><ActIcon k="initiative" /><span className="cw-act-label">Generate initiative</span></button> : null}
+    <div >
+      <button type="button"  title={copied ? 'Copied!' : 'Copy'} onClick={doCopy}><ActIcon k={copied ? 'check' : 'copy'} /></button>
+      <button type="button"  title="Good response" onClick={() => onFeedback(feedback === 'up' ? null : 'up')}><ActIcon k="up" /></button>
+      <button type="button"  title="Bad response" onClick={() => onFeedback(feedback === 'down' ? null : 'down')}><ActIcon k="down" /></button>
+      {onRegenerate ? <button type="button"  title="Regenerate response" onClick={onRegenerate}><ActIcon k="regen" /></button> : null}
+      {onGenerateInitiative ? <button type="button"  title="Generate initiative" onClick={onGenerateInitiative}><ActIcon k="initiative" /><span >Generate initiative</span></button> : null}
       {sources && sources.length ? <SourcesPill sources={sources} onToggle={() => onToggleSources(sources)} active={sourcesActive} /> : null}
     </div>
   );
@@ -213,14 +204,14 @@ function UserBubble({ m, onEdit, canEdit }) {
   const cancel = () => { setEditing(false); setVal(m.text || ''); };
   if (editing) {
     return (
-      <div className="cw-msg cw-msg--user">
-        <div className="cw-edit">
-          <textarea ref={taRef} className="cw-edit-ta" value={val}
+      <div >
+        <div >
+          <textarea ref={taRef}  value={val}
             onChange={(e) => { setVal(e.target.value); grow(e.target); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') cancel(); }} />
-          <div className="cw-edit-btns">
-            <button type="button" className="cw-edit-cancel" onClick={cancel}>Cancel</button>
-            <button type="button" className="cw-edit-save" onClick={save} disabled={!val.trim()}>Send</button>
+          <div >
+            <button type="button"  onClick={cancel}>Cancel</button>
+            <button type="button"  onClick={save} disabled={!val.trim()}>Send</button>
           </div>
         </div>
       </div>
@@ -228,18 +219,18 @@ function UserBubble({ m, onEdit, canEdit }) {
   }
   const atts = Array.isArray(m.attachments) ? m.attachments : [];
   return (
-    <div className="cw-msg cw-msg--user">
+    <div >
       {atts.length ? (
-        <div className="cw-fcards cw-fcards--user">
+        <div >
           {atts.map((a, i) => (
             <FileCard key={i} f={{ name: a.name, status: 'ready', tokens: a.tokens, mime: a.mime }} />
           ))}
         </div>
       ) : null}
-      {m.text ? <div className="cw-bubble">{m.text}</div> : null}
+      {m.text ? <div >{m.text}</div> : null}
       {canEdit && m.text ? (
-        <div className="cw-user-actions">
-          <button type="button" className="cw-edit-btn" title="Edit message" onClick={() => { setVal(m.text || ''); setEditing(true); }}><ActIcon k="edit" /></button>
+        <div >
+          <button type="button"  title="Edit message" onClick={() => { setVal(m.text || ''); setEditing(true); }}><ActIcon k="edit" /></button>
         </div>
       ) : null}
     </div>
@@ -253,24 +244,22 @@ function UserBubble({ m, onEdit, canEdit }) {
 function WebSources({ s, running }) {
   const sources = s.sources || [];
   return (
-    <div className="cw-qcard">
-      <div className="cw-qcard-head">
-        {running ? <span className="cw-step-spin cw-qcard-spin" aria-hidden="true" />
-          : <svg className="cw-qcard-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.5" /><path d="m11 11 3 3" strokeLinecap="round" />
-            </svg>}
-        <span className="cw-qcard-q">{s.query || s.title}</span>
-        {sources.length ? <span className="cw-qcard-n">{sources.length}</span> : null}
+    <div >
+      <div >
+        {running ? <span  aria-hidden="true" />
+          : <></>}
+        <span >{s.query || s.title}</span>
+        {sources.length ? <span >{sources.length}</span> : null}
       </div>
-      {s.error ? <div className="cw-web-err">Couldn’t search: {s.error}</div> : null}
+      {s.error ? <div >Couldn’t search: {s.error}</div> : null}
       {sources.length > 0 ? (
-        <ul className="cw-web-srcs">
+        <ul >
           {sources.map((src, i) => (
-            <li key={`${src.url || 'src'}-${i}`} className="cw-web-src">
-              <a href={src.url} target="_blank" rel="noopener noreferrer" className="cw-web-link">
+            <li key={`${src.url || 'src'}-${i}`} >
+              <a href={src.url} target="_blank" rel="noopener noreferrer" >
                 <Favicon src={src.favicon} domain={src.domain} />
-                <span className="cw-web-src-title">{src.title || src.domain}</span>
-                <span className="cw-web-src-dom">{src.domain}</span>
+                <span >{src.title || src.domain}</span>
+                <span >{src.domain}</span>
               </a>
             </li>
           ))}
@@ -283,11 +272,11 @@ function WebSources({ s, running }) {
 // One read_page step: the site whose full page was actually READ (favicon + page title).
 function WebRead({ s }) {
   return (
-    <a href={s.url} target="_blank" rel="noopener noreferrer" className="cw-web-read">
+    <a href={s.url} target="_blank" rel="noopener noreferrer" >
       <Favicon src={s.favicon} domain={s.domain} />
-      <span className="cw-web-read-main">
-        <span className="cw-web-read-dom">Read {s.domain || 'page'}</span>
-        {s.detail ? <span className="cw-web-read-title">{s.detail}</span> : null}
+      <span >
+        <span >Read {s.domain || 'page'}</span>
+        {s.detail ? <span >{s.detail}</span> : null}
       </span>
     </a>
   );
@@ -297,9 +286,9 @@ function WebRead({ s }) {
 function DeepPlan({ s }) {
   const subs = s.subquestions || [];
   return (
-    <ol className="cw-deep-plan">
+    <ol >
       {subs.map((q, i) => (
-        <li key={i} className="cw-deep-plan-item"><span className="cw-deep-plan-n">{i + 1}</span><span>{q}</span></li>
+        <li key={i} ><span >{i + 1}</span><span>{q}</span></li>
       ))}
     </ol>
   );
@@ -352,12 +341,9 @@ function stepIconKey(s) {
   return 'dot';
 }
 function StepIcon({ s, running }) {
-  if (running) return <span className="cw-step-spin" />;
+  if (running) return <span  />;
   return (
-    <svg className="cw-step-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {STEP_ICONS[stepIconKey(s)] || STEP_ICONS.dot}
-    </svg>
+    <></>
   );
 }
 
@@ -395,24 +381,24 @@ function CodeBody({ s }) {
   const hits = Array.isArray(s.hits) ? s.hits.slice(0, 6) : null;
   return (
     <>
-      <span className="cw-step-title">{action}</span>
+      <span >{action}</span>
       {(target || badge) ? (
-        <div className="cw-cstep-row">
+        <div >
           {target ? (
-            <code className={`cw-cstep-tgt${mono ? ' cw-cstep-tgt--cmd' : ''}`} title={target}>
-              {dot ? <i className="cw-cstep-dot" style={{ background: dot }} aria-hidden="true" /> : null}
+            <code  title={target}>
+              {dot ? <i   aria-hidden="true" /> : null}
               {mono ? '$ ' : ''}{target}
             </code>
           ) : null}
-          {badge ? <span className="cw-cstep-badge">{badge}</span> : null}
+          {badge ? <span >{badge}</span> : null}
         </div>
       ) : null}
       {hits && hits.length ? (
-        <ul className="cw-cstep-hits">
+        <ul >
           {hits.map((h, i) => (
-            <li key={i} className="cw-cstep-hit">
-              <span className="cw-cstep-hit-loc">{h.file}:{h.line}</span>
-              <span className="cw-cstep-hit-txt">{h.text}</span>
+            <li key={i} >
+              <span >{h.file}:{h.line}</span>
+              <span >{h.text}</span>
             </li>
           ))}
         </ul>
@@ -423,13 +409,13 @@ function CodeBody({ s }) {
 
 function LookupTimeline({ steps, live }) {
   return (
-    <ol className="cw-steps">
+    <ol >
       {steps.map((s, i) => {
         const running = live && i === steps.length - 1;
         const isWebSearch = s.kind === 'web_sources' || s.kind === 'web_query';
         // a web SEARCH (query + its sources) renders as its OWN BOX/card — no step icon/title row
         if (isWebSearch) {
-          return <li key={s.title || `${s.kind}-${i}`} className="cw-qstep"><WebSources s={s} running={running} /></li>;
+          return <li key={s.title || `${s.kind}-${i}`} ><WebSources s={s} running={running} /></li>;
         }
         const isWebRead = s.kind === 'web_read';
         const isDeepPlan = s.kind === 'deep_plan';
@@ -437,18 +423,18 @@ function LookupTimeline({ steps, live }) {
         const isWebish = isWebRead || isDeepPlan || s.kind === 'deep_finding'
           || s.kind === 'deep_round' || s.kind === 'deep_reflect' || s.kind === 'web_factcheck';
         return (
-          <li key={`${s.kind}-${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}${isCode ? ' cw-step--code' : ''}`}>
-            <span className="cw-step-ico-wrap" aria-hidden="true"><StepIcon s={s} running={running} /></span>
-            <div className="cw-step-body">
+          <li key={`${s.kind}-${i}`} >
+            <span  aria-hidden="true"><StepIcon s={s} running={running} /></span>
+            <div >
               {isWebRead ? (
                 <WebRead s={s} />
               ) : isCode ? (
                 <CodeBody s={s} />
               ) : (
                 <>
-                  <span className="cw-step-title">{s.title}</span>
+                  <span >{s.title}</span>
                   {isDeepPlan ? <DeepPlan s={s} />
-                    : s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
+                    : s.detail ? <span >{inlineBold(s.detail)}</span> : null}
                 </>
               )}
             </div>
@@ -467,32 +453,32 @@ function LookupTimeline({ steps, live }) {
 // reasoning lumped after a static list).
 function TurnFlow({ flow, live }) {
   return (
-    <ol className="cw-flow">
+    <ol >
       {flow.map((it, i) => {
         const running = live && i === flow.length - 1;
         if (it.kind === 'think') {
           const t = (it.text || '').trim();
-          return t ? <li key={`t${i}`} className="cw-flow-think">{t}</li> : null;
+          return t ? <li key={`t${i}`} >{t}</li> : null;
         }
         const s = it.step || {};
         const k = s.kind || '';
         if (k === 'web_sources' || k === 'web_query') {   // a web search renders as its own source card
-          return <li key={`s${i}`} className="cw-qstep"><WebSources s={s} running={running} /></li>;
+          return <li key={`s${i}`} ><WebSources s={s} running={running} /></li>;
         }
         const isWebRead = k === 'web_read';
         const isDeepPlan = k === 'deep_plan';
         const isCode = k.startsWith('code_') && k !== 'code_semantic';   // code_semantic renders as a clean search row
         const isWebish = isWebRead || k.startsWith('deep') || k.startsWith('web');
         return (
-          <li key={`s${i}`} className={`cw-step${running ? ' cw-step--running' : ''}${isWebish ? ' cw-step--web' : ''}${isCode ? ' cw-step--code' : ''}`}>
-            <span className="cw-step-ico-wrap" aria-hidden="true"><StepIcon s={s} running={running} /></span>
-            <div className="cw-step-body">
+          <li key={`s${i}`} >
+            <span  aria-hidden="true"><StepIcon s={s} running={running} /></span>
+            <div >
               {isWebRead ? <WebRead s={s} />
                 : isCode ? <CodeBody s={s} />
                 : (<>
-                    <span className="cw-step-title">{s.title}</span>
+                    <span >{s.title}</span>
                     {isDeepPlan ? <DeepPlan s={s} />
-                      : s.detail ? <span className="cw-step-detail">{inlineBold(s.detail)}</span> : null}
+                      : s.detail ? <span >{inlineBold(s.detail)}</span> : null}
                   </>)}
             </div>
           </li>
@@ -528,17 +514,15 @@ function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 
   const rawBody = children ?? text;
   const body = Array.isArray(rawBody) ? (rawBody.some(Boolean) ? rawBody : null) : rawBody;
   return (
-    <div className="cw-think">
-      <button type="button" className="cw-think-head" onClick={() => setOpen((o) => !o)}>
-        <svg className={`cw-think-chev${open ? ' cw-think-chev--open' : ''}`} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="m6 4 4 4-4 4" />
-        </svg>
-        <span className={`cw-think-label${active ? ' cw-think-label--live' : ''}`}>
+    <div >
+      <button type="button"  onClick={() => setOpen((o) => !o)}>
+        <></>
+        <span >
           {active ? liveText : `${doneText} ${fmtThought(ms)}`}
-          {!active && tag ? <span className="cw-think-tag">{tag}</span> : null}
+          {!active && tag ? <span >{tag}</span> : null}
         </span>
       </button>
-      {open && body ? <div ref={bodyRef} className={`cw-think-body${bodyClass ? ' ' + bodyClass : ''}`}>{body}</div> : null}
+      {open && body ? <div ref={bodyRef} >{body}</div> : null}
     </div>
   );
 }
@@ -558,15 +542,13 @@ function ToolDisclosure({ label, liveLabel, active, count, children }) {
     if (open && active && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
   });
   return (
-    <div className="cw-tool">
-      <button type="button" className="cw-tool-head" onClick={() => setOpen((o) => !o)}>
-        <svg className={`cw-think-chev${open ? ' cw-think-chev--open' : ''}`} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="m6 4 4 4-4 4" />
-        </svg>
-        <span className={`cw-tool-label${active ? ' cw-tool-label--live' : ''}`}>{active ? (liveLabel || label) : label}</span>
-        {!active && count ? <span className="cw-tool-count">{count} source{count === 1 ? '' : 's'}</span> : null}
+    <div >
+      <button type="button"  onClick={() => setOpen((o) => !o)}>
+        <></>
+        <span >{active ? (liveLabel || label) : label}</span>
+        {!active && count ? <span >{count} source{count === 1 ? '' : 's'}</span> : null}
       </button>
-      {open && children ? <div ref={bodyRef} className="cw-tool-body">{children}</div> : null}
+      {open && children ? <div ref={bodyRef} >{children}</div> : null}
     </div>
   );
 }
@@ -620,104 +602,104 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
         type="button"
         role="option"
         aria-selected={m.id === model}
-        className={`cw-model-item${m.id === model ? ' cw-model-item--active' : ''}`}
+        
         onClick={() => { onChange(m.id); setOpen(false); setFly(null); }}
       >
-        <span className="cw-model-item-main">
-          <span className="cw-model-item-label">{m.label}</span>
-          {m.desc ? <span className="cw-model-item-desc">{m.desc}</span> : null}
+        <span >
+          <span >{m.label}</span>
+          {m.desc ? <span >{m.desc}</span> : null}
         </span>
-        {c ? <span className="cw-model-item-ctx">{fmtTokens(c)} ctx</span> : null}
+        {c ? <span >{fmtTokens(c)} ctx</span> : null}
         {m.id === model && (
-          <svg className="cw-model-item-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>
+          <></>
         )}
       </button>
     );
   };
   return (
-    <div className="cw-model" ref={ref}>
-      <button type="button" className="cw-model-btn" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
-        <span className="cw-model-dot" aria-hidden="true" />
+    <div  ref={ref}>
+      <button type="button"  onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
+        <span  aria-hidden="true" />
         <span>{cur.label}</span>
         {/* show the model's THINKING state here (level / on / off / always) — dynamic per model. */}
-        <span className="cw-model-ctx">{chipLabel}</span>
-        <svg className="cw-model-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
+        <span >{chipLabel}</span>
+        <></>
       </button>
       {open && (
-        <div className="cw-model-menu" role="listbox">
+        <div  role="listbox">
           {/* primary models (GPT-OSS · GLM) shown up top */}
           {primaryModels.map(renderModelItem)}
-          <div className="cw-model-divline" />
+          <div  />
 
           {/* THINKING — dynamic per the SELECTED model's real capability (from server meta):
                · graded levels (gpt-oss/gemini) → an Effort flyout (+ on/off toggle if the model allows off)
                · binary (kimi/glm/minimax)      → a single on/off toggle row
                · always-on (step)               → a static "Always on" row (no control) */}
           {(caps.levels || []).length > 0 ? (
-            <div className="cw-flyrow">
-              <button type="button" className="cw-model-row" aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
-                <span>Thinking effort</span><span className="cw-row-spacer" />
-                <span className="cw-row-val">{caps.can_off && !effOn ? 'Off' : levelLabel(effLevel)}</span>
-                <svg className="cw-row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg>
+            <div >
+              <button type="button"  aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
+                <span>Thinking effort</span><span  />
+                <span >{caps.can_off && !effOn ? 'Off' : levelLabel(effLevel)}</span>
+                <></>
               </button>
               {fly === 'effort' && (
-                <div ref={flyRef} className={`cw-flymenu cw-flymenu--effort${flyLeft ? ' cw-flymenu--left' : ''}`} role="menu" style={flyShift ? { top: `${-6 + flyShift}px` } : undefined}>
-                  <div className="cw-flynote">Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
+                <div ref={flyRef}  role="menu" >
+                  <div >Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
                   {levelOpts.map((e) => (
                     <button key={e.id} type="button" role="menuitemradio" aria-checked={effOn && effLevel === e.id}
-                      className={`cw-flyitem${effOn && effLevel === e.id ? ' cw-flyitem--active' : ''}`} onClick={() => { pickLevel(e.id); setFly(null); setOpen(false); }}>
-                      <span className="cw-flyitem-l">
+                       onClick={() => { pickLevel(e.id); setFly(null); setOpen(false); }}>
+                      <span >
                         {e.label}
-                        {e.id === caps.default_level ? <span className="cw-flybadge">Default</span> : null}
+                        {e.id === caps.default_level ? <span >Default</span> : null}
                       </span>
-                      {effOn && effLevel === e.id && <svg className="cw-flyitem-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg>}
+                      {effOn && effLevel === e.id && <></>}
                     </button>
                   ))}
-                  <div className="cw-flydiv" />
+                  <div  />
                   {caps.can_off ? (
-                    <div className="cw-flytoggle">
-                      <span className="cw-flytoggle-main">
-                        <span className="cw-flytoggle-label">Thinking</span>
-                        <span className="cw-flytoggle-note">Turn off for faster, direct answers</span>
+                    <div >
+                      <span >
+                        <span >Thinking</span>
+                        <span >Turn off for faster, direct answers</span>
                       </span>
                       <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
-                        className={`cw-switch${effOn ? ' cw-switch--on' : ''}`} onClick={toggleThinking}>
-                        <span className="cw-switch-knob" />
+                         onClick={toggleThinking}>
+                        <span  />
                       </button>
                     </div>
                   ) : (
-                    <div className="cw-flynote">This model always reasons — it can’t be turned off.</div>
+                    <div >This model always reasons — it can’t be turned off.</div>
                   )}
                 </div>
               )}
             </div>
           ) : caps.can_off ? (
-            <div className="cw-flytoggle cw-flytoggle--menu">
-              <span className="cw-flytoggle-main">
-                <span className="cw-flytoggle-label">Thinking</span>
-                <span className="cw-flytoggle-note">{effOn ? 'On — reasons before answering' : 'Off — faster, direct answers'}</span>
+            <div >
+              <span >
+                <span >Thinking</span>
+                <span >{effOn ? 'On — reasons before answering' : 'Off — faster, direct answers'}</span>
               </span>
               <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
-                className={`cw-switch${effOn ? ' cw-switch--on' : ''}`} onClick={toggleThinking}>
-                <span className="cw-switch-knob" />
+                 onClick={toggleThinking}>
+                <span  />
               </button>
             </div>
           ) : (
-            <div className="cw-model-row cw-model-row--static" aria-disabled="true">
-              <span>Thinking</span><span className="cw-row-spacer" /><span className="cw-row-val">Always on</span>
+            <div  aria-disabled="true">
+              <span>Thinking</span><span  /><span >Always on</span>
             </div>
           )}
 
-          <div className="cw-model-divline" />
+          <div  />
 
           {/* More models — opens a flyout to the RIGHT with the rest of the models. */}
-          <div className="cw-flyrow">
-            <button type="button" className="cw-model-row" aria-haspopup="menu" aria-expanded={fly === 'models'} onClick={() => setFly((f) => (f === 'models' ? null : 'models'))}>
-              <span>More models</span><span className="cw-row-spacer" />
-              <svg className="cw-row-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg>
+          <div >
+            <button type="button"  aria-haspopup="menu" aria-expanded={fly === 'models'} onClick={() => setFly((f) => (f === 'models' ? null : 'models'))}>
+              <span>More models</span><span  />
+              <></>
             </button>
             {fly === 'models' && (
-              <div ref={flyRef} className={`cw-flymenu cw-flymenu--models${flyLeft ? ' cw-flymenu--left' : ''}`} role="menu" style={flyShift ? { top: `${-6 + flyShift}px` } : undefined}>
+              <div ref={flyRef}  role="menu" >
                 {moreModels.map(renderModelItem)}
               </div>
             )}
@@ -750,10 +732,10 @@ function AnswerWithCharts({ text, result, theme }) {
     if (!viz) return null;
     used.add(viz.id || viz.type);
     return (
-      <div className="cw-chart" key={key}>
-        {viz.title ? <div className="cw-chart-title">{viz.title}</div> : null}
+      <div  key={key}>
+        {viz.title ? <div >{viz.title}</div> : null}
         <VizPanel viz={viz} selectedId={selectedId} onSelect={setSelectedId} />
-        {viz.reason ? <div className="cw-chart-note">{viz.reason}</div> : null}
+        {viz.reason ? <div >{viz.reason}</div> : null}
       </div>
     );
   };
@@ -766,116 +748,9 @@ function AnswerWithCharts({ text, result, theme }) {
   const extras = (result?.visualizations || [])
     .filter((v) => !used.has(v.id || v.type))
     .map((v, i) => chart(v, `e${i}`));
-  return <div className="cw-answer">{body}{extras}</div>;
+  return <div >{body}{extras}</div>;
 }
 
-// ── show_widget: a model-authored dashboard rendered in a SANDBOXED iframe ──────────────────────
-// The app's design tokens are re-declared inside the iframe (it's cross-origin/opaque, so it cannot
-// inherit the parent's .cw-root vars), so the model's HTML can use var(--accent) etc. and match theme.
-// A self-contained, opinionated component framework (Claude-artifact quality) so the model just USES
-// classes (.kpi, .bar-row, .tbl, .card, .pill) and gets a polished, high-contrast, theme-correct
-// dashboard — no hand-rolled inline colors, no washed-out text.
-const WIDGET_TOKENS_CSS = `
-:root{
-  /* COHERE palette — stark white canvas · near-black ink · action-blue accent · mineral stone */
-  --accent:#1863dc;--accent-bright:#4c6ee6;--accent-weak:#f1f5ff;--accent-line:#d8e2fb;
-  --success:#1d7a48;--success-weak:#edfce9;--warning:#b5781d;--warning-weak:#f6ecd9;
-  --danger:#b30000;--danger-weak:#fbe9e9;--info:#1863dc;--info-weak:#f1f5ff;
-  --canvas:#ffffff;--pearl:#fafafa;--sunken:#eeece7;--raised:#ffffff;
-  --hairline:#e5e7eb;--hairline-2:#d9d9dd;
-  --ink:#212121;--ink-2:#3d3d42;--ink-3:#616161;
-  --r-sm:6px;--r-md:8px;--r-lg:10px;--r-pill:9999px;
-  --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:24px;--s-6:32px;
-  --t-h1:17px;--t-h2:14px;--t-lg:13px;--t-md:12.5px;--t-sm:12px;--t-xs:10.5px;
-  --grad:linear-gradient(90deg,var(--accent),var(--accent-bright));
-  --shadow:0 1px 2px rgba(0,0,0,.04);
-  --font:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --mono:"Space Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
-}
-[data-theme="dark"]{
-  --accent:#6f93ee;--accent-bright:#8aa6f5;--accent-weak:#15203a;--accent-line:#243153;
-  --success:#5cc187;--success-weak:#11261b;--warning:#dbab57;--warning-weak:#2a2310;
-  --danger:#ec8270;--danger-weak:#2e1414;--info:#6f93ee;--info-weak:#15203a;
-  --canvas:#0e1014;--pearl:#14161b;--sunken:#1a1d23;--raised:#181a1f;
-  --hairline:#282b33;--hairline-2:#3a3e48;
-  --ink:#f2f3f5;--ink-2:#cdced4;--ink-3:#9a9ba6;
-  --shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.4);
-}
-*{box-sizing:border-box;margin:0;padding:0;}
-html,body{background:var(--canvas);color:var(--ink);font-family:var(--font);font-size:var(--t-md);line-height:1.55;-webkit-font-smoothing:antialiased;}
-body{padding:12px;}
-.dash{max-width:620px;margin:0 auto;display:flex;flex-direction:column;gap:var(--s-3);}
-.dash-head{display:flex;flex-direction:column;gap:2px;}
-.dash-title,h1{font-size:var(--t-h1);font-weight:640;color:var(--ink);letter-spacing:-.015em;}
-.dash-sub{font-size:var(--t-md);color:var(--ink-2);}
-h2{font-size:var(--t-h2);font-weight:660;color:var(--ink);letter-spacing:-.01em;}
-h3{font-size:var(--t-lg);font-weight:640;color:var(--ink);}
-p{color:var(--ink-2);} .muted{color:var(--ink-2);} small,.tiny{color:var(--ink-3);font-size:var(--t-xs);}
-a{color:var(--accent);text-decoration:none;} b,strong{color:var(--ink);font-weight:660;}
-.section-title{font-family:var(--mono);font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);font-weight:400;margin-bottom:var(--s-2);}
-/* KPI tiles */
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:var(--s-2);}
-.kpi{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);padding:var(--s-3);box-shadow:none;display:flex;flex-direction:column;gap:2px;}
-.kpi-label{font-size:var(--t-xs);color:var(--ink-3);text-transform:uppercase;letter-spacing:.04em;font-weight:660;}
-.kpi-num{font-size:19px;font-weight:680;color:var(--ink);line-height:1.05;letter-spacing:-.02em;font-variant-numeric:tabular-nums;}
-.kpi-sub{font-size:var(--t-xs);color:var(--ink-3);}
-.kpi.accent .kpi-num{color:var(--accent);} .kpi.ok .kpi-num,.pos{color:var(--success);} .kpi.bad .kpi-num,.neg{color:var(--danger);}
-/* Horizontal bars */
-.bars{display:flex;flex-direction:column;gap:var(--s-2);}
-.bar-row{display:grid;grid-template-columns:minmax(70px,120px) 1fr auto;align-items:center;gap:var(--s-3);font-size:var(--t-sm);}
-.bar-row .lbl{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.bar-track{height:6px;background:var(--sunken);border-radius:var(--r-sm);overflow:hidden;}
-.bar-fill{height:100%;background:var(--grad);border-radius:var(--r-sm);min-width:3px;}
-.bar-fill.ok{background:var(--success);} .bar-fill.bad{background:var(--danger);} .bar-fill.warn{background:var(--warning);}
-.bar-row .val{color:var(--ink);font-weight:680;font-variant-numeric:tabular-nums;min-width:36px;text-align:right;}
-/* Card */
-.card{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);padding:var(--s-3);box-shadow:none;}
-/* Table */
-.tbl{width:100%;border-collapse:collapse;font-size:var(--t-sm);background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);overflow:hidden;box-shadow:none;}
-.tbl th{text-align:left;padding:5px 9px;background:var(--sunken);color:var(--ink-3);font-weight:660;font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.03em;border-bottom:1px solid var(--hairline);}
-.tbl td{padding:5px 9px;color:var(--ink);border-bottom:1px solid var(--hairline);vertical-align:top;}
-.tbl tr:last-child td{border-bottom:0;} .tbl tbody tr:hover td{background:var(--accent-weak);}
-.tbl .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:640;}
-/* Pills / tags */
-.pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:var(--r-pill);font-size:var(--t-xs);font-weight:680;color:var(--ink-2);background:var(--sunken);border:1px solid var(--hairline);}
-.pill.ok{color:var(--success);background:var(--success-weak);border-color:transparent;}
-.pill.bad{color:var(--danger);background:var(--danger-weak);border-color:transparent;}
-.pill.warn{color:var(--warning);background:var(--warning-weak);border-color:transparent;}
-.pill.info{color:var(--info);background:var(--info-weak);border-color:transparent;}
-/* layout helpers */
-.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--s-3);}
-.row{display:flex;gap:var(--s-3);align-items:center;flex-wrap:wrap;}
-.between{display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);}
-[data-prompt]{cursor:pointer;transition:opacity .12s;} [data-prompt]:hover{opacity:.82;}
-svg{max-width:100%;height:auto;} code{font-family:var(--mono);font-size:.92em;}
-/* DEFENSIVE base — bare elements the model emits WITHOUT classes still look clean + readable */
-table{width:100%;border-collapse:collapse;font-size:var(--t-sm);}
-table th{text-align:left;padding:8px 12px;color:var(--ink-2);border-bottom:1px solid var(--hairline);font-weight:680;}
-table td{padding:8px 12px;color:var(--ink);border-bottom:1px solid var(--hairline);}
-ul,ol{padding-left:20px;color:var(--ink-2);} li{margin:3px 0;}
-hr{border:0;border-top:1px solid var(--hairline);margin:var(--s-3) 0;}
-/* DONUT ring (single ratio): style="--p:76" sets the fill % */
-.ring{--p:0;--c:var(--accent);width:104px;height:104px;border-radius:50%;display:grid;place-items:center;
-  background:conic-gradient(var(--c) calc(var(--p)*1%),var(--sunken) 0);}
-.ring .hole{width:76px;height:76px;border-radius:50%;background:var(--pearl);display:grid;place-items:center;
-  flex-direction:column;text-align:center;font-size:var(--t-h2);font-weight:740;color:var(--ink);font-variant-numeric:tabular-nums;}
-.ring.ok{--c:var(--success);} .ring.bad{--c:var(--danger);} .ring.warn{--c:var(--warning);} .ring.info{--c:var(--info);}
-/* LEGEND */
-.legend{display:flex;flex-wrap:wrap;gap:var(--s-4);font-size:var(--t-xs);color:var(--ink-2);}
-.legend-item{display:inline-flex;align-items:center;gap:6px;}
-.dot{width:9px;height:9px;border-radius:3px;background:var(--accent);display:inline-block;flex:none;}
-.dot.ok{background:var(--success);} .dot.bad{background:var(--danger);} .dot.warn{background:var(--warning);} .dot.info{background:var(--info);}
-/* DELTA chip */
-.delta{font-size:var(--t-xs);font-weight:720;display:inline-flex;align-items:center;gap:2px;}
-.delta.up{color:var(--success);} .delta.down{color:var(--danger);}
-/* full-width PROGRESS bar */
-.prog{height:8px;background:var(--sunken);border-radius:var(--r-sm);overflow:hidden;}
-.prog>span{display:block;height:100%;background:var(--grad);border-radius:var(--r-sm);}
-.prog>span.ok{background:var(--success);} .prog>span.bad{background:var(--danger);}
-/* STACKED bar (a single 100%-width row split into segments): style="width:..;background:.." per seg */
-.stack{display:flex;height:14px;border-radius:var(--r-sm);overflow:hidden;background:var(--sunken);}
-.stack>i{display:block;height:100%;}
-`;
 
 // Render a STRUCTURED dashboard spec (the model just provides data — KPIs/bars/table — and the frontend
 // guarantees a polished, themed result). Far more reliable than asking the model to author HTML.
@@ -906,7 +781,7 @@ function specToHtml(spec) {
     h += '<div class="card"><div class="bars">';
     for (const b of spec.bars) {
       const pct = Math.max(2, Math.round(((Number(b.value) || 0) / max) * 100));
-      h += `<div class="bar-row"><span class="lbl">${esc(b.label)}</span><div class="bar-track"><div class="bar-fill${tone(b.tone, ['ok', 'bad', 'warn'])}" style="width:${pct}%"></div></div><span class="val">${esc(b.value)}</span></div>`;
+      h += `<div class="bar-row"><span class="lbl">${esc(b.label)}</span><div class="bar-track"><div class="bar-fill${tone(b.tone, ['ok', 'bad', 'warn'])}"></div></div><span class="val">${esc(b.value)}</span></div>`;
     }
     h += '</div></div>';
   }
@@ -947,7 +822,7 @@ function buildWidgetSrcDoc(widget, theme) {
     + "script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
   return `<!doctype html><html data-theme="${theme === 'light' ? 'light' : 'dark'}"><head>`
     + `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">`
-    + `<style>${WIDGET_TOKENS_CSS}</style></head><body>${inner}`
+    + `</head><body>${inner}`
     + `<script>(function(){`
     + `window.sendPrompt=function(t){try{parent.postMessage({__atmosWidget:1,type:'sendPrompt',text:String(t==null?'':t)},'*');}catch(e){}};`
     + `function report(){try{var h=Math.min(document.documentElement.scrollHeight,1400);parent.postMessage({__atmosWidget:1,type:'resize',height:h},'*');}catch(e){}}`
@@ -989,14 +864,14 @@ function WidgetFrame({ widget, theme, onPrompt }) {
     return () => window.removeEventListener('message', onMsg);
   }, [onPrompt]);
   return (
-    <div className="cw-widget">
-      {widget.title ? <div className="cw-widget-head">{widget.title}</div> : null}
+    <div >
+      {widget.title ? <div >{widget.title}</div> : null}
       {/* SECURITY-CRITICAL (SEC-032): sandbox MUST stay "allow-scripts" ONLY (no
           allow-same-origin / no network / no navigation grants) — paired with the
           strict CSP in buildWidgetSrcDoc. Do NOT add sandbox tokens. */}
-      <iframe ref={ref} className="cw-widget-frame" title={widget.title || 'dashboard'}
+      <iframe ref={ref}  title={widget.title || 'dashboard'}
         sandbox="allow-scripts" referrerPolicy="no-referrer"
-        srcDoc={srcDoc} style={{ height: `${height}px` }} />
+        srcDoc={srcDoc}  />
     </div>
   );
 }
@@ -1013,15 +888,15 @@ function ElicitCard({ elicit, busy, spent, onChoose }) {
   if (!multi) {
     const q = questions[0] || {};
     return (
-      <div className="cw-elicit" aria-disabled={done || busy}>
-        <div className="cw-elicit-q">
-          {q.prompt ? <div className="cw-elicit-prompt">{q.prompt}</div> : null}
-          <div className="cw-elicit-opts">
+      <div  aria-disabled={done || busy}>
+        <div >
+          {q.prompt ? <div >{q.prompt}</div> : null}
+          <div >
             {(q.options || []).map((o) => {
               const val = o.value ?? o.label;
               return (
                 <button type="button" key={o.label}
-                  className={`cw-elicit-opt${elicit.answered === val ? ' cw-elicit-opt--picked' : ''}`}
+                  
                   disabled={done || busy} onClick={() => onChoose(val)}>{o.label}</button>
               );
             })}
@@ -1048,37 +923,37 @@ function ElicitCard({ elicit, busy, spent, onChoose }) {
     onChoose(combined);
   };
   return (
-    <div className="cw-elicit cw-elicit--wizard" aria-disabled={done || busy}>
-      <div className="cw-elicit-steps">
+    <div  aria-disabled={done || busy}>
+      <div >
         {questions.map((qq, i) => {
           const ans = picks[qkey(qq, i)] != null;
-          return <span key={i} className={`cw-elicit-dot${i === cur ? ' on' : ''}${ans ? ' done' : ''}`} />;
+          return <span key={i}  />;
         })}
-        <span className="cw-elicit-stepn">Step {cur + 1} of {questions.length}</span>
+        <span >Step {cur + 1} of {questions.length}</span>
       </div>
-      <div className="cw-elicit-q">
-        {q.prompt ? <div className="cw-elicit-prompt">{q.prompt}</div> : null}
-        <div className="cw-elicit-opts">
+      <div >
+        {q.prompt ? <div >{q.prompt}</div> : null}
+        <div >
           {(q.options || []).map((o) => {
             const val = o.value ?? o.label;
             return (
               <button type="button" key={o.label}
-                className={`cw-elicit-opt${picks[k] === val ? ' cw-elicit-opt--picked' : ''}`}
+                
                 disabled={done || busy}
                 onClick={() => setPicks((p) => ({ ...p, [k]: val }))}>{o.label}</button>
             );
           })}
         </div>
       </div>
-      <div className="cw-elicit-nav">
+      <div >
         {cur > 0
-          ? <button type="button" className="cw-elicit-back" disabled={busy || done}
+          ? <button type="button"  disabled={busy || done}
               onClick={() => setStep(cur - 1)}>← Back</button>
           : <span />}
         {isLast
-          ? <button type="button" className="cw-elicit-go" disabled={!allAnswered || busy || done}
+          ? <button type="button"  disabled={!allAnswered || busy || done}
               onClick={submit}>Submit ✓</button>
-          : <button type="button" className="cw-elicit-next" disabled={!answeredHere || busy || done}
+          : <button type="button"  disabled={!answeredHere || busy || done}
               onClick={() => setStep(cur + 1)}>Next →</button>}
       </div>
     </div>
@@ -1110,39 +985,35 @@ function FileCard({ f, onRemove }) {
   const status = f.status || 'ready';
   const kind = fileKind(f.name, f.mime);
   return (
-    <div className={`cw-fcard cw-fcard--${status}`}
+    <div 
       title={`${f.name}${status === 'error' ? ` — ${f.error || 'could not read'}`
         : status === 'extracting' ? ' — reading…'
         : f.tokens ? ` · ${fmtTokens(f.tokens)} tokens` : ''}${f.truncated ? ' · truncated to fit' : ''}`}>
       {onRemove ? (
-        <button type="button" className="cw-fcard-x" onClick={onRemove} aria-label="Remove file">
+        <button type="button"  onClick={onRemove} aria-label="Remove file">
           <Icon name="x" size={13} />
         </button>
       ) : null}
-      <FileBadge ext={(f.name || '').split('.').pop()} size={26} className="cw-fcard-badgeicon" />
-      <div className="cw-fcard-name">{shortFileName(f.name)}</div>
-      <div className="cw-fcard-foot">
+      <FileBadge ext={(f.name || '').split('.').pop()} size={26}  />
+      <div >{shortFileName(f.name)}</div>
+      <div >
         {status === 'extracting' ? (
-          <span className="cw-fcard-badge cw-fcard-badge--load"><span className="cw-fcard-spin" aria-hidden="true" />Reading…</span>
+          <span ><span  aria-hidden="true" />Reading…</span>
         ) : status === 'error' ? (
-          <span className="cw-fcard-badge cw-fcard-badge--err">Failed</span>
+          <span >Failed</span>
         ) : (
-          <span className={`cw-fcard-badge cw-fcard-badge--${kind.category}`}>{kind.label}</span>
+          <span >{kind.label}</span>
         )}
         {f.initiativeUpdate?.applied?.updated ? (
-          <span className="cw-fcard-badge cw-fcard-badge--init" title={f.initiativeUpdate.applied.summary || 'Updated the initiative'}>↑ Updated initiative</span>
+          <span  title={f.initiativeUpdate.applied.summary || 'Updated the initiative'}>↑ Updated initiative</span>
         ) : f.initiativeUpdate ? (
-          <span className="cw-fcard-badge cw-fcard-badge--filed" title={`Filed in “${f.initiativeUpdate.initiative_name}”`}>Filed to initiative</span>
+          <span  title={`Filed in “${f.initiativeUpdate.initiative_name}”`}>Filed to initiative</span>
         ) : null}
       </div>
     </div>
   );
 }
 
-// Claude-style slash commands — typing "/" at the start of the message opens this command palette.
-// EVERY command attaches as a blue /command token in the input (a one-shot directive for THIS message),
-// like Claude. `apply` carries what the token does: lane/scrape/deep routing, an optional `prefix`
-// (prepended to what the user types), or a canned `text` (sent as the message when nothing else is typed).
 const SLASH_COMMANDS = [
   { cmd: 'investigate', label: 'Investigate', hint: 'Deep root-cause analysis over your data', icon: '🔍', apply: { lane: 'investigation' } },
   { cmd: 'lookup', label: 'Look up data', hint: 'A count, slice or breakdown of your data', icon: '📊', apply: { lane: 'lookup' } },
@@ -1159,19 +1030,18 @@ function slashMatches(draft) {
   return items.length ? items : null;
 }
 function SlashMenu({ items, active, onPick }) {
-  // inline-styled (bundle-independent) so the palette always renders themed
   return (
-    <div className="cw-slash" role="listbox"
-      style={{ margin: '2px 4px 8px', maxHeight: 300, overflowY: 'auto', background: 'var(--canvas)', border: '1px solid var(--hairline-strong)', borderRadius: 'var(--r-sm, 8px)', boxShadow: '0 -8px 30px rgba(0,0,0,0.16)', padding: 5 }}>
-      <div className="cw-slash-hd" style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-4)', padding: '4px 8px 6px' }}>Commands</div>
+    <div  role="listbox"
+      >
+      <div  >Commands</div>
       {items.map((c, i) => (
         <button type="button" key={c.cmd} role="option" aria-selected={i === active}
-          className={`cw-slash-item${i === active ? ' active' : ''}`} onMouseDown={(e) => { e.preventDefault(); onPick(c); }}
-          style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', border: 0, background: i === active ? 'var(--accent-weak)' : 'transparent', color: 'var(--ink)', font: 'inherit', padding: '7px 9px', borderRadius: 'var(--r-xs, 6px)', cursor: 'pointer' }}>
-          <span className="cw-slash-ic" style={{ width: 26, height: 26, flex: 'none', display: 'grid', placeItems: 'center', fontSize: 15, border: '1px solid var(--hairline)', borderRadius: 'var(--r-xs, 6px)', background: 'var(--canvas)' }}>{c.icon}</span>
-          <span className="cw-slash-main" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-            <span className="cw-slash-lbl" style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 'var(--t-sm, 14px)', fontWeight: 600, color: i === active ? 'var(--accent)' : 'var(--ink)' }}>/{c.cmd}</span>
-            <span className="cw-slash-hint" style={{ fontSize: 'var(--t-xs, 12px)', color: 'var(--ink-4)' }}>{c.hint}</span>
+           onMouseDown={(e) => { e.preventDefault(); onPick(c); }}
+          >
+          <span  >{c.icon}</span>
+          <span  >
+            <span  >/{c.cmd}</span>
+            <span  >{c.hint}</span>
           </span>
         </button>
       ))}
@@ -1191,10 +1061,10 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
   const Item = ({ icon, label, on, onClick }) => (
-    <button type="button" role="menuitem" className={`cw-plus-item${on ? ' cw-plus-item--on' : ''}`} onClick={onClick}>
-      <svg className="cw-plus-item-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
+    <button type="button" role="menuitem"  onClick={onClick}>
+      <></>
       <span>{label}</span>
-      {on ? <svg className="cw-plus-item-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3.5 3.5L13 5" /></svg> : null}
+      {on ? <></> : null}
     </button>
   );
   // ONE tool at a time: picking a lane clears deep/scrape (and re-clicking the active lane turns it off);
@@ -1203,15 +1073,15 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
   const toggleDeep = () => setDeepResearch((v) => { const nv = !v; if (nv) { setForceLane(null); setScrape(false); } return nv; });
   const toggleScrape = () => setScrape((v) => { const nv = !v; if (nv) { setForceLane(null); setDeepResearch(false); } return nv; });
   return (
-    <div className="cw-plus" ref={ref}>
-      <button type="button" className="cw-plus-btn" onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} aria-label="Add files and tools" title="Add files and tools">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
+    <div  ref={ref}>
+      <button type="button"  onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} aria-label="Add files and tools" title="Add files and tools">
+        <></>
       </button>
       {open && (
-        <div className="cw-plus-menu" role="menu">
+        <div  role="menu">
           <Item label="Attach file" on={false} onClick={() => { onAttach(); setOpen(false); }}
             icon={<><path d="M9.8 3.3 4.2 8.9a2.6 2.6 0 0 0 3.7 3.7l5.4-5.4a1.6 1.6 0 0 0-2.3-2.3L6 10" /></>} />
-          <div className="cw-plus-sep" />
+          <div  />
           {/* Pick a lane past the auto-router (one at a time). Use when the router mis-picks. */}
           <Item label="Investigation" on={forceLane === 'investigation'} onClick={() => pickLane('investigation')}
             icon={<><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
@@ -1219,7 +1089,7 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
             icon={<><path d="M2.8 4h10.4M2.8 8h10.4M2.8 12h6.4" /></>} />
           <Item label="Web search" on={forceLane === 'web'} onClick={() => pickLane('web')}
             icon={<><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.9 1.7 1.9 9.3 0 11M8 2.5c-1.9 1.7-1.9 9.3 0 11" /></>} />
-          <div className="cw-plus-sep" />
+          <div  />
           <Item label="Deep research" on={deepResearch} onClick={toggleDeep}
             icon={<><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
           <Item label="AI Web scraping" on={scrape} onClick={toggleScrape}
@@ -1234,10 +1104,10 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
 // turn it off. Only the active tool(s) show — nothing when none is selected.
 function ToolChip({ icon, label, onClear }) {
   return (
-    <span className="cw-toolchip">
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
-      <span className="cw-toolchip-lbl">{label}</span>
-      <button type="button" className="cw-toolchip-x" onClick={onClear} aria-label={`Turn off ${label}`}>×</button>
+    <span >
+      <></>
+      <span >{label}</span>
+      <button type="button"  onClick={onClear} aria-label={`Turn off ${label}`}>×</button>
     </span>
   );
 }
@@ -1400,9 +1270,9 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     && (lastMsg.elicit.questions || []).length && !lastMsg.elicit.answered && !lastMsg.streaming)
     ? lastMsg : null;
   const composerEl = (
-    <div className="cw-composer">
+    <div >
       {activeElicit && (
-        <div className="cw-dock-elicit">
+        <div >
           <ElicitCard elicit={activeElicit.elicit} busy={busy} spent={false}
             onChoose={(val) => {
               onElicitAnswered && onElicitAnswered(activeElicit.id, val);
@@ -1420,37 +1290,34 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       )}
       {!home && showJump && (
-        <button className="cw-jump" onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 5v14" />
-            <path d="m19 12-7 7-7-7" />
-          </svg>
+        <button  onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
+          <></>
         </button>
       )}
-      <div className="cw-composer-inner">
-        <input ref={fileRef} type="file" multiple style={{ display: 'none' }}
+      <div >
+        <input ref={fileRef} type="file" multiple 
           onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) addFiles(fs); e.target.value = ''; }} />
         {files.length > 0 && (
-          <div className="cw-fcards">
+          <div >
             {files.map((f) => (
               <FileCard key={f.id} f={f} onRemove={() => setFiles((fs) => fs.filter((x) => x.id !== f.id))} />
             ))}
           </div>
         )}
         {slashItems && <SlashMenu items={slashItems} active={Math.min(slashIdx, slashItems.length - 1)} onPick={runSlash} />}
-        <div className="cw-input-line" style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+        <div  >
           {cmdChip && (
-            <span className="cw-cmdchip" title={cmdChip.hint}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flex: 'none', marginTop: 6, fontFamily: 'var(--font-mono, monospace)', fontSize: 'var(--t-sm, 14px)', fontWeight: 600, color: 'var(--accent)', background: 'var(--accent-weak)', border: '1px solid var(--accent-weak-line)', borderRadius: 'var(--r-xs, 6px)', padding: '2px 4px 2px 8px', lineHeight: 1.4, whiteSpace: 'nowrap' }}>
-              <span className="cw-cmdchip-txt">/{cmdChip.cmd}</span>
-              <button type="button" className="cw-cmdchip-x" onClick={removeChip} aria-label="Remove command"
-                style={{ border: 0, background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: '0 2px', opacity: 0.6 }}>×</button>
+            <span  title={cmdChip.hint}
+              >
+              <span >/{cmdChip.cmd}</span>
+              <button type="button"  onClick={removeChip} aria-label="Remove command"
+                >×</button>
             </span>
           )}
           <textarea
             ref={taRef}
-            className="cw-textarea"
-            style={{ flex: 1, width: 'auto', minWidth: 0 }}
+            
+            
             rows={1}
             value={draft}
             placeholder={cmdChip ? (chipText ? 'Press Enter to send, or type to refine…' : 'Ask your question…') : 'Message Atmosphor…  (type / for commands)'}
@@ -1459,7 +1326,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
             aria-label="Message"
           />
         </div>
-        <div className="cw-composer-row">
+        <div >
           {/* the "+" holds ALL tools in a dropdown; the SELECTED one shows as a pill at the bottom next
               to it (left). Model picker sits on the right. */}
           <PlusMenu deepResearch={deepResearch} setDeepResearch={setDeepResearch}
@@ -1483,22 +1350,17 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               icon={<><rect x="2.5" y="2.5" width="11" height="11" rx="1.6" /><path d="M2.5 6h11M6 13.5V6" /></>} />
           )}
           {/* right group: model selector · token meter (between) · send */}
-          <span className="cw-composer-spacer" />
+          <span  />
           <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models}
             thinking={thinking} effort={effort} onThinkingChange={onThinkingChange} onEffortChange={onEffortChange} />
           <ContextMeter meter={meter} model={model} models={models} />
           {busy ? (
-            <button className="cw-send cw-send--stop" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <rect x="5.5" y="5.5" width="13" height="13" rx="3.5" />
-              </svg>
+            <button  onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
+              <></>
             </button>
           ) : (
-            <button className="cw-send" onClick={submit} disabled={!canSend} title="Send" aria-label="Send message">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 19V5" />
-                <path d="m6 11 6-6 6 6" />
-              </svg>
+            <button  onClick={submit} disabled={!canSend} title="Send" aria-label="Send message">
+              <></>
             </button>
           )}
         </div>
@@ -1507,55 +1369,54 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   );
 
   return (
-    <main className={`atmos-ui cw-main${home ? ' cw-main--home' : ''}`}>
-      <div className="cw-topbar">
-        <div className="cw-topbar-left">
+    <main >
+      <div >
+        <div >
           {panelCollapsed && (
-            <button className="cw-iconbtn" onClick={onTogglePanel} title="Show chats" aria-label="Show chats">
+            <button  onClick={onTogglePanel} title="Show chats" aria-label="Show chats">
               <Icon name="collapse" size={19} />
             </button>
           )}
-          <span className="cw-title">{thread?.title || 'New chat'}</span>
+          <span >{thread?.title || 'New chat'}</span>
         </div>
-        <div className="cw-topbar-right">
+        <div >
           {/* the sidebar collapse button now lives in the chat panel's top bar (Claude-style) */}
-          <button className="cw-iconbtn" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
+          <button  onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
           </button>
         </div>
       </div>
 
       {home ? (
-        <div className="cw-home">
-          <div className="cw-home-stack">
-            <div className="cw-home-head">
-              <h1 className="cw-greeting" suppressHydrationWarning>
-                {greeting}, <span className="cw-greeting-name">{userName || USER_NAME}</span>
+        <div >
+          <div >
+            <div >
+              <h1  suppressHydrationWarning>
+                {greeting}, <span >{userName || USER_NAME}</span>
               </h1>
             </div>
             {composerEl}
             {/* capability CARDS — a premium, intentional grid (icon tile · label · mono tag · description)
                 built from STARTERS. They slide+fade away while typing and animate back when cleared;
                 hidden ones are non-interactive. Click prefills the composer. */}
-            <div className={`cw-suggest${(draft.trim() || sent) ? ' cw-suggest--hidden' : ''}`} aria-hidden={!!(draft.trim() || sent)}>
-              <div className="cw-suggest-eyebrow eyebrow">Start with</div>
-              <div className="cw-suggest-grid">
+            <div  aria-hidden={!!(draft.trim() || sent)}>
+              <div >Start with</div>
+              <div >
                 {STARTERS.map((s, i) => (
-                  <button key={s.label} type="button" className="cw-starter" style={{ transitionDelay: `${i * 45}ms` }}
+                  <button key={s.label} type="button"  
                     tabIndex={draft.trim() ? -1 : 0}
                     onClick={() => { setDraft(s.prompt); taRef.current?.focus(); }}>
-                    <span className="cw-starter-ic" aria-hidden="true">
-                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                        strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">{CHIP_ICONS[s.icon]}</svg>
+                    <span  aria-hidden="true">
+                      <></>
                     </span>
-                    <span className="cw-starter-body">
-                      <span className="cw-starter-top">
-                        <span className="cw-starter-label">{s.label}</span>
-                        <span className="cw-starter-tag mono">{s.tag}</span>
+                    <span >
+                      <span >
+                        <span >{s.label}</span>
+                        <span >{s.tag}</span>
                       </span>
-                      <span className="cw-starter-desc">{s.desc}</span>
+                      <span >{s.desc}</span>
                     </span>
-                    <Icon name="arrowR" size={16} className="cw-starter-arrow" aria-hidden="true" />
+                    <Icon name="arrowR" size={16}  aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -1564,11 +1425,11 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       ) : (
         <>
-          <div className="cw-scroll" ref={scrollRef} onScroll={onScroll}>
+          <div  ref={scrollRef} onScroll={onScroll}>
             {loading ? (
-              <div className="cw-loading"><span className="spin spin--sm" aria-hidden="true" />Loading…</div>
+              <div ><span  aria-hidden="true" />Loading…</div>
             ) : (
-              <div className="cw-messages">
+              <div >
             {messages.map((m, mi) => {
               if (m.role !== 'assistant') {
                 return (
@@ -1582,16 +1443,16 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               if (m.kind === 'investigation') {
                 const secs = (m.stages || []).reduce((mx, s) => Math.max(mx, s.t || 0), 0);
                 return (
-                  <div key={m.id} className="cw-msg cw-msg--assistant">
+                  <div key={m.id} >
                     <ThinkingBlock active={!!m.streaming} ms={m.thinkMs || secs * 1000} bodyClass="cw-think-body--inv">
-                      {m.reasoning ? <div className="cw-think-reason">{m.reasoning}</div> : null}
+                      {m.reasoning ? <div >{m.reasoning}</div> : null}
                       <RjrTimeline stages={m.stages || []} live={!!m.streaming} />
                       {!m.streaming && m.result ? <RjrDetails result={m.result} /> : null}
                     </ThinkingBlock>
                     {m.result && m.result.route !== 'chat' && m.result.answer ? (
                       <AnswerWithCharts text={m.result.answer} result={m.result} theme={theme} />
                     ) : null}
-                    {m.error ? <div className="cw-answer">⚠️ {m.error}</div> : null}
+                    {m.error ? <div >⚠️ {m.error}</div> : null}
                     {!m.streaming && (m.result?.answer || m.text) ? (
                       <MessageActions copyText={m.result?.answer || m.text} sources={null}
                         onRegenerate={onRegenerate ? () => onRegenerate(m.id) : null}
@@ -1628,7 +1489,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               const showRouteThought = isWorkTurn && !!routeTxt;
               const hasThinking = showRouteThought || !!reasonTxt || flowHasContent || hasSteps;
               return (
-                <div key={m.id} className="cw-msg cw-msg--assistant">
+                <div key={m.id} >
                   {/* ONE thinking block per turn. For a WORK turn its body reads top→bottom: the ROUTER's
                       decision-reasoning → the tool TIMELINE → the model's reasoning over the results. For
                       a deterministic-popup turn (a product-picker / scrape wizard) it's just the router
@@ -1646,7 +1507,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       liveText={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching…' : isWebTurn ? 'Searching the web…' : hasSteps ? 'Looking it up…' : 'Thinking…'}
                       doneText="Thought for" keepOpen={!!m.elicit}
                       tag={hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup') : ''}>
-                      {showRouteThought ? <div className="cw-think-reason cw-think-route">{m.routeThought}</div> : null}
+                      {showRouteThought ? <div >{m.routeThought}</div> : null}
                       {/* render the interleaved FLOW when it has real content — a PLAIN chat turn has a flow of
                           pure 'think' segments (no tool steps). Fall back to the bare timeline / reasoning. */}
                       {flowHasContent ? (
@@ -1659,26 +1520,24 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                           turn whose flow has only tool steps). When flowHasThink=true the reasoning is
                           already inside TurnFlow, so we skip it here to avoid rendering it twice. */}
                       {reasonTxt && !flowHasThink
-                        ? <div className={`cw-think-reason${hasSteps ? ' cw-think-reason--after' : ''}`}>{m.reasoning}</div> : null}
+                        ? <div >{m.reasoning}</div> : null}
                     </ThinkingBlock>
                   ) : null}
                   {m.text ? (
-                    <div className="cw-answer">
+                    <div >
                       <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} citations={m.citations} />
-                      {m.streaming ? <span className="cw-caret" aria-hidden="true" /> : null}
+                      {m.streaming ? <span  aria-hidden="true" /> : null}
                     </div>
                   ) : null}
                   {m.tokPerSec ? (
-                    <div className="cw-speed" title="Generation speed (≈ tokens per second)"
-                         style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', marginTop: '6px',
-                                  fontFamily: 'var(--font-mono, monospace)', fontSize: '11px', color: 'var(--ink-4, #93939f)' }}>
-                      <span aria-hidden="true" style={{ width: '5px', height: '5px', borderRadius: '50%',
-                            background: 'var(--success, #1d7a48)', display: 'inline-block' }} />
+                    <div  title="Generation speed (≈ tokens per second)"
+                         >
+                      <span aria-hidden="true"  />
                       {m.tokPerSec} tok/s
                     </div>
                   ) : null}
                   {m.widgets && m.widgets.length ? (
-                    <div className="cw-widgets">
+                    <div >
                       {m.widgets.map((w) => (
                         // composite key (message id + widget id): two threads can hold widgets with the
                         // SAME deterministic content-hash id, so keying on w.id alone let React reuse one

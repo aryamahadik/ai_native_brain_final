@@ -33,24 +33,24 @@
       if (pass) rows.push(Object.assign({ day: g.day }, i));
     }); });
     root.innerHTML =
-      '<div class="view__pad view__pad--wide" style="padding-left:0;padding-right:0">' +
-        '<div class="phead" style="padding:0 30px"><div class="phead__title"><div class="eyebrow">AUDIT</div><h1>Activity log</h1><div class="phead__sub"><span class="num">' + rows.length + '</span><span>events</span><span>·</span><span>immutable · timestamped</span></div></div>' +
+      '<div class="view__pad view__pad--wide">' +
+        '<div class="phead"><div class="phead__title"><div class="eyebrow">AUDIT</div><h1>Activity log</h1><div class="phead__sub"><span class="num">' + rows.length + '</span><span>events</span><span>·</span><span>immutable · timestamped</span></div></div>' +
           '<div class="row gap2"><button class="btn btn--icon btn--ghost" data-refresh title="Refresh">' + w.icon('refresh', 15) + '</button><button class="btn" data-export>' + w.icon('upload', 14) + 'Export log</button></div></div>' +
-        '<div style="padding:0 30px"><div class="row gap5" style="margin-bottom:12px">' +
-          '<div class="col gap1"><span class="metric__label">Events</span><span class="metric__value" style="font-size:20px">' + total + '</span></div>' +
-          '<div class="vline" style="height:30px"></div><div class="col gap1"><span class="metric__label">People</span><span class="metric__value" style="font-size:20px">' + pCount + '</span></div>' +
-          '<div class="vline" style="height:30px"></div><div class="col gap1"><span class="metric__label">Last activity</span><span class="strong mono" style="font-size:var(--t-sm)">' + esc(last) + '</span></div></div>' +
-          '<div class="search" style="width:320px;margin-bottom:12px;position:relative">' + w.icon('search', 14) + '<input class="input" data-aq placeholder="Search activity…" value="' + esc(AT.q) + '">' + (AT.q ? '<button class="btn btn--icon btn--ghost btn--sm" data-aqclear title="Clear search">' + w.icon('x', 12) + '</button>' : '') + '</div></div>' +
-        (rows.length ? '' : '<div class="empty" style="padding:32px 30px;color:var(--text-3);font-size:var(--t-sm)">No activity matches “' + esc(AT.q) + '”.</div>') +
+        '<div><div class="row gap5">' +
+          '<div class="col gap1"><span class="metric__label">Events</span><span class="metric__value">' + total + '</span></div>' +
+          '<div class="vline"></div><div class="col gap1"><span class="metric__label">People</span><span class="metric__value">' + pCount + '</span></div>' +
+          '<div class="vline"></div><div class="col gap1"><span class="metric__label">Last activity</span><span class="strong mono">' + esc(last) + '</span></div></div>' +
+          '<div class="search">' + w.icon('search', 14) + '<input class="input" data-aq placeholder="Search activity…" value="' + esc(AT.q) + '">' + (AT.q ? '<button class="btn btn--icon btn--ghost btn--sm" data-aqclear title="Clear search">' + w.icon('x', 12) + '</button>' : '') + '</div></div>' +
+        (rows.length ? '' : '<div class="empty">No activity matches “' + esc(AT.q) + '”.</div>') +
         (rows.length ?
-        '<div style="padding:0 30px"><table class="tbl tbl--card"><thead><tr><th style="width:48px"></th><th>Actor</th><th>Action</th><th>Type</th><th class="td-right">When</th></tr></thead><tbody>' +
+        '<div><table class="tbl tbl--card"><thead><tr><th></th><th>Actor</th><th>Action</th><th>Type</th><th class="td-right">When</th></tr></thead><tbody>' +
         rows.map(function (i, idx) {
           var k = KIND[i.kind];
-          return '<tr data-row="' + idx + '" style="cursor:pointer"><td><span class="empty__icon" style="width:28px;height:28px;border-style:solid;border-radius:0;color:var(--' + k[0] + ')">' + w.icon(k[1], 13) + '</span></td>' +
-            '<td style="width:170px">' + (i.who === 'system' ? '<span class="status" style="font-size:var(--t-sm)"><span class="brand__mark" style="width:20px;height:20px;border-radius:5px"><i style="width:8px;height:8px"></i></span>Atmos</span>' : '<span class="row gap2">' + U.avatar(S.member(i.who).name, { cls: 'avatar--sm' }) + '<span style="font-size:var(--t-sm);color:var(--text)">' + esc(S.member(i.who).name) + '</span></span>') + '</td>' +
-            '<td><span class="muted" style="font-size:var(--t-sm)">' + esc(i.verb) + '</span> <span style="font-size:var(--t-sm);color:var(--text)">' + esc(i.what) + '</span></td>' +
+          return '<tr data-row="' + idx + '"><td><span class="empty__icon">' + w.icon(k[1], 13) + '</span></td>' +
+            '<td>' + (i.who === 'system' ? '<span class="status"><span class="brand__mark"><i></i></span>Atmos</span>' : '<span class="row gap2">' + U.avatar(S.member(i.who).name, { cls: 'avatar--sm' }) + '<span>' + esc(S.member(i.who).name) + '</span></span>') + '</td>' +
+            '<td><span class="muted">' + esc(i.verb) + '</span> <span>' + esc(i.what) + '</span></td>' +
             '<td><span class="role-pill">' + i.kind + '</span></td>' +
-            '<td class="td-right mono faint" style="font-size:var(--t-xs);width:130px;white-space:nowrap">' + esc(i.day) + ' · ' + i.when + '</td></tr>';
+            '<td class="td-right mono faint">' + esc(i.day) + ' · ' + i.when + '</td></tr>';
         }).join('') + '</tbody></table></div>' : '') +
       '</div>';
     U.$('[data-export]', root) && U.$('[data-export]', root).addEventListener('click', function () { U.toast('Exported activity log'); });
@@ -64,24 +64,24 @@
     if (!i) return;
     var k = KIND[i.kind];
     var actor = i.who === 'system'
-      ? '<span class="status"><span class="brand__mark" style="width:22px;height:22px;border-radius:5px"><i style="width:9px;height:9px"></i></span>Atmos</span>'
-      : '<span class="row gap2">' + U.avatar(S.member(i.who).name, {}) + '<span style="color:var(--text)">' + esc(S.member(i.who).name) + '</span></span>';
+      ? '<span class="status"><span class="brand__mark"><i></i></span>Atmos</span>'
+      : '<span class="row gap2">' + U.avatar(S.member(i.who).name, {}) + '<span>' + esc(S.member(i.who).name) + '</span></span>';
     function field(label, val) {
-      return '<div style="display:flex;flex-direction:column;gap:4px;padding:12px 0;border-bottom:1px solid var(--line)">' +
-        '<div class="eyebrow">' + label + '</div><div style="font-size:var(--t-sm);color:var(--text)">' + val + '</div></div>';
+      return '<div>' +
+        '<div class="eyebrow">' + label + '</div><div>' + val + '</div></div>';
     }
     U.drawer({
       eyebrow: 'AUDIT EVENT',
       title: i.verb.charAt(0).toUpperCase() + i.verb.slice(1) + ' · ' + i.kind,
       body:
-        '<div class="row gap2" style="align-items:center;padding-bottom:12px;border-bottom:1px solid var(--line)">' +
-          '<span class="empty__icon" style="width:36px;height:36px;border-style:solid;border-radius:0;color:var(--' + k[0] + ')">' + w.icon(k[1], 16) + '</span>' +
-          '<div style="font-size:15px;letter-spacing:-.01em;color:var(--text-strong)">' + esc(i.what) + '</div></div>' +
+        '<div class="row gap2">' +
+          '<span class="empty__icon">' + w.icon(k[1], 16) + '</span>' +
+          '<div>' + esc(i.what) + '</div></div>' +
         field('Actor', actor) +
         field('Action', '<span class="muted">' + esc(i.verb) + '</span> ' + esc(i.what)) +
         field('Type', '<span class="role-pill">' + i.kind + '</span>') +
         field('When', '<span class="mono">' + esc(i.day) + ' · ' + i.when + '</span>') +
-        '<div style="padding-top:16px;color:var(--faint);font-size:var(--t-xs)">This entry is immutable and permanently timestamped.</div>'
+        '<div>This entry is immutable and permanently timestamped.</div>'
     });
   }
   w.SUBNAV = w.SUBNAV || {};

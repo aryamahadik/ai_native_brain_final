@@ -1,20 +1,9 @@
-/** Shared palette + helpers for investigation diagrams.
- *
- *  Canvas (react-force-graph) and recharts can't read CSS custom properties at
- *  draw time, so we resolve the design tokens to concrete values from the live
- *  document and hand those to the renderers. Resolution is cached and refreshed
- *  whenever the theme flips (data-theme) so charts track --accent / --ink / the
- *  status colors exactly like the rest of the product, in both dark and light.
- */
 
 export const INTEGRATIONS = [
   'jira', 'linear', 'github', 'gitlab', 'zendesk', 'intercom', 'slack', 'teams', 'notion',
   'confluence', 'figma', 'gdrive', 'stripe', 'amplitude', 'mixpanel', 'posthog', 'datadog', 'sentry',
 ];
 
-// Calm, cohesive categorical hues — golden-angle spread for maximum separation,
-// held at one restrained saturation/lightness so no single source shouts. Color
-// here only distinguishes sources; it never signals action (that stays --accent).
 export const INT_COLORS = Object.fromEntries(
   INTEGRATIONS.map((slug, i) => [slug, `hsl(${Math.round((i * 137.508) % 360)} 47% 62%)`]),
 );
@@ -62,7 +51,6 @@ function currentTheme() {
   return document.documentElement.getAttribute('data-theme') || 'dark';
 }
 
-/** Resolve the design tokens to concrete colors for the active theme (cached). */
 export function readTokens() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return FALLBACK;
   const theme = currentTheme();
@@ -102,7 +90,6 @@ export function withAlpha(color, alpha) {
   return c;
 }
 
-/** Token-resolved palette for recharts (re-read on each render so it tracks the theme). */
 export function chartPalette() {
   const t = readTokens();
   return {
@@ -124,14 +111,6 @@ export function intColor(integration) {
   return INT_COLORS[integration] || 'hsl(212 47% 62%)';
 }
 
-/* ── Chart type scale ─────────────────────────────────────────────────────────
-   recharts paints to SVG and can't read CSS custom properties at draw time, so —
-   exactly like color via chartPalette — the chart type sizes are resolved to the
-   app's scale ONCE here, and both chart files (lineCharts + catCharts) import this
-   so axis ticks, axis labels, the legend and the tooltip read at one size across
-   the whole report. Pinned to the app's --t-2xs (11) / --t-xs (12) / --t-sm (13)
-   so nothing falls below the smallest sanctioned size; numerics carry tabular-nums
-   wherever a figure appears so digits align in the narrow chat column. */
 export const CHART_FONTS = {
   tick: 11.5,     // axis ticks — a hair over --t-2xs for crispness in a 480px col
   axisLabel: 11,  // the y-axis title (e.g. "Records")

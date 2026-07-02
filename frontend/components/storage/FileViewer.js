@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import './storage.css';
 import { storageDownloadUrl } from '@/lib/storageApi';
 import { Button, IconButton, Icon } from '@/components/atmos-ui';
 
@@ -50,38 +49,38 @@ export default function FileViewer({ item, onClose, onOpenInStorage }) {
   }, [item.id, kind]);
 
   let body;
-  if (kind === 'image') body = <img className="st-vw-img" src={inlineUrl} alt={item.name} />;
-  else if (kind === 'pdf') body = <iframe className="st-vw-frame" src={inlineUrl} title={item.name} />;
-  else if (kind === 'video') body = <video className="st-vw-media" src={inlineUrl} controls autoPlay />;
-  else if (kind === 'audio') body = <div className="st-vw-audio-wrap"><audio src={inlineUrl} controls autoPlay /></div>;
+  if (kind === 'image') body = <></>;
+  else if (kind === 'pdf') body = <iframe  src={inlineUrl} title={item.name} />;
+  else if (kind === 'video') body = <video  src={inlineUrl} controls autoPlay />;
+  else if (kind === 'audio') body = <div ><audio src={inlineUrl} controls autoPlay /></div>;
   else if (kind === 'text') {
-    body = textErr ? <div className="st-vw-fallback">Couldn’t load this file’s text.</div>
-      : text == null ? <div className="st-vw-fallback">Loading…</div>
-        : <pre className="st-vw-text">{text}</pre>;
+    body = textErr ? <div >Couldn’t load this file’s text.</div>
+      : text == null ? <div >Loading…</div>
+        : <pre >{text}</pre>;
   } else {
     body = (
-      <div className="st-vw-fallback">
-        <div className="st-vw-fb-glyph">{(item.ext || item.file_kind || 'file').toUpperCase().slice(0, 4)}</div>
+      <div >
+        <div >{(item.ext || item.file_kind || 'file').toUpperCase().slice(0, 4)}</div>
         <p>{item.has_content
           ? 'This file type can’t preview in the browser — download it to open.'
           : 'This file’s content lives in its source section. Open it there for the full document.'}</p>
-        {item.preview ? <div className="st-vw-fb-preview">{item.preview}</div> : null}
+        {item.preview ? <div >{item.preview}</div> : null}
       </div>
     );
   }
 
   return (
-    <div className="atmos-ui st-vw-overlay" onClick={onClose}>
-      <div className="st-vw" onClick={(e) => e.stopPropagation()}>
-        <header className="st-vw-head">
-          <div className="st-vw-title" title={item.name}>{item.name}</div>
-          <div className="st-vw-actions">
+    <div  onClick={onClose}>
+      <div  onClick={(e) => e.stopPropagation()}>
+        <header >
+          <div  title={item.name}>{item.name}</div>
+          <div >
             {onOpenInStorage ? <Button size="sm" variant="ghost" onClick={() => onOpenInStorage(item)} title="Open in Storage">Open in Storage</Button> : null}
-            <a href={dlUrl} download={item.name} className="st-vw-dl btn btn--sm"><Icon name="upload" size={14} /> Download</a>
-            <IconButton variant="ghost" size="sm" icon="x" className="st-vw-x" onClick={onClose} aria-label="Close" />
+            <a href={dlUrl} download={item.name} ><Icon name="upload" size={14} /> Download</a>
+            <IconButton variant="ghost" size="sm" icon="x"  onClick={onClose} aria-label="Close" />
           </div>
         </header>
-        <div className="st-vw-body">{body}</div>
+        <div >{body}</div>
       </div>
     </div>
   );

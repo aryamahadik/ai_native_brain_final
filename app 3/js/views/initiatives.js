@@ -32,7 +32,7 @@
     return '<span class="ms__bars ms__bars--' + level.toLowerCase() + '">' + s + '</span>';
   }
   /* deterministic product token color so each product reads as its own thing */
-  function productDot(p) { return '<span class="ms__pdot" style="background:' + U.avColor(p) + '"></span>'; }
+  function productDot(p) { return '<span class="ms__pdot"></span>'; }
   /* the creative "spec strip" that replaces the old row of identical chips */
   function specStrip(it) {
     var o = S.member(it.owner);
@@ -74,7 +74,7 @@
     };
 
     root.innerHTML =
-      '<div class="view__pad view__pad--wide fade-in" style="padding-bottom:0">' +
+      '<div class="view__pad view__pad--wide fade-in">' +
         '<div class="phead"><div class="phead__title">' +
           '<div class="eyebrow">PRODUCT OPERATIONS</div>' +
           '<h1>Initiatives</h1>' +
@@ -91,13 +91,13 @@
         '</div></div>' +
 
         '<div class="filterbar">' +
-          '<div class="search grow" style="max-width:280px">' + w.icon('search', 14) + '<input class="input" data-f="q" placeholder="Search initiatives…" value="' + esc(LS.q) + '"></div>' +
+          '<div class="search grow">' + w.icon('search', 14) + '<input class="input" data-f="q" placeholder="Search initiatives…" value="' + esc(LS.q) + '"></div>' +
           sel('product', 'All products', S.state.products.map(function (p) { return { value: p, label: p }; })) +
           sel('stage', 'All stages', S.STAGES.map(function (s) { return { value: s, label: s }; })) +
           sel('owner', 'All owners', S.state.members.map(function (m) { return { value: m.id, label: m.name, avatar: m.name, sub: m.role }; })) +
           sel('type', 'All types', [{ value: 'Problem', label: 'Problem', dot: 'var(--danger)' }, { value: 'Opportunity', label: 'Opportunity', dot: 'var(--success)' }]) +
-          '<div class="row gap2" style="margin-left:4px"><label class="switch"><input type="checkbox" data-f="hasVal"' + (LS.hasVal ? ' checked' : '') + '><span class="switch__track"></span><span class="switch__thumb"></span></label><span class="faint" style="font-size:var(--t-xs)">Has validation</span></div>' +
-          '<button class="btn btn--sm btn--ghost" data-arch style="margin-left:auto">' + w.icon('archive', 14) + (LS.archived ? 'Active' : 'Archived (' + arch + ')') + '</button>' +
+          '<div class="row gap2"><label class="switch"><input type="checkbox" data-f="hasVal"' + (LS.hasVal ? ' checked' : '') + '><span class="switch__track"></span><span class="switch__thumb"></span></label><span class="faint">Has validation</span></div>' +
+          '<button class="btn btn--sm btn--ghost" data-arch>' + w.icon('archive', 14) + (LS.archived ? 'Active' : 'Archived (' + arch + ')') + '</button>' +
         '</div>' +
         '<div class="activefilters" data-chips></div>' +
         '<div data-listbody></div>' +
@@ -128,16 +128,16 @@
 
   function tableHtml(rows) {
     return '<table class="ini-tbl"><thead><tr>' +
-      '<th style="width:34%">Initiative</th><th>Phase</th><th class="td-right">Signals</th><th>Confidence</th><th>Team</th><th>Updated</th><th></th></tr></thead><tbody>' +
+      '<th>Initiative</th><th>Phase</th><th class="td-right">Signals</th><th>Confidence</th><th>Team</th><th>Updated</th><th></th></tr></thead><tbody>' +
       rows.map(function (it) {
         return '<tr data-open="' + it.id + '">' +
           '<td><div class="ini-name"><span class="ini-name__t">' + esc(it.name) + '</span>' +
             '<span class="ini-name__m"><span class="ent-code">' + iniCode(it) + '</span>' + (it.type === 'Problem' ? '<span class="dot dot--danger"></span>' : '<span class="dot dot--info"></span>') + metaLine(it) + (it.stale ? '<span class="dot dot--warn" title="Stale"></span>' : '') + '</span></div></td>' +
-          '<td><div class="col gap1">' + U.ladder(it.stageIdx, 5, true) + '<span class="label" style="letter-spacing:.08em">' + esc(it.stage) + '</span></div></td>' +
+          '<td><div class="col gap1">' + U.ladder(it.stageIdx, 5, true) + '<span class="label">' + esc(it.stage) + '</span></div></td>' +
           '<td class="td-right td-num muted">' + it.signals + '</td>' +
-          '<td><div class="ini-conf"><span class="ini-conf__n ' + confCls(it.conf) + '">' + it.conf.toFixed(2) + '</span><span class="bar ini-conf__bar"><span class="bar__fill" style="width:' + (it.conf * 100) + '%"></span></span></div></td>' +
+          '<td><div class="ini-conf"><span class="ini-conf__n ' + confCls(it.conf) + '">' + it.conf.toFixed(2) + '</span><span class="bar ini-conf__bar"><span class="bar__fill"></span></span></div></td>' +
           '<td>' + teamHtml(it) + '</td>' +
-          '<td class="mono faint" style="font-size:var(--t-xs)">' + esc(it.updated) + (it.updated === 'now' ? '' : ' ago') + '</td>' +
+          '<td class="mono faint">' + esc(it.updated) + (it.updated === 'now' ? '' : ' ago') + '</td>' +
           '<td class="td-right"><button class="btn btn--icon btn--ghost btn--sm rowmenu" data-rowmenu="' + it.id + '">' + w.icon('dots', 15) + '</button></td>' +
           '</tr>';
       }).join('') + '</tbody></table>';
@@ -146,24 +146,24 @@
   function kanbanHtml(rows) {
     return '<div class="kanban">' + S.STAGES.map(function (st) {
       var items = rows.filter(function (i) { return i.stage === st; });
-      return '<div class="kcol"><div class="kcol__head"><span class="kcol__dot" style="background:' + S.STAGE_DOT[st] + '"></span><span class="kcol__name">' + esc(st) + '</span><span class="kcol__n">' + items.length + '</span></div>' +
+      return '<div class="kcol"><div class="kcol__head"><span class="kcol__dot"></span><span class="kcol__name">' + esc(st) + '</span><span class="kcol__n">' + items.length + '</span></div>' +
         items.map(function (it) {
-          return '<div class="kcard" data-open="' + it.id + '"><div class="row between gap2"><span class="ini-name__m">' + (it.type === 'Problem' ? '<span class="dot dot--danger"></span>' : '<span class="dot dot--info"></span>') + esc(it.type) + '</span><span class="ini-conf__n ' + confCls(it.conf) + '" style="font-size:13px">' + it.conf.toFixed(2) + '</span></div>' +
+          return '<div class="kcard" data-open="' + it.id + '"><div class="row between gap2"><span class="ini-name__m">' + (it.type === 'Problem' ? '<span class="dot dot--danger"></span>' : '<span class="dot dot--info"></span>') + esc(it.type) + '</span><span class="ini-conf__n ' + confCls(it.conf) + '">' + it.conf.toFixed(2) + '</span></div>' +
             '<div class="kcard__t">' + esc(it.name) + '</div>' +
             '<div class="kcard__foot"><span class="ini-name__m"><span class="ent-code">' + iniCode(it) + '</span> · ' + esc(it.product) + '</span>' + teamHtml(it) + '</div></div>';
         }).join('') +
-        '<button class="btn btn--sm btn--ghost" data-newini style="justify-content:flex-start;width:100%;color:var(--text-3)">' + w.icon('plus', 14) + 'Add</button>' +
+        '<button class="btn btn--sm btn--ghost" data-newini>' + w.icon('plus', 14) + 'Add</button>' +
         '</div>';
     }).join('') + '</div>';
   }
 
   function graphEmpty() {
-    return '<div class="empty" style="padding:80px 24px"><div class="empty__icon">' + w.icon('node', 22) + '</div>' +
-      '<h3 style="font-size:16px">Initiative graph</h3><p style="max-width:420px">Relationships across initiatives, signals and entities render here. Open an initiative and visit <b class="strong">Validate</b> to see the live signal graph.</p>' +
+    return '<div class="empty"><div class="empty__icon">' + w.icon('node', 22) + '</div>' +
+      '<h3>Initiative graph</h3><p>Relationships across initiatives, signals and entities render here. Open an initiative and visit <b class="strong">Validate</b> to see the live signal graph.</p>' +
       '<a class="btn btn--pill" data-view="table" href="javascript:void 0">Back to table</a></div>';
   }
   function emptyState() {
-    return '<div class="empty"><div class="empty__icon">' + w.icon('star', 22) + '</div><h3 style="font-size:16px">Nothing matches these filters</h3><p>Adjust or clear the filters to see initiatives.</p><button class="btn btn--pill" data-clearf>Clear filters</button></div>';
+    return '<div class="empty"><div class="empty__icon">' + w.icon('star', 22) + '</div><h3>Nothing matches these filters</h3><p>Adjust or clear the filters to see initiatives.</p><button class="btn btn--pill" data-clearf>Clear filters</button></div>';
   }
 
   function wireList(root) {
@@ -234,7 +234,7 @@
           '<div class="row gap3"><div class="field grow"><span class="label">Impact</span>' + impactDD + '</div>' +
             '<div class="field grow"><span class="label">Owner</span>' + ownerDD + '</div></div>' +
           '<div class="field"><span class="label">Working problem statement</span><textarea class="textarea" data-ni="problem" rows="3" placeholder="What signal made you open this? The AI will refine it in Identify."></textarea></div>' +
-          '<div class="card card--frame" style="padding:11px 13px"><div class="row gap2"><span class="thinking"><i></i><i></i><i></i></span><span class="faint" style="font-size:var(--t-xs)">On submit, Identify will cluster related signals and draft an AI problem statement.</span></div></div>' +
+          '<div class="card card--frame"><div class="row gap2"><span class="thinking"><i></i><i></i><i></i></span><span class="faint">On submit, Identify will cluster related signals and draft an AI problem statement.</span></div></div>' +
         '</div>',
       foot: [
         U.el('<button class="btn btn--pill" data-close>Cancel</button>'),
@@ -289,13 +289,13 @@
       return i === 0 ? 'baseline' : (i === g.series.length - 1 ? 'latest' : 'reading ' + (i + 1));
     });
     return '<div class="lgraph"' + (opts.clickable && init ? ' data-ginit="' + init.id + '"' : '') + '>' +
-      '<div class="lgraph__top"><div style="min-width:0">' +
+      '<div class="lgraph__top"><div>' +
         '<div class="lgraph__metric">' + esc(g.label) + '</div>' +
         (opts.showFrom && init ? '<div class="lgraph__from">' + esc(init.name) + '</div>' : '<div class="lgraph__from mono">shipped ' + esc(g.shipped) + '</div>') +
-        '</div><span class="lgraph__delta" style="color:' + col + '">' + esc(g.delta) + '</span></div>' +
+        '</div><span class="lgraph__delta">' + esc(g.delta) + '</span></div>' +
       '<div class="lgraph__chart">' + U.spark(g.series, { w: 320, h: 78, color: col, interactive: true, format: fmt, labels: labels }) + '</div>' +
       '<div class="lgraph__foot"><span class="lgraph__base">' + esc(g.baseline) + ' ' + w.icon('arrowR', 11) + ' <b class="strong">' + esc(g.current) + '</b></span>' +
-        '<span class="lgraph__tag" style="color:' + col + '"><span class="dot" style="background:' + col + '"></span>' + (g.good ? 'improving' : 'regressing') + '</span></div>' +
+        '<span class="lgraph__tag"><span class="dot"></span>' + (g.good ? 'improving' : 'regressing') + '</span></div>' +
     '</div>';
   };
   function renderDetail(root, id) {
@@ -309,14 +309,14 @@
         '<div class="dhead">' +
           '<div class="dhead__top">' +
             '<div class="dhead__title">' +
-              '<a class="row gap1 faint" href="#/initiatives" style="font-size:var(--t-xs);margin-bottom:2px">' + w.icon('chevLeft', 13) + 'All initiatives</a>' +
+              '<a class="row gap1 faint" href="#/initiatives">' + w.icon('chevLeft', 13) + 'All initiatives</a>' +
               '<div class="dhead__name">' + esc(it.name) + '</div>' +
               specStrip(it) +
             '</div>' +
             '<div class="dhead__stats">' +
               '<div class="dstat dstat--link" data-drill="signals" title="Open these signals in Data"><span class="dstat__l">Signals ' + w.icon('arrowR', 10) + '</span><span class="dstat__v">' + it.signals + '</span></div>' +
-              '<div class="dstat"><span class="dstat__l">Confidence</span><span class="dstat__v" style="color:var(--accent)">' + it.conf.toFixed(2) + '</span></div>' +
-              '<div class="dstat"><span class="dstat__l">Phase</span><span class="dstat__v" style="font-size:13px;align-self:flex-start;margin-top:3px">' + U.ladder(it.stageIdx, 5, true) + '</span></div>' +
+              '<div class="dstat"><span class="dstat__l">Confidence</span><span class="dstat__v">' + it.conf.toFixed(2) + '</span></div>' +
+              '<div class="dstat"><span class="dstat__l">Phase</span><span class="dstat__v">' + U.ladder(it.stageIdx, 5, true) + '</span></div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -344,12 +344,12 @@
   var PANEWIRE = {};
 
   /* --- Overview --- */
-  function stat(label, val, mod) { return '<div class="col gap1"><span class="metric__label">' + label + '</span><span class="metric__value ' + (mod ? 'metric__value--' + mod : '') + '" style="font-size:23px">' + val + '</span></div>'; }
+  function stat(label, val, mod) { return '<div class="col gap1"><span class="metric__label">' + label + '</span><span class="metric__value ' + (mod ? 'metric__value--' + mod : '') + '">' + val + '</span></div>'; }
   /* in-system clickable helpers — reuse the dashboard kpi() row + the existing .dstat--link affordance */
   function drillAttr(ctx) { return "data-drillctx='" + JSON.stringify(ctx).replace(/'/g, '&#39;') + "'"; }
   function delta(txt, bad) { var dir = /^\s*[-−↓]/.test(txt) ? 'arrowDn' : 'arrowUp'; return '<span class="delta delta--' + (bad ? 'down' : 'up') + '">' + w.icon(dir, 11) + txt + '</span>'; }
   function kpiLink(l, v, ctx, mod, sub) { return '<div class="kpi' + (ctx ? ' kpi--link' : '') + '"' + (ctx ? ' ' + drillAttr(ctx) : '') + '><span class="kpi__l">' + l + (ctx ? ' ' + w.icon('arrowR', 10) : '') + '</span><span class="kpi__v ' + (mod ? 'kpi__v--' + mod : '') + '">' + v + '</span>' + (sub || '') + '</div>'; }
-  function lstat(label, val, ctx, mod) { return '<div class="col gap1 lstat" ' + drillAttr(ctx) + '><span class="metric__label">' + label + ' ' + w.icon('arrowR', 10) + '</span><span class="metric__value ' + (mod ? 'metric__value--' + mod : '') + '" style="font-size:23px">' + val + '</span></div>'; }
+  function lstat(label, val, ctx, mod) { return '<div class="col gap1 lstat" ' + drillAttr(ctx) + '><span class="metric__label">' + label + ' ' + w.icon('arrowR', 10) + '</span><span class="metric__value ' + (mod ? 'metric__value--' + mod : '') + '">' + val + '</span></div>'; }
   function drillWire(box, it) {
     U.$$('[data-drillctx]', box).forEach(function (b) { b.addEventListener('click', function (e) { e.stopPropagation(); var ctx; try { ctx = JSON.parse(this.getAttribute('data-drillctx')); } catch (_) { return; } w.openDataFor && w.openDataFor(ctx); }); });
     U.$$('[data-scraped]', box).forEach(function (b) { b.addEventListener('click', function (e) { e.stopPropagation(); scrapedDrawer(it); }); });
@@ -358,9 +358,9 @@
   function scrapedDrawer(it) {
     var e = it._metrics.external;
     U.drawer({ eyebrow: 'EXTERNAL · WEB SCRAPING', title: e.label + ' · ' + e.value, wide: true, body:
-      '<p class="faint" style="font-size:var(--t-xs);margin-bottom:8px;line-height:1.6">Harvested from public web sources by the scraping agents. <b class="strong">' + esc(e.delta) + '</b>. Each mention links out to its source.</p>' +
-      e.scraped.map(function (m) { return '<a class="extrow" href="' + m.url + '" target="_blank" rel="noopener">' + U.brandLogo(m.site, 20) + '<div class="extrow__main"><div class="extrow__top"><span class="strong" style="font-size:var(--t-sm)">' + esc(m.handle) + '</span><span class="extrow__when">' + m.when + ' ago</span></div><div class="extrow__txt">' + esc(m.text) + '</div></div><span class="extrow__go">' + w.icon('arrowR', 13) + '</span></a>'; }).join('') +
-      '<button class="btn btn--sm" style="margin-top:14px" data-scrapeddata>See all ' + e.value + ' in Data ' + w.icon('arrowR', 12) + '</button>',
+      '<p class="faint">Harvested from public web sources by the scraping agents. <b class="strong">' + esc(e.delta) + '</b>. Each mention links out to its source.</p>' +
+      e.scraped.map(function (m) { return '<a class="extrow" href="' + m.url + '" target="_blank" rel="noopener">' + U.brandLogo(m.site, 20) + '<div class="extrow__main"><div class="extrow__top"><span class="strong">' + esc(m.handle) + '</span><span class="extrow__when">' + m.when + ' ago</span></div><div class="extrow__txt">' + esc(m.text) + '</div></div><span class="extrow__go">' + w.icon('arrowR', 13) + '</span></a>'; }).join('') +
+      '<button class="btn btn--sm" data-scrapeddata>See all ' + e.value + ' in Data ' + w.icon('arrowR', 12) + '</button>',
       onMount: function (d, close) { var b = U.$('[data-scrapeddata]', d); if (b) b.addEventListener('click', function () { close(); w.openDataFor(e.drill); }); } });
   }
   function paneOverview(it) {
@@ -369,23 +369,23 @@
     var M = it._metrics, ns = M.northstar, corrN = validateData(it).corr.length;
     return '<div class="fade-in">' +
       /* metric row — reuses the dashboard .kpis component (flat, hairline-divided). One orange hero = north star. */
-      '<div class="kpis kpis--hero" style="margin-bottom:22px">' +
+      '<div class="kpis kpis--hero">' +
         kpiLink('North star · ' + ns.label, ns.value, ns.drill, 'accent', delta(ns.delta, ns.bad)) +
         M.internal.slice(0, 3).map(function (m) { return kpiLink(m.label, m.value, m.drill, '', delta(m.delta, m.bad)); }).join('') +
         '<div class="kpi kpi--link" data-scraped><span class="kpi__l">' + esc(M.external.label) + ' ' + w.icon('arrowR', 10) + '</span><span class="kpi__v">' + M.external.value + '</span>' + delta(M.external.delta, true) + '</div>' +
       '</div>' +
-      '<div class="detail-grid"><div class="col" style="gap:0">' +
+      '<div class="detail-grid"><div class="col">' +
         '<div class="block-card">' +
         bblock('THE PROBLEM', 'What we\'re solving', '<p class="lead">' + esc(it.problem) + '</p>') +
         bblock('CURRENT DIRECTION', 'Working solution',
           '<div class="hcard hcard--current"><div class="row between"><div class="hcard__t">' + esc(cur.t) + '</div><span class="chip chip--accent chip--mono">CURRENT</span></div>' +
-          '<div class="row gap3 faint" style="font-size:var(--t-xs)"><span>Effort ' + cur.effort + '</span><span>·</span><span>targets ' + esc(cur.impact.metric) + '</span><span>·</span><span>' + cur.impact.current + ' → ' + cur.impact.target + '</span></div></div>') +
+          '<div class="row gap3 faint"><span>Effort ' + cur.effort + '</span><span>·</span><span>targets ' + esc(cur.impact.metric) + '</span><span>·</span><span>' + cur.impact.current + ' → ' + cur.impact.target + '</span></div></div>') +
         bblock('NEXT BEST ACTIONS', 'What to do now',
           ['Clear the blocked tasks in Act', 'Confirm the anchored hypothesis with one more source', 'Assign an owner to the open Decide candidate'].map(function (a, i) {
-            return '<div class="row gap3" style="padding:9px 0;border-bottom:1px solid var(--hairline)"><span class="num faint" style="font-size:var(--t-xs)">0' + (i + 1) + '</span><span style="font-size:var(--t-sm);color:var(--text)">' + a + '</span></div>';
+            return '<div class="row gap3"><span class="num faint">0' + (i + 1) + '</span><span>' + a + '</span></div>';
           }).join('')) +
         '</div>' +
-        '<div class="row gap2" style="margin-top:14px"><button class="btn btn--accent btn--pill" data-goto="Act">Open the Act board ' + w.icon('arrowR', 14) + '</button><button class="btn btn--pill" data-goto="Validate">Review validation</button></div>' +
+        '<div class="row gap2"><button class="btn btn--accent btn--pill" data-goto="Act">Open the Act board ' + w.icon('arrowR', 14) + '</button><button class="btn btn--pill" data-goto="Validate">Review validation</button></div>' +
       '</div>' +
       '<div class="drail">' +
         '<div class="drail-card">' +
@@ -396,11 +396,11 @@
           lstat('Relationships', corrN, { label: 'Relationships', count: corrN, type: 'metric' }) +
           lstat('Solutions', it._sol.length, { label: 'Solution candidates', count: it._sol.length, type: 'entity' }) +
           lstat('Tasks in Act', actModel(it).tasks.filter(function (t) { return !t.canceled; }).length, { label: 'Act tasks', count: actModel(it).tasks.length, type: 'document' }) + '</div></div>' +
-        '<div class="drail__card" style="text-align:center"><span class="eyebrow">CONFIDENCE</span>' + U.gauge(it.conf, { size: 150, stroke: 9, label: 'GROUNDED' }) + '<div class="faint" style="font-size:var(--t-xs);margin-top:4px">' + anchored + ' of ' + it._hyp.length + ' hypotheses anchored</div></div>' +
+        '<div class="drail__card"><span class="eyebrow">CONFIDENCE</span>' + U.gauge(it.conf, { size: 150, stroke: 9, label: 'GROUNDED' }) + '<div class="faint">' + anchored + ' of ' + it._hyp.length + ' hypotheses anchored</div></div>' +
         '<div class="drail__card"><span class="eyebrow">TEAM</span>' +
-          [['Owner', it.owner], ['Assignee', it.assignee]].filter(function (r) { return r[1]; }).map(function (r) { return '<div class="tk__row person-row" data-person="' + r[1] + '" style="padding:6px 4px;margin:0 -4px;cursor:pointer"><span class="tk__k">' + r[0] + '</span><span class="row gap2">' + U.avatar(S.member(r[1]).name, { cls: 'avatar--sm' }) + '<span style="font-size:var(--t-sm)">' + esc(S.member(r[1]).name) + '</span></span></div>'; }).join('') + '</div>' +
+          [['Owner', it.owner], ['Assignee', it.assignee]].filter(function (r) { return r[1]; }).map(function (r) { return '<div class="tk__row person-row" data-person="' + r[1] + '"><span class="tk__k">' + r[0] + '</span><span class="row gap2">' + U.avatar(S.member(r[1]).name, { cls: 'avatar--sm' }) + '<span>' + esc(S.member(r[1]).name) + '</span></span></div>'; }).join('') + '</div>' +
         '<div class="drail__card"><span class="eyebrow">RECENT</span>' +
-          [['accent', 'Advanced to ' + it.stage, '2h'], ['', 'Hypothesis anchored', '5h'], ['', 'New signal cluster', '1d']].map(function (a) { return '<div class="row gap2 rlink" data-href="#/activity" style="padding:6px 4px;margin:0 -4px"><span class="dot ' + (a[0] ? 'dot--' + a[0] : '') + '" style="margin-top:6px"></span><div style="font-size:var(--t-xs);color:var(--text-2)">' + a[1] + '<div class="mono faint" style="font-size:9px">' + a[2] + ' ago</div></div><span class="rlink__a" style="margin-left:auto;align-self:center">' + w.icon('arrowR', 11) + '</span></div>'; }).join('') + '</div>' +
+          [['accent', 'Advanced to ' + it.stage, '2h'], ['', 'Hypothesis anchored', '5h'], ['', 'New signal cluster', '1d']].map(function (a) { return '<div class="row gap2 rlink" data-href="#/activity"><span class="dot ' + (a[0] ? 'dot--' + a[0] : '') + '"></span><div>' + a[1] + '<div class="mono faint">' + a[2] + ' ago</div></div><span class="rlink__a">' + w.icon('arrowR', 11) + '</span></div>'; }).join('') + '</div>' +
         '</div>' +
       '</div></div></div>';
   }
@@ -411,30 +411,30 @@
   function clusterCard(it, c) {
     var i = it._clusters.indexOf(c);
     var sevCol = c.severity === 'High' ? 'danger' : c.severity === 'Medium' ? 'warn' : 'text-3';
-    return '<div class="cluster" data-cluster="' + i + '" style="gap:11px">' +
-      '<div class="cluster__head" style="align-items:flex-start"><div class="col gap1"><span class="cluster__t">' + (c.related ? '<span class="dot dot--accent"></span>' : '<span class="dot"></span>') + esc(c.title) + '</span>' +
+    return '<div class="cluster" data-cluster="' + i + '">' +
+      '<div class="cluster__head"><div class="col gap1"><span class="cluster__t">' + (c.related ? '<span class="dot dot--accent"></span>' : '<span class="dot"></span>') + esc(c.title) + '</span>' +
         '<span class="ini-name__m">' + esc(c.signals) + '</span></div>' +
         '<div class="row gap2 none">' + (c.kind === 'statement'
-          ? '<span class="chip chip--mono" style="color:var(--text-3)" title="Stays in Identify as context">' + w.icon('eye', 11) + ' STATEMENT</span>'
-          : '<span class="chip chip--mono" style="color:var(--text-strong);border-color:var(--frame)" title="Moves to Validate as a linked signal">' + w.icon('arrowR', 11) + ' TO VALIDATE</span>') +
-        '<span class="chip chip--mono" style="color:var(--' + sevCol + ');border-color:var(--' + sevCol + ')"><span class="dot dot--' + (sevCol === 'text-3' ? '' : sevCol) + '"></span>' + c.severity.toUpperCase() + '</span></div></div>' +
-      '<div class="row between" style="border-top:1px solid var(--hairline);padding-top:10px">' +
+          ? '<span class="chip chip--mono" title="Stays in Identify as context">' + w.icon('eye', 11) + ' STATEMENT</span>'
+          : '<span class="chip chip--mono" title="Moves to Validate as a linked signal">' + w.icon('arrowR', 11) + ' TO VALIDATE</span>') +
+        '<span class="chip chip--mono"><span class="dot dot--' + (sevCol === 'text-3' ? '' : sevCol) + '"></span>' + c.severity.toUpperCase() + '</span></div></div>' +
+      '<div class="row between">' +
         '<div class="row gap5"><div class="col gap1"><span class="metric__label">Records</span><span class="num strong">' + c.count + '</span></div>' +
         '<div class="col gap1"><span class="metric__label">Frequency</span><span class="num strong">' + c.freq + '</span></div>' +
-        '<div class="col gap1"><span class="metric__label">Trend</span><span class="num strong" style="color:var(--danger)">' + c.trend + '</span></div>' +
-        '<div class="col gap1"><span class="metric__label">First → last</span><span class="num strong" style="font-size:var(--t-xs)">' + c.first + ' → ' + c.last + '</span></div></div>' +
-        '<div class="row gap3"><span class="cluster__bars" title="7-day trend">' + c.bars.map(function (b) { return '<i style="height:' + (b + 3) + 'px"></i>'; }).join('') + '</span>' +
+        '<div class="col gap1"><span class="metric__label">Trend</span><span class="num strong">' + c.trend + '</span></div>' +
+        '<div class="col gap1"><span class="metric__label">First → last</span><span class="num strong">' + c.first + ' → ' + c.last + '</span></div></div>' +
+        '<div class="row gap3"><span class="cluster__bars" title="7-day trend">' + c.bars.map(function (b) { return '<i></i>'; }).join('') + '</span>' +
         '<button class="btn btn--sm" data-viewall="' + i + '">View records ' + w.icon('arrowR', 12) + '</button></div></div></div>';
   }
   /* A labelled box holding a stacked cluster list (one box, hairline dividers). */
   function clusterBox(it, title, sub, list, seg) {
-    return '<div class="block block--box" style="margin-bottom:18px">' +
+    return '<div class="block block--box">' +
       '<div class="block__head"><h3>' + title + '</h3><span class="tab__count">' + list.length + '</span>' +
         (seg || '') +
-        (sub ? '<span class="grow"></span><span class="faint" style="font-size:var(--t-xs)">' + sub + '</span>' : '') + '</div>' +
+        (sub ? '<span class="grow"></span><span class="faint">' + sub + '</span>' : '') + '</div>' +
       (list.length
         ? '<div class="cluster-list">' + list.map(function (c) { return clusterCard(it, c); }).join('') + '</div>'
-        : '<p class="faint" style="font-size:var(--t-xs);margin:0">No clusters in this group yet.</p>') +
+        : '<p class="faint">No clusters in this group yet.</p>') +
       '</div>';
   }
   function paneIdentify(it) {
@@ -451,7 +451,7 @@
     if (isPre) {
       /* Pre-initiative: the raw clusters Atmos formed before this initiative existed — one flat bar list. */
       body = phaseSeg +
-        '<p class="faint" style="font-size:var(--t-xs);margin:-6px 0 14px;line-height:1.5">Signals Atmos clustered <b class="strong">before this initiative was created</b> — the evidence that surfaced the problem.</p>' +
+        '<p class="faint">Signals Atmos clustered <b class="strong">before this initiative was created</b> — the evidence that surfaced the problem.</p>' +
         '<div class="cluster-list">' + it._clusters.map(function (c) { return clusterCard(it, c); }).join('') + '</div>';
     } else {
       /* Post-initiative: nested solution|statement toggle, each split into Related / Other signal-cluster boxes. */
@@ -463,21 +463,21 @@
         '<button class="seg__item ' + (isSol ? 'seg__item--active' : '') + '" data-ikind="solution">Solutions &amp; tasks</button>' +
         '<button class="seg__item ' + (!isSol ? 'seg__item--active' : '') + '" data-ikind="statement">Statements</button></span>';
       body = phaseSeg +
-        '<p class="faint" style="font-size:var(--t-xs);margin:-6px 0 14px;line-height:1.5">' + (isSol
+        '<p class="faint">' + (isSol
           ? 'Actionable clusters captured after creation. These <b class="strong">move to Validate</b> as signals you score against hypotheses.'
           : 'Qualitative claims and sentiment captured after creation. These <b class="strong">stay in Identify</b> as context — they don’t become scored signals.') + '</p>' +
         clusterBox(it, 'Related signal clusters', 'tie back to this initiative', related, kindSeg) +
         clusterBox(it, 'Non-related signal clusters', 'newly surfaced, not yet linked', other, kindSeg);
     }
-    return '<div class="detail-grid"><div class="col" style="gap:0">' +
-      '<div class="ai-statement"><div class="row gap2" style="margin-bottom:8px"><span class="eyebrow">AI PROBLEM STATEMENT</span><span class="thinking"><i></i><i></i><i></i></span></div>' +
-      '<p class="lead" style="color:var(--text)">' + esc(it.problem) + '</p>' +
-      '<div class="row gap2" style="margin-top:10px"><span class="chip chip--mono">SYNTHESIZED FROM ' + it.signals + ' SIGNALS</span><span class="chip chip--mono">4 SOURCES</span></div></div>' +
+    return '<div class="detail-grid"><div class="col">' +
+      '<div class="ai-statement"><div class="row gap2"><span class="eyebrow">AI PROBLEM STATEMENT</span><span class="thinking"><i></i><i></i><i></i></span></div>' +
+      '<p class="lead">' + esc(it.problem) + '</p>' +
+      '<div class="row gap2"><span class="chip chip--mono">SYNTHESIZED FROM ' + it.signals + ' SIGNALS</span><span class="chip chip--mono">4 SOURCES</span></div></div>' +
       body + '</div>' +
       '<div class="drail"><div class="drail-card">' +
         '<div class="drail__card"><span class="eyebrow">SIGNAL SUMMARY</span><div class="statgrid">' + lstat('Captured', it.signals, { label: it.name, count: it.signals, type: 'signals' }) + lstat('Clusters', it._clusters.length, { label: 'Signal clusters', count: it._clusters.length, type: 'signal' }) + lstat('→ Validate', sols.length, { label: 'Solution/task clusters', count: sols.length, type: 'signal' }) + lstat('Statements', stmts.length, { label: 'Statement clusters', count: stmts.length, type: 'signal' }) + '</div></div>' +
-        '<div class="drail__card"><span class="eyebrow">SOURCE MIX</span>' + mix.map(function (m, i) { return '<div class="rlink" ' + drillAttr({ label: m[0] + ' signals', count: Math.round(it.signals * m[1] / 100), type: 'signal' }) + ' style="padding:6px 4px;margin:0 -4px"><div class="row between" style="font-size:var(--t-xs);color:var(--text-2);margin-bottom:3px"><span class="row gap2">' + U.brandLogo(m[0], 14) + m[0] + '</span><span class="row gap1"><span class="mono">' + m[1] + '%</span><span class="rlink__a">' + w.icon('arrowR', 10) + '</span></span></div><div class="bar"><div class="bar__fill" style="width:' + m[1] + '%;background:' + (i === 0 ? 'var(--accent)' : 'var(--fill-2)') + '"></div></div></div>'; }).join('') + '</div>' +
-        '<div class="drail__card"><div class="row gap2"><span class="thinking"><i></i><i></i><i></i></span><span class="faint" style="font-size:var(--t-xs)">Atmos clusters every new signal into a <b class="strong">solution/task</b> or a <b class="strong">statement</b>. Only solution/task clusters flow to Validate as signals.</span></div></div>' +
+        '<div class="drail__card"><span class="eyebrow">SOURCE MIX</span>' + mix.map(function (m, i) { return '<div class="rlink" ' + drillAttr({ label: m[0] + ' signals', count: Math.round(it.signals * m[1] / 100), type: 'signal' }) + '><div class="row between"><span class="row gap2">' + U.brandLogo(m[0], 14) + m[0] + '</span><span class="row gap1"><span class="mono">' + m[1] + '%</span><span class="rlink__a">' + w.icon('arrowR', 10) + '</span></span></div><div class="bar"><div class="bar__fill"></div></div></div>'; }).join('') + '</div>' +
+        '<div class="drail__card"><div class="row gap2"><span class="thinking"><i></i><i></i><i></i></span><span class="faint">Atmos clusters every new signal into a <b class="strong">solution/task</b> or a <b class="strong">statement</b>. Only solution/task clusters flow to Validate as signals.</span></div></div>' +
       '</div></div></div>';
   }
   PANEWIRE.Identify = function (box, it) {
@@ -490,8 +490,8 @@
     U.drawer({
       eyebrow: 'CLUSTER · ' + cluster.count + ' RECORDS', title: cluster.title, wide: true,
       body: '<table class="tbl"><thead><tr><th>ID</th><th>Source</th><th>Detail</th><th>When</th></tr></thead><tbody>' +
-        recs.map(function (r) { return '<tr><td class="mono faint" style="font-size:var(--t-xs)">' + r.id + '</td><td><span class="status"><span class="dot dot--info"></span>' + r.src + '</span></td><td style="font-size:var(--t-sm)">' + esc(r.t) + '</td><td class="mono faint" style="font-size:var(--t-xs)">' + r.when + ' ago</td></tr>'; }).join('') +
-        '</tbody></table><div class="row between" style="margin-top:14px"><span class="faint" style="font-size:var(--t-xs)">Showing 8 of ' + cluster.count + '</span><div class="row gap2"><button class="btn btn--sm">Prev</button><button class="btn btn--sm">Next</button></div></div>'
+        recs.map(function (r) { return '<tr><td class="mono faint">' + r.id + '</td><td><span class="status"><span class="dot dot--info"></span>' + r.src + '</span></td><td>' + esc(r.t) + '</td><td class="mono faint">' + r.when + ' ago</td></tr>'; }).join('') +
+        '</tbody></table><div class="row between"><span class="faint">Showing 8 of ' + cluster.count + '</span><div class="row gap2"><button class="btn btn--sm">Prev</button><button class="btn btn--sm">Next</button></div></div>'
     });
   }
 
@@ -544,24 +544,24 @@
   }
   function hypothesisList(it) {
     var anchored = it._hyp.filter(function (h) { return h.anchored; }).length;
-    return '<div class="block__head"><h3 style="font-size:var(--t-subtitle)">Hypotheses</h3><span class="tab__count">' + it._hyp.length + '</span>' +
-      '<span class="grow"></span><span class="faint" style="font-size:var(--t-xs);margin-right:8px">' + anchored + ' anchored</span>' +
+    return '<div class="block__head"><h3>Hypotheses</h3><span class="tab__count">' + it._hyp.length + '</span>' +
+      '<span class="grow"></span><span class="faint">' + anchored + ' anchored</span>' +
       '<button class="btn btn--sm" data-vgraph>' + w.icon('share', 13) + 'Signal graph</button>' +
       '<button class="btn btn--sm" data-addhyp>' + w.icon('plus', 13) + 'Add</button></div>' +
-      '<p class="faint" style="font-size:var(--t-xs);margin:-4px 0 14px">Each hypothesis is a possible cause. Open one to see the signals that support or contradict it.</p>' +
+      '<p class="faint">Each hypothesis is a possible cause. Open one to see the signals that support or contradict it.</p>' +
       '<div class="hyplist">' + it._hyp.map(function (h, i) {
         var L = validateData(it).link[i] || { for: [], against: [] };
         return '<div class="hyprow" data-hyp="' + i + '">' +
           '<span class="hyprow__rank">' + (h.anchored ? w.icon('star', 15) : ('H' + (i + 1))) + '</span>' +
           '<div class="hyprow__main"><div class="hyprow__t">' + esc(h.t) + '</div>' +
             '<div class="hyprow__m"><span class="ent-code">' + hypCode(i) + '</span>' + (h.anchored ? '<span class="chip chip--accent chip--mono">ANCHORED</span>' : '') + '<span>' + L.for.length + ' supporting</span><span>·</span><span>' + L.against.length + ' against</span></div></div>' +
-          '<div class="hyprow__bar"><span class="metric__label" style="display:block;margin-bottom:3px">confidence</span><div class="bar"><div class="bar__fill" style="width:' + (h.conf * 100) + '%"></div></div></div>' +
-          '<div class="hyprow__score"><span class="ini-conf__n ' + confCls(h.conf) + '" style="font-size:20px">' + h.conf.toFixed(2) + '</span><span class="metric__label">R ' + (h.conf * 10).toFixed(1) + '</span></div>' +
+          '<div class="hyprow__bar"><span class="metric__label">confidence</span><div class="bar"><div class="bar__fill"></div></div></div>' +
+          '<div class="hyprow__score"><span class="ini-conf__n ' + confCls(h.conf) + '">' + h.conf.toFixed(2) + '</span><span class="metric__label">R ' + (h.conf * 10).toFixed(1) + '</span></div>' +
           '<span class="hyprow__chev">' + w.icon('chevRight', 16) + '</span></div>';
       }).join('') +
-      '<div class="hyprow" data-hyp="unrelated" style="background:var(--bg-elev)"><span class="hyprow__rank">' + w.icon('inbox', 15) + '</span>' +
-        '<div class="hyprow__main"><div class="hyprow__t" style="color:var(--text-2)">Unrelated post-initiative proposed solution</div><div class="hyprow__m"><span>' + unrelatedSignals(it).length + ' signals</span><span>·</span><span>don’t map to any hypothesis yet</span></div></div>' +
-        '<div class="hyprow__bar"></div><div class="hyprow__score"><span class="num strong" style="font-size:20px;color:var(--text-3)">' + unrelatedSignals(it).length + '</span><span class="metric__label">unsorted</span></div>' +
+      '<div class="hyprow" data-hyp="unrelated"><span class="hyprow__rank">' + w.icon('inbox', 15) + '</span>' +
+        '<div class="hyprow__main"><div class="hyprow__t">Unrelated post-initiative proposed solution</div><div class="hyprow__m"><span>' + unrelatedSignals(it).length + ' signals</span><span>·</span><span>don’t map to any hypothesis yet</span></div></div>' +
+        '<div class="hyprow__bar"></div><div class="hyprow__score"><span class="num strong">' + unrelatedSignals(it).length + '</span><span class="metric__label">unsorted</span></div>' +
         '<span class="hyprow__chev">' + w.icon('chevRight', 16) + '</span></div>' +
       '</div>';
   }
@@ -575,11 +575,11 @@
     return it._unrel;
   }
   function unrelatedPage(it) {
-    return '<div class="fade-in"><button class="btn btn--sm btn--ghost" data-vback style="margin-bottom:14px;padding-left:6px">' + w.icon('chevLeft', 14) + 'All hypotheses</button>' +
-      '<div class="block__head"><h3 style="font-size:var(--t-subtitle)">Unrelated post-initiative proposed solution</h3><span class="tab__count">' + unrelatedSignals(it).length + '</span><span class="grow"></span><span class="chip chip--mono"><span class="dot"></span>UNSORTED</span></div>' +
-      '<p class="faint" style="font-size:var(--t-xs);margin:-4px 0 14px">Captured signals the agent could not map to a hypothesis. Create a task from one, or dismiss it as noise.</p>' +
+    return '<div class="fade-in"><button class="btn btn--sm btn--ghost" data-vback>' + w.icon('chevLeft', 14) + 'All hypotheses</button>' +
+      '<div class="block__head"><h3>Unrelated post-initiative proposed solution</h3><span class="tab__count">' + unrelatedSignals(it).length + '</span><span class="grow"></span><span class="chip chip--mono"><span class="dot"></span>UNSORTED</span></div>' +
+      '<p class="faint">Captured signals the agent could not map to a hypothesis. Create a task from one, or dismiss it as noise.</p>' +
       '<table class="tbl"><thead><tr><th>Signal</th><th>Source</th><th>When</th><th></th></tr></thead><tbody>' +
-      unrelatedSignals(it).map(function (s, i) { return '<tr><td><span class="strong" style="font-size:var(--t-sm)">' + esc(s.label) + '</span></td><td><span class="status" style="font-size:var(--t-xs)">' + (SRC_ICON[s.source] || '📄') + ' ' + s.source + '</span></td><td class="mono faint" style="font-size:var(--t-xs)">' + s.when + ' ago</td>' +
+      unrelatedSignals(it).map(function (s, i) { return '<tr><td><span class="strong">' + esc(s.label) + '</span></td><td><span class="status">' + (SRC_ICON[s.source] || '📄') + ' ' + s.source + '</span></td><td class="mono faint">' + s.when + ' ago</td>' +
         '<td class="td-right"><button class="btn btn--sm" data-task="' + i + '">' + w.icon('arrowR', 13) + 'Move to Decide</button> <button class="btn btn--sm btn--ghost" data-dismiss="' + i + '">Dismiss</button></td></tr>'; }).join('') + '</tbody></table></div>';
   }
   var BAND = { high: ['var(--success)', 'Likely'], mid: ['var(--warn)', 'Possible'], low: ['var(--text-3)', 'Unlikely'] };
@@ -591,33 +591,33 @@
     var band = BAND[h.band] || BAND.mid;
     var aligned = it._sol.filter(function (s) { return s.hyp === i; });
     return '<div class="fade-in">' +
-      '<button class="btn btn--sm btn--ghost" data-vback style="margin-bottom:14px;padding-left:6px">' + w.icon('chevLeft', 14) + 'All hypotheses</button>' +
+      '<button class="btn btn--sm btn--ghost" data-vback>' + w.icon('chevLeft', 14) + 'All hypotheses</button>' +
       '<div class="detail-grid">' +
-        '<div class="col" style="gap:0">' +
+        '<div class="col">' +
           '<div class="detail-hero">' +
-            '<div class="row gap2" style="margin-bottom:11px"><span class="chip chip--mono ent-chip">' + hypCode(i) + '</span>' +
-              '<span class="chip chip--mono" style="color:' + band[0] + ';border-color:' + band[0] + '"><span class="dot" style="background:' + band[0] + '"></span>' + esc(h.status.toUpperCase()) + '</span>' +
+            '<div class="row gap2"><span class="chip chip--mono ent-chip">' + hypCode(i) + '</span>' +
+              '<span class="chip chip--mono"><span class="dot"></span>' + esc(h.status.toUpperCase()) + '</span>' +
               (h.anchored ? '<span class="chip chip--accent chip--mono">ANCHORED</span>' : '') +
               '<span class="chip chip--mono">FROM ' + esc(h.origin.toUpperCase()) + '</span></div>' +
-            '<h2 style="font-size:23px;line-height:1.3">' + esc(h.t) + '</h2></div>' +
+            '<h2>' + esc(h.t) + '</h2></div>' +
           '<div class="block-card">' +
           bblock('PROPOSED MECHANISM', '', '<div class="chain">' + h.chain.map(function (c, ci) { return (ci ? '<span class="chain__arrow">' + w.icon('arrowR', 13) + '</span>' : '') + '<span class="chain__node">' + esc(c) + '</span>'; }).join('') + '</div>' +
             '<p class="hyp-mech-why">' + esc(h.rationale) + '</p>') +
           evidenceBox(it, i, L) +
           bblock('PROPOSE NEW SOLUTION POST INITIATIVE', '',
-            (aligned.length ? '<div class="col gap2">' + aligned.map(function (s) { var si = it._sol.indexOf(s); return '<div class="hcard" style="cursor:pointer" data-openssol="' + si + '"><div class="row between"><div class="hcard__t" style="font-size:var(--t-sm)">' + esc(s.t) + '</div><span class="status none" style="font-size:var(--t-xs)"><span class="dot dot--success"></span>aligns</span></div><div class="ini-name__m">Effort ' + s.effort + ' · ' + s.signals + ' signals · verdict ' + s.verdict + '</div>' +
+            (aligned.length ? '<div class="col gap2">' + aligned.map(function (s) { var si = it._sol.indexOf(s); return '<div class="hcard" data-openssol="' + si + '"><div class="row between"><div class="hcard__t">' + esc(s.t) + '</div><span class="status none"><span class="dot dot--success"></span>aligns</span></div><div class="ini-name__m">Effort ' + s.effort + ' · ' + s.signals + ' signals · verdict ' + s.verdict + '</div>' +
               '<div class="sol-why"><div class="sol-why__row"><span class="metric__label">SOURCE</span><span class="sol-why__tx">' + esc(s.srcLabel || ('Originated from ' + s.origin)) + '</span></div>' +
-              '<div class="sol-why__row"><span class="metric__label">WHY IT ALIGNS</span><span class="sol-why__tx">' + esc(s.aligns || ('Maps to ' + esc(h.t) + '.')) + '</span></div></div></div>'; }).join('') + '</div>' : '<p class="faint" style="font-size:var(--t-xs)">No solution maps to this hypothesis yet.</p>')) +
+              '<div class="sol-why__row"><span class="metric__label">WHY IT ALIGNS</span><span class="sol-why__tx">' + esc(s.aligns || ('Maps to ' + esc(h.t) + '.')) + '</span></div></div></div>'; }).join('') + '</div>' : '<p class="faint">No solution maps to this hypothesis yet.</p>')) +
           '</div>' +
         '</div>' +
         '<div class="drail">' +
           '<div class="drail-card">' +
-          '<div class="drail__card" style="text-align:center"><span class="eyebrow">CONFIDENCE</span>' + U.gauge(h.conf, { size: 150, stroke: 9, label: 'R / 10', display: (h.conf * 10).toFixed(1) }) +
-            '<div class="faint" style="font-size:var(--t-xs);margin-top:2px">base ' + Math.round(h.conf * 100 - 8) + ' + boost 8 · threshold 60</div></div>' +
-          '<div class="drail__card"><span class="eyebrow">CONFIDENCE FACTORS</span>' + h.factors.map(function (f) { var hot = f[0] === 'Counter-evidence'; return '<div class="rlink" ' + drillAttr({ label: f[0], count: f[1], type: 'metric' }) + ' style="margin:9px -4px 0;padding:5px 4px"><div class="row between" style="font-size:var(--t-xs);color:var(--text-2);margin-bottom:3px"><span>' + f[0] + '</span><span class="row gap1"><span class="mono">' + f[1] + '/10</span><span class="rlink__a">' + w.icon('arrowR', 10) + '</span></span></div><div class="bar"><div class="bar__fill" style="width:' + (f[1] * 10) + '%;background:' + (hot ? 'var(--warn)' : f[1] >= 7 ? 'var(--accent)' : 'var(--fill-2)') + '"></div></div></div>'; }).join('') + '</div>' +
+          '<div class="drail__card"><span class="eyebrow">CONFIDENCE</span>' + U.gauge(h.conf, { size: 150, stroke: 9, label: 'R / 10', display: (h.conf * 10).toFixed(1) }) +
+            '<div class="faint">base ' + Math.round(h.conf * 100 - 8) + ' + boost 8 · threshold 60</div></div>' +
+          '<div class="drail__card"><span class="eyebrow">CONFIDENCE FACTORS</span>' + h.factors.map(function (f) { var hot = f[0] === 'Counter-evidence'; return '<div class="rlink" ' + drillAttr({ label: f[0], count: f[1], type: 'metric' }) + '><div class="row between"><span>' + f[0] + '</span><span class="row gap1"><span class="mono">' + f[1] + '/10</span><span class="rlink__a">' + w.icon('arrowR', 10) + '</span></span></div><div class="bar"><div class="bar__fill"></div></div></div>'; }).join('') + '</div>' +
           '<div class="drail__card"><span class="eyebrow">EVIDENCE</span><div class="statgrid">' + lstat('Supporting', h.evidence, { label: 'Supporting evidence', count: h.evidence, type: 'signal' }) + lstat('Against', h.counter, { label: 'Counter-evidence', count: h.counter, type: 'signal' }) + lstat('Signals', h.signals, { label: 'Hypothesis signals', count: h.signals, type: 'signal' }) + lstat('Sources', 4, { label: 'Sources', count: 4, type: 'document' }) + '</div></div>' +
           '</div>' +
-          '<button class="btn btn--pill btn--lg ' + (h.anchored ? 'btn--accent' : 'btn--primary') + '" data-anchorpage="' + i + '" style="width:100%;justify-content:center">' + (h.anchored ? w.icon('check', 14) + 'Anchored' : 'Anchor this hypothesis') + '</button>' +
+          '<button class="btn btn--pill btn--lg ' + (h.anchored ? 'btn--accent' : 'btn--primary') + '" data-anchorpage="' + i + '">' + (h.anchored ? w.icon('check', 14) + 'Anchored' : 'Anchor this hypothesis') + '</button>' +
         '</div>' +
       '</div></div>';
   }
@@ -670,11 +670,11 @@
     U.drawer({ eyebrow: 'MEETING · ' + mt.when + ' · ' + mt.dur, title: mt.title, wide: true, body:
       '<div class="mtg"><div class="mtg__att">' + mt.who.map(function (id) { var m = S.member(id); return '<span class="mtg__person">' + U.avatar(m.name, { cls: 'avatar--sm' }) + '<span>' + esc(m.name) + '</span></span>'; }).join('') +
         '<span class="grow"></span>' + (mt.signals ? '<span class="chip chip--mono"><span class="dot dot--accent"></span>' + mt.signals + ' SIGNALS CAPTURED</span>' : '') + '</div>' +
-        ((mt.captured && mt.captured.length) ? '<div class="mtg__sec"><span class="eyebrow">CAPTURED FROM THIS MEETING · ' + mt.captured.length + '</span><div class="col gap2" style="margin-top:9px">' +
+        ((mt.captured && mt.captured.length) ? '<div class="mtg__sec"><span class="eyebrow">CAPTURED FROM THIS MEETING · ' + mt.captured.length + '</span><div class="col gap2">' +
           mt.captured.map(function (cp) { return '<button class="mtg__cap" ' + capDrill(cp.label) + '>' + w.icon('node', 13) + '<span class="mtg__cap-t">' + esc(cp.label) + '</span><span class="mtg__cap-by">' + esc(S.member(cp.by).name) + '</span>' + w.icon('arrowR', 12) + '</button>'; }).join('') + '</div></div>' : '') +
         '<div class="mtg__sec"><span class="eyebrow">TRANSCRIPT</span><div class="mtg__script">' +
           (mt.transcript || []).map(function (t) { var m = S.member(t.who); return '<div class="mtg__turn">' + U.avatar(m.name, { cls: 'avatar--sm' }) + '<div class="mtg__turn-b"><div class="mtg__turn-sp">' + esc(m.name) + '</div><div class="mtg__turn-tx">' + esc(t.t) + '</div></div></div>'; }).join('') + '</div></div>' +
-        '<button class="btn btn--sm" style="margin-top:4px" data-mtfile>' + w.icon('file', 13) + 'Open full transcript</button></div>',
+        '<button class="btn btn--sm" data-mtfile>' + w.icon('file', 13) + 'Open full transcript</button></div>',
       onMount: function (d, close) {
         U.$$('[data-capdrill]', d).forEach(function (b) { b.addEventListener('click', function () { var ctx; try { ctx = JSON.parse(this.getAttribute('data-capdrill')); } catch (_) { return; } close(); w.openDataFor && w.openDataFor(ctx); }); });
         var f = U.$('[data-mtfile]', d); if (f) f.addEventListener('click', function () { U.fileViewer({ name: mt.title + ' — transcript.txt', ext: 'txt' }); });
@@ -699,7 +699,7 @@
     var forIdx = evPhaseIdx(it, L.for, phase), agIdx = evPhaseIdx(it, L.against, phase);
     if (!forIdx.length && !agIdx.length)
       return '<div class="ev-sec"><div class="ev-sec__head"><span class="eyebrow">' + label + '</span><span class="ev-sec__sub">' + sub + '</span></div>' +
-        '<p class="ev-note" style="margin-top:9px">No ' + (phase === 'pre' ? 'pre-initiative' : 'post-initiative') + ' signals map to this hypothesis yet.</p></div>';
+        '<p class="ev-note">No ' + (phase === 'pre' ? 'pre-initiative' : 'post-initiative') + ' signals map to this hypothesis yet.</p></div>';
     var tab = VST.evTab[i + '_' + phase] || 'for';
     if (tab === 'against' && !agIdx.length) tab = 'for';
     if (tab === 'for' && !forIdx.length) tab = 'against';
@@ -727,7 +727,7 @@
   }
   function corrTable(it, indices, hypIdx, kind) {
     var corr = validateData(it).corr;
-    if (!indices.length) return '<p class="faint" style="font-size:var(--t-xs)">None linked yet.</p>';
+    if (!indices.length) return '<p class="faint">None linked yet.</p>';
     return '<div class="col gap2">' + indices.map(function (ci) {
       var c = corr[ci], shared = corrShared(it, ci);
       var col = kind === 'against' ? 'var(--danger)' : (c.r >= 5 ? 'var(--accent)' : c.r >= 2 ? 'var(--warn)' : 'var(--text-3)');
@@ -743,9 +743,9 @@
     }).join('') + '</div>';
   }
   function validateGraphPage(it) {
-    var legend = [['Entities', 'var(--accent)'], ['Live signals', 'var(--info)'], ['KG nodes', 'var(--success)']].map(function (l) { return '<span class="status" style="font-size:var(--t-xs)"><span class="dot" style="background:' + l[1] + '"></span>' + l[0] + '</span>'; }).join('');
-    return '<div class="fade-in"><button class="btn btn--sm btn--ghost" data-vback style="margin-bottom:14px;padding-left:6px">' + w.icon('chevLeft', 14) + 'All hypotheses</button>' +
-      '<div class="block__head"><div class="col gap1"><span class="eyebrow">KNOWLEDGE GRAPH</span><h3>How this problem is grounded</h3></div><span class="grow"></span><div class="row gap4" style="flex-wrap:wrap">' + legend + '</div></div>' +
+    var legend = [['Entities', 'var(--accent)'], ['Live signals', 'var(--info)'], ['KG nodes', 'var(--success)']].map(function (l) { return '<span class="status"><span class="dot"></span>' + l[0] + '</span>'; }).join('');
+    return '<div class="fade-in"><button class="btn btn--sm btn--ghost" data-vback>' + w.icon('chevLeft', 14) + 'All hypotheses</button>' +
+      '<div class="block__head"><div class="col gap1"><span class="eyebrow">KNOWLEDGE GRAPH</span><h3>How this problem is grounded</h3></div><span class="grow"></span><div class="row gap4">' + legend + '</div></div>' +
       signalGraph(it) + '</div>';
   }
   PANEWIRE.Validate = function (box, it) {
@@ -790,15 +790,15 @@
     var edges = edgeDefs.map(function (e) { var a = byId[e.from], b = byId[e.to]; if (!a || !b) return ''; return '<line x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '" stroke="' + (e.strong ? 'color-mix(in srgb, var(--accent) 32%, var(--hairline))' : 'var(--hairline)') + '" stroke-width="' + (e.strong ? 1.8 : 1.3) + '" data-from="' + e.from + '" data-to="' + e.to + '"/>'; }).join('');
     var circles = nodes.map(function (n) {
       var c = col[n.kind];
-      if (n.kind === 'core') return '<g class="gnode" data-node="core" style="cursor:pointer"><circle cx="' + n.x + '" cy="' + n.y + '" r="' + n.r + '" fill="' + c + '"/><text x="' + n.x + '" y="' + (n.y + 4) + '" text-anchor="middle" font-family="var(--mono)" font-size="11" font-weight="500" fill="#fff">Problem</text></g>';
-      return '<g class="gnode" data-node="' + n.id + '" style="cursor:pointer">' +
+      if (n.kind === 'core') return '<g class="gnode" data-node="core"><circle cx="' + n.x + '" cy="' + n.y + '" r="' + n.r + '" fill="' + c + '"/><text x="' + n.x + '" y="' + (n.y + 4) + '" text-anchor="middle" font-family="var(--mono)" font-size="11" font-weight="500" fill="#fff">Problem</text></g>';
+      return '<g class="gnode" data-node="' + n.id + '">' +
         '<circle cx="' + n.x + '" cy="' + n.y + '" r="' + n.r + '" fill="color-mix(in srgb, ' + c + ' 13%, var(--over))" stroke="' + c + '" stroke-width="1.7"/>' +
         '<circle cx="' + n.x + '" cy="' + n.y + '" r="3.2" fill="' + c + '"/>' +
         '<text x="' + n.x + '" y="' + (n.y + n.r + 14) + '" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--text-2)">' + esc(n.label) + '</text></g>';
     }).join('');
     return '<div class="cgraph-card"><svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" data-cgraph>' + guides + edges + circles + '</svg>' +
-      '<div class="cgraph-foot"><span class="mono faint" style="font-size:var(--t-xs)">' + nodes.length + ' nodes · ' + edgeDefs.length + ' edges · avg grounding <b class="strong" style="color:var(--accent)">0.63</b></span>' +
-      '<span class="faint" style="font-size:var(--t-xs);margin-left:auto">Click a node to trace its path back to the problem</span></div></div>';
+      '<div class="cgraph-foot"><span class="mono faint">' + nodes.length + ' nodes · ' + edgeDefs.length + ' edges · avg grounding <b class="strong">0.63</b></span>' +
+      '<span class="faint">Click a node to trace its path back to the problem</span></div></div>';
   }
   function wireGraph(box) {
     var svg = U.$('[data-cgraph]', box); if (!svg) return;
@@ -848,11 +848,11 @@
     var tcol = rt.target === 'current' ? 'var(--accent)' : rt.target === 'other' ? 'var(--info)' : 'var(--success)';
     return '<div class="route-card" data-rc="' + sig.id + '">' +
       '<div class="route-card__head" data-rcexp="' + sig.id + '"><span class="route-card__src">' + (SRC_ICON[sig.source] || '📄') + '</span>' +
-        '<div class="grow" style="min-width:0"><div class="route-card__t">' + esc(sig.label) + '</div>' +
-          '<div class="route-card__meta"><span style="color:' + rl[1] + '">' + rl[0] + '</span><span class="route-card__dot">·</span><span style="color:' + wv[1] + '">' + wv[0] + '</span>' +
-          (hideTarget ? '' : '<span class="route-card__arrow">' + w.icon('arrowR', 12) + '</span><span style="color:' + tcol + ';font-weight:500">' + rt.label + '</span>') + '</div></div>' +
+        '<div class="grow"><div class="route-card__t">' + esc(sig.label) + '</div>' +
+          '<div class="route-card__meta"><span>' + rl[0] + '</span><span class="route-card__dot">·</span><span>' + wv[0] + '</span>' +
+          (hideTarget ? '' : '<span class="route-card__arrow">' + w.icon('arrowR', 12) + '</span><span>' + rt.label + '</span>') + '</div></div>' +
         '<span class="route-card__exp">' + w.icon('chevDown', 14) + '</span></div>' +
-      '<div class="route-card__why" style="display:none">' + esc(sig.why) + '</div>' +
+      '<div class="route-card__why">' + esc(sig.why) + '</div>' +
       '<div class="route-card__act"><button class="btn btn--sm btn--accent" data-accept="' + sig.id + '">' + w.icon('check', 13) + 'Accept · create task</button><button class="btn btn--sm btn--ghost" data-reject="' + sig.id + '">Reject</button>' +
         '<span class="route-card__rec">' + (sig.worth === 'green' ? 'recommended' : 'review first') + '</span></div></div>';
   }
@@ -881,14 +881,14 @@
       var tags = (h.anchored ? '<span class="chip chip--accent chip--mono">ANCHORED · ' + hypCode(k) + '</span>' : '<span class="chip chip--mono">' + hypCode(k) + '</span>') +
         (k === top ? '<span class="chip chip--mono chip--ok">TOP CONFIDENCE</span>' : '') +
         (aligned ? '<span class="chip chip--mono chip--active">ALIGNED</span>' : '');
-      return '<div class="hcard' + (aligned ? ' hcard--current' : '') + '" style="cursor:default;gap:8px">' +
+      return '<div class="hcard' + (aligned ? ' hcard--current' : '') + '">' +
         '<div class="row gap2 wrap">' + tags + '<span class="grow"></span><span class="chip chip--mono">' + h.conf.toFixed(2) + '</span></div>' +
-        '<div class="hcard__t" style="font-size:var(--t-sm)">' + esc(h.t) + '</div>' +
-        '<p class="faint" style="font-size:var(--t-xs);line-height:1.5;margin:0">' + (aligned ? '<b class="strong" style="color:var(--accent)">This solution is aligned to this hypothesis.</b> ' : '') + esc(h.rationale || '') + '</p>' +
+        '<div class="hcard__t">' + esc(h.t) + '</div>' +
+        '<p class="faint">' + (aligned ? '<b class="strong">This solution is aligned to this hypothesis.</b> ' : '') + esc(h.rationale || '') + '</p>' +
         '</div>';
-    }).join('') || '<p class="faint" style="font-size:var(--t-xs)">No anchored hypothesis to show — switch the filter to “All”.</p>';
-    return '<div class="row between wrap gap2" style="margin-bottom:11px">' +
-        '<div style="min-width:0"><span class="eyebrow" style="display:block">HYPOTHESIS ALIGNMENT</span><span class="faint" style="font-size:var(--t-xs)">Every hypothesis this solution is scored against — the aligned one is highlighted.</span></div>' +
+    }).join('') || '<p class="faint">No anchored hypothesis to show — switch the filter to “All”.</p>';
+    return '<div class="row between wrap gap2">' +
+        '<div><span class="eyebrow">HYPOTHESIS ALIGNMENT</span><span class="faint">Every hypothesis this solution is scored against — the aligned one is highlighted.</span></div>' +
         '<div class="seg seg--box">' + [['all', 'All'], ['anchored', 'Anchored only']].map(function (f) { return '<button class="seg__item' + (filt === f[0] ? ' seg__item--active' : '') + '" data-alignfilt="' + f[0] + '">' + f[1] + '</button>'; }).join('') + '</div>' +
       '</div>' +
       '<div class="col gap2">' + rows + '</div>';
@@ -900,26 +900,26 @@
     return '<div class="sol-block">' +
       '<div class="sol-block__head">' +
         '<span class="hyprow__rank" data-sol="' + i + '">' + (s.current ? w.icon('star', 15) : (i + 1)) + '</span>' +
-        '<div class="grow" data-sol="' + i + '" style="cursor:pointer;min-width:0"><div class="hyprow__t">' + esc(s.t) + '</div><div class="hyprow__m"><span class="ent-code">' + solCode(i) + '</span>' + (s.current ? '<span class="chip chip--accent chip--mono">CURRENT</span>' : '') + alignChip(it, s, true) + '<span>Effort ' + s.effort + '</span><span>·</span><span class="status"><span class="dot ' + (s.verdict === 'worth it' ? 'dot--success' : 'dot--warn') + '"></span>' + s.verdict + '</span>' + (added ? '<span>·</span><span style="color:var(--success)">' + added + ' added</span>' : '') + '</div></div>' +
+        '<div class="grow" data-sol="' + i + '"><div class="hyprow__t">' + esc(s.t) + '</div><div class="hyprow__m"><span class="ent-code">' + solCode(i) + '</span>' + (s.current ? '<span class="chip chip--accent chip--mono">CURRENT</span>' : '') + alignChip(it, s, true) + '<span>Effort ' + s.effort + '</span><span>·</span><span class="status"><span class="dot ' + (s.verdict === 'worth it' ? 'dot--success' : 'dot--warn') + '"></span>' + s.verdict + '</span>' + (added ? '<span>·</span><span>' + added + ' added</span>' : '') + '</div></div>' +
         (pend.length ? '<button class="btn btn--sm sol-block__toggle ' + (open ? 'open' : '') + '" data-soltoggle="s' + i + '"><span class="dot dot--accent"></span>' + pend.length + ' to review ' + w.icon('chevDown', 13) + '</button>' : '') +
         '<button class="btn btn--sm sol-block__toggle ' + (aopen ? 'open' : '') + '" data-aligntog="a' + i + '">' + w.icon('layers', 13) + 'Alignment ' + w.icon('chevDown', 13) + '</button>' +
-        '<span class="hyprow__chev" data-sol="' + i + '" style="cursor:pointer">' + w.icon('chevRight', 16) + '</span></div>' +
-      (pend.length ? '<div class="sol-block__sigs" style="' + (open ? '' : 'display:none') + '"><div class="sig-grid">' + pend.map(function (sig) { return routeCard(it, sig, true); }).join('') + '</div></div>' : '') +
-      (aopen ? '<div class="sol-block__sigs" style="padding-top:13px">' + solAlignSection(it, s, i) + '</div>' : '') +
+        '<span class="hyprow__chev" data-sol="' + i + '">' + w.icon('chevRight', 16) + '</span></div>' +
+      (pend.length ? '<div class="sol-block__sigs"><div class="sig-grid">' + pend.map(function (sig) { return routeCard(it, sig, true); }).join('') + '</div></div>' : '') +
+      (aopen ? '<div class="sol-block__sigs">' + solAlignSection(it, s, i) + '</div>' : '') +
       '</div>';
   }
   function solutionList(it) {
     var newp = pendingNew(it);
-    return '<div class="block__head"><h3 style="font-size:var(--t-subtitle)">Solution candidates</h3><span class="tab__count">' + it._sol.length + '</span></div>' +
+    return '<div class="block__head"><h3>Solution candidates</h3><span class="tab__count">' + it._sol.length + '</span></div>' +
       '<div class="sol-list">' + it._sol.map(function (s, i) { return solBlock(it, s, i); }).join('') + '</div>' +
-      (newp.length ? '<div class="block__head" style="margin-top:26px"><h3 style="font-size:var(--t-subtitle)">Proposed new solutions</h3><span class="tab__count">' + newp.length + '</span></div>' +
-        '<p class="faint" style="font-size:var(--t-xs);margin:-4px 0 14px">Signals that contradict every current hypothesis. Accept one to spin it up as a real solution; reject to mark it rejected in Validate.</p>' +
+      (newp.length ? '<div class="block__head"><h3>Proposed new solutions</h3><span class="tab__count">' + newp.length + '</span></div>' +
+        '<p class="faint">Signals that contradict every current hypothesis. Accept one to spin it up as a real solution; reject to mark it rejected in Validate.</p>' +
         '<div class="sol-list">' + newp.map(function (sig) { var open = DST2.openSig['n' + sig.id];
-          return '<div class="sol-block sol-block--new"><div class="sol-block__head" data-newtoggle="n' + sig.id + '" style="cursor:pointer">' +
+          return '<div class="sol-block sol-block--new"><div class="sol-block__head" data-newtoggle="n' + sig.id + '">' +
             '<span class="hyprow__rank">' + w.icon('plus', 14) + '</span>' +
-            '<div class="grow" style="min-width:0"><div class="hyprow__t">New solution · ' + esc(sig.label) + '</div><div class="hyprow__m"><span class="chip chip--mono">NEW</span><span>contradicts every hypothesis</span></div></div>' +
+            '<div class="grow"><div class="hyprow__t">New solution · ' + esc(sig.label) + '</div><div class="hyprow__m"><span class="chip chip--mono">NEW</span><span>contradicts every hypothesis</span></div></div>' +
             '<span class="sol-block__toggle ' + (open ? 'open' : '') + '">' + w.icon('chevDown', 14) + '</span></div>' +
-            '<div class="sol-block__sigs" style="' + (open ? '' : 'display:none') + '"><div class="sig-grid">' + routeCard(it, sig, true) + '</div></div></div>';
+            '<div class="sol-block__sigs"><div class="sig-grid">' + routeCard(it, sig, true) + '</div></div></div>';
         }).join('') + '</div>' : '');
   }
   var FLOW_LABEL = { tech: 'Tech', design: 'Design', nontech: 'Non-tech' };
@@ -932,49 +932,49 @@
   function trow(si, ti, t, isP) {
     var key = si + '_' + (isP ? 'p' : '') + ti, open = DST2.openTask[key], who = t.who ? S.member(t.who) : null;
     return '<div class="xrow' + (open ? ' open' : '') + '"><div class="xrow__head" data-xtask="' + key + '"><span class="xrow__exp">' + w.icon('chevDown', 14) + '</span>' +
-      '<span class="xrow__name">' + esc(t.name || t.label) + (isP ? ' <span class="chip chip--mono" style="color:var(--accent);border-color:var(--accent-line)">POST-INITIATIVE SIGNAL</span>' : '') + '</span>' +
+      '<span class="xrow__name">' + esc(t.name || t.label) + (isP ? ' <span class="chip chip--mono">POST-INITIATIVE SIGNAL</span>' : '') + '</span>' +
       '<span class="xrow__meta">' + (who ? U.avatar(who.name, { cls: 'avatar--sm' }) : '') + (t.flow ? '<span class="role-pill">' + (FLOW_LABEL[t.flow] || t.flow) + '</span>' : '') + '<span class="xrow__dd">' + (t.devDays != null ? t.devDays + 'd' : 'effort ' + (t.effort || 'S')) + '</span></span></div>' +
       '<div class="xrow__body"><p class="xrow__means">' + esc(t.means || 'A follow-up task this solution adds to Act.') + '</p>' +
         (t.subs && t.subs.length ? t.subs.map(function (x) { return '<div class="xrow__sub">' + w.icon('check', 12) + '<span>' + esc(x) + '</span></div>'; }).join('') : '') +
-        '<button class="btn btn--sm btn--accent" data-openact="' + si + '-' + (isP ? 'p' : 't') + '-' + ti + '" style="margin-top:13px">Open full ticket in Act ' + w.icon('arrowR', 12) + '</button>' +
+        '<button class="btn btn--sm btn--accent" data-openact="' + si + '-' + (isP ? 'p' : 't') + '-' + ti + '">Open full ticket in Act ' + w.icon('arrowR', 12) + '</button>' +
         '</div></div>';
   }
   function solutionPage(it, i) {
     var s = it._sol[i], hyp = it._hyp[s.hyp] || it._hyp.find(function (h) { return h.anchored; }) || it._hyp[0];
     var im = s.impact || {}, est = solEstimate(s);
     return '<div class="fade-in">' +
-      '<button class="btn btn--sm btn--ghost" data-dback style="margin-bottom:14px;padding-left:6px">' + w.icon('chevLeft', 14) + 'All candidates</button>' +
-      '<div class="detail-grid"><div class="col" style="gap:0;min-width:0">' +
+      '<button class="btn btn--sm btn--ghost" data-dback>' + w.icon('chevLeft', 14) + 'All candidates</button>' +
+      '<div class="detail-grid"><div class="col">' +
         '<div class="detail-hero">' +
-          '<div class="row gap2" style="margin-bottom:11px"><span class="chip chip--mono ent-chip">' + solCode(i) + '</span>' + (s.current ? '<span class="chip chip--accent chip--mono">CURRENT</span>' : '<span class="chip chip--mono">CANDIDATE</span>') + '<span class="chip chip--mono">EFFORT ' + s.effort + '</span><span class="status" style="font-size:var(--t-xs)"><span class="dot ' + (s.verdict === 'worth it' ? 'dot--success' : 'dot--warn') + '"></span>' + s.verdict + '</span></div>' +
-          '<h2 style="font-size:24px;line-height:1.3;margin-bottom:13px">' + esc(s.t) + '</h2>' +
-          '<p class="lead" style="margin-bottom:0">' + esc(s.detail) + '</p></div>' +
+          '<div class="row gap2"><span class="chip chip--mono ent-chip">' + solCode(i) + '</span>' + (s.current ? '<span class="chip chip--accent chip--mono">CURRENT</span>' : '<span class="chip chip--mono">CANDIDATE</span>') + '<span class="chip chip--mono">EFFORT ' + s.effort + '</span><span class="status"><span class="dot ' + (s.verdict === 'worth it' ? 'dot--success' : 'dot--warn') + '"></span>' + s.verdict + '</span></div>' +
+          '<h2>' + esc(s.t) + '</h2>' +
+          '<p class="lead">' + esc(s.detail) + '</p></div>' +
         '<div class="block-card">' +
         (im.metric ? bblock((im.northstar ? 'NORTH STAR · ' : '') + 'WHAT WE’RE TARGETING', im.metric,
           '<div class="kpis">' + kpiLink('Current', im.current, null) + kpiLink('Target', im.target, im.drill, 'accent') + kpiLink('Expected lift', im.lift, null) + kpiLink('Confidence', im.conf.toFixed(2), null) + '</div>' +
-          '<p class="faint" style="font-size:var(--t-xs);margin-top:10px;line-height:1.5">≈ <b class="strong">' + esc(im.dollars) + '</b> recovered' + (im.window ? ' · ' + esc(im.window) : '') + '</p>') : '') +
+          '<p class="faint">≈ <b class="strong">' + esc(im.dollars) + '</b> recovered' + (im.window ? ' · ' + esc(im.window) : '') + '</p>') : '') +
         bblock('THE IMPACT', 'What changes if we ship this',
-          ((s.secondary && s.secondary.length) ? s.secondary.map(function (x) { return '<div class="tk__row" style="padding:9px 0;border-bottom:1px solid var(--hairline)"><span class="tk__k" style="font-size:var(--t-sm)">' + esc(x.label) + '</span><span class="row gap2" style="font-size:var(--t-sm)"><span class="faint">' + esc(x.from) + '</span>' + w.icon('arrowR', 12) + '<span class="strong">' + esc(x.to) + '</span></span></div>'; }).join('') : '') +
-          '<p style="font-size:var(--t-body);line-height:1.7;color:var(--text);margin-top:14px">' + esc(s.outcome || '') + '</p>') +
-        bblock('HOW IT WORKS', '', '<p style="font-size:var(--t-body);line-height:1.7;color:var(--text)">' + esc(s.how || s.detail) + '</p>') +
-        ((s.risks && s.risks.length) ? bblock('RISKS & DEPENDENCIES', '', s.risks.map(function (r) { return '<div class="row gap2" style="padding:7px 0;font-size:var(--t-sm);color:var(--text-2);line-height:1.5">' + w.icon('flag', 13) + '<span>' + esc(r) + '</span></div>'; }).join('')) : '') +
+          ((s.secondary && s.secondary.length) ? s.secondary.map(function (x) { return '<div class="tk__row"><span class="tk__k">' + esc(x.label) + '</span><span class="row gap2"><span class="faint">' + esc(x.from) + '</span>' + w.icon('arrowR', 12) + '<span class="strong">' + esc(x.to) + '</span></span></div>'; }).join('') : '') +
+          '<p>' + esc(s.outcome || '') + '</p>') +
+        bblock('HOW IT WORKS', '', '<p>' + esc(s.how || s.detail) + '</p>') +
+        ((s.risks && s.risks.length) ? bblock('RISKS & DEPENDENCIES', '', s.risks.map(function (r) { return '<div class="row gap2">' + w.icon('flag', 13) + '<span>' + esc(r) + '</span></div>'; }).join('')) : '') +
         '</div>' +
         '<div class="block-card">' +
         bblock('WHAT IT TAKES', 'The team, the effort, and every task this creates in Act',
           '<div class="kpis">' + kpiLink('Team', est.team + ' people', null) + kpiLink('Effort', est.devDays + ' dev-days', null) + kpiLink('Timeline', '≈' + est.weeks + 'w', null) + '</div>' +
-          '<div style="display:flex;flex-wrap:wrap;gap:16px;margin:14px 0 22px">' + (s.team || []).map(function (r) { return '<span class="status" style="font-size:var(--t-xs)">' + (r.who || []).slice(0, r.count).map(function (id) { return U.avatar(S.member(id).name, { cls: 'avatar--sm' }); }).join('') + '<span class="faint" style="margin-left:3px">' + r.count + ' ' + esc(r.role) + '</span></span>'; }).join('') + '</div>' +
-          '<div class="block__head" style="margin-bottom:2px"><span class="eyebrow">TASKS CREATED IN ACT</span><span class="tab__count">' + ((s.plan || []).length + (s._psignals || []).length) + '</span><span class="grow"></span><span class="faint" style="font-size:9px">expand any for detail</span></div>' +
-          '<div class="col" style="gap:0;border-top:1px solid var(--hairline)">' + (s.plan || []).map(function (t, ti) { return trow(i, ti, t, false); }).join('') + (s._psignals || []).map(function (t, ti) { return trow(i, ti, t, true); }).join('') + '</div>') +
+          '<div>' + (s.team || []).map(function (r) { return '<span class="status">' + (r.who || []).slice(0, r.count).map(function (id) { return U.avatar(S.member(id).name, { cls: 'avatar--sm' }); }).join('') + '<span class="faint">' + r.count + ' ' + esc(r.role) + '</span></span>'; }).join('') + '</div>' +
+          '<div class="block__head"><span class="eyebrow">TASKS CREATED IN ACT</span><span class="tab__count">' + ((s.plan || []).length + (s._psignals || []).length) + '</span><span class="grow"></span><span class="faint">expand any for detail</span></div>' +
+          '<div class="col">' + (s.plan || []).map(function (t, ti) { return trow(i, ti, t, false); }).join('') + (s._psignals || []).map(function (t, ti) { return trow(i, ti, t, true); }).join('') + '</div>') +
         '</div>' +
       '</div>' +
       '<div class="drail">' +
         '<div class="drail-card">' +
         '<div class="drail__card"><span class="eyebrow">AT A GLANCE</span><div class="statgrid">' + lstat('Effort', s.effort, { label: s.t, count: est.devDays, type: 'document' }) + lstat('Supporting', s.signals, { label: s.t + ' signals', count: s.signals, type: 'signal' }) + lstat('Dev-days', est.devDays, { label: 'Act tasks', count: (s.plan || []).length, type: 'document' }) + lstat('Team', est.team, { label: 'Team', count: est.team, type: 'entity' }) + '</div></div>' +
-        '<div class="drail__card"><span class="eyebrow">ADDRESSES HYPOTHESIS</span><div class="rlink" data-gohyp="' + (s.hyp != null ? s.hyp : 0) + '" style="padding:8px 4px;margin:6px -4px 0"><div class="hcard__t" style="font-size:var(--t-sm);margin-bottom:8px">' + esc(hyp.t) + '</div><span class="row gap2"><span class="chip chip--accent chip--mono">' + (hyp.anchored ? 'ANCHORED · ' : '') + hyp.conf.toFixed(2) + '</span><span class="rlink__a">' + w.icon('arrowR', 12) + '</span></span></div></div>' +
+        '<div class="drail__card"><span class="eyebrow">ADDRESSES HYPOTHESIS</span><div class="rlink" data-gohyp="' + (s.hyp != null ? s.hyp : 0) + '"><div class="hcard__t">' + esc(hyp.t) + '</div><span class="row gap2"><span class="chip chip--accent chip--mono">' + (hyp.anchored ? 'ANCHORED · ' : '') + hyp.conf.toFixed(2) + '</span><span class="rlink__a">' + w.icon('arrowR', 12) + '</span></span></div></div>' +
         '</div>' +
-        '<div class="drail__card"><span class="eyebrow">ACTIONS</span><div class="col gap2" style="margin-top:10px">' +
-          (s.current ? '<button class="btn btn--accent btn--pill" data-toact style="justify-content:center">Move to Act ' + w.icon('arrowR', 13) + '</button>' : '<button class="btn btn--primary btn--pill" data-makecurpage="' + i + '" style="justify-content:center">Make current</button>') +
-          '<button class="btn btn--pill" data-addact style="justify-content:center">Add tasks to Act</button></div></div>' +
+        '<div class="drail__card"><span class="eyebrow">ACTIONS</span><div class="col gap2">' +
+          (s.current ? '<button class="btn btn--accent btn--pill" data-toact>Move to Act ' + w.icon('arrowR', 13) + '</button>' : '<button class="btn btn--primary btn--pill" data-makecurpage="' + i + '">Make current</button>') +
+          '<button class="btn btn--pill" data-addact>Add tasks to Act</button></div></div>' +
       '</div></div></div>';
   }
   PANEWIRE.Decide = function (box, it) {
@@ -1208,14 +1208,14 @@
   }
 
   /* ---- atoms ---- */
-  function typeChip(type) { var ty = TYPE[type] || TYPE.custom; return '<span class="tchip" style="--tc:' + ty.color + '">' + ty.short + '</span>'; }
-  function prioTag(p) { var pr = PRIO[p] || PRIO.P3; return '<span class="prio" title="Priority · ' + pr.label + '"><span class="prio__dot" style="background:' + pr.color + '"></span>' + p + '</span>'; }
-  function stagePill(st) { return '<span class="spill"><span class="spill__dot" style="background:' + CAT[st.cat] + '"></span>' + esc(st.name) + '</span>'; }
+  function typeChip(type) { var ty = TYPE[type] || TYPE.custom; return '<span class="tchip">' + ty.short + '</span>'; }
+  function prioTag(p) { var pr = PRIO[p] || PRIO.P3; return '<span class="prio" title="Priority · ' + pr.label + '"><span class="prio__dot"></span>' + p + '</span>'; }
+  function stagePill(st) { return '<span class="spill"><span class="spill__dot"></span>' + esc(st.name) + '</span>'; }
   var KPI_COLOR = { total: 'var(--accent)', active: 'var(--info)', blocked: 'var(--warn)', bugs: 'var(--danger)', done: 'var(--success)' };
   function kpiCell(key, l, v) {
     var on = key !== 'total' && ACT.f.metric === key;
     var tip = key === 'total' ? 'Show all tasks in a list' : 'Show ' + l.toLowerCase() + ' in a list';
-    return '<button type="button" class="actx-kpi actx-kpi--btn' + (on ? ' is-on' : '') + '" data-kpi="' + key + '" style="--kc:' + (KPI_COLOR[key] || 'var(--text-strong)') + '" title="' + tip + '"><div class="actx-kpi__l">' + l + '</div><div class="actx-kpi__v">' + v + '</div></button>';
+    return '<button type="button" class="actx-kpi actx-kpi--btn' + (on ? ' is-on' : '') + '" data-kpi="' + key + '" title="' + tip + '"><div class="actx-kpi__l">' + l + '</div><div class="actx-kpi__v">' + v + '</div></button>';
   }
   function aiOverview(o) { return (o.bug ? 'Regression report. ' : '') + 'This ' + (o.typeLabel || 'task').toLowerCase() + ' — “' + (o.title || 'untitled') + '” — supports the “' + o.initiative + '” initiative' + (o.product ? ' in ' + o.product : '') + '. ' + (o.bug ? 'Reproduce the failure, isolate the regressing change, fix and verify; closing it rolls up to the parent task.' : 'Scope: deliver the change end-to-end on the ' + o.wfName + ' workflow. Define “done” by the acceptance criteria below, keep the estimate honest, and link a branch so the board tracks it automatically.'); }
 
@@ -1274,7 +1274,7 @@
       '<div class="actx-kpis">' +
         kpiCell('total', 'Tasks', c.total) + kpiCell('active', 'In progress', c.active) + kpiCell('blocked', 'Blocked', c.blocked) +
         kpiCell('bugs', 'Open bugs', c.bugs) + kpiCell('done', 'Done', c.done + ' / ' + c.total) +
-        '<div class="actx-kpi actx-kpi--prog"><div class="actx-kpi__l">Completion</div><div class="actx-progwrap"><div class="actx-prog"><span style="width:' + c.pct + '%"></span></div><span class="actx-kpi__pct">' + c.pct + '%</span></div></div>' +
+        '<div class="actx-kpi actx-kpi--prog"><div class="actx-kpi__l">Completion</div><div class="actx-progwrap"><div class="actx-prog"><span></span></div><span class="actx-kpi__pct">' + c.pct + '%</span></div></div>' +
       '</div>' +
     '</div>';
   }
@@ -1286,10 +1286,10 @@
     var stages = orderedStages(sel), vis = visibleTasks(m, true).filter(function (t) { return t.wf === sel.id; });
     var cols = stages.map(function (st) {
       var items = vis.filter(function (t) { return t.stage === st.id; });
-      return '<div class="kb-col"><div class="kb-col__h"><span class="kb-col__t"><span class="spill__dot" style="background:' + CAT[st.cat] + '"></span>' + esc(st.name) + '</span><span class="kb-col__n">' + items.length + '</span></div>' +
+      return '<div class="kb-col"><div class="kb-col__h"><span class="kb-col__t"><span class="spill__dot"></span>' + esc(st.name) + '</span><span class="kb-col__n">' + items.length + '</span></div>' +
         '<div class="kb-col__body" data-drop="' + st.id + '">' + items.map(function (t) { return card(m, t); }).join('') + '<button class="kb-add" data-addcard="' + st.id + '">' + w.icon('plus', 12) + 'Add</button></div></div>';
     }).join('');
-    return '<div class="kb-cap"><span class="kb-cap__l">WORKFLOW</span>' + typeChip(sel.type) + '<span class="kb-cap__n">' + esc(sel.name) + '</span><span class="faint" style="font-size:10px">states flow left → right</span><span class="grow"></span><button class="kb-cap__edit" data-gowf>' + w.icon('settings', 12) + 'Customize in ' + esc(it.product || 'product') + w.icon('arrowR', 11) + '</button></div>' +
+    return '<div class="kb-cap"><span class="kb-cap__l">WORKFLOW</span>' + typeChip(sel.type) + '<span class="kb-cap__n">' + esc(sel.name) + '</span><span class="faint">states flow left → right</span><span class="grow"></span><button class="kb-cap__edit" data-gowf>' + w.icon('settings', 12) + 'Customize in ' + esc(it.product || 'product') + w.icon('arrowR', 11) + '</button></div>' +
       '<div class="kb"><div class="kb-cols">' + cols + '</div></div>';
   }
   function card(m, t) {
@@ -1314,7 +1314,7 @@
     var head = '<div class="lst-head"><span class="lst-c-title">Task</span><span class="lst-c-as">Assignee</span><span class="lst-c-pri">Priority</span><span class="lst-c-st">Stage</span><span class="lst-c-est">Est</span><span class="lst-c-due">Due</span></div>';
     var body = groups.map(function (g) {
       var meta = g[2] || {}, dot = meta.wf ? (TYPE[meta.wf.type] || TYPE.custom).color : '', doneN = g[1].filter(function (t) { return isDone(m, t); }).length;
-      return '<div class="lst-group"><div class="lst-group__h">' + (dot ? '<span class="lst-group__dot" style="background:' + dot + '"></span>' : '') + '<span class="lst-group__t">' + esc(g[0]) + '</span>' + (meta.wf ? typeChip(meta.wf.type) : '') + '<span class="lst-group__n">' + g[1].length + '</span><span class="lst-group__pct faint mono">' + doneN + '/' + g[1].length + ' done</span></div>' + g[1].map(function (t) { return listRow(m, t); }).join('') + '</div>';
+      return '<div class="lst-group"><div class="lst-group__h">' + (dot ? '<span class="lst-group__dot"></span>' : '') + '<span class="lst-group__t">' + esc(g[0]) + '</span>' + (meta.wf ? typeChip(meta.wf.type) : '') + '<span class="lst-group__n">' + g[1].length + '</span><span class="lst-group__pct faint mono">' + doneN + '/' + g[1].length + ' done</span></div>' + g[1].map(function (t) { return listRow(m, t); }).join('') + '</div>';
     }).join('');
     return '<div class="lst">' + head + body + '</div>';
   }
@@ -1332,7 +1332,7 @@
     var ts = visibleTasks(m);
     if (!ts.length) return emptyState();
     return '<div class="atbl"><table><thead><tr><th>ID</th><th>Task</th><th>Type</th><th>Assignee</th><th>Priority</th><th>Stage</th><th class="ar">Est</th><th class="ar">Due</th></tr></thead><tbody>' +
-      ts.map(function (t) { return '<tr data-open="' + t.id + '"><td class="mono atbl-id">' + t.id + '</td><td class="atbl-t">' + (t.bug ? '<span class="kb-flag">' + w.icon('flag', 10) + '</span> ' : '') + '<span class="' + (isDone(m, t) ? 'lst-title--done' : '') + '">' + esc(t.title) + '</span></td><td>' + typeChip(typeOf(m, t)) + '</td><td><span class="row gap1">' + av(t.who, 'avatar--xs') + '<span style="font-size:11.5px">' + esc(memName(t.who).split(' ')[0]) + '</span></span></td><td>' + prioTag(t.pri) + '</td><td>' + stagePill(stageOf(m, t)) + '</td><td class="ar mono">' + t.est + 'h</td><td class="ar mono">' + (t.due || '—') + '</td></tr>'; }).join('') +
+      ts.map(function (t) { return '<tr data-open="' + t.id + '"><td class="mono atbl-id">' + t.id + '</td><td class="atbl-t">' + (t.bug ? '<span class="kb-flag">' + w.icon('flag', 10) + '</span> ' : '') + '<span class="' + (isDone(m, t) ? 'lst-title--done' : '') + '">' + esc(t.title) + '</span></td><td>' + typeChip(typeOf(m, t)) + '</td><td><span class="row gap1">' + av(t.who, 'avatar--xs') + '<span>' + esc(memName(t.who).split(' ')[0]) + '</span></span></td><td>' + prioTag(t.pri) + '</td><td>' + stagePill(stageOf(m, t)) + '</td><td class="ar mono">' + t.est + 'h</td><td class="ar mono">' + (t.due || '—') + '</td></tr>'; }).join('') +
       '</tbody></table></div>';
   }
   function emptyState() { return '<div class="actx-empty"><div class="actx-empty__i">' + w.icon('search', 22) + '</div><h3>Nothing here yet</h3><p class="muted">No tasks match — adjust filters, clear the search, or add a task.</p></div>'; }
@@ -1343,8 +1343,8 @@
     return 'Part of the “' + it.name + '” initiative. ' + ((TYPE[typeOf(m, t)] || {}).label || '') + ' work, tracked on the ' + wfOf(m, t).name + ' workflow.';
   }
   function attachmentsHtml(t) {
-    return '<div class="tkt-sec"><div class="row between" style="align-items:center"><div class="eyebrow">ATTACHMENTS' + ((t.attachments || []).length ? ' · ' + t.attachments.length : '') + '</div><button class="btn btn--sm btn--ghost" data-addatt>' + w.icon('upload', 12) + 'Add attachment</button></div>' +
-      ((t.attachments || []).length ? '<div class="tkt-atts">' + t.attachments.map(function (a, i) { return '<div class="tkt-att" data-att="' + i + '">' + U.fileBadge(a.ext, 22) + '<span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size || '') + (a.by ? ' · ' + esc(memName(a.by).split(' ')[0]) : '') + '</span>' + w.icon('arrowR', 12) + '</div>'; }).join('') + '</div>' : '<p class="faint" style="font-size:var(--t-xs);margin-top:7px">No attachments — add a screenshot, log, spec or mockup.</p>') + '</div>';
+    return '<div class="tkt-sec"><div class="row between"><div class="eyebrow">ATTACHMENTS' + ((t.attachments || []).length ? ' · ' + t.attachments.length : '') + '</div><button class="btn btn--sm btn--ghost" data-addatt>' + w.icon('upload', 12) + 'Add attachment</button></div>' +
+      ((t.attachments || []).length ? '<div class="tkt-atts">' + t.attachments.map(function (a, i) { return '<div class="tkt-att" data-att="' + i + '">' + U.fileBadge(a.ext, 22) + '<span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size || '') + (a.by ? ' · ' + esc(memName(a.by).split(' ')[0]) : '') + '</span>' + w.icon('arrowR', 12) + '</div>'; }).join('') + '</div>' : '<p class="faint">No attachments — add a screenshot, log, spec or mockup.</p>') + '</div>';
   }
   /* Compact dev block for the right-side meta box: label-over-value rows
      (Branch / Pull request / Checks) plus the contextual auto-routing action.
@@ -1352,40 +1352,40 @@
   function devMeta(it, m, t) {
     var wf = wfOf(m, t), ord = orderedStages(wf), br = t.branch || slug(t.id, t.title);
     var prNum = t.pr ? t.pr.num : (1200 + idNum(t.id)), merged = t.pr && t.pr.state === 'merged', open = t.pr && t.pr.state === 'open';
-    var sBranch = t.branch ? '<span class="dev-chip dev-chip--wrap"><span class="dev-chip__dot" style="background:var(--accent)"></span>' + esc(t.branch) + '</span>' : '<span class="faint">not linked</span>';
-    var sPr = t.pr ? '<span class="dev-chip"><span class="dev-chip__dot" style="background:' + (merged ? 'var(--success)' : 'var(--accent)') + '"></span>#' + prNum + ' · ' + t.pr.state + '</span>' : '<span class="faint">none</span>';
+    var sBranch = t.branch ? '<span class="dev-chip dev-chip--wrap"><span class="dev-chip__dot"></span>' + esc(t.branch) + '</span>' : '<span class="faint">not linked</span>';
+    var sPr = t.pr ? '<span class="dev-chip"><span class="dev-chip__dot"></span>#' + prNum + ' · ' + t.pr.state + '</span>' : '<span class="faint">none</span>';
     var sChecks = merged ? '<span class="dev-ok">' + w.icon('check', 11) + 'CI + Sentry · passing</span>' : (t.pr ? '<span class="faint">queued on merge</span>' : '<span class="faint">—</span>');
     var done = isDone(m, t), acts;
     if (done) acts = '<span class="dev-done">' + w.icon('check', 13) + 'Shipped — closed</span>';
-    else if (!t.branch) acts = '<button class="btn btn--sm btn--primary" data-dev="branch" style="justify-content:center">' + w.icon('node', 13) + 'Link branch</button><button class="btn btn--sm btn--ghost" data-copybranch="' + esc(br) + '" style="justify-content:center">' + w.icon('copy', 12) + 'Copy name</button>';
-    else if (!t.pr) acts = '<button class="btn btn--sm btn--primary" data-dev="pr" style="justify-content:center">' + w.icon('link', 13) + 'Open pull request</button>';
-    else if (open) acts = '<button class="btn btn--sm btn--primary" data-dev="merge" style="justify-content:center">' + w.icon('check', 13) + 'Merge PR</button>';
-    else acts = '<button class="btn btn--sm btn--primary" data-dev="pass" style="justify-content:center">' + w.icon('check', 13) + 'QA pass → ' + esc(ord[ord.length - 1].name) + '</button><button class="btn btn--sm btn--danger" data-dev="fail" style="justify-content:center">' + w.icon('flag', 13) + 'QA fail · file bug</button>';
-    return '<div class="tkt-props tkt-props--dev" style="margin-top:12px"><div class="tkt-props__h">Development</div>' +
+    else if (!t.branch) acts = '<button class="btn btn--sm btn--primary" data-dev="branch">' + w.icon('node', 13) + 'Link branch</button><button class="btn btn--sm btn--ghost" data-copybranch="' + esc(br) + '">' + w.icon('copy', 12) + 'Copy name</button>';
+    else if (!t.pr) acts = '<button class="btn btn--sm btn--primary" data-dev="pr">' + w.icon('link', 13) + 'Open pull request</button>';
+    else if (open) acts = '<button class="btn btn--sm btn--primary" data-dev="merge">' + w.icon('check', 13) + 'Merge PR</button>';
+    else acts = '<button class="btn btn--sm btn--primary" data-dev="pass">' + w.icon('check', 13) + 'QA pass → ' + esc(ord[ord.length - 1].name) + '</button><button class="btn btn--sm btn--danger" data-dev="fail">' + w.icon('flag', 13) + 'QA fail · file bug</button>';
+    return '<div class="tkt-props tkt-props--dev"><div class="tkt-props__h">Development</div>' +
       '<div class="dev-meta">' +
         '<div class="dev-meta__row"><span class="dev-meta__k">' + w.icon('node', 12) + 'Branch</span><span class="dev-meta__v">' + sBranch + '</span></div>' +
         '<div class="dev-meta__row"><span class="dev-meta__k">' + w.icon('link', 12) + 'Pull request</span><span class="dev-meta__v">' + sPr + '</span></div>' +
         '<div class="dev-meta__row"><span class="dev-meta__k">' + w.icon('check', 12) + 'Checks</span><span class="dev-meta__v">' + sChecks + '</span></div>' +
       '</div>' +
-      '<div class="tkt-acts" style="margin:0;padding:12px 14px;border-top:1px solid var(--border)">' + acts + '</div>' +
+      '<div class="tkt-acts">' + acts + '</div>' +
       '</div>';
   }
   function subtasksHtml(m, t) {
     var children = m.tasks.filter(function (x) { return x.parent === t.id; });
     var canSub = t.who === ME;
-    return '<div class="tkt-sec"><div class="row between" style="align-items:center"><div class="eyebrow">SUB-TASKS &amp; BUGS' + (children.length ? ' · ' + children.length : '') + '</div><span class="row gap1">' +
+    return '<div class="tkt-sec"><div class="row between"><div class="eyebrow">SUB-TASKS &amp; BUGS' + (children.length ? ' · ' + children.length : '') + '</div><span class="row gap1">' +
       (canSub ? '<button class="btn btn--sm btn--ghost" data-addsub>' + w.icon('plus', 12) + 'Add sub-task</button>' : '') +
       '<button class="btn btn--sm btn--ghost" data-filebug>' + w.icon('flag', 12) + 'File a bug</button></span></div>' +
-      (children.length ? children.map(function (c) { return '<div class="tkt-sub" data-open="' + c.id + '">' + (c.bug ? '<span class="kb-flag">' + w.icon('flag', 11) + '</span>' : '<span class="tkt-sub__ic">' + w.icon('node', 11) + '</span>') + '<span class="grow">' + esc(c.title) + '</span>' + av(c.who, 'avatar--xs') + '<span class="mono faint" style="font-size:9px">' + esc(stageOf(m, c).name) + '</span>' + w.icon('chevRight', 13) + '</div>'; }).join('') : '<p class="faint" style="font-size:var(--t-xs);margin-top:7px">No sub-tasks yet.</p>') +
-      '<p class="faint" style="font-size:9px;margin-top:7px">' + (canSub ? 'Only the assignee (you) can add sub-tasks — everyone can see them.' : 'Only the assignee (' + esc(memName(t.who).split(' ')[0]) + ') can add sub-tasks. Anyone can file a bug.') + '</p></div>';
+      (children.length ? children.map(function (c) { return '<div class="tkt-sub" data-open="' + c.id + '">' + (c.bug ? '<span class="kb-flag">' + w.icon('flag', 11) + '</span>' : '<span class="tkt-sub__ic">' + w.icon('node', 11) + '</span>') + '<span class="grow">' + esc(c.title) + '</span>' + av(c.who, 'avatar--xs') + '<span class="mono faint">' + esc(stageOf(m, c).name) + '</span>' + w.icon('chevRight', 13) + '</div>'; }).join('') : '<p class="faint">No sub-tasks yet.</p>') +
+      '<p class="faint">' + (canSub ? 'Only the assignee (you) can add sub-tasks — everyone can see them.' : 'Only the assignee (' + esc(memName(t.who).split(' ')[0]) + ') can add sub-tasks. Anyone can file a bug.') + '</p></div>';
   }
   function activity(m, t) {
-    var first = '<div class="tkt-act"><span class="tkt-act__a">' + av(t.who) + '</span><div class="tkt-act__b"><b class="strong">' + esc(memName(t.who).split(' ')[0]) + '</b> ' + (t.bug ? 'On it — looks like a rounding edge under burst load.' : 'Picked this up, the estimate looks about right.') + '<div class="mono faint" style="font-size:9px;margin-top:2px">2h ago</div></div></div>';
-    var cmts = (t.comments || []).map(function (c) { return '<div class="tkt-act"><span class="tkt-act__a">' + U.avatar('You', { cls: 'avatar--sm' }) + '</span><div class="tkt-act__b"><b class="strong">You</b> ' + esc(c) + '<div class="mono faint" style="font-size:9px;margin-top:2px">just now</div></div></div>'; }).join('');
+    var first = '<div class="tkt-act"><span class="tkt-act__a">' + av(t.who) + '</span><div class="tkt-act__b"><b class="strong">' + esc(memName(t.who).split(' ')[0]) + '</b> ' + (t.bug ? 'On it — looks like a rounding edge under burst load.' : 'Picked this up, the estimate looks about right.') + '<div class="mono faint">2h ago</div></div></div>';
+    var cmts = (t.comments || []).map(function (c) { return '<div class="tkt-act"><span class="tkt-act__a">' + U.avatar('You', { cls: 'avatar--sm' }) + '</span><div class="tkt-act__b"><b class="strong">You</b> ' + esc(c) + '<div class="mono faint">just now</div></div></div>'; }).join('');
     return first + cmts + '<div class="tkt-cbar"><input class="tkt-input grow" data-comment placeholder="Add a comment…"><button class="btn btn--sm btn--accent" data-csend>' + w.icon('share', 12) + 'Send</button></div>';
   }
   function richSec(eyebrow, key, val, ph, actBtn) {
-    return '<div class="tkt-sec"><div class="row between" style="align-items:center"><div class="eyebrow">' + eyebrow + '</div>' + (actBtn || '') + '</div><textarea class="tkt-desc" data-rich="' + key + '" placeholder="' + ph + '">' + esc(val || '') + '</textarea></div>';
+    return '<div class="tkt-sec"><div class="row between"><div class="eyebrow">' + eyebrow + '</div>' + (actBtn || '') + '</div><textarea class="tkt-desc" data-rich="' + key + '" placeholder="' + ph + '">' + esc(val || '') + '</textarea></div>';
   }
   function ticketPage(it, tid) {
     var m = actModel(it), t = findT(m, tid);
@@ -1398,11 +1398,11 @@
     function prop(icon, label, val) { return '<div class="tkt-prop"><span class="tkt-prop__k">' + w.icon(icon, 13) + label + '</span><span class="tkt-prop__v">' + val + '</span></div>'; }
     var ovBtn = '<button class="btn btn--sm btn--ghost" data-genai>' + w.icon('spark', 12) + (t.overview ? 'Regenerate' : 'Generate with AI') + '</button>';
     return '<div class="tkt fade-in">' +
-      '<div class="tkt-bar"><button class="btn btn--sm btn--ghost" data-back style="padding-left:6px">' + w.icon('chevLeft', 14) + (ACT.view === 'list' ? 'List' : ACT.view === 'table' ? 'Table' : 'Board') + '</button>' +
-        '<span class="mono faint" style="font-size:var(--t-xs)">' + (t.bug ? 'BUG' : t.sub ? 'SUB-TASK' : 'TASK') + ' · ' + t.id + '</span>' + typeChip(wfo.type) + '<span class="role-pill">' + esc(wfo.name) + '</span>' +
-        (t.bug && t.severity ? '<span class="chip chip--mono" style="color:var(--danger);border-color:var(--danger)">' + t.severity + ' · ' + SEVLBL[t.severity] + '</span>' : '') +
-        (parent ? '<span class="faint" style="font-size:var(--t-xs)">under <span class="chip chip--mono">' + parent.id + '</span></span>' : '') +
-        '<span class="grow"></span>' + (isOpen(m, t) ? '' : '<span class="chip chip--mono" style="color:var(--success);border-color:var(--success)">DONE</span>') + '</div>' +
+      '<div class="tkt-bar"><button class="btn btn--sm btn--ghost" data-back>' + w.icon('chevLeft', 14) + (ACT.view === 'list' ? 'List' : ACT.view === 'table' ? 'Table' : 'Board') + '</button>' +
+        '<span class="mono faint">' + (t.bug ? 'BUG' : t.sub ? 'SUB-TASK' : 'TASK') + ' · ' + t.id + '</span>' + typeChip(wfo.type) + '<span class="role-pill">' + esc(wfo.name) + '</span>' +
+        (t.bug && t.severity ? '<span class="chip chip--mono">' + t.severity + ' · ' + SEVLBL[t.severity] + '</span>' : '') +
+        (parent ? '<span class="faint">under <span class="chip chip--mono">' + parent.id + '</span></span>' : '') +
+        '<span class="grow"></span>' + (isOpen(m, t) ? '' : '<span class="chip chip--mono">DONE</span>') + '</div>' +
       '<input class="tkt-title" data-title value="' + esc(t.title) + '">' +
       '<div class="tkt-grid"><div class="tkt-main">' +
         (openBlockers.length ? '<div class="tkt-banner">' + w.icon('link', 14) + '<div>Blocked by ' + openBlockers.map(function (b) { return '<b class="strong">' + b.id + '</b> · ' + esc(b.title); }).join(', ') + '</div></div>' : '') +
@@ -1417,20 +1417,20 @@
         '<div class="tkt-activity"><div class="eyebrow">ACTIVITY</div>' + activity(m, t) + '</div>' +
       '</div>' +
       '<aside class="tkt-side"><div class="tkt-props"><div class="tkt-props__h">Details</div>' +
-        prop('check', 'Stage', '<button class="tkt-edit" data-stagemenu><span class="spill__dot" style="background:' + CAT[st.cat] + '"></span>' + esc(st.name) + w.icon('chevDown', 11) + '</button>') +
+        prop('check', 'Stage', '<button class="tkt-edit" data-stagemenu><span class="spill__dot"></span>' + esc(st.name) + w.icon('chevDown', 11) + '</button>') +
         prop('users', 'Assignee', '<button class="tkt-edit" data-assign>' + av(t.who) + '<span>' + esc(memName(t.who)) + '</span>' + w.icon('chevDown', 11) + '</button>') +
-        prop('edit', 'Reporter', t.reporter === 'Atmos' ? '<span class="faint" style="font-size:var(--t-sm)">Atmos · auto</span>' : '<span class="row gap2">' + av(t.reporter) + '<span style="font-size:var(--t-sm)">' + esc(memName(t.reporter)) + '</span></span>') +
-        prop('layers', 'Workflow · type', '<button class="tkt-edit" data-wfmenu>' + typeChip(wfo.type) + '<span style="font-size:var(--t-sm)">' + esc(wfo.name) + '</span>' + w.icon('chevDown', 11) + '</button>') +
-        prop('flag', 'Priority', '<button class="tkt-edit" data-primenu><span class="prio__dot" style="background:' + pr.color + '"></span>' + t.pri + ' · ' + pr.label + w.icon('chevDown', 11) + '</button>') +
-        prop('clock', 'Estimate', '<span class="row gap1"><input class="tkt-input" data-est value="' + t.est + '" style="width:54px">h</span>') +
-        prop('calendar', 'Due', '<button class="tkt-edit" data-due>' + (t.due ? esc(t.due) : '<span class="faint" style="font-size:var(--t-sm)">Set date</span>') + w.icon('chevDown', 11) + '</button>') +
-        prop('link', 'Blocked by', '<button class="tkt-edit" data-blockmenu>' + (blockers.length ? blockers.map(function (b) { return '<span class="chip chip--mono">' + b.id + '</span>'; }).join(' ') : '<span class="faint" style="font-size:var(--t-sm)">None</span>') + w.icon('chevDown', 11) + '</button>') +
-        prop('star', 'Labels', '<button class="tkt-edit" data-labels>' + ((t.labels || []).length ? t.labels.map(function (l) { return '<span class="lbl">' + esc(l) + '</span>'; }).join('') : '<span class="faint" style="font-size:var(--t-sm)">Add</span>') + '</button>') +
+        prop('edit', 'Reporter', t.reporter === 'Atmos' ? '<span class="faint">Atmos · auto</span>' : '<span class="row gap2">' + av(t.reporter) + '<span>' + esc(memName(t.reporter)) + '</span></span>') +
+        prop('layers', 'Workflow · type', '<button class="tkt-edit" data-wfmenu>' + typeChip(wfo.type) + '<span>' + esc(wfo.name) + '</span>' + w.icon('chevDown', 11) + '</button>') +
+        prop('flag', 'Priority', '<button class="tkt-edit" data-primenu><span class="prio__dot"></span>' + t.pri + ' · ' + pr.label + w.icon('chevDown', 11) + '</button>') +
+        prop('clock', 'Estimate', '<span class="row gap1"><input class="tkt-input" data-est value="' + t.est + '">h</span>') +
+        prop('calendar', 'Due', '<button class="tkt-edit" data-due>' + (t.due ? esc(t.due) : '<span class="faint">Set date</span>') + w.icon('chevDown', 11) + '</button>') +
+        prop('link', 'Blocked by', '<button class="tkt-edit" data-blockmenu>' + (blockers.length ? blockers.map(function (b) { return '<span class="chip chip--mono">' + b.id + '</span>'; }).join(' ') : '<span class="faint">None</span>') + w.icon('chevDown', 11) + '</button>') +
+        prop('star', 'Labels', '<button class="tkt-edit" data-labels>' + ((t.labels || []).length ? t.labels.map(function (l) { return '<span class="lbl">' + esc(l) + '</span>'; }).join('') : '<span class="faint">Add</span>') + '</button>') +
       '</div>' +
       (techy ? devMeta(it, m, t) : '') +
       '<div class="tkt-acts">' +
-        (nexts.length ? '<button class="btn btn--sm btn--primary" data-advance style="justify-content:center">' + w.icon('arrowR', 13) + (nexts.length > 1 ? 'Advance…' : 'Move to ' + esc(nexts[0].name)) + '</button>' : '<button class="btn btn--sm" disabled style="justify-content:center">' + w.icon('check', 13) + 'Final state</button>') +
-        (isOpen(m, t) ? '<button class="btn btn--sm btn--ghost" data-cancel style="justify-content:center">Cancel task</button>' : '<button class="btn btn--sm btn--ghost" data-reopen style="justify-content:center">Reopen</button>') +
+        (nexts.length ? '<button class="btn btn--sm btn--primary" data-advance>' + w.icon('arrowR', 13) + (nexts.length > 1 ? 'Advance…' : 'Move to ' + esc(nexts[0].name)) + '</button>' : '<button class="btn btn--sm" disabled>' + w.icon('check', 13) + 'Final state</button>') +
+        (isOpen(m, t) ? '<button class="btn btn--sm btn--ghost" data-cancel>Cancel task</button>' : '<button class="btn btn--sm btn--ghost" data-reopen>Reopen</button>') +
       '</div></aside></div></div>';
   }
 
@@ -1448,23 +1448,23 @@
         '<div class="ntm-f"><span class="ntm-k">Title</span><input class="input" data-nt-title placeholder="' + (d.mode === 'bug' ? 'What broke?' : 'What needs doing?') + '" value="' + esc(d.title) + '"></div>' +
         '<div class="ntm-grid">' +
           (d.mode === 'bug'
-            ? '<div class="ntm-f"><span class="ntm-k">Severity</span><button class="ntm-pick" data-nt-sev><span class="prio__dot" style="background:' + PRIO[SEV[d.severity]].color + '"></span><span>' + d.severity + ' · ' + SEVLBL[d.severity] + '</span>' + w.icon('chevDown', 12) + '</button></div>'
+            ? '<div class="ntm-f"><span class="ntm-k">Severity</span><button class="ntm-pick" data-nt-sev><span class="prio__dot"></span><span>' + d.severity + ' · ' + SEVLBL[d.severity] + '</span>' + w.icon('chevDown', 12) + '</button></div>'
             : '<div class="ntm-f"><span class="ntm-k">Type · workflow</span><button class="ntm-pick" data-nt-wf>' + typeChip(wf.type) + '<span>' + esc(wf.name) + '</span>' + w.icon('chevDown', 12) + '</button></div>') +
           '<div class="ntm-f"><span class="ntm-k">Assignee</span><button class="ntm-pick" data-nt-who>' + av(d.who) + '<span>' + esc(memName(d.who)) + '</span>' + w.icon('chevDown', 12) + '</button></div>' +
           (d.mode === 'bug'
             ? '<div class="ntm-f"><span class="ntm-k">Under task (optional)</span><button class="ntm-pick" data-nt-parent><span>' + (d.parent ? esc(d.parent) : 'None') + '</span>' + w.icon('chevDown', 12) + '</button></div>'
-            : '<div class="ntm-f"><span class="ntm-k">Priority</span><button class="ntm-pick" data-nt-pri><span class="prio__dot" style="background:' + PRIO[d.pri].color + '"></span><span>' + d.pri + ' · ' + PRIO[d.pri].label + '</span>' + w.icon('chevDown', 12) + '</button></div>') +
+            : '<div class="ntm-f"><span class="ntm-k">Priority</span><button class="ntm-pick" data-nt-pri><span class="prio__dot"></span><span>' + d.pri + ' · ' + PRIO[d.pri].label + '</span>' + w.icon('chevDown', 12) + '</button></div>') +
           '<div class="ntm-f"><span class="ntm-k">Owner <span class="ntm-opt">optional</span></span><button class="ntm-pick" data-nt-owner>' + av(d.owner) + '<span>' + esc(memName(d.owner)) + '</span>' + w.icon('chevDown', 12) + '</button></div>' +
           '<div class="ntm-f"><span class="ntm-k">Due date <span class="ntm-opt">optional</span></span><button class="ntm-pick" data-nt-due>' + w.icon('calendar', 13) + '<span' + (d.due ? '' : ' class="faint"') + '>' + (d.due ? esc(d.due) : 'No date') + '</span>' + w.icon('chevDown', 12) + '</button></div>' +
-          '<div class="ntm-f"><span class="ntm-k">Estimate</span><span class="row gap1"><input class="input" data-nt-est value="' + d.est + '" style="width:74px">h</span></div>' +
+          '<div class="ntm-f"><span class="ntm-k">Estimate</span><span class="row gap1"><input class="input" data-nt-est value="' + d.est + '">h</span></div>' +
         '</div>' +
         '<div class="ntm-f"><span class="ntm-k">Blocked by <span class="ntm-opt">optional</span></span><button class="ntm-pick ntm-pick--full" data-nt-blk>' + w.icon('link', 13) + '<span' + (d.blockedBy.length ? '' : ' class="faint"') + '>' + (d.blockedBy.length ? d.blockedBy.map(function (b) { var bt = findT(m, b); return bt ? bt.id + ' · ' + esc(bt.title) : esc(b); }).join(', ') : 'Nothing — not blocked') + '</span>' + w.icon('chevDown', 12) + '</button></div>' +
         '<div class="ntm-f"><span class="ntm-k row between">Overview · AI <button class="ntm-ai" data-nt-genai>' + w.icon('spark', 12) + 'Generate</button></span><textarea class="input ntm-ta" data-nt-overview placeholder="AI overview or your own…">' + esc(d.overview) + '</textarea></div>' +
         '<div class="ntm-f"><span class="ntm-k">Description</span><textarea class="input ntm-ta" data-nt-desc placeholder="Context, problem, goal…">' + esc(d.desc) + '</textarea></div>' +
         '<div class="ntm-f"><span class="ntm-k">Acceptance criteria</span><textarea class="input ntm-ta" data-nt-acceptance placeholder="When is this done?">' + esc(d.acceptance) + '</textarea></div>' +
         (techy ? '<div class="ntm-f"><span class="ntm-k">Technical details</span><textarea class="input ntm-ta" data-nt-tech placeholder="Approach, design, risks…">' + esc(d.tech) + '</textarea></div>' : '') +
-        '<div class="ntm-f"><span class="ntm-k row between">Attachments <button class="ntm-ai" data-nt-addatt>' + w.icon('upload', 12) + 'Add file</button></span>' + (d.attachments.length ? '<div class="tkt-atts">' + d.attachments.map(function (a, i) { return '<div class="tkt-att"><span style="flex:none">' + U.fileBadge(a.ext, 20) + '</span><span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size) + '</span><button class="tkt-att__x" data-nt-rmatt="' + i + '">' + w.icon('x', 11) + '</button></div>'; }).join('') + '</div>' : '<p class="faint" style="font-size:var(--t-xs)">None yet.</p>') + '</div>' +
-        '<p class="faint" style="font-size:var(--t-xs);line-height:1.5">Starts in <b class="strong">' + esc(orderedStages(wf)[0].name) + '</b> on the ' + esc(wf.name) + ' workflow.</p>' +
+        '<div class="ntm-f"><span class="ntm-k row between">Attachments <button class="ntm-ai" data-nt-addatt>' + w.icon('upload', 12) + 'Add file</button></span>' + (d.attachments.length ? '<div class="tkt-atts">' + d.attachments.map(function (a, i) { return '<div class="tkt-att"><span>' + U.fileBadge(a.ext, 20) + '</span><span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size) + '</span><button class="tkt-att__x" data-nt-rmatt="' + i + '">' + w.icon('x', 11) + '</button></div>'; }).join('') + '</div>' : '<p class="faint">None yet.</p>') + '</div>' +
+        '<p class="faint">Starts in <b class="strong">' + esc(orderedStages(wf)[0].name) + '</b> on the ' + esc(wf.name) + ' workflow.</p>' +
       '</div>';
     }
     U.modal({ eyebrow: 'ACT · NEW ' + (d.mode === 'bug' ? 'BUG' : 'TASK'), title: d.mode === 'bug' ? 'File a bug' : 'Create a task', body: body(),
@@ -1517,7 +1517,7 @@
       return '<div class="ntm">' +
         '<div class="ntm-f"><span class="ntm-k">Heading</span><input class="input" data-st-title placeholder="What needs doing?" value="' + esc(d.title) + '"></div>' +
         '<div class="ntm-f"><span class="ntm-k">Description</span><textarea class="input ntm-ta" data-st-desc placeholder="Add text…">' + esc(d.desc) + '</textarea></div>' +
-        '<div class="ntm-f"><span class="ntm-k row between">Attachments <button class="ntm-ai" data-st-addatt>' + w.icon('upload', 12) + 'Add attachment</button></span>' + (d.attachments.length ? '<div class="tkt-atts">' + d.attachments.map(function (a, i) { return '<div class="tkt-att"><span style="flex:none">' + U.fileBadge(a.ext, 20) + '</span><span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size) + '</span><button class="tkt-att__x" data-st-rmatt="' + i + '">' + w.icon('x', 11) + '</button></div>'; }).join('') + '</div>' : '<p class="faint" style="font-size:var(--t-xs)">None yet.</p>') + '</div>' +
+        '<div class="ntm-f"><span class="ntm-k row between">Attachments <button class="ntm-ai" data-st-addatt>' + w.icon('upload', 12) + 'Add attachment</button></span>' + (d.attachments.length ? '<div class="tkt-atts">' + d.attachments.map(function (a, i) { return '<div class="tkt-att"><span>' + U.fileBadge(a.ext, 20) + '</span><span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size) + '</span><button class="tkt-att__x" data-st-rmatt="' + i + '">' + w.icon('x', 11) + '</button></div>'; }).join('') + '</div>' : '<p class="faint">None yet.</p>') + '</div>' +
       '</div>';
     }
     U.modal({ eyebrow: 'ACT · NEW SUB-TASK', title: 'Add a sub-task', body: body(),
@@ -1556,7 +1556,7 @@
         return '<div class="wfm-row">' +
           '<div class="wfm-row__h"><span class="wfm-ic">' + w.icon(wf.icon || 'node', 16) + '</span><input class="wfm-name" data-wf-name="' + wf.id + '" value="' + esc(wf.name) + '">' +
             '<span class="wfm-type">' + ['tech', 'design', 'nontech', 'bug', 'custom'].map(function (tk) { return '<button class="' + (wf.type === tk ? 'is-on' : '') + '" data-wf-type="' + wf.id + '" data-type="' + tk + '">' + TYPE[tk].short + '</button>'; }).join('') + '</span>' +
-            '<span class="faint mono" style="font-size:10px;white-space:nowrap">' + used + ' task' + (used === 1 ? '' : 's') + '</span>' +
+            '<span class="faint mono">' + used + ' task' + (used === 1 ? '' : 's') + '</span>' +
             '<span class="wfm-row__acts"><button class="btn btn--icon btn--ghost btn--sm" data-wf-dup="' + wf.id + '" title="Duplicate">' + w.icon('copy', 13) + '</button><button class="btn btn--icon btn--ghost btn--sm" data-wf-del="' + wf.id + '" title="Delete">' + w.icon('trash', 13) + '</button></span></div>' +
           '<div class="wfm-canvas" data-wfc="' + wf.id + '"></div>' +
         '</div>';
@@ -1580,7 +1580,7 @@
     seedLayout(wf);
     host.innerHTML =
       '<button class="wfc-add" type="button">' + w.icon('plus', 12) + 'Add state</button>' +
-      '<svg class="wfc-svg"><defs><marker id="' + MID + '" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" class="fd-head"/></marker></defs><g class="wfc-links"></g><path class="wfc-temp" style="display:none"></path></svg>' +
+      '<svg class="wfc-svg"><defs><marker id="' + MID + '" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" class="fd-head"/></marker></defs><g class="wfc-links"></g><path class="wfc-temp"></path></svg>' +
       '<div class="wfc-nodes"></div>';
     var svg = U.$('.wfc-svg', host), linksG = U.$('.wfc-links', host), temp = U.$('.wfc-temp', host), nodesEl = U.$('.wfc-nodes', host);
     function st(id) { return wf.stages.find(function (x) { return x.id === id; }); }
@@ -1601,8 +1601,8 @@
       U.$$('.wfc-link-hit', linksG).forEach(function (p) { p.addEventListener('click', function () { var q = this.getAttribute('data-link').split('|'), s = st(q[0]); if (s) { s.next = (s.next || []).filter(function (x) { return x !== q[1]; }); refresh(); } }); });
     }
     function nodeHTML(s) {
-      return '<div class="wfc-node" data-node="' + s.id + '" style="left:' + s.x + 'px;top:' + s.y + 'px;width:' + NW + 'px;height:' + NH + 'px">' +
-        '<button class="wfc-node__dot" data-ndot="' + s.id + '" style="background:' + CAT[s.cat] + '" title="State type"></button>' +
+      return '<div class="wfc-node" data-node="' + s.id + '">' +
+        '<button class="wfc-node__dot" data-ndot="' + s.id + '" title="State type"></button>' +
         '<input class="wfc-node__name" data-nname="' + s.id + '" value="' + esc(s.name) + '">' +
         '<button class="wfc-node__del" data-ndel="' + s.id + '" title="Remove state">' + w.icon('x', 12) + '</button>' +
         '<span class="wfc-port wfc-port--in"></span>' +
@@ -1670,7 +1670,7 @@
   }
 
   /* product-page hooks */
-  w.actWorkflowsHtml = function (product) { var wfs = productWorkflows(product); return '<div class="pwf-list">' + wfs.map(function (wf) { return '<div class="pwf-card"><div class="pwf-card__h"><span class="wfm-ic">' + w.icon(wf.icon || 'node', 15) + '</span><span class="pwf-card__n">' + esc(wf.name) + '</span>' + typeChip(wf.type) + '<span class="grow"></span><span class="faint mono" style="font-size:10px">' + wf.stages.length + ' states</span></div><div class="pwf-card__d">' + flowDiagram(wf) + '</div></div>'; }).join('') + '</div>'; };
+  w.actWorkflowsHtml = function (product) { var wfs = productWorkflows(product); return '<div class="pwf-list">' + wfs.map(function (wf) { return '<div class="pwf-card"><div class="pwf-card__h"><span class="wfm-ic">' + w.icon(wf.icon || 'node', 15) + '</span><span class="pwf-card__n">' + esc(wf.name) + '</span>' + typeChip(wf.type) + '<span class="grow"></span><span class="faint mono">' + wf.stages.length + ' states</span></div><div class="pwf-card__d">' + flowDiagram(wf) + '</div></div>'; }).join('') + '</div>'; };
   w.actWorkflowCount = function (product) { return productWorkflows(product).length; };
   w.openProductWorkflows = function (product, onChange) { workflowManager(product, onChange); };
   /* inline "Templates" sub-page for product Settings → Workflows */
@@ -1685,7 +1685,7 @@
     host.innerHTML = '<p class="wfm__intro">Starter workflows you can drop into <b class="strong">' + esc(product) + '</b> — each is copied in as a fully editable flow.</p>' +
       '<div class="pwf-list">' + TPL.map(function (tp, i) {
         return '<div class="pwf-card"><div class="pwf-card__h"><span class="wfm-ic">' + w.icon(tp.icon || 'node', 15) + '</span><span class="pwf-card__n">' + esc(tp.name) + '</span>' + typeChip(tp.type) + '<span class="grow"></span><button class="btn btn--sm" data-tpl-add="' + i + '">' + w.icon('plus', 12) + 'Add</button></div>' +
-          '<p class="faint" style="font-size:var(--t-xs);margin:8px 0 2px;line-height:1.5">' + esc(tp.desc) + '</p>' +
+          '<p class="faint">' + esc(tp.desc) + '</p>' +
           '<div class="pwf-card__d">' + flowDiagram(tp) + '</div></div>';
       }).join('') + '</div>';
     U.$$('[data-tpl-add]', host).forEach(function (b) { b.addEventListener('click', function () { add(TPL[+this.getAttribute('data-tpl-add')]); }); });
@@ -1703,7 +1703,7 @@
     host.innerHTML = '<p class="wfm__intro">Workflows <b class="strong">officially published by ' + esc(company) + '</b> — vetted, company-standard flows any team can adopt as-is. Add one and it becomes a fully editable copy in this product.</p>' +
       '<div class="pwf-list">' + LIB.map(function (tp, i) {
         return '<div class="pwf-card pwf-card--official"><div class="pwf-card__h"><span class="wfm-ic">' + w.icon(tp.icon || 'node', 15) + '</span><span class="pwf-card__n">' + esc(tp.name) + '</span><span class="wfo-badge">' + w.icon('check', 10) + 'Official</span><span class="grow"></span><button class="btn btn--sm" data-off-add="' + i + '">' + w.icon('plus', 12) + 'Use</button></div>' +
-          '<p class="faint" style="font-size:var(--t-xs);margin:8px 0 2px;line-height:1.5">' + esc(tp.desc) + '</p>' +
+          '<p class="faint">' + esc(tp.desc) + '</p>' +
           '<div class="pwf-card__d">' + flowDiagram(tp) + '</div></div>';
       }).join('') + '</div>';
     U.$$('[data-off-add]', host).forEach(function (b) { b.addEventListener('click', function () { add(LIB[+this.getAttribute('data-off-add')]); }); });
@@ -1814,32 +1814,32 @@
   /* --- Measure --- */
   function paneMeasure(it) {
     var graphs = it._measure || [], nBad = graphs.filter(function (g) { return !g.good; }).length;
-    return '<div class="detail-grid"><div class="col" style="gap:0">' +
+    return '<div class="detail-grid"><div class="col">' +
       '<div class="block__head"><div class="col gap1"><span class="eyebrow">POST-SHIP</span><h3>Outcome graphs</h3></div><span class="grow"></span><span class="tab__count">' + graphs.length + '</span></div>' +
-      '<p class="faint" style="font-size:var(--t-xs);margin:-6px 0 16px">The metrics this initiative set out to move, tracked since ship. These same graphs roll up into <a href="#/launches" style="color:var(--text-2)">Launches</a>.</p>' +
+      '<p class="faint">The metrics this initiative set out to move, tracked since ship. These same graphs roll up into <a href="#/launches">Launches</a>.</p>' +
       (graphs.length ? '<div class="lgrid">' + graphs.map(function (g) { return w.measureGraphCard(g, it, {}); }).join('') + '</div>' : '<p class="faint">No post-ship metrics yet — this initiative hasn’t shipped.</p>') +
       '</div>' +
       '<div class="drail drail-card">' +
         '<div class="drail__card"><span class="eyebrow">TARGET vs ACTUAL</span>' +
-          [['Failure rate', '−63%', '−50% goal', true], ['Revenue recovered', '$1.4M', '$1.0M goal', true], ['Time to ship', '24d', '21d plan', false]].map(function (r) { return '<div class="tk__row rlink" ' + drillAttr({ label: r[0], count: 1, type: 'metric' }) + ' style="padding:7px 4px;margin:0 -4px;border-bottom:1px solid var(--hairline)"><div class="col"><span style="font-size:var(--t-sm);color:var(--text)">' + r[0] + '</span><span class="mono faint" style="font-size:9px">' + r[2] + '</span></div><span class="row gap1"><span class="num strong" style="color:' + (r[3] ? 'var(--success)' : 'var(--warn)') + '">' + r[1] + '</span><span class="rlink__a">' + w.icon('arrowR', 10) + '</span></span></div>'; }).join('') + '</div>' +
-        '<div class="drail__card"><span class="eyebrow">VERDICT</span><div class="row gap2"><span class="dot ' + (nBad ? 'dot--warn' : 'dot--success') + '" style="margin-top:5px"></span><span style="font-size:var(--t-sm);color:var(--text-2)">' + (nBad ? nBad + ' metric' + (nBad > 1 ? 's' : '') + ' regressing — hold before closing.' : 'Goals met. Holding for one more cycle before closing.') + '</span></div></div>' +
+          [['Failure rate', '−63%', '−50% goal', true], ['Revenue recovered', '$1.4M', '$1.0M goal', true], ['Time to ship', '24d', '21d plan', false]].map(function (r) { return '<div class="tk__row rlink" ' + drillAttr({ label: r[0], count: 1, type: 'metric' }) + '><div class="col"><span>' + r[0] + '</span><span class="mono faint">' + r[2] + '</span></div><span class="row gap1"><span class="num strong">' + r[1] + '</span><span class="rlink__a">' + w.icon('arrowR', 10) + '</span></span></div>'; }).join('') + '</div>' +
+        '<div class="drail__card"><span class="eyebrow">VERDICT</span><div class="row gap2"><span class="dot ' + (nBad ? 'dot--warn' : 'dot--success') + '"></span><span>' + (nBad ? nBad + ' metric' + (nBad > 1 ? 's' : '') + ' regressing — hold before closing.' : 'Goals met. Holding for one more cycle before closing.') + '</span></div></div>' +
       '</div></div>';
   }
 
   /* --- Files --- */
   function paneFiles(it) {
     var byType = {}; it.files.forEach(function (f) { byType[f.kind] = (byType[f.kind] || 0) + 1; });
-    return '<div class="detail-grid"><div class="col" style="gap:0">' +
+    return '<div class="detail-grid"><div class="col">' +
       '<div class="block__head"><h3>Files</h3><span class="tab__count">' + it.files.length + '</span></div>' +
-      '<div class="card card--frame" data-drop style="padding:26px;text-align:center;cursor:pointer;margin-bottom:16px"><div class="empty__icon" style="margin:0 auto 10px">' + w.icon('upload', 20) + '</div>' +
-      '<div class="strong">Drop files or click to upload</div><p class="faint" style="font-size:var(--t-xs);margin-top:4px">Read via PP-OCRv5 · judged as fresh evidence against open hypotheses</p></div>' +
+      '<div class="card card--frame" data-drop><div class="empty__icon">' + w.icon('upload', 20) + '</div>' +
+      '<div class="strong">Drop files or click to upload</div><p class="faint">Read via PP-OCRv5 · judged as fresh evidence against open hypotheses</p></div>' +
       '<div class="col gap2">' + it.files.map(function (f, i) {
-        return '<div class="row between fl-row" data-fopen="' + i + '" style="padding:11px 8px;cursor:pointer' + (i < it.files.length - 1 ? ';border-bottom:1px solid var(--hairline)' : '') + '"><div class="row gap3">' + U.fileBadge(f.kind, 32) + '<div class="col"><span class="strong" style="font-size:var(--t-sm)">' + esc(f.name) + '</span><span class="mono faint" style="font-size:var(--t-xs)">' + f.kind.toUpperCase() + ' · ' + f.size + ' · ' + esc(S.member(f.by).name) + '</span></div></div>' +
+        return '<div class="row between fl-row" data-fopen="' + i + '"><div class="row gap3">' + U.fileBadge(f.kind, 32) + '<div class="col"><span class="strong">' + esc(f.name) + '</span><span class="mono faint">' + f.kind.toUpperCase() + ' · ' + f.size + ' · ' + esc(S.member(f.by).name) + '</span></div></div>' +
           '<button class="btn btn--icon btn--ghost btn--sm">' + w.icon('arrowR', 15) + '</button></div>';
       }).join('') + '</div></div>' +
-      '<div class="drail drail-card" style="margin-top:31px">' +
+      '<div class="drail drail-card">' +
         '<div class="drail__card"><span class="eyebrow">STORAGE</span><div class="statgrid">' + lstat('Files', it.files.length, { label: 'Files', count: it.files.length, type: 'document' }) + lstat('Size', '1.7MB', { label: 'Files', count: it.files.length, type: 'document' }) + '</div></div>' +
-        '<div class="drail__card"><span class="eyebrow">EVIDENCE STATUS</span><div class="row gap2" style="padding:5px 0"><span class="dot dot--success"></span><span style="font-size:var(--t-xs);color:var(--text-2)">All files OCR-read &amp; judged against open hypotheses</span></div></div>' +
+        '<div class="drail__card"><span class="eyebrow">EVIDENCE STATUS</span><div class="row gap2"><span class="dot dot--success"></span><span>All files OCR-read &amp; judged against open hypotheses</span></div></div>' +
       '</div></div>';
   }
   PANEWIRE.Files = function (box, it) {
@@ -1911,7 +1911,7 @@
       body: '<div class="subnav__group">Workspace</div>' + row('Overview') +
         '<div class="subnav__group">Workflow</div>' + ['Identify', 'Validate', 'Decide', 'Act', 'Measure'].map(row).join('') +
         '<div class="subnav__group">Attachments</div>' + row('Files'),
-      foot: '<div class="row between"><span class="status" style="font-size:var(--t-xs)"><span class="dot' + (it.conf >= .7 ? ' dot--accent' : '') + '"></span>conf ' + it.conf.toFixed(2) + '</span><span class="mono faint" style="font-size:9px">' + it.signals + ' signals</span></div>'
+      foot: '<div class="row between"><span class="status"><span class="dot' + (it.conf >= .7 ? ' dot--accent' : '') + '"></span>conf ' + it.conf.toFixed(2) + '</span><span class="mono faint">' + it.signals + ' signals</span></div>'
     });
     U.$$('[data-phase]', el).forEach(function (b) { b.addEventListener('click', function () {
       DLS[id] = this.getAttribute('data-phase');

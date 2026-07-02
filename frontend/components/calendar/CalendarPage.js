@@ -10,7 +10,6 @@
 */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import './calendar.css';
 import CalendarSidebar from './CalendarSidebar';
 import CalendarBell from './CalendarBell';
 import EventPopover from './EventPopover';
@@ -412,7 +411,6 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
     if (overlayPeople.length >= MAX_OVERLAY) { toast(`You can compare up to ${MAX_OVERLAY} calendars at once.`, { type: 'info' }); return; }
     setOverlayPeople((ps) => {
       if (ps.some((p) => String(p.id) === String(m.id))) return ps;
-      // first palette color not used by YOU (index 0) or an existing person → always distinct
       const used = new Set([EVENT_COLORS[0].hex, ...ps.map((p) => p.color)]);
       const color = (EVENT_COLORS.find((c) => !used.has(c.hex)) || EVENT_COLORS[(ps.length + 1) % EVENT_COLORS.length]).hex;
       return [...ps, { id: String(m.id), name: m.name, email: m.email, avatar: m.avatar, role: 'guest', visible: true, color }];
@@ -476,22 +474,22 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   };
 
   return (
-    <div className="atmos-ui cal-root">
-      <header className="cal-header">
-        <div className="cal-header-l">
-          <div className="cal-titleblock">
-            <div className="eyebrow">SCHEDULE</div>
-            <h1 className="cal-h1">Calendar</h1>
+    <div >
+      <header >
+        <div >
+          <div >
+            <div >SCHEDULE</div>
+            <h1 >Calendar</h1>
           </div>
           <Button size="sm" onClick={goToday}>Today</Button>
-          <div className="cal-nav">
+          <div >
             <IconButton variant="ghost" size="sm" icon="chevLeft" onClick={() => nav(-1)} aria-label="Previous" />
             <IconButton variant="ghost" size="sm" icon="chevRight" onClick={() => nav(1)} aria-label="Next" />
           </div>
-          <span className="cal-range mono">{headerLabel}</span>
-          {loading ? <span className="cal-loading" /> : null}
+          <span >{headerLabel}</span>
+          {loading ? <span  /> : null}
         </div>
-        <div className="cal-header-r">
+        <div >
           <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
           <SegmentedControl
             options={VIEWS.map((v) => ({ value: v.id, label: v.label }))}
@@ -501,7 +499,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
         </div>
       </header>
 
-      <div className="cal-shell">
+      <div >
         <CalendarSidebar
           scheduling={!!scheduling} cursor={cursor} onPickDate={(d) => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setCursor(d); }} rangeStart={range.start} rangeEnd={range.end}
           onCreate={(kind) => openScheduler(kind)}
@@ -517,7 +515,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
           onReviewClose={() => (proposeReview ? closeProposeReview() : closeProposalReview())}
         />
 
-        <div className="cal-surface">
+        <div >
           {/* the proposal controls (Accept/Decline · Send) live in the LEFT PANEL (ProposalPanel); the grid
               keeps the blinking band + everyone's overlaid calendars so conflicts are visible. */}
           {visiblePeople.length ? <CompareLegend me={me} people={visiblePeople} /> : null}
@@ -547,12 +545,12 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
 // who's-being-compared legend above the grid (so colors are decodable at a glance, at any scale)
 function CompareLegend({ me, people }) {
   return (
-    <div className="cal-legend">
-      <span className="cal-legend-lbl">Comparing</span>
-      <span className="cal-legend-chip"><Avatar id={me?.avatar} seed={me?.email || me?.name} size={18} /><span>You</span></span>
+    <div >
+      <span >Comparing</span>
+      <span ><Avatar id={me?.avatar} seed={me?.email || me?.name} size={18} /><span>You</span></span>
       {people.map((p) => (
-        <span className="cal-legend-chip" key={p.id} title={p.email || p.name}>
-          <span className="cal-legend-dot" style={{ background: p.color }} />
+        <span  key={p.id} title={p.email || p.name}>
+          <span   />
           <Avatar id={p.avatar} seed={p.email || p.name} size={18} />
           <span>{p.name || p.email}</span>
         </span>
@@ -565,14 +563,14 @@ function CompareLegend({ me, people }) {
 function OwnerChip({ o, comparing, onOpen }) {
   const rsvpCls = o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-chip--${o._rsvp}` : '';
   return (
-    <button type="button" className={`cal-chip${o.allDay ? ' allday' : ''}${rsvpCls}`}
-      style={o.allDay ? { '--evc': o._color } : undefined}
+    <button type="button" 
+      
       onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title || '(no title)'}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
-      {!o.allDay ? <span className="cal-chip-dot" style={{ background: o._color }} /> : null}
+      {!o.allDay ? <span   /> : null}
       {comparing && o._owner ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={14} />
         : (o._inviter ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={14} /> : null)}
-      {!o.allDay ? <span className="cal-chip-time">{fmtTime(o._start)}</span> : null}
-      <span className="cal-chip-title">{o.title || '(no title)'}</span>
+      {!o.allDay ? <span >{fmtTime(o._start)}</span> : null}
+      <span >{o.title || '(no title)'}</span>
     </button>
   );
 }
@@ -595,20 +593,20 @@ function MonthView({ cursor, taggedOcc, comparing, today, onSlot, onOpen, onMore
   const cap = comparing ? 4 : 3;
   const cells = Array.from({ length: 42 }, (_, i) => addDays(gs, i));
   return (
-    <div className="cal-month">
-      <div className="cal-month-dow">{WEEKDAYS.map((d) => <div key={d} className="cal-dow">{d}</div>)}</div>
-      <div className="cal-month-grid">
+    <div >
+      <div >{WEEKDAYS.map((d) => <div key={d} >{d}</div>)}</div>
+      <div >
         {cells.map((d, i) => {
           const items = byDay.get(dateKey(d)) || [];
           const out = d.getMonth() !== month;
           const isToday = sameDay(d, today);
           const shown = items.slice(0, cap);
           return (
-            <div key={i} className={`cal-cell${out ? ' out' : ''}`} onClick={() => onSlot(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0), 540)}>
-              <div className="cal-cell-hd"><span className={`cal-cell-num${isToday ? ' today' : ''}`}>{d.getDate()}</span></div>
-              <div className="cal-cell-evs">
+            <div key={i}  onClick={() => onSlot(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0), 540)}>
+              <div ><span >{d.getDate()}</span></div>
+              <div >
                 {shown.map((o) => <OwnerChip key={o._tkey} o={o} comparing={comparing} onOpen={onOpen} />)}
-                {items.length > cap ? <button type="button" className="cal-more" onClick={(e) => { e.stopPropagation(); onMore(d, items); }}>+{items.length - cap} more</button> : null}
+                {items.length > cap ? <button type="button"  onClick={(e) => { e.stopPropagation(); onMore(d, items); }}>+{items.length - cap} more</button> : null}
               </div>
             </div>
           );
@@ -625,23 +623,23 @@ function DayPopover({ date, items, comparing, onOpen, onClose }) {
     document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h);
   }, [onClose]);
   return (
-    <div className="cal-daypop-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="cal-daypop" role="dialog" aria-label="Day agenda">
-        <div className="cal-daypop-hd">
+    <div  onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div  role="dialog" aria-label="Day agenda">
+        <div >
           <div>
-            <div className="cal-daypop-dow">{WEEKDAYS_FULL[date.getDay()]}</div>
-            <div className="cal-daypop-num">{MONTHS_SHORT[date.getMonth()]} {date.getDate()}</div>
+            <div >{WEEKDAYS_FULL[date.getDay()]}</div>
+            <div >{MONTHS_SHORT[date.getMonth()]} {date.getDate()}</div>
           </div>
           <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
         </div>
-        <div className="cal-daypop-list">
+        <div >
           {items.map((o) => (
-            <button type="button" key={o._tkey} className={`cal-daypop-row${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-daypop-row--${o._rsvp}` : ''}`} onClick={() => onOpen(o)}>
-              <span className="cal-daypop-dot" style={{ background: o._color }} />
-              <span className="cal-daypop-time">{o.allDay ? 'all-day' : fmtTime(o._start)}</span>
-              <span className="cal-daypop-ttl">{o.title || '(no title)'}</span>
-              {comparing && o._owner ? <span className="cal-daypop-who"><Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={18} /></span>
-                : (o._inviter ? <span className="cal-daypop-who"><Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={18} /></span> : null)}
+            <button type="button" key={o._tkey}  onClick={() => onOpen(o)}>
+              <span   />
+              <span >{o.allDay ? 'all-day' : fmtTime(o._start)}</span>
+              <span >{o.title || '(no title)'}</span>
+              {comparing && o._owner ? <span ><Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={18} /></span>
+                : (o._inviter ? <span ><Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={18} /></span> : null)}
             </button>
           ))}
         </div>
@@ -779,26 +777,26 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
   useEffect(() => teardownDrag, [teardownDrag]);                    // drop listeners on unmount
 
   return (
-    <div className={`cal-tg${view === 'day' ? ' cal-tg--day' : ''}${teamsMode ? ' cal-tg--teams' : ''}`} style={teamsMode ? { '--cal-cols': columns.length } : undefined}>
-      <div className="cal-tg-head">
-        <div className="cal-tg-gutter" />
+    <div  >
+      <div >
+        <div  />
         {columns.map((col, i) => (
           teamsMode ? (
-            <div key={col.id || i} className="cal-tg-dayhd cal-tg-teamhd">
+            <div key={col.id || i} >
               <Avatar id={col.avatar} seed={col.email || col.name} size={26} />
-              <span className="cal-tg-team-name" style={{ color: col.color }}>{col.name}</span>
+              <span  >{col.name}</span>
             </div>
           ) : (
-            <div key={i} className={`cal-tg-dayhd${sameDay(col.day, today) ? ' today' : ''}`} onClick={() => onSlot(new Date(col.day.getFullYear(), col.day.getMonth(), col.day.getDate(), 9, 0), 540)}>
-              <span className="cal-tg-dow">{WEEKDAYS[col.day.getDay()]}</span>
-              <span className="cal-tg-date">{col.day.getDate()}</span>
+            <div key={i}  onClick={() => onSlot(new Date(col.day.getFullYear(), col.day.getMonth(), col.day.getDate(), 9, 0), 540)}>
+              <span >{WEEKDAYS[col.day.getDay()]}</span>
+              <span >{col.day.getDate()}</span>
             </div>
           )
         ))}
       </div>
 
-      <div className="cal-tg-allday">
-        <div className="cal-tg-gutter cal-tg-allday-lbl">all-day</div>
+      <div >
+        <div >all-day</div>
         {columns.map((col, ci) => {
           // teams mode → this person's all-day events (their color); else → every owner's all-day events.
           const cd = teamsMode ? cursor : col.day;
@@ -807,12 +805,12 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
             : allDayTagged
           ).filter((o) => startOfDay(o._start) <= startOfDay(cd) && startOfDay(o._end) >= startOfDay(cd));
           return (
-            <div key={col.id || ci} className="cal-tg-allday-cell" onClick={() => onSlot(cd, 0, { allDay: true })}>
+            <div key={col.id || ci}  onClick={() => onSlot(cd, 0, { allDay: true })}>
               {items.map((o) => (
-                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`} className={`cal-chip allday${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-chip--${o._rsvp}` : ''}`} style={{ '--evc': o._color || o.color }} onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
+                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`}   onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
                   {comparing && !teamsMode && o._owner ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={13} />
                     : (o._inviter ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={13} /> : null)}
-                  <span className="cal-chip-title">{o.title || '(no title)'}</span>
+                  <span >{o.title || '(no title)'}</span>
                 </button>
               ))}
             </div>
@@ -820,27 +818,27 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
         })}
       </div>
 
-      <div className="cal-tg-scroll" ref={gridRef}>
-        <div className="cal-tg-body" ref={bodyRef} style={{ height: 24 * HOUR_PX }}>
+      <div  ref={gridRef}>
+        <div  ref={bodyRef} >
           {ghost ? (() => {
             const ge = ghost.min + ghost.durMin;
             const t1 = fmtTime(new Date(2000, 0, 1, Math.floor(ghost.min / 60), ghost.min % 60));
             const t2 = fmtTime(new Date(2000, 0, 1, Math.floor((ge % 1440) / 60), ge % 60));
-            return <div className="cal-tg-ghost" style={{ left: ghost.left, width: ghost.width, top: ghost.top, height: ghost.height }}>
-              <span className="cal-tg-ghost-time">{t1} – {t2}</span>
+            return <div  >
+              <span >{t1} – {t2}</span>
             </div>;
           })() : null}
-          <div className="cal-tg-gutter cal-tg-hours">
+          <div >
             {Array.from({ length: 24 }, (_, h) => (
-              <div className="cal-tg-hour" key={h} style={{ height: HOUR_PX }}><span>{h === 0 ? '' : `${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`}</span></div>
+              <div  key={h} ><span>{h === 0 ? '' : `${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`}</span></div>
             ))}
           </div>
           {columns.map((col, ci) => {
             const dayItems = colTimed(col);
             const showProposed = scheduling && schedStart && schedEnd && sameDay(startOfDay(schedStart), teamsMode ? cursor : col.day);
             return (
-              <div key={col.id || ci} className="cal-tg-col" onClick={(e) => onColClick(col, e)} onDoubleClick={(e) => onColDblClick(col, e)}>
-                {Array.from({ length: 24 }, (_, h) => <div key={h} className="cal-tg-line" style={{ top: h * HOUR_PX }} />)}
+              <div key={col.id || ci}  onClick={(e) => onColClick(col, e)} onDoubleClick={(e) => onColDblClick(col, e)}>
+                {Array.from({ length: 24 }, (_, h) => <div key={h}   />)}
 
                 {/* every owner's events, laned together, colored by owner + avatar (so you see whose it is) */}
                 {dayItems.map((o) => {
@@ -848,17 +846,17 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                   const w = 100 / (o._cols || 1);
                   const otherOwner = comparing && !teamsMode && o._owner && !o._owner.isMe;
                   return (
-                    <button type="button" key={o._tkey || o._key} className={`cal-tg-ev${otherOwner ? ' cal-tg-ev--other' : ''}${o._mine && (!o.recurrence || o.recurrence === 'none') ? ' cal-tg-ev--drag' : ''}${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-tg-ev--${o._rsvp}` : ''}`}
+                    <button type="button" key={o._tkey || o._key} 
                       title={`${o.title} · ${fmtTimeRange(o._start, o._end)}${otherOwner ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}
-                      style={{ top: g.top, height: g.height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)`, '--evc': o._color || o.color }}
+                      
                       onPointerDown={(e) => startDrag(e, 'event', o, ci)}
                       onClick={(e) => { e.stopPropagation(); if (!dragged.current) onOpen(o); }}>
-                      <span className="cal-tg-ev-row">
+                      <span >
                         {comparing && !teamsMode && o._owner && g.height > 26 ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={15} />
                           : (o._inviter && g.height > 26 ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={15} /> : null)}
-                        <span className="cal-tg-ev-title">{o.title || '(no title)'}</span>
+                        <span >{o.title || '(no title)'}</span>
                       </span>
-                      {g.height > 30 ? <span className="cal-tg-ev-time">{fmtTimeRange(o._start, o._end)}</span> : null}
+                      {g.height > 30 ? <span >{fmtTimeRange(o._start, o._end)}</span> : null}
                     </button>
                   );
                 })}
@@ -867,7 +865,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                 {showProposed ? (() => {
                   const sMin = schedStart.getHours() * 60 + schedStart.getMinutes();
                   const eMin = Math.max(sMin + 15, schedEnd.getHours() * 60 + schedEnd.getMinutes());
-                  return <div className="cal-tg-proposed" style={{ top: (sMin / 60) * HOUR_PX, height: ((eMin - sMin) / 60) * HOUR_PX }}
+                  return <div  
                     onPointerDown={(e) => startDrag(e, 'proposed', null, ci)}><span>New meeting</span></div>;
                 })() : null}
 
@@ -875,10 +873,10 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                 {propBand && propBand.start && sameDay(startOfDay(propBand.start), teamsMode ? cursor : col.day) ? (() => {
                   const sMin = propBand.start.getHours() * 60 + propBand.start.getMinutes();
                   const eMin = Math.max(sMin + 15, propBand.end ? propBand.end.getHours() * 60 + propBand.end.getMinutes() : sMin + 60);
-                  return <div className={`cal-tg-propband${propBand.compose ? ' cal-tg-propband--compose' : ''}`} style={{ top: (sMin / 60) * HOUR_PX, height: ((eMin - sMin) / 60) * HOUR_PX }}><span>{propBand.compose ? 'Your new time' : 'Proposed'}</span></div>;
+                  return <div  ><span>{propBand.compose ? 'Your new time' : 'Proposed'}</span></div>;
                 })() : null}
 
-                {(teamsMode ? sameDay(colDay, today) : sameDay(col.day, today)) ? <div className="cal-tg-now" style={{ top: (nowMins / 60) * HOUR_PX }}><span className="cal-tg-now-dot" /></div> : null}
+                {(teamsMode ? sameDay(colDay, today) : sameDay(col.day, today)) ? <div  ><span  /></div> : null}
               </div>
             );
           })}

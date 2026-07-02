@@ -40,22 +40,22 @@ export default function Workspaces({ toast }) {
             <thead><tr><th>Workspace</th><th>Owner</th><th>Members</th><th>Created</th></tr></thead>
             <tbody>
               {data.rows.map((w) => (
-                <tr key={w.id} style={{ cursor: 'default' }}>
+                <tr key={w.id} >
                   <td>
                     <div className="cell-id">
-                      <div className="av" style={{ background: 'var(--surface-2)', color: 'var(--ink-2)', borderColor: 'var(--line-2)' }}>{initials(w.name)}</div>
+                      <div className="av" >{initials(w.name)}</div>
                       <div className="who"><b>{w.name}</b><span className="mono">/{w.slug}</span></div>
                     </div>
                   </td>
-                  <td><div style={{ fontSize: 13 }}>{w.owner_name || '—'}</div><div className="muted" style={{ fontSize: 11.5 }}>{w.owner_email}</div></td>
+                  <td><div >{w.owner_name || '—'}</div><div className="muted" >{w.owner_email}</div></td>
                   <td className="num">{fmtInt(w.members)}</td>
-                  <td className="muted" style={{ fontSize: 12.5 }}>{fmtDate(w.created_at)}</td>
+                  <td className="muted" >{fmtDate(w.created_at)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        {data && <div className="tfoot"><span className="grow muted" style={{ fontSize: 12.5 }}>{fmtInt(data.total)} workspace{data.total === 1 ? '' : 's'}</span>
+        {data && <div className="tfoot"><span className="grow muted" >{fmtInt(data.total)} workspace{data.total === 1 ? '' : 's'}</span>
           <Pager page={data.page} totalPages={data.total_pages} onPage={setPage} /></div>}
       </div>
     </>

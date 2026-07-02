@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import './chat.css';
 import ChatThreadPanel from './ChatThreadPanel';
 import ChatView from './ChatView';
 import ScrapeDock from './ScrapeDock';
@@ -622,7 +621,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
   return (
     // Scoped under `.atmos-ui` so the whole chat workspace (thread panel + view + scrape dock)
     // inherits the atmos design-system tokens/components (Path A re-skin — logic UNCHANGED).
-    <div className="atmos-ui cw-root">
+    <div >
       <ChatThreadPanel
         threads={threads}
         activeId={activeId}
@@ -664,11 +663,11 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       {/* live AI-web-scrape view: a background-task chip + a right-docked panel (Claude-Code style) */}
       <ScrapeDock />
       {initiativeBusy && (
-        <div className="cw-genoverlay" role="status" aria-live="polite">
-          <div className="cw-gencard">
-            <div className="cw-genorb"><span /><span /><span /></div>
-            <div className="cw-gentitle">Generating initiative</div>
-            <div className="cw-gensub">Composing it from the investigation…</div>
+        <div  role="status" aria-live="polite">
+          <div >
+            <div ><span /><span /><span /></div>
+            <div >Generating initiative</div>
+            <div >Composing it from the investigation…</div>
           </div>
         </div>
       )}

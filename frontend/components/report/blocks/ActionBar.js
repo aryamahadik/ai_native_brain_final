@@ -4,19 +4,6 @@ import { useCallback, useState } from 'react';
 import { cleanLabel } from '@/components/viz/vizTheme';
 import CiteChip from '../CiteChip';
 
-/* ────────────────────────────────────────────────────────────────
-   ActionBar — the report's "Next steps". Renders block.actions as
-   TIERED buttons grouped by tier:
-     primary   → accent solid
-     secondary → neutral outline
-     tertiary  → ghost
-     danger    → red, with a 2-click confirm before it "fires"
-   Every button is a STUB (no backend): clicking shows a brief inline
-   "Not wired in this build" note. Apple tokens only; reduced-motion safe.
-   Edits live entirely in this file, so the styling is co-located in a
-   single scoped <style> tag (idempotent — identical content if a second
-   actions block ever mounts).
-   ──────────────────────────────────────────────────────────────── */
 
 // action.icon → sprite symbol id (#i-*). Falls back to a neutral bolt so an
 // unknown/absent icon still reads as a button, never a broken glyph.
@@ -64,9 +51,7 @@ const TIER_ORDER = { primary: 0, secondary: 1, tertiary: 2, danger: 3 };
 function Icon({ name }) {
   const sym = iconFor(name);
   return (
-    <svg className="rb-act-ic" aria-hidden="true">
-      <use href={`#i-${sym}`} />
-    </svg>
+    <></>
   );
 }
 
@@ -111,20 +96,20 @@ function ActionButton({ action }) {
   const displayLabel = danger && armed ? 'Confirm?' : label;
 
   return (
-    <span className="rb-act-wrap">
+    <span >
       <button
         type="button"
-        className={`rb-act ${tierClass(kind)}${armed ? ' is-armed' : ''}`}
+        
         onClick={onClick}
         title={action?.target ? `${label} · ${action.target}` : label}
         aria-pressed={danger ? armed : undefined}
       >
         <Icon name={action?.icon} />
-        <span className="rb-act-label">{displayLabel}</span>
-        {action?.target ? <span className="rb-act-target">{cleanLabel(action.target)}</span> : null}
+        <span >{displayLabel}</span>
+        {action?.target ? <span >{cleanLabel(action.target)}</span> : null}
       </button>
       {notified ? (
-        <span className="rb-act-note" role="status">
+        <span  role="status">
           Not wired in this build
         </span>
       ) : null}
@@ -152,22 +137,22 @@ export default function ActionBar({ block, onOpenCitation }) {
   const reason = cleanLabel(block?.reason);
 
   return (
-    <div className="rb-actions">
+    <div >
       {title || reason ? (
-        <div className="rb-actions-head">
-          {title ? <p className="rb-title">{title}</p> : null}
-          {reason ? <p className="rb-reason">{reason}</p> : null}
+        <div >
+          {title ? <p >{title}</p> : null}
+          {reason ? <p >{reason}</p> : null}
         </div>
       ) : null}
 
-      <div className="rb-actions-row">
+      <div >
         {ordered.map((a, i) => (
           <ActionButton key={a?.id || `${a?.kind || 'act'}-${i}`} action={a} />
         ))}
       </div>
 
       {citations.length ? (
-        <div className="rb-actions-cites">
+        <div >
           {citations.map((ref) => (
             <CiteChip key={ref} refId={ref} onOpen={onOpenCitation} />
           ))}
@@ -179,140 +164,12 @@ export default function ActionBar({ block, onOpenCitation }) {
   );
 }
 
-/* Co-located styles — Apple tokens only, scoped to .rb-actions.
-   Mirrors the section-action visual language so tiers feel native. */
 function ActionBarStyles() {
   return (
     <style
       // eslint-disable-next-line react/no-danger
       dangerouslySetInnerHTML={{
-        __html: `
-.rb-actions { display: flex; flex-direction: column; gap: var(--s-4); }
-.rb-actions-head { display: flex; flex-direction: column; gap: var(--s-1); }
-/* the button row wraps cleanly; a comfortable gap (both axes) so a second row of
-   wrapped buttons keeps the same rhythm as the first — never jammed. */
-.rb-actions-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--s-2) var(--s-3);
-  max-width: 100%;
-}
-/* wraps allow shrink so a long button never forces horizontal page overflow in a
-   narrow column; it caps at the column width and ellipsizes its label instead. */
-.rb-act-wrap { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; max-width: 100%; }
-
-/* Base = QUIET ghost: text + icon, no border or fill until hover. Tiers below
-   add weight only where it's meaningful (primary fills; danger reds). */
-.rb-act {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 var(--s-4);
-  max-width: 100%;
-  min-width: 0;
-  border-radius: var(--r-pill);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: var(--t-sm);
-  font-weight: 550;
-  letter-spacing: -0.006em;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease),
-              color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease),
-              filter var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
-}
-.rb-act:hover { transform: translateY(-1px); }
-.rb-act:active { transform: translateY(0) scale(0.98); }
-.rb-act:focus-visible { outline: none; box-shadow: var(--ring); }
-.rb-act-ic { width: 15px; height: 15px; flex: none; }
-/* the label truncates gracefully only when a button is wider than the column;
-   short labels are untouched, and the full text stays in the button's title. */
-.rb-act-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.rb-act-target {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: var(--t-2xs);
-  font-weight: 600;
-  padding: 1px 7px;
-  border-radius: var(--r-xs);
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  color: inherit;
-  opacity: 0.85;
-  text-transform: capitalize;
-}
-
-/* primary — THE one filled action (accent solid) */
-.rb-act--primary {
-  background: var(--accent);
-  color: #fff;
-}
-.rb-act--primary:hover { filter: brightness(0.96); }
-.rb-act--primary .rb-act-target { background: color-mix(in srgb, currentColor 20%, transparent); }
-
-/* secondary — quiet ghost: subtle tint on hover, no resting border */
-.rb-act--secondary {
-  color: var(--ink-2);
-}
-.rb-act--secondary:hover {
-  background: var(--sunken);
-  color: var(--ink);
-}
-
-/* tertiary — quietest ghost */
-.rb-act--tertiary {
-  color: var(--ink-3);
-}
-.rb-act--tertiary:hover { background: var(--sunken); color: var(--ink); }
-
-/* danger — red text + a quiet red hairline outline at rest; hover deepens the
-   outline + weak fill; ARMED (2-click confirm) fills solid red */
-.rb-act--danger {
-  color: var(--danger);
-  background: transparent;
-  border-color: color-mix(in srgb, var(--danger) 26%, transparent);
-}
-.rb-act--danger:hover {
-  background: var(--danger-weak);
-  border-color: color-mix(in srgb, var(--danger) 44%, transparent);
-}
-.rb-act--danger.is-armed {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
-  font-weight: 600;
-  box-shadow: 0 0 0 4px var(--danger-weak);
-}
-
-/* the brief inline stub note */
-.rb-act-note {
-  font-size: var(--t-2xs);
-  font-weight: 500;
-  color: var(--ink-4);
-  letter-spacing: -0.003em;
-  animation: rb-act-note-in var(--dur-2) var(--ease-out) both;
-}
-@keyframes rb-act-note-in {
-  from { opacity: 0; transform: translateX(-4px); }
-  to   { opacity: 1; transform: translateX(0); }
-}
-
-.rb-actions-cites {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--s-1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rb-act { transition: none; }
-  .rb-act:hover, .rb-act:active { transform: none; }
-  .rb-act-note { animation: none; }
-}
-`,
+        __html: ``,
       }}
     />
   );

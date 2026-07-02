@@ -32,11 +32,11 @@
           '<div class="eyebrow">' + (w.navLabel ? w.navLabel(sec) : sec).toUpperCase() + '</div>' +
           '<h1>' + U.esc(w.navLabel ? w.navLabel(sec) : sec) + '</h1>' +
         '</div></div>' +
-        '<div class="empty" style="border:1px dashed var(--frame);border-radius:10px;padding:72px 24px;">' +
-          '<div class="empty__icon" style="width:52px;height:52px">' + w.icon(ICONMAP[sec] || 'grid', 24) + '</div>' +
-          '<h3 style="font-size:17px;margin-top:4px">Designed next</h3>' +
-          '<p style="max-width:440px;line-height:1.6">' + U.esc(BLURB[sec] || 'This surface is being rebuilt on the Atmosphor design system.') + '</p>' +
-          '<div class="row gap2" style="margin-top:8px"><span class="chip chip--mono">ON THE ROADMAP</span>' +
+        '<div class="empty">' +
+          '<div class="empty__icon">' + w.icon(ICONMAP[sec] || 'grid', 24) + '</div>' +
+          '<h3>Designed next</h3>' +
+          '<p>' + U.esc(BLURB[sec] || 'This surface is being rebuilt on the Atmosphor design system.') + '</p>' +
+          '<div class="row gap2"><span class="chip chip--mono">ON THE ROADMAP</span>' +
           '<a class="btn btn--pill btn--primary" href="#/initiatives">See the built flagship ' + w.icon('arrowR', 14) + '</a></div>' +
         '</div>' +
       '</div>';

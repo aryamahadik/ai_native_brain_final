@@ -1,9 +1,4 @@
 'use client';
-// DatePicker — `UI.datePicker(anchor,{value,onPick,allowClear})` + `.cal`
-// (atmosphor.css). Month-grid popover, sharp corners, Today/Clear, anchored +
-// self-zoomed like Menu. onPick(label) receives a "MMM D" string (year appended
-// when not the current year), or null on clear. `value` seeds selection + month.
-//   const openDate = useDatePicker(); openDate(anchorEl, { value, onPick })
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import Icon from '../Icon';
 import { useAtmos } from '../AtmosProvider';
@@ -35,28 +30,28 @@ function DatePickerPopover({ anchorRect, value, onPick, allowClear = true, close
   const y = view.getFullYear(), mo = view.getMonth();
   const start = new Date(y, mo, 1).getDay(), days = new Date(y, mo + 1, 0).getDate();
   const cells = [];
-  for (let i = 0; i < start; i++) cells.push(<button key={'o' + i} className="cal__d cal__d--out" tabIndex={-1} />);
+  for (let i = 0; i < start; i++) cells.push(<button key={'o' + i}  tabIndex={-1} />);
   for (let dn = 1; dn <= days; dn++) {
     const dd = new Date(y, mo, dn);
     const cls = ['cal__d', sameDay(dd, sel) && 'is-sel', sameDay(dd, today) && 'is-today'].filter(Boolean).join(' ');
-    cells.push(<button key={dn} className={cls} onClick={() => pick(new Date(y, mo, dn))}>{dn}</button>);
+    cells.push(<button key={dn}  onClick={() => pick(new Date(y, mo, dn))}>{dn}</button>);
   }
 
   return (
     <>
-      <div style={{ position: 'fixed', inset: 0, zIndex: 'calc(var(--z-modal) + 1)' }} onClick={close} />
-      <div ref={ref} className="cal" style={{ zoom, zIndex: 'calc(var(--z-modal) + 2)' }}>
-        <div className="cal__head">
-          <button className="cal__nav" onClick={() => setView(new Date(y, mo - 1, 1))}><Icon name="chevLeft" size={15} /></button>
-          <span className="cal__title">{CAL_MON[mo]} {y}</span>
-          <button className="cal__nav" onClick={() => setView(new Date(y, mo + 1, 1))}><Icon name="chevRight" size={15} /></button>
+      <div  onClick={close} />
+      <div ref={ref}  >
+        <div >
+          <button  onClick={() => setView(new Date(y, mo - 1, 1))}><Icon name="chevLeft" size={15} /></button>
+          <span >{CAL_MON[mo]} {y}</span>
+          <button  onClick={() => setView(new Date(y, mo + 1, 1))}><Icon name="chevRight" size={15} /></button>
         </div>
-        <div className="cal__dow">{CAL_DOW.map((d, i) => <span key={i}>{d}</span>)}</div>
-        <div className="cal__grid">{cells}</div>
-        <div className="cal__foot">
-          <button className="cal__quick" onClick={() => pick(new Date())}>Today</button>
+        <div >{CAL_DOW.map((d, i) => <span key={i}>{d}</span>)}</div>
+        <div >{cells}</div>
+        <div >
+          <button  onClick={() => pick(new Date())}>Today</button>
           {allowClear !== false && (
-            <button className="cal__quick cal__quick--clear" onClick={() => { close && close(); onPick && onPick(null); }}>Clear</button>
+            <button  onClick={() => { close && close(); onPick && onPick(null); }}>Clear</button>
           )}
         </div>
       </div>

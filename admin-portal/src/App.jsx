@@ -25,8 +25,8 @@ export default function App() {
 
   if (state.phase === 'loading') {
     return (
-      <div style={{ display: 'grid', placeItems: 'center', height: '100vh', color: 'var(--ink-3)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Spinner size={20} /> Loading control center…</div>
+      <div >
+        <div ><Spinner size={20} /> Loading control center…</div>
       </div>
     )
   }

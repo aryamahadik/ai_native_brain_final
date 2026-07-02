@@ -32,13 +32,7 @@ function fmtBytes(n) {
 function Glyph({ kind, ext, size = 34 }) {
   const c = tint(kind);
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
-      <path d="M9 3h15l8 8v23a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"
-            fill={`color-mix(in oklab, ${c} 14%, var(--canvas, #fff))`} stroke={`color-mix(in oklab, ${c} 42%, var(--hairline, #ddd))`} strokeWidth="1.2" />
-      <path d="M24 3l8 8h-6a2 2 0 0 1-2-2V3z" fill={`color-mix(in oklab, ${c} 26%, var(--canvas, #fff))`} />
-      <text x="20" y="29" textAnchor="middle" fontSize="7.5" fontWeight="700" fill={c} fontFamily="var(--font-mono, monospace)">
-        {(ext || kind || '').slice(0, 4).toUpperCase()}</text>
-    </svg>
+    <></>
   );
 }
 
@@ -81,18 +75,18 @@ export default function StorageFileBlock({ block, onChange, onNavigate }) {
 
   if (picking) {
     return (
-      <div className="pg-sf-pick" ref={pickRef}>
-        <div className="pg-sf-pick-hd"><span>📎</span> Attach a file from Storage</div>
-        <input className="pg-sf-pick-search" autoFocus placeholder="Search your storage…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="pg-sf-pick-list">
-          {items === null ? <div className="pg-sf-pick-empty">Loading…</div>
-            : items.length === 0 ? <div className="pg-sf-pick-empty">No files yet. Upload one in the Storage section.</div>
+      <div  ref={pickRef}>
+        <div ><span>📎</span> Attach a file from Storage</div>
+        <input  autoFocus placeholder="Search your storage…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div >
+          {items === null ? <div >Loading…</div>
+            : items.length === 0 ? <div >No files yet. Upload one in the Storage section.</div>
               : items.map((it) => (
-                <button type="button" key={it.id} className="pg-sf-pick-opt" onClick={() => choose(it)}>
+                <button type="button" key={it.id}  onClick={() => choose(it)}>
                   <Glyph kind={it.file_kind} ext={it.ext} size={26} />
-                  <span className="pg-sf-pick-main">
-                    <span className="pg-sf-pick-name">{it.name}</span>
-                    <span className="pg-sf-pick-sub">{SRC_LABEL[it.source] || it.source}{it.size_bytes ? ` · ${fmtBytes(it.size_bytes)}` : ''}</span>
+                  <span >
+                    <span >{it.name}</span>
+                    <span >{SRC_LABEL[it.source] || it.source}{it.size_bytes ? ` · ${fmtBytes(it.size_bytes)}` : ''}</span>
                   </span>
                 </button>
               ))}
@@ -107,17 +101,17 @@ export default function StorageFileBlock({ block, onChange, onNavigate }) {
   };
 
   return (
-    <div className="pg-sf-card">
-      <span className="pg-sf-glyph"><Glyph kind={block.file_kind} ext={block.ext} size={36} /></span>
-      <div className="pg-sf-main">
-        <div className="pg-sf-name" title={block.name}>{block.name || 'Untitled file'}</div>
-        <div className="pg-sf-sub">{SRC_LABEL[block.source] || block.source || 'File'}{block.size_bytes ? ` · ${fmtBytes(block.size_bytes)}` : ''}</div>
+    <div >
+      <span ><Glyph kind={block.file_kind} ext={block.ext} size={36} /></span>
+      <div >
+        <div  title={block.name}>{block.name || 'Untitled file'}</div>
+        <div >{SRC_LABEL[block.source] || block.source || 'File'}{block.size_bytes ? ` · ${fmtBytes(block.size_bytes)}` : ''}</div>
       </div>
-      <div className="pg-sf-actions">
+      <div >
         <button type="button" onClick={() => setViewing(true)} title="View">View</button>
         <a href={storageDownloadUrl(block.file_id)} download={block.name} title="Download">Download</a>
         {onNavigate ? <button type="button" onClick={() => onNavigate('storage', block.file_id)} title="Open in Storage">Storage ↗</button> : null}
-        {onChange ? <button type="button" className="pg-sf-change" onClick={() => setPicking(true)} title="Replace">Change</button> : null}
+        {onChange ? <button type="button"  onClick={() => setPicking(true)} title="Replace">Change</button> : null}
       </div>
       {viewing && <FileViewer item={item} onClose={() => setViewing(false)}
                               onOpenInStorage={onNavigate ? () => onNavigate('storage', block.file_id) : null} />}

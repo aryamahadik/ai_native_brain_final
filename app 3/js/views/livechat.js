@@ -9,8 +9,8 @@
   /* channel profile photo — landscape image cover-cropped into a square thumb, # fallback */
   function chPhoto(ch, size) {
     var s = size || 30;
-    if (!ch.photo) return '<span class="lc-row__hash" style="width:' + s + 'px;height:' + s + 'px">#</span>';
-    return '<span class="lc-chphoto" style="width:' + s + 'px;height:' + s + 'px" title="' + esc(ch.name) + '">' +
+    if (!ch.photo) return '<span class="lc-row__hash">#</span>';
+    return '<span class="lc-chphoto" title="' + esc(ch.name) + '">' +
       '<img src="' + esc(ch.photo) + '" alt="" loading="lazy" onerror="this.parentNode.innerHTML=\'#\'">' +
       '</span>';
   }
@@ -30,13 +30,13 @@
         '<div class="lc__main">' +
           '<div class="lc__head">' + (ch.kind === 'dm' ? U.avatar(ch.name, { cls: 'avatar--sm' }) : chPhoto(ch, 30)) +
             '<button class="lc__title" data-togglerail title="Toggle details">' + esc(ch.name) + w.icon('chevDown', 13) + '</button>' +
-            (ch.kind === 'channel' ? '<span class="status none" style="font-size:var(--t-xs)"><span class="pres pres--online"></span>' + online + ' online</span>' : '<span class="status none" style="font-size:var(--t-xs)"><span class="pres pres--' + ch.presence + '"></span>' + ch.presence + '</span>') +
+            (ch.kind === 'channel' ? '<span class="status none"><span class="pres pres--online"></span>' + online + ' online</span>' : '<span class="status none"><span class="pres pres--' + ch.presence + '"></span>' + ch.presence + '</span>') +
             '<span class="grow"></span>' + facepile + '<button class="btn btn--icon btn--ghost btn--sm" data-pin>' + w.icon('star', 15) + '</button><button class="btn btn--icon btn--ghost btn--sm" data-search title="Search this conversation">' + w.icon('search', 15) + '</button></div>' +
           '<div class="lc__scroll" id="lcscroll">' +
             '<div class="lc__intro">' + (ch.kind === 'dm' ? U.avatar(ch.name, { cls: 'avatar--lg' }) : chPhoto(ch, 38)) +
               '<h3 class="lc__intro-t">' + (ch.kind === 'dm' ? '' : '# ') + esc(ch.name) + '</h3>' +
               '<p class="lc__intro-p">' + esc(ch.topic || 'The start of your conversation. Captured signals and chatter live here.') + '</p>' +
-              (ch.kind === 'channel' ? '<div class="lc__intro-meta"><span class="lc__faces avatar-stack">' + S.state.members.slice(0, 4).map(function (m) { return U.avatar(m.name, { cls: 'avatar--xs' }); }).join('') + '</span><span class="faint" style="font-size:var(--t-xs)">' + (ch.members || 6) + ' members · created Jun 2</span></div>' : '') +
+              (ch.kind === 'channel' ? '<div class="lc__intro-meta"><span class="lc__faces avatar-stack">' + S.state.members.slice(0, 4).map(function (m) { return U.avatar(m.name, { cls: 'avatar--xs' }); }).join('') + '</span><span class="faint">' + (ch.members || 6) + ' members · created Jun 2</span></div>' : '') +
             '</div>' +
             msgs.map(function (m, i) {
               var prev = msgs[i - 1];
@@ -44,9 +44,9 @@
               return (i === unreadFrom ? '<div class="lc__divider"><span>New</span></div>' : '') + msgRow(m, i, grouped);
             }).join('') +
           '</div>' +
-          '<div class="lc__typing" id="lctyping" style="display:none"></div>' +
-          '<div class="lc__composer"><div class="composer__box" style="border-radius:var(--r)"><textarea id="lcinput" rows="1" placeholder="Message #' + esc(ch.name) + '"></textarea>' +
-            '<div class="composer__bar"><button class="btn btn--icon btn--ghost btn--sm" title="Attach">' + w.icon('plus', 14) + '</button><button class="btn btn--icon btn--ghost btn--sm" title="Mention">' + w.icon('team', 14) + '</button><button class="btn btn--sm btn--ghost" data-capture>' + w.icon('spark', 13) + 'Capture as signal</button><span class="grow"></span><span class="faint mono" style="font-size:9px">⏎ send</span><button class="btn btn--icon btn--accent btn--sm" id="lcsend">' + w.icon('arrowUp', 15) + '</button></div></div></div>' +
+          '<div class="lc__typing" id="lctyping"></div>' +
+          '<div class="lc__composer"><div class="composer__box"><textarea id="lcinput" rows="1" placeholder="Message #' + esc(ch.name) + '"></textarea>' +
+            '<div class="composer__bar"><button class="btn btn--icon btn--ghost btn--sm" title="Attach">' + w.icon('plus', 14) + '</button><button class="btn btn--icon btn--ghost btn--sm" title="Mention">' + w.icon('team', 14) + '</button><button class="btn btn--sm btn--ghost" data-capture>' + w.icon('spark', 13) + 'Capture as signal</button><span class="grow"></span><span class="faint mono">⏎ send</span><button class="btn btn--icon btn--accent btn--sm" id="lcsend">' + w.icon('arrowUp', 15) + '</button></div></div></div>' +
         '</div>' +
         (LCT.railOpen ? railPanel(ch) : '') +
       '</div>';
@@ -61,7 +61,7 @@
     var reacts = (m.reactions || REACTS[i] || []);
     return '<div class="lc__msg' + (grouped ? ' lc__msg--grouped' : '') + '" data-i="' + i + '">' +
       '<div class="lc__gutter">' + (grouped ? '<span class="lc__gtime">' + esc(m.when) + '</span>' : U.avatar(who.name, { cls: 'avatar--md' })) + '</div>' +
-      '<div class="grow">' + (grouped ? '' : '<div class="lc__mwho"><span class="lc__mname" style="color:' + col + '">' + esc(who.name) + '</span><span class="lc__mtime">' + esc(m.when) + '</span></div>') +
+      '<div class="grow">' + (grouped ? '' : '<div class="lc__mwho"><span class="lc__mname">' + esc(who.name) + '</span><span class="lc__mtime">' + esc(m.when) + '</span></div>') +
       '<div class="lc__mtext">' + esc(m.t) + '</div>' +
       (reacts.length ? '<div class="reacts">' + reacts.map(function (r) { return '<button class="react ' + (r[2] ? 'react--me' : '') + '" data-react>' + r[0] + ' <b>' + r[1] + '</b></button>'; }).join('') + '<button class="react react--add" data-react>' + w.icon('plus', 11) + '</button></div>' : '') +
       '</div>' +
@@ -101,19 +101,19 @@
     var addNote = '<div class="lc-rule">' + w.icon('users', 12) + '<span>Who can add — <b class="strong">channels:</b> admins only · <b class="strong">group chats:</b> anyone.</span></div>';
     var addBtn = '<button class="lc-add" data-addmember><span class="lc-add__ic">' + w.icon('plus', 14) + '</span>Add ' + (ch.kind === 'dm' ? 'people to a group' : 'member') + '</button>';
     var pinned = '<div class="lc-file" data-pinfile="Incident runbook.pdf">' + U.fileBadge('pdf', 20) + '<div class="lc-file__main"><div class="lc-file__name">Incident runbook</div><div class="lc-file__meta">pinned by Alberto</div></div>' + w.icon('arrowR', 12) + '</div>' +
-      '<div class="lc-pin" data-pinmsg><span class="lc-pin__q">“</span><div style="min-width:0"><div class="lc-pin__t">p99 down to 240ms after edge cache in staging</div><div class="lc-file__meta">Nadia · 09:12</div></div></div>';
+      '<div class="lc-pin" data-pinmsg><span class="lc-pin__q">“</span><div><div class="lc-pin__t">p99 down to 240ms after edge cache in staging</div><div class="lc-file__meta">Nadia · 09:12</div></div></div>';
     var head, intro, peopleSec;
     if (ch.kind === 'channel') {
-      head = '<div class="lc-rail__head"><div class="lc-rail__title">' + chPhoto(ch, 26) + '<div style="min-width:0"><div class="strong" style="font-size:var(--t-sm)">' + esc(ch.name) + '</div><div class="faint" style="font-size:9px">' + (ch.members || 6) + ' members</div></div></div><button class="btn btn--icon btn--ghost btn--sm" data-closerail title="Close">' + w.icon('x', 15) + '</button></div>';
+      head = '<div class="lc-rail__head"><div class="lc-rail__title">' + chPhoto(ch, 26) + '<div><div class="strong">' + esc(ch.name) + '</div><div class="faint">' + (ch.members || 6) + ' members</div></div></div><button class="btn btn--icon btn--ghost btn--sm" data-closerail title="Close">' + w.icon('x', 15) + '</button></div>';
       var banner = ch.photo ? '<div class="lc-rail__banner"><img src="' + esc(ch.photo) + '" alt="" loading="lazy" onerror="this.parentNode.remove()"></div>' : '';
-      intro = banner + acc('ABOUT', null, '<p class="lc-about">' + esc(ch.topic || '') + '</p><div class="lc-about__row"><span class="faint">Created</span><span>Jun 2 · Alberto</span></div><div class="lc-about__row"><span class="faint">Linked</span><a href="#/initiatives/i1" style="color:var(--accent)">Promo-code failures</a></div>', true);
-      peopleSec = acc('MEMBERS', ch.members || 6, addNote + addBtn + '<div class="lc-mem-list">' + S.state.members.map(function (m, idx) { return '<div class="lc-mem person-row" data-person="' + m.id + '" data-pres="' + pres[idx % pres.length] + '" style="cursor:pointer">' + U.avatar(m.name, { cls: 'avatar--sm' }) + '<div class="lc-mem__main"><div class="lc-mem__name">' + esc(m.name) + (idx === 0 ? ' <span class="lc-mem__admin">admin</span>' : '') + '</div><div class="lc-file__meta">' + esc(m.role) + '</div></div><span class="pres pres--' + pres[idx % pres.length] + '"></span></div>'; }).join('') + '</div>', true);
+      intro = banner + acc('ABOUT', null, '<p class="lc-about">' + esc(ch.topic || '') + '</p><div class="lc-about__row"><span class="faint">Created</span><span>Jun 2 · Alberto</span></div><div class="lc-about__row"><span class="faint">Linked</span><a href="#/initiatives/i1">Promo-code failures</a></div>', true);
+      peopleSec = acc('MEMBERS', ch.members || 6, addNote + addBtn + '<div class="lc-mem-list">' + S.state.members.map(function (m, idx) { return '<div class="lc-mem person-row" data-person="' + m.id + '" data-pres="' + pres[idx % pres.length] + '">' + U.avatar(m.name, { cls: 'avatar--sm' }) + '<div class="lc-mem__main"><div class="lc-mem__name">' + esc(m.name) + (idx === 0 ? ' <span class="lc-mem__admin">admin</span>' : '') + '</div><div class="lc-file__meta">' + esc(m.role) + '</div></div><span class="pres pres--' + pres[idx % pres.length] + '"></span></div>'; }).join('') + '</div>', true);
     } else {
       var mem = S.member(ch.who) || { name: ch.name, role: '' };
-      head = '<div class="lc-rail__head"><div class="strong" style="font-size:var(--t-sm)">Profile</div><button class="btn btn--icon btn--ghost btn--sm" data-closerail title="Close">' + w.icon('x', 15) + '</button></div>';
-      intro = '<div class="rail-sec lc-prof">' + U.avatar(mem.name, { cls: 'avatar--lg' }) + '<div class="lc-prof__name">' + esc(mem.name) + '</div><div class="status center" style="font-size:var(--t-xs);margin-top:3px"><span class="pres pres--' + ch.presence + '"></span>' + ch.presence + '</div>' +
+      head = '<div class="lc-rail__head"><div class="strong">Profile</div><button class="btn btn--icon btn--ghost btn--sm" data-closerail title="Close">' + w.icon('x', 15) + '</button></div>';
+      intro = '<div class="rail-sec lc-prof">' + U.avatar(mem.name, { cls: 'avatar--lg' }) + '<div class="lc-prof__name">' + esc(mem.name) + '</div><div class="status center"><span class="pres pres--' + ch.presence + '"></span>' + ch.presence + '</div>' +
         '<div class="lc-prof__meta"><div class="lc-about__row"><span class="faint">Role</span><span>' + esc(mem.role) + '</span></div><div class="lc-about__row"><span class="faint">Local time</span><span>9:41 AM</span></div></div>' +
-        '<button class="btn btn--sm btn--pill" style="margin-top:12px;width:100%;justify-content:center">View full profile</button></div>';
+        '<button class="btn btn--sm btn--pill">View full profile</button></div>';
       peopleSec = acc('ADD PEOPLE', null, addNote + addBtn, false);
     }
     return '<aside class="split__rail lc-rail">' + head + intro + peopleSec +
@@ -125,7 +125,7 @@
     liveTimer = setTimeout(function () {
       var sc = U.$('#lcscroll', root); var typing = U.$('#lctyping', root); if (!sc || !document.body.contains(sc)) return;
       var who = S.member('jm');
-      typing.style.display = 'flex'; typing.innerHTML = U.avatar(who.name, { cls: 'avatar--sm' }) + '<span class="faint" style="font-size:var(--t-xs)">' + esc(who.name.split(' ')[0]) + ' is typing</span><span class="thinking"><i></i><i></i><i></i></span>';
+      typing.style.display = 'flex'; typing.innerHTML = U.avatar(who.name, { cls: 'avatar--sm' }) + '<span class="faint">' + esc(who.name.split(' ')[0]) + ' is typing</span><span class="thinking"><i></i><i></i><i></i></span>';
       setTimeout(function () {
         if (!document.body.contains(sc)) return;
         typing.style.display = 'none'; typing.innerHTML = '';

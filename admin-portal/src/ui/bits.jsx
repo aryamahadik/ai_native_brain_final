@@ -24,15 +24,12 @@ export const PlanBadge = ({ plan }) => {
 }
 
 export const Spinner = ({ size = 16 }) => (
-  <svg className="spin" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-label="Loading">
-    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity=".2" strokeWidth="3" />
-    <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-  </svg>
+  <></>
 )
 
 export const Avatar = ({ name, email, size = 30 }) => (
-  <div className="cell-id" style={{ display: 'inline-flex' }}>
-    <div className="av" style={{ width: size, height: size, fontSize: size * 0.4 }}>{initials(name, email)}</div>
+  <div className="cell-id" >
+    <div className="av" >{initials(name, email)}</div>
   </div>
 )
 
@@ -41,16 +38,16 @@ export function Empty({ icon = 'search', title, children }) {
     <div className="empty">
       <Icon name={icon} size={34} />
       <h4>{title}</h4>
-      {children && <p className="muted" style={{ maxWidth: 360, margin: '0 auto' }}>{children}</p>}
+      {children && <p className="muted" >{children}</p>}
     </div>
   )
 }
 
 export function Loading({ rows = 6 }) {
   return (
-    <div style={{ padding: 16 }}>
+    <div >
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="skel" style={{ height: 44, marginBottom: 8 }} />
+        <div key={i} className="skel"  />
       ))}
     </div>
   )
@@ -60,7 +57,7 @@ export function Kpi({ label, value, suffix, delta, sub, accent }) {
   return (
     <div className="kpi">
       <div className="k-label">{label}</div>
-      <div className="k-val" style={accent ? { color: 'var(--accent)' } : undefined}>
+      <div className="k-val" >
         {value}{suffix && <small> {suffix}</small>}
       </div>
       {delta != null && (
@@ -78,10 +75,10 @@ export function BarChart({ series, height = 130 }) {
   const max = Math.max(1, ...series.map((s) => s.count))
   return (
     <div>
-      <div className="bars" style={{ height }}>
+      <div className="bars" >
         {series.map((s, i) => (
           <div key={i} className={`bar ${s.count === 0 ? 'muted' : ''}`}
-            style={{ height: `${(s.count / max) * 100}%` }} title={`${s.date}: ${s.count}`} />
+             title={`${s.date}: ${s.count}`} />
         ))}
       </div>
     </div>
@@ -94,16 +91,16 @@ export function DistBar({ data, colors }) {
   const entries = Object.entries(data).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])
   return (
     <div>
-      <div style={{ display: 'flex', height: 14, border: '1px solid var(--line)', overflow: 'hidden' }}>
+      <div >
         {entries.map(([k, v]) => (
-          <div key={k} title={`${k}: ${v}`} style={{ width: `${(v / total) * 100}%`, background: (colors && colors[k]) || 'var(--accent)' }} />
+          <div key={k} title={`${k}: ${v}`}  />
         ))}
       </div>
-      <div className="legend" style={{ marginTop: 12 }}>
+      <div className="legend" >
         {entries.map(([k, v]) => (
           <span className="lg" key={k}>
-            <span className="sw" style={{ background: (colors && colors[k]) || 'var(--accent)' }} />
-            {k} <b style={{ color: 'var(--ink)' }}>{fmtInt(v)}</b>
+            <span className="sw"  />
+            {k} <b >{fmtInt(v)}</b>
           </span>
         ))}
       </div>
@@ -124,7 +121,7 @@ export function Pager({ page, totalPages, onPage }) {
     <div className="pager">
       <button disabled={page <= 1} onClick={() => onPage(page - 1)}>Prev</button>
       {nums.map((n, i) => n === '…'
-        ? <span key={'e' + i} className="muted" style={{ padding: '0 4px' }}>…</span>
+        ? <span key={'e' + i} className="muted" >…</span>
         : <button key={n} className={n === page ? 'on' : ''} onClick={() => onPage(n)}>{n}</button>)}
       <button disabled={page >= totalPages} onClick={() => onPage(page + 1)}>Next</button>
     </div>
@@ -147,9 +144,9 @@ export function Copyable({ value, mono = true, children }) {
     navigator.clipboard?.writeText(value).then(() => { setDone(true); setTimeout(() => setDone(false), 1100) })
   }
   return (
-    <button className="row gap6" onClick={copy} style={{ background: 'none', border: 0, color: 'inherit', cursor: 'pointer', maxWidth: '100%' }} title="Copy">
-      <span className={mono ? 'mono truncate' : 'truncate'} style={{ fontSize: 12 }}>{children || value}</span>
-      <Icon name={done ? 'check' : 'copy'} size={13} style={{ color: done ? 'var(--ok)' : 'var(--ink-4)', flex: 'none' }} />
+    <button className="row gap6" onClick={copy}  title="Copy">
+      <span className={mono ? 'mono truncate' : 'truncate'} >{children || value}</span>
+      <Icon name={done ? 'check' : 'copy'} size={13}  />
     </button>
   )
 }

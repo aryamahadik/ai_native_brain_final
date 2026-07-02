@@ -1,23 +1,13 @@
 <!DOCTYPE html><html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/app/globals.css">
-<link rel="stylesheet" href="/frontend/components/GraphPage.css">
-<style>html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
-/* showcase-only: give the page a fixed viewport so the absolutely-positioned chrome lays out */
-.graph-page{height:760px}
-/* neutral placeholder for the react-force-graph canvas (owned by JS in the live app) */
-.gp-canvas-ph{position:absolute;inset:54px 0 0 0;background:
-  radial-gradient(circle at 30% 38%, color-mix(in srgb,var(--accent) 7%, transparent), transparent 42%),
-  radial-gradient(circle at 68% 64%, color-mix(in srgb,var(--ink-4) 10%, transparent), transparent 46%),
-  var(--canvas);
-}
-.gp-canvas-ph svg{position:absolute;inset:0;width:100%;height:100%}
-</style>
+
+
+
+
 </head><body>
 <!-- icon sprite (subset used by GraphPage) -->
-<svg aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"></path></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.5"></circle><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"></path></symbol>
@@ -56,25 +46,25 @@
       <div class="gf-group-title">Node type</div>
       <label class="gf-check">
         <input type="checkbox">
-        <span class="gf-dot" style="background:#6e9fd8"></span>
+        <span class="gf-dot"></span>
         <span class="gf-check-label">signal</span>
         <span class="gf-count">2,148</span>
       </label>
       <label class="gf-check">
         <input type="checkbox" checked>
-        <span class="gf-dot" style="background:#e8835a"></span>
+        <span class="gf-dot"></span>
         <span class="gf-check-label">entity</span>
         <span class="gf-count">658</span>
       </label>
       <label class="gf-check">
         <input type="checkbox">
-        <span class="gf-dot" style="background:#f5a623"></span>
+        <span class="gf-dot"></span>
         <span class="gf-check-label">topic</span>
         <span class="gf-count">79</span>
       </label>
       <label class="gf-check">
         <input type="checkbox">
-        <span class="gf-dot" style="background:#f6c46a"></span>
+        <span class="gf-dot"></span>
         <span class="gf-check-label">umbrella</span>
         <span class="gf-count">5</span>
       </label>
@@ -83,26 +73,26 @@
     <div class="gf-group">
       <div class="gf-group-title">Integrations</div>
       <div class="gf-scrollable">
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(0 47% 62%)"></span><span class="gf-check-label">jira</span><span class="gf-count">151</span></label>
-        <label class="gf-check"><input type="checkbox" checked><span class="gf-dot" style="background:hsl(138 47% 62%)"></span><span class="gf-check-label">stripe</span><span class="gf-count">200</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(275 47% 62%)"></span><span class="gf-check-label">github</span><span class="gf-count">112</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(53 47% 62%)"></span><span class="gf-check-label">sentry</span><span class="gf-count">60</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(190 47% 62%)"></span><span class="gf-check-label">mixpanel</span><span class="gf-count">180</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(330 47% 62%)"></span><span class="gf-check-label">zendesk</span><span class="gf-count">100</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(82 47% 62%)"></span><span class="gf-check-label">amplitude</span><span class="gf-count">180</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:hsl(220 47% 62%)"></span><span class="gf-check-label">slack</span><span class="gf-count">86</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">jira</span><span class="gf-count">151</span></label>
+        <label class="gf-check"><input type="checkbox" checked><span class="gf-dot"></span><span class="gf-check-label">stripe</span><span class="gf-count">200</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">github</span><span class="gf-count">112</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">sentry</span><span class="gf-count">60</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">mixpanel</span><span class="gf-count">180</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">zendesk</span><span class="gf-count">100</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">amplitude</span><span class="gf-count">180</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">slack</span><span class="gf-count">86</span></label>
       </div>
     </div>
 
     <div class="gf-group">
       <div class="gf-group-title">Entity type</div>
       <div class="gf-scrollable">
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#e8593f"></span><span class="gf-check-label">bug</span><span class="gf-count">94</span></label>
-        <label class="gf-check"><input type="checkbox" checked><span class="gf-dot" style="background:#9d7fd6"></span><span class="gf-check-label">version</span><span class="gf-count">31</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#23b0a0"></span><span class="gf-check-label">service</span><span class="gf-count">48</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#cf3b32"></span><span class="gf-check-label">incident</span><span class="gf-count">12</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#bd7d4c"></span><span class="gf-check-label">company</span><span class="gf-count">63</span></label>
-        <label class="gf-check"><input type="checkbox"><span class="gf-dot" style="background:#5b9bd5"></span><span class="gf-check-label">product</span><span class="gf-count">27</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">bug</span><span class="gf-count">94</span></label>
+        <label class="gf-check"><input type="checkbox" checked><span class="gf-dot"></span><span class="gf-check-label">version</span><span class="gf-count">31</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">service</span><span class="gf-count">48</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">incident</span><span class="gf-count">12</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">company</span><span class="gf-count">63</span></label>
+        <label class="gf-check"><input type="checkbox"><span class="gf-dot"></span><span class="gf-check-label">product</span><span class="gf-count">27</span></label>
       </div>
     </div>
 
@@ -186,39 +176,39 @@
       </div>
       <div class="gl-title">Topics</div>
       <div class="gl-items">
-        <span class="gl-item"><span class="gl-dot" style="background:#f6c46a"></span>umbrella</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#f5a623"></span>topic</span>
+        <span class="gl-item"><span class="gl-dot"></span>umbrella</span>
+        <span class="gl-item"><span class="gl-dot"></span>topic</span>
       </div>
       <div class="gl-title">Entities</div>
       <div class="gl-items">
-        <span class="gl-item"><span class="gl-dot" style="background:#e8835a"></span>person</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#e0a740"></span>customer</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#bd7d4c"></span>company</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#5b9bd5"></span>product</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#52b86e"></span>feature</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#23b0a0"></span>service</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#9d7fd6"></span>version</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#e8593f"></span>bug</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#cf3b32"></span>incident</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#36bccf"></span>metric</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#7d6cf2"></span>event</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#9aa0a8"></span>file</span>
-        <span class="gl-item"><span class="gl-dot" style="background:#8fa850"></span>commit</span>
+        <span class="gl-item"><span class="gl-dot"></span>person</span>
+        <span class="gl-item"><span class="gl-dot"></span>customer</span>
+        <span class="gl-item"><span class="gl-dot"></span>company</span>
+        <span class="gl-item"><span class="gl-dot"></span>product</span>
+        <span class="gl-item"><span class="gl-dot"></span>feature</span>
+        <span class="gl-item"><span class="gl-dot"></span>service</span>
+        <span class="gl-item"><span class="gl-dot"></span>version</span>
+        <span class="gl-item"><span class="gl-dot"></span>bug</span>
+        <span class="gl-item"><span class="gl-dot"></span>incident</span>
+        <span class="gl-item"><span class="gl-dot"></span>metric</span>
+        <span class="gl-item"><span class="gl-dot"></span>event</span>
+        <span class="gl-item"><span class="gl-dot"></span>file</span>
+        <span class="gl-item"><span class="gl-dot"></span>commit</span>
       </div>
       <div class="gl-title">Signals · by integration</div>
       <div class="gl-items gl-items--scroll">
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(0 47% 62%)"></span>jira</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(138 47% 62%)"></span>linear</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(275 47% 62%)"></span>github</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(53 47% 62%)"></span>gitlab</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(190 47% 62%)"></span>zendesk</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(330 47% 62%)"></span>intercom</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(82 47% 62%)"></span>slack</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(220 47% 62%)"></span>teams</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(358 47% 62%)"></span>notion</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(135 47% 62%)"></span>stripe</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(272 47% 62%)"></span>amplitude</span>
-        <span class="gl-item"><span class="gl-dot" style="background:hsl(50 47% 62%)"></span>mixpanel</span>
+        <span class="gl-item"><span class="gl-dot"></span>jira</span>
+        <span class="gl-item"><span class="gl-dot"></span>linear</span>
+        <span class="gl-item"><span class="gl-dot"></span>github</span>
+        <span class="gl-item"><span class="gl-dot"></span>gitlab</span>
+        <span class="gl-item"><span class="gl-dot"></span>zendesk</span>
+        <span class="gl-item"><span class="gl-dot"></span>intercom</span>
+        <span class="gl-item"><span class="gl-dot"></span>slack</span>
+        <span class="gl-item"><span class="gl-dot"></span>teams</span>
+        <span class="gl-item"><span class="gl-dot"></span>notion</span>
+        <span class="gl-item"><span class="gl-dot"></span>stripe</span>
+        <span class="gl-item"><span class="gl-dot"></span>amplitude</span>
+        <span class="gl-item"><span class="gl-dot"></span>mixpanel</span>
       </div>
     </div>
   </div>
@@ -230,7 +220,7 @@
         <span class="eyebrow">Node detail</span>
         <button class="nd-close" aria-label="Close panel"><svg class="ic"><use href="#i-x"></use></svg></button>
       </div>
-      <div class="nd-type" style="color:#9d7fd6">version · entity</div>
+      <div class="nd-type">version · entity</div>
       <div class="nd-title">v2.2.1</div>
     </div>
 

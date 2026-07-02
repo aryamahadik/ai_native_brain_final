@@ -29,7 +29,7 @@ export default function SettingsPreview() {
   const [theme, setTheme] = useState('dark');
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <SettingsPage
           session={MOCK_SESSION}
           initialCategory="profile"

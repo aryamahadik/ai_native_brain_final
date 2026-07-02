@@ -12,7 +12,7 @@ import PagesPage from '../../../components/pages/PagesPage';
 export default function PagesPreview() {
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <PagesPage onNavigate={() => {}} />
       </div>
     </AtmosProvider>

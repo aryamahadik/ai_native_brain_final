@@ -9,7 +9,7 @@ import HelpPage from '../../../components/help/HelpPage';
 export default function HelpPreview() {
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <HelpPage />
       </div>
     </AtmosProvider>

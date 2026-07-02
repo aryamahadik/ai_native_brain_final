@@ -181,8 +181,8 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
   };
   const color = block.color && COLOR_HEX[block.color];
   return (
-    <div ref={ref} className={`pg-ce pg-ce--${block.type}`} contentEditable={!locked} suppressContentEditableWarning spellCheck
-      data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} role="textbox" style={color ? { color } : undefined}
+    <div ref={ref}  contentEditable={!locked} suppressContentEditableWarning spellCheck
+      data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} role="textbox" 
       onInput={locked ? undefined : onInput} onKeyDown={locked ? undefined : onKeyDown} onMouseUp={locked ? undefined : () => onSelToolbar(block.id, ref.current)}
       onBlur={() => { onSlash(null); if (onMention) setTimeout(() => onMention(null), 120); }} />
   );
@@ -206,19 +206,19 @@ function EditableTable({ block, onChange }) {
     onChange(block.id, { type: 'database', dbtitle: block.dbtitle || '', view: 'table', props, rows: drows, header: undefined });
   };
   return (
-    <div className="pg-table-wrap">
-      <table className="pg-table">
+    <div >
+      <table >
         <thead><tr>
-          {header.map((h, ci) => (<th key={ci}><input value={h} placeholder={`Col ${ci + 1}`} onChange={(e) => setHeader(ci, e.target.value)} />{cols > 1 && <button className="pg-table-del" title="Delete column" onClick={() => delCol(ci)}>×</button>}</th>))}
-          <th className="pg-table-addcol"><button title="Add column" onClick={addCol}>+</button></th>
+          {header.map((h, ci) => (<th key={ci}><input value={h} placeholder={`Col ${ci + 1}`} onChange={(e) => setHeader(ci, e.target.value)} />{cols > 1 && <button  title="Delete column" onClick={() => delCol(ci)}>×</button>}</th>))}
+          <th ><button title="Add column" onClick={addCol}>+</button></th>
         </tr></thead>
         <tbody>
-          {rows.map((r, ri) => (<tr key={ri}>{fix(r).map((c, ci) => (<td key={ci}><MentionCell className="pg-table-mcell" value={c} onChange={(v) => setCell(ri, ci, v)} /></td>))}<td className="pg-table-delrow"><button title="Delete row" onClick={() => delRow(ri)}>×</button></td></tr>))}
+          {rows.map((r, ri) => (<tr key={ri}>{fix(r).map((c, ci) => (<td key={ci}><MentionCell  value={c} onChange={(v) => setCell(ri, ci, v)} /></td>))}<td ><button title="Delete row" onClick={() => delRow(ri)}>×</button></td></tr>))}
         </tbody>
       </table>
-      <div className="pg-table-foot">
-        <button className="pg-table-addrow" onClick={addRow}>+ Add row</button>
-        <button className="pg-table-convert" onClick={convert} title="Upgrade to a database — typed properties, views, filters, formulas">⇗ Convert to database</button>
+      <div >
+        <button  onClick={addRow}>+ Add row</button>
+        <button  onClick={convert} title="Upgrade to a database — typed properties, views, filters, formulas">⇗ Convert to database</button>
       </div>
     </div>
   );
@@ -229,38 +229,38 @@ function MediaBlock({ block, onChange }) {
   const [val, setVal] = useState(block.url || '');
   if (editing) {
     return (
-      <div className="pg-media-edit">
-        <input className="pg-media-input" autoFocus value={val} placeholder={block.type === 'image' ? 'Paste an image URL…' : 'Paste a link…'}
+      <div >
+        <input  autoFocus value={val} placeholder={block.type === 'image' ? 'Paste an image URL…' : 'Paste a link…'}
           onChange={(e) => setVal(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); } if (e.key === 'Escape') setEditing(false); }} />
-        <button className="pg-media-btn" onClick={() => { onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); }}>Embed</button>
+        <button  onClick={() => { onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); }}>Embed</button>
       </div>
     );
   }
   if (block.type === 'image') {
     return (
-      <figure className="pg-img">
+      <figure >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={block.url} alt={block.caption || ''} onClick={() => setEditing(true)} onError={(e) => { e.currentTarget.style.opacity = 0.4; }} />
+        <></>
         <figcaption><input value={block.caption || ''} placeholder="Add a caption…" onChange={(e) => onChange(block.id, { caption: e.target.value })} /></figcaption>
       </figure>
     );
   }
   let host = block.url; try { host = new URL(block.url).hostname.replace('www.', ''); } catch { /* keep */ }
   return (
-    <a className="pg-bookmark" href={block.url} target="_blank" rel="noreferrer" onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); setEditing(true); }}>
-      <span className="pg-bookmark-title">{block.title || block.url}</span>
-      <span className="pg-bookmark-host">{host}</span>
+    <a  href={block.url} target="_blank" rel="noreferrer" onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); setEditing(true); }}>
+      <span >{block.title || block.url}</span>
+      <span >{host}</span>
     </a>
   );
 }
 
 function SubpageBlock({ block, onOpenPage }) {
   return (
-    <button type="button" className="pg-subpage" onClick={() => block.page_id && onOpenPage && onOpenPage(block.page_id)}>
-      <span className="pg-subpage-ic">{block.icon || '📄'}</span>
-      <span className="pg-subpage-label">{block.label || 'Untitled'}</span>
-      <span className="pg-subpage-arr">›</span>
+    <button type="button"  onClick={() => block.page_id && onOpenPage && onOpenPage(block.page_id)}>
+      <span >{block.icon || '📄'}</span>
+      <span >{block.label || 'Untitled'}</span>
+      <span >›</span>
     </button>
   );
 }
@@ -269,7 +269,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
   let body;
-  if (block.type === 'divider') body = <div className="pg-divider" />;
+  if (block.type === 'divider') body = <div  />;
   else if (block.type === 'database') body = <PageDatabase block={block} onChange={onChange} />;
   else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={onChange} />;
   else if (block.type === 'initiative_view') body = <InitiativeView block={block} onChange={onChange} />;
@@ -279,49 +279,49 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else if (block.type === 'table_of_contents') body = <TocBlock headings={headings} onJump={onJump} />;
   else if (block.type === 'table') body = <EditableTable block={block} onChange={onChange} />;
   else if (block.type === 'image' || block.type === 'bookmark') body = <MediaBlock block={block} onChange={onChange} />;
-  else if (block.type === 'to_do') body = <div className="pg-todo"><input type="checkbox" checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div className={`pg-todo-text${block.checked ? ' done' : ''}`}>{text}</div></div>;
-  else if (block.type === 'toggle') body = <div className="pg-toggle"><button className={`pg-toggle-tri${block.collapsed ? '' : ' open'}`} onClick={() => onToggleCollapse(block.id)} aria-label="Toggle">▸</button><div className="pg-toggle-text">{text}</div></div>;
-  else if (block.type === 'callout') body = <div className="pg-callout" style={block.color && COLOR_HEX[block.color] ? { borderColor: `${COLOR_HEX[block.color]}55`, background: `${COLOR_HEX[block.color]}12` } : undefined}><button className="pg-callout-ic" onClick={() => onChange(block.id, { icon: nextIcon(block.icon) })} title="Change icon">{block.icon || '💡'}</button><div className="pg-callout-text">{text}</div></div>;
-  else if (block.type === 'bulleted_list_item') body = <div className="pg-li"><span className="pg-li-mark">•</span>{text}</div>;
-  else if (block.type === 'numbered_list_item') body = <div className="pg-li"><span className="pg-li-mark">{n}.</span>{text}</div>;
-  else if (block.type === 'quote') body = <div className="pg-quote">{text}</div>;
-  else if (block.type === 'code') body = <div className="pg-code">{text}</div>;
+  else if (block.type === 'to_do') body = <div ><input type="checkbox" checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div >{text}</div></div>;
+  else if (block.type === 'toggle') body = <div ><button  onClick={() => onToggleCollapse(block.id)} aria-label="Toggle">▸</button><div >{text}</div></div>;
+  else if (block.type === 'callout') body = <div  ><button  onClick={() => onChange(block.id, { icon: nextIcon(block.icon) })} title="Change icon">{block.icon || '💡'}</button><div >{text}</div></div>;
+  else if (block.type === 'bulleted_list_item') body = <div ><span >•</span>{text}</div>;
+  else if (block.type === 'numbered_list_item') body = <div ><span >{n}.</span>{text}</div>;
+  else if (block.type === 'quote') body = <div >{text}</div>;
+  else if (block.type === 'code') body = <div >{text}</div>;
   else body = text;
 
   const pad = (block.depth || 0) * 24;
   return (
-    <div className={`pg-block pg-block--${block.type}${dragging ? ' pg-block--dragging' : ''}`} style={pad ? { marginLeft: pad } : undefined}>
-      <div className="pg-gutter">
-        <button className="pg-add" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}>+</button>
-        <button className="pg-handle-btn" title="Drag beside a block to make columns, or above/below to move · click for actions"
+    <div  >
+      <div >
+        <button  title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}>+</button>
+        <button  title="Drag beside a block to make columns, or above/below to move · click for actions"
           onPointerDown={(e) => { if (onMoveStart) onMoveStart(e); }}
           onClick={() => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } setMenu((m) => (m ? null : 'main')); }}
           onBlur={() => setTimeout(() => setMenu(null), 160)}>⠿</button>
         {menu && (
-          <div className="pg-menu">
+          <div >
             {menu === 'main' && (<>
-              {!NON_TEXT_TYPES.includes(block.type) ? <button className="pg-menu-item pg-menu-ai" onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span className="pg-menu-ic">✦</span> Ask AI <span className="pg-menu-arr">›</span></button> : null}
-              <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span className="pg-menu-ic">⇄</span> Turn into <span className="pg-menu-arr">›</span></button>
-              <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span className="pg-menu-ic">A</span> Color <span className="pg-menu-arr">›</span></button>
-              <div className="pg-menu-sep" />
-              <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span className="pg-menu-ic">⧉</span> Duplicate</button>
-              <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span className="pg-menu-ic">↑</span> Move up</button>
-              <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span className="pg-menu-ic">↓</span> Move down</button>
-              {block.row ? <button className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined, col: undefined }); setMenu(null); }}><span className="pg-menu-ic">⤺</span> Full width</button> : null}
-              <div className="pg-menu-sep" />
-              <button className="pg-menu-item pg-menu-del" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span className="pg-menu-ic">🗑</span> Delete</button>
+              {!NON_TEXT_TYPES.includes(block.type) ? <button  onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span >✦</span> Ask AI <span >›</span></button> : null}
+              <button  onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span >⇄</span> Turn into <span >›</span></button>
+              <button  onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span >A</span> Color <span >›</span></button>
+              <div  />
+              <button  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span >⧉</span> Duplicate</button>
+              <button  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span >↑</span> Move up</button>
+              <button  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span >↓</span> Move down</button>
+              {block.row ? <button  onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined, col: undefined }); setMenu(null); }}><span >⤺</span> Full width</button> : null}
+              <div  />
+              <button  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span >🗑</span> Delete</button>
             </>)}
             {menu === 'ai' && (<>
-              <div className="pg-menu-head">✦ AI assistant</div>
-              {AI_ACTIONS.map((a) => (<button key={a.id} className="pg-menu-item" disabled={aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span className="pg-menu-ic">{a.icon}</span> {a.label}</button>))}
+              <div >✦ AI assistant</div>
+              {AI_ACTIONS.map((a) => (<button key={a.id}  disabled={aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span >{a.icon}</span> {a.label}</button>))}
             </>)}
-            {menu === 'turn' && TYPES.map((t) => (<button key={t.type} className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span className="pg-menu-ic">{t.icon}</span> {t.label}</button>))}
-            {menu === 'color' && COLORS.map((c) => (<button key={c.key} className="pg-menu-item" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span className="pg-menu-sw" style={{ background: c.sw }} /> {c.label}</button>))}
+            {menu === 'turn' && TYPES.map((t) => (<button key={t.type}  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span >{t.icon}</span> {t.label}</button>))}
+            {menu === 'color' && COLORS.map((c) => (<button key={c.key}  onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span   /> {c.label}</button>))}
           </div>
         )}
-        {aiBusy ? <span className="pg-ai-spin" title="AI is writing…" /> : null}
+        {aiBusy ? <span  title="AI is writing…" /> : null}
       </div>
-      <div className="pg-block-body">{body}</div>
+      <div >{body}</div>
     </div>
   );
 }
@@ -337,8 +337,8 @@ function SlashMenu({ state, onPick, onClose }) {
   if (!items.length) return null;
   const r = state.el.getBoundingClientRect();
   return (
-    <div className="pg-slash" style={{ top: Math.min(r.bottom + 4, window.innerHeight - 320), left: r.left }}>
-      {items.map((t) => (<button key={t.type} className="pg-slash-item" onMouseDown={(e) => { e.preventDefault(); onPick(state.id, t.type); }}><span className="pg-slash-ic">{t.icon}</span><span className="pg-slash-main"><span className="pg-slash-lbl">{t.label}</span><span className="pg-slash-hint">{t.hint}</span></span></button>))}
+    <div  >
+      {items.map((t) => (<button key={t.type}  onMouseDown={(e) => { e.preventDefault(); onPick(state.id, t.type); }}><span >{t.icon}</span><span ><span >{t.label}</span><span >{t.hint}</span></span></button>))}
     </div>
   );
 }
@@ -346,10 +346,10 @@ function SlashMenu({ state, onPick, onClose }) {
 function SelToolbar({ tb, onMark }) {
   if (!tb) return null;
   return (
-    <div className="pg-seltb" style={{ top: tb.top, left: tb.left }}>
+    <div  >
       <button onMouseDown={(e) => { e.preventDefault(); onMark('**'); }}><b>B</b></button>
       <button onMouseDown={(e) => { e.preventDefault(); onMark('*'); }}><i>i</i></button>
-      <button onMouseDown={(e) => { e.preventDefault(); onMark('`'); }} style={{ fontFamily: 'var(--font-mono)' }}>{'<>'}</button>
+      <button onMouseDown={(e) => { e.preventDefault(); onMark('`'); }} >{'<>'}</button>
     </div>
   );
 }
@@ -440,9 +440,6 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   useEffect(() => () => { clearTimeout(saveTimer.current); if (pendingBlocks.current) flush(); }, [flush]);
   const commit = useCallback((updater) => { setBlocks((prev) => { const next = typeof updater === 'function' ? updater(prev) : updater; queueSave(next); return next; }); }, [queueSave]);
 
-  // ── COLUMN drag — grab a block's ⠿ handle and drop it ABOVE/BELOW a block (own row) or on its LEFT/
-  // RIGHT edge (side-by-side column). Columns in a row flex to share width (no overlap, auto-adapting).
-  // A <4px move = a click (opens the block menu). Spans normalized equal; a 1-block row drops its row id. ──
   const blocksRef = useRef(null);
   const [drop, setDrop] = useState(null);          // { id, zone:'left'|'right'|'top'|'bottom' }
   const dragInfo = useRef(null);
@@ -808,8 +805,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setImporting(false);
   }, [pid]);
 
-  if (err) return <div className="pg-editor"><div className="pg-err" role="alert">{err}</div></div>;
-  if (!page) return <div className="pg-editor"><div className="pg-skel pg-skel--title" />{[...Array(4)].map((_, i) => <div key={i} className="pg-skel" />)}</div>;
+  if (err) return <div ><div  role="alert">{err}</div></div>;
+  if (!page) return <div ><div  />{[...Array(4)].map((_, i) => <div key={i}  />)}</div>;
 
   // compute toggle-collapsed hidden blocks
   const hidden = new Set(); let hideUnder = null;
@@ -844,100 +841,100 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     row.cols = cols;
   }
   return (
-    <div className={`pg-editor${locked ? ' pg-editor--locked' : ''}`}>
-      <div className="pg-saving mono">
-        {verified ? <Chip mono className="chip--ok" title="This page is marked verified">✔ Verified</Chip> : null}
+    <div >
+      <div >
+        {verified ? <Chip mono  title="This page is marked verified">✔ Verified</Chip> : null}
         {locked ? <Chip mono title="This page is locked (read-only)">🔒 Locked</Chip> : null}
-        {wordCount > 0 ? <span className="pg-wordcount">{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}
+        {wordCount > 0 ? <span >{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}
         {saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}
       </div>
       {crumbs && crumbs.length > 1 ? (
-        <nav className="crumb pg-crumbs" aria-label="Breadcrumb">
+        <nav  aria-label="Breadcrumb">
           {crumbs.map((c, i) => (
-            <span key={c.id} className="pg-crumb-seg">
-              {i > 0 ? <span className="pg-crumb-sep">/</span> : null}
-              <button type="button" className={`crumb__link pg-crumb${i === crumbs.length - 1 ? ' pg-crumb--cur' : ''}`} onClick={() => i !== crumbs.length - 1 && onOpenCrumb && onOpenCrumb(c.id)}>
-                <span className="pg-crumb-ic">{c.icon || '📄'}</span>{c.title || 'Untitled'}
+            <span key={c.id} >
+              {i > 0 ? <span >/</span> : null}
+              <button type="button"  onClick={() => i !== crumbs.length - 1 && onOpenCrumb && onOpenCrumb(c.id)}>
+                <span >{c.icon || '📄'}</span>{c.title || 'Untitled'}
               </button>
             </span>
           ))}
         </nav>
       ) : null}
       {cover ? (
-        <div className="pg-cover" style={{ backgroundImage: `url(${cover})` }}>
-          <div className="pg-cover-tools">
+        <div  >
+          <div >
             <button onClick={() => setCoverEdit((v) => !v)}>Change cover</button>
             <button onClick={() => { setCover(''); saveMeta({ cover: '' }); }}>Remove</button>
           </div>
         </div>
       ) : null}
-      <div className="pg-doc">
-        <div className="pg-toptools">
+      <div >
+        <div >
           {!cover ? (
-            <Button variant="ghost" size="sm" icon={<span className="pg-tbtn-ic">🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
+            <Button variant="ghost" size="sm" icon={<span >🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
           ) : <span aria-hidden="true" />}
-          <div className="pg-toptools-right">
-            <div className="pg-pageai-wrap">
-              <Button size="sm" icon={<span className="pg-tbtn-ic">✦</span>} className={pageAiBusy ? 'pg-tbtn--busy' : ''} onClick={() => setPageAiMenu((v) => !v)} disabled={pageAiBusy} title="AI tools for this page">
+          <div >
+            <div >
+              <Button size="sm" icon={<span >✦</span>}  onClick={() => setPageAiMenu((v) => !v)} disabled={pageAiBusy} title="AI tools for this page">
                 {pageAiBusy ? 'Thinking…' : 'AI'}
               </Button>
               {pageAiMenu ? (
-                <div className="menu pg-pageai-menu" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0 }} onMouseLeave={() => setPageAiMenu(false)}>
-                  <div className="menu__item" role="button" onClick={() => runPageAi('summarize')}><span className="pg-tbtn-ic">📝</span><span className="menu__item-t">Summarize page</span></div>
-                  <div className="menu__item" role="button" onClick={() => runPageAi('actions')}><span className="pg-tbtn-ic">✅</span><span className="menu__item-t">Extract action items</span></div>
+                <div className="menu pg-pageai-menu"  onMouseLeave={() => setPageAiMenu(false)}>
+                  <div  role="button" onClick={() => runPageAi('summarize')}><span >📝</span><span >Summarize page</span></div>
+                  <div  role="button" onClick={() => runPageAi('actions')}><span >✅</span><span >Extract action items</span></div>
                 </div>
               ) : null}
             </div>
-            <Button size="sm" icon={<span className="pg-tbtn-ic">🎯</span>} onClick={openTagPicker} title="Send this page to an initiative as a signal (it'll be analyzed for relevance, like a chat tag)">Tag</Button>
-            <Button size="sm" variant={showComments ? 'primary' : 'default'} icon={<span className="pg-tbtn-ic">💬</span>} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">{commentCount > 0 ? commentCount : ''}</Button>
-            <Button size="sm" variant={verified ? 'primary' : 'default'} icon={<span className="pg-tbtn-ic">✔</span>} onClick={toggleVerified} title={verified ? 'Verified — click to unverify' : 'Mark this page as verified/trusted'}>{verified ? 'Verified' : 'Verify'}</Button>
-            <Button size="sm" variant={locked ? 'primary' : 'default'} icon={<span className="pg-tbtn-ic">{locked ? '🔒' : '🔓'}</span>} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>{locked ? 'Locked' : 'Lock'}</Button>
-            <Button size="sm" variant={visibility === 'private' ? 'primary' : 'default'} icon={<span className="pg-tbtn-ic">{visibility === 'private' ? '🔒' : '🌐'}</span>} onClick={toggleVisibility} disabled={!canManage}
+            <Button size="sm" icon={<span >🎯</span>} onClick={openTagPicker} title="Send this page to an initiative as a signal (it'll be analyzed for relevance, like a chat tag)">Tag</Button>
+            <Button size="sm" variant={showComments ? 'primary' : 'default'} icon={<span >💬</span>} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">{commentCount > 0 ? commentCount : ''}</Button>
+            <Button size="sm" variant={verified ? 'primary' : 'default'} icon={<span >✔</span>} onClick={toggleVerified} title={verified ? 'Verified — click to unverify' : 'Mark this page as verified/trusted'}>{verified ? 'Verified' : 'Verify'}</Button>
+            <Button size="sm" variant={locked ? 'primary' : 'default'} icon={<span >{locked ? '🔒' : '🔓'}</span>} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>{locked ? 'Locked' : 'Lock'}</Button>
+            <Button size="sm" variant={visibility === 'private' ? 'primary' : 'default'} icon={<span >{visibility === 'private' ? '🔒' : '🌐'}</span>} onClick={toggleVisibility} disabled={!canManage}
               title={!canManage ? 'Only the page’s creator can change its visibility.'
                 : visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>{visibility === 'private' ? 'Private' : 'Public'}</Button>
-            <Button size="sm" icon={<span className="pg-tbtn-ic">⬆</span>} onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">{importing ? 'Importing…' : 'Import'}</Button>
+            <Button size="sm" icon={<span >⬆</span>} onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">{importing ? 'Importing…' : 'Import'}</Button>
             <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
           </div>
-          {coverEdit && (<div className="pg-coveredit"><input autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
+          {coverEdit && (<div ><input autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
         </div>
 
         {tagOpen && (
-          <div className="scrim pg-taginit-scrim" onClick={() => !tagBusy && setTagOpen(false)}>
-            <div className="modal pg-taginit" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-              <div className="modal__head pg-taginit-head">
+          <div  onClick={() => !tagBusy && setTagOpen(false)}>
+            <div  role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+              <div >
                 <div>
-                  <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>SEND TO INITIATIVE</div>
-                  <h2 style={{ fontSize: 21 }}>🎯 Send this page to initiative(s)</h2>
+                  <div  >SEND TO INITIATIVE</div>
+                  <h2 >🎯 Send this page to initiative(s)</h2>
                 </div>
                 <IconButton icon="x" variant="ghost" onClick={() => setTagOpen(false)} aria-label="Close" />
               </div>
-              <div className="modal__body">
-                <p className="pg-taginit-sub">The whole page is sent as a signal — analyzed for relevance and routed into the initiative (correlations, hypotheses, Decide), just like a live-chat tag.</p>
-                <span className="search pg-taginit-search-wrap"><Icon name="search" size={14} /><input className="input" autoFocus placeholder="Search initiatives…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} /></span>
-                <div className="pg-taginit-list">
+              <div >
+                <p >The whole page is sent as a signal — analyzed for relevance and routed into the initiative (correlations, hypotheses, Decide), just like a live-chat tag.</p>
+                <span ><Icon name="search" size={14} /><input  autoFocus placeholder="Search initiatives…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} /></span>
+                <div >
                   {tagInits === null ? (
-                    <div className="pg-taginit-empty muted">Loading initiatives…</div>
+                    <div >Loading initiatives…</div>
                   ) : (() => {
                     const q = tagQ.trim().toLowerCase();
                     const opts = (tagInits || []).filter((i) => !q || (i.name || '').toLowerCase().includes(q)).slice(0, 60);
-                    if (!opts.length) return <div className="pg-taginit-empty muted">{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
+                    if (!opts.length) return <div >{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
                     return opts.map((i) => {
                       const on = tagSel.includes(i.id);
                       return (
-                        <button key={i.id} type="button" className={`pg-taginit-opt${on ? ' on' : ''}`}
+                        <button key={i.id} type="button" 
                           onClick={() => setTagSel((s) => on ? s.filter((x) => x !== i.id) : [...s, i.id])}>
-                          <span className={`check${on ? ' check--on' : ''} pg-taginit-check`}>{on ? <Icon name="check" size={11} /> : ''}</span>
-                          <span className="pg-taginit-name">{i.name || 'Untitled initiative'}</span>
-                          {i.stage && <span className="lbl pg-taginit-stage">{i.stage}</span>}
+                          <span >{on ? <Icon name="check" size={11} /> : ''}</span>
+                          <span >{i.name || 'Untitled initiative'}</span>
+                          {i.stage && <span >{i.stage}</span>}
                         </button>
                       );
                     });
                   })()}
                 </div>
               </div>
-              <div className="modal__foot pg-taginit-foot">
-                <span className="pg-taginit-count mono">{tagSel.length} selected</span>
-                <div className="pg-taginit-actions row gap2">
+              <div >
+                <span >{tagSel.length} selected</span>
+                <div >
                   <Button variant="ghost" onClick={() => setTagOpen(false)} disabled={tagBusy}>Cancel</Button>
                   <Button variant="accent" pill onClick={sendPageToInitiatives} disabled={tagBusy || !tagSel.length}>
                     {tagBusy ? 'Sending…' : `Send to ${tagSel.length || ''} initiative${tagSel.length === 1 ? '' : 's'}`}
@@ -948,29 +945,29 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           </div>
         )}
 
-        <div className="pg-titlerow">
-          <button className="pg-icon" onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
+        <div >
+          <button  onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
           {emojiOpen && (
             <EmojiPicker
               onPick={(e) => { setIcon(e); setEmojiOpen(false); saveMeta({ icon: e }); }}
               onRemove={() => { setIcon(''); setEmojiOpen(false); saveMeta({ icon: '' }); }}
               onClose={() => setEmojiOpen(false)} />
           )}
-          <input className="pg-title" value={title} placeholder="Untitled"
+          <input  value={title} placeholder="Untitled"
             onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
         </div>
 
-        <div className="pg-blocks" ref={blocksRef}>
+        <div  ref={blocksRef}>
           {rows.map((row) => (
             <div className={`pg-row${row.cols.length > 1 ? ' pg-row--cols' : ''}`} key={row.rid}>
               {row.cols.map((col) => (
-                <div className="pg-col" data-colkey={col.key} style={{ flex: `${col.span || 1} 1 0%` }} key={col.key}>
+                <div className="pg-col" data-colkey={col.key}  key={col.key}>
                   {col.items.map(({ b, n }) => {
                     const dz = drop && drop.id === b.id ? drop.zone : null;
                     return (
                       <div className="pg-colitem" data-bid={b.id} key={b.id}>
-                        {dz ? <span className={`pg-drop pg-drop--${dz}`} aria-hidden="true" /> : null}
+                        {dz ? <span  aria-hidden="true" /> : null}
                         <BlockRow block={b} n={n} drag={dragApi} dragging={dragId === b.id}
                           onMoveStart={(e) => startColMove(e, b)} dragMovedRef={dragMovedRef}
                           onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
@@ -985,7 +982,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             </div>
           ))}
         </div>
-        {!locked ? <div className="pg-addspace" onClick={addAtEnd}>+ Add a block</div> : null}
+        {!locked ? <div  onClick={addAtEnd}>+ Add a block</div> : null}
       </div>
       {slash && <SlashMenu state={slash} onPick={onSlashPick} onClose={() => setSlash(null)} />}
       {mention && <MentionMenu state={mention} onPick={onMentionPick} onClose={() => setMention(null)} />}

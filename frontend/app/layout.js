@@ -1,8 +1,3 @@
-import './globals.css';
-// atmos-ui design system — scoped verbatim CSS under `.atmos-ui` (generated from
-// app 3/css by components/atmos-ui/build-css.mjs) + the one hand-written rule.
-import '../components/atmos-ui/styles/atmos.generated.css';
-import '../components/atmos-ui/atmos-ui.local.css';
 import IconSprite from './IconSprite';
 // App-root design-system provider: supplies the atmos-ui overlay host + density +
 // theme context to the WHOLE app, so every atmos component that uses an overlay

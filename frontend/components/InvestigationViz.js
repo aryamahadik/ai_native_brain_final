@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import './InvestigationViz.css';
 import { fetchNode } from '@/lib/investigateStream';
 import InvSpinner from './InvSpinner';
 import BlockFlowDiagram from './viz/BlockFlowDiagram';
@@ -33,22 +32,22 @@ function NodeDetail({ nodeId }) {
   }, [nodeId]);
   if (!nodeId) return null;
   if (data === undefined) {
-    return <div className="iviz-detail iviz-detail--load"><InvSpinner size={12} /> Loading…</div>;
+    return <div ><InvSpinner size={12} /> Loading…</div>;
   }
   const node = data?.node || {};
   const src = data?.source || {};
   const text = (src.normalized_text || '').trim();
   const meta = [node.integration, node.stream].filter(Boolean).join(' · ');
   return (
-    <div className="iviz-detail">
-      <div className="iviz-detail-head">
-        <svg className="ic iviz-detail-ico" aria-hidden="true"><use href="#i-target" /></svg>
-        <div className="iviz-detail-headtext">
-          <div className="iviz-detail-title">{String(node.label || '').replace(/\*\*/g, '')}</div>
-          {meta && <div className="iviz-detail-meta">{meta}</div>}
+    <div >
+      <div >
+        <></>
+        <div >
+          <div >{String(node.label || '').replace(/\*\*/g, '')}</div>
+          {meta && <div >{meta}</div>}
         </div>
       </div>
-      {text && <div className="iviz-detail-text">{text.slice(0, 360)}{text.length > 360 ? '…' : ''}</div>}
+      {text && <div >{text.slice(0, 360)}{text.length > 360 ? '…' : ''}</div>}
     </div>
   );
 }
@@ -108,29 +107,29 @@ export function InvestigationViz({ visualizations }) {
   const interactive = cur && ['timeline', 'flow', 'graph'].includes(cur.type);
 
   return (
-    <div className="iviz">
-      <div className="iviz-head">
-        <div className="iviz-head-label">
-          <svg className="ic iviz-head-ico" aria-hidden="true"><use href="#i-layers" /></svg>
+    <div >
+      <div >
+        <div >
+          <></>
           <span>Evidence</span>
         </div>
         {rendering ? (
-          <span className="iviz-gen" role="status">
+          <span  role="status">
             <InvSpinner size={12} />
             <span>Rendering…</span>
           </span>
         ) : interactive ? (
-          <span className="iviz-head-hint">Click a node to inspect</span>
+          <span >Click a node to inspect</span>
         ) : null}
       </div>
-      <div className="iviz-tabs" role="tablist">
+      <div  role="tablist">
         {panels.map((v, i) => (
           <button
             key={v.id || i}
             type="button"
             role="tab"
             aria-selected={i === active}
-            className={`iviz-tab${i === active ? ' iviz-tab--on' : ''}`}
+            
             onClick={() => { setActive(i); setSelectedId(null); }}
             title={v.reason || v.title}
           >
@@ -138,7 +137,7 @@ export function InvestigationViz({ visualizations }) {
           </button>
         ))}
       </div>
-      <div className="iviz-body" role="tabpanel">
+      <div  role="tabpanel">
         <VizPanel viz={cur} selectedId={selectedId} onSelect={setSelectedId} />
       </div>
     </div>

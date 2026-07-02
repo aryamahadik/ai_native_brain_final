@@ -4,7 +4,6 @@
 // Fully token-driven popup, keyboard nav, checkmark on the selected option, click-outside to close.
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import './ui.css';
 
 export default function Dropdown({ value, onChange, options = [], ariaLabel, className = '', placeholder = 'Select…', align = 'left', minWidth, disabled = false }) {
   const [open, setOpen] = useState(false);
@@ -34,20 +33,20 @@ export default function Dropdown({ value, onChange, options = [], ariaLabel, cla
   };
 
   return (
-    <div className={`ui-dd ${className}${open ? ' open' : ''}${disabled ? ' disabled' : ''}`} ref={ref} style={minWidth ? { minWidth } : undefined}>
-      <button type="button" className="ui-dd-btn" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} disabled={disabled}
+    <div  ref={ref} >
+      <button type="button"  aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} disabled={disabled}
         onClick={() => setOpen((o) => !o)} onKeyDown={onKey}>
-        <span className="ui-dd-val">{sel ? sel.label : placeholder}</span>
-        <svg className="ui-dd-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
+        <span >{sel ? sel.label : placeholder}</span>
+        <></>
       </button>
       {open && (
-        <div className={`ui-dd-menu ui-dd-menu--${align}`} role="listbox">
+        <div  role="listbox">
           {options.map((o, i) => (
             <button type="button" key={String(o.value)} role="option" aria-selected={o.value === value}
-              className={`ui-dd-item${o.value === value ? ' sel' : ''}${i === active ? ' active' : ''}`}
+              
               onMouseEnter={() => setActive(i)} onClick={() => pick(o.value)} disabled={o.disabled}>
-              <span className="ui-dd-check"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: o.value === value ? 1 : 0 }}><path d="M5 12.5l4.2 4.2L19 6.5" /></svg></span>
-              <span className="ui-dd-label">{o.label}</span>
+              <span ><></></span>
+              <span >{o.label}</span>
             </button>
           ))}
         </div>

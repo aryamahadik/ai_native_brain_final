@@ -2,25 +2,22 @@
 
 import { useEffect, useState } from 'react';
 import { fetchNode } from '@/lib/investigateStream';
-import './CitationDetailPanel.css';
 
 function Icon({ name, w = 16 }) {
   return (
-    <svg className="ic cdp-ic" style={{ width: w, height: w }} aria-hidden="true">
-      <use href={`#i-${name}`} />
-    </svg>
+    <></>
   );
 }
 
 function MetaRow({ icon, label, value }) {
   if (value == null || value === '') return null;
   return (
-    <div className="cdp-meta-row">
-      <dt className="cdp-meta-key">
+    <div >
+      <dt >
         <Icon name={icon} w={13} />
         {label}
       </dt>
-      <dd className="cdp-meta-val">{value}</dd>
+      <dd >{value}</dd>
     </div>
   );
 }
@@ -28,13 +25,13 @@ function MetaRow({ icon, label, value }) {
 function Facts({ facts }) {
   if (!facts?.length) return null;
   return (
-    <section className="cdp-section">
-      <div className="cdp-section-title">Facts</div>
-      <dl className="cdp-facts">
+    <section >
+      <div >Facts</div>
+      <dl >
         {facts.slice(0, 8).map((f, i) => (
-          <div key={i} className="cdp-fact">
-            <dt className="cdp-fact-pred">{(f.predicate || '').replace(/_/g, ' ')}</dt>
-            <dd className="cdp-fact-val">{String(f.value ?? '')}</dd>
+          <div key={i} >
+            <dt >{(f.predicate || '').replace(/_/g, ' ')}</dt>
+            <dd >{String(f.value ?? '')}</dd>
           </div>
         ))}
       </dl>
@@ -80,32 +77,32 @@ export default function CitationDetailPanel({ citation, onClose }) {
 
   return (
     <>
-      {isOpen && <div className="cdp-backdrop" onClick={onClose} aria-hidden="true" />}
-      <aside className={`cdp ${isOpen ? 'cdp--open' : 'cdp--closed'}`} role="dialog" aria-label="Citation source detail">
+      {isOpen && <div  onClick={onClose} aria-hidden="true" />}
+      <aside  role="dialog" aria-label="Citation source detail">
         {c && (
           <>
-            <header className="cdp-header">
-              <div className="cdp-header-left">
-                <span className="cdp-header-badge">{c.id || '?'}</span>
-                <span className="cdp-header-title">Citation source</span>
+            <header >
+              <div >
+                <span >{c.id || '?'}</span>
+                <span >Citation source</span>
               </div>
-              <button className="cdp-close" onClick={onClose} aria-label="Close">
+              <button  onClick={onClose} aria-label="Close">
                 <Icon name="x" w={16} />
               </button>
             </header>
 
-            <div className="cdp-body">
+            <div >
               {c.claim && (
-                <section className="cdp-section cdp-section--lead">
-                  <div className="cdp-section-title">Claim</div>
-                  <p className="cdp-quote">{c.claim}</p>
+                <section >
+                  <div >Claim</div>
+                  <p >{c.claim}</p>
                 </section>
               )}
 
               {hasMeta && (
-                <section className="cdp-section">
-                  <div className="cdp-section-title">Details</div>
-                  <dl className="cdp-meta">
+                <section >
+                  <div >Details</div>
+                  <dl >
                     <MetaRow icon="clock" label="When" value={c.timestamp} />
                     <MetaRow icon="db" label="Integration" value={n?.integration} />
                     <MetaRow icon="layers" label="Stream" value={n?.stream} />
@@ -114,28 +111,28 @@ export default function CitationDetailPanel({ citation, onClose }) {
                 </section>
               )}
 
-              <section className="cdp-section">
-                <div className="cdp-section-title">Source record</div>
+              <section >
+                <div >Source record</div>
                 {loading && (
-                  <div className="cdp-status">
-                    <span className="cdp-spinner" aria-hidden="true" />
+                  <div >
+                    <span  aria-hidden="true" />
                     Loading record…
                   </div>
                 )}
                 {!loading && !c.node_id && (
-                  <div className="cdp-status">No linked record for this citation.</div>
+                  <div >No linked record for this citation.</div>
                 )}
                 {!loading && c.node_id && !n && (
-                  <div className="cdp-status">Record not found.</div>
+                  <div >Record not found.</div>
                 )}
                 {n && (
-                  <div className="cdp-record">
-                    {n.label && <div className="cdp-record-label">{n.label}</div>}
-                    {snippet && <p className="cdp-record-text">{snippet.slice(0, 400)}</p>}
+                  <div >
+                    {n.label && <div >{n.label}</div>}
+                    {snippet && <p >{snippet.slice(0, 400)}</p>}
                     {n.node_id && (
-                      <div className="cdp-record-id" title={n.node_id}>
+                      <div  title={n.node_id}>
                         <Icon name="link" w={12} />
-                        <span className="cdp-record-id-val">{n.node_id}</span>
+                        <span >{n.node_id}</span>
                       </div>
                     )}
                   </div>

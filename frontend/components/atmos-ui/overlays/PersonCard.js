@@ -1,9 +1,4 @@
 'use client';
-// PersonCard — `UI.personCard(anchor, member)` + `.pcard` (atmosphor.css). Sharp-
-// corner profile popover (avatar, presence, email, role, tz, Message/Copy-email).
-// Clicking ANY person opens this in place — NEVER navigates. Wire it globally with
-// <PersonClickHandler resolveMember={fn}/> (one delegated capture listener over
-// [data-person]/[data-pname]); or open it manually via usePersonCard().
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import Icon from '../Icon';
 import Avatar from '../primitives/Avatar';
@@ -44,23 +39,23 @@ function PersonCardPopover({ anchorRect, member, close, zoom = 1, toast }) {
 
   return (
     <>
-      <div className="pcard-scrim" style={{ position: 'fixed', inset: 0, zIndex: 299 }} onClick={close} />
-      <div ref={ref} className="pcard" style={{ zoom, zIndex: 300 }}>
-        <div className="pcard__top">
+      <div className="pcard-scrim"  onClick={close} />
+      <div ref={ref} className="pcard" >
+        <div >
           <Avatar name={m.name} size="lg" />
-          <div className="pcard__id">
-            <div className="pcard__name">{m.name}</div>
-            {m.title && <div className="pcard__title">{m.title}</div>}
-            <div className="pcard__pres"><Presence status={p} />{PRES_LABEL[p]}</div>
+          <div >
+            <div >{m.name}</div>
+            {m.title && <div >{m.title}</div>}
+            <div ><Presence status={p} />{PRES_LABEL[p]}</div>
           </div>
         </div>
-        <div className="pcard__rows">
+        <div >
           {rows.map((r, i) => (
-            <div key={i} className="pcard__row"><Icon name={r[0]} size={13} /><span>{r[1]}</span></div>
+            <div key={i} ><Icon name={r[0]} size={13} /><span>{r[1]}</span></div>
           ))}
         </div>
-        <div className="pcard__foot">
-          <Button size="sm" variant="accent" icon="spark" className="grow" onClick={() => { close && close(); toast && toast('Message ' + (m.name || '').split(' ')[0], { kind: 'accent' }); }}>Message</Button>
+        <div >
+          <Button size="sm" variant="accent" icon="spark"  onClick={() => { close && close(); toast && toast('Message ' + (m.name || '').split(' ')[0], { kind: 'accent' }); }}>Message</Button>
           <IconButton size="sm" variant="ghost" icon="mail" title="Copy email" onClick={() => { try { navigator.clipboard.writeText(email); } catch {} close && close(); toast && toast('Email copied', { kind: 'success' }); }} />
         </div>
       </div>

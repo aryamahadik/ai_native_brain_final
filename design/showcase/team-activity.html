@@ -1,22 +1,15 @@
 <!DOCTYPE html><html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/app/globals.css">
-<link rel="stylesheet" href="/frontend/components/team/team.css">
-<link rel="stylesheet" href="/frontend/components/activity/activity.css">
-<style>
-  html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
-  /* showcase scaffold only — mirrors the .main/.content column the section renders inside */
-  .sc-wrap{max-width:1200px;margin:0 auto;padding:48px 56px 96px}
-  .sc-divider{height:1px;background:var(--hairline);margin:72px 0}
-  .sc-kicker{font-family:var(--font-mono);font-size:11px;font-weight:400;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-4);margin-bottom:22px}
-  @media(max-width:680px){.sc-wrap{padding:28px 18px 60px}}
-</style>
+
+
+
+
+
 </head><body>
 
 <!-- ============ icon sprite (verbatim from app/IconSprite.js — real #i-* symbols) ============ -->
-<svg aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></symbol>
   <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"></circle><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"></path><path d="M16 5.5a3.5 3.5 0 0 1 0 6.8M17 14.2c2.3.6 4 2.6 4 5.8"></path></symbol>
   <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M5 21c0-3.9 3.1-7 7-7s7 3.1 7 7"></path></symbol>
@@ -45,7 +38,7 @@
 <div class="tm-page tm-page--embed">
 
   <!-- header -->
-  <div class="tm-head" style="margin-top:0">
+  <div class="tm-head">
     <div>
       <span class="tm-eyebrow">Workspace</span>
       <h1 class="tm-title">Team</h1>
@@ -89,14 +82,14 @@
       <!-- you / owner row -->
       <div class="tm-tr">
         <div class="tm-td tm-col-member">
-          <span class="tm-avatar" style="width:36px;height:36px;background:#1863dc1f;color:#1863dc;border-color:#1863dc55">AM</span>
+          <span class="tm-avatar">AM</span>
           <div class="tm-member-id">
             <div class="tm-member-name">Arya Mahadik <span class="tm-you">You</span></div>
             <div class="tm-member-email">arya@jiffyshirts.com</div>
           </div>
         </div>
         <div class="tm-td tm-col-access">
-          <span class="tm-rolebadge" style="background:#1863dc1a;color:#1863dc">Owner</span>
+          <span class="tm-rolebadge">Owner</span>
         </div>
         <div class="tm-td tm-col-joined">
           <span class="tm-tag tm-tag--created">Creator</span>
@@ -108,7 +101,7 @@
       <!-- admin row, owner-editable role select -->
       <div class="tm-tr">
         <div class="tm-td tm-col-member">
-          <span class="tm-avatar" style="width:36px;height:36px;background:#0e8a9b1f;color:#0e8a9b;border-color:#0e8a9b55">DK</span>
+          <span class="tm-avatar">DK</span>
           <div class="tm-member-id">
             <div class="tm-member-name">Dana Klein</div>
             <div class="tm-member-email">dana@jiffyshirts.com</div>
@@ -134,7 +127,7 @@
       <!-- manager row -->
       <div class="tm-tr">
         <div class="tm-td tm-col-member">
-          <span class="tm-avatar" style="width:36px;height:36px;background:#b8862f1f;color:#b8862f;border-color:#b8862f55">RO</span>
+          <span class="tm-avatar">RO</span>
           <div class="tm-member-id">
             <div class="tm-member-name">Renu Oommen</div>
             <div class="tm-member-email">renu@jiffyshirts.com</div>
@@ -160,7 +153,7 @@
       <!-- engineer row -->
       <div class="tm-tr">
         <div class="tm-td tm-col-member">
-          <span class="tm-avatar" style="width:36px;height:36px;background:#7a59c01f;color:#7a59c0;border-color:#7a59c055">TF</span>
+          <span class="tm-avatar">TF</span>
           <div class="tm-member-id">
             <div class="tm-member-name">Theo Fontaine</div>
             <div class="tm-member-email">theo@jiffyshirts.com</div>
@@ -186,7 +179,7 @@
       <!-- viewer row -->
       <div class="tm-tr">
         <div class="tm-td tm-col-member">
-          <span class="tm-avatar" style="width:36px;height:36px;background:#2f9e6b1f;color:#2f9e6b;border-color:#2f9e6b55">SP</span>
+          <span class="tm-avatar">SP</span>
           <div class="tm-member-id">
             <div class="tm-member-name">Sam Park</div>
             <div class="tm-member-email">sam@jiffyshirts.com</div>
@@ -212,12 +205,12 @@
   </div>
 
   <!-- roles & permissions: section eyebrow + role cards + a small matrix -->
-  <div style="height:40px"></div>
+  <div></div>
   <div class="tm-section-eyebrow">The five roles</div>
   <div class="tm-rolecards">
     <div class="tm-rolecard">
       <div class="tm-rolecard-head">
-        <span class="tm-roledot" style="background:#1863dc"></span>
+        <span class="tm-roledot"></span>
         <span class="tm-rolecard-name">Owner</span>
         <span class="tm-rolecard-count">1</span>
       </div>
@@ -225,7 +218,7 @@
     </div>
     <div class="tm-rolecard">
       <div class="tm-rolecard-head">
-        <span class="tm-roledot" style="background:#0e8a9b"></span>
+        <span class="tm-roledot"></span>
         <span class="tm-rolecard-name">Admin</span>
         <span class="tm-rolecard-count">1</span>
       </div>
@@ -233,7 +226,7 @@
     </div>
     <div class="tm-rolecard">
       <div class="tm-rolecard-head">
-        <span class="tm-roledot" style="background:#b8862f"></span>
+        <span class="tm-roledot"></span>
         <span class="tm-rolecard-name">Manager</span>
         <span class="tm-rolecard-count">1</span>
       </div>
@@ -241,7 +234,7 @@
     </div>
     <div class="tm-rolecard">
       <div class="tm-rolecard-head">
-        <span class="tm-roledot" style="background:#7a59c0"></span>
+        <span class="tm-roledot"></span>
         <span class="tm-rolecard-name">Engineer</span>
         <span class="tm-rolecard-count">1</span>
       </div>
@@ -249,7 +242,7 @@
     </div>
     <div class="tm-rolecard">
       <div class="tm-rolecard-head">
-        <span class="tm-roledot" style="background:#2f9e6b"></span>
+        <span class="tm-roledot"></span>
         <span class="tm-rolecard-name">Viewer</span>
         <span class="tm-rolecard-count">1</span>
       </div>
@@ -259,30 +252,30 @@
 
   <div class="tm-card">
     <div class="tm-matrix-note">Toggle what each role can do. Changes apply to everyone with that role.</div>
-    <div class="tm-matrix" style="--role-n:5">
+    <div class="tm-matrix">
       <div class="tm-mrow tm-mrow--head">
         <div class="tm-mcell tm-mcell--perm">Permission</div>
-        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm" style="background:#1863dc"></span><span>Owner</span></div>
-        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm" style="background:#0e8a9b"></span><span>Admin</span><span class="tm-saved">Saved</span></div>
-        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm" style="background:#b8862f"></span><span>Manager</span></div>
-        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm" style="background:#7a59c0"></span><span>Engineer</span></div>
-        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm" style="background:#2f9e6b"></span><span>Viewer</span></div>
+        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm"></span><span>Owner</span></div>
+        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm"></span><span>Admin</span><span class="tm-saved">Saved</span></div>
+        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm"></span><span>Manager</span></div>
+        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm"></span><span>Engineer</span></div>
+        <div class="tm-mcell tm-mcell--role"><span class="tm-roledot tm-roledot--sm"></span><span>Viewer</span></div>
       </div>
 
       <div class="tm-mgroup">Administration</div>
       <div class="tm-mrow">
         <div class="tm-mcell tm-mcell--perm">Manage members</div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on tm-check--locked" style="background:#1863dc1f;border-color:#1863dc77;color:#1863dc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#0e8a9b1f;border-color:#0e8a9b77;color:#0e8a9b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on tm-check--locked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
         <div class="tm-mcell tm-mcell--role"><button class="tm-check"><span class="tm-dash"></span></button></div>
         <div class="tm-mcell tm-mcell--role"><button class="tm-check"><span class="tm-dash"></span></button></div>
         <div class="tm-mcell tm-mcell--role"><button class="tm-check"><span class="tm-dash"></span></button></div>
       </div>
       <div class="tm-mrow">
         <div class="tm-mcell tm-mcell--perm">Manage integrations</div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on tm-check--locked" style="background:#1863dc1f;border-color:#1863dc77;color:#1863dc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#0e8a9b1f;border-color:#0e8a9b77;color:#0e8a9b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#b8862f1f;border-color:#b8862f77;color:#b8862f"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on tm-check--locked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
         <div class="tm-mcell tm-mcell--role"><button class="tm-check"><span class="tm-dash"></span></button></div>
         <div class="tm-mcell tm-mcell--role"><button class="tm-check"><span class="tm-dash"></span></button></div>
       </div>
@@ -290,18 +283,18 @@
       <div class="tm-mgroup">Data</div>
       <div class="tm-mrow">
         <div class="tm-mcell tm-mcell--perm">View data</div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on tm-check--locked" style="background:#1863dc1f;border-color:#1863dc77;color:#1863dc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#0e8a9b1f;border-color:#0e8a9b77;color:#0e8a9b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#b8862f1f;border-color:#b8862f77;color:#b8862f"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#7a59c01f;border-color:#7a59c077;color:#7a59c0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#2f9e6b1f;border-color:#2f9e6b77;color:#2f9e6b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on tm-check--locked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
       </div>
       <div class="tm-mrow">
         <div class="tm-mcell tm-mcell--perm">Run investigations</div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on tm-check--locked" style="background:#1863dc1f;border-color:#1863dc77;color:#1863dc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#0e8a9b1f;border-color:#0e8a9b77;color:#0e8a9b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#b8862f1f;border-color:#b8862f77;color:#b8862f"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
-        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on" style="background:#7a59c01f;border-color:#7a59c077;color:#7a59c0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on tm-check--locked"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
+        <div class="tm-mcell tm-mcell--role"><button class="tm-check tm-check--on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></svg></button></div>
         <div class="tm-mcell tm-mcell--role"><button class="tm-check"><span class="tm-dash"></span></button></div>
       </div>
     </div>
@@ -349,7 +342,7 @@
               <div class="act-rail"><span class="act-node act-node--icon"><svg class="ic"><use href="#i-target" /></svg></span></div>
               <div class="act-body">
                 <div class="act-line">
-                  <span class="act-avatar" style="background:#1863dc1a;color:#1863dc;border-color:#1863dc40">AM</span>
+                  <span class="act-avatar">AM</span>
                   <span class="act-text"><b class="act-actor">Arya Mahadik</b> <span class="act-action">started an investigation</span></span>
                   <span class="act-time">12 min ago</span>
                 </div>
@@ -362,7 +355,7 @@
               <div class="act-rail"><span class="act-node act-node--brand"><img class="act-node-img" src="https://api.iconify.design/logos:stripe.svg" alt=""></span></div>
               <div class="act-body">
                 <div class="act-line">
-                  <span class="act-avatar" style="background:#0e8a9b1a;color:#0e8a9b;border-color:#0e8a9b40">DK</span>
+                  <span class="act-avatar">DK</span>
                   <span class="act-text"><b class="act-actor">Dana Klein</b> <span class="act-action">synced Stripe</span></span>
                   <span class="act-time">38 min ago</span>
                 </div>
@@ -377,7 +370,7 @@
               <div class="act-rail"><span class="act-node act-node--icon"><svg class="ic"><use href="#i-globe" /></svg></span></div>
               <div class="act-body">
                 <div class="act-line">
-                  <span class="act-avatar" style="background:#b8862f1a;color:#b8862f;border-color:#b8862f40">RO</span>
+                  <span class="act-avatar">RO</span>
                   <span class="act-text"><b class="act-actor">Renu Oommen</b> <span class="act-action">started a web scrape</span></span>
                   <span class="act-time">1 hr ago</span>
                 </div>
@@ -392,7 +385,7 @@
               <div class="act-rail"><span class="act-node act-node--icon"><svg class="ic"><use href="#i-message" /></svg></span></div>
               <div class="act-body">
                 <div class="act-line">
-                  <span class="act-avatar" style="background:#7a59c01a;color:#7a59c0;border-color:#7a59c040">TF</span>
+                  <span class="act-avatar">TF</span>
                   <span class="act-text"><b class="act-actor">Theo Fontaine</b> <span class="act-action">ran a data lookup</span></span>
                   <span class="act-time">2 hr ago</span>
                 </div>
@@ -417,7 +410,7 @@
               <div class="act-rail"><span class="act-node act-node--brand"><img class="act-node-img" src="https://api.iconify.design/logos:jira.svg" alt=""></span></div>
               <div class="act-body">
                 <div class="act-line">
-                  <span class="act-avatar" style="background:#2f9e6b1a;color:#2f9e6b;border-color:#2f9e6b40">SP</span>
+                  <span class="act-avatar">SP</span>
                   <span class="act-text"><b class="act-actor">Sam Park</b> <span class="act-action">connected Jira</span></span>
                   <span class="act-time">yesterday</span>
                 </div>
@@ -430,7 +423,7 @@
               <div class="act-rail"><span class="act-node act-node--icon"><svg class="ic"><use href="#i-sliders" /></svg></span></div>
               <div class="act-body">
                 <div class="act-line">
-                  <span class="act-avatar" style="background:#1863dc1a;color:#1863dc;border-color:#1863dc40">AM</span>
+                  <span class="act-avatar">AM</span>
                   <span class="act-text"><b class="act-actor">Arya Mahadik</b> <span class="act-action">changed a role</span></span>
                   <span class="act-time">yesterday</span>
                 </div>
@@ -443,7 +436,7 @@
               <div class="act-rail"><span class="act-node act-node--icon"><svg class="ic"><use href="#i-bolt" /></svg></span></div>
               <div class="act-body">
                 <div class="act-line">
-                  <span class="act-avatar" style="background:#0e8a9b1a;color:#0e8a9b;border-color:#0e8a9b40">DK</span>
+                  <span class="act-avatar">DK</span>
                   <span class="act-text"><b class="act-actor">Dana Klein</b> <span class="act-action">ran the AI Brain</span></span>
                   <span class="act-time">yesterday</span>
                 </div>

@@ -51,9 +51,7 @@ function attendeeBusy(uid, allEvents, date, excludeId) {
 }
 
 const Sparkle = () => (
-  <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-    <path d="M8 1l1.4 3.6L13 6l-3.6 1.4L8 11 6.6 7.4 3 6l3.6-1.4L8 1z" />
-  </svg>
+  <></>
 );
 
 export default function AvailabilityPanel({ attendees, allEvents, excludeEventId, start, end, onPickSlot, compact }) {
@@ -146,17 +144,17 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
   const anyConflict = conflictIds.size > 0;
 
   return (
-    <div className="cal-avail">
+    <div >
       {!compact ? (
-        <div className="cal-avail-hd">
-          <div className="cal-avail-nav">
+        <div >
+          <div >
             <IconButton variant="ghost" size="sm" icon="chevLeft" onClick={() => setViewDate(addDays(viewDate, -1))} aria-label="Previous day" />
-            <span className="cal-avail-date">{WEEKDAYS[viewDate.getDay()]}, {MONTHS_SHORT[viewDate.getMonth()]} {viewDate.getDate()}</span>
+            <span >{WEEKDAYS[viewDate.getDay()]}, {MONTHS_SHORT[viewDate.getMonth()]} {viewDate.getDate()}</span>
             <IconButton variant="ghost" size="sm" icon="chevRight" onClick={() => setViewDate(addDays(viewDate, 1))} aria-label="Next day" />
-            {!isToday ? <Button variant="ghost" size="sm" style={{ marginLeft: 'var(--s1)' }} onClick={() => setViewDate(startOfDay(new Date()))}>Today</Button> : null}
+            {!isToday ? <Button variant="ghost" size="sm"  onClick={() => setViewDate(startOfDay(new Date()))}>Today</Button> : null}
           </div>
           {showSlot ? (
-            <span className={`cal-avail-status${anyConflict ? ' bad' : ' ok'}`}>
+            <span >
               {anyConflict ? `${conflictIds.size} conflict${conflictIds.size > 1 ? 's' : ''}` : 'Everyone free'}
             </span>
           ) : null}
@@ -165,37 +163,36 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
 
       {/* the per-person timeline — hidden in compact mode (the main calendar grid already shows it) */}
       {!compact ? (
-        <div className="cal-avail-grid">
-          <div className="cal-avail-axis" style={{ marginLeft: 'var(--cal-lane-label, 118px)' }}>
+        <div >
+          <div  >
             {labelHours.map((h) => (
-              <span key={h} className="cal-avail-tick" style={{ left: pct(h * 60) }}>
+              <span key={h}  >
                 {fmtTime(new Date(2000, 0, 1, h, 0))}
               </span>
             ))}
           </div>
-          <div className="cal-avail-lanes">
+          <div >
             {lanes.map((ln) => (
-              <div className="cal-avail-lane" key={ln.id}>
-                <div className="cal-avail-who" title={ln.email || ln.name}>
+              <div  key={ln.id}>
+                <div  title={ln.email || ln.name}>
                   <UserAvatar user={{ id: ln.id, name: ln.name, email: ln.email, avatar: ln.avatar }} size={22} />
-                  <span className="cal-avail-who-name">{ln.isMe ? 'You' : (ln.name || ln.email || 'Member')}</span>
+                  <span >{ln.isMe ? 'You' : (ln.name || ln.email || 'Member')}</span>
                 </div>
-                <div className="cal-avail-track">
-                  {hours.map((h) => <span key={h} className="cal-avail-gl" style={{ left: pct(h * 60) }} />)}
+                <div >
+                  {hours.map((h) => <span key={h}   />)}
                   {ln.allDay ? (
-                    <span className="cal-avail-block allday" style={{ left: 0, width: '100%', background: ln.color }} title={`All day · ${ln.allDay}`} />
+                    <span   title={`All day · ${ln.allDay}`} />
                   ) : ln.blocks.map((b, i) => (
-                    <span key={i} className={`cal-avail-block${showSlot && b.s < slotE && b.e > slotS ? ' clash' : ''}`}
-                      style={{ left: pct(b.s), width: `${((Math.min(b.e, winEnd) - Math.max(b.s, winStart)) / span) * 100}%`, background: ln.color }}
+                    <span key={i} 
+                      
                       title={`${b.title} · ${fmtTime(new Date(2000, 0, 1, Math.floor(b.s / 60), b.s % 60))}–${fmtTime(new Date(2000, 0, 1, Math.floor(b.e / 60), b.e % 60))}`} />
                   ))}
                 </div>
               </div>
             ))}
             {showSlot ? (
-              <div className={`cal-avail-slot${anyConflict ? ' bad' : ''}`}
-                style={{ left: `calc(var(--cal-lane-label, 118px) + (100% - var(--cal-lane-label, 118px)) * ${(slotS - winStart) / span})`,
-                  width: `calc((100% - var(--cal-lane-label, 118px)) * ${(slotE - slotS) / span})` }} />
+              <div 
+                 />
             ) : null}
           </div>
         </div>
@@ -203,34 +200,34 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
 
       {/* compact mode shows just a one-line free/conflict status above the AI suggestions */}
       {compact && showSlot ? (
-        <span className={`cal-avail-statusline${anyConflict ? ' bad' : ' ok'}`}>
+        <span >
           {anyConflict ? `${conflictIds.size} conflict${conflictIds.size > 1 ? 's' : ''} at this time` : 'Everyone is free at this time'}
         </span>
       ) : null}
 
       {/* AI suggestions */}
-      <div className="cal-avail-ai">
-        <div className="cal-avail-ai-hd">
-          <span className="cal-avail-ai-ttl"><Sparkle /> Suggested times</span>
-          <button type="button" className="cal-avail-refresh" onClick={fetchSuggest} disabled={aiLoading} aria-label="Refresh suggestions">
+      <div >
+        <div >
+          <span ><Sparkle /> Suggested times</span>
+          <button type="button"  onClick={fetchSuggest} disabled={aiLoading} aria-label="Refresh suggestions">
             {aiLoading ? 'Finding…' : 'Refresh'}
           </button>
         </div>
         {aiLoading ? (
-          <div className="cal-avail-ai-rows">
-            {[0, 1, 2].map((i) => <span key={i} className="cal-avail-chip skel" />)}
+          <div >
+            {[0, 1, 2].map((i) => <span key={i}  />)}
           </div>
         ) : aiSlots.length ? (
-          <div className="cal-avail-ai-rows">
+          <div >
             {aiSlots.map((s, i) => (
-              <button type="button" key={i} className="cal-avail-chip" onClick={() => applySlot(s)} title={s.reason || 'Everyone free'}>
+              <button type="button" key={i}  onClick={() => applySlot(s)} title={s.reason || 'Everyone free'}>
                 <b>{s.label}</b>
                 {s.reason ? <small>{s.reason}</small> : null}
               </button>
             ))}
           </div>
         ) : (
-          <div className="cal-avail-ai-empty">{aiNote || 'No free slot fits on this day — try another date.'}</div>
+          <div >{aiNote || 'No free slot fits on this day — try another date.'}</div>
         )}
       </div>
     </div>

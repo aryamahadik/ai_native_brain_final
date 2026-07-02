@@ -27,7 +27,7 @@
     var scrim = el('<div class="scrim"></div>');
     var m = el(
       '<div class="modal" role="dialog">' +
-        '<div class="modal__head"><div><div class="eyebrow eyebrow--accent" style="margin-bottom:6px">' + esc(o.eyebrow || 'ATMOS') + '</div><h2 style="font-size:21px">' + esc(o.title || '') + '</h2></div>' +
+        '<div class="modal__head"><div><div class="eyebrow eyebrow--accent">' + esc(o.eyebrow || 'ATMOS') + '</div><h2>' + esc(o.title || '') + '</h2></div>' +
         '<button class="btn btn--icon btn--ghost" data-close>' + w.icon('x', 16) + '</button></div>' +
         '<div class="modal__body">' + (o.body || '') + '</div>' +
         '<div class="modal__foot"></div>' +
@@ -59,8 +59,8 @@
     var scrim = el('<div class="scrim scrim--drawer"></div>');
     var d = el(
       '<div class="drawer ' + (o.wide ? 'drawer--wide' : '') + '" role="dialog">' +
-        '<div class="drawer__head"><div>' + (o.eyebrow ? '<div class="eyebrow" style="margin-bottom:5px">' + esc(o.eyebrow) + '</div>' : '') +
-        '<div style="font-size:16px;font-weight:500;letter-spacing:-.02em;color:var(--text-strong)">' + esc(o.title || '') + '</div></div>' +
+        '<div class="drawer__head"><div>' + (o.eyebrow ? '<div class="eyebrow">' + esc(o.eyebrow) + '</div>' : '') +
+        '<div>' + esc(o.title || '') + '</div></div>' +
         '<button class="btn btn--icon btn--ghost" data-close>' + w.icon('x', 16) + '</button></div>' +
         '<div class="drawer__body">' + (o.body || '') + '</div>' +
       '</div>');
@@ -85,7 +85,7 @@
     if (!it) return '';
     if (it.avatar) return avatar(it.avatar, { cls: 'avatar--sm' });
     if (it.brand) return brandLogo(it.brand, 16);
-    if (it.dot) return '<span class="menu__dot" style="background:' + it.dot + '"></span>';
+    if (it.dot) return '<span class="menu__dot"></span>';
     if (it.icon) return w.icon(it.icon, 14);
     return '';
   }
@@ -108,7 +108,7 @@
       if (it.sep) { list.appendChild(el('<div class="menu__sep"></div>')); return; }
       var score = (it.score != null)
         ? '<span class="menu__item-score menu__item-score--' + (it.scoreBand || 'mid') + '" title="' + it.score + '% match for this ticket">' +
-            '<span class="bar bar--thin menu__item-score-bar"><span class="bar__fill" style="width:' + it.score + '%"></span></span>' +
+            '<span class="bar bar--thin menu__item-score-bar"><span class="bar__fill"></span></span>' +
             '<span class="menu__item-score-n">' + it.score + '<span class="menu__item-score-pct">%</span></span></span>'
         : '';
       var trail = (it.sub ? '<span class="menu__item-sub">' + esc(it.sub) + '</span>' : '') + score +
@@ -126,7 +126,7 @@
        modal lives and zoom the menu itself to match the app's density (same trick
        modal()/drawer() use). Scrim + menu sit just above --z-modal to clear any
        open modal/drawer while staying below toasts (--z-toast). */
-    var sc = el('<div class="menu-scrim" style="position:fixed;inset:0;z-index:calc(var(--z-modal) + 1)"></div>');
+    var sc = el('<div class="menu-scrim"></div>');
     m.style.zoom = z;
     m.style.zIndex = 'calc(var(--z-modal) + 2)';
     document.body.appendChild(sc); document.body.appendChild(m);
@@ -170,7 +170,7 @@
     var sel = parseDue(opts.value), today = new Date(); today.setHours(0, 0, 0, 0);
     var seed = sel || today, view = new Date(seed.getFullYear(), seed.getMonth(), 1);
     var z = (parseFloat(getComputedStyle(appRoot()).zoom) || 1);
-    var sc = el('<div class="cal-scrim" style="position:fixed;inset:0;z-index:calc(var(--z-modal) + 1)"></div>');
+    var sc = el('<div class="cal-scrim"></div>');
     var cal = el('<div class="cal"></div>');
     cal.style.zoom = z; cal.style.zIndex = 'calc(var(--z-modal) + 2)';
     function pick(d) { close(); opts.onPick && opts.onPick(fmtDue(d)); }
@@ -237,7 +237,7 @@
       '</div></div>');
     var rect = anchor.getBoundingClientRect();
     var z = (parseFloat(getComputedStyle(appRoot()).zoom) || 1);
-    var sc = el('<div class="pcard-scrim" style="position:fixed;inset:0;z-index:299"></div>');
+    var sc = el('<div class="pcard-scrim"></div>');
     appRoot().appendChild(sc); appRoot().appendChild(card);
     card.style.left = (rect.left / z) + 'px';
     card.style.top = ((rect.bottom + 6) / z) + 'px';
@@ -286,13 +286,13 @@
     var h = Math.ceil(size / 2) + sw;
     var label = opts.label || 'CONFIDENCE';
     var disp = opts.display != null ? opts.display : v.toFixed(2);
-    return '<div class="gauge" style="width:' + size + 'px">' +
+    return '<div class="gauge">' +
       '<svg width="' + size + '" height="' + h + '" viewBox="0 0 ' + size + ' ' + h + '">' +
       '<path d="' + arc + '" fill="none" stroke="var(--fill-2)" stroke-width="' + sw + '" stroke-linecap="round"/>' +
       '<path d="' + arc + '" fill="none" stroke="' + col + '" stroke-width="' + sw + '" stroke-linecap="round" ' +
-      'stroke-dasharray="' + circ + '" stroke-dashoffset="' + (circ * (1 - v)) + '" style="transition:stroke-dashoffset .6s var(--ease)"/>' +
+      'stroke-dasharray="' + circ + '" stroke-dashoffset="' + (circ * (1 - v)) + '"/>' +
       '</svg>' +
-      '<div class="gauge__num" style="top:auto;bottom:2px;transform:translateX(-50%)"><div class="gauge__v">' + disp + '</div><div class="gauge__l">' + esc(label) + '</div></div>' +
+      '<div class="gauge__num"><div class="gauge__v">' + disp + '</div><div class="gauge__l">' + esc(label) + '</div></div>' +
       '</div>';
   }
 
@@ -301,10 +301,10 @@
     opts = opts || {};
     var size = opts.size || 38, sw = opts.stroke || 4, r = (size - sw) / 2, c = size / 2, circ = 2 * Math.PI * r;
     var v = clamp(value, 0, 1);
-    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" style="transform:rotate(-90deg)">' +
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '">' +
       '<circle cx="' + c + '" cy="' + c + '" r="' + r + '" fill="none" stroke="var(--fill-2)" stroke-width="' + sw + '"/>' +
       '<circle cx="' + c + '" cy="' + c + '" r="' + r + '" fill="none" stroke="var(--accent)" stroke-width="' + sw + '" stroke-linecap="round" ' +
-      'stroke-dasharray="' + circ + '" stroke-dashoffset="' + (circ * (1 - v)) + '" style="transition:stroke-dashoffset .5s var(--ease)"/></svg>';
+      'stroke-dasharray="' + circ + '" stroke-dashoffset="' + (circ * (1 - v)) + '"/></svg>';
   }
 
   /* mini bar sparkline */
@@ -312,11 +312,11 @@
     opts = opts || {};
     var w_ = opts.w || 4, gap = opts.gap || 3, h = opts.h || 24, hi = opts.highlight;
     var max = Math.max.apply(null, values.concat([1]));
-    var out = '<div style="display:flex;align-items:flex-end;gap:' + gap + 'px;height:' + h + 'px">';
+    var out = '<div>';
     values.forEach(function (val, i) {
       var bh = Math.max(2, (val / max) * h);
       var isHi = hi != null ? i >= values.length - hi : false;
-      out += '<i style="width:' + w_ + 'px;height:' + bh + 'px;border-radius:1px;background:' + (isHi ? 'var(--accent)' : 'var(--fill-2)') + '"></i>';
+      out += '<i></i>';
     });
     return out + '</div>';
   }
@@ -346,7 +346,7 @@
     bindSpark();
     return '<div class="spark" data-spark=\'' + esc(JSON.stringify(pdata)) + '\'>' + svg +
       '<span class="spark__cross"></span>' +
-      '<span class="spark__dot" style="background:' + color + '"></span>' +
+      '<span class="spark__dot"></span>' +
       '<span class="spark__tip"></span></div>';
   }
 
@@ -399,7 +399,7 @@
     var col = avColor(name);
     var seed = encodeURIComponent(name || '?');
     var url = 'https://api.dicebear.com/9.x/micah/svg?seed=' + seed + '&backgroundColor=' + col.replace('#', '') + '&radius=50';
-    return '<span class="avatar ' + (opts.cls || '') + '" style="background:' + col + '" title="' + esc(name) + '" data-pname="' + esc(name) + '">' +
+    return '<span class="avatar ' + (opts.cls || '') + '" title="' + esc(name) + '" data-pname="' + esc(name) + '">' +
       '<img class="avatar__img" src="' + url + '" alt="" loading="lazy" onerror="this.remove()">' +
       '<span class="avatar__ini">' + esc(initials(name)) + '</span></span>';
   }
@@ -409,7 +409,7 @@
   function domainFor(k) { var key = (k || '').toLowerCase().trim(); if (DOMAINS[key]) return DOMAINS[key]; if (key.indexOf('.') > -1) return key.replace(/^https?:\/\//, '').split('/')[0]; return key.replace(/\s+/g, '') + '.com'; }
   function brandLogo(name, size) {
     var s = size || 18, d = domainFor(name);
-    return '<span class="brandlogo" style="width:' + s + 'px;height:' + s + 'px" title="' + esc(name) + '">' +
+    return '<span class="brandlogo" title="' + esc(name) + '">' +
       '<img src="https://www.google.com/s2/favicons?domain=' + d + '&sz=64" width="' + s + '" height="' + s + '" alt="" loading="lazy" onerror="this.remove()">' +
       '<span class="brandlogo__f">' + esc((name || '?').trim()[0].toUpperCase()) + '</span></span>';
   }
@@ -418,7 +418,7 @@
   var FILECOL = { pdf: '#e0443d', csv: '#1f9d57', xls: '#1f9d57', xlsx: '#1f9d57', doc: '#2f6bff', docx: '#2f6bff', ppt: '#d0673f', key: '#d0673f', png: '#9a5cb8', jpg: '#9a5cb8', jpeg: '#9a5cb8', fig: '#cf3f93', zip: '#c77d12', json: '#0e9488', txt: '#6c665e', md: '#6c665e' };
   function fileBadge(ext, size) {
     var s = size || 30, e = (ext || '?').toLowerCase(), c = FILECOL[e] || '#6c665e';
-    return '<span class="filebadge" style="width:' + s + 'px;height:' + s + 'px;background:' + c + '"><span>' + esc(e.toUpperCase().slice(0, 4)) + '</span></span>';
+    return '<span class="filebadge"><span>' + esc(e.toUpperCase().slice(0, 4)) + '</span></span>';
   }
 
   /* consistent custom dropdown (styled like the + menu, NOT a native select).
@@ -444,7 +444,7 @@
       }), { search: useSearch, placeholder: o.searchPlaceholder || ('Search ' + String(o.placeholder || 'options').toLowerCase() + '…') });
     }); }
     var isSet = opts.value !== '' && opts.value != null;
-    return '<button class="dd ' + (opts.sm ? 'dd--sm ' : '') + (isSet ? 'dd--set' : '') + (opts.cls ? ' ' + opts.cls : '') + '" data-dd="' + id + '"' + (opts.width ? ' style="min-width:' + opts.width + 'px"' : '') + '>' +
+    return '<button class="dd ' + (opts.sm ? 'dd--sm ' : '') + (isSet ? 'dd--set' : '') + (opts.cls ? ' ' + opts.cls : '') + '" data-dd="' + id + '"' + (opts.width ? '' : '') + '>' +
       ddLead(opts, cur) +
       '<span class="dd__v">' + esc(cur ? cur.label : (opts.placeholder || 'Select')) + '</span>' + w.icon('chevDown', 13) + '</button>';
   }
@@ -455,23 +455,23 @@
     if (TABLE.indexOf(ext) > -1) {
       var cols = ['id', 'source', 'metric', 'value', 'ts'];
       var rows = []; for (var r = 0; r < 14; r++) rows.push(['SIG-' + (4120 + r), ['Stripe', 'Sentry', 'Datadog'][r % 3], ['p99_ms', 'fail_rate', 'retries'][r % 3], (120 + r * 13), '14:0' + (r % 9)]);
-      return '<div class="fv-page" style="width:min(880px,100%);padding:0">' +
+      return '<div class="fv-page">' +
         '<table class="tbl"><thead><tr>' + cols.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' +
-        rows.map(function (row) { return '<tr>' + row.map(function (c, i) { return '<td' + (i ? ' class="mono"' : ' class="mono faint"') + ' style="font-size:var(--t-xs)">' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+        rows.map(function (row) { return '<tr>' + row.map(function (c, i) { return '<td' + (i ? ' class="mono"' : ' class="mono faint"') + '>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
     }
     if (IMG.indexOf(ext) > -1) {
-      return '<div class="fv-img"><div class="fv-img__inner">' + w.icon('eye', 30) + '<div class="mono faint" style="margin-top:8px;font-size:var(--t-xs)">' + esc(name) + '</div></div></div>';
+      return '<div class="fv-img"><div class="fv-img__inner">' + w.icon('eye', 30) + '<div class="mono faint">' + esc(name) + '</div></div></div>';
     }
     if (CODE.indexOf(ext) > -1) {
-      return '<div class="fv-page" style="font-family:var(--mono);font-size:var(--t-xs);line-height:1.7;color:var(--text-2);white-space:pre-wrap">{\n  "initiative": "promo-code-failures",\n  "confidence": 0.74,\n  "hypotheses": 3,\n  "sources": ["stripe", "sentry", "zendesk", "notion"]\n}</div>';
+      return '<div class="fv-page">{\n  "initiative": "promo-code-failures",\n  "confidence": 0.74,\n  "hypotheses": 3,\n  "sources": ["stripe", "sentry", "zendesk", "notion"]\n}</div>';
     }
     /* pdf / doc / default → a paginated document */
     var paras = ['This document was read by Atmos (PP-OCRv5) and judged as fresh evidence against the open hypotheses for this initiative.', 'The extracted passages are linked to the knowledge graph, so every claim in a report can trace back to the exact line here.', 'Coupon validation p99 reached 812ms during the 14:02 burst; 38% of mobile sessions exceeded the checkout budget. The cold-start penalty disappears once the rule set is edge-cached.'];
     return [0, 1].map(function (pg) {
-      return '<div class="fv-page"><div class="eyebrow" style="margin-bottom:18px">' + esc(name) + ' · PAGE ' + (pg + 1) + '</div>' +
-        '<h2 style="font-size:20px;margin-bottom:14px">' + (pg === 0 ? esc(name.replace(/\.[a-z]+$/i, '')) : 'Detail') + '</h2>' +
-        paras.map(function (p) { return '<p style="font-size:var(--t-body);line-height:1.8;color:var(--text);margin-bottom:14px">' + esc(p) + '</p>'; }).join('') +
-        (pg === 0 ? '<div class="hairline" style="margin:20px 0"></div><div class="mono faint" style="font-size:var(--t-xs)">§ continues on page 2</div>' : '') + '</div>';
+      return '<div class="fv-page"><div class="eyebrow">' + esc(name) + ' · PAGE ' + (pg + 1) + '</div>' +
+        '<h2>' + (pg === 0 ? esc(name.replace(/\.[a-z]+$/i, '')) : 'Detail') + '</h2>' +
+        paras.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('') +
+        (pg === 0 ? '<div class="hairline"></div><div class="mono faint">§ continues on page 2</div>' : '') + '</div>';
     }).join('');
   }
   function fileViewer(file) {

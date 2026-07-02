@@ -17,7 +17,6 @@ import { Room, RoomEvent, Track } from 'livekit-client';
 import { setRecording as apiSetRecording, postCaption, finalizeMeeting } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
-import './meeting.css';
 
 const REACTION_EMOJI = ['👍', '❤️', '😂', '🎉', '👏', '😮', '🙌', '🔥'];
 const CAP_TOPIC = 'caption', CHAT_TOPIC = 'chat', REACT_TOPIC = 'reaction', HAND_TOPIC = 'hand', REC_TOPIC = 'recording';
@@ -39,7 +38,7 @@ const I = {
   clip: <path d="M21 11.5 12.5 20a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 18a1.5 1.5 0 0 1-2-2l7.5-7.5" />,
 };
 function Ic({ k, size = 20 }) {
-  return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{I[k]}</svg>;
+  return <></>;
 }
 
 function Tile({ participant, track, isLocal, speaking, handUp }) {
@@ -55,16 +54,16 @@ function Tile({ participant, track, isLocal, speaking, handUp }) {
   const name = participant?.name || participant?.identity || 'Guest';
   const micOn = participant ? participant.isMicrophoneEnabled : false;
   return (
-    <div className={`mtg-tile${speaking ? ' speaking' : ''}`}>
+    <div >
       {track ? (
         <video ref={ref} autoPlay playsInline muted={isLocal} />
       ) : (
-        <div className="mtg-tile-avatar">{(name[0] || '?').toUpperCase()}</div>
+        <div >{(name[0] || '?').toUpperCase()}</div>
       )}
-      {handUp && <span className="mtg-tile-hand" title={`${name} raised their hand`}>✋</span>}
-      <div className="mtg-tile-bar">
-        <span className="mtg-tile-name">{name}{isLocal ? ' (you)' : ''}</span>
-        {!micOn && <span className="mtg-tile-muted"><Ic k="micOff" size={13} /></span>}
+      {handUp && <span  title={`${name} raised their hand`}>✋</span>}
+      <div >
+        <span >{name}{isLocal ? ' (you)' : ''}</span>
+        {!micOn && <span ><Ic k="micOff" size={13} /></span>}
       </div>
     </div>
   );
@@ -74,26 +73,26 @@ function ChatPanel({ messages, draft, setDraft, onSend, onClose }) {
   const endRef = useRef(null);
   useEffect(() => { try { endRef.current?.scrollIntoView({ block: 'end' }); } catch { /* ignore */ } }, [messages.length]);
   return (
-    <aside className="mtg-chat" aria-label="In-call messages">
-      <header className="mtg-chat-head">
+    <aside  aria-label="In-call messages">
+      <header >
         <span>In-call messages</span>
-        <button className="mtg-chat-x" onClick={onClose} aria-label="Close chat">✕</button>
+        <button  onClick={onClose} aria-label="Close chat">✕</button>
       </header>
-      <div className="mtg-chat-list">
-        {messages.length === 0 && <div className="mtg-chat-empty">Messages can be seen by everyone in the call.</div>}
+      <div >
+        {messages.length === 0 && <div >Messages can be seen by everyone in the call.</div>}
         {messages.map((m) => (
-          <div key={m.id} className={`mtg-msg${m.self ? ' self' : ''}`}>
-            <div className="mtg-msg-meta"><span className="mtg-msg-name">{m.self ? 'You' : m.name}</span><span className="mtg-msg-time">{m.time}</span></div>
-            <div className="mtg-msg-text">{m.text}</div>
+          <div key={m.id} >
+            <div ><span >{m.self ? 'You' : m.name}</span><span >{m.time}</span></div>
+            <div >{m.text}</div>
           </div>
         ))}
         <div ref={endRef} />
       </div>
-      <form className="mtg-chat-compose" onSubmit={(e) => { e.preventDefault(); onSend(); }}>
+      <form  onSubmit={(e) => { e.preventDefault(); onSend(); }}>
         {/* file upload — PLACEHOLDER ONLY (not wired yet) */}
-        <button type="button" className="mtg-chat-clip" disabled title="File sharing — coming soon" aria-label="Attach a file (coming soon)"><Ic k="clip" size={18} /></button>
-        <input className="mtg-chat-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Send a message" maxLength={2000} />
-        <button type="submit" className="mtg-chat-send" disabled={!draft.trim()} aria-label="Send"><Ic k="send" size={18} /></button>
+        <button type="button"  disabled title="File sharing — coming soon" aria-label="Attach a file (coming soon)"><Ic k="clip" size={18} /></button>
+        <input  value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Send a message" maxLength={2000} />
+        <button type="submit"  disabled={!draft.trim()} aria-label="Send"><Ic k="send" size={18} /></button>
       </form>
     </aside>
   );
@@ -319,39 +318,39 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const handsCount = hands.size;
 
   return (
-    <div className="mtg-overlay" role="dialog" aria-modal="true" aria-label="Meeting">
-      <div className={`mtg-window${chatOpen ? ' chat-open' : ''}`}>
-        <header className="mtg-head">
-          <span className="mtg-title">{join.title || 'Meeting'}</span>
-          {recording && <span className="mtg-recpill" title="This meeting is being transcribed"><span className="mtg-recdot" /> Recording</span>}
-          <span className="mtg-count">{status === 'connected' ? `${tiles.length} in call` : ''}</span>
-          <button className="mtg-x" onClick={leave} aria-label="Leave">✕</button>
+    <div  role="dialog" aria-modal="true" aria-label="Meeting">
+      <div >
+        <header >
+          <span >{join.title || 'Meeting'}</span>
+          {recording && <span  title="This meeting is being transcribed"><span  /> Recording</span>}
+          <span >{status === 'connected' ? `${tiles.length} in call` : ''}</span>
+          <button  onClick={leave} aria-label="Leave">✕</button>
         </header>
 
-        <div className="mtg-body">
-          <div className="mtg-stage">
+        <div >
+          <div >
             {status === 'connected' && overtime && !otDismissed && (
-              <div className="mtg-overtime" role="status">
+              <div  role="status">
                 <span>⏰ Scheduled time is up — wrap up or keep going.</span>
-                <button className="mtg-overtime-x" onClick={() => setOtDismissed(true)} aria-label="Dismiss">✕</button>
+                <button  onClick={() => setOtDismissed(true)} aria-label="Dismiss">✕</button>
               </div>
             )}
-            {status === 'connecting' && <div className="mtg-state"><span className="mtg-spin" /> Connecting…</div>}
+            {status === 'connecting' && <div ><span  /> Connecting…</div>}
             {status === 'error' && (
-              <div className="mtg-state mtg-state--err">
+              <div >
                 <div>Couldn’t connect to the meeting.</div>
-                <div className="mtg-state-sub">{error}</div>
-                <button className="mtg-retrybtn" onClick={leave}>Close</button>
+                <div >{error}</div>
+                <button  onClick={leave}>Close</button>
               </div>
             )}
             {status === 'ended' && (
-              <div className="mtg-state">
+              <div >
                 <div>The meeting has ended.</div>
-                <button className="mtg-retrybtn" onClick={leave}>Close</button>
+                <button  onClick={leave}>Close</button>
               </div>
             )}
             {status === 'connected' && (
-              <div className={`mtg-grid n${Math.min(tiles.length, 9)}`}>
+              <div >
                 {tiles.map((t) => (
                   <Tile key={t.id} participant={t.participant} track={t.track} isLocal={t.isLocal}
                         speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)} />
@@ -360,17 +359,17 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
             )}
 
             {/* floating reactions */}
-            <div className="mtg-reactions" aria-hidden="true">
+            <div  aria-hidden="true">
               {reactions.map((r) => (
-                <span key={r.key} className="mtg-react-float">{r.emoji}<i className="mtg-react-name">{r.name}</i></span>
+                <span key={r.key} >{r.emoji}<i >{r.name}</i></span>
               ))}
             </div>
 
             {/* live captions */}
             {showCaptions && captions.length > 0 && status === 'connected' && (
-              <div className="mtg-captions" aria-live="polite">
+              <div  aria-live="polite">
                 {captions.map((c) => (
-                  <div key={c.key} className="mtg-cap-line"><b>{c.name}:</b> {c.text}</div>
+                  <div key={c.key} ><b>{c.name}:</b> {c.text}</div>
                 ))}
               </div>
             )}
@@ -381,39 +380,39 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
           )}
         </div>
 
-        <footer className="mtg-bar">
-          <button className={`mtg-ctrl${micOn ? '' : ' off'}`} onClick={toggleMic} disabled={status !== 'connected'} title={micOn ? 'Mute' : 'Unmute'}><Ic k={micOn ? 'mic' : 'micOff'} /></button>
-          <button className={`mtg-ctrl${camOn ? '' : ' off'}`} onClick={toggleCam} disabled={status !== 'connected'} title={camOn ? 'Turn camera off' : 'Turn camera on'}><Ic k={camOn ? 'cam' : 'camOff'} /></button>
-          <button className={`mtg-ctrl${sharing ? ' on' : ''}`} onClick={toggleShare} disabled={status !== 'connected'} title={sharing ? 'Stop sharing' : 'Share screen'}><Ic k={sharing ? 'shareOn' : 'share'} /></button>
+        <footer >
+          <button  onClick={toggleMic} disabled={status !== 'connected'} title={micOn ? 'Mute' : 'Unmute'}><Ic k={micOn ? 'mic' : 'micOff'} /></button>
+          <button  onClick={toggleCam} disabled={status !== 'connected'} title={camOn ? 'Turn camera off' : 'Turn camera on'}><Ic k={camOn ? 'cam' : 'camOff'} /></button>
+          <button  onClick={toggleShare} disabled={status !== 'connected'} title={sharing ? 'Stop sharing' : 'Share screen'}><Ic k={sharing ? 'shareOn' : 'share'} /></button>
 
-          <span className="mtg-bar-div" />
+          <span  />
 
-          <div className="mtg-react-wrap">
-            <button className={`mtg-ctrl${reactOpen ? ' on' : ''}`} onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'} title="Reactions"><Ic k="smile" /></button>
+          <div >
+            <button  onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'} title="Reactions"><Ic k="smile" /></button>
             {reactOpen && (
-              <div className="mtg-react-tray">
-                {REACTION_EMOJI.map((e) => <button key={e} className="mtg-react-btn" onClick={() => react(e)}>{e}</button>)}
+              <div >
+                {REACTION_EMOJI.map((e) => <button key={e}  onClick={() => react(e)}>{e}</button>)}
               </div>
             )}
           </div>
-          <button className={`mtg-ctrl${handUp ? ' on' : ''}`} onClick={toggleHand} disabled={status !== 'connected'} title={handUp ? 'Lower hand' : 'Raise hand'}>
-            <Ic k="hand" />{handsCount > 0 && <span className="mtg-ctrl-badge">{handsCount}</span>}
+          <button  onClick={toggleHand} disabled={status !== 'connected'} title={handUp ? 'Lower hand' : 'Raise hand'}>
+            <Ic k="hand" />{handsCount > 0 && <span >{handsCount}</span>}
           </button>
-          <button className={`mtg-ctrl${showCaptions ? ' on' : ''}`} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'} title={showCaptions ? 'Hide captions' : 'Show captions'}><Ic k="cc" /></button>
+          <button  onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'} title={showCaptions ? 'Hide captions' : 'Show captions'}><Ic k="cc" /></button>
           {canRecord && (
-            <button className={`mtg-ctrl mtg-rec${recording ? ' rec-on' : ''}`} onClick={toggleRecording} disabled={status !== 'connected'} title={recording ? 'Stop recording the transcript' : 'Record the transcript'}><Ic k="rec" size={16} /></button>
+            <button  onClick={toggleRecording} disabled={status !== 'connected'} title={recording ? 'Stop recording the transcript' : 'Record the transcript'}><Ic k="rec" size={16} /></button>
           )}
-          <button className={`mtg-ctrl${chatOpen ? ' on' : ''}`} onClick={toggleChat} disabled={status !== 'connected'} title="Chat">
-            <Ic k="chat" />{unread > 0 && <span className="mtg-ctrl-badge">{unread > 9 ? '9+' : unread}</span>}
+          <button  onClick={toggleChat} disabled={status !== 'connected'} title="Chat">
+            <Ic k="chat" />{unread > 0 && <span >{unread > 9 ? '9+' : unread}</span>}
           </button>
 
-          <span className="mtg-bar-sp" />
-          {isOrganizer && status === 'connected' && <button className="mtg-end" onClick={endAll} title="End for everyone">End for all</button>}
-          <button className="mtg-leave" onClick={leave}><Ic k="leave" size={18} /> Leave</button>
+          <span  />
+          {isOrganizer && status === 'connected' && <button  onClick={endAll} title="End for everyone">End for all</button>}
+          <button  onClick={leave}><Ic k="leave" size={18} /> Leave</button>
         </footer>
       </div>
       {/* hidden sink so remote audio is heard even with no video tile focused */}
-      <audio ref={audioRef} autoPlay style={{ display: 'none' }} />
+      <audio ref={audioRef} autoPlay  />
     </div>
   );
 }

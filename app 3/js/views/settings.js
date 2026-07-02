@@ -35,7 +35,7 @@
           '<div class="set-main" data-pane>' + paneBody() + '</div>' +
         '</div>' +
       '</div>' +
-      '<div class="savebar" data-savebar style="transform:translate(-50%,' + (SET.dirty ? '0' : '160%') + ')">' +
+      '<div class="savebar" data-savebar>' +
         '<span class="savebar__dot"></span><span class="savebar__t">Unsaved changes</span>' +
         '<div class="row gap2"><button class="btn btn--pill" data-cancel>Cancel</button>' +
         '<button class="btn btn--accent btn--pill" data-save>Save changes</button></div></div>';
@@ -49,7 +49,7 @@
         '<div class="set-id__top">' + U.avatar(ME.name, { cls: 'avatar--xl' }) +
           '<div class="set-id__who"><span class="set-id__name">' + esc(ME.name) + '</span>' +
             '<span class="set-id__role">' + esc(ME.role) + '</span>' +
-            '<span class="status set-id__on" style="font-size:var(--t-2xs);margin-top:5px"><span class="dot dot--success"></span>Online</span></div>' +
+            '<span class="status set-id__on"><span class="dot dot--success"></span>Online</span></div>' +
         '</div>' +
         '<div class="set-id__rows">' +
           metaRow('Email', ME.email, true) +
@@ -76,8 +76,8 @@
       (desc ? '<p class="set-sec__desc">' + esc(desc) + '</p>' : '') + '</div>' + body + '</div>';
   }
   function toggleRow(label, desc, on) {
-    return '<div class="set-row"><div class="col gap1"><span class="strong" style="font-size:var(--t-sm)">' + esc(label) + '</span>' +
-      '<span class="faint" style="font-size:var(--t-xs)">' + esc(desc) + '</span></div>' +
+    return '<div class="set-row"><div class="col gap1"><span class="strong">' + esc(label) + '</span>' +
+      '<span class="faint">' + esc(desc) + '</span></div>' +
       '<label class="switch"><input type="checkbox" data-dirty' + (on ? ' checked' : '') + '><span class="switch__track"></span><span class="switch__thumb"></span></label></div>';
   }
   function seg(name, opts, active) {
@@ -98,7 +98,7 @@
     return '<div class="cgrid">' + AT.COLORS.map(function (c) {
       var on = c.hex.toLowerCase() === cur;
       return '<button type="button" class="cswatch' + (on ? ' cswatch--on' : '') + '" data-color="' + c.hex + '" title="' + esc(c.name) + '" aria-pressed="' + on + '">' +
-        '<span class="cswatch__dot" style="background:' + c.hex + '">' + (on ? icon('check', 12) : '') + '</span>' +
+        '<span class="cswatch__dot">' + (on ? icon('check', 12) : '') + '</span>' +
         '<span class="cswatch__name">' + esc(c.name) + (c.def ? ' <span class="faint">· default</span>' : '') + '</span>' +
       '</button>';
     }).join('') + '</div>';
@@ -110,7 +110,7 @@
       section('Identity', 'How you appear across the workspace',
         '<div class="set-photo">' + U.avatar(ME.name, { cls: 'avatar--xl' }) +
           '<div class="col gap1"><button class="btn btn--sm">Change photo</button>' +
-            '<span class="faint" style="font-size:var(--t-2xs)">JPG, PNG or GIF · up to 4 MB</span></div></div>' +
+            '<span class="faint">JPG, PNG or GIF · up to 4 MB</span></div></div>' +
         '<div class="set-2col">' + field('Full name', ME.name) + field('Role', ME.role) + '</div>' +
         field('Work email', ME.email)) +
       section('Regional', 'Localization for dates, times and language',
@@ -155,12 +155,12 @@
         toggleRow('Idle session timeout', 'Sign out idle sessions after 8 hours', true)) +
       section('Active sessions', 'Devices currently signed in to your account',
         SESSIONS.map(sessionRow).join('') +
-        '<button class="btn btn--sm btn--danger" style="margin-top:14px" data-signout>' + icon('bolt', 13) + 'Sign out everywhere</button>'));
+        '<button class="btn btn--sm btn--danger" data-signout>' + icon('bolt', 13) + 'Sign out everywhere</button>'));
 
     if (SET.pane === 'api') return (
       section('API keys', 'Programmatic access to your workspace',
         KEYS.map(keyRow).join('') +
-        '<button class="btn btn--pill" style="margin-top:14px" data-newkey>' + icon('plus', 14) + 'Create key</button>'));
+        '<button class="btn btn--pill" data-newkey>' + icon('plus', 14) + 'Create key</button>'));
 
     return '<p class="faint">Pane</p>';
   }
@@ -172,8 +172,8 @@
   ];
   function sessionRow(s) {
     return '<div class="set-row"><div class="row gap3"><span class="set-dev">' + icon(s[0].indexOf('iPhone') > -1 ? 'card' : 'grid', 15) + '</span>' +
-      '<div class="col gap1"><span class="strong" style="font-size:var(--t-sm)">' + esc(s[0]) + '</span>' +
-        '<span class="mono faint" style="font-size:var(--t-2xs)">' + esc(s[1]) + ' · ' + esc(s[2]) + '</span></div></div>' +
+      '<div class="col gap1"><span class="strong">' + esc(s[0]) + '</span>' +
+        '<span class="mono faint">' + esc(s[1]) + ' · ' + esc(s[2]) + '</span></div></div>' +
       (s[3] ? '<span class="set-cur-tag">This device</span>' : '<button class="btn btn--sm btn--ghost" data-revoke-session>Revoke</button>') + '</div>';
   }
 
@@ -183,14 +183,14 @@
   ];
   function keyRow(k) {
     return '<div class="set-row"><div class="row gap3"><span class="set-dev">' + icon('bolt', 15) + '</span>' +
-      '<div class="col gap1"><span class="strong" style="font-size:var(--t-sm)">' + esc(k[0]) + ' <span class="mono faint" style="font-weight:400">' + esc(k[1]) + '</span></span>' +
-        '<span class="faint" style="font-size:var(--t-2xs)">' + esc(k[2]) + '</span></div></div>' +
+      '<div class="col gap1"><span class="strong">' + esc(k[0]) + ' <span class="mono faint">' + esc(k[1]) + '</span></span>' +
+        '<span class="faint">' + esc(k[2]) + '</span></div></div>' +
       '<button class="btn btn--sm btn--danger" data-revoke-key>Revoke</button></div>';
   }
 
   function dangerZone(title, desc) {
     return '<div class="set-danger"><div class="col gap1"><span class="set-danger__t">' + esc(title) + '</span>' +
-      '<span class="faint" style="font-size:var(--t-xs)">' + esc(desc) + '</span></div>' +
+      '<span class="faint">' + esc(desc) + '</span></div>' +
       '<button class="btn btn--danger btn--pill" data-danger>Delete</button></div>';
   }
 
@@ -268,7 +268,7 @@
 
   function confirmDanger() {
     U.modal({ eyebrow: 'DELETE WORKSPACE', title: 'Delete this workspace?',
-      body: '<p class="faint" style="font-size:var(--t-sm);line-height:1.6">This permanently removes the workspace and all of its data. This can\'t be undone. Type <b class="strong">DELETE</b> to confirm.</p><div class="field" style="margin-top:12px"><input class="input" data-confirm placeholder="DELETE" autocomplete="off"></div>',
+      body: '<p class="faint">This permanently removes the workspace and all of its data. This can\'t be undone. Type <b class="strong">DELETE</b> to confirm.</p><div class="field"><input class="input" data-confirm placeholder="DELETE" autocomplete="off"></div>',
       foot: [U.el('<button class="btn btn--pill" data-close>Cancel</button>'), (function () { var b = U.el('<button class="btn btn--danger btn--pill" disabled>Delete workspace</button>'); b.addEventListener('click', function () { U.$$('.scrim,.modal').forEach(function (n) { n.remove(); }); U.toast('Workspace deletion requested (prototype)', { kind: 'danger' }); }); return b; })()],
       onMount: function (m) { var i = U.$('[data-confirm]', m), btn = U.$('.btn--danger', m); if (i) { i.focus(); i.addEventListener('input', function () { btn.disabled = this.value.trim().toUpperCase() !== 'DELETE'; }); } } });
   }

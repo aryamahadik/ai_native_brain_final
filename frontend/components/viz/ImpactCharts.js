@@ -25,7 +25,7 @@ function tooltipProps(c) {
 
 function Stat({ value, label, danger }) {
   return (
-    <div className={`iviz-kpi${danger ? ' iviz-kpi--bad' : ''}`}>
+    <div >
       <b>{value}</b>
       <span>{label}</span>
     </div>
@@ -33,6 +33,7 @@ function Stat({ value, label, danger }) {
 }
 
 export default function ImpactCharts({ data }) {
+  return null;
   // Phase 1 / FIX 2 — empty-data guards: never render skeleton charts. Null data → nothing;
   // all-zero series are dropped so bare axes can't ship (doctrine 15.2: real values or nothing).
   if (!data || !(data.total_events > 0)) return null;
@@ -69,17 +70,17 @@ export default function ImpactCharts({ data }) {
   const pieColors = { fail: c.fail, success: c.success, neutral: c.neutral };
 
   return (
-    <div className="iviz-charts">
-      <div className="iviz-kpi-row">
+    <div >
+      <div >
         <Stat value={data.total_events} label="events" />
         <Stat value={data.distinct_actors} label="users" />
         <Stat value={data.failure_actor_count} label="failed users" danger />
       </div>
 
-      <div className="iviz-chart-grid">
+      <div >
         {outcomes.length > 0 && (
-          <div className="iviz-chart-panel">
-            <div className="iviz-chart-title">Outcome split</div>
+          <div >
+            <div >Outcome split</div>
             <ResponsiveContainer width="100%" height={220}>
               <PieChart>
                 <Pie data={outcomes} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={58} outerRadius={86} paddingAngle={2} stroke={c.canvas} strokeWidth={2}>
@@ -105,8 +106,8 @@ export default function ImpactCharts({ data }) {
         )}
 
         {versionRows.length > 0 && (
-          <div className="iviz-chart-panel">
-            <div className="iviz-chart-title">Failure by version</div>
+          <div >
+            <div >Failure by version</div>
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={versionRows} layout="vertical" margin={{ left: 4, right: 12, top: 4 }}>
                 <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />
@@ -121,8 +122,8 @@ export default function ImpactCharts({ data }) {
         )}
 
         {errorRows.length > 0 && (
-          <div className="iviz-chart-panel iviz-chart-panel--wide">
-            <div className="iviz-chart-title">Top errors</div>
+          <div >
+            <div >Top errors</div>
             <ResponsiveContainer width="100%" height={Math.max(160, errorRows.length * 40)}>
               <BarChart data={errorRows} layout="vertical" margin={{ left: 4, right: 16, top: 4 }}>
                 <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />
@@ -136,8 +137,8 @@ export default function ImpactCharts({ data }) {
         )}
 
         {integRows.length > 0 && (
-          <div className="iviz-chart-panel iviz-chart-panel--wide">
-            <div className="iviz-chart-title">Outcomes by integration</div>
+          <div >
+            <div >Outcomes by integration</div>
             <ResponsiveContainer width="100%" height={Math.max(170, integRows.length * 34)}>
               <BarChart data={integRows} layout="vertical" margin={{ left: 4, right: 16, top: 4 }}>
                 <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />
@@ -154,8 +155,8 @@ export default function ImpactCharts({ data }) {
         )}
 
         {successRows.length > 0 && (
-          <div className="iviz-chart-panel">
-            <div className="iviz-chart-title">Successful event types</div>
+          <div >
+            <div >Successful event types</div>
             <ResponsiveContainer width="100%" height={Math.max(160, successRows.length * 36)}>
               <BarChart data={successRows} layout="vertical" margin={{ left: 4, right: 16, top: 4 }}>
                 <CartesianGrid strokeDasharray="2 5" stroke={c.grid} horizontal={false} />

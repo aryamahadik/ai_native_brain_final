@@ -12,7 +12,7 @@ import LiveChatPage from '../../../components/livechat/LiveChatPage';
 export default function LiveChatPreview() {
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <LiveChatPage user={{ name: 'Preview User' }} workspaceName="Atmos Preview" />
       </div>
     </AtmosProvider>

@@ -27,12 +27,12 @@ export default function ExpressionPicker({ mode = 'full', onPick, onClose, ancho
   }, [onClose]);
 
   return (
-    <div className="lc-picker" ref={ref} style={anchorStyle} onClick={(e) => e.stopPropagation()}>
+    <div className="lc-picker" ref={ref}  onClick={(e) => e.stopPropagation()}>
       {mode === 'full' && (
-        <div className="lc-picker-tabs">
-          <div className={`lc-picker-tab ${tab === 'emoji' ? 'lc-active' : ''}`} onClick={() => setTab('emoji')}><Icon name="smiley" size={17} /> Emoji</div>
-          <div className={`lc-picker-tab ${tab === 'gif' ? 'lc-active' : ''}`} onClick={() => setTab('gif')}>GIF</div>
-          <div className={`lc-picker-tab ${tab === 'sticker' ? 'lc-active' : ''}`} onClick={() => setTab('sticker')}>Stickers</div>
+        <div >
+          <div  onClick={() => setTab('emoji')}><Icon name="smiley" size={17} /> Emoji</div>
+          <div  onClick={() => setTab('gif')}>GIF</div>
+          <div  onClick={() => setTab('sticker')}>Stickers</div>
         </div>
       )}
       {tab === 'emoji' && <EmojiTab onPick={(char) => onPick({ kind: 'emoji', char })} />}
@@ -58,31 +58,31 @@ function EmojiTab({ onPick }) {
 
   return (
     <>
-      <div className="lc-picker-search">
+      <div >
         <input autoFocus placeholder="Search emoji" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div className="lc-picker-body" ref={bodyRef}>
+      <div  ref={bodyRef}>
         {results ? (
-          <div className="lc-emoji-grid">
+          <div >
             {results.map((e, i) => (
-              <button key={e.char + i} className="lc-emoji-btn" title={e.name} onClick={() => onPick(applySkin(e.char, mod))}>{applySkin(e.char, mod)}</button>
+              <button key={e.char + i}  title={e.name} onClick={() => onPick(applySkin(e.char, mod))}>{applySkin(e.char, mod)}</button>
             ))}
-            {!results.length && <div className="lc-picker-note">No emoji found</div>}
+            {!results.length && <div >No emoji found</div>}
           </div>
         ) : (
           <>
-            <div className="lc-emoji-section-label">Frequently used</div>
-            <div className="lc-emoji-grid">
+            <div >Frequently used</div>
+            <div >
               {FREQUENT_DEFAULT.map((c, i) => (
-                <button key={`f${i}`} className="lc-emoji-btn" onClick={() => onPick(applySkin(c, mod))}>{applySkin(c, mod)}</button>
+                <button key={`f${i}`}  onClick={() => onPick(applySkin(c, mod))}>{applySkin(c, mod)}</button>
               ))}
             </div>
             {EMOJI_CATEGORIES.map((c) => (
               <div key={c.id} data-cat={c.id}>
-                <div className="lc-emoji-section-label">{c.label}</div>
-                <div className="lc-emoji-grid">
+                <div >{c.label}</div>
+                <div >
                   {c.emojis.map((e, i) => (
-                    <button key={e.char + i} className="lc-emoji-btn" title={e.name} onClick={() => onPick(applySkin(e.char, mod))}>{applySkin(e.char, mod)}</button>
+                    <button key={e.char + i}  title={e.name} onClick={() => onPick(applySkin(e.char, mod))}>{applySkin(e.char, mod)}</button>
                   ))}
                 </div>
               </div>
@@ -90,17 +90,17 @@ function EmojiTab({ onPick }) {
           </>
         )}
       </div>
-      <div className="lc-skinrow">
+      <div >
         {SKIN_TONES.map((s) => (
-          <button key={s.id} className={`lc-skin ${skin === s.id ? 'lc-active' : ''}`} title={s.label}
-            onClick={() => setSkin(s.id)} style={{ background: s.mod ? undefined : 'var(--lc-sidebar)' }}>
+          <button key={s.id}  title={s.label}
+            onClick={() => setSkin(s.id)} >
             {s.mod ? `👋${s.mod}` : '👋'}
           </button>
         ))}
       </div>
-      <div className="lc-emoji-catrail">
+      <div >
         {EMOJI_CATEGORIES.map((c) => (
-          <button key={c.id} className={`lc-emoji-cat ${cat === c.id ? 'lc-active' : ''}`} title={c.label} onClick={() => jump(c.id)}>{c.icon}</button>
+          <button key={c.id}  title={c.label} onClick={() => jump(c.id)}>{c.icon}</button>
         ))}
       </div>
     </>
@@ -133,19 +133,18 @@ function GifTab({ onPick }) {
 
   return (
     <>
-      <div className="lc-picker-search">
+      <div >
         <input autoFocus placeholder="Search Tenor / Giphy" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div className="lc-picker-body">
-        {note && <div className="lc-picker-note">{note}</div>}
-        {loading && !items.length && <div className="lc-loading"><div className="lc-spinner" /></div>}
-        <div className="lc-gif-grid">
+      <div >
+        {note && <div >{note}</div>}
+        {loading && !items.length && <div ><div  /></div>}
+        <div >
           {items.map((g, i) => (
-            <img key={i} className="lc-gif" src={g.preview || g.url} alt={g.name || 'gif'} loading="lazy"
-              onClick={() => onPick(g)} />
+            <></>
           ))}
         </div>
-        {!loading && !items.length && !note && <div className="lc-picker-note">No GIFs found</div>}
+        {!loading && !items.length && !note && <div >No GIFs found</div>}
       </div>
     </>
   );
@@ -153,13 +152,13 @@ function GifTab({ onPick }) {
 
 function StickerTab({ onPick }) {
   return (
-    <div className="lc-picker-body" style={{ paddingTop: 8 }}>
+    <div  >
       {STICKER_PACKS.map((p) => (
         <div key={p.id}>
-          <div className="lc-emoji-section-label">{p.name}</div>
-          <div className="lc-sticker-grid">
+          <div >{p.name}</div>
+          <div >
             {p.stickers.map((s) => (
-              <button key={s.id} className="lc-sticker-cell" title={s.name} onClick={() => onPick(s)}>{s.char}</button>
+              <button key={s.id}  title={s.name} onClick={() => onPick(s)}>{s.char}</button>
             ))}
           </div>
         </div>

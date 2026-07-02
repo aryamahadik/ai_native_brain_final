@@ -25,7 +25,6 @@ const SECTIONS = [
   { label: 'Attachments', items: [{ key: 'Files', label: 'Files', icon: 'file' }] },
 ];
 
-// app2 icon geometry (js/icons.js) — 24-grid, stroke=currentColor, round caps.
 const G = {
   home: <><path d="M4 11.5 12 5l8 6.5" /><path d="M6 10v9h12v-9" /></>,
   target: (
@@ -64,10 +63,7 @@ const G = {
 
 function Icon({ name, size = 16 }) {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
-      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {G[name] || G.home}
-    </svg>
+    <></>
   );
 }
 
@@ -82,23 +78,23 @@ export default function InitiativeSidebar({
 }) {
   const confReady = conf >= 0.7;
   return (
-    <aside className="iv-ds-sidebar">
+    <aside >
       {/* header — INITIATIVE eyebrow · name · back */}
-      <div className="iv-ds-head">
-        <div className="iv-ds-head-txt">
-          <div className="iv-ds-eyebrow">INITIATIVE</div>
-          <div className="iv-ds-title" title={initiativeName}>{initiativeName}</div>
+      <div >
+        <div >
+          <div >INITIATIVE</div>
+          <div  title={initiativeName}>{initiativeName}</div>
         </div>
-        <button className="iv-ds-back" onClick={onBack} title="All initiatives" aria-label="All initiatives">
+        <button  onClick={onBack} title="All initiatives" aria-label="All initiatives">
           <Icon name="chevLeft" size={15} />
         </button>
       </div>
 
       {/* nav — grouped phase rows with progress indicators */}
-      <nav className="iv-ds-nav">
+      <nav >
         {SECTIONS.map((section) => (
-          <div key={section.label} className="iv-ds-nav-group">
-            <div className="iv-ds-nav-label">{section.label}</div>
+          <div key={section.label} >
+            <div >{section.label}</div>
             {section.items.map((item) => {
               const si = STAGE_ORDER.indexOf(item.key);
               const done = si > -1 && si < stageIdx;
@@ -106,15 +102,15 @@ export default function InitiativeSidebar({
               return (
                 <button
                   key={item.key}
-                  className={`iv-ds-nav-item${activeTab === item.key ? ' on' : ''}`}
+                  
                   onClick={() => onTabChange(item.key)}
                 >
-                  <span className="iv-ds-item-ic"><Icon name={item.icon} /></span>
-                  <span className="iv-ds-item-t">{item.label}</span>
+                  <span ><Icon name={item.icon} /></span>
+                  <span >{item.label}</span>
                   {done ? (
-                    <span className="iv-ds-check" aria-hidden="true"><Icon name="check" size={12} /></span>
+                    <span  aria-hidden="true"><Icon name="check" size={12} /></span>
                   ) : current ? (
-                    <span className="iv-ds-cur-dot" title="Current phase" />
+                    <span  title="Current phase" />
                   ) : null}
                 </button>
               );
@@ -124,12 +120,12 @@ export default function InitiativeSidebar({
       </nav>
 
       {/* footer — conf · signals */}
-      <div className="iv-ds-foot">
-        <span className="iv-ds-foot-conf">
-          <span className={`iv-ds-foot-dot${confReady ? ' on' : ''}`} />
+      <div >
+        <span >
+          <span  />
           conf {Number(conf || 0).toFixed(2)}
         </span>
-        <span className="iv-ds-foot-sig">{Number(signals || 0).toLocaleString()} signals</span>
+        <span >{Number(signals || 0).toLocaleString()} signals</span>
       </div>
     </aside>
   );

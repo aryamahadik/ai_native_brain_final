@@ -1,26 +1,16 @@
 <!DOCTYPE html><html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/app/globals.css">
-<link rel="stylesheet" href="/frontend/components/MasterPanel.css">
-<link rel="stylesheet" href="/frontend/components/TopBar.css">
-<link rel="stylesheet" href="/frontend/app/App.css">
-<style>
-  html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
-  /* showcase-only: the live shell uses 100vh; give the static frame a real height so it reads
-     like the running product. NOT part of the component CSS. */
-  .app{height:820px!important;min-height:820px}
-  .app-content{height:820px!important}
-  .master-panel{height:820px!important}
-  /* the real wordmark is a PNG asset the static server can't resolve; render the brand in the
-     carved Space Grotesk display face so the frame still reads true. Matches the COHERE voice. */
-  .sc-wordmark{font-family:var(--font-display);font-size:21px;font-weight:600;letter-spacing:-0.03em;color:var(--ink);line-height:1}
-</style>
+
+
+
+
+
+
 </head><body>
 
 <!-- icon sprite (copied from frontend/app/IconSprite.js so <use href="#i-*"> resolves) -->
-<svg aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></symbol>
   <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M5 21c0-3.9 3.1-7 7-7s7 3.1 7 7"></path></symbol>
   <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"></circle><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"></path><path d="M16 5.5a3.5 3.5 0 0 1 0 6.8M17 14.2c2.3.6 4 2.6 4 5.8"></path></symbol>
@@ -206,8 +196,8 @@
 
       <!-- the workspace switcher DROPDOWN surface, shown statically so the menu state is also
            visible (in the live app it overlays the rail; here it floats in-flow for the shot) -->
-      <div class="master-workspace" style="position:relative;margin-top:40px;width:264px;padding:0">
-        <div class="master-ws-menu" style="position:static;left:0;top:0;animation:none" role="menu">
+      <div class="master-workspace">
+        <div class="master-ws-menu" role="menu">
           <div class="master-ws-menu-label">Switch workspace</div>
           <div class="master-ws-list">
             <button class="master-ws-item master-ws-item--active" role="menuitemradio" aria-checked="true">

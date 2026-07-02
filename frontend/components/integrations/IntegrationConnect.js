@@ -1,14 +1,5 @@
 'use client';
-// Integrations — re-skinned onto atmos-ui (Path A: data / state / hooks / handlers /
-// API calls UNCHANGED, only presentation swapped). Adopts app3's Integrations design
-// language: `.phead` catalog header, `.ig-card`/`.ig-grid` connector grid, `.dhead`/
-// `.dstat` detail banner, atmos `Tabs`, `.kpis`, `.block`, `.tk-props`, `.ig-chart`,
-// the `.drail--boxed` quick-actions rail, `.ig-fm` field-mapping split, atmos `Modal`
-// (sharp overlays) for pickers/connect/confirm, `Select` for sync frequency. Root is
-// wrapped in `.atmos-ui` so the scoped design system applies. Structural container
-// classes (`.ig-root`) kept from integrations.css.
 import { useState, useEffect, useCallback, useRef } from 'react';
-import './integrations.css';
 import FieldSelector from './FieldSelector';
 import ConnectModal from './ConnectModal';
 import {
@@ -46,7 +37,7 @@ function Logo({ slug, name, lg }) {
 
 function Toast({ msg, kind }) {
   if (!msg) return null;
-  return <div className={`ig-toast ig-toast--${kind || 'ok'}`}>{msg}</div>;
+  return <div >{msg}</div>;
 }
 
 // open something on Enter/Space (keyboard parity with onClick)
@@ -65,7 +56,7 @@ function ConfirmDialog({ title, body, confirmLabel, danger, busy, onConfirm, onC
         </Button>
       </>}
     >
-      <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.6 }}>{body}</p>
+      <p  >{body}</p>
     </Modal>
   );
 }
@@ -80,27 +71,27 @@ const isConnected = (it) => it.has_credentials || it.status === 'connected';
 function Card({ it, onOpen }) {
   const conn = isConnected(it);
   return (
-    <div className={`card card--pad ig-card ${conn ? 'ig-card--on' : ''}`} onClick={() => onOpen(it.slug)}
+    <div  onClick={() => onOpen(it.slug)}
          role="button" tabIndex={0} onKeyDown={onKey(() => onOpen(it.slug))}
          aria-label={`${conn ? 'Manage' : 'Connect'} ${it.name}`}>
-      <div className="row between" style={{ marginBottom: 10 }}>
-        <div className="row gap3">
+      <div  >
+        <div >
           <Logo slug={it.slug} name={it.name} />
-          <div className="col gap1">
-            <span className="strong">{it.name}</span>
-            <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{(it.category || it.dlt_source || '').toUpperCase()}</span>
+          <div >
+            <span >{it.name}</span>
+            <span  >{(it.category || it.dlt_source || '').toUpperCase()}</span>
           </div>
         </div>
         {conn
-          ? <span className="ig-tick" title="Connected"><Icon name="check" size={13} /></span>
-          : <span className="ig-plus" title="Not connected">+</span>}
+          ? <span  title="Connected"><Icon name="check" size={13} /></span>
+          : <span  title="Not connected">+</span>}
       </div>
-      <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.5, marginBottom: 12, minHeight: 38 }}>
+      <p  >
         {it.description || `${it.stream_count} streams available.`}
       </p>
-      <div className="row between" style={{ borderTop: '1px solid var(--hairline)', paddingTop: 10 }}>
-        <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{it.stream_count} streams · {fmt(it.raw_count)} rows</span>
-        <span className={`ig-cta ${conn ? 'ig-cta--manage' : ''}`}>
+      <div  >
+        <span  >{it.stream_count} streams · {fmt(it.raw_count)} rows</span>
+        <span >
           {conn ? 'Manage' : 'Connect'} <Icon name="arrowR" size={11} />
         </span>
       </div>
@@ -124,20 +115,20 @@ function Catalog({ items, onOpen, onAdd, stats, onSyncAll, syncingAll }) {
     (a, b) => (b.raw_count || 0) - (a.raw_count || 0) || a.name.localeCompare(b.name));
 
   return (
-    <div className="view__pad view__pad--wide">
-      <div className="phead">
-        <div className="phead__title">
-          <div className="eyebrow">SETUP</div>
+    <div >
+      <div >
+        <div >
+          <div >SETUP</div>
           <h1>Integrations</h1>
-          <div className="phead__sub">
-            <span className="status"><span className="dot dot--success" /><b className="strong">{stats.connected}</b>/{stats.total} connected</span>
+          <div >
+            <span ><span  /><b >{stats.connected}</b>/{stats.total} connected</span>
             <span>·</span>
-            <span><b className="strong">{fmt(stats.records)}</b> records</span>
+            <span><b >{fmt(stats.records)}</b> records</span>
             <span>·</span>
-            <span><b className="strong">{stats.streams}</b> streams</span>
+            <span><b >{stats.streams}</b> streams</span>
           </div>
         </div>
-        <div className="row gap2">
+        <div >
           {connected.length > 0 && (
             <Button onClick={onSyncAll} disabled={syncingAll}
                     icon={syncingAll ? <Spinner size={14} /> : 'bolt'}
@@ -151,17 +142,17 @@ function Catalog({ items, onOpen, onAdd, stats, onSyncAll, syncingAll }) {
 
       {connected.length === 0 ? (
         <EmptyState icon="plug" title="No integrations connected yet">
-          <p style={{ marginBottom: 14 }}>Connect a tool to start syncing its data into the company brain.</p>
+          <p >Connect a tool to start syncing its data into the company brain.</p>
           <Button variant="accent" pill icon="plus" onClick={onAdd}>Add your first integration</Button>
         </EmptyState>
       ) : (
         groups.map(([cat, rows]) => (
-          <section className="block" key={cat}>
-            <div className="block__head row between" style={{ marginBottom: 14 }}>
-              <div className="eyebrow">{cat}</div>
+          <section  key={cat}>
+            <div  >
+              <div >{cat}</div>
               <Chip mono>{rows.length}</Chip>
             </div>
-            <div className="ig-grid">
+            <div >
               {rows.map((it) => <Card key={it.slug} it={it} onOpen={onOpen} />)}
             </div>
           </section>
@@ -188,26 +179,26 @@ function AddPicker({ items, onPick, onClose }) {
 
   return (
     <Modal open onClose={onClose} eyebrow="CATALOG" title="Add an integration" width={560}>
-      <p className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>Pick a tool to connect and sync into the company brain.</p>
-      <Search value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${items.length} integrations…`} autoFocus style={{ marginBottom: 12 }} />
+      <p  >Pick a tool to connect and sync into the company brain.</p>
+      <Search value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${items.length} integrations…`} autoFocus  />
       {groups.length === 0 ? (
-        <p className="faint" style={{ padding: '14px 2px' }}>No integrations match “{query}”.</p>
+        <p  >No integrations match “{query}”.</p>
       ) : groups.map(([cat, rows]) => (
         <div key={cat}>
-          <div className="eyebrow" style={{ margin: '14px 0 6px' }}>{cat}</div>
+          <div  >{cat}</div>
           {rows.map((it) => {
             const conn = isConnected(it);
             return (
-              <div key={it.slug} className="ig-prow" role="button" tabIndex={0}
+              <div key={it.slug}  role="button" tabIndex={0}
                    onClick={() => onPick(it.slug)} onKeyDown={onKey(() => onPick(it.slug))}>
                 <Logo slug={it.slug} name={it.name} />
-                <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
-                  <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{it.name}</span>
-                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{it.description || `${it.stream_count} streams`}</span>
+                <div  >
+                  <span  >{it.name}</span>
+                  <span  >{it.description || `${it.stream_count} streams`}</span>
                 </div>
                 {conn
-                  ? <span className="status" style={{ fontSize: 'var(--t-xs)' }}><Icon name="check" size={12} /> Connected</span>
-                  : <span className="ig-cta">Connect <Icon name="arrowR" size={12} /></span>}
+                  ? <span  ><Icon name="check" size={12} /> Connected</span>
+                  : <span >Connect <Icon name="arrowR" size={12} /></span>}
               </div>
             );
           })}
@@ -232,11 +223,11 @@ const DETAIL_TABS = ['Overview', 'Events', 'Field mapping', 'Products', 'Webhook
 // one row in the "About this connection" definition grid (`.tk-prop`)
 function Fact2({ k, v, meta, mono }) {
   return (
-    <div className="tk-prop">
-      <span className="tk-prop__k">{k}</span>
-      <span className="tk-prop__v">
-        <span className={mono ? 'mono' : undefined}>{v}</span>
-        {meta && <span className="faint" style={{ fontSize: 'var(--t-micro)' }}>{meta}</span>}
+    <div >
+      <span >{k}</span>
+      <span >
+        <span >{v}</span>
+        {meta && <span  >{meta}</span>}
       </span>
     </div>
   );
@@ -258,16 +249,16 @@ function SyncChart({ runs }) {
   });
   const max = Math.max(1, ...buckets.map((b) => b.rows));
   return (
-    <div className="ig-chart">
-      <div className="ig-chart__bars">
+    <div >
+      <div >
         {buckets.map((b, i) => {
           const h = b.rows > 0 ? Math.max(16, Math.round((b.rows / max) * 100)) : (b.runs > 0 ? 9 : 5);
           const cls = b.rows > 0 ? '' : (b.failed > 0 ? 'ig-bar--fail' : 'ig-bar--none');
-          return <div key={i} className={`ig-bar ${cls}`} style={{ height: `${h}%` }}
+          return <div key={i}  
                       title={`${dateShort(b.d.toISOString())} · ${b.rows} rows · ${b.runs} run${b.runs === 1 ? '' : 's'}`} />;
         })}
       </div>
-      <div className="row between mono faint" style={{ fontSize: 'var(--t-micro)', marginTop: 6 }}>
+      <div  >
         <span>{dateShort(buckets[0].d.toISOString())}</span><span>{dateShort(buckets[days - 1].d.toISOString())}</span>
       </div>
     </div>
@@ -276,18 +267,18 @@ function SyncChart({ runs }) {
 
 // recent sync runs (real) — flat hairline rows
 function ActivityList({ runs }) {
-  if (!runs || !runs.length) return <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>No sync runs yet — hit “Sync now” to pull data.</p>;
+  if (!runs || !runs.length) return <p  >No sync runs yet — hit “Sync now” to pull data.</p>;
   return (
     <div>
       {runs.slice(0, 8).map((r, i) => {
         const ok = r.status === 'ok' || r.status === 'success';
         return (
-          <div className="row between" key={r.id || i} style={{ padding: '8px 0', borderBottom: '1px solid var(--hairline)' }}>
-            <span className="row gap2" style={{ fontSize: 'var(--t-sm)' }}>
-              <span className={`dot ${ok ? 'dot--success' : 'dot--danger'}`} />
-              <b className="strong">{r.status || 'run'}</b> · {fmt(r.records_total || 0)} loaded{r.dry_run ? ' · dry run' : ''}
+          <div  key={r.id || i} >
+            <span  >
+              <span  />
+              <b >{r.status || 'run'}</b> · {fmt(r.records_total || 0)} loaded{r.dry_run ? ' · dry run' : ''}
             </span>
-            <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{dateTime(r.started_at)}</span>
+            <span  >{dateTime(r.started_at)}</span>
           </div>
         );
       })}
@@ -338,37 +329,37 @@ function ProductAccessTab({ slug, integrationName, toast }) {
   }
 
   return (
-    <div className="ig-pa">
-      <div className="block__head row between">
-        <div className="eyebrow">PRODUCTS FED</div>
-        <div className="row gap2">
+    <div >
+      <div >
+        <div >PRODUCTS FED</div>
+        <div >
           {products && <Chip mono>{added.length} added</Chip>}
           <Button variant="primary" size="sm" icon="plus" onClick={() => setModal(true)}>Add product</Button>
         </div>
       </div>
-      <p className="faint" style={{ fontSize: 'var(--t-sm)', maxWidth: 560, lineHeight: 1.6, marginBottom: 14 }}>
+      <p  >
         The products {integrationName} feeds. Enable a product and its investigations pull from {integrationName}; disable to pause it, or remove it from this integration.
       </p>
 
       {/* Added list — each product: enable/disable toggle + delete ─────────────── */}
       {!products ? (
-        <div>{[...Array(2)].map((_, i) => <Skeleton key={i} height={56} style={{ marginBottom: 8 }} />)}</div>
+        <div>{[...Array(2)].map((_, i) => <Skeleton key={i} height={56}  />)}</div>
       ) : added.length === 0 ? (
         <EmptyState icon="layers" title="No products added">
           <p>Click “Add product” to choose from your products (or create one). {integrationName}’s data will feed the ones you add.</p>
         </EmptyState>
       ) : (
-        <div className="ig-pa-list">
+        <div >
           {added.map((p) => {
             const on = statusOf(p) === 'enabled';
             return (
-              <div key={p.id} className={`ig-pa ${on ? '' : 'ig-pa--off'}`}>
-                <span className="ig-pa__sw" style={{ background: p.color || 'var(--accent)' }}>{initials(p.name)}</span>
-                <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
-                  <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{p.name}</span>
-                  <span className="faint" style={{ fontSize: 'var(--t-micro)' }}>{on ? `${integrationName} feeds this product` : `Disabled — ${integrationName} paused`}</span>
+              <div key={p.id} >
+                <span  >{initials(p.name)}</span>
+                <div  >
+                  <span  >{p.name}</span>
+                  <span  >{on ? `${integrationName} feeds this product` : `Disabled — ${integrationName} paused`}</span>
                 </div>
-                <button className={`ig-toggle ${on ? 'ig-toggle--on' : ''}`} onClick={() => setStatus(p, on ? 'disabled' : 'enabled')}
+                <button  onClick={() => setStatus(p, on ? 'disabled' : 'enabled')}
                         aria-pressed={on} title={on ? 'Disable (pause)' : 'Enable'}
                         aria-label={`${on ? 'Disable' : 'Enable'} ${integrationName} for ${p.name}`} />
                 <IconButton variant="ghost" size="sm" icon="trash" onClick={() => setStatus(p, 'removed')} title="Remove from this integration"
@@ -414,28 +405,28 @@ function AddProductModal({ products, integrationName, isAdded, onAdd, onCreate, 
 
   return (
     <Modal open onClose={onClose} eyebrow="PRODUCTS" title="Add a product" width={560}>
-      <p className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>Choose which products {integrationName}’s data feeds, or create a new one.</p>
-      <div className="row gap2" style={{ marginBottom: 10 }}>
+      <p  >Choose which products {integrationName}’s data feeds, or create a new one.</p>
+      <div  >
         <Input placeholder="Create a new product…" value={draft} disabled={busy} autoFocus
-               onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') create(); }} style={{ flex: 1 }} />
+               onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') create(); }}  />
         <Button variant="accent" onClick={create} disabled={busy || !draft.trim()}>{busy ? 'Adding…' : 'Create'}</Button>
       </div>
-      <Search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your products…" style={{ marginBottom: 12 }} />
+      <Search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your products…"  />
       {rows.length === 0 ? (
-        <p className="faint" style={{ padding: '10px 2px' }}>{(products || []).length === 0 ? 'No products yet — create one above.' : `No products match “${q}”.`}</p>
+        <p  >{(products || []).length === 0 ? 'No products yet — create one above.' : `No products match “${q}”.`}</p>
       ) : rows.map((p) => {
         const addedAlready = isAdded(p);
         return (
-          <div key={p.id} className="ig-prow" role="button" tabIndex={addedAlready ? -1 : 0} style={addedAlready ? { opacity: 0.5, cursor: 'default' } : undefined}
+          <div key={p.id}  role="button" tabIndex={addedAlready ? -1 : 0} 
                onClick={() => { if (!addedAlready) onAdd(p); }} onKeyDown={onKey(() => { if (!addedAlready) onAdd(p); })}>
-            <span className="ig-pa__sw" style={{ background: p.color || 'var(--accent)' }}>{initials(p.name)}</span>
-            <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
-              <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{p.name}</span>
-              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{p.area || 'No area'}</span>
+            <span  >{initials(p.name)}</span>
+            <div  >
+              <span  >{p.name}</span>
+              <span  >{p.area || 'No area'}</span>
             </div>
             {addedAlready
-              ? <span className="status" style={{ fontSize: 'var(--t-xs)' }}><Icon name="check" size={12} /> Added</span>
-              : <span className="ig-cta">Add <Icon name="plus" size={12} /></span>}
+              ? <span  ><Icon name="check" size={12} /> Added</span>
+              : <span >Add <Icon name="plus" size={12} /></span>}
           </div>
         );
       })}
@@ -582,10 +573,10 @@ function Detail({ slug, onBack, toast, connectedCount }) {
   }, [slug, toast, reload]);
 
   if (!detail) return (
-    <div className="view__pad view__pad--wide">
-      <div className="ig-back" onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}><Icon name="chevLeft" size={13} /> All integrations</div>
-      <Skeleton height={132} style={{ margin: '16px 0 20px' }} />
-      <div className="detail-grid"><Skeleton height={420} /><Skeleton height={540} /></div>
+    <div >
+      <div  onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}><Icon name="chevLeft" size={13} /> All integrations</div>
+      <Skeleton height={132}  />
+      <div ><Skeleton height={420} /><Skeleton height={540} /></div>
     </div>
   );
 
@@ -611,18 +602,18 @@ function Detail({ slug, onBack, toast, connectedCount }) {
     Settings: 'Connection name, sync behaviour and advanced options.',
   };
   const docLink = (label) => (detail.docs_url
-    ? <a key={label} className="ig-rail" href={detail.docs_url} target="_blank" rel="noreferrer"><Icon name="file" size={14} /><span>{label}</span><Icon name="arrowR" size={12} /></a>
-    : <button key={label} className="ig-rail" onClick={() => toast('No documentation link for this source', 'err')}><Icon name="file" size={14} /><span>{label}</span><Icon name="arrowR" size={12} /></button>);
+    ? <a key={label}  href={detail.docs_url} target="_blank" rel="noreferrer"><Icon name="file" size={14} /><span>{label}</span><Icon name="arrowR" size={12} /></a>
+    : <button key={label}  onClick={() => toast('No documentation link for this source', 'err')}><Icon name="file" size={14} /><span>{label}</span><Icon name="arrowR" size={12} /></button>);
 
   return (
-    <div className="view__pad view__pad--wide">
+    <div >
       {/* ── header banner (`.dhead`) ────────────────────────────────────────── */}
-      <div className="dhead">
-        <div className="row between" style={{ marginBottom: 16, gap: 14, flexWrap: 'wrap' }}>
-          <div className="ig-back" onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}>
+      <div >
+        <div  >
+          <div  onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}>
             <Icon name="chevLeft" size={13} /> All integrations
           </div>
-          <div className="ig-actions">
+          <div >
             {!connected ? (
               <>
                 <Button variant="accent" size="sm" icon="plug" onClick={() => setShowConnect(true)}>Connect</Button>
@@ -632,59 +623,59 @@ function Detail({ slug, onBack, toast, connectedCount }) {
               <>
                 <Button variant="accent" size="sm" icon={syncing ? <Spinner size={14} /> : 'play'} onClick={doSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
                 <Button size="sm" icon="activity" onClick={doTest} disabled={testing || !cinfo.has_credentials}>{testing ? 'Testing…' : 'Test sync'}</Button>
-                <Button size="sm" className={paused ? 'btn--on' : ''} icon="clock" onClick={() => { setPaused((p) => !p); toast(paused ? 'Auto-sync resumed' : 'Auto-sync paused', 'ok'); }}>{paused ? 'Resume' : 'Pause'}</Button>
+                <Button size="sm"  icon="clock" onClick={() => { setPaused((p) => !p); toast(paused ? 'Auto-sync resumed' : 'Auto-sync paused', 'ok'); }}>{paused ? 'Resume' : 'Pause'}</Button>
                 <OverflowMenu
                   onEditCreds={() => setShowConnect(true)}
                   onEditFields={() => setTab('Field mapping')}
                   onPurge={() => setConfirm({ kind: 'purge' })}
                 />
-                <Button variant="ghost" size="sm" className="ig-danger" onClick={() => setConfirm({ kind: 'disconnect' })} disabled={busyAction}>Disconnect</Button>
+                <Button variant="ghost" size="sm"  onClick={() => setConfirm({ kind: 'disconnect' })} disabled={busyAction}>Disconnect</Button>
               </>
             )}
           </div>
         </div>
 
-        <div className="dhead__top">
-          <div className="dhead__title">
-            <div className="eyebrow">{(detail.category || titleCase(slug)).toUpperCase()}</div>
-            <div className="row gap3" style={{ alignItems: 'center' }}>
+        <div >
+          <div >
+            <div >{(detail.category || titleCase(slug)).toUpperCase()}</div>
+            <div  >
               <Logo slug={detail.slug} name={detail.name} lg />
-              <span className="dhead__name">{detail.name}</span>
-              <StatusPill tone={connected ? 'ok' : 'off'}><span className={`dot ${connected ? 'dot--success' : ''}`} />{connected ? 'Healthy' : 'Not connected'}</StatusPill>
+              <span >{detail.name}</span>
+              <StatusPill tone={connected ? 'ok' : 'off'}><span  />{connected ? 'Healthy' : 'Not connected'}</StatusPill>
             </div>
-            <div className="dhead__meta">
-              {detail.api_base_url && <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{detail.api_base_url}</span>}
+            <div >
+              {detail.api_base_url && <span  >{detail.api_base_url}</span>}
               <Chip mono>{authLabel(detail.auth_type)}</Chip>
               <Chip mono>{detail.streams.length} streams</Chip>
               {(endpoint || detail.dlt_source) && <Chip mono>{detail.dlt_source}{endpoint}</Chip>}
             </div>
           </div>
-          <div className="dhead__stats">
-            <div className="dstat"><span className="dstat__l">Records</span><span className="dstat__v" style={{ color: 'var(--accent)' }}>{fmt(totalRecords)}</span></div>
-            <div className="dstat"><span className="dstat__l">Streams</span><span className="dstat__v">{enabledCount} / {detail.streams.length}</span></div>
-            <div className="dstat"><span className="dstat__l">Uptime 30d</span><span className="dstat__v">{uptime == null ? '' : `${uptime.toFixed(1)}%`}</span></div>
+          <div >
+            <div ><span >Records</span><span  >{fmt(totalRecords)}</span></div>
+            <div ><span >Streams</span><span >{enabledCount} / {detail.streams.length}</span></div>
+            <div ><span >Uptime 30d</span><span >{uptime == null ? '' : `${uptime.toFixed(1)}%`}</span></div>
           </div>
         </div>
       </div>
 
       {/* ── tab bar ───────────────────────────────────────────────────────── */}
-      <Tabs tabs={DETAIL_TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab} style={{ marginBottom: 22 }} />
+      <Tabs tabs={DETAIL_TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab}  />
 
       {/* ── OVERVIEW ──────────────────────────────────────────────────────── */}
       {tab === 'Overview' && (
-        <div className="detail-grid">
-          <div className="col ig-pagecard" style={{ gap: 0, minWidth: 0 }}>
-            <div className="kpis" style={{ marginBottom: 4 }}>
-              <div className="kpi"><span className="kpi__l">Last sync</span><span className="kpi__v">{dateShort(cinfo.last_sync_at) || '—'}</span><span className="faint" style={{ fontSize: 'var(--t-micro)' }}>{cinfo.last_sync_at ? dateTime(cinfo.last_sync_at) : 'never synced'}</span></div>
-              <div className="kpi"><span className="kpi__l">Events today</span><span className="kpi__v kpi__v--accent">{fmt(eventsToday)}</span><span className="faint" style={{ fontSize: 'var(--t-micro)' }}>ingested</span></div>
-              <div className="kpi"><span className="kpi__l">Uptime 30d</span><span className="kpi__v">{uptime == null ? '—' : `${uptime.toFixed(1)}%`}</span><span className="faint" style={{ fontSize: 'var(--t-micro)' }}>availability</span></div>
-              <div className="kpi"><span className="kpi__l">Sync state</span><span className="kpi__v">{paused ? 'Paused' : 'Live'}</span><span className="faint" style={{ fontSize: 'var(--t-micro)' }}>{connected ? `auto-sync ${interval === 'off' ? 'manual' : interval}` : 'not connected'}</span></div>
+        <div >
+          <div  >
+            <div  >
+              <div ><span >Last sync</span><span >{dateShort(cinfo.last_sync_at) || '—'}</span><span  >{cinfo.last_sync_at ? dateTime(cinfo.last_sync_at) : 'never synced'}</span></div>
+              <div ><span >Events today</span><span >{fmt(eventsToday)}</span><span  >ingested</span></div>
+              <div ><span >Uptime 30d</span><span >{uptime == null ? '—' : `${uptime.toFixed(1)}%`}</span><span  >availability</span></div>
+              <div ><span >Sync state</span><span >{paused ? 'Paused' : 'Live'}</span><span  >{connected ? `auto-sync ${interval === 'off' ? 'manual' : interval}` : 'not connected'}</span></div>
             </div>
 
-            <div className="block">
-              <div className="block__head"><div className="eyebrow">ABOUT THIS CONNECTION</div></div>
-              <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.65, marginBottom: 14, maxWidth: 640 }}>{detail.description || 'No description provided for this source.'}</p>
-              <div className="tk-props">
+            <div >
+              <div ><div >ABOUT THIS CONNECTION</div></div>
+              <p  >{detail.description || 'No description provided for this source.'}</p>
+              <div >
                 <Fact2 k="Account" v={detail.api_base_url || ''} mono />
                 <Fact2 k="DLT endpoint" v={endpoint || detail.dlt_source || ''} mono />
                 <Fact2 k="Auth" v={authLabel(detail.auth_type)} meta={cinfo.has_credentials ? 'Installed' : 'Not installed'} />
@@ -694,43 +685,43 @@ function Detail({ slug, onBack, toast, connectedCount }) {
               </div>
             </div>
 
-            <div className="block">
-              <div className="block__head row between">
-                <div className="eyebrow">SYNC ACTIVITY · 14D</div>
-                <div className="row gap2">
+            <div >
+              <div >
+                <div >SYNC ACTIVITY · 14D</div>
+                <div >
                   <Select sm width={132} value={interval} onChange={setIntervalVal} placeholder="Manual"
                     options={[{ value: 'off', label: 'Manual' }, { value: '15m', label: 'Every 15 min' }, { value: '1h', label: 'Every hour' }, { value: '6h', label: 'Every 6 hours' }, { value: '24h', label: 'Daily' }]} />
-                  <StatusPill tone={paused ? 'default' : 'ok'} style={{ fontSize: 'var(--t-xs)' }}><Icon name="bolt" size={11} />{paused ? 'Paused' : 'Live'}</StatusPill>
+                  <StatusPill tone={paused ? 'default' : 'ok'} ><Icon name="bolt" size={11} />{paused ? 'Paused' : 'Live'}</StatusPill>
                 </div>
               </div>
               <SyncChart runs={runs} />
             </div>
 
-            <div className="block">
-              <div className="block__head"><div className="eyebrow">RECENT ACTIVITY</div></div>
+            <div >
+              <div ><div >RECENT ACTIVITY</div></div>
               <ActivityList runs={runs} />
             </div>
           </div>
 
-          <div className="drail drail--boxed">
-            <div className="drail__card">
-              <span className="eyebrow">QUICK ACTIONS</span>
-              <button className="ig-rail" onClick={doTest} disabled={!cinfo.has_credentials}><Icon name="activity" size={14} /><span>Send test event</span><Icon name="arrowR" size={12} /></button>
-              <button className="ig-rail" onClick={() => setTab('Field mapping')}><Icon name="link" size={14} /><span>Edit field mapping</span><Icon name="arrowR" size={12} /></button>
-              <button className="ig-rail" onClick={doSync} disabled={syncing}><Icon name="bolt" size={14} /><span>Sync now</span><Icon name="arrowR" size={12} /></button>
-              <button className="ig-rail" onClick={() => setTab('Logs')}><Icon name="activity" size={14} /><span>Live event stream</span><Icon name="arrowR" size={12} /></button>
+          <div >
+            <div >
+              <span >QUICK ACTIONS</span>
+              <button  onClick={doTest} disabled={!cinfo.has_credentials}><Icon name="activity" size={14} /><span>Send test event</span><Icon name="arrowR" size={12} /></button>
+              <button  onClick={() => setTab('Field mapping')}><Icon name="link" size={14} /><span>Edit field mapping</span><Icon name="arrowR" size={12} /></button>
+              <button  onClick={doSync} disabled={syncing}><Icon name="bolt" size={14} /><span>Sync now</span><Icon name="arrowR" size={12} /></button>
+              <button  onClick={() => setTab('Logs')}><Icon name="activity" size={14} /><span>Live event stream</span><Icon name="arrowR" size={12} /></button>
             </div>
-            <div className="drail__card">
-              <span className="eyebrow">PRODUCT ACCESS</span>
-              <div className="tk-prop" style={{ minHeight: 34 }}>
-                <span className="tk-prop__k"><span className="dot dot--accent" />{accountHost || detail.name}</span>
-                <span className="tk-prop__v mono">{fmt(totalRecords)}</span>
+            <div >
+              <span >PRODUCT ACCESS</span>
+              <div  >
+                <span ><span  />{accountHost || detail.name}</span>
+                <span >{fmt(totalRecords)}</span>
               </div>
             </div>
-            <div className="drail__card">
-              <span className="eyebrow">DOCUMENTATION</span>
+            <div >
+              <span >DOCUMENTATION</span>
               {docLink('Setup guide')}
-              <button className="ig-rail" onClick={() => setTab('Field mapping')}><Icon name="file" size={14} /><span>Field reference</span><Icon name="arrowR" size={12} /></button>
+              <button  onClick={() => setTab('Field mapping')}><Icon name="file" size={14} /><span>Field reference</span><Icon name="arrowR" size={12} /></button>
               {docLink('Troubleshooting')}
               {docLink('API reference')}
             </div>
@@ -740,21 +731,21 @@ function Detail({ slug, onBack, toast, connectedCount }) {
 
       {/* ── FIELD MAPPING (`.ig-fm`) ──────────────────────────────────────── */}
       {tab === 'Field mapping' && (
-        <div className="ig-fm">
-          <aside className="ig-fm__rail">
-            <div className="ig-fm__head"><span className="eyebrow">STREAMS</span><Chip mono>{detail.streams.length}</Chip></div>
-            <div className="ig-fm__streams">
+        <div >
+          <aside >
+            <div ><span >STREAMS</span><Chip mono>{detail.streams.length}</Chip></div>
+            <div >
               {detail.streams.map((st) => {
                 const s = sel[st.stream] || {};
                 const selFields = s.selected_fields;
                 return (
-                  <div key={st.stream} className={`ig-stream ${active === st.stream ? 'ig-stream--on' : ''}`}
+                  <div key={st.stream} 
                        onClick={() => setActive(st.stream)} role="button" tabIndex={0}
                        onKeyDown={onKey(() => setActive(st.stream))} aria-label={`Configure ${st.display_name || st.stream} stream`}>
-                    <button className={`ig-toggle ${s.enabled ? 'ig-toggle--on' : ''}`} onClick={(e) => { e.stopPropagation(); setStream(st.stream, { enabled: !s.enabled }); }} aria-label={`${s.enabled ? 'Disable' : 'Enable'} ${st.stream}`} aria-pressed={!!s.enabled} />
-                    <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
-                      <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{st.display_name || st.stream}</span>
-                      <span className="faint" style={{ fontSize: 'var(--t-micro)' }}>{st.total_records ? `${fmt(st.total_records)} records · ${st.curated_field_count} fields` : `${st.curated_field_count} fields · not synced`}</span>
+                    <button  onClick={(e) => { e.stopPropagation(); setStream(st.stream, { enabled: !s.enabled }); }} aria-label={`${s.enabled ? 'Disable' : 'Enable'} ${st.stream}`} aria-pressed={!!s.enabled} />
+                    <div  >
+                      <span  >{st.display_name || st.stream}</span>
+                      <span  >{st.total_records ? `${fmt(st.total_records)} records · ${st.curated_field_count} fields` : `${st.curated_field_count} fields · not synced`}</span>
                     </div>
                     {s.enabled && <Chip mono>{selFields == null ? 'all' : selFields.length}</Chip>}
                   </div>
@@ -763,16 +754,16 @@ function Detail({ slug, onBack, toast, connectedCount }) {
             </div>
           </aside>
 
-          <section className="ig-fm__main">
+          <section >
             {loadingFields || !schema
-              ? <div style={{ padding: 24 }}><Skeleton height={40} style={{ marginBottom: 10 }} />{[...Array(8)].map((_, i) => <Skeleton key={i} height={32} style={{ marginBottom: 6 }} />)}</div>
+              ? <div ><Skeleton height={40}  />{[...Array(8)].map((_, i) => <Skeleton key={i} height={32}  />)}</div>
               : <FieldSelector schema={{ ...schema, display_name: activeStream?.display_name }}
                                value={sel[active]?.selected_fields} onChange={onFieldChange} />}
-            <div className="ig-syncbar">
-              <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>
-                <b className="strong">{activeStream?.display_name || active}</b> · {sel[active]?.enabled ? 'enabled' : 'disabled'} ·{' '}
+            <div >
+              <div  >
+                <b >{activeStream?.display_name || active}</b> · {sel[active]?.enabled ? 'enabled' : 'disabled'} ·{' '}
                 {sel[active]?.selected_fields == null ? 'all fields' : `${sel[active].selected_fields.length} fields`}
-                {saved && <span className="ig-saved">{saved === 'saving' ? 'Saving…' : '✓ Saved'}</span>}
+                {saved && <span >{saved === 'saving' ? 'Saving…' : '✓ Saved'}</span>}
               </div>
               <Button variant="accent" size="sm" onClick={doSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
             </div>
@@ -788,8 +779,8 @@ function Detail({ slug, onBack, toast, connectedCount }) {
       {/* ── other tabs: scaffolded placeholders ───────────────────────────── */}
       {tab !== 'Overview' && tab !== 'Field mapping' && tab !== 'Products' && (
         <EmptyState icon="file" title={tab}>
-          <p style={{ maxWidth: 340, margin: '0 auto', fontSize: 'var(--t-sm)' }}>{tabBlurb[tab]}</p>
-          <Chip mono style={{ marginTop: 12 }}>Coming soon</Chip>
+          <p >{tabBlurb[tab]}</p>
+          <Chip mono >Coming soon</Chip>
         </EmptyState>
       )}
 
@@ -859,11 +850,11 @@ export default function IntegrationConnect() {
   } : { connected: 0, records: 0, streams: 0, total: 0 };
 
   return (
-    <div className="atmos-ui ig-root">
+    <div >
       {!catalog ? (
-        <div className="view__pad view__pad--wide">
-          <Skeleton height={96} style={{ marginBottom: 22 }} />
-          <div className="ig-grid">{[...Array(9)].map((_, i) => <Skeleton key={i} height={158} />)}</div>
+        <div >
+          <Skeleton height={96}  />
+          <div >{[...Array(9)].map((_, i) => <Skeleton key={i} height={158} />)}</div>
         </div>
       ) : openSlug ? (
         <Detail slug={openSlug} onBack={() => { setOpenSlug(null); getCatalog().then(setCatalog); }} toast={toast} connectedCount={stats.connected} />

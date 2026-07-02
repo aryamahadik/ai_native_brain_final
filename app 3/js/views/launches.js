@@ -29,17 +29,17 @@
     root.innerHTML =
       '<div class="view__pad view__pad--wide">' +
         '<div class="phead"><div class="phead__title"><div class="eyebrow">POST-SHIP OUTCOMES</div><h1>Launches</h1>' +
-          '<div class="phead__sub"><span class="num">' + all.length + '</span><span>tracked metrics</span><span>·</span><span>from ' + inits + ' initiatives</span>' + (nBad ? '<span>·</span><span style="color:var(--danger)">' + nBad + ' regressing</span>' : '') + '</div></div>' +
+          '<div class="phead__sub"><span class="num">' + all.length + '</span><span>tracked metrics</span><span>·</span><span>from ' + inits + ' initiatives</span>' + (nBad ? '<span>·</span><span>' + nBad + ' regressing</span>' : '') + '</div></div>' +
           '<div class="row gap2"><span class="seg seg--box">' + seg.map(function (s2) { return '<button class="seg__item ' + (LF.outcome === s2[0] ? 'seg__item--active' : '') + '" data-out="' + s2[0] + '">' + s2[1] + ' <span class="seg__n">' + s2[2] + '</span></button>'; }).join('') + '</span></div></div>' +
         (function () {
           var chips = [];
-          if (LF.product !== 'all') chips.push('<span class="faint" style="font-size:var(--t-xs)">Product</span> <b class="strong">' + esc(LF.product) + '</b>');
-          if (LF.owner !== 'all') chips.push('<span class="faint" style="font-size:var(--t-xs)">Owner</span> ' + U.avatar(ownerName(LF.owner), { cls: 'avatar--sm' }) + ' <b class="strong">' + esc(ownerName(LF.owner)) + '</b>');
-          if (LF.impact !== 'all') chips.push('<span class="faint" style="font-size:var(--t-xs)">Impact</span> <b class="strong">' + esc(LF.impact) + '</b>');
+          if (LF.product !== 'all') chips.push('<span class="faint">Product</span> <b class="strong">' + esc(LF.product) + '</b>');
+          if (LF.owner !== 'all') chips.push('<span class="faint">Owner</span> ' + U.avatar(ownerName(LF.owner), { cls: 'avatar--sm' }) + ' <b class="strong">' + esc(ownerName(LF.owner)) + '</b>');
+          if (LF.impact !== 'all') chips.push('<span class="faint">Impact</span> <b class="strong">' + esc(LF.impact) + '</b>');
           return chips.length ? '<div class="ctxbar"><span class="row gap2">' + w.icon('filter', 14) + chips.join('<span class="faint">·</span>') + '</span><button class="btn btn--sm btn--ghost" data-clearall>Clear</button></div>' : '';
         })() +
         (shown.length ? '<div class="lgrid">' + shown.map(function (x) { return w.measureGraphCard(x.g, x.init, { showFrom: true, clickable: true }); }).join('') + '</div>'
-          : '<div class="empty" style="padding:60px 0;text-align:center"><div class="faint">No metrics match this filter.</div></div>') +
+          : '<div class="empty"><div class="faint">No metrics match this filter.</div></div>') +
       '</div>';
     U.$$('[data-out]', root).forEach(function (b) { b.addEventListener('click', function () { LF.outcome = this.getAttribute('data-out'); render(root); syncSub(); }); });
     U.$('[data-clearall]', root) && U.$('[data-clearall]', root).addEventListener('click', function () { LF.product = 'all'; LF.owner = 'all'; LF.impact = 'all'; render(root); syncSub(); });

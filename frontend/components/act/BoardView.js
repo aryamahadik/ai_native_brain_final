@@ -38,38 +38,38 @@ export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition 
   };
 
   return (
-    <div className="atmos-ui act-board">
-      <div className="kb-cap">
-        <span className="kb-cap__l">FLOW</span>
+    <div >
+      <div >
+        <span >FLOW</span>
         <TaskChip color={fm.color}>{fm.label}</TaskChip>
-        <span className="kb-cap__n">{top.length} task{top.length === 1 ? '' : 's'}</span>
+        <span >{top.length} task{top.length === 1 ? '' : 's'}</span>
         {flow === 'tech' && (
-          <span className="faint" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-3)' }}>
+          <span  >
             <Ic k="branch" size={12} /> git-driven — drag only To&nbsp;Do / Cancel</span>
         )}
       </div>
-      <div className="kb">
-        <div className="kb-cols">
+      <div >
+        <div >
           {cols.map((c) => (
-            <div key={c} className="kb-col"
+            <div key={c} 
               onDragOver={(e) => e.preventDefault()} onDrop={() => drop(c)}>
-              <div className="kb-col__h">
-                <span className="kb-col__t">
-                  {auto.has(c) && <span className="spill__dot" style={{ background: 'var(--text-3)' }} />}
+              <div >
+                <span >
+                  {auto.has(c) && <span   />}
                   {STATUS_LABEL[c]}
                 </span>
-                <span className="row gap2" style={{ alignItems: 'center' }}>
+                <span  >
                   {auto.has(c) && <Label title="Set automatically from git">AUTO</Label>}
-                  <span className="kb-col__n">{(byCol[c] || []).length}</span>
+                  <span >{(byCol[c] || []).length}</span>
                 </span>
               </div>
-              <div className="kb-col__body">
+              <div >
                 {(byCol[c] || []).map((t) => (
                   <Card key={t.id} t={t} tasks={tree} onOpen={onOpen}
                     draggable={!auto.has(t.status) || c === 'todo'}
                     onDragStart={() => setDrag(t)} />
                 ))}
-                {(byCol[c] || []).length === 0 && <div className="kb-col-empty" style={{ padding: 10, textAlign: 'center', color: 'var(--text-3)', fontSize: 11 }}>Empty</div>}
+                {(byCol[c] || []).length === 0 && <div  >Empty</div>}
               </div>
             </div>
           ))}
@@ -87,23 +87,23 @@ function Card({ t, tasks, onOpen, draggable, onDragStart }) {
   const blocked = (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress') || (t.blocked_by || []).length > 0;
   const regression = (t.sched?.cause || {}).kind === 'regression';
   return (
-    <div className={`kb-card${regression ? ' kb-card--reg' : ''}${blocked ? ' kb-card--blocked' : ''}`} draggable={draggable}
+    <div  draggable={draggable}
       onDragStart={onDragStart} onClick={() => onOpen(t)} role="button" tabIndex={0}
-      style={regression ? { boxShadow: 'inset 3px 0 0 var(--danger)' } : undefined}>
-      <div className="kb-card__top">
-        <span className="kb-card__id">{t.human_id || t.task_ref}</span>
+      >
+      <div >
+        <span >{t.human_id || t.task_ref}</span>
         <TaskChip color={fm.color}>{fm.label}</TaskChip>
-        <span className="grow" />
-        <span style={{ display: 'inline-flex', color: pm.color }} title={`${pm.label} priority`}>
+        <span  />
+        <span  title={`${pm.label} priority`}>
           <Ic k="flag" size={11} fill /></span>
-        {blocked && <span className="kb-block" title="Blocked"><Ic k="link" size={11} /></span>}
+        {blocked && <span  title="Blocked"><Ic k="link" size={11} /></span>}
       </div>
-      <div className="kb-card__t">{t.title}</div>
-      <div className="kb-card__foot">
-        {t.dev_hours ? <span className="kb-card__est"><Ic k="clock" size={10} /> {t.dev_hours}h</span> : null}
-        {openBugs > 0 && <Label style={{ color: 'var(--danger)' }}><Ic k="bug" size={10} /> {openBugs}</Label>}
-        <span className="grow" />
-        {t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : <span className="act-av-empty--sm" style={{ width: 18, height: 18, borderRadius: '50%', border: '1px dashed var(--frame)', display: 'inline-block' }} />}
+      <div >{t.title}</div>
+      <div >
+        {t.dev_hours ? <span ><Ic k="clock" size={10} /> {t.dev_hours}h</span> : null}
+        {openBugs > 0 && <Label ><Ic k="bug" size={10} /> {openBugs}</Label>}
+        <span  />
+        {t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : <span   />}
       </div>
     </div>
   );

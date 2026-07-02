@@ -54,7 +54,7 @@ function Floating({ anchorEl, onClose, children }) {
     return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
   }, [anchorEl, onClose]);
   if (typeof document === 'undefined') return null;
-  return createPortal(<div ref={ref} className="pgdb-portal" style={style}>{children}</div>, document.body);
+  return createPortal(<div ref={ref}  >{children}</div>, document.body);
 }
 
 const uid = (p) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
@@ -184,7 +184,7 @@ function aggregate(kind, prop, props, rows) {
   }
 }
 
-function Caret() { return <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 6l4 4 4-4" /></svg>; }
+function Caret() { return <></>; }
 
 // ── select / status / multi-select editor cell (popover PORTALED so it never clips inside the table) ──
 function OptionCell({ prop, value, multi, onSet, onAddOption, compact }) {
@@ -199,17 +199,17 @@ function OptionCell({ prop, value, multi, onSet, onAddOption, compact }) {
   const filtered = opts.filter((o) => o.name.toLowerCase().includes(q.toLowerCase()));
   const exact = opts.some((o) => o.name.toLowerCase() === q.trim().toLowerCase());
   return (
-    <div className={`pgdb-cell pgdb-cell--opt${compact ? ' compact' : ''}`}>
-      <button ref={btnRef} type="button" className="pgdb-optcell-btn" onClick={() => setOpen((o) => !o)}>
-        {selected.length ? selected.map((id) => byId[id] ? <span key={id} className="pgdb-pill" style={{ background: `${colorHex(byId[id].color)}26`, color: colorHex(byId[id].color) }}>{byId[id].name}</span> : null) : <span className="pgdb-empty">Empty</span>}
+    <div >
+      <button ref={btnRef} type="button"  onClick={() => setOpen((o) => !o)}>
+        {selected.length ? selected.map((id) => byId[id] ? <span key={id}  >{byId[id].name}</span> : null) : <span >Empty</span>}
       </button>
       {open ? (
         <Floating anchorEl={btnRef.current} onClose={() => setOpen(false)}>
-          <div className="pgdb-pop pgdb-optpop">
-            <input className="pgdb-opt-search" autoFocus placeholder="Search or create…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && q.trim() && !exact) create(); }} />
-            <div className="pgdb-opt-list">
-              {filtered.map((o) => (<button type="button" key={o.id} className="pgdb-opt-row" onClick={() => toggle(o.id)}><span className="pgdb-pill" style={{ background: `${colorHex(o.color)}26`, color: colorHex(o.color) }}>{o.name}</span>{selected.includes(o.id) ? <span className="pgdb-opt-check">✓</span> : null}</button>))}
-              {q.trim() && !exact ? <button type="button" className="pgdb-opt-create" onClick={create}>+ Create <span className="pgdb-pill" style={{ background: `${colorHex('gray')}26`, color: colorHex('gray') }}>{q.trim()}</span></button> : null}
+          <div >
+            <input  autoFocus placeholder="Search or create…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && q.trim() && !exact) create(); }} />
+            <div >
+              {filtered.map((o) => (<button type="button" key={o.id}  onClick={() => toggle(o.id)}><span  >{o.name}</span>{selected.includes(o.id) ? <span >✓</span> : null}</button>))}
+              {q.trim() && !exact ? <button type="button"  onClick={create}>+ Create <span  >{q.trim()}</span></button> : null}
             </div>
           </div>
         </Floating>
@@ -224,17 +224,17 @@ function Cell({ prop, props, row, onSet, onAddOption, wrap }) {
   const raw = (row.cells || {})[prop.id];
   if (READONLY_TYPES.includes(t)) {
     const txt = cellText(prop, props, row);
-    return <div className={`pgdb-cell pgdb-readonly${wrap ? ' wrap' : ''}${t === 'formula' ? ' pgdb-formula' : ''}`}>{txt || <span className="pgdb-empty"></span>}</div>;
+    return <div >{txt || <span ></span>}</div>;
   }
-  if (t === 'checkbox') return <div className="pgdb-cell pgdb-cell--check"><input type="checkbox" checked={!!raw} onChange={(e) => onSet(e.target.checked)} /></div>;
-  if (t === 'number') return <input className="pgdb-cell pgdb-input" type="number" value={raw ?? ''} onChange={(e) => onSet(e.target.value === '' ? '' : Number(e.target.value))} />;
-  if (t === 'date') return <input className="pgdb-cell pgdb-input pgdb-date" type="date" value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
-  if (t === 'url' || t === 'email' || t === 'phone') return <input className="pgdb-cell pgdb-input" type={t === 'email' ? 'email' : t === 'phone' ? 'tel' : 'url'} placeholder={t === 'url' ? 'https://…' : t === 'email' ? 'name@…' : '+1…'} value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
+  if (t === 'checkbox') return <div ><input type="checkbox" checked={!!raw} onChange={(e) => onSet(e.target.checked)} /></div>;
+  if (t === 'number') return <input  type="number" value={raw ?? ''} onChange={(e) => onSet(e.target.value === '' ? '' : Number(e.target.value))} />;
+  if (t === 'date') return <input  type="date" value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
+  if (t === 'url' || t === 'email' || t === 'phone') return <input  type={t === 'email' ? 'email' : t === 'phone' ? 'tel' : 'url'} placeholder={t === 'url' ? 'https://…' : t === 'email' ? 'name@…' : '+1…'} value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
   if (t === 'select' || t === 'status') return <OptionCell prop={prop} value={raw} onSet={onSet} onAddOption={onAddOption} />;
   if (t === 'multi_select') return <OptionCell prop={prop} value={raw} multi onSet={onSet} onAddOption={onAddOption} />;
   if (t === 'person') return <PersonCell value={raw} onSet={onSet} />;
   // text cell — @-mention enabled, renders mentions as avatar chips (type @ to tag a workspace member)
-  return <MentionCell className={`pgdb-cell pgdb-input${wrap ? ' wrap' : ''}`} value={raw || ''} onChange={onSet} />;
+  return <MentionCell  value={raw || ''} onChange={onSet} />;
 }
 
 // ── PERSON cell — tag workspace members (avatars + names), multi-select ──
@@ -249,22 +249,22 @@ function PersonCell({ value, onSet }) {
   const toggle = (m) => { onSet(has(m.id) ? selected.filter((s) => (s.id || s) !== m.id) : [...selected, { id: m.id, name: m.name, avatar: m.avatar }]); };
   const filtered = members.filter((m) => !q || (m.name || '').toLowerCase().includes(q.toLowerCase()) || (m.email || '').toLowerCase().includes(q.toLowerCase()));
   return (
-    <div className="pgdb-cell pgdb-cell--opt">
-      <button ref={btnRef} type="button" className="pgdb-optcell-btn" onClick={() => setOpen((o) => !o)}>
-        {selected.length ? selected.map((s, i) => (<span key={s.id || i} className="pgdb-person"><span className="pgdb-person-av pgdb-person-av--bg" style={{ backgroundImage: avatarBg(s.avatar, s.id || s.name) }} />{s.name || s}</span>)) : <span className="pgdb-empty">Empty</span>}
+    <div >
+      <button ref={btnRef} type="button"  onClick={() => setOpen((o) => !o)}>
+        {selected.length ? selected.map((s, i) => (<span key={s.id || i} ><span   />{s.name || s}</span>)) : <span >Empty</span>}
       </button>
       {open ? (
         <Floating anchorEl={btnRef.current} onClose={() => setOpen(false)}>
-          <div className="pgdb-pop pgdb-optpop">
-            <input className="pgdb-opt-search" autoFocus placeholder="Search people…" value={q} onChange={(e) => setQ(e.target.value)} />
-            <div className="pgdb-opt-list">
+          <div >
+            <input  autoFocus placeholder="Search people…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <div >
               {filtered.length ? filtered.map((m) => (
-                <button type="button" key={m.id} className="pgdb-opt-row" onClick={() => toggle(m)}>
-                  <span className="pgdb-person-av pgdb-person-av--bg" style={{ width: 22, height: 22, backgroundImage: avatarBg(m.avatar, m.email || m.id) }} />
-                  <span className="pgdb-person-nm">{m.name}{m.is_me ? ' (you)' : ''}</span>
-                  {has(m.id) ? <span className="pgdb-opt-check">✓</span> : null}
+                <button type="button" key={m.id}  onClick={() => toggle(m)}>
+                  <span   />
+                  <span >{m.name}{m.is_me ? ' (you)' : ''}</span>
+                  {has(m.id) ? <span >✓</span> : null}
                 </button>
-              )) : <div className="pgdb-empty" style={{ padding: '8px 7px' }}>No members</div>}
+              )) : <div  >No members</div>}
             </div>
           </div>
         </Floating>
@@ -298,77 +298,77 @@ const MENU_ICONS = {
   plus: <path d="M8 3.2v9.6M3.2 8h9.6" />,
 };
 function MI({ k }) {
-  return <svg className="pgdb-mi" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{MENU_ICONS[k]}</svg>;
+  return <></>;
 }
 
 function ColMenu({ prop, props, onClose, onPatch, onSort, onHide, onInsert, onDuplicate, onDelete, onFilter, onGroup, onCalc, onFreeze, onAutofill, calcKind, frozen }) {
   const [pane, setPane] = useState(null);   // 'edit' | 'type' | 'calc' | 'sort'
   const calcLabel = (AGGS.find((a) => a.id === calcKind) || {}).label;
   const Item = ({ ic, label, onClick, arrow, cur, badge, danger }) => (
-    <button type="button" className={`pgdb-mitem${danger ? ' danger' : ''}`} onClick={onClick}>
-      <span className="pgdb-mi-ic"><MI k={ic} /></span>
-      <span className="pgdb-mi-lbl">{label}</span>
-      {badge ? <span className="pgdb-mi-badge">{badge}</span> : null}
-      {cur ? <span className="pgdb-mi-cur">{cur}</span> : null}
-      {arrow ? <span className="pgdb-mi-arr"><MI k="chevron" /></span> : null}
+    <button type="button"  onClick={onClick}>
+      <span ><MI k={ic} /></span>
+      <span >{label}</span>
+      {badge ? <span >{badge}</span> : null}
+      {cur ? <span >{cur}</span> : null}
+      {arrow ? <span ><MI k="chevron" /></span> : null}
     </button>
   );
   const optEditor = () => (
-    <div className="pgdb-medit">
+    <div >
       {prop.type === 'formula' ? (
         <>
-          <textarea className="pgdb-formula-input" placeholder='e.g.  {Price} * {Qty}   ·   if({Done}, "✓", "")' value={prop.formula || ''} onChange={(e) => onPatch({ formula: e.target.value })} rows={2} />
-          <div className="pgdb-formula-hint">Refs: {props.filter((p) => p.id !== prop.id).slice(0, 5).map((p) => `{${p.name}}`).join('  ')} · {FORMULA_FUNCS.slice(0, 6).join(', ')}…</div>
+          <textarea  placeholder='e.g.  {Price} * {Qty}   ·   if({Done}, "✓", "")' value={prop.formula || ''} onChange={(e) => onPatch({ formula: e.target.value })} rows={2} />
+          <div >Refs: {props.filter((p) => p.id !== prop.id).slice(0, 5).map((p) => `{${p.name}}`).join('  ')} · {FORMULA_FUNCS.slice(0, 6).join(', ')}…</div>
         </>
       ) : OPTION_TYPES.includes(prop.type) ? (
-        <div className="pgdb-medit-opts">
-          <div className="pgdb-medit-lbl">Options</div>
+        <div >
+          <div >Options</div>
           {(prop.options || []).map((o) => (
-            <div className="pgdb-medit-opt" key={o.id}>
-              <button type="button" className="pgdb-medit-dot" style={{ background: colorHex(o.color) }} onClick={() => { const next = OPTION_COLORS[(OPTION_COLORS.findIndex((c) => c.id === o.color) + 1) % OPTION_COLORS.length].id; onPatch({ options: prop.options.map((x) => (x.id === o.id ? { ...x, color: next } : x)) }); }} title="Change colour" />
-              <input className="pgdb-medit-name" value={o.name} onChange={(e) => onPatch({ options: prop.options.map((x) => (x.id === o.id ? { ...x, name: e.target.value } : x)) })} />
-              <button type="button" className="pgdb-medit-del" onClick={() => onPatch({ options: prop.options.filter((x) => x.id !== o.id) })}>×</button>
+            <div  key={o.id}>
+              <button type="button"   onClick={() => { const next = OPTION_COLORS[(OPTION_COLORS.findIndex((c) => c.id === o.color) + 1) % OPTION_COLORS.length].id; onPatch({ options: prop.options.map((x) => (x.id === o.id ? { ...x, color: next } : x)) }); }} title="Change colour" />
+              <input  value={o.name} onChange={(e) => onPatch({ options: prop.options.map((x) => (x.id === o.id ? { ...x, name: e.target.value } : x)) })} />
+              <button type="button"  onClick={() => onPatch({ options: prop.options.filter((x) => x.id !== o.id) })}>×</button>
             </div>
           ))}
-          <button type="button" className="pgdb-medit-add" onClick={() => onPatch({ options: [...(prop.options || []), { id: uid('o'), name: 'Option', color: OPTION_COLORS[(prop.options || []).length % OPTION_COLORS.length].id }] })}>+ Add option</button>
+          <button type="button"  onClick={() => onPatch({ options: [...(prop.options || []), { id: uid('o'), name: 'Option', color: OPTION_COLORS[(prop.options || []).length % OPTION_COLORS.length].id }] })}>+ Add option</button>
         </div>
       ) : (
-        <div className="pgdb-medit-empty">No extra settings for this type.</div>
+        <div >No extra settings for this type.</div>
       )}
     </div>
   );
   return (
-    <div className="pgdb-pop pgdb-colmenu">
-      <div className="pgdb-mname-row">
-        <span className="pgdb-mname-tic">{TYPE_ICON[prop.type]}</span>
-        <input className="pgdb-mname" autoFocus value={prop.name} onChange={(e) => onPatch({ name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') onClose(); }} />
-        <span className="pgdb-mname-info" title={`${TYPE_LABEL[prop.type]} property`}><MI k="info" /></span>
+    <div >
+      <div >
+        <span >{TYPE_ICON[prop.type]}</span>
+        <input  autoFocus value={prop.name} onChange={(e) => onPatch({ name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') onClose(); }} />
+        <span  title={`${TYPE_LABEL[prop.type]} property`}><MI k="info" /></span>
       </div>
       <Item ic="edit" label="Edit property" arrow onClick={() => setPane(pane === 'edit' ? null : 'edit')} />
       {pane === 'edit' ? optEditor() : null}
       <Item ic="type" label="Change type" cur={TYPE_LABEL[prop.type]} arrow onClick={() => setPane(pane === 'type' ? null : 'type')} />
       {pane === 'type' ? (
-        <div className="pgdb-typegrid">
-          {PROP_TYPES.map((t) => (<button type="button" key={t.value} className={`pgdb-type-opt${t.value === prop.type ? ' on' : ''}`} onClick={() => { onPatch({ type: t.value, ...(OPTION_TYPES.includes(t.value) && !prop.options ? { options: [] } : {}) }); setPane(null); }}><span className="pgdb-type-ic">{t.icon}</span>{t.label}</button>))}
+        <div >
+          {PROP_TYPES.map((t) => (<button type="button" key={t.value}  onClick={() => { onPatch({ type: t.value, ...(OPTION_TYPES.includes(t.value) && !prop.options ? { options: [] } : {}) }); setPane(null); }}><span >{t.icon}</span>{t.label}</button>))}
         </div>
       ) : null}
       <Item ic="ai" label="AI Autofill" badge="AI" arrow onClick={onAutofill} />
-      <div className="pgdb-mdiv" />
+      <div  />
       <Item ic="filter" label="Filter" onClick={onFilter} />
       <Item ic="sort" label="Sort" arrow onClick={() => setPane(pane === 'sort' ? null : 'sort')} />
       {pane === 'sort' ? (
-        <div className="pgdb-msub">
-          <button type="button" className="pgdb-msub-item" onClick={() => onSort('asc')}>↑ Ascending</button>
-          <button type="button" className="pgdb-msub-item" onClick={() => onSort('desc')}>↓ Descending</button>
+        <div >
+          <button type="button"  onClick={() => onSort('asc')}>↑ Ascending</button>
+          <button type="button"  onClick={() => onSort('desc')}>↓ Descending</button>
         </div>
       ) : null}
       <Item ic="group" label="Group" onClick={onGroup} />
       <Item ic="calc" label="Calculate" cur={calcLabel && calcLabel !== 'None' ? calcLabel : ''} arrow onClick={() => setPane(pane === 'calc' ? null : 'calc')} />
-      {pane === 'calc' ? (<div className="pgdb-calc-list">{AGGS.map((a) => (<button type="button" key={a.id} className={`pgdb-calc-opt${calcKind === a.id ? ' on' : ''}`} onClick={() => { onCalc(a.id); setPane(null); }}>{a.label}</button>))}</div>) : null}
+      {pane === 'calc' ? (<div >{AGGS.map((a) => (<button type="button" key={a.id}  onClick={() => { onCalc(a.id); setPane(null); }}>{a.label}</button>))}</div>) : null}
       <Item ic="freeze" label={frozen ? 'Unfreeze' : 'Freeze up to column'} onClick={onFreeze} />
       <Item ic="hide" label="Hide" onClick={onHide} />
       <Item ic="wrap" label={prop.wrap ? 'Unwrap content' : 'Wrap content'} onClick={() => onPatch({ wrap: !prop.wrap })} />
-      <div className="pgdb-mdiv" />
+      <div  />
       <Item ic="insLeft" label="Insert left" onClick={() => onInsert(-1)} />
       <Item ic="insRight" label="Insert right" onClick={() => onInsert(1)} />
       <Item ic="dup" label="Duplicate property" onClick={onDuplicate} />
@@ -476,34 +476,34 @@ export default function PageDatabase({ block, onChange }) {
   });
 
   return (
-    <div className="pgdb" onMouseDown={(e) => e.stopPropagation()}>
-      <input className="pgdb-title" placeholder="Untitled" value={block.dbtitle || ''} onChange={(e) => patch({ dbtitle: e.target.value })} />
-      <div className="pgdb-bar">
-        <div className="pgdb-views">
-          {VIEWS.map((v) => (<button type="button" key={v.id} className={`pgdb-view-btn${view === v.id ? ' on' : ''}`} onClick={() => patch({ view: v.id })} title={v.label}><span className="pgdb-view-ic">{v.icon}</span>{v.label}</button>))}
+    <div  onMouseDown={(e) => e.stopPropagation()}>
+      <input  placeholder="Untitled" value={block.dbtitle || ''} onChange={(e) => patch({ dbtitle: e.target.value })} />
+      <div >
+        <div >
+          {VIEWS.map((v) => (<button type="button" key={v.id}  onClick={() => patch({ view: v.id })} title={v.label}><span >{v.icon}</span>{v.label}</button>))}
         </div>
-        <div className="pgdb-tools-r">
-          {group ? <button type="button" className="pgdb-tool pgdb-tool--on" onClick={() => patch({ group: null })}>◷ Grouped ✕</button> : null}
-          {searchOpen ? <input className="pgdb-search-input" autoFocus placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => { if (!search) setSearchOpen(false); }} /> : null}
-          <button type="button" className={`pgdb-ibtn${search ? ' on' : ''}`} title="Search" onClick={() => setSearchOpen((v) => !v)}><MI k="search" /></button>
-          <div className="pgdb-tool-wrap">
-            <button type="button" className={`pgdb-ibtn${filters.length ? ' on' : ''}`} title="Filter" onClick={(e) => { setFilterAnchor(e.currentTarget); setFilterOpen((v) => !v); }}><MI k="filter" />{filters.length ? <span className="pgdb-ibtn-n">{filters.length}</span> : null}</button>
+        <div >
+          {group ? <button type="button"  onClick={() => patch({ group: null })}>◷ Grouped ✕</button> : null}
+          {searchOpen ? <input  autoFocus placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => { if (!search) setSearchOpen(false); }} /> : null}
+          <button type="button"  title="Search" onClick={() => setSearchOpen((v) => !v)}><MI k="search" /></button>
+          <div >
+            <button type="button"  title="Filter" onClick={(e) => { setFilterAnchor(e.currentTarget); setFilterOpen((v) => !v); }}><MI k="filter" />{filters.length ? <span >{filters.length}</span> : null}</button>
             {filterOpen ? <Floating anchorEl={filterAnchor} onClose={() => setFilterOpen(false)}><FilterBar filters={filters} props={props} onAdd={addFilter} onUpd={updFilter} onDel={delFilter} /></Floating> : null}
           </div>
-          <div className="pgdb-tool-wrap">
-            <button type="button" className={`pgdb-ibtn${sorts.length ? ' on' : ''}`} title="Sort" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'sort' ? null : 'sort'); }}><MI k="sort" /></button>
+          <div >
+            <button type="button"  title="Sort" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'sort' ? null : 'sort'); }}><MI k="sort" /></button>
             {tool === 'sort' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><SortMenu props={props} sorts={sorts} onSet={(s) => { patch({ sorts: s ? [s] : [] }); setTool(null); }} /></Floating> : null}
           </div>
-          <button type="button" className="pgdb-ibtn" title="Automations" onClick={() => toast('Automations are coming soon ⚡', { type: 'info' })}><MI k="bolt" /></button>
-          <div className="pgdb-tool-wrap">
-            <button type="button" className="pgdb-ibtn pgdb-ibtn--ai" title="AI autofill a column" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'ai' ? null : 'ai'); }}><MI k="ai" /></button>
+          <button type="button"  title="Automations" onClick={() => toast('Automations are coming soon ⚡', { type: 'info' })}><MI k="bolt" /></button>
+          <div >
+            <button type="button"  title="AI autofill a column" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'ai' ? null : 'ai'); }}><MI k="ai" /></button>
             {tool === 'ai' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><AiMenu props={props} onPick={(p) => { runAutofill(p); setTool(null); }} /></Floating> : null}
           </div>
-          <div className="pgdb-tool-wrap">
-            <button type="button" className={`pgdb-ibtn${hidden.size ? ' on' : ''}`} title="Properties" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'props' ? null : 'props'); }}><MI k="settings" /></button>
+          <div >
+            <button type="button"  title="Properties" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'props' ? null : 'props'); }}><MI k="settings" /></button>
             {tool === 'props' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><PropsMenu props={props} hidden={hidden} onToggle={(id) => setHidden((h) => { const n = new Set(h); if (n.has(id)) n.delete(id); else n.add(id); return n; })} /></Floating> : null}
           </div>
-          <button type="button" className="pgdb-tool pgdb-tool--new" onClick={() => addRow()}><MI k="plus" /> New</button>
+          <button type="button"  onClick={() => addRow()}><MI k="plus" /> New</button>
         </div>
       </div>
 
@@ -519,7 +519,7 @@ export default function PageDatabase({ block, onChange }) {
 
       {openRowId ? <RowModal row={rows.find((r) => r.id === openRowId)} props={props} titleProp={titleProp} onClose={() => setOpenRowId(null)} onSetCell={(pid, v) => setCell(openRowId, pid, v)} onAddOption={addOption} /> : null}
 
-      {showHidden && hidden.size ? (<div className="pgdb-hidden-bar">{[...hidden].map((id) => { const p = props.find((x) => x.id === id); return p ? <button type="button" key={id} className="pgdb-hidden-chip" onClick={() => setHidden((h) => { const n = new Set(h); n.delete(id); return n; })}>Show “{p.name}”</button> : null; })}</div>) : null}
+      {showHidden && hidden.size ? (<div >{[...hidden].map((id) => { const p = props.find((x) => x.id === id); return p ? <button type="button" key={id}  onClick={() => setHidden((h) => { const n = new Set(h); n.delete(id); return n; })}>Show “{p.name}”</button> : null; })}</div>) : null}
     </div>
   );
 }
@@ -530,17 +530,17 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
   if (!row) return null;
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <div className="pgdb-modal-scrim" onMouseDown={onClose}>
-      <div className="pgdb-modal" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-        <div className="pgdb-modal-hd">
-          <input className="pgdb-modal-title" value={(row.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => onSetCell(titleProp.id, e.target.value)} autoFocus />
-          <button className="pgdb-modal-x" onClick={onClose} aria-label="Close">✕</button>
+    <div  onMouseDown={onClose}>
+      <div  onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div >
+          <input  value={(row.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => onSetCell(titleProp.id, e.target.value)} autoFocus />
+          <button  onClick={onClose} aria-label="Close">✕</button>
         </div>
-        <div className="pgdb-modal-body">
+        <div >
           {props.filter((p) => p.id !== titleProp.id).map((p) => (
-            <div className="pgdb-modal-field" key={p.id}>
-              <span className="pgdb-modal-key"><span className="pgdb-modal-key-ic">{TYPE_ICON[p.type]}</span>{p.name}</span>
-              <div className="pgdb-modal-val"><Cell prop={p} props={props} row={row} wrap onSet={(v) => onSetCell(p.id, v)} onAddOption={(o) => onAddOption(p.id, o)} /></div>
+            <div  key={p.id}>
+              <span ><span >{TYPE_ICON[p.type]}</span>{p.name}</span>
+              <div ><Cell prop={p} props={props} row={row} wrap onSet={(v) => onSetCell(p.id, v)} onAddOption={(o) => onAddOption(p.id, o)} /></div>
             </div>
           ))}
         </div>
@@ -554,22 +554,22 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
 function FilterBar({ filters, props, onAdd, onUpd, onDel }) {
   const [pick, setPick] = useState(false);
   return (
-    <div className="pgdb-pop pgdb-filterbar">
-      <div className="pgdb-filter-hd">Filters</div>
-      {filters.length === 0 ? <div className="pgdb-filter-empty">No filters yet</div> : null}
+    <div >
+      <div >Filters</div>
+      {filters.length === 0 ? <div >No filters yet</div> : null}
       {filters.map((f) => { const p = props.find((x) => x.id === f.propId); if (!p) return null; const ops = OPS_BY_KIND[kindOf(p.type)]; const needsVal = !['empty', 'not_empty', 'is_checked', 'is_unchecked'].includes(f.op); return (
-        <div className="pgdb-filter-row" key={f.id}>
-          <span className="pgdb-filter-prop">{p.name}</span>
-          <select className="pgdb-filter-op" value={f.op} onChange={(e) => onUpd(f.id, { op: e.target.value })}>{ops.map((o) => <option key={o} value={o}>{OP_LABEL[o]}</option>)}</select>
+        <div  key={f.id}>
+          <span >{p.name}</span>
+          <select  value={f.op} onChange={(e) => onUpd(f.id, { op: e.target.value })}>{ops.map((o) => <option key={o} value={o}>{OP_LABEL[o]}</option>)}</select>
           {needsVal ? (OPTION_TYPES.includes(p.type)
-            ? <select className="pgdb-filter-val" value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })}><option value="">…</option>{(p.options || []).map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}</select>
-            : <input className="pgdb-filter-val" type={p.type === 'number' ? 'number' : p.type === 'date' ? 'date' : 'text'} value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })} placeholder="value" />) : null}
-          <button type="button" className="pgdb-filter-x" onClick={() => onDel(f.id)}>×</button>
+            ? <select  value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })}><option value="">…</option>{(p.options || []).map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}</select>
+            : <input  type={p.type === 'number' ? 'number' : p.type === 'date' ? 'date' : 'text'} value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })} placeholder="value" />) : null}
+          <button type="button"  onClick={() => onDel(f.id)}>×</button>
         </div>
       ); })}
-      <div className="pgdb-filter-add-wrap">
-        <button type="button" className="pgdb-filter-add" onClick={() => setPick((v) => !v)}>+ Add filter</button>
-        {pick ? <div className="pgdb-filter-pick">{props.map((p) => <button type="button" key={p.id} onClick={() => { onAdd(p.id); setPick(false); }}><span className="pgdb-type-ic">{TYPE_ICON[p.type]}</span>{p.name}</button>)}</div> : null}
+      <div >
+        <button type="button"  onClick={() => setPick((v) => !v)}>+ Add filter</button>
+        {pick ? <div >{props.map((p) => <button type="button" key={p.id} onClick={() => { onAdd(p.id); setPick(false); }}><span >{TYPE_ICON[p.type]}</span>{p.name}</button>)}</div> : null}
       </div>
     </div>
   );
@@ -579,15 +579,15 @@ function FilterBar({ filters, props, onAdd, onUpd, onDel }) {
 function SortMenu({ props, sorts, onSet }) {
   const cur = sorts[0];
   return (
-    <div className="pgdb-pop pgdb-toolmenu">
-      <div className="pgdb-toolmenu-hd">Sort by</div>
+    <div >
+      <div >Sort by</div>
       {props.map((p) => {
         const active = cur && cur.propId === p.id;
         return (
-          <button type="button" key={p.id} className="pgdb-toolmenu-item" onClick={() => onSet(active && cur.dir === 'asc' ? { propId: p.id, dir: 'desc' } : active && cur.dir === 'desc' ? null : { propId: p.id, dir: 'asc' })}>
-            <span className="pgdb-toolmenu-ic">{TYPE_ICON[p.type]}</span>
-            <span className="pgdb-mi-lbl">{p.name}</span>
-            {active ? <span className="pgdb-toolmenu-dir">{cur.dir === 'asc' ? '↑ Asc' : '↓ Desc'}</span> : null}
+          <button type="button" key={p.id}  onClick={() => onSet(active && cur.dir === 'asc' ? { propId: p.id, dir: 'desc' } : active && cur.dir === 'desc' ? null : { propId: p.id, dir: 'asc' })}>
+            <span >{TYPE_ICON[p.type]}</span>
+            <span >{p.name}</span>
+            {active ? <span >{cur.dir === 'asc' ? '↑ Asc' : '↓ Desc'}</span> : null}
           </button>
         );
       })}
@@ -596,13 +596,13 @@ function SortMenu({ props, sorts, onSet }) {
 }
 function PropsMenu({ props, hidden, onToggle }) {
   return (
-    <div className="pgdb-pop pgdb-toolmenu">
-      <div className="pgdb-toolmenu-hd">Properties</div>
+    <div >
+      <div >Properties</div>
       {props.map((p) => (
-        <button type="button" key={p.id} className="pgdb-toolmenu-item" onClick={() => onToggle(p.id)}>
-          <span className="pgdb-toolmenu-ic">{TYPE_ICON[p.type]}</span>
-          <span className="pgdb-mi-lbl">{p.name}</span>
-          <span className={`pgdb-toolmenu-eye${hidden.has(p.id) ? ' off' : ''}`}><MI k="hide" /></span>
+        <button type="button" key={p.id}  onClick={() => onToggle(p.id)}>
+          <span >{TYPE_ICON[p.type]}</span>
+          <span >{p.name}</span>
+          <span ><MI k="hide" /></span>
         </button>
       ))}
     </div>
@@ -611,13 +611,13 @@ function PropsMenu({ props, hidden, onToggle }) {
 function AiMenu({ props, onPick }) {
   const fillable = props.filter((p) => !READONLY_TYPES.includes(p.type));
   return (
-    <div className="pgdb-pop pgdb-toolmenu">
-      <div className="pgdb-toolmenu-hd">✦ AI — autofill a column</div>
+    <div >
+      <div >✦ AI — autofill a column</div>
       {fillable.length ? fillable.map((p) => (
-        <button type="button" key={p.id} className="pgdb-toolmenu-item" onClick={() => onPick(p)}>
-          <span className="pgdb-toolmenu-ic">{TYPE_ICON[p.type]}</span><span className="pgdb-mi-lbl">{p.name}</span>
+        <button type="button" key={p.id}  onClick={() => onPick(p)}>
+          <span >{TYPE_ICON[p.type]}</span><span >{p.name}</span>
         </button>
-      )) : <div className="pgdb-medit-empty" style={{ padding: '6px 9px' }}>No fillable columns</div>}
+      )) : <div  >No fillable columns</div>}
     </div>
   );
 }
@@ -631,62 +631,62 @@ function TableView({ visibleProps, props, viewRows, group, calc, freeze, sortDir
     <thead><tr>
       {visibleProps.map((p, i) => {
         const isFroz = freeze > 0 && i < freeze;
-        return (<th key={p.id} className={`pgdb-th${isFroz ? ' pgdb-froz' : ''}`} style={isFroz ? { left: frozenLeft(i), width: p.width || 168 } : (p.width ? { width: p.width } : undefined)}>
-          <button type="button" className="pgdb-th-btn" onClick={(e) => { setColAnchor(e.currentTarget); setMenuFor(menuFor === p.id ? null : p.id); }}>
-            <span className="pgdb-th-ic">{TYPE_ICON[p.type]}</span><span className="pgdb-th-name">{p.name}</span>
-            {busyAI === p.id ? <span className="pgdb-th-spin" /> : null}
-            {sortDir(p.id) ? <span className="pgdb-th-sort">{sortDir(p.id) === 'asc' ? '↑' : '↓'}</span> : null}
-            <span className="pgdb-th-caret"><Caret /></span>
+        return (<th key={p.id}  >
+          <button type="button"  onClick={(e) => { setColAnchor(e.currentTarget); setMenuFor(menuFor === p.id ? null : p.id); }}>
+            <span >{TYPE_ICON[p.type]}</span><span >{p.name}</span>
+            {busyAI === p.id ? <span  /> : null}
+            {sortDir(p.id) ? <span >{sortDir(p.id) === 'asc' ? '↑' : '↓'}</span> : null}
+            <span ><Caret /></span>
           </button>
           {menuFor === p.id ? <Floating anchorEl={colAnchor} onClose={() => setMenuFor(null)}><ColMenu {...colMenuProps(p, i)} /></Floating> : null}
         </th>);
       })}
-      <th className="pgdb-th pgdb-th-add"><button type="button" className="pgdb-addcol" onClick={addProp} title="Add property">+</button></th>
+      <th ><button type="button"  onClick={addProp} title="Add property">+</button></th>
     </tr></thead>
   );
   const Row = (r) => (
-    <tr key={r.id} className="pgdb-tr">
+    <tr key={r.id} >
       {visibleProps.map((p, i) => { const isFroz = freeze > 0 && i < freeze; const isTitle = i === 0; return (
-        <td key={p.id} className={`pgdb-td${isFroz ? ' pgdb-froz' : ''}`} style={isFroz ? { left: frozenLeft(i), width: p.width || 168 } : undefined}>
-          <div className="pgdb-cellwrap">
+        <td key={p.id}  >
+          <div >
             <Cell prop={p} props={props} row={r} wrap={p.wrap} onSet={(v) => setCell(r.id, p.id, v)} onAddOption={(o) => addOption(p.id, o)} />
-            {isTitle ? <button type="button" className="pgdb-row-open" title="Open as page" onClick={() => onOpenRow(r.id)}><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 3h7v7M13 3 7 9M11 9v4H3V5h4" /></svg></button> : null}
+            {isTitle ? <button type="button"  title="Open as page" onClick={() => onOpenRow(r.id)}><></></button> : null}
           </div>
         </td>
       ); })}
-      <td className="pgdb-td pgdb-td-row-x">
-        <div className="pgdb-row-actions">
-          <button type="button" className="pgdb-rowact" onClick={() => dupRow(r.id)} title="Duplicate row">⧉</button>
-          <button type="button" className="pgdb-rowdel" onClick={() => delRow(r.id)} title="Delete row">×</button>
+      <td >
+        <div >
+          <button type="button"  onClick={() => dupRow(r.id)} title="Duplicate row">⧉</button>
+          <button type="button"  onClick={() => delRow(r.id)} title="Delete row">×</button>
         </div>
       </td>
     </tr>
   );
   const Footer = () => (Object.values(calc).some((v) => v && v !== 'none') ? (
-    <tfoot><tr>{visibleProps.map((p) => <td key={p.id} className="pgdb-tf">{calc[p.id] && calc[p.id] !== 'none' ? <span className="pgdb-tf-v">{aggregate(calc[p.id], p, props, viewRows)}<span className="pgdb-tf-k"> {(AGGS.find((a) => a.id === calc[p.id]) || {}).label}</span></span> : null}</td>)}<td /></tr></tfoot>
+    <tfoot><tr>{visibleProps.map((p) => <td key={p.id} >{calc[p.id] && calc[p.id] !== 'none' ? <span >{aggregate(calc[p.id], p, props, viewRows)}<span > {(AGGS.find((a) => a.id === calc[p.id]) || {}).label}</span></span> : null}</td>)}<td /></tr></tfoot>
   ) : null);
 
   const groups = group ? (() => { const m = new Map(); for (const r of viewRows) { const k = cellText(groupProp, props, r) || '∅'; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return [...m.entries()]; })() : null;
 
   return (
     <>
-      <div className="pgdb-scroll">
+      <div >
         {groups ? groups.map(([k, grows]) => (
-          <div className="pgdb-group" key={k}>
-            <div className="pgdb-group-hd"><span className="pgdb-group-name">{k === '∅' ? 'No ' + groupProp.name : k}</span><span className="pgdb-group-n">{grows.length}</span></div>
-            <table className="pgdb-table">{Header()}<tbody>{grows.map(Row)}</tbody></table>
+          <div  key={k}>
+            <div ><span >{k === '∅' ? 'No ' + groupProp.name : k}</span><span >{grows.length}</span></div>
+            <table >{Header()}<tbody>{grows.map(Row)}</tbody></table>
           </div>
         )) : (
-          <table className="pgdb-table">{Header()}<tbody>
+          <table >{Header()}<tbody>
             {viewRows.length ? viewRows.map(Row) : (
-              <tr><td className="pgdb-empty-cell" colSpan={visibleProps.length + 1}>
-                <div className="pgdb-empty-state"><span className="pgdb-empty-ic">▦</span><span>No records yet</span><button type="button" onClick={() => addRow()}>+ Add a row</button></div>
+              <tr><td  colSpan={visibleProps.length + 1}>
+                <div ><span >▦</span><span>No records yet</span><button type="button" onClick={() => addRow()}>+ Add a row</button></div>
               </td></tr>
             )}
           </tbody>{Footer()}</table>
         )}
       </div>
-      <button type="button" className="pgdb-addrow" onClick={() => addRow()}>+ New row</button>
+      <button type="button"  onClick={() => addRow()}>+ New row</button>
     </>
   );
 }
@@ -697,25 +697,25 @@ function BoardView({ block, props, viewRows, titleProp, patch, addRow, setCell }
   const gp = props.find((p) => p.id === groupId);
   const [drag, setDrag] = useState(null);
   if (!gp || !OPTION_TYPES.includes(gp.type)) {
-    return (<div className="pgdb-board-empty">Board needs a <b>Select</b> or <b>Status</b> property. {props.length ? <button type="button" className="pgdb-tool" onClick={() => { const np = { id: uid('c'), name: 'Status', type: 'status', options: [] }; patch({ props: [...props, np], boardGroup: np.id }); }}>+ Add Status</button> : null}</div>);
+    return (<div >Board needs a <b>Select</b> or <b>Status</b> property. {props.length ? <button type="button"  onClick={() => { const np = { id: uid('c'), name: 'Status', type: 'status', options: [] }; patch({ props: [...props, np], boardGroup: np.id }); }}>+ Add Status</button> : null}</div>);
   }
   const cols = [...(gp.options || []).map((o) => ({ id: o.id, name: o.name, color: o.color })), { id: '', name: `No ${gp.name}`, color: 'gray' }];
   const cardOf = () => props.filter((p) => p.id !== titleProp.id && p.id !== groupId).slice(0, 4);
   return (
-    <div className="pgdb-board">
+    <div >
       {cols.map((c) => {
         const cr = viewRows.filter((r) => (gp.type === 'multi_select' ? (Array.isArray((r.cells || {})[groupId]) ? (r.cells || {})[groupId].includes(c.id) : !c.id) : ((r.cells || {})[groupId] || '') === c.id));
         return (
-          <div className="pgdb-board-col" key={c.id || 'none'} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) { setCell(drag, groupId, gp.type === 'multi_select' ? (c.id ? [c.id] : []) : c.id); setDrag(null); } }}>
-            <div className="pgdb-board-hd"><span className="pgdb-pill" style={{ background: `${colorHex(c.color)}28`, color: colorHex(c.color) }}>{c.name}</span><span className="pgdb-board-n">{cr.length}</span></div>
-            <div className="pgdb-board-cards">
+          <div  key={c.id || 'none'} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) { setCell(drag, groupId, gp.type === 'multi_select' ? (c.id ? [c.id] : []) : c.id); setDrag(null); } }}>
+            <div ><span  >{c.name}</span><span >{cr.length}</span></div>
+            <div >
               {cr.map((r) => (
-                <div className="pgdb-card" key={r.id} draggable onDragStart={() => setDrag(r.id)} onDragEnd={() => setDrag(null)}>
-                  <input className="pgdb-card-title" value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
-                  <div className="pgdb-card-meta">{cardOf(r).map((p) => { const t = cellText(p, props, r); return t ? <span className="pgdb-card-prop" key={p.id}>{t}</span> : null; })}</div>
+                <div  key={r.id} draggable onDragStart={() => setDrag(r.id)} onDragEnd={() => setDrag(null)}>
+                  <input  value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
+                  <div >{cardOf(r).map((p) => { const t = cellText(p, props, r); return t ? <span  key={p.id}>{t}</span> : null; })}</div>
                 </div>
               ))}
-              <button type="button" className="pgdb-board-add" onClick={() => addRow(c.id ? { [groupId]: gp.type === 'multi_select' ? [c.id] : c.id } : {})}>+ New</button>
+              <button type="button"  onClick={() => addRow(c.id ? { [groupId]: gp.type === 'multi_select' ? [c.id] : c.id } : {})}>+ New</button>
             </div>
           </div>
         );
@@ -729,18 +729,18 @@ function CardsView({ grid, props, viewRows, titleProp, setCell, addRow, onOpenRo
   const meta = (r) => props.filter((p) => p.id !== titleProp.id).slice(0, grid ? 5 : 6).map((p) => ({ p, t: cellText(p, props, r) })).filter((x) => x.t);
   return (
     <>
-      <div className={grid ? 'pgdb-gallery' : 'pgdb-list'}>
+      <div >
         {viewRows.map((r) => (
-          <div className={grid ? 'pgdb-gcard' : 'pgdb-litem'} key={r.id}>
-            <div className="pgdb-card-titlerow">
-              <input className="pgdb-card-title" value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
-              {onOpenRow ? <button type="button" className="pgdb-row-open" title="Open as page" onClick={() => onOpenRow(r.id)}><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 3h7v7M13 3 7 9M11 9v4H3V5h4" /></svg></button> : null}
+          <div  key={r.id}>
+            <div >
+              <input  value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
+              {onOpenRow ? <button type="button"  title="Open as page" onClick={() => onOpenRow(r.id)}><></></button> : null}
             </div>
-            <div className="pgdb-card-meta">{meta(r).map(({ p, t }) => <span className="pgdb-card-prop" key={p.id}><span className="pgdb-card-prop-k">{p.name}</span> {t}</span>)}</div>
+            <div >{meta(r).map(({ p, t }) => <span  key={p.id}><span >{p.name}</span> {t}</span>)}</div>
           </div>
         ))}
       </div>
-      <button type="button" className="pgdb-addrow" onClick={() => addRow()}>+ New row</button>
+      <button type="button"  onClick={() => addRow()}>+ New row</button>
     </>
   );
 }

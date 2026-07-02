@@ -1,13 +1,5 @@
 'use client';
-// Activity log — re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only
-// presentation swapped). Adopts app3's Activity design language: `.phead` header, `.eyebrow`,
-// `.metric__*` stat block, atmos Search / Button / IconButton / Chip / EmptyState / Spinner,
-// mono instruments, hairline timeline rows, real user Avatars (via UserAvatar) + integration
-// BrandLogos. Structural layout containers (.act-*) kept in activity.css; visual element classes
-// swapped to atmos. Scoped under `.atmos-ui`. One accent (orange) = the live "just now" nothing;
-// active filter = `--fill-2` fill + ink (NOT orange).
 import { useState, useEffect, useCallback, useRef } from 'react';
-import './activity.css';
 import { getActivity } from '@/lib/activityApi';
 import UserAvatar from '@/components/UserAvatar';
 import { Button, IconButton, Chip, Icon, Search, Spinner, EmptyState } from '@/components/atmos-ui';
@@ -189,18 +181,18 @@ export default function ActivityLog() {
   const lastTs = events[0]?.ts;
 
   return (
-    <div className="atmos-ui act-page">
+    <div >
       {/* Header — .phead: neutral eyebrow, medium heading, mono sub-count */}
-      <div className="act-head phead">
-        <div className="phead__title">
-          <div className="eyebrow">Workspace</div>
+      <div >
+        <div >
+          <div >Workspace</div>
           <h1>Activity log</h1>
-          <div className="phead__sub">
+          <div >
             <span>A complete, time-stamped trail of everything happening in this workspace.</span>
-            {total ? <><span>·</span><span className="num">{total.toLocaleString()}</span><span>{total === 1 ? 'event' : 'events'}</span></> : null}
+            {total ? <><span>·</span><span >{total.toLocaleString()}</span><span>{total === 1 ? 'event' : 'events'}</span></> : null}
           </div>
         </div>
-        <div className="row gap1 none">
+        <div >
           <IconButton
             variant="ghost" size="sm"
             icon={refreshing ? <Spinner size={14} /> : 'refresh'}
@@ -213,7 +205,7 @@ export default function ActivityLog() {
       </div>
 
       {/* Search — full width, atmos Search primitive */}
-      <div className="act-search">
+      <div >
         <Search
           placeholder="Search activity — people, actions, details…"
           value={q}
@@ -221,24 +213,24 @@ export default function ActivityLog() {
         />
         {q && (
           <IconButton
-            className="act-search-clear" variant="ghost" size="sm" icon="x"
+             variant="ghost" size="sm" icon="x"
             title="Clear" aria-label="Clear search" onClick={() => setQ('')}
           />
         )}
       </div>
 
       {/* Full-width overview: the feed (main) + a summary / filter rail */}
-      <div className="act-grid">
-        <div className="act-main">
+      <div >
+        <div >
           {loading ? (
-            <div className="act-feed">
-              {[0, 1, 2, 3, 4, 5].map((i) => <div className="act-skel skel" key={i} style={{ animationDelay: `${i * 70}ms` }} />)}
+            <div >
+              {[0, 1, 2, 3, 4, 5].map((i) => <div  key={i}  />)}
             </div>
           ) : error ? (
-            <div className="act-error">
+            <div >
               <Icon name="flag" size={20} />
-              <div><b>Couldn’t load the activity log.</b><div className="act-error-msg">{error}</div></div>
-              <Button size="sm" className="none" onClick={() => load()}>Try again</Button>
+              <div><b>Couldn’t load the activity log.</b><div >{error}</div></div>
+              <Button size="sm"  onClick={() => load()}>Try again</Button>
             </div>
           ) : events.length === 0 ? (
             <EmptyState
@@ -250,61 +242,61 @@ export default function ActivityLog() {
                 : 'As you and your team work — chats, investigations, syncs, scrapes — every action shows up here in detail.'}
             </EmptyState>
           ) : (
-            <div className="act-feed">
+            <div >
               {groups.map((g) => (
-                <section className="act-day" key={g.key}>
-                  <div className="act-day-head">
-                    <span className="act-day-label eyebrow">{g.label}</span>
-                    <span className="act-day-rule" />
-                    <span className="act-day-count mono faint">{g.items.length}</span>
+                <section  key={g.key}>
+                  <div >
+                    <span >{g.label}</span>
+                    <span  />
+                    <span >{g.items.length}</span>
                   </div>
-                  <ol className="act-list">
+                  <ol >
                     {g.items.map((e) => <Row key={e.id} e={e} />)}
                   </ol>
                 </section>
               ))}
 
               {hasMore && (
-                <div className="act-more">
+                <div >
                   <Button size="sm" onClick={loadMore} disabled={loadingMore}>
                     {loadingMore ? 'Loading…' : 'Load more'}
                   </Button>
                 </div>
               )}
               {!hasMore && events.length > PAGE && (
-                <div className="act-end eyebrow">You’ve reached the beginning.</div>
+                <div >You’ve reached the beginning.</div>
               )}
             </div>
           )}
         </div>
 
         {/* Right rail: summary + filter-by-type */}
-        <aside className="act-aside">
-          <div className="act-card act-card--dark">
-            <div className="act-card-title eyebrow">Overview</div>
-            <div className="act-stats">
-              <div className="act-stat metric">
-                <div className="metric__value">{(total || 0).toLocaleString()}</div>
-                <div className="metric__label">{total === 1 ? 'Event' : 'Events'}</div>
+        <aside >
+          <div >
+            <div >Overview</div>
+            <div >
+              <div >
+                <div >{(total || 0).toLocaleString()}</div>
+                <div >{total === 1 ? 'Event' : 'Events'}</div>
               </div>
-              <div className="act-stat metric">
-                <div className="metric__value">{people || 0}</div>
-                <div className="metric__label">{people === 1 ? 'Person' : 'People'}</div>
+              <div >
+                <div >{people || 0}</div>
+                <div >{people === 1 ? 'Person' : 'People'}</div>
               </div>
             </div>
-            {lastTs && <div className="act-laststat faint">Last activity <span className="mono">{relTime(lastTs)}</span></div>}
+            {lastTs && <div >Last activity <span >{relTime(lastTs)}</span></div>}
           </div>
 
-          <div className="act-card">
-            <div className="act-card-title eyebrow">Filter by type</div>
-            <div className="act-filters">
+          <div >
+            <div >Filter by type</div>
+            <div >
               {pills.map((p) => {
                 const active = cat === p.key;
                 return (
-                  <button key={p.key} className={`act-filter${active ? ' act-filter--active' : ''}`} onClick={() => setCat(p.key)}>
-                    <span className="act-filter-ico"><Icon name={p.icon} size={16} /></span>
-                    <span className="act-filter-label">{p.label}</span>
-                    <span className="act-filter-count mono">{p.count}</span>
+                  <button key={p.key}  onClick={() => setCat(p.key)}>
+                    <span ><Icon name={p.icon} size={16} /></span>
+                    <span >{p.label}</span>
+                    <span >{p.count}</span>
                   </button>
                 );
               })}
@@ -322,8 +314,7 @@ function BrandLogo({ icon }) {
   const [bad, setBad] = useState(false);
   if (bad) return null;
   return (
-    <img className="act-node-img" src={`https://api.iconify.design/logos:${icon}.svg`}
-         alt="" loading="lazy" onError={() => setBad(true)} />
+    <></>
   );
 }
 
@@ -340,30 +331,30 @@ function Row({ e }) {
   if (meta.include_paid) chips.push('incl. paid');
 
   return (
-    <li className="act-row">
-      <div className="act-rail">
+    <li >
+      <div >
         {brand ? (
-          <span className="act-node act-node--brand"><BrandLogo icon={brand} /></span>
+          <span ><BrandLogo icon={brand} /></span>
         ) : (
-          <span className="act-node act-node--icon">
+          <span >
             <Icon name={iconOf(e)} size={16} />
           </span>
         )}
       </div>
-      <div className="act-body">
-        <div className="act-line">
+      <div >
+        <div >
           <UserAvatar user={{ id: actor.id, name: actor.name, email: actor.email, avatar: actor.avatar }}
-            size={24} title={actor.name} className="act-avatar" style={{ borderRadius: '50%' }} />
-          <span className="act-text">
-            <b className="act-actor">{actor.name || 'Someone'}</b>{' '}
-            <span className="act-action muted">{lowerFirst(e.title)}</span>
+            size={24} title={actor.name}   />
+          <span >
+            <b >{actor.name || 'Someone'}</b>{' '}
+            <span >{lowerFirst(e.title)}</span>
           </span>
-          <span className="act-time mono faint" title={absTime(e.ts)}>{relTime(e.ts)}</span>
+          <span  title={absTime(e.ts)}>{relTime(e.ts)}</span>
         </div>
         {(e.detail || chips.length > 0) && (
-          <div className="act-detail">
-            {e.detail && <span className="act-detail-text">{e.detail}</span>}
-            {chips.map((ch, i) => <Chip mono key={i} className="act-chip">{ch}</Chip>)}
+          <div >
+            {e.detail && <span >{e.detail}</span>}
+            {chips.map((ch, i) => <Chip mono key={i} >{ch}</Chip>)}
           </div>
         )}
       </div>

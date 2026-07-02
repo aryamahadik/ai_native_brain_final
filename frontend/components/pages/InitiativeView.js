@@ -86,18 +86,18 @@ export default function InitiativeView({ block, onChange }) {
   if (picking) {
     const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
     return (
-      <div className="piv-pick" ref={pickRef}>
-        <div className="piv-pick-hd"><span className="piv-pick-ic">🎯</span> Map an initiative</div>
-        <input className="piv-pick-search" autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="piv-pick-list">
-          {items === null ? <div className="piv-pick-empty">Loading…</div>
-            : filtered.length === 0 ? <div className="piv-pick-empty">No initiatives yet. Create one from a completed investigation.</div>
+      <div  ref={pickRef}>
+        <div ><span >🎯</span> Map an initiative</div>
+        <input  autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div >
+          {items === null ? <div >Loading…</div>
+            : filtered.length === 0 ? <div >No initiatives yet. Create one from a completed investigation.</div>
               : filtered.map((it) => (
-                <button type="button" key={it.id} className="piv-pick-opt" onClick={() => choose(it)}>
-                  <span className="piv-pick-ic">🎯</span>
-                  <span className="piv-pick-main">
-                    <span className="piv-pick-label">{it.label}</span>
-                    {it.sub ? <span className="piv-pick-sub">{it.sub}{it.signals ? ` · ${fmt(it.signals)} signals` : ''}</span> : null}
+                <button type="button" key={it.id}  onClick={() => choose(it)}>
+                  <span >🎯</span>
+                  <span >
+                    <span >{it.label}</span>
+                    {it.sub ? <span >{it.sub}{it.signals ? ` · ${fmt(it.signals)} signals` : ''}</span> : null}
                   </span>
                 </button>
               ))}
@@ -107,28 +107,28 @@ export default function InitiativeView({ block, onChange }) {
   }
 
   // ── LOADING / ERROR / GONE ──
-  if (state === 'loading' && !data) return <div className="piv piv-skel"><div className="piv-skel-row" /><div className="piv-skel-row" /><div className="piv-skel-row short" /></div>;
+  if (state === 'loading' && !data) return <div ><div  /><div  /><div  /></div>;
   if (state === 'gone') {
     return (
-      <div className="piv piv-missing">
-        <span className="piv-missing-ic">🎯</span>
-        <div className="piv-missing-main">
-          <div className="piv-missing-t">{block.label || 'This initiative'} is no longer available</div>
-          <div className="piv-missing-s">It may have been deleted.</div>
+      <div >
+        <span >🎯</span>
+        <div >
+          <div >{block.label || 'This initiative'} is no longer available</div>
+          <div >It may have been deleted.</div>
         </div>
-        {onChange ? <button type="button" className="piv-missing-btn" onClick={() => setPicking(true)}>Pick another</button> : null}
+        {onChange ? <button type="button"  onClick={() => setPicking(true)}>Pick another</button> : null}
       </div>
     );
   }
   if (state === 'error' && !data) {
     return (
-      <div className="piv piv-missing">
-        <span className="piv-missing-ic">⚠️</span>
-        <div className="piv-missing-main">
-          <div className="piv-missing-t">Couldn’t load {block.label || 'this initiative'}</div>
-          <div className="piv-missing-s">The server may be starting up.</div>
+      <div >
+        <span >⚠️</span>
+        <div >
+          <div >Couldn’t load {block.label || 'this initiative'}</div>
+          <div >The server may be starting up.</div>
         </div>
-        <button type="button" className="piv-missing-btn" onClick={load}>Retry</button>
+        <button type="button"  onClick={load}>Retry</button>
       </div>
     );
   }
@@ -148,45 +148,45 @@ export default function InitiativeView({ block, onChange }) {
   const showOutcome = (ev.succeeded || 0) > 0 || (ev.failed || 0) > 0;
 
   return (
-    <div className="piv">
+    <div >
       {/* header */}
-      <div className="piv-head">
-        <span className="piv-head-ic">🎯</span>
-        <div className="piv-head-main">
-          <div className="piv-head-name">{data.name}</div>
-          <div className="piv-head-badges">
-            {data.stage ? <span className={`piv-badge piv-stage piv-stage--${data.stage}`}>{STAGE_LABEL[data.stage] || data.stage}</span> : null}
-            {data.category ? <span className="piv-badge">{CAT_LABEL[data.category] || data.category}</span> : null}
-            {data.impact ? <span className={`piv-badge piv-impact piv-impact--${data.impact}`}>{data.impact} impact</span> : null}
+      <div >
+        <span >🎯</span>
+        <div >
+          <div >{data.name}</div>
+          <div >
+            {data.stage ? <span >{STAGE_LABEL[data.stage] || data.stage}</span> : null}
+            {data.category ? <span >{CAT_LABEL[data.category] || data.category}</span> : null}
+            {data.impact ? <span >{data.impact} impact</span> : null}
           </div>
         </div>
-        {onChange ? <button type="button" className="piv-change" title="Map a different initiative" onClick={() => setPicking(true)}>Change</button> : null}
+        {onChange ? <button type="button"  title="Map a different initiative" onClick={() => setPicking(true)}>Change</button> : null}
       </div>
 
       {/* key metrics */}
-      <div className="piv-metrics">
-        <div className="piv-metric">
-          <div className="piv-metric-n">{fmt(data.signals_total)}</div>
-          <div className="piv-metric-l">Signals</div>
+      <div >
+        <div >
+          <div >{fmt(data.signals_total)}</div>
+          <div >Signals</div>
         </div>
-        <div className="piv-metric">
-          <div className="piv-metric-n">{fmt(ev.total)}</div>
-          <div className="piv-metric-l">Events</div>
+        <div >
+          <div >{fmt(ev.total)}</div>
+          <div >Events</div>
         </div>
-        <div className="piv-metric">
-          <div className="piv-metric-n">{fmt((data.integrations || []).length || byInteg.length)}</div>
-          <div className="piv-metric-l">Integrations</div>
+        <div >
+          <div >{fmt((data.integrations || []).length || byInteg.length)}</div>
+          <div >Integrations</div>
         </div>
-        <div className="piv-metric piv-metric--conf">
-          <div className={`piv-metric-n piv-conf--${tone}`}>{pct}%</div>
-          <div className="piv-metric-l">Confidence</div>
-          <div className="piv-confbar"><span className={`piv-confbar-fill piv-conf--${tone}`} style={{ width: `${pct}%` }} /></div>
+        <div >
+          <div >{pct}%</div>
+          <div >Confidence</div>
+          <div ><span   /></div>
         </div>
       </div>
 
       {/* problem statement — who / what / when / impact (the stored schema) */}
       {hasProblem ? (
-        <div className="piv-problem">
+        <div >
           {[['Who', ps.who], ['What', ps.what], ['When', ps.when], ['Impact', ps.impact]]
             .filter(([, v]) => v).map(([k, v]) => <p key={k}><b>{k}</b> {v}</p>)}
         </div>
@@ -194,21 +194,21 @@ export default function InitiativeView({ block, onChange }) {
 
       {/* signals by integration — the core "counts by category" */}
       {byInteg.length ? (
-        <div className="piv-sect">
-          <div className="piv-sect-t">Signals by integration</div>
-          <div className="piv-bars">
+        <div >
+          <div >Signals by integration</div>
+          <div >
             {byInteg.map((m) => {
               const total = m.total || 0;
               const ok = m.success || 0, bad = m.failure || 0;
               return (
-                <div className="piv-bar-row" key={m.integration}>
-                  <span className="piv-bar-name"><span className="piv-dot" style={{ background: dotColor(m.integration) }} />{m.integration}</span>
-                  <span className="piv-bar-track">
-                    <span className="piv-bar-fill" style={{ width: `${(total / maxInteg) * 100}%`, background: dotColor(m.integration) }} />
+                <div  key={m.integration}>
+                  <span ><span   />{m.integration}</span>
+                  <span >
+                    <span   />
                   </span>
-                  <span className="piv-bar-val">
+                  <span >
                     {fmt(total)}
-                    {(ok || bad) ? <span className="piv-bar-split">{ok ? <span className="piv-ok">{fmt(ok)}✓</span> : null}{bad ? <span className="piv-bad">{fmt(bad)}✗</span> : null}</span> : null}
+                    {(ok || bad) ? <span >{ok ? <span >{fmt(ok)}✓</span> : null}{bad ? <span >{fmt(bad)}✗</span> : null}</span> : null}
                   </span>
                 </div>
               );
@@ -219,18 +219,18 @@ export default function InitiativeView({ block, onChange }) {
 
       {/* outcome breakdown — only when there's a real success/failure split */}
       {showOutcome ? (
-        <div className="piv-sect">
-          <div className="piv-sect-t">Events by outcome</div>
-          <div className="piv-outcome">
-            <div className="piv-outcome-bar">
-              {ev.succeeded ? <span className="piv-seg piv-seg--ok" style={{ width: `${(ev.succeeded / ev.total) * 100}%` }} title={`Succeeded ${fmt(ev.succeeded)}`} /> : null}
-              {ev.failed ? <span className="piv-seg piv-seg--bad" style={{ width: `${(ev.failed / ev.total) * 100}%` }} title={`Failed ${fmt(ev.failed)}`} /> : null}
-              {neutral ? <span className="piv-seg piv-seg--neu" style={{ width: `${(neutral / ev.total) * 100}%` }} title={`Other ${fmt(neutral)}`} /> : null}
+        <div >
+          <div >Events by outcome</div>
+          <div >
+            <div >
+              {ev.succeeded ? <span   title={`Succeeded ${fmt(ev.succeeded)}`} /> : null}
+              {ev.failed ? <span   title={`Failed ${fmt(ev.failed)}`} /> : null}
+              {neutral ? <span   title={`Other ${fmt(neutral)}`} /> : null}
             </div>
-            <div className="piv-outcome-legend">
-              {ev.succeeded ? <span><i className="piv-leg piv-seg--ok" />Succeeded {fmt(ev.succeeded)}</span> : null}
-              {ev.failed ? <span><i className="piv-leg piv-seg--bad" />Failed {fmt(ev.failed)}</span> : null}
-              {neutral ? <span><i className="piv-leg piv-seg--neu" />Other {fmt(neutral)}</span> : null}
+            <div >
+              {ev.succeeded ? <span><i  />Succeeded {fmt(ev.succeeded)}</span> : null}
+              {ev.failed ? <span><i  />Failed {fmt(ev.failed)}</span> : null}
+              {neutral ? <span><i  />Other {fmt(neutral)}</span> : null}
             </div>
           </div>
         </div>
@@ -238,18 +238,18 @@ export default function InitiativeView({ block, onChange }) {
 
       {/* themes / clusters */}
       {clusters.length ? (
-        <div className="piv-sect">
-          <div className="piv-sect-t">Themes <span className="piv-sect-n">{clusters.length}</span></div>
-          <div className="piv-clusters">
+        <div >
+          <div >Themes <span >{clusters.length}</span></div>
+          <div >
             {clusters.map((c, i) => (
-              <div className="piv-cluster" key={i}>
-                <span className="piv-cluster-count">{fmt(c.count)}</span>
-                <span className="piv-cluster-main">
-                  <span className="piv-cluster-title">{c.title}</span>
+              <div  key={i}>
+                <span >{fmt(c.count)}</span>
+                <span >
+                  <span >{c.title}</span>
                   {(c.source_mix || []).length ? (
-                    <span className="piv-cluster-mix">
+                    <span >
                       {(c.source_mix || []).slice(0, 6).map((s) => (
-                        <span className="piv-chip" key={s.integration}><span className="piv-dot" style={{ background: dotColor(s.integration) }} />{s.integration} {fmt(s.total)}</span>
+                        <span  key={s.integration}><span   />{s.integration} {fmt(s.total)}</span>
                       ))}
                     </span>
                   ) : null}
@@ -262,12 +262,12 @@ export default function InitiativeView({ block, onChange }) {
 
       {/* primary hypothesis */}
       {data.primary_hypothesis ? (
-        <div className="piv-hyp"><span className="piv-hyp-ic">🧠</span><span className="piv-hyp-t">{data.primary_hypothesis}</span></div>
+        <div ><span >🧠</span><span >{data.primary_hypothesis}</span></div>
       ) : null}
 
-      <div className="piv-foot">
+      <div >
         Live counts from the Initiatives engine · no raw signals stored on this page
-        {tc && (tc.i || tc.e) ? <span className="piv-foot-tc"> · internal {fmt(tc.i)} · events {fmt(tc.e)}</span> : null}
+        {tc && (tc.i || tc.e) ? <span > · internal {fmt(tc.i)} · events {fmt(tc.e)}</span> : null}
       </div>
     </div>
   );

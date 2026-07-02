@@ -33,20 +33,20 @@ export default function Announcements({ can, toast }) {
       ) : (
         <div className="stack">
           {list.map((a) => (
-            <div key={a.id} className="card card-pad" style={{ borderLeft: `3px solid var(--${LEVELS[a.level] === 'accent' ? 'accent' : LEVELS[a.level] === 'warn' ? 'warn' : LEVELS[a.level] === 'bad' ? 'bad' : 'ink-3'})` }}>
-              <div className="row between" style={{ marginBottom: 6 }}>
+            <div key={a.id} className="card card-pad" >
+              <div className="row between" >
                 <div className="row gap8">
                   <Badge tone={LEVELS[a.level]}>{a.level}</Badge>
                   {a.active ? <Badge tone="ok">Live</Badge> : <Badge>Off</Badge>}
                 </div>
                 <div className="row gap8">
-                  <span className="muted mono" style={{ fontSize: 11 }}>{a.actor} · {timeAgo(a.ts)}</span>
+                  <span className="muted mono" >{a.actor} · {timeAgo(a.ts)}</span>
                   {editable && <><label className="toggle"><input type="checkbox" checked={a.active} onChange={() => toggle(a.id)} /><span className="tk" /></label>
                     <button className="iconbtn" onClick={() => remove(a.id)}><Icon name="trash" size={14} /></button></>}
                 </div>
               </div>
-              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 650 }}>{a.title}</h3>
-              {a.body && <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>{a.body}</p>}
+              <h3 >{a.title}</h3>
+              {a.body && <p className="muted" >{a.body}</p>}
             </div>
           ))}
         </div>
@@ -75,9 +75,9 @@ function ComposeModal({ onClose, toast, onSaved }) {
         <button className="btn btn--accent" onClick={save} disabled={busy || !title.trim()}>{busy ? <Spinner /> : null}Post</button></>}>
       <div className="field"><label>Title</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Scheduled maintenance Sunday 2am UTC" autoFocus /></div>
       <div className="field"><label>Message</label><textarea className="textarea" rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Details…" /></div>
-      <div className="grid-2" style={{ gap: 12 }}>
+      <div className="grid-2" >
         <div className="field"><label>Severity</label><Select value={level} onChange={setLevel} options={[{ value: 'info', label: 'Info' }, { value: 'warning', label: 'Warning' }, { value: 'critical', label: 'Critical' }, { value: 'maintenance', label: 'Maintenance' }]} /></div>
-        <div className="field"><label>State</label><label className="toggle" style={{ height: 38 }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /><span className="tk" /> {active ? 'Live now' : 'Draft'}</label></div>
+        <div className="field"><label>State</label><label className="toggle" ><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /><span className="tk" /> {active ? 'Live now' : 'Draft'}</label></div>
       </div>
     </Modal>
   )

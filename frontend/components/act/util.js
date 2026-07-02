@@ -1,5 +1,3 @@
-// Shared Act constants + helpers (flow/status/color meta, date fmt, avatar). Token-bound — no hardcoded
-// theme colors except the categorical state hues (reused from the initiative palette for consistency).
 import React from 'react';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 
@@ -45,7 +43,7 @@ export const COLOR_META = {
 export function ActAvatar({ person, size = 22 }) {
   const p = person || {};
   return <RealAvatar id={p.avatar} seed={p.name || p.email || '?'} size={size} rounded
-    title={p.name} style={{ borderRadius: '50%' }} />;
+    title={p.name}  />;
 }
 
 export function fmtDate(s) {

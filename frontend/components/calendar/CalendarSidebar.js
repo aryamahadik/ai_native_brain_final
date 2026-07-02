@@ -19,15 +19,15 @@ function CreateMenu({ onCreate }) {
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, [open]);
   return (
-    <div className="cal-create-wrap" ref={ref} style={{ display: 'flex', alignItems: 'center', gap: 'var(--s1)' }}>
-      <Button variant="primary" pill icon="plus" onClick={() => onCreate('event')} style={{ flex: 1, justifyContent: 'center' }}>Create</Button>
+    <div  ref={ref} >
+      <Button variant="primary" pill icon="plus" onClick={() => onCreate('event')} >Create</Button>
       <IconButton variant="primary" size="md" icon="chevDown" onClick={() => setOpen((o) => !o)} aria-label="Create options" />
       {open ? (
-        <div className="cal-pop cal-create-menu" role="menu">
-          <button type="button" onClick={() => { onCreate('event'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#3b6390' }} />Event</button>
-          <button type="button" onClick={() => { onCreate('meeting'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#2f6f86' }} />Video meeting</button>
-          <button type="button" onClick={() => { onCreate('focus'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#6f5388' }} />Focus time</button>
-          <button type="button" onClick={() => { onCreate('ooo'); setOpen(false); }}><span className="cal-create-ico" style={{ background: '#a8443a' }} />Out of office</button>
+        <div  role="menu">
+          <button type="button" onClick={() => { onCreate('event'); setOpen(false); }}><span   />Event</button>
+          <button type="button" onClick={() => { onCreate('meeting'); setOpen(false); }}><span   />Video meeting</button>
+          <button type="button" onClick={() => { onCreate('focus'); setOpen(false); }}><span   />Focus time</button>
+          <button type="button" onClick={() => { onCreate('ooo'); setOpen(false); }}><span   />Out of office</button>
         </div>
       ) : null}
     </div>
@@ -46,22 +46,22 @@ export default function CalendarSidebar({
   // ONE panel, normal width: Create · mini-month · Meet with · (the form opens BELOW, in-place — the panel
   // never widens or opens a separate pane).
   return (
-    <aside className="cal-side">
-      <div className="cal-side-section"><CreateMenu onCreate={onCreate} /></div>
-      <div className="cal-side-section"><MiniMonth value={cursor} onPick={onPickDate} rangeStart={rangeStart} rangeEnd={rangeEnd} /></div>
-      <div className={`cal-side-section${scheduling || reviewing ? '' : ' cal-side-grow'}`}>
+    <aside >
+      <div ><CreateMenu onCreate={onCreate} /></div>
+      <div ><MiniMonth value={cursor} onPick={onPickDate} rangeStart={rangeStart} rangeEnd={rangeEnd} /></div>
+      <div >
         <MeetWith members={members} me={me} people={people} onAdd={onAddPerson} onRemove={onRemovePerson} onToggleVisible={onTogglePerson} requiredIds={requiredIds} readOnly={reviewing} />
       </div>
       {/* a proposed time being composed (attendee) or reviewed (organizer) → its controls live HERE, in the
           left panel, while the blinking band + everyone's calendar stay on the grid. */}
       {reviewing ? (
-        <div className="cal-side-section cal-side-grow">
+        <div >
           <ProposalPanel compose={proposeReview} review={proposalReview} members={members}
             onMoveDay={onProposeMoveDay} onSetTime={onProposeSetTime} onSend={onProposeSend}
             onPrev={onReviewPrev} onNext={onReviewNext} onAccept={onReviewAccept} onDecline={onReviewDecline} onClose={onReviewClose} />
         </div>
       ) : scheduling ? (
-        <div className="cal-side-section cal-side-grow">
+        <div >
           <InlineScheduler key={schedKey} draft={draft} start={start} end={end} onTime={onTime} people={people} me={me}
             allEvents={allEvents} initiativeOpts={initiativeOpts} members={members} myId={myId} onRsvp={onRsvp}
             onSave={onSave} onCancel={onCancel} onDelete={onDelete} saving={saving} />

@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import './Investigation.css';
 import { fetchNode } from '@/lib/investigateStream';
 import { AtmosThinkingMark } from './AtmosThinkingMark';
 import InvSpinner from './InvSpinner';
@@ -46,23 +45,18 @@ function StageIcon({ name }) {
   const spriteId = STAGE_SPRITE[name];
   if (spriteId) {
     return (
-      <svg className="inv-svg" aria-hidden="true"><use href={`#${spriteId}`} /></svg>
+      <></>
     );
   }
   return (
-    <svg className="inv-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {ICON_PATHS[name] || ICON_PATHS.default}
-    </svg>
+    <></>
   );
 }
 
-// A sprite chevron used by every disclosure (stage cards + section headers). Rotates via
-// the `.inv-chev.open` rule, so the rotation contract is unchanged from the old "▾".
 function Chev({ open }) {
   return (
-    <span className={`inv-chev${open ? ' open' : ''}`} aria-hidden="true">
-      <svg className="ic"><use href="#i-chev-down" /></svg>
+    <span  aria-hidden="true">
+      <></>
     </span>
   );
 }
@@ -71,8 +65,8 @@ function Chev({ open }) {
 function VerdictMark({ state, cls = '', title }) {
   const id = state === 'ok' ? 'i-check' : state === 'bad' ? 'i-x' : 'i-minus';
   return (
-    <span className={`inv-mark ${cls}`.trim()} title={title}>
-      <svg className="ic"><use href={`#${id}`} /></svg>
+    <span  title={title}>
+      <></>
     </span>
   );
 }
@@ -163,7 +157,7 @@ function MD({ text }) {
   return (
     <>
       {String(text).split(/\n{2,}/).map((para, i) => (
-        <p key={i} className="inv-p">
+        <p key={i} >
           {para.split(/(\*\*[^*]+\*\*)/g).map((seg, j) =>
             seg.startsWith('**') && seg.endsWith('**')
               ? <strong key={j}>{seg.slice(2, -2)}</strong>
@@ -176,34 +170,34 @@ function MD({ text }) {
 
 function Bar({ value, max = 1 }) {
   const pct = Math.max(0, Math.min(100, (value / (max || 1)) * 100));
-  return <span className="inv-bar"><span className="inv-bar-fill" style={{ width: `${pct}%` }} /></span>;
+  return <span ><span   /></span>;
 }
 
 // ── shared renderers for the telemetry scan + agent exploration ──────────────
 function EventBreakdown({ ev }) {
   if (!ev || !ev.total_events) return null;
   return (
-    <div className="inv-ev">
-      <div className="inv-ev-stats">
-        <span className="inv-ev-stat"><b>{ev.total_events}</b> events</span>
-        <span className="inv-ev-stat"><b>{ev.distinct_actors}</b> distinct users</span>
-        <span className="inv-ev-stat bad"><b>{ev.failure_events}</b> failed</span>
-        <span className="inv-ev-stat ok"><b>{ev.success_events}</b> succeeded</span>
+    <div >
+      <div >
+        <span ><b>{ev.total_events}</b> events</span>
+        <span ><b>{ev.distinct_actors}</b> distinct users</span>
+        <span ><b>{ev.failure_events}</b> failed</span>
+        <span ><b>{ev.success_events}</b> succeeded</span>
         {ev.failure_actor_count > 0 &&
-          <span className="inv-ev-stat bad"><b>{ev.failure_actor_count}</b> users hit a failure</span>}
+          <span ><b>{ev.failure_actor_count}</b> users hit a failure</span>}
       </div>
 
       {ev.version_breakdown?.length > 0 && (
         <>
-          <div className="inv-sub">By version</div>
-          <table className="inv-table">
+          <div >By version</div>
+          <table >
             <thead><tr><th>version</th><th>events</th><th>failed</th><th>succeeded</th><th>fail %</th></tr></thead>
             <tbody>
               {ev.version_breakdown.map((v, i) => (
                 <tr key={i}>
-                  <td className="inv-mono">{v.version}</td><td>{v.total}</td>
-                  <td className="bad">{v.failure}</td><td className="ok">{v.success}</td>
-                  <td><span className={`inv-pct ${v.failure_pct >= 50 ? 'bad' : ''}`}>{v.failure_pct}%</span></td>
+                  <td >{v.version}</td><td>{v.total}</td>
+                  <td >{v.failure}</td><td >{v.success}</td>
+                  <td><span >{v.failure_pct}%</span></td>
                 </tr>
               ))}
             </tbody>
@@ -213,11 +207,11 @@ function EventBreakdown({ ev }) {
 
       {ev.top_errors?.length > 0 && (
         <>
-          <div className="inv-sub">Top errors</div>
+          <div >Top errors</div>
           {ev.top_errors.map((e, i) => (
-            <div className="inv-row" key={i}>
-              <span className="inv-row-label inv-mono">{e.message}</span>
-              <span className="inv-num">×{e.count}</span>
+            <div  key={i}>
+              <span >{e.message}</span>
+              <span >×{e.count}</span>
             </div>
           ))}
         </>
@@ -225,10 +219,10 @@ function EventBreakdown({ ev }) {
 
       {ev.top_affected_actors?.length > 0 && (
         <>
-          <div className="inv-sub">Most-affected users</div>
-          <div className="inv-chips">
+          <div >Most-affected users</div>
+          <div >
             {ev.top_affected_actors.map((a, i) => (
-              <span className="inv-chip" key={i}>{a.actor} · {a.failures}×</span>
+              <span  key={i}>{a.actor} · {a.failures}×</span>
             ))}
           </div>
         </>
@@ -236,11 +230,11 @@ function EventBreakdown({ ev }) {
 
       {ev.by_event_name?.length > 0 && (
         <>
-          <div className="inv-sub">By event</div>
+          <div >By event</div>
           {ev.by_event_name.slice(0, 8).map((r, i) => (
-            <div className="inv-row" key={i}>
-              <span className="inv-row-label">{r.key}</span>
-              <Bar value={r.count} max={ev.total_events} /><span className="inv-num">{r.count}</span>
+            <div  key={i}>
+              <span >{r.key}</span>
+              <Bar value={r.count} max={ev.total_events} /><span >{r.count}</span>
             </div>
           ))}
         </>
@@ -248,11 +242,11 @@ function EventBreakdown({ ev }) {
 
       {ev.sample_failures?.length > 0 && (
         <>
-          <div className="inv-sub">Sample failing events</div>
+          <div >Sample failing events</div>
           {ev.sample_failures.slice(0, 6).map((s, i) => (
-            <div className="inv-row inv-row--exp" key={i}>
-              <span className="inv-tag">{s.integration}</span>
-              <ExpandableNode id={s.id} className="inv-row-label link" title="Open record">
+            <div  key={i}>
+              <span >{s.integration}</span>
+              <ExpandableNode id={s.id}  title="Open record">
                 {s.name}{s.version ? ` · ${s.version}` : ''}{s.actor ? ` · ${s.actor}` : ''}
               </ExpandableNode>
             </div>
@@ -271,18 +265,18 @@ const TOOL_LABEL = {
 function AgentTrace({ agent }) {
   if (!agent || (!agent.summary && !(agent.findings || []).length && !(agent.steps || []).length)) return null;
   return (
-    <div className="inv-agent">
-      {agent.summary && <p className="inv-p">{agent.summary}</p>}
+    <div >
+      {agent.summary && <p >{agent.summary}</p>}
       {agent.findings?.length > 0 && (
         <>
-          <div className="inv-sub">What it grounded</div>
-          <ul className="inv-evilist">
+          <div >What it grounded</div>
+          <ul >
             {agent.findings.map((f, i) => (
-              <li className="inv-evi" key={i}>
+              <li  key={i}>
                 <VerdictMark state="ok" cls="ok" />
-                <span className="inv-evi-claim">{f.observation}</span>
+                <span >{f.observation}</span>
                 {(f.node_ids || []).map((nid, j) => (
-                  <ExpandableNode key={j} id={nid} className="inv-cite">open</ExpandableNode>
+                  <ExpandableNode key={j} id={nid} >open</ExpandableNode>
                 ))}
               </li>
             ))}
@@ -291,13 +285,13 @@ function AgentTrace({ agent }) {
       )}
       {agent.steps?.length > 0 && (
         <>
-          <div className="inv-sub">Exploration trace</div>
-          <ol className="inv-trace">
+          <div >Exploration trace</div>
+          <ol >
             {agent.steps.map((s, i) => (
               <li key={i}>
-                <span className="inv-trace-tool">{TOOL_LABEL[s.tool] || s.tool}</span>
+                <span >{TOOL_LABEL[s.tool] || s.tool}</span>
                 {s.input && Object.keys(s.input).length > 0 &&
-                  <span className="inv-trace-arg">{Object.values(s.input).join(', ')}</span>}
+                  <span >{Object.values(s.input).join(', ')}</span>}
               </li>
             ))}
           </ol>
@@ -316,68 +310,68 @@ function StageDetail({ stage }) {
     case 'agent':
       return <AgentTrace agent={d} />;
     case 'route':
-      return <div className="inv-kv"><b>route</b> {d.route} · <span className="inv-dim">{d.reason}</span></div>;
+      return <div ><b>route</b> {d.route} · <span >{d.reason}</span></div>;
     case 'decompose':
       return (
-        <ol className="inv-list">
+        <ol >
           {(d.sub_questions || []).map((q, i) => <li key={i}>{q}</li>)}
         </ol>
       );
     case 'scope':
       return (
         <div>
-          <div className="inv-sub">Topics entered</div>
+          <div >Topics entered</div>
           {(d.topics || []).map((t, i) => (
-            <div className="inv-row" key={i}>
-              <span className="inv-tag">{t.node_type}</span>
-              <span className="inv-row-label">{t.label}</span>
-              <Bar value={t.cosine} /><span className="inv-num">{t.cosine?.toFixed?.(2)}</span>
+            <div  key={i}>
+              <span >{t.node_type}</span>
+              <span >{t.label}</span>
+              <Bar value={t.cosine} /><span >{t.cosine?.toFixed?.(2)}</span>
             </div>
           ))}
-          <div className="inv-sub">Anchor entities</div>
-          <div className="inv-chips">
-            {(d.anchors?.entities || []).map((e, i) => <span className="inv-chip" key={i}>{e.label}</span>)}
+          <div >Anchor entities</div>
+          <div >
+            {(d.anchors?.entities || []).map((e, i) => <span  key={i}>{e.label}</span>)}
           </div>
-          <div className="inv-dim">{d.scope_size} records in scope</div>
+          <div >{d.scope_size} records in scope</div>
         </div>
       );
     case 'hypotheses_prelim':
       return (
-        <ul className="inv-list">
+        <ul >
           {(d.hypotheses || []).map((h) => <li key={h.id}><b>{h.id}</b> {h.text}</li>)}
         </ul>
       );
     case 'recall':
       return (
         <div>
-          <div className="inv-dim">{d.candidates} candidate records (by structure)</div>
+          <div >{d.candidates} candidate records (by structure)</div>
           {(d.per_subquestion || []).slice(0, 4).map((p, i) => (
-            <div key={i} className="inv-mini">
-              <div className="inv-mini-q">{p.q}</div>
-              <div className="inv-chips">{(p.top || []).slice(0, 4).map((n, j) =>
-                <span className="inv-chip dim" key={j}>{n.label}</span>)}</div>
+            <div key={i} >
+              <div >{p.q}</div>
+              <div >{(p.top || []).slice(0, 4).map((n, j) =>
+                <span  key={j}>{n.label}</span>)}</div>
             </div>
           ))}
         </div>
       );
     case 'score':
-      return <div className="inv-kv">scorer <b>{d.scorer}</b> · {d.scored} candidates rated (reproducible)</div>;
+      return <div >scorer <b>{d.scorer}</b> · {d.scored} candidates rated (reproducible)</div>;
     case 'jury': {
       const s = d.stats || {};
       return (
         <div>
-          <div className="inv-funnel">
+          <div >
             <span>{s.judged} judged</span><span>→ {s.passed_ml} cleared ML</span>
-            <span>→ {s.passed_consensus} consensus</span><span className="inv-strong">→ {s.survivors} survivors</span>
+            <span>→ {s.passed_consensus} consensus</span><span >→ {s.survivors} survivors</span>
           </div>
-          <div className="inv-sub">Grounded survivors</div>
+          <div >Grounded survivors</div>
           {(d.survivors || []).slice(0, 12).map((sv, i) => (
-            <div className="inv-survivor" key={i}>
-              <span className="inv-num">{sv.ml?.toFixed?.(2)}</span>
-              <span className="inv-row-label">{sv.label}</span>
+            <div  key={i}>
+              <span >{sv.ml?.toFixed?.(2)}</span>
+              <span >{sv.label}</span>
               {sv.verdict && Object.keys(sv.verdict).length > 0 &&
-                <span className="inv-verdict-tag">{Object.entries(sv.verdict).map(([k, v]) => `${k}:${v}`).join(' ')}</span>}
-              {sv.span && <span className="inv-quote">“{sv.span}”</span>}
+                <span >{Object.entries(sv.verdict).map(([k, v]) => `${k}:${v}`).join(' ')}</span>}
+              {sv.span && <span >“{sv.span}”</span>}
             </div>
           ))}
         </div>
@@ -387,19 +381,19 @@ function StageDetail({ stage }) {
       return (
         <div>
           {(d.hypotheses || []).map((h) => (
-            <div className="inv-hyp" key={h.id}>
-              <span className={`inv-assess ${h.assessment}`}>{(h.assessment || '').replace('_', ' ')}</span>
+            <div  key={h.id}>
+              <span >{(h.assessment || '').replace('_', ' ')}</span>
               <b>{h.id}</b> {h.statement}
               {(h.for?.length || h.against?.length) ?
-                <div className="inv-dim">for: {(h.for || []).join(', ') || ''} · against: {(h.against || []).join(', ') || ''}</div> : null}
+                <div >for: {(h.for || []).join(', ') || ''} · against: {(h.against || []).join(', ') || ''}</div> : null}
             </div>
           ))}
           {d.timeline?.length > 0 && (
             <>
-              <div className="inv-sub">Timeline</div>
+              <div >Timeline</div>
               {d.timeline.map((r, i) => (
-                <div className="inv-tl" key={i}><span className="inv-tl-time">{r.time}</span>
-                  <span className="inv-tag">{r.source}</span><span className="inv-row-label">{r.label}</span></div>
+                <div  key={i}><span >{r.time}</span>
+                  <span >{r.source}</span><span >{r.label}</span></div>
               ))}
             </>
           )}
@@ -407,17 +401,17 @@ function StageDetail({ stage }) {
       );
     case 'debate':
       return (
-        <div className="inv-debate">
+        <div >
           {d.pm_view && <p><b>PM lens.</b> {d.pm_view}</p>}
           {d.eng_view && <p><b>Engineer lens.</b> {d.eng_view}</p>}
           {(d.counter_evidence || []).length > 0 &&
             <p><b>Counter-evidence.</b> {d.counter_evidence.join('; ')}</p>}
-          {d.missing_data && <p className="inv-dim"><b>Missing:</b> {d.missing_data}</p>}
+          {d.missing_data && <p ><b>Missing:</b> {d.missing_data}</p>}
         </div>
       );
     case 'synthesize': {
       const g = d.grounding || {};
-      return <div className="inv-kv">confidence <b>{d.confidence}</b> · NLI grounding {g.entailed}/{g.checked}
+      return <div >confidence <b>{d.confidence}</b> · NLI grounding {g.entailed}/{g.checked}
         {g.pass_rate != null && ` (${Math.round(g.pass_rate * 100)}%)`}</div>;
     }
     case 'visualize':
@@ -430,26 +424,26 @@ function StageDetail({ stage }) {
     case 'viz_ready':
       return (
         <div>
-          {d.tool && <div className="inv-kv">tool <b>{d.tool}</b></div>}
+          {d.tool && <div >tool <b>{d.tool}</b></div>}
           {(d.planned || []).length > 0 && (
             <>
-              <div className="inv-sub">Planned views</div>
-              <ul className="inv-list">
+              <div >Planned views</div>
+              <ul >
                 {(d.planned || []).map((p, i) => (
-                  <li key={i}>{p.progress || p.label} <span className="inv-dim">({p.type})</span></li>
+                  <li key={i}>{p.progress || p.label} <span >({p.type})</span></li>
                 ))}
               </ul>
             </>
           )}
           {d.panel && (
-            <div className="inv-kv">built <b>{d.panel.type}</b>{d.panel.title ? ` — ${d.panel.title}` : ''}</div>
+            <div >built <b>{d.panel.type}</b>{d.panel.title ? ` — ${d.panel.title}` : ''}</div>
           )}
           {(d.visualizations || []).length > 0 && (
             <>
-              <div className="inv-sub">Ready</div>
-              <div className="inv-chips">
+              <div >Ready</div>
+              <div >
                 {(d.visualizations || []).map((v, i) => (
-                  <span className="inv-chip" key={i}>{v.type || v.id}</span>
+                  <span  key={i}>{v.type || v.id}</span>
                 ))}
               </div>
             </>
@@ -459,12 +453,12 @@ function StageDetail({ stage }) {
     case 'retrieve':
       return (
         <div>{(d.hits || []).map((h, i) =>
-          <div className="inv-row" key={i}><span className="inv-tag">{h.integration}</span>
-            <span className="inv-row-label">{h.label}</span></div>)}</div>
+          <div  key={i}><span >{h.integration}</span>
+            <span >{h.label}</span></div>)}</div>
       );
     default:
       return d && Object.keys(d).length
-        ? <pre className="inv-json">{JSON.stringify(d, null, 2)}</pre> : null;
+        ? <pre >{JSON.stringify(d, null, 2)}</pre> : null;
   }
 }
 
@@ -486,9 +480,9 @@ function ThinkText({ stage, live, onThinkBusy }) {
   if (!hasRealCot) return null;
 
   return (
-    <div className="inv-think-text">
+    <div >
       <MD text={animate ? shown : cot} />
-      {typing && <span className="inv-stream-cursor" />}
+      {typing && <span  />}
     </div>
   );
 }
@@ -530,38 +524,38 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
   }, [cot, stage.status]);
 
   return (
-    <div className={`inv-stage ${running ? 'running' : 'done'}`}>
-      <div className="inv-rail">
-        <span className="inv-icon">{running ? <InvSpinner size={13} /> : <StageIcon name={stage.icon} />}</span>
+    <div >
+      <div >
+        <span >{running ? <InvSpinner size={13} /> : <StageIcon name={stage.icon} />}</span>
       </div>
-      <div className="inv-body">
-        <button className="inv-head" onClick={() => hasDetail && setOpen((o) => !o)} disabled={!hasDetail}>
-          <span className="inv-title">{stage.title}</span>
+      <div >
+        <button  onClick={() => hasDetail && setOpen((o) => !o)} disabled={!hasDetail}>
+          <span >{stage.title}</span>
           {prog && prog.total ? (
-            <span className="inv-prog"><Bar value={prog.done} max={prog.total} />{prog.done}/{prog.total}</span>
+            <span ><Bar value={prog.done} max={prog.total} />{prog.done}/{prog.total}</span>
           ) : null}
-          <span className="inv-time">{stage.t?.toFixed?.(1)}s</span>
+          <span >{stage.t?.toFixed?.(1)}s</span>
           {hasDetail && <Chev open={open} />}
         </button>
         {cot && (
           <div
             ref={cotRef}
-            className={`inv-cot${stage.status === 'running' ? ' inv-cot--streaming' : ''}`}
+            
           >
             {/* A running stage's cot is ALREADY streaming from the backend — render it directly
                 (no per-update typewriter reset, which was the stutter). Done stages reveal normally. */}
             {stage.status === 'running' ? cot : (animate ? cotShown : cot)}
-            {animate && cotTyping && stage.status !== 'running' && <span className="inv-stream-cursor" />}
+            {animate && cotTyping && stage.status !== 'running' && <span  />}
           </div>
         )}
         {summary && (!cot || cotComplete) && (
-          <div className="inv-summary">
-            <span className="inv-summary-mark" aria-hidden="true"><svg className="ic"><use href="#i-check" /></svg></span>
+          <div >
+            <span  aria-hidden="true"><></></span>
             {animate ? sumShown : summary}
-            {animate && sumTyping && <span className="inv-stream-cursor" />}
+            {animate && sumTyping && <span  />}
           </div>
         )}
-        {open && hasDetail && <div className="inv-detail"><StageDetail stage={stage} /></div>}
+        {open && hasDetail && <div ><StageDetail stage={stage} /></div>}
       </div>
     </div>
   );
@@ -571,11 +565,11 @@ function EvidenceItem({ c }) {
   const [open, setOpen] = useState(false);
   const state = c.entailed === true ? 'ok' : c.entailed === false ? 'bad' : 'dim';
   return (
-    <li className="inv-evi">
+    <li >
       <VerdictMark state={state} cls={state} title={c.nli_score != null ? `NLI ${c.nli_score}` : undefined} />
-      <span className="inv-evi-claim">{c.claim}</span>
+      <span >{c.claim}</span>
       {c.cite && (
-        <button className={`inv-cite${open ? ' open' : ''}`}
+        <button 
           onClick={() => c.node_id && setOpen((o) => !o)}
           disabled={!c.node_id}>{c.cite}</button>
       )}
@@ -616,8 +610,8 @@ function NodeDetailInline({ nodeId }) {
     return () => { alive = false; };
   }, [nodeId]);
 
-  if (data === undefined) return <div className="inv-nd inv-nd--loading"><InvSpinner size={13} /> loading…</div>;
-  if (!data || data.error || (!data.node && !data.source)) return <div className="inv-nd inv-dim">No detail available.</div>;
+  if (data === undefined) return <div ><InvSpinner size={13} /> loading…</div>;
+  if (!data || data.error || (!data.node && !data.source)) return <div >No detail available.</div>;
 
   const node = data.node || {};
   const src = data.source || {};
@@ -629,36 +623,36 @@ function NodeDetailInline({ nodeId }) {
   const meta = [node.integration, node.stream, node.entity_type || node.node_type].filter(Boolean).join(' · ');
 
   return (
-    <div className="inv-nd">
-      <div className="inv-nd-h">{cleanLabel(node.label || nodeId)}</div>
-      {meta && <div className="inv-dim inv-nd-meta">{meta}</div>}
-      {text && <div className="inv-nd-text">{text}</div>}
+    <div >
+      <div >{cleanLabel(node.label || nodeId)}</div>
+      {meta && <div >{meta}</div>}
+      {text && <div >{text}</div>}
       {fields.length > 0 && (
-        <div className="inv-nd-fields">
+        <div >
           {fields.map(([k, v], i) => (
-            <div className="inv-nd-field" key={i}>
-              <span className="inv-nd-key">{k}</span><span className="inv-nd-val">{v}</span>
+            <div  key={i}>
+              <span >{k}</span><span >{v}</span>
             </div>
           ))}
         </div>
       )}
       {facts.length > 0 && (
         <>
-          <div className="inv-sub">Facts</div>
+          <div >Facts</div>
           {facts.slice(0, 8).map((f, i) => (
-            <div className="inv-nd-field" key={i}>
-              <span className="inv-nd-key">{String(f.predicate || '').replace(/_/g, ' ')}</span>
-              <span className="inv-nd-val">{String(f.value)}</span>
+            <div  key={i}>
+              <span >{String(f.predicate || '').replace(/_/g, ' ')}</span>
+              <span >{String(f.value)}</span>
             </div>
           ))}
         </>
       )}
       {nbrs.length > 0 && (
         <>
-          <div className="inv-sub">Connected to</div>
-          <div className="inv-chips">
+          <div >Connected to</div>
+          <div >
             {nbrs.map((e, i) => (
-              <span className="inv-chip dim" key={i}>{(e.edge_type || '').replace(/_/g, ' ').toLowerCase()} → {cleanLabel(e.label)}</span>
+              <span  key={i}>{(e.edge_type || '').replace(/_/g, ' ').toLowerCase()} → {cleanLabel(e.label)}</span>
             ))}
           </div>
         </>
@@ -677,7 +671,7 @@ function ExpandableNode({ id, className = 'inv-chip click', title, children }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className={`${className}${open ? ' open' : ''}`}
+      <button type="button" 
         onClick={() => id && setOpen((o) => !o)} disabled={!id} title={title}>
         {children}
       </button>
@@ -689,12 +683,12 @@ function ExpandableNode({ id, className = 'inv-chip click', title, children }) {
 function Section({ title, count, children, defaultOpen = true }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="inv-section">
-      <button className="inv-section-h" onClick={() => setOpen((o) => !o)}>
+    <div >
+      <button  onClick={() => setOpen((o) => !o)}>
         <Chev open={open} />{title}
-        {count != null && <span className="inv-count">{count}</span>}
+        {count != null && <span >{count}</span>}
       </button>
-      {open && <div className="inv-section-body">{children}</div>}
+      {open && <div >{children}</div>}
     </div>
   );
 }
@@ -827,7 +821,7 @@ export function RjrTimeline({ stages = [], live = false, hidePending = false, on
   return (
     <>
       {thinkStage && <ThinkText stage={thinkStage} live={live} onThinkBusy={setThinkBusy} />}
-      <div className={`inv-timeline${live ? ' inv-timeline--live' : ''}`}>
+      <div >
         {shownPipeline.map((s, i) => (
           <StageCard
             key={`${s.stage}-${i}`}
@@ -839,11 +833,11 @@ export function RjrTimeline({ stages = [], live = false, hidePending = false, on
           />
         ))}
         {live && upNext && (
-          <div className="inv-stage running inv-stage--pending">
-            <div className="inv-rail"><span className="inv-icon"><InvSpinner size={13} /></span></div>
-            <div className="inv-body">
-              <div className="inv-head">
-                <span className="inv-title inv-title--pending">{upNext}</span>
+          <div >
+            <div ><span ><InvSpinner size={13} /></span></div>
+            <div >
+              <div >
+                <span >{upNext}</span>
               </div>
             </div>
           </div>
@@ -931,24 +925,22 @@ export function LiveVizBuilding({ stages = [], startedAt, onComplete, running = 
 
   if (!pipelineLen) {
     return (
-      <div className="inv-viz-build">
-        <div className="inv-viz-build-wait"><InvSpinner size={12} /> Assembling visual summaries…</div>
+      <div >
+        <div ><InvSpinner size={12} /> Assembling visual summaries…</div>
       </div>
     );
   }
 
   return (
-    <div className="inv-viz-build">
-      <button type="button" className={`inv-viz-build-toggle${open ? ' inv-viz-build-toggle--open' : ''}`}
+    <div >
+      <button type="button" 
         onClick={() => setOpen((o) => !o)}>
-        <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
-          <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        <span className="inv-viz-build-label">Building visual summaries…</span>
-        <span className="inv-thinking-time">{fmtSecs(elapsed)}</span>
+        <></>
+        <span >Building visual summaries…</span>
+        <span >{fmtSecs(elapsed)}</span>
       </button>
-      <div className={`inv-viz-build-body${open ? '' : ' inv-viz-build-body--collapsed'}`}>
-        <div className="inv-timeline inv-timeline--live">
+      <div >
+        <div >
           {shown.map((s, i) => (
             <StageCard
               key={`${s.stage}-${i}`}
@@ -960,11 +952,11 @@ export function LiveVizBuilding({ stages = [], startedAt, onComplete, running = 
             />
           ))}
           {revealed >= pipelineLen && frontierIdle && ordered[pipelineLen - 1]?.status !== 'done' && (
-              <div className="inv-stage running inv-stage--pending">
-                <div className="inv-rail"><span className="inv-icon"><InvSpinner size={13} /></span></div>
-                <div className="inv-body">
-                  <div className="inv-head">
-                    <span className="inv-title inv-title--pending">Next view…</span>
+              <div >
+                <div ><span ><InvSpinner size={13} /></span></div>
+                <div >
+                  <div >
+                    <span >Next view…</span>
                   </div>
                 </div>
               </div>
@@ -992,21 +984,19 @@ export function RjrThinking({ investigation, defaultOpen = false }) {
     stages.reduce((mx, s) => Math.max(mx, s.t || 0), 0);
   const label = secs ? `Thought for ${fmtSecs(secs)}` : 'Thought';
   return (
-    <div className="inline-investigation">
-      <button className={`investigation-toggle${open ? ' investigation-toggle--open' : ''}`}
+    <div >
+      <button 
         onClick={() => setOpen((o) => !o)}>
-        <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
-          <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <></>
         <span>{label}</span>
       </button>
-      <div className={`investigation-expanded${open ? '' : ' investigation-expanded--collapsed'}`}>
+      <div >
           <RjrTimeline
             stages={stages}
           />
           {filterVizStages(stages).length > 0 && (
-            <div className="inv-viz-build inv-viz-build--saved">
-              <div className="inv-viz-build-label">Visual summaries</div>
+            <div >
+              <div >Visual summaries</div>
               <RjrTimeline stages={filterVizStages(stages)} />
             </div>
           )}
@@ -1032,17 +1022,15 @@ export function LiveThinking({ stages = [], startedAt, onFlowComplete }) {
     return () => clearInterval(id);
   }, [startedAt]);
   return (
-    <div className="inline-investigation">
-      <button className={`investigation-toggle${open ? ' investigation-toggle--open' : ''}`}
+    <div >
+      <button 
         onClick={() => setOpen((o) => !o)}>
-        <svg className="investigation-toggle-chevron" width="11" height="11" viewBox="0 0 11 11" fill="none">
-          <path d="M2.5 4l3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        <AtmosThinkingMark size={16} className="inv-thinking-mark" />
-        <span className="inv-thinking-live">Thinking…</span>
-        <span className="inv-thinking-time">{fmtSecs(elapsed)}</span>
+        <></>
+        <AtmosThinkingMark size={16}  />
+        <span >Thinking…</span>
+        <span >{fmtSecs(elapsed)}</span>
       </button>
-      <div className={`investigation-expanded${open ? '' : ' investigation-expanded--collapsed'}`}>
+      <div >
         <RjrTimeline
           stages={timelineStages}
           live
@@ -1064,23 +1052,23 @@ function MetricMini({ m }) {
   const lower = m.direction === 'lower_better';
   const suit = m.suitability?.level;
   return (
-    <div className="inv-tm">
-      <div className="inv-tm-head">
-        <span className="inv-tm-name">{m.metric_name}</span>
-        <span className={`inv-tm-val${lower ? ' lower' : ''}`}>{m.value_display}</span>
+    <div >
+      <div >
+        <span >{m.metric_name}</span>
+        <span >{m.value_display}</span>
       </div>
-      {m.definition && <p className="inv-p inv-tm-def">{m.definition}</p>}
-      <div className="inv-tm-formula"><code>{m.formula}</code></div>
-      <div className="inv-tm-sides">
-        <span className="inv-tm-side"><b>Numerator</b> {m.numerator?.count} <i>{(m.numerator?.events || []).join(' + ')}</i></span>
-        {m.denominator && <span className="inv-tm-side"><b>Denominator</b> {m.denominator?.count} <i>{(m.denominator?.events || []).join(' + ')}</i></span>}
+      {m.definition && <p >{m.definition}</p>}
+      <div ><code>{m.formula}</code></div>
+      <div >
+        <span ><b>Numerator</b> {m.numerator?.count} <i>{(m.numerator?.events || []).join(' + ')}</i></span>
+        {m.denominator && <span ><b>Denominator</b> {m.denominator?.count} <i>{(m.denominator?.events || []).join(' + ')}</i></span>}
       </div>
-      {m.derivation_reasoning && <p className="inv-p inv-tm-why">{m.derivation_reasoning}</p>}
-      <div className="inv-tm-tags">
-        {suit && <span className={`inv-tm-suit ${suit}`}>{suit.replace('_', ' ')}</span>}
-        {m.confidence && <span className="inv-tm-tag">{m.confidence} confidence</span>}
-        {(m.scope_integrations || []).map((s) => <span key={s} className="inv-tm-tag">{s}</span>)}
-        <span className="inv-tm-tag">→ lock &amp; track in Measure</span>
+      {m.derivation_reasoning && <p >{m.derivation_reasoning}</p>}
+      <div >
+        {suit && <span >{suit.replace('_', ' ')}</span>}
+        {m.confidence && <span >{m.confidence} confidence</span>}
+        {(m.scope_integrations || []).map((s) => <span key={s} >{s}</span>)}
+        <span >→ lock &amp; track in Measure</span>
       </div>
     </div>
   );
@@ -1095,14 +1083,14 @@ export function RjrDetails({ result }) {
   if (!hasAny && !(result.grounding && result.grounding.checked > 0)) return null;
 
   return (
-    <div className="inv-details">
+    <div >
       {result.confidence && result.confidence !== 'none' && (
-        <span className={`inv-conf ${CONF_CLASS[result.confidence] || 'warn'}`}>{result.confidence} confidence</span>
+        <span >{result.confidence} confidence</span>
       )}
 
       {result.evidence_chain?.length > 0 && (
         <Section title="Evidence chain" count={result.evidence_chain.length}>
-          <ul className="inv-evilist">
+          <ul >
             {result.evidence_chain.map((c, i) => <EvidenceItem key={i} c={c} />)}
           </ul>
         </Section>
@@ -1132,8 +1120,8 @@ export function RjrDetails({ result }) {
       {result.hypotheses?.length > 0 && (
         <Section title="Hypotheses considered" count={result.hypotheses.length} defaultOpen={false}>
           {result.hypotheses.map((h) => (
-            <div className="inv-hyp" key={h.id}>
-              <span className={`inv-assess ${h.assessment}`}>{(h.assessment || '').replace('_', ' ')}</span>
+            <div  key={h.id}>
+              <span >{(h.assessment || '').replace('_', ' ')}</span>
               <b>{h.id}</b> {h.statement}
             </div>
           ))}
@@ -1142,7 +1130,7 @@ export function RjrDetails({ result }) {
 
       {result.ruled_out?.length > 0 && (
         <Section title="Ruled out" count={result.ruled_out.length} defaultOpen={false}>
-          <ul className="inv-list">
+          <ul >
             {result.ruled_out.map((r, i) => <li key={i}><b>✗ {r.hypothesis}</b> — {r.why}</li>)}
           </ul>
         </Section>
@@ -1150,9 +1138,9 @@ export function RjrDetails({ result }) {
 
       {(result.missing_data || (result.counter_evidence || []).length > 0) && (
         <Section title="What I'm not sure about" defaultOpen={false}>
-          {result.missing_data && <p className="inv-p"><b>Missing data:</b> {result.missing_data}</p>}
+          {result.missing_data && <p ><b>Missing data:</b> {result.missing_data}</p>}
           {(result.counter_evidence || []).length > 0 &&
-            <ul className="inv-list">{result.counter_evidence.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+            <ul >{result.counter_evidence.map((c, i) => <li key={i}>{c}</li>)}</ul>}
         </Section>
       )}
 
@@ -1160,9 +1148,9 @@ export function RjrDetails({ result }) {
         <Section title="Evidence graph"
           count={`${result.subgraph.nodes.length} records · ${result.subgraph.edges?.length || 0} links`}
           defaultOpen={false}>
-          <div className="inv-chips">
+          <div >
             {result.subgraph.nodes.slice(0, 40).map((n, i) => (
-              <ExpandableNode key={i} id={n.id} className="inv-chip click">
+              <ExpandableNode key={i} id={n.id} >
                 {n.integration ? `${n.integration}: ` : ''}{n.label}
               </ExpandableNode>
             ))}
@@ -1173,16 +1161,16 @@ export function RjrDetails({ result }) {
       {result.hits?.length > 0 && (
         <Section title="Matching records" count={result.hits.length}>
           {result.hits.map((h, i) => (
-            <div className="inv-row inv-row--exp" key={i}><span className="inv-tag">{h.integration}</span>
-              <ExpandableNode id={h.id} className="inv-row-label link">{h.label}</ExpandableNode></div>
+            <div  key={i}><span >{h.integration}</span>
+              <ExpandableNode id={h.id} >{h.label}</ExpandableNode></div>
           ))}
         </Section>
       )}
 
       {result.grounding && result.grounding.checked > 0 && (
-        <div className="inv-grounding">
+        <div >
           NLI ground-check: {result.grounding.entailed}/{result.grounding.checked} claims entailed by their sources
-          {result.caveat && <span className="inv-caveat"> · {result.caveat}</span>}
+          {result.caveat && <span > · {result.caveat}</span>}
         </div>
       )}
     </div>
@@ -1192,9 +1180,9 @@ export function RjrDetails({ result }) {
 // Default export — the LIVE timeline while an investigation is streaming.
 export default function Investigation({ stages = [], result = null, live = false }) {
   const isChat = result && result.route === 'chat';
-  if (isChat) return <div className="inv-chatreply"><MD text={result.answer} /></div>;
+  if (isChat) return <div ><MD text={result.answer} /></div>;
   return (
-    <div className="investigation">
+    <div >
       <RjrTimeline stages={stages} live={live} />
     </div>
   );

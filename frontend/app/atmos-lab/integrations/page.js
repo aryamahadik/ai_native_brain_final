@@ -14,7 +14,7 @@ export default function IntegrationsPreview() {
   const [theme, setTheme] = React.useState('light');
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <IntegrationsPage theme={theme} onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} />
       </div>
     </AtmosProvider>

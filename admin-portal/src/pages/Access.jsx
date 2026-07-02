@@ -21,7 +21,7 @@ export default function Access({ toast }) {
           <p>Who can access this back-office, and what each role can do. Grant admin access from a user’s profile.</p></div></div>
       </div>
 
-      <div className="tabs" style={{ marginBottom: 20 }}>
+      <div className="tabs" >
         <button className={`tab ${tab === 'staff' ? 'on' : ''}`} onClick={() => setTab('staff')}>Staff ({data.admins.length})</button>
         <button className={`tab ${tab === 'matrix' ? 'on' : ''}`} onClick={() => setTab('matrix')}>Roles & permissions</button>
       </div>
@@ -35,12 +35,12 @@ export default function Access({ toast }) {
                 {data.admins.map((a) => {
                   const rm = roleMeta(a.admin_role)
                   return (
-                    <tr key={a.id} style={{ cursor: 'default' }}>
+                    <tr key={a.id} >
                       <td><div className="cell-id"><div className="av">{initials(a.name, a.email)}</div>
                         <div className="who"><b>{a.name}</b><span>{a.email}</span></div></div></td>
-                      <td><span className="badge" style={{ color: rm.color, borderColor: 'currentColor', background: 'transparent' }}>
+                      <td><span className="badge" >
                         <Icon name="shield" size={11} />{rm.label}</span></td>
-                      <td className="muted" style={{ fontSize: 12.5 }}>{a.last_login_at ? timeAgo(a.last_login_at) : 'Never'}</td>
+                      <td className="muted" >{a.last_login_at ? timeAgo(a.last_login_at) : 'Never'}</td>
                       <td><Badge tone={a.status === 'active' ? 'ok' : 'warn'}>{a.status}</Badge></td>
                     </tr>
                   )
@@ -51,17 +51,17 @@ export default function Access({ toast }) {
         </div>
       ) : (
         <>
-          <div className="row gap8 wrap" style={{ marginBottom: 16 }}>
+          <div className="row gap8 wrap" >
             {data.roles.map((r) => (
-              <div key={r.key} className="card card-pad" style={{ flex: '1 1 220px', padding: 16 }}>
-                <span className="badge" style={{ color: r.color, borderColor: 'currentColor', background: 'transparent', marginBottom: 8 }}>{r.label}</span>
-                <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>{r.desc}</div>
+              <div key={r.key} className="card card-pad" >
+                <span className="badge" >{r.label}</span>
+                <div className="muted" >{r.desc}</div>
               </div>
             ))}
           </div>
-          <div style={{ overflowX: 'auto' }}>
+          <div >
             <table className="matrix">
-              <thead><tr><th>Permission</th>{data.roles.map((r) => <th key={r.key} style={{ color: r.color }}>{r.label}</th>)}</tr></thead>
+              <thead><tr><th>Permission</th>{data.roles.map((r) => <th key={r.key} >{r.label}</th>)}</tr></thead>
               <tbody>
                 {groups.map((g) => (
                   <React.Fragment key={g}>

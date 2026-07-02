@@ -11,7 +11,7 @@ import StoragePage from '../../../components/storage/StoragePage';
 export default function StoragePreview() {
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <StoragePage onNavigate={() => {}} openFileId={null} onConsumeOpen={() => {}} />
       </div>
     </AtmosProvider>

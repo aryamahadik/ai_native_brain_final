@@ -12,7 +12,7 @@ import CalendarPage from '../../../components/calendar/CalendarPage';
 export default function CalendarPreview() {
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <CalendarPage />
       </div>
     </AtmosProvider>

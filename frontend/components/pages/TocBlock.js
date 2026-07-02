@@ -6,11 +6,11 @@ import { stripMarks } from './inlineText';
 
 export default function TocBlock({ headings, onJump }) {
   const hs = (headings || []).filter((h) => (h.text || '').trim());
-  if (!hs.length) return <div className="pg-toc pg-toc--empty">Table of contents — add headings to populate</div>;
+  if (!hs.length) return <div >Table of contents — add headings to populate</div>;
   return (
-    <nav className="pg-toc" aria-label="Table of contents">
+    <nav  aria-label="Table of contents">
       {hs.map((h) => (
-        <button type="button" key={h.id} className={`pg-toc-item pg-toc-item--h${h.level}`} onClick={() => onJump && onJump(h.id)}>
+        <button type="button" key={h.id}  onClick={() => onJump && onJump(h.id)}>
           {stripMarks(h.text)}
         </button>
       ))}

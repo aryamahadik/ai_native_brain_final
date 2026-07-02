@@ -110,7 +110,7 @@
   /* removable chips for every active filter value (shown above the table) */
   function activeChips() {
     var out = [];
-    FILTERS.forEach(function (F) { DT.f[F.key].forEach(function (v) { out.push('<span class="chip chip--mono" data-rmf="' + F.key + '" data-rmv="' + esc(v) + '" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px" title="Remove filter"><span style="display:inline-flex;width:15px;height:15px;align-items:center;justify-content:center">' + optVisual(F, v) + '</span>' + esc(labelFor(F.key, v)) + ' <b style="cursor:pointer">✕</b></span>'); }); });
+    FILTERS.forEach(function (F) { DT.f[F.key].forEach(function (v) { out.push('<span class="chip chip--mono" data-rmf="' + F.key + '" data-rmv="' + esc(v) + '" title="Remove filter"><span>' + optVisual(F, v) + '</span>' + esc(labelFor(F.key, v)) + ' <b>✕</b></span>'); }); });
     return out.join('');
   }
   function scrapeRows() { return SCRAPES.filter(function (r) { if (DT.target && r.target !== DT.target) return false; if (DT.q && (r.target + r.id + r.by + r.scope).toLowerCase().indexOf(DT.q.toLowerCase()) < 0) return false; return true; }); }
@@ -124,7 +124,7 @@
 
   /* Table vs Validation graph — both draw from the same filtered rows() */
   function vizToggle() {
-    return '<span class="seg seg--box" style="margin-right:2px">' +
+    return '<span class="seg seg--box">' +
       '<button class="seg__item ' + (DT.viz === 'table' ? 'seg__item--active' : '') + '" data-viz="table">' + w.icon('grid', 13) + 'Table</button>' +
       '<button class="seg__item ' + (DT.viz === 'graph' ? 'seg__item--active' : '') + '" data-viz="graph">' + w.icon('share', 13) + 'Validation graph</button>' +
       '</span>';
@@ -149,17 +149,17 @@
   /* node rendered as its real identity (tool logo / site favicon / avatar) inside a colored ring */
   function gGlyph(n, r, ring, innerHtml, attr, title) {
     var d = (r * 2).toFixed(1), fx = (n.x - r).toFixed(1), fy = (n.y - r).toFixed(1);
-    return '<g class="gnode" ' + attr + ' style="cursor:pointer">' +
+    return '<g class="gnode" ' + attr + '>' +
       '<circle cx="' + n.x.toFixed(1) + '" cy="' + n.y.toFixed(1) + '" r="' + (r + 1.5).toFixed(1) + '" fill="var(--bg)" stroke="' + ring + '" stroke-width="2.4"><title>' + title + '</title></circle>' +
-      '<foreignObject x="' + fx + '" y="' + fy + '" width="' + d + '" height="' + d + '" style="pointer-events:none"><div xmlns="http://www.w3.org/1999/xhtml" style="width:' + d + 'px;height:' + d + 'px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:var(--bg)">' + innerHtml + '</div></foreignObject>' +
+      '<foreignObject x="' + fx + '" y="' + fy + '" width="' + d + '" height="' + d + '"><div xmlns="http://www.w3.org/1999/xhtml">' + innerHtml + '</div></foreignObject>' +
       '<text x="' + n.x.toFixed(1) + '" y="' + (n.y + r + 12).toFixed(1) + '" text-anchor="middle" font-family="var(--mono)" font-size="9" fill="var(--text-2)">' + esc(n.label.length > 22 ? n.label.slice(0, 21) + '…' : n.label) + '</text></g>';
   }
   function gShell(W, H, inner, legend, caption) {
-    return '<div style="position:relative;margin-top:2px;border:1px solid var(--hairline);border-radius:var(--r-lg);overflow:hidden;background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--accent) 5%,transparent),transparent 60%),var(--bg-elev)">' +
-      '<svg width="100%" viewBox="0 0 ' + W + ' ' + H + '" style="display:block;height:auto;max-height:calc(var(--vh100) - 320px);min-height:360px">' + inner + '</svg>' +
-      '<div class="row gap4" style="position:absolute;left:14px;bottom:12px;padding:6px 12px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--bg) 84%,transparent);border:1px solid var(--hairline)">' + legend + '<span class="faint mono" style="font-size:var(--t-micro)">' + caption + '</span></div></div>';
+    return '<div>' +
+      '<svg width="100%" viewBox="0 0 ' + W + ' ' + H + '">' + inner + '</svg>' +
+      '<div class="row gap4">' + legend + '<span class="faint mono">' + caption + '</span></div></div>';
   }
-  function gEmpty(msg, hint) { return '<div class="empty" style="padding:60px 12px"><div class="empty__icon">' + w.icon('share', 22) + '</div><p>' + msg + '</p><p class="faint" style="font-size:var(--t-xs)">' + hint + '</p></div>'; }
+  function gEmpty(msg, hint) { return '<div class="empty"><div class="empty__icon">' + w.icon('share', 22) + '</div><p>' + msg + '</p><p class="faint">' + hint + '</p></div>'; }
 
   /* NODES validation graph — clustered by source, colored by type, sized by connections */
   function nodeRadius(n) { return 7 + Math.min(18, (n.conns || 1) * 0.6); }
@@ -170,7 +170,7 @@
     var links = gClusters(N, function (n) { return n.source; }, function (n) { return n.conns; });
     gLayout(N, links, W, H, nodeRadius);
     var circles = N.map(function (n) { var ty = TYPES.find(function (t) { return t[0] === n.type; }), r = nodeRadius(n); return gGlyph(n, r, ty[2], U.brandLogo(n.source, Math.round(r * 1.6)), 'data-node="' + n.id + '"', esc(n.label) + ' · ' + ty[1] + ' · ' + n.source + ' · ' + n.conns + ' connections'); }).join('');
-    var legend = TYPES.map(function (t) { return '<span class="status" style="font-size:var(--t-micro)"><span class="dot" style="background:' + t[2] + '"></span>' + t[1] + '</span>'; }).join('');
+    var legend = TYPES.map(function (t) { return '<span class="status"><span class="dot"></span>' + t[1] + '</span>'; }).join('');
     return gShell(W, H, gEdges(links) + circles, legend, 'size = connections · edges = shared source');
   }
 
@@ -183,7 +183,7 @@
     var links = gClusters(N, function (n) { return n.scope; }, function (n) { return n.recs; });
     gLayout(N, links, W, H, scrapeRadius);
     var circles = N.map(function (n) { var col = 'var(--' + (SCST[n.status] ? SCST[n.status][0] : 'accent') + ')', r = scrapeRadius(n); return gGlyph(n, r, col, U.brandLogo(n.label, Math.round(r * 1.6)), 'data-run="' + n.id + '"', esc(n.label) + ' · ' + esc(n.scope) + ' · ' + (n.recs ? n.recs.toLocaleString() + ' records' : 'no records yet')); }).join('');
-    var legend = [['success', 'Complete'], ['accent', 'Crawling'], ['danger', 'Blocked']].map(function (s) { return '<span class="status" style="font-size:var(--t-micro)"><span class="dot" style="background:var(--' + s[0] + ')"></span>' + s[1] + '</span>'; }).join('');
+    var legend = [['success', 'Complete'], ['accent', 'Crawling'], ['danger', 'Blocked']].map(function (s) { return '<span class="status"><span class="dot"></span>' + s[1] + '</span>'; }).join('');
     return gShell(W, H, gEdges(links) + circles, legend, 'size = records · edges = shared scope');
   }
 
@@ -191,32 +191,32 @@
     if (DT.tab === 'scrapes') return renderScrapes(root);
     var list = rows();
     root.innerHTML =
-      '<div class="view__pad view__pad--wide" style="padding-bottom:0">' +
-        (DCTX ? '<div class="ctxbar"><span class="row gap2">' + w.icon(DCTX.type === 'source' ? 'layers' : 'filter', 14) + '<span class="faint" style="font-size:var(--t-xs)">' + (DCTX.type === 'source' ? 'Pulled from' : 'Filtered from') + '</span> <b class="strong">' + esc(DCTX.label) + '</b><span class="chip chip--mono">' + (DCTX.count || list.length) + ' ' + (DCTX.type === 'source' ? 'NODES' : (DCTX.type || 'nodes').toUpperCase()) + '</span></span>' +
+      '<div class="view__pad view__pad--wide">' +
+        (DCTX ? '<div class="ctxbar"><span class="row gap2">' + w.icon(DCTX.type === 'source' ? 'layers' : 'filter', 14) + '<span class="faint">' + (DCTX.type === 'source' ? 'Pulled from' : 'Filtered from') + '</span> <b class="strong">' + esc(DCTX.label) + '</b><span class="chip chip--mono">' + (DCTX.count || list.length) + ' ' + (DCTX.type === 'source' ? 'NODES' : (DCTX.type || 'nodes').toUpperCase()) + '</span></span>' +
           '<span class="row gap2"><button class="btn btn--sm btn--accent" data-seegraph>' + w.icon('share', 13) + 'See in graph</button><button class="btn btn--sm btn--ghost" data-clearctx>Clear</button></span></div>' : '') +
         '<div class="phead"><div class="phead__title"><div class="eyebrow">KNOWLEDGE GRAPH</div><h1>Data</h1>' +
           '<div class="phead__sub"><span class="num">' + NODES.length + '</span><span>validated nodes</span><span>·</span><span>' + SRC.length + ' sources</span></div></div>' +
           '<div class="row gap2"><button class="btn">' + w.icon('upload', 14) + 'Export</button></div></div>' +
         '<div class="filterbar">' + vizToggle() +
-          '<div class="search grow" style="max-width:300px;position:relative">' + w.icon('search', 14) + '<input class="input" data-q placeholder="Search nodes, tags, steward…" value="' + esc(DT.q) + '">' + (DT.q ? '<button class="btn btn--icon btn--ghost btn--sm" data-qclear title="Clear search" style="margin-left:-4px">' + w.icon('x', 12) + '</button>' : '') + '</div>' +
-          (activeFilterCount() ? '<button class="btn btn--sm btn--ghost" data-clearf2 style="white-space:nowrap">' + w.icon('x', 12) + 'Clear ' + activeFilterCount() + '</button>' : '') +
-          (DT.viz === 'graph' ? '' : '<div class="row gap2" style="align-items:center"><span class="faint" style="font-size:var(--t-xs)">Sort</span>' + U.dd({ value: DT.sort || 'name', sm: true, options: [{ value: 'name', label: 'Name (A–Z)' }, { value: 'conns', label: 'Most connected' }, { value: 'conf', label: 'Highest confidence' }], onChange: function (v) { DT.sort = v; render(root); }, width: 168 }) + '</div>') +
-          '<span class="faint mono" style="font-size:var(--t-xs);margin-left:auto">' + list.length + ' of ' + NODES.length + (DT.viz === 'graph' ? ' · graph' : '') + '</span></div>' +
-          (activeFilterCount() ? '<div class="row gap2" style="flex-wrap:wrap;margin:0 0 8px">' + activeChips() + '</div>' : '') +
+          '<div class="search grow">' + w.icon('search', 14) + '<input class="input" data-q placeholder="Search nodes, tags, steward…" value="' + esc(DT.q) + '">' + (DT.q ? '<button class="btn btn--icon btn--ghost btn--sm" data-qclear title="Clear search">' + w.icon('x', 12) + '</button>' : '') + '</div>' +
+          (activeFilterCount() ? '<button class="btn btn--sm btn--ghost" data-clearf2>' + w.icon('x', 12) + 'Clear ' + activeFilterCount() + '</button>' : '') +
+          (DT.viz === 'graph' ? '' : '<div class="row gap2"><span class="faint">Sort</span>' + U.dd({ value: DT.sort || 'name', sm: true, options: [{ value: 'name', label: 'Name (A–Z)' }, { value: 'conns', label: 'Most connected' }, { value: 'conf', label: 'Highest confidence' }], onChange: function (v) { DT.sort = v; render(root); }, width: 168 }) + '</div>') +
+          '<span class="faint mono">' + list.length + ' of ' + NODES.length + (DT.viz === 'graph' ? ' · graph' : '') + '</span></div>' +
+          (activeFilterCount() ? '<div class="row gap2">' + activeChips() + '</div>' : '') +
         (DT.viz === 'graph' ? nodesGraph(list) :
-        !list.length ? '<div class="empty" style="padding:60px 12px;text-align:center"><div class="empty__icon">' + w.icon('db', 22) + '</div><p>' + ((activeFilterCount() || DT.q) ? 'No nodes match these filters.' : 'No knowledge-graph data yet.') + '</p><p class="faint" style="font-size:var(--t-xs)">' + ((activeFilterCount() || DT.q) ? 'Try clearing a filter or the search.' : 'Connect integrations to populate the graph.') + '</p></div>' :
-        '<table class="tbl" style="margin-top:2px"><thead><tr><th>Node</th><th>Type</th><th>Status</th><th>Source</th><th>Domain</th><th>Steward</th><th>Connections</th><th>Confidence</th><th>Updated</th></tr></thead><tbody>' +
+        !list.length ? '<div class="empty"><div class="empty__icon">' + w.icon('db', 22) + '</div><p>' + ((activeFilterCount() || DT.q) ? 'No nodes match these filters.' : 'No knowledge-graph data yet.') + '</p><p class="faint">' + ((activeFilterCount() || DT.q) ? 'Try clearing a filter or the search.' : 'Connect integrations to populate the graph.') + '</p></div>' :
+        '<table class="tbl"><thead><tr><th>Node</th><th>Type</th><th>Status</th><th>Source</th><th>Domain</th><th>Steward</th><th>Connections</th><th>Confidence</th><th>Updated</th></tr></thead><tbody>' +
           list.map(function (n) {
             var ty = TYPES.find(function (t) { return t[0] === n.type; }), st = STATUSMAP[n.status];
-            return '<tr data-node="' + n.id + '"><td><div class="ini-name"><span class="ini-name__t" style="font-size:var(--t-sm)">' + esc(n.label) + '</span><span class="mono faint" style="font-size:var(--t-micro)">' + n.id + (n.pii ? ' · PII' : '') + '</span></div></td>' +
-              '<td><span class="status" style="font-size:var(--t-xs)"><span class="dot" style="background:' + ty[2] + '"></span>' + ty[1] + '</span></td>' +
-              '<td><span class="status" style="font-size:var(--t-xs)"><span class="dot" style="background:' + st[2] + '"></span>' + st[1] + '</span></td>' +
-              '<td><span class="row gap2" style="font-size:var(--t-xs)">' + U.brandLogo(n.source, 16) + '<span class="muted">' + n.source + '</span></span></td>' +
-              '<td><span class="row gap2 muted" style="font-size:var(--t-xs)">' + fIcon(DOMAINICON[n.domain]) + n.domain + '</span></td>' +
-              '<td><span class="row gap2" style="font-size:var(--t-xs)">' + U.avatar(n.steward, { cls: 'avatar--sm' }) + '<span class="muted">' + esc(n.steward) + '</span></span></td>' +
+            return '<tr data-node="' + n.id + '"><td><div class="ini-name"><span class="ini-name__t">' + esc(n.label) + '</span><span class="mono faint">' + n.id + (n.pii ? ' · PII' : '') + '</span></div></td>' +
+              '<td><span class="status"><span class="dot"></span>' + ty[1] + '</span></td>' +
+              '<td><span class="status"><span class="dot"></span>' + st[1] + '</span></td>' +
+              '<td><span class="row gap2">' + U.brandLogo(n.source, 16) + '<span class="muted">' + n.source + '</span></span></td>' +
+              '<td><span class="row gap2 muted">' + fIcon(DOMAINICON[n.domain]) + n.domain + '</span></td>' +
+              '<td><span class="row gap2">' + U.avatar(n.steward, { cls: 'avatar--sm' }) + '<span class="muted">' + esc(n.steward) + '</span></span></td>' +
               '<td class="td-num muted">' + n.conns + '</td>' +
-              '<td><div class="ini-conf"><span class="ini-conf__n ' + (n.conf >= .7 ? 'ini-conf__n--ready' : n.conf < .5 ? 'ini-conf__n--low' : '') + '" style="font-size:13px">' + n.conf.toFixed(2) + '</span><span class="bar" style="width:40px"><span class="bar__fill" style="width:' + n.conf * 100 + '%"></span></span></div></td>' +
-              '<td class="mono faint" style="font-size:var(--t-xs)">' + n.updated + ' ago</td></tr>';
+              '<td><div class="ini-conf"><span class="ini-conf__n ' + (n.conf >= .7 ? 'ini-conf__n--ready' : n.conf < .5 ? 'ini-conf__n--low' : '') + '">' + n.conf.toFixed(2) + '</span><span class="bar"><span class="bar__fill"></span></span></div></td>' +
+              '<td class="mono faint">' + n.updated + ' ago</td></tr>';
           }).join('') + '</tbody></table>') + '</div>';
     U.$$('[data-viz]', root).forEach(function (b) { b.addEventListener('click', function () { DT.viz = this.getAttribute('data-viz'); render(root); }); });
     U.$$('.gnode', root).forEach(function (g) { g.addEventListener('click', function () { nodeDrawer(NODES.find(function (n) { return n.id === g.getAttribute('data-node'); })); }); });
@@ -236,25 +236,25 @@
         run = SCRAPES.filter(function (r) { return r.status === 'running'; }).length,
         err = SCRAPES.filter(function (r) { return r.status === 'error'; }).length;
     root.innerHTML =
-      '<div class="view__pad view__pad--wide" style="padding-bottom:0">' +
+      '<div class="view__pad view__pad--wide">' +
         '<div class="phead"><div class="phead__title"><div class="eyebrow">WEB SCRAPES</div><h1>Data</h1>' +
           '<div class="phead__sub"><span class="status"><span class="dot dot--success"></span>' + ok + ' complete</span><span>·</span><span class="status"><span class="dot dot--accent"></span>' + run + ' crawling</span><span>·</span><span class="status"><span class="dot dot--danger"></span>' + err + ' blocked</span></div></div>' +
           '<div class="row gap2"><button class="btn btn--accent btn--pill" data-newscrape>' + w.icon('plus', 14) + 'New scrape</button></div></div>' +
         '<div class="filterbar">' + vizToggle() +
-          '<div class="search grow" style="max-width:300px">' + w.icon('search', 14) + '<input class="input" data-q placeholder="Search scrapes…" value="' + esc(DT.q) + '"></div>' +
-          (DT.target ? '<span class="chip chip--mono" data-tgtchip>' + w.icon('globe', 12) + esc(DT.target) + ' <b style="cursor:pointer">✕</b></span>' : '') +
-          '<span class="faint" style="font-size:var(--t-xs);margin-left:auto">External web crawls — connected tools are <a href="#/integrations" class="link">sources in Integrations</a></span></div>' +
+          '<div class="search grow">' + w.icon('search', 14) + '<input class="input" data-q placeholder="Search scrapes…" value="' + esc(DT.q) + '"></div>' +
+          (DT.target ? '<span class="chip chip--mono" data-tgtchip>' + w.icon('globe', 12) + esc(DT.target) + ' <b>✕</b></span>' : '') +
+          '<span class="faint">External web crawls — connected tools are <a href="#/integrations" class="link">sources in Integrations</a></span></div>' +
         (DT.viz === 'graph' ? scrapesGraph(list) :
-        '<table class="tbl" style="margin-top:2px"><thead><tr><th>Scrape</th><th>URL</th><th>Run by</th><th>Pages</th><th>Records</th><th>Status</th><th>When</th></tr></thead><tbody>' +
+        '<table class="tbl"><thead><tr><th>Scrape</th><th>URL</th><th>Run by</th><th>Pages</th><th>Records</th><th>Status</th><th>When</th></tr></thead><tbody>' +
           list.map(function (r) {
             var st = SCST[r.status];
-            return '<tr data-run="' + r.id + '"><td><span class="row gap2">' + U.brandLogo(r.target, 18) + '<span class="ini-name"><span class="ini-name__t" style="font-size:var(--t-sm)">' + esc(r.target) + '</span><span class="mono faint" style="font-size:var(--t-micro)">' + esc(r.scope).toUpperCase() + ' · ' + r.id + '</span></span></span></td>' +
-              '<td class="mono muted" style="font-size:var(--t-xs);max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.url.trim()) + '</td>' +
-              '<td class="muted" style="font-size:var(--t-xs)">' + esc(r.by) + '</td>' +
+            return '<tr data-run="' + r.id + '"><td><span class="row gap2">' + U.brandLogo(r.target, 18) + '<span class="ini-name"><span class="ini-name__t">' + esc(r.target) + '</span><span class="mono faint">' + esc(r.scope).toUpperCase() + ' · ' + r.id + '</span></span></span></td>' +
+              '<td class="mono muted">' + esc(r.url.trim()) + '</td>' +
+              '<td class="muted">' + esc(r.by) + '</td>' +
               '<td class="td-num mono muted">' + r.pages + '</td>' +
               '<td class="td-num mono">' + (r.rows ? r.rows.toLocaleString() : '—') + '</td>' +
-              '<td><span class="status" style="font-size:var(--t-xs)"><span class="dot dot--' + st[0] + '"></span>' + st[1] + '</span></td>' +
-              '<td class="mono faint" style="font-size:var(--t-xs)">' + (r.when === 'now' ? 'now' : r.when + ' ago') + '</td></tr>';
+              '<td><span class="status"><span class="dot dot--' + st[0] + '"></span>' + st[1] + '</span></td>' +
+              '<td class="mono faint">' + (r.when === 'now' ? 'now' : r.when + ' ago') + '</td></tr>';
           }).join('') + '</tbody></table>') + '</div>';
     U.$$('[data-viz]', root).forEach(function (b) { b.addEventListener('click', function () { DT.viz = this.getAttribute('data-viz'); renderScrapes(root); }); });
     U.$('[data-q]', root) && U.$('[data-q]', root).addEventListener('input', function () { DT.q = this.value; renderScrapes(root); U.$('[data-q]', root).focus(); });
@@ -272,19 +272,19 @@
     if (!r) return; var st = SCST[r.status];
     var ex = EXTRACTS[r.ex] || { cols: ['Field', 'Value'], rows: [] };
     var extractTable = '<table class="tbl tbl--mini"><thead><tr>' + ex.cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-      ex.rows.map(function (row) { return '<tr>' + row.map(function (cell, ci) { return '<td style="font-size:var(--t-xs)' + (ci === 0 ? '' : ';color:var(--text-2)') + '">' + esc(cell) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
+      ex.rows.map(function (row) { return '<tr>' + row.map(function (cell, ci) { return '<td>' + esc(cell) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
     U.drawer({ eyebrow: 'WEB SCRAPE · ' + r.id, title: r.target, body:
-      '<div class="col gap4"><div class="row between"><span class="status"><span class="dot dot--' + st[0] + '"></span>' + st[1] + '</span><span class="mono faint" style="font-size:var(--t-xs)">' + esc(r.scope) + ' · ' + (r.when === 'now' ? 'now' : r.when + ' ago') + '</span></div>' +
-      '<div class="field"><span class="label">Target URL</span><a class="tres" href="' + esc(r.url.trim()) + '" target="_blank" rel="noreferrer">' + w.icon('globe', 13) + '<span class="mono" style="font-size:var(--t-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.url.trim()) + '</span><span class="tres__d">open</span></a></div>' +
-      '<div class="row gap5"><div class="col gap1"><span class="metric__label">Run by</span><span class="strong" style="font-size:var(--t-sm)">' + esc(r.by) + '</span></div></div>' +
-      '<div class="row gap5"><div class="col gap1"><span class="metric__label">Pages crawled</span><span class="metric__value" style="font-size:24px">' + r.pages + '</span></div><div class="vline" style="height:38px"></div><div class="col gap1"><span class="metric__label">Records</span><span class="metric__value" style="font-size:24px">' + (r.rows ? r.rows.toLocaleString() : '—') + '</span></div><div class="vline" style="height:38px"></div><div class="col gap1"><span class="metric__label">Duration</span><span class="metric__value" style="font-size:24px">' + r.dur + '</span></div></div>' +
-      '<div class="field"><span class="label">Scrape lifecycle</span><div class="steprail" style="padding:0">' + STAGES.map(function (st2, i) {
+      '<div class="col gap4"><div class="row between"><span class="status"><span class="dot dot--' + st[0] + '"></span>' + st[1] + '</span><span class="mono faint">' + esc(r.scope) + ' · ' + (r.when === 'now' ? 'now' : r.when + ' ago') + '</span></div>' +
+      '<div class="field"><span class="label">Target URL</span><a class="tres" href="' + esc(r.url.trim()) + '" target="_blank" rel="noreferrer">' + w.icon('globe', 13) + '<span class="mono">' + esc(r.url.trim()) + '</span><span class="tres__d">open</span></a></div>' +
+      '<div class="row gap5"><div class="col gap1"><span class="metric__label">Run by</span><span class="strong">' + esc(r.by) + '</span></div></div>' +
+      '<div class="row gap5"><div class="col gap1"><span class="metric__label">Pages crawled</span><span class="metric__value">' + r.pages + '</span></div><div class="vline"></div><div class="col gap1"><span class="metric__label">Records</span><span class="metric__value">' + (r.rows ? r.rows.toLocaleString() : '—') + '</span></div><div class="vline"></div><div class="col gap1"><span class="metric__label">Duration</span><span class="metric__value">' + r.dur + '</span></div></div>' +
+      '<div class="field"><span class="label">Scrape lifecycle</span><div class="steprail">' + STAGES.map(function (st2, i) {
         var done = i < r.stage, cur = i === r.stage && r.status !== 'error', err = i === r.stage && r.status === 'error';
-        return '<div class="step ' + (done ? 'step--done' : '') + ' ' + (cur ? 'step--current' : '') + '"><div class="step__rail"><span class="step__dot"' + (err ? ' style="border-color:var(--danger);color:var(--danger)"' : '') + '>' + (done ? w.icon('check', 11) : (i + 1)) + '</span>' + (i < STAGES.length - 1 ? '<span class="step__line"></span>' : '') + '</div><div class="step__body"><div class="step__t">' + st2 + '</div></div></div>';
+        return '<div class="step ' + (done ? 'step--done' : '') + ' ' + (cur ? 'step--current' : '') + '"><div class="step__rail"><span class="step__dot"' + (err ? '' : '') + '>' + (done ? w.icon('check', 11) : (i + 1)) + '</span>' + (i < STAGES.length - 1 ? '<span class="step__line"></span>' : '') + '</div><div class="step__body"><div class="step__t">' + st2 + '</div></div></div>';
       }).join('') + '</div></div>' +
       (r.status === 'error' ? '<div class="cockpit-banner">' + w.icon('flag', 14) + 'Blocked — the site returned 403 / bot-protection. Retry with a slower rate or a proxy.</div><button class="btn btn--accent btn--pill" data-retry>' + w.icon('bolt', 14) + 'Retry scrape</button>' :
         '<div class="field"><span class="label">Extracted data' + (r.rows ? ' · ' + r.rows.toLocaleString() + ' records' : '') + '</span>' + extractTable +
-        '<button class="btn btn--pill btn--sm" data-fullextract style="margin-top:8px">' + w.icon('arrowR', 13) + 'Open full extract</button></div>') +
+        '<button class="btn btn--pill btn--sm" data-fullextract>' + w.icon('arrowR', 13) + 'Open full extract</button></div>') +
       '</div>', onMount: function (n) {
         U.$('[data-fullextract]', n) && U.$('[data-fullextract]', n).addEventListener('click', function () { U.toast('Opening extract for ' + r.target + ' (' + (r.rows || 0).toLocaleString() + ' records)', { kind: 'accent' }); });
         U.$('[data-retry]', n) && U.$('[data-retry]', n).addEventListener('click', function () { U.toast('Re-queued ' + r.target + ' at a slower crawl rate', { kind: 'accent' }); });
@@ -294,10 +294,10 @@
   function nodeDrawer(n) {
     if (!n) return; var ty = TYPES.find(function (t) { return t[0] === n.type; });
     U.drawer({ eyebrow: ty[1].toUpperCase() + ' · ' + n.id, title: n.label, body:
-      '<div class="col gap4"><div class="row gap5"><div class="col gap1"><span class="metric__label">Confidence</span><span class="metric__value metric__value--accent" style="font-size:26px">' + n.conf.toFixed(2) + '</span></div><div class="vline" style="height:40px"></div><div class="col gap1"><span class="metric__label">Connections</span><span class="metric__value" style="font-size:26px">' + n.conns + '</span></div></div>' +
+      '<div class="col gap4"><div class="row gap5"><div class="col gap1"><span class="metric__label">Confidence</span><span class="metric__value metric__value--accent">' + n.conf.toFixed(2) + '</span></div><div class="vline"></div><div class="col gap1"><span class="metric__label">Connections</span><span class="metric__value">' + n.conns + '</span></div></div>' +
       '<div class="field"><span class="label">Grounded in</span><div class="col gap2"><div class="tres">' + w.icon('layers', 13) + '<span>' + n.source + '</span><span class="tres__d">live</span></div><div class="tres">' + w.icon('file', 13) + '<span>3 source documents</span><span class="tres__d">OCR</span></div></div></div>' +
       '<div class="field"><span class="label">Neighbors</span><div class="tchip-row">' + ['Checkout session', 'Burst load', 'p99 latency', 'Tax API'].map(function (x) { return '<span class="tchip">' + x + '</span>'; }).join('') + '</div></div>' +
-      '<details class="field"><summary class="label" style="cursor:pointer;list-style:revert">Raw payload</summary><pre class="mono" style="font-size:var(--t-micro);white-space:pre-wrap;background:var(--fill-2);padding:10px;border-radius:var(--r-md);overflow:auto;margin-top:6px">' + esc(JSON.stringify({ id: n.id, label: n.label, type: n.type, status: n.status, source: n.source, domain: n.domain, steward: n.steward, connections: n.conns, confidence: n.conf, updated: n.updated, pii: !!n.pii }, null, 2)) + '</pre></details>' +
+      '<details class="field"><summary class="label">Raw payload</summary><pre class="mono">' + esc(JSON.stringify({ id: n.id, label: n.label, type: n.type, status: n.status, source: n.source, domain: n.domain, steward: n.steward, connections: n.conns, confidence: n.conf, updated: n.updated, pii: !!n.pii }, null, 2)) + '</pre></details>' +
       '<button class="btn btn--pill" data-opengraph>Open in validation graph ' + w.icon('arrowR', 13) + '</button></div>',
       onMount: function (m) { U.$('[data-opengraph]', m) && U.$('[data-opengraph]', m).addEventListener('click', function () { U.$$('.scrim,.drawer').forEach(function (x) { x.remove(); }); DT.tab = 'nodes'; DT.viz = 'graph'; render(U.$('#view')); refreshSub(); }); } });
   }
@@ -305,7 +305,7 @@
   function refreshSub() { var el = U.$('#subnav'); if (el && w.SUBNAV.data) w.SUBNAV.data(el); }
 
   /* every filter option gets its own identity: tool logo · person avatar · site favicon · colored icon */
-  function fIcon(name, color) { return '<span style="color:' + (color || 'var(--ink-3)') + ';display:inline-flex">' + w.icon(name, 15) + '</span>'; }
+  function fIcon(name, color) { return '<span>' + w.icon(name, 15) + '</span>'; }
   var TYPEICON = { entity: 'node', signal: 'activity', document: 'file', metric: 'chart' };
   var STATUSICON = { validated: 'check', review: 'eye', stale: 'clock', draft: 'edit' };
   var DOMAINICON = { Revenue: 'card', Reliability: 'activity', Compliance: 'flag', Product: 'grid' };
@@ -320,30 +320,30 @@
     conns: function () { return fIcon('share'); },
     fresh: function () { return fIcon('clock'); },
     domain: function (v) { return fIcon(DOMAINICON[v]); },
-    tags: function (v) { return '<span class="dot" style="background:' + U.avColor(v) + '"></span>'; },
+    tags: function (v) { return '<span class="dot"></span>'; },
     lang: function () { return fIcon('globe'); },
     flags: function (v) { return fIcon(FLAGICON[v]); }
   };
-  function optVisual(F, v) { return VIS[F.key] ? VIS[F.key](v) : (F.dot ? '<span class="dot" style="background:' + F.dot(v) + '"></span>' : F.icon ? fIcon(F.icon) : ''); }
+  function optVisual(F, v) { return VIS[F.key] ? VIS[F.key](v) : (F.dot ? '<span class="dot"></span>' : F.icon ? fIcon(F.icon) : ''); }
   /* one multi-select filter row: identity visual · label · live count, checked when active */
   function fopt(F, v, lbl, count, on) {
-    return '<div class="subitem ' + (on ? 'subitem--active' : '') + '" data-f="' + F.key + '" data-v="' + esc(v) + '" style="cursor:pointer">' +
-      '<span style="width:22px;display:inline-flex;align-items:center;justify-content:center;flex:none;margin-right:8px">' + optVisual(F, v) + '</span>' +
+    return '<div class="subitem ' + (on ? 'subitem--active' : '') + '" data-f="' + F.key + '" data-v="' + esc(v) + '">' +
+      '<span>' + optVisual(F, v) + '</span>' +
       '<span class="subitem__main"><span class="subitem__t">' + esc(lbl) + '</span></span>' +
-      (on ? '<span class="subitem__icon" style="color:var(--accent)">' + w.icon('check', 13) + '</span>' : '') +
+      (on ? '<span class="subitem__icon">' + w.icon('check', 13) + '</span>' : '') +
       '<span class="subitem__badge ' + (on ? 'subitem__badge--accent' : '') + '">' + count + '</span></div>';
   }
   function filterRail() {
     var active = activeFilterCount();
-    var head = '<div class="subnav__group" style="display:flex;justify-content:space-between;align-items:center">' +
+    var head = '<div class="subnav__group">' +
       '<span>Filters' + (active ? ' · ' + active + ' on' : '') + '</span>' +
-      (active ? '<button class="link" data-clearf style="font-size:var(--t-xs);font-weight:600">Clear all</button>' : '') + '</div>';
+      (active ? '<button class="link" data-clearf>Clear all</button>' : '') + '</div>';
     var groups = FILTERS.map(function (F) {
       var sel = DT.f[F.key];
       var opts = F.opts.map(function (o) { return [o[0], o[1], facetCount(F, o[0])]; })
         .filter(function (o) { return o[2] > 0 || sel.indexOf(o[0]) >= 0; });
       if (!opts.length) return '';
-      var title = '<div class="subnav__group" style="font-size:var(--t-micro);opacity:.85">' + F.title + (sel.length ? ' <span class="faint" style="font-weight:400">· ' + sel.length + '</span>' : '') + '</div>';
+      var title = '<div class="subnav__group">' + F.title + (sel.length ? ' <span class="faint">· ' + sel.length + '</span>' : '') + '</div>';
       return title + opts.map(function (o) { return fopt(F, o[0], o[1], o[2], sel.indexOf(o[0]) >= 0); }).join('');
     }).join('');
     return head + groups;
@@ -356,12 +356,12 @@
       facets = filterRail();
     } else {
       /* Scrapes: filter by the external website crawled */
-      facets = '<div class="subnav__group">Targets <span class="faint" style="font-weight:400">· filter</span></div>' +
+      facets = '<div class="subnav__group">Targets <span class="faint">· filter</span></div>' +
         U.subItem({ icon: 'grid', label: 'All targets', badge: SCRAPES.length, active: !DT.target, attr: ' data-tgt=""' }) +
         scrapeTargets().map(function (t) {
           var on = DT.target === t;
-          return '<div class="subitem ' + (on ? 'subitem--active' : '') + '" data-tgt="' + esc(t) + '" style="cursor:pointer">' +
-            '<span style="width:22px;display:inline-flex;align-items:center;justify-content:center;flex:none;margin-right:8px">' + U.brandLogo(t, 16) + '</span>' +
+          return '<div class="subitem ' + (on ? 'subitem--active' : '') + '" data-tgt="' + esc(t) + '">' +
+            '<span>' + U.brandLogo(t, 16) + '</span>' +
             '<span class="subitem__main"><span class="subitem__t">' + esc(t) + '</span></span>' +
             '<span class="subitem__badge ' + (on ? 'subitem__badge--accent' : '') + '">' + SCRAPES.filter(function (r) { return r.target === t; }).length + '</span></div>';
         }).join('');

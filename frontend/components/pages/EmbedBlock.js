@@ -50,13 +50,13 @@ export default function EmbedBlock({ block, onChange }) {
 
   if (!picking && block.ref_id) {
     return (
-      <button type="button" className="pg-embed-card" onClick={() => setPicking(true)} title="Change linked item">
-        <span className="pg-embed-ic">{km.icon}</span>
-        <span className="pg-embed-main">
-          <span className="pg-embed-label">{block.label || 'Linked item'}</span>
-          <span className="pg-embed-kind">{km.label}{block.meta && block.meta.sub ? ` · ${block.meta.sub}` : ''}</span>
+      <button type="button"  onClick={() => setPicking(true)} title="Change linked item">
+        <span >{km.icon}</span>
+        <span >
+          <span >{block.label || 'Linked item'}</span>
+          <span >{km.label}{block.meta && block.meta.sub ? ` · ${block.meta.sub}` : ''}</span>
         </span>
-        <span className="pg-embed-arrow">↗</span>
+        <span >↗</span>
       </button>
     );
   }
@@ -64,17 +64,17 @@ export default function EmbedBlock({ block, onChange }) {
   const kl = km.label.toLowerCase();
   const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
   return (
-    <div className="pg-embed-pick" ref={ref}>
-      <div className="pg-embed-pick-hd"><span className="pg-embed-ic">{km.icon}</span> Link {km.label.toLowerCase() === 'initiative' ? 'an' : 'a'} {kl}</div>
-      <input className="pg-embed-search" autoFocus placeholder={`Search ${kl}s…`} value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="pg-embed-list">
-        {items === null ? <div className="pg-embed-empty">Loading…</div>
-          : filtered.length === 0 ? <div className="pg-embed-empty">No {kl}s to link yet.</div>
+    <div  ref={ref}>
+      <div ><span >{km.icon}</span> Link {km.label.toLowerCase() === 'initiative' ? 'an' : 'a'} {kl}</div>
+      <input  autoFocus placeholder={`Search ${kl}s…`} value={q} onChange={(e) => setQ(e.target.value)} />
+      <div >
+        {items === null ? <div >Loading…</div>
+          : filtered.length === 0 ? <div >No {kl}s to link yet.</div>
             : filtered.map((it) => (
-              <button type="button" key={it.id} className="pg-embed-opt" onClick={() => choose(it)}>
-                <span className="pg-embed-ic">{km.icon}</span>
-                <span className="pg-embed-label">{it.label}</span>
-                {it.sub ? <span className="pg-embed-kind">{it.sub}</span> : null}
+              <button type="button" key={it.id}  onClick={() => choose(it)}>
+                <span >{km.icon}</span>
+                <span >{it.label}</span>
+                {it.sub ? <span >{it.sub}</span> : null}
               </button>
             ))}
       </div>

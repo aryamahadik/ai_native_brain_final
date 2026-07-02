@@ -7,9 +7,7 @@ import { intColor, cleanLabel } from '@/components/viz/vizTheme';
 function Icon({ name, w = 14 }) {
   if (!name) return null;
   return (
-    <svg className="ic" style={{ width: w, height: w }} aria-hidden="true">
-      <use href={`#i-${name}`} />
-    </svg>
+    <></>
   );
 }
 
@@ -30,12 +28,12 @@ function actionClass(kind) {
 function SectionActions({ actions, onAction }) {
   if (!actions?.length) return null;
   return (
-    <div className="report-section-actions">
+    <div >
       {actions.map((a) => (
         <button
           key={a.id || a.label}
           type="button"
-          className={`report-section-action ${actionClass(a.kind)}`}
+          
           onClick={() => onAction?.(a)}
           title={a.label}
         >
@@ -50,10 +48,10 @@ function SectionActions({ actions, onAction }) {
 function Provenance({ tools }) {
   if (!tools?.length) return null;
   return (
-    <div className="report-provenance">
+    <div >
       {tools.map((t) => (
-        <span key={t} className="report-prov-chip">
-          <span className="report-prov-dot" style={{ background: intColor(t) }} />
+        <span key={t} >
+          <span   />
           {t}
         </span>
       ))}
@@ -66,7 +64,7 @@ function ConfidencePill({ confidence }) {
   if (!level) return null;
   return (
     <span
-      className={`report-conf-pill report-conf-pill--${level}`}
+      
       title={confidence.why || CONF_LABEL[level] || level}
     >
       {CONF_LABEL[level] || level}
@@ -159,7 +157,7 @@ export default function SectionBlock({
   const blocks = Array.isArray(section.blocks) ? section.blocks : [];
 
   const renderBlocks = () => (
-    <div className="report-section-blocks">
+    <div >
       {blocks.map((block, i) => {
         if (!block || !block.kind) return null;
         const Renderer = registry?.[block.kind];
@@ -167,9 +165,9 @@ export default function SectionBlock({
         if (!Renderer) {
           // Unknown kind → labeled placeholder, never crash.
           return (
-            <div key={key} className="rb-stub" data-kind={block.kind}>
-              <span className="rb-stub-tag">{block.kind}</span>
-              <span className="rb-stub-title">no renderer</span>
+            <div key={key}  data-kind={block.kind}>
+              <span >{block.kind}</span>
+              <span >no renderer</span>
             </div>
           );
         }
@@ -195,32 +193,30 @@ export default function SectionBlock({
   const countLabel = isCollapsible ? blockCountLabel(blocks) : null;
 
   const head = (
-    <div className="report-section-head">
-      <div className="report-section-headmain">
-        <div className="report-section-titlerow">
+    <div >
+      <div >
+        <div >
           {isCollapsible ? (
             <button
               type="button"
-              className="report-accordion-toggle"
+              
               onClick={() => setOpen((o) => !o)}
               aria-expanded={open}
             >
-              <svg className="report-accordion-chevron" aria-hidden="true">
-                <use href="#i-chev-right" />
-              </svg>
-              <span className="report-section-title">{title}</span>
+              <></>
+              <span >{title}</span>
             </button>
           ) : (
-            <h2 className="report-section-title">{title}</h2>
+            <h2 >{title}</h2>
           )}
           <ConfidencePill confidence={section.confidence} />
-          {section.when ? <span className="report-section-when">{section.when}</span> : null}
-          {countLabel ? <span className="report-section-count">{countLabel}</span> : null}
+          {section.when ? <span >{section.when}</span> : null}
+          {countLabel ? <span >{countLabel}</span> : null}
         </div>
         {/* When collapsed, keep the head compact: defer the reason + provenance
             to the expanded body so the collapsed row stays a single quiet line. */}
         {(!isCollapsible || open) && section.reason ? (
-          <p className="report-section-reason">{cleanLabel(section.reason)}</p>
+          <p >{cleanLabel(section.reason)}</p>
         ) : null}
         {(!isCollapsible || open) ? <Provenance tools={section.provenance} /> : null}
       </div>
@@ -235,15 +231,15 @@ export default function SectionBlock({
 
   return (
     <section
-      className={`report-section${collapsibleClass}${openClass}`}
+      
       data-kind={section.kind}
       data-section-id={section.id}
       data-layer={layer || 1}
-      style={style}
+      
     >
       {head}
       {isCollapsible
-        ? open && <div className="report-accordion-body">{renderBlocks()}</div>
+        ? open && <div >{renderBlocks()}</div>
         : renderBlocks()}
     </section>
   );

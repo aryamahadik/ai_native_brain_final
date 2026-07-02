@@ -3,10 +3,9 @@
 // Renders in-app toasts + the confirm dialog (driven by lib/notify.js events). Mount ONCE in the shell.
 
 import { useState, useEffect, useCallback } from 'react';
-import './notify.css';
 
 function Ic({ d }) {
-  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>;
+  return <></>;
 }
 const ICON = {
   info: <path d="M12 16v-4M12 8h.01M12 21a9 9 0 100-18 9 9 0 000 18z" />,
@@ -47,26 +46,26 @@ export default function NotifyHost() {
 
   return (
     <>
-      <div className="nf-toasts" role="status" aria-live="polite">
+      <div  role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`nf-toast nf-toast--${t.type}`}>
-            <span className="nf-toast-ic"><Ic d={ICON[t.type] || ICON.info} /></span>
-            <span className="nf-toast-msg">{t.message}</span>
-            <button className="nf-toast-x" onClick={() => remove(t.id)} aria-label="Dismiss">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          <div key={t.id} >
+            <span ><Ic d={ICON[t.type] || ICON.info} /></span>
+            <span >{t.message}</span>
+            <button  onClick={() => remove(t.id)} aria-label="Dismiss">
+              <></>
             </button>
           </div>
         ))}
       </div>
 
       {confirmState && (
-        <div className="nf-confirm-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) resolveConfirm(false); }}>
-          <div className="nf-confirm" role="alertdialog" aria-modal="true">
-            <div className="nf-confirm-title">{confirmState.title}</div>
-            <div className="nf-confirm-msg">{confirmState.message}</div>
-            <div className="nf-confirm-actions">
-              <button className="nf-btn" onClick={() => resolveConfirm(false)}>{confirmState.cancelLabel}</button>
-              <button className={`nf-btn nf-btn--${confirmState.danger ? 'danger' : 'primary'}`} onClick={() => resolveConfirm(true)} autoFocus>{confirmState.confirmLabel}</button>
+        <div  onMouseDown={(e) => { if (e.target === e.currentTarget) resolveConfirm(false); }}>
+          <div  role="alertdialog" aria-modal="true">
+            <div >{confirmState.title}</div>
+            <div >{confirmState.message}</div>
+            <div >
+              <button  onClick={() => resolveConfirm(false)}>{confirmState.cancelLabel}</button>
+              <button  onClick={() => resolveConfirm(true)} autoFocus>{confirmState.confirmLabel}</button>
             </div>
           </div>
         </div>

@@ -1,19 +1,5 @@
 'use client';
 
-/* ============================================================================
-   MY TASKS — the signed-in person's work ACROSS every initiative (live).
-   Re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED — only the
-   returned JSX + classes + rendered components changed). Adopts app3's Act-board
-   design language: `.phead` header, the `.actx-*` toolbar/KPIs, `.kb-*` board,
-   `.lst-*` list, `.atbl` table, `.tchip`/`.prio`/`.spill` atoms, `SubnavShell`
-   rail, atmos `Menu` filter popovers, `Avatar` (people). Scoped under `.atmos-ui`
-   (the structural layout containers in mytasks.css are kept).
-   ----------------------------------------------------------------------------
-   A per-person queue aggregated from the real Act backend (`GET /api/act/mine`,
-   which returns every task assigned to the current user across all initiatives,
-   each enriched with its initiative). Clicking any task DEEP-LINKS into that
-   task's initiative → Act tab → opens its drawer (via onOpenTask).
-   ========================================================================== */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMyTasks } from '@/lib/actApi';
@@ -22,7 +8,6 @@ import {
   SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Avatar, Icon,
   Spinner, Button, EmptyState, useMenu,
 } from '@/components/atmos-ui';
-import './mytasks.css';
 
 /* status (7 real Act states) → the 4 board phases. */
 const PHASE = {
@@ -159,34 +144,34 @@ export default function MyTasksPage({ onOpenTask }) {
   const openGroupMenu = (e) => openMenu(e.currentTarget, Object.keys(GROUPS).map((k) => ({ label: GROUPS[k], selected: group === k, onClick: () => setGroup(k) })));
 
   /* ---------- atoms (mirror the Act board so the look is identical) ---------- */
-  const TypeChip = ({ t }) => { const m = typeMeta(t); return <span className="tchip" style={{ '--tc': m.color }}>{m.label}</span>; };
-  const PrioTag = ({ t }) => { const m = prioMeta(t); return <span className="prio" title={`Priority · ${m.label}`}><span className="prio__dot" style={{ background: m.color }} />{m.label}</span>; };
-  const IniChip = ({ id, full }) => { const x = iniInfo(id); return <span className="spill" title={`${x.code} · ${x.name}`}><span className="spill__dot" style={{ background: x.color }} />{x.code}{full ? ` · ${x.name}` : ''}</span>; };
-  const StagePill = ({ t }) => { const p = phaseOf(t); return <span className="spill"><span className="spill__dot" style={{ background: PHASE[p].color }} />{STATUS_LABEL[t.status] || PHASE[p].label}</span>; };
+  const TypeChip = ({ t }) => { const m = typeMeta(t); return <span  >{m.label}</span>; };
+  const PrioTag = ({ t }) => { const m = prioMeta(t); return <span  title={`Priority · ${m.label}`}><span   />{m.label}</span>; };
+  const IniChip = ({ id, full }) => { const x = iniInfo(id); return <span  title={`${x.code} · ${x.name}`}><span   />{x.code}{full ? ` · ${x.name}` : ''}</span>; };
+  const StagePill = ({ t }) => { const p = phaseOf(t); return <span ><span   />{STATUS_LABEL[t.status] || PHASE[p].label}</span>; };
 
   /* ---------- board ---------- */
   const boardCols = () => {
     const ts = visible;
     if (group === 'ini') return iniList.map((x) => ({ id: x.id, head: <IniChip id={x.id} full />, items: ts.filter((t) => t.initiative_id === x.id) }));
-    if (group === 'type') return ['tech', 'design', 'nontech', 'bug'].map((k) => ({ id: k, head: <span className="kb-col__t">{k === 'bug' ? 'Bug' : FLOW_META[k].label}</span>, items: ts.filter((t) => (isBug(t) ? 'bug' : t.flow) === k) })).filter((c) => c.items.length);
-    if (group === 'pri') return PRIO_ORDER.map((p) => ({ id: p, head: <span className="kb-col__t"><span className="spill__dot" style={{ background: PRIORITY_META[p].color }} />{PRIORITY_META[p].label}</span>, items: ts.filter((t) => t.priority === p) })).filter((c) => c.items.length);
-    return PHASE_ORDER.map((k) => ({ id: k, head: <span className="kb-col__t"><span className="spill__dot" style={{ background: PHASE[k].color }} />{PHASE[k].label}</span>, items: ts.filter((t) => phaseOf(t) === k) }));
+    if (group === 'type') return ['tech', 'design', 'nontech', 'bug'].map((k) => ({ id: k, head: <span >{k === 'bug' ? 'Bug' : FLOW_META[k].label}</span>, items: ts.filter((t) => (isBug(t) ? 'bug' : t.flow) === k) })).filter((c) => c.items.length);
+    if (group === 'pri') return PRIO_ORDER.map((p) => ({ id: p, head: <span ><span   />{PRIORITY_META[p].label}</span>, items: ts.filter((t) => t.priority === p) })).filter((c) => c.items.length);
+    return PHASE_ORDER.map((k) => ({ id: k, head: <span ><span   />{PHASE[k].label}</span>, items: ts.filter((t) => phaseOf(t) === k) }));
   };
   const Board = () => {
     if (!visible.length) return <Empty />;
     return (
       <>
-        <div className="kb-cap"><span className="kb-cap__l">BOARD</span><span className="kb-cap__n">{GROUPS[group]}</span>
-          <span className="faint" style={{ fontSize: 10 }}>{group === 'phase' ? 'stages flow left → right' : `grouped by ${GROUPS[group].toLowerCase()}`}</span></div>
-        <div className="kb"><div className="kb-cols">
+        <div ><span >BOARD</span><span >{GROUPS[group]}</span>
+          <span  >{group === 'phase' ? 'stages flow left → right' : `grouped by ${GROUPS[group].toLowerCase()}`}</span></div>
+        <div ><div >
           {boardCols().map((col) => {
             const items = col.items.slice().sort(cmp);
-            const headWrapped = typeof col.head === 'string' ? <span className="kb-col__t">{col.head}</span> : col.head;
+            const headWrapped = typeof col.head === 'string' ? <span >{col.head}</span> : col.head;
             return (
-              <div className="kb-col" key={col.id}>
-                <div className="kb-col__h">{headWrapped}<span className="kb-col__n">{items.length}</span></div>
-                <div className="kb-col__body">
-                  {items.length ? items.map((t) => <Card key={t.id} t={t} />) : <div className="kb-empty faint">None</div>}
+              <div  key={col.id}>
+                <div >{headWrapped}<span >{items.length}</span></div>
+                <div >
+                  {items.length ? items.map((t) => <Card key={t.id} t={t} />) : <div >None</div>}
                 </div>
               </div>
             );
@@ -196,22 +181,22 @@ export default function MyTasksPage({ onOpenTask }) {
     );
   };
   const Card = ({ t }) => (
-    <div role="button" tabIndex={0} className="kb-card" onClick={() => openTask(t)}
+    <div role="button" tabIndex={0}  onClick={() => openTask(t)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t); } }}>
-      <div className="kb-card__top">
-        <span className="kb-card__id">{t.human_id || t.task_ref}</span>
+      <div >
+        <span >{t.human_id || t.task_ref}</span>
         <TypeChip t={t} />
-        {isBug(t) && <span className="kb-flag" title="Bug"><Icon name="flag" size={10} /></span>}
-        {isBlocked(t) && <span className="kb-block" title="Blocked"><Icon name="link" size={10} /></span>}
-        {group !== 'ini' && <><span className="grow" /><IniChip id={t.initiative_id} /></>}
+        {isBug(t) && <span  title="Bug"><Icon name="flag" size={10} /></span>}
+        {isBlocked(t) && <span  title="Blocked"><Icon name="link" size={10} /></span>}
+        {group !== 'ini' && <><span  /><IniChip id={t.initiative_id} /></>}
       </div>
-      <div className={`kb-card__t${isDone(t) ? ' lst-title--done' : ''}`}>{t.title}</div>
-      {(t.label ? <div className="kb-card__labels"><span className="lbl">{t.label}</span></div> : null)}
-      <div className="kb-card__foot">
+      <div >{t.title}</div>
+      {(t.label ? <div ><span >{t.label}</span></div> : null)}
+      <div >
         <PrioTag t={t} />
-        {estOf(t) ? <span className="kb-card__est"><Icon name="clock" size={10} />{estOf(t)}h</span> : null}
-        <span className="grow" />
-        {dueOf(t) ? <span className="kb-card__due mono">{dueOf(t)}</span> : (t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : null)}
+        {estOf(t) ? <span ><Icon name="clock" size={10} />{estOf(t)}h</span> : null}
+        <span  />
+        {dueOf(t) ? <span >{dueOf(t)}</span> : (t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : null)}
       </div>
     </div>
   );
@@ -225,19 +210,19 @@ export default function MyTasksPage({ onOpenTask }) {
     else if (group === 'pri') groups = PRIO_ORDER.map((p) => [PRIORITY_META[p].label, visible.filter((t) => t.priority === p), PRIORITY_META[p].color]).filter((g) => g[1].length);
     else groups = PHASE_ORDER.map((k) => [PHASE[k].label, visible.filter((t) => phaseOf(t) === k), PHASE[k].color]).filter((g) => g[1].length);
     return (
-      <div className="lst">
-        <div className="lst-head"><span className="lst-c-title">Task</span><span className="lst-c-as">Initiative</span><span className="lst-c-pri">Priority</span><span className="lst-c-st">Stage</span><span className="lst-c-est">Est</span><span className="lst-c-due">Due</span></div>
+      <div >
+        <div ><span >Task</span><span >Initiative</span><span >Priority</span><span >Stage</span><span >Est</span><span >Due</span></div>
         {groups.map((g, i) => {
           const rows = g[1].slice().sort(cmp); const doneN = rows.filter(isDone).length;
           return (
-            <div className="lst-group" key={i}>
-              <div className="lst-group__h"><span className="lst-group__dot" style={{ background: g[2] }} /><span className="lst-group__t">{g[0]}</span><span className="lst-group__n">{rows.length}</span><span className="lst-group__pct faint mono">{doneN}/{rows.length} done</span></div>
+            <div  key={i}>
+              <div ><span   /><span >{g[0]}</span><span >{rows.length}</span><span >{doneN}/{rows.length} done</span></div>
               {rows.map((t) => (
-                <div role="button" tabIndex={0} className="lst-row" key={t.id} onClick={() => openTask(t)}
+                <div role="button" tabIndex={0}  key={t.id} onClick={() => openTask(t)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t); } }}>
-                  <span className="lst-c-title"><span className="lst-id">{t.human_id || t.task_ref}</span><TypeChip t={t} /><span className={`lst-title${isDone(t) ? ' lst-title--done' : ''}`}>{isBug(t) && <span className="kb-flag"><Icon name="flag" size={10} /></span>} {t.title}</span>{isBlocked(t) && <span className="lst-blk" title="Blocked"><Icon name="link" size={11} /></span>}</span>
-                  <span className="lst-c-as"><IniChip id={t.initiative_id} /></span>
-                  <span className="lst-c-pri"><PrioTag t={t} /></span><span className="lst-c-st"><StagePill t={t} /></span><span className="lst-c-est mono">{estOf(t)}h</span><span className="lst-c-due mono">{dueOf(t) || '—'}</span>
+                  <span ><span >{t.human_id || t.task_ref}</span><TypeChip t={t} /><span >{isBug(t) && <span ><Icon name="flag" size={10} /></span>} {t.title}</span>{isBlocked(t) && <span  title="Blocked"><Icon name="link" size={11} /></span>}</span>
+                  <span ><IniChip id={t.initiative_id} /></span>
+                  <span ><PrioTag t={t} /></span><span ><StagePill t={t} /></span><span >{estOf(t)}h</span><span >{dueOf(t) || '—'}</span>
                 </div>
               ))}
             </div>
@@ -252,15 +237,15 @@ export default function MyTasksPage({ onOpenTask }) {
     if (!visible.length) return <Empty />;
     const rows = visible.slice().sort(cmp);
     return (
-      <div className="atbl"><table>
-        <thead><tr><th>ID</th><th>Task</th><th>Initiative</th><th>Type</th><th>Priority</th><th>Stage</th><th className="ar">Est</th><th className="ar">Due</th></tr></thead>
+      <div ><table>
+        <thead><tr><th>ID</th><th>Task</th><th>Initiative</th><th>Type</th><th>Priority</th><th>Stage</th><th >Est</th><th >Due</th></tr></thead>
         <tbody>
           {rows.map((t) => (
             <tr key={t.id} onClick={() => openTask(t)}>
-              <td className="mono atbl-id">{t.human_id || t.task_ref}</td>
-              <td className="atbl-t">{isBug(t) && <span className="kb-flag"><Icon name="flag" size={10} /></span>} <span className={isDone(t) ? 'lst-title--done' : ''}>{t.title}</span></td>
+              <td >{t.human_id || t.task_ref}</td>
+              <td >{isBug(t) && <span ><Icon name="flag" size={10} /></span>} <span >{t.title}</span></td>
               <td><IniChip id={t.initiative_id} /></td><td><TypeChip t={t} /></td><td><PrioTag t={t} /></td><td><StagePill t={t} /></td>
-              <td className="ar mono">{estOf(t)}h</td><td className="ar mono">{dueOf(t) || '—'}</td>
+              <td >{estOf(t)}h</td><td >{dueOf(t) || '—'}</td>
             </tr>
           ))}
         </tbody>
@@ -276,21 +261,21 @@ export default function MyTasksPage({ onOpenTask }) {
         </EmptyState>
       )
       : (
-        <div className="actx-empty"><div className="actx-empty__i"><Icon name="search" size={22} /></div><h3>Nothing here</h3><p className="muted">No tasks match — adjust the filters or clear the search.</p></div>
+        <div ><div ><Icon name="search" size={22} /></div><h3>Nothing here</h3><p >No tasks match — adjust the filters or clear the search.</p></div>
       )
   );
 
   /* ---------- render ---------- */
-  if (loading) return <div className="atmos-ui mt-page"><div className="mt-loading"><Spinner size={15} /> Loading your tasks…</div></div>;
-  if (err) return <div className="atmos-ui mt-page"><div className="mt-err"><h3>Couldn’t load your tasks</h3><p className="muted">{err}</p><Button onClick={load} icon="refresh">Retry</Button></div></div>;
+  if (loading) return <div ><div ><Spinner size={15} /> Loading your tasks…</div></div>;
+  if (err) return <div ><div ><h3>Couldn’t load your tasks</h3><p >{err}</p><Button onClick={load} icon="refresh">Retry</Button></div></div>;
 
   const body = view === 'list' ? <List /> : view === 'table' ? <Table /> : <Board />;
   const iniFilterActive = f.ini;
 
   return (
-    <div className="atmos-ui mt-page">
+    <div >
       {/* left rail — contextual subnav, by initiative */}
-      <SubnavShell className="mt-rail" sub="MINE" title={`${(me.name || 'My').split(' ')[0]}’s tasks`}>
+      <SubnavShell  sub="MINE" title={`${(me.name || 'My').split(' ')[0]}’s tasks`}>
         <SubnavGroup>By initiative</SubnavGroup>
         <SubItem
           icon="star"
@@ -298,46 +283,46 @@ export default function MyTasksPage({ onOpenTask }) {
           badge={pool.length}
           active={!iniFilterActive}
           onClick={() => setFilter({ ini: '' })}
-          style={{ cursor: 'pointer' }}
+          
         />
         {iniList.map((x) => (
           <div
             key={x.id}
             role="button"
             tabIndex={0}
-            className={['subitem', f.ini === x.id && 'subitem--active'].filter(Boolean).join(' ')}
-            style={{ cursor: 'pointer' }}
+            
+            
             onClick={() => setFilter({ ini: x.id })}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFilter({ ini: x.id }); } }}
           >
-            <span className="subitem__icon"><span className="spill__dot" style={{ display: 'block', width: 9, height: 9, background: x.color }} /></span>
-            <span className="subitem__main"><span className="subitem__t" title={`${x.code} · ${x.name}`}>{x.code} · {x.name}</span></span>
-            <span className="subitem__badge">{pool.filter((t) => t.initiative_id === x.id).length}</span>
+            <span ><span   /></span>
+            <span ><span  title={`${x.code} · ${x.name}`}>{x.code} · {x.name}</span></span>
+            <span >{pool.filter((t) => t.initiative_id === x.id).length}</span>
           </div>
         ))}
       </SubnavShell>
 
       {/* main */}
-      <div className="mt-main">
-        <div className="view__pad view__pad--wide">
-          <div className="phead">
-            <div className="phead__title">
-              <div className="eyebrow">PER-PERSON QUEUE · ALL INITIATIVES</div>
+      <div >
+        <div >
+          <div >
+            <div >
+              <div >PER-PERSON QUEUE · ALL INITIATIVES</div>
               <h1>My tasks</h1>
-              <div className="phead__sub">
+              <div >
                 {me.id ? <Avatar name={me.name || me.email || '?'} size="sm" src={me.avatar ? `https://api.dicebear.com/9.x/micah/svg?seed=${encodeURIComponent(me.name || me.email || '?')}` : undefined} /> : null}
-                <span className="strong">{me.name || 'You'}</span><span>·</span>
-                <span className="num">{counts.total}</span><span>task{counts.total === 1 ? '' : 's'} across</span>
-                <span className="num">{iniList.length}</span><span>initiative{iniList.length === 1 ? '' : 's'}</span>
+                <span >{me.name || 'You'}</span><span>·</span>
+                <span >{counts.total}</span><span>task{counts.total === 1 ? '' : 's'} across</span>
+                <span >{iniList.length}</span><span>initiative{iniList.length === 1 ? '' : 's'}</span>
               </div>
             </div>
           </div>
 
-          <div className="mt-head">
-            <div className="actx-top">
+          <div >
+            <div >
               <SegmentedControl
                 box
-                className="actx-views"
+                
                 value={view}
                 onChange={setView}
                 options={[
@@ -346,29 +331,29 @@ export default function MyTasksPage({ onOpenTask }) {
                   { value: 'table', label: 'Table', icon: 'db' },
                 ]}
               />
-              <div className="actx-filters">
-                <button ref={iniBtn} type="button" className={`actx-fbtn${f.ini ? ' is-on' : ''}`} onClick={openIniMenu}>{f.ini ? iniInfo(f.ini).code : 'Initiative'}<Icon name="chevDown" size={10} /></button>
-                <button ref={typeBtn} type="button" className={`actx-fbtn${f.type ? ' is-on' : ''}`} onClick={openTypeMenu}>{f.type ? (f.type === 'bug' ? 'Bug' : FLOW_META[f.type].label) : 'Type'}<Icon name="chevDown" size={10} /></button>
-                <button ref={priBtn} type="button" className={`actx-fbtn${f.pri ? ' is-on' : ''}`} onClick={openPriMenu}>{f.pri ? PRIORITY_META[f.pri].label : 'Priority'}<Icon name="chevDown" size={10} /></button>
-                {METRICS[f.metric] ? <button ref={metricBtn} type="button" className="actx-fbtn is-on" onClick={openMetricMenu}><Icon name="filter" size={11} />{METRICS[f.metric].label}<Icon name="chevDown" size={10} /></button> : null}
-                <button ref={groupBtn} type="button" className="actx-fbtn" onClick={openGroupMenu}><Icon name="layers" size={12} />Group: {GROUPS[group]}<Icon name="chevDown" size={10} /></button>
-                {anyFilter ? <button type="button" className="actx-fbtn actx-fbtn--clear" onClick={() => { setF({ ini: '', type: '', pri: '', metric: '' }); setQ(''); }}><Icon name="x" size={11} />Clear</button> : null}
+              <div >
+                <button ref={iniBtn} type="button"  onClick={openIniMenu}>{f.ini ? iniInfo(f.ini).code : 'Initiative'}<Icon name="chevDown" size={10} /></button>
+                <button ref={typeBtn} type="button"  onClick={openTypeMenu}>{f.type ? (f.type === 'bug' ? 'Bug' : FLOW_META[f.type].label) : 'Type'}<Icon name="chevDown" size={10} /></button>
+                <button ref={priBtn} type="button"  onClick={openPriMenu}>{f.pri ? PRIORITY_META[f.pri].label : 'Priority'}<Icon name="chevDown" size={10} /></button>
+                {METRICS[f.metric] ? <button ref={metricBtn} type="button"  onClick={openMetricMenu}><Icon name="filter" size={11} />{METRICS[f.metric].label}<Icon name="chevDown" size={10} /></button> : null}
+                <button ref={groupBtn} type="button"  onClick={openGroupMenu}><Icon name="layers" size={12} />Group: {GROUPS[group]}<Icon name="chevDown" size={10} /></button>
+                {anyFilter ? <button type="button"  onClick={() => { setF({ ini: '', type: '', pri: '', metric: '' }); setQ(''); }}><Icon name="x" size={11} />Clear</button> : null}
               </div>
-              <Search className="actx-search" placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
+              <Search  placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
 
-            <div className="actx-kpis">
+            <div >
               {[['total', 'Tasks', counts.total, 'var(--accent)'], ['progress', 'In progress', counts.progress, 'var(--accent)'], ['review', 'In review', counts.review, 'var(--info)'], ['bugs', 'Open bugs', counts.bugs, 'var(--danger)'], ['done', 'Done', `${counts.done} / ${counts.total}`, 'var(--success)']].map(([k, l, v, c]) => (
-                <button key={k} type="button" className={`actx-kpi actx-kpi--btn${k !== 'total' && f.metric === k ? ' is-on' : ''}`} style={{ '--kc': c }} title={`Show ${l.toLowerCase()} in a list`} onClick={() => { if (k === 'total') return; setF((s) => ({ ...s, metric: s.metric === k ? '' : k })); setView('list'); }}>
-                  <div className="actx-kpi__l">{l}</div><div className="actx-kpi__v">{v}</div>
+                <button key={k} type="button"   title={`Show ${l.toLowerCase()} in a list`} onClick={() => { if (k === 'total') return; setF((s) => ({ ...s, metric: s.metric === k ? '' : k })); setView('list'); }}>
+                  <div >{l}</div><div >{v}</div>
                 </button>
               ))}
-              <div className="actx-kpi actx-kpi--prog" style={{ flex: 'none', maxWidth: 240 }}><div className="actx-kpi__l">Completion</div><div className="actx-progwrap"><div className="actx-prog"><span style={{ width: `${counts.pct}%` }} /></div><span className="actx-kpi__pct">{counts.pct}%</span></div></div>
+              <div  ><div >Completion</div><div ><div ><span  /></div><span >{counts.pct}%</span></div></div>
             </div>
           </div>
 
-          <div className="actx-body--page">{body}</div>
-          <p className="mt-foot">This is {(me.name || 'your').split(' ')[0]}’s live queue across every initiative — the same tasks as each initiative’s Act board. Open any task to act on it in its initiative’s board.</p>
+          <div >{body}</div>
+          <p >This is {(me.name || 'your').split(' ')[0]}’s live queue across every initiative — the same tasks as each initiative’s Act board. Open any task to act on it in its initiative’s board.</p>
         </div>
       </div>
     </div>

@@ -62,7 +62,7 @@ export default function DashboardPreview() {
 
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <DashboardPage user={{ name: 'Alberto Diaz' }} onNavigate={() => {}} onOpenInitiative={() => {}} />
       </div>
     </AtmosProvider>

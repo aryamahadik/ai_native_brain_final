@@ -28,12 +28,12 @@ export function initials(name) {
 export function Avatar({ name, id, avatar, src, seed, size = 40, status, group }) {
   const bg = colorFor(id || name);
   return (
-    <div className="lc-avatar" style={{ width: size, height: size, background: (src || !group) ? 'transparent' : bg, fontSize: Math.round(size * 0.4) }}>
-      {src ? <img src={src} alt={name || ''} />
+    <div  >
+      {src ? <></>
         : group
-          ? <svg width={Math.round(size * 0.56)} height={Math.round(size * 0.56)} viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19c0-3 2.5-5.5 5.5-5.5" /><path d="M16 5.4a3.3 3.3 0 0 1 0 6.4M16.5 13.6c2.2.5 3.9 2.4 3.9 5.4" /></svg>
-          : <RealAvatar id={avatar} seed={seed || name || id || 'user'} size={size} rounded={false} title={name} style={{ borderRadius: '50%' }} />}
-      {status ? <span className={`lc-dot lc-dot--${status}`} /> : null}
+          ? <></>
+          : <RealAvatar id={avatar} seed={seed || name || id || 'user'} size={size} rounded={false} title={name}  />}
+      {status ? <span  /> : null}
     </div>
   );
 }
@@ -45,18 +45,18 @@ export function ChannelTile({ channel, size = 30 }) {
   React.useEffect(() => { setBroken(false); }, [photo]);
   if (photo && !broken) {
     return (
-      <span className="lcn-tile lcn-tile--photo" style={{ width: size, height: size }}>
-        <img src={photo} alt="" loading="lazy" onError={() => setBroken(true)} />
+      <span  >
+        <></>
       </span>
     );
   }
   const glyph = channel && channel.is_private ? <Icon name="lock" size={Math.round(size * 0.5)} />
     : channel && channel.kind === 'announcement' ? <Icon name="megaphone" size={Math.round(size * 0.5)} /> : '#';
-  return <span className="lcn-tile" style={{ width: size, height: size, fontSize: Math.round(size * 0.47) }}>{glyph}</span>;
+  return <span  >{glyph}</span>;
 }
 
 export function PresenceDot({ status }) {
-  return <span className={`lc-dot lc-dot--${status || 'offline'}`} style={{ position: 'static', border: 'none', display: 'inline-block', width: 10, height: 10 }} />;
+  return <span   />;
 }
 
 // ── time helpers ──

@@ -82,52 +82,52 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
   const resolvedCount = all.filter((c) => c.resolved).length;
 
   return (
-    <aside className="atmos-ui pg-comments" role="complementary" aria-label="Comments">
-      <div className="pg-comments-hd">
-        <span className="pg-comments-title">Comments</span>
+    <aside  role="complementary" aria-label="Comments">
+      <div >
+        <span >Comments</span>
         <IconButton icon="x" variant="ghost" size="sm" onClick={onClose} aria-label="Close" />
       </div>
-      <div className="pg-comments-body">
+      <div >
         {comments === null ? (
-          <div className="pg-comments-empty muted">Loading…</div>
+          <div >Loading…</div>
         ) : visible.length === 0 ? (
-          <div className="pg-comments-empty muted">No comments yet. Start the discussion below.</div>
+          <div >No comments yet. Start the discussion below.</div>
         ) : (
           visible.map((c) => (
-            <div key={c.id} className={`pg-comment${c.resolved ? ' resolved' : ''}`}>
-              <div className="pg-comment-top">
-                <UserAvatar user={{ id: c.author?.id, name: c.author?.name, email: c.author?.email, avatar: c.author?.avatar }} size={26} className="pg-comment-av" style={{ borderRadius: '50%' }} />
-                <span className="pg-comment-author">{c.author?.name || 'Someone'}</span>
-                <span className="pg-comment-time">{rel(c.created_at)}</span>
+            <div key={c.id} >
+              <div >
+                <UserAvatar user={{ id: c.author?.id, name: c.author?.name, email: c.author?.email, avatar: c.author?.avatar }} size={26}   />
+                <span >{c.author?.name || 'Someone'}</span>
+                <span >{rel(c.created_at)}</span>
               </div>
-              <div className="pg-comment-text">{c.text}</div>
-              <div className="pg-comment-actions row gap1">
+              <div >{c.text}</div>
+              <div >
                 <Button variant="ghost" size="sm" onClick={() => toggleResolve(c)}>{c.resolved ? 'Reopen' : 'Resolve'}</Button>
-                <Button variant="danger" size="sm" className="pg-comment-del" onClick={() => remove(c)}>Delete</Button>
+                <Button variant="danger" size="sm"  onClick={() => remove(c)}>Delete</Button>
               </div>
             </div>
           ))
         )}
         {resolvedCount > 0 ? (
-          <button className="pg-comments-showres mono" onClick={() => setShowResolved((v) => !v)}>{showResolved ? 'Hide' : 'Show'} {resolvedCount} resolved</button>
+          <button  onClick={() => setShowResolved((v) => !v)}>{showResolved ? 'Hide' : 'Show'} {resolvedCount} resolved</button>
         ) : null}
 
         {backlinks.length > 0 ? (
-          <div className="pg-backlinks">
-            <div className="pg-backlinks-hd eyebrow">Linked from</div>
+          <div >
+            <div >Linked from</div>
             {backlinks.map((b) => (
-              <button key={b.id} className="pg-backlink" onClick={() => onOpenPage && onOpenPage(b.id)}>
-                <span className="pg-backlink-ic">{b.icon || '📄'}</span>{b.title || 'Untitled'}
+              <button key={b.id}  onClick={() => onOpenPage && onOpenPage(b.id)}>
+                <span >{b.icon || '📄'}</span>{b.title || 'Untitled'}
               </button>
             ))}
           </div>
         ) : null}
       </div>
-      <div className="pg-comments-compose">
-        <textarea ref={taRef} className="pg-comments-input" value={draft} placeholder="Add a comment… (@ to mention)" rows={1}
+      <div >
+        <textarea ref={taRef}  value={draft} placeholder="Add a comment… (@ to mention)" rows={1}
           onChange={onDraftChange}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }} />
-        <Button variant="accent" className="pg-comments-send" onClick={add} disabled={!draft.trim() || busy}>{busy ? '…' : 'Comment'}</Button>
+        <Button variant="accent"  onClick={add} disabled={!draft.trim() || busy}>{busy ? '…' : 'Comment'}</Button>
       </div>
       {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
     </aside>

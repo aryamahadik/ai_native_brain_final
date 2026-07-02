@@ -60,33 +60,30 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
   const cancelRename = () => { skipBlur.current = true; setEditingId(null); };
 
   return (
-    <aside className={`cw-panel${collapsed ? ' cw-panel--collapsed' : ''}`} aria-label="Chat threads">
+    <aside  aria-label="Chat threads">
       {/* Fixed-width inner: keeps its layout while the panel's width animates to 0, so the content
           CLIPS cleanly instead of reflowing (which made "New chat" wrap/drop during collapse). */}
-      <div className="cw-panel-inner">
+      <div >
         {/* Top bar — the sidebar-collapse button lives here now (Claude-style, top-right). */}
-        <div className="cw-panel-top">
-          <span className="cw-panel-title">Chats</span>
+        <div >
+          <span >Chats</span>
           {onToggle ? (
-            <button className="cw-panel-collapse" onClick={onToggle} title="Collapse sidebar" aria-label="Collapse sidebar">
+            <button  onClick={onToggle} title="Collapse sidebar" aria-label="Collapse sidebar">
               <Icon name="collapse" size={19} />
             </button>
           ) : null}
         </div>
 
         {/* New chat — a prominent full-width row with a + icon, like Claude. */}
-        <button className="cw-newchat" onClick={onNew} title="New chat">
-          <span className="cw-newchat-ic">
+        <button  onClick={onNew} title="New chat">
+          <span >
             <Icon name="plus" size={18} />
           </span>
-          <span className="cw-newchat-txt">New chat</span>
+          <span >New chat</span>
         </button>
 
-        <div className="cw-search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m21 21-4.3-4.3" />
-          </svg>
+        <div >
+          <></>
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -95,11 +92,11 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
           />
         </div>
 
-        <div className="cw-recents eyebrow">Recents</div>
+        <div >Recents</div>
 
-        <div className="cw-thread-list">
+        <div >
           {filtered.length === 0 ? (
-            <div className="cw-empty-threads">
+            <div >
               {threads.length === 0 ? 'No chats yet.\nStart a new conversation.' : 'No matching chats.'}
             </div>
           ) : (
@@ -117,7 +114,7 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
                   {editing ? (
                     <input
                       ref={editRef}
-                      className="cw-thread-rename"
+                      
                       value={editValue}
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => setEditValue(e.target.value)}
@@ -131,9 +128,9 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
                     />
                   ) : (
                     <>
-                      <span className="cw-thread-title">{t.title || 'New chat'}</span>
+                      <span >{t.title || 'New chat'}</span>
                       <button
-                        className="cw-thread-menu-btn"
+                        
                         title="Chat options"
                         aria-label="Chat options"
                         aria-haspopup="menu"
@@ -153,9 +150,9 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
 
       {/* ⋯ dropdown — fixed-positioned so the scrolling thread list can't clip it (Claude-style). */}
       {menu && (
-        <div className="cw-thread-menu" role="menu" ref={menuRef} style={{ top: menu.top, left: menu.left }}>
+        <div  role="menu" ref={menuRef} >
           <button
-            className="cw-thread-menuitem"
+            
             role="menuitem"
             onClick={() => { const t = threads.find((x) => x.id === menu.id); if (t) startRename(t); }}
           >
@@ -163,7 +160,7 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
             <span>Rename</span>
           </button>
           <button
-            className="cw-thread-menuitem cw-thread-menuitem--danger"
+            
             role="menuitem"
             onClick={() => { const id = menu.id; setMenu(null); onDelete(id); }}
           >

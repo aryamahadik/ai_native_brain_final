@@ -90,7 +90,7 @@ export default function InboxPreview() {
   }
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <InboxPage
           onOpenInitiative={() => {}}
           onOpenCalendar={() => {}}

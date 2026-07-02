@@ -1,12 +1,6 @@
 'use client';
 
-// Re-skinned onto atmos-ui (Path A: state/handlers/API calls UNCHANGED, only presentation
-// swapped). Plan tiles as `.card` surfaces; the recommended (highlight) plan carries the ONE
-// accent (its Choose CTA is the single orange action); every other CTA recedes. Pill Buttons
-// (human-facing onboarding register). Scoped under `.atmos-ui`; structural layout stays in
-// PlanSelection.css.
 import { useEffect, useState } from 'react';
-import './PlanSelection.css';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import { Button, Chip } from '@/components/atmos-ui';
 import billingApi from '@/lib/billingApi';
@@ -49,8 +43,8 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
   }
 
   return (
-    <div className="atmos-ui plan-shell">
-      <div className="plan-topbar">
+    <div >
+      <div >
         <AtmosphorLogo height={26} />
         {onClose ? (
           <Button variant="ghost" size="sm" pill onClick={onClose}>Cancel</Button>
@@ -59,49 +53,49 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
         ) : null}
       </div>
 
-      <header className="plan-head">
-        <span className="eyebrow eyebrow--accent">Choose a plan</span>
-        <h1 className="plan-title">{title || `Pick the plan that fits${user?.name ? `, ${user.name}` : ''}`}</h1>
-        <p className="plan-sub faint">{subtitle || 'You can change or upgrade anytime in Settings → Plan & usage. No card required while testing.'}</p>
+      <header >
+        <span >Choose a plan</span>
+        <h1 >{title || `Pick the plan that fits${user?.name ? `, ${user.name}` : ''}`}</h1>
+        <p >{subtitle || 'You can change or upgrade anytime in Settings → Plan & usage. No card required while testing.'}</p>
         {onJoinInstead && (
-          <p className="plan-sub faint" style={{ marginTop: 'var(--s2)' }}>
+          <p  >
             Joining a teammate’s workspace?{' '}
-            <button type="button" className="plan-textbtn" style={{ textDecoration: 'underline' }} onClick={onJoinInstead}>
+            <button type="button"   onClick={onJoinInstead}>
               Use an invite instead
             </button>
           </p>
         )}
       </header>
 
-      {error && <div className="plan-error">{error}</div>}
+      {error && <div >{error}</div>}
 
       {!plans ? (
-        <div className="plan-loading faint">Loading plans…</div>
+        <div >Loading plans…</div>
       ) : (
-        <div className="plan-grid">
+        <div >
           {plans.map((p) => {
             const isCurrent = currentPlan && currentPlan === p.key;
             return (
-              <div className={`card plan-card${p.highlight ? ' plan-card--featured' : ''}`} key={p.key}>
-                {p.highlight && <Chip mono accent className="plan-badge">Most popular</Chip>}
-                <div className="plan-card-name strong">{p.name}</div>
-                <div className="plan-card-blurb faint">{p.blurb}</div>
-                <div className="plan-card-price">
-                  <span className="plan-card-amt mono">${(p.platform_fee || 0).toLocaleString()}</span>
-                  <span className="plan-card-per faint">/mo</span>
+              <div  key={p.key}>
+                {p.highlight && <Chip mono accent >Most popular</Chip>}
+                <div >{p.name}</div>
+                <div >{p.blurb}</div>
+                <div >
+                  <span >${(p.platform_fee || 0).toLocaleString()}</span>
+                  <span >/mo</span>
                 </div>
-                <ul className="plan-feats">
-                  <li><b className="strong">{plural(p.max_workspaces, 'workspace')}</b></li>
+                <ul >
+                  <li><b >{plural(p.max_workspaces, 'workspace')}</b></li>
                   <li>{plural(p.max_seats, 'seat')}</li>
                   <li>{fmtCount(p.signals_per_day)} signals / day</li>
                   <li>{p.signal_overage_per_m ? `$${p.signal_overage_per_m}/M overage` : 'Custom overage'}</li>
                   <li>{p.scraping === 'unlimited' ? 'Unlimited scraping' : 'Pay-as-you-go scraping'}</li>
-                  <li className={p.custom_integrations ? 'is-on' : 'is-off'}>Custom integrations</li>
-                  <li className={p.sso ? 'is-on' : 'is-off'}>SSO / SCIM</li>
-                  <li className="plan-feat-muted faint">{p.support}</li>
+                  <li >Custom integrations</li>
+                  <li >SSO / SCIM</li>
+                  <li >{p.support}</li>
                 </ul>
                 <Button
-                  className="plan-cta"
+                  
                   pill
                   variant={p.highlight ? 'accent' : 'default'}
                   disabled={!!busy || isCurrent}

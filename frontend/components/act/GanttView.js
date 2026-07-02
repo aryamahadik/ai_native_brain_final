@@ -1,9 +1,3 @@
-// Act → Gantt (v7). The SELF-COMPUTING schedule in the v7 visual contract (ACT-SCHEDULING-RULES-v7 §4/§8):
-// ONE absolute day-index frame (D0 = timebox start), one row per task, per-day 6-state segments
-// (doing/block/vacant/overdue/risk solid · saved solid-green · spare dotted-green · ooo orange), a neutral
-// 1px committed-deadline tick, weekend/today column shading, dependency arrows, over-allocation badges,
-// and a rich hover decode. Driven by the backend render model `gantt` (act.gantt_v7). Falls back to a
-// friendly empty state when nothing is scheduled.
 import React, { useMemo, useState, useEffect } from 'react';
 import { Ic } from './icons';
 import api from '@/lib/actApi';
@@ -79,9 +73,9 @@ export default function GanttView({ gantt, tasks = [], allTasks, rollup, regionW
 
   if (!model || rows.length === 0) {
     return (
-      <div className="atmos-ui act-gantt">
-        <div className="act-gantt-bar"><GanttZoom zoom={zoom} setZoom={setZoom} /></div>
-        {regionWarning && <div className="act-warn-chip"><Ic k="warn" size={13} /> {regionWarning}</div>}
+      <div >
+        <div ><GanttZoom zoom={zoom} setZoom={setZoom} /></div>
+        {regionWarning && <div ><Ic k="warn" size={13} /> {regionWarning}</div>}
         <EmptyState icon="calendar" title="Nothing scheduled yet">
           Set dev-hours &amp; assignees, then hit <b>Compute</b>.
         </EmptyState>
@@ -93,59 +87,55 @@ export default function GanttView({ gantt, tasks = [], allTasks, rollup, regionW
   for (let d = 0; d < win; d += 1) cols.push(d);
 
   return (
-    <div className="atmos-ui act-gantt">
-      <div className="act-gantt-bar">
+    <div >
+      <div >
         <GanttZoom zoom={zoom} setZoom={setZoom} />
-        <span className="act-g-hint">scroll → for later dates · ◆ = committed deadline</span>
+        <span >scroll → for later dates · ◆ = committed deadline</span>
       </div>
-      {regionWarning && <div className="act-warn-chip"><Ic k="warn" size={13} /> {regionWarning}</div>}
+      {regionWarning && <div ><Ic k="warn" size={13} /> {regionWarning}</div>}
 
-      <div className="act-gantt-scroll">
-        <div className="act-gantt-inner" style={{ width: GUTTER + trackW }}>
+      <div >
+        <div  >
           {/* day-index axis */}
-          <div className="act-g-headrow" style={{ height: HEAD_H }}>
-            <div className="act-g-gutter act-g-gutter--head" style={{ width: GUTTER }}>Task · {rows.length}</div>
-            <div className="act-g-track" style={{ width: trackW }}>
+          <div  >
+            <div  >Task · {rows.length}</div>
+            <div  >
               {cols.map((d) => {
                 const wk = weekendSet.has(d); const ft = festSet.has(d); const td = d === today;
                 return (
-                  <div key={d} className={`act-g-daycol${wk ? ' wknd' : ''}${ft ? ' fest' : ''}${td ? ' today' : ''}`}
-                    style={{ left: d * dayW, width: dayW }}>
-                    <span className="act-g-dnum">D{d}</span>
+                  <div key={d} 
+                    >
+                    <span >D{d}</span>
                   </div>
                 );
               })}
             </div>
           </div>
 
-          <div className="act-g-body" style={{ position: 'relative', height: totalH - HEAD_H }}>
+          <div  >
             {/* weekend / festival / today bands behind everything */}
-            <div className="act-g-bands" style={{ left: GUTTER, width: trackW, height: totalH - HEAD_H }}>
+            <div  >
               {cols.filter((d) => weekendSet.has(d) || festSet.has(d)).map((d) => (
-                <div key={d} className={`act-g-band${festSet.has(d) ? ' fest' : ''}`} style={{ left: d * dayW, width: dayW }} />
+                <div key={d}   />
               ))}
-              {today != null && <div className="act-g-now" style={{ left: today * dayW + dayW / 2 }}><span className="act-g-now-pin">Today</span></div>}
+              {today != null && <div  ><span >Today</span></div>}
             </div>
 
             {/* dependency arrows */}
-            <svg className="act-g-arrows" style={{ left: GUTTER, width: trackW, height: totalH - HEAD_H }}>
-              {arrows.map((a, i) => { const y1 = a.y1 - HEAD_H, y2 = a.y2 - HEAD_H; const mx = Math.max(a.x1 + 12, (a.x1 + a.x2) / 2);
-                return <path key={i} className={`act-g-arrow${a.dim ? ' dim' : ''}`} d={`M${a.x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${a.x2 - 7} ${y2}`} markerEnd="url(#act-arr)" />; })}
-              <defs><marker id="act-arr" markerWidth="8" markerHeight="8" refX="6" refY="3.6" orient="auto"><path d="M0 0L7 3.6L0 7Z" fill="var(--ink-4)" /></marker></defs>
-            </svg>
+            <></>
 
             {/* rows */}
             {rows.map((r) => {
               const dim = highlight && !highlight.has(r.id);
               const over = overalloc[r.assignee?.id] || 0;
               return (
-                <div key={r.id} className={`act-g-row${dim ? ' dim' : ''}${sel === r.id ? ' sel' : ''}`} style={{ height: ROW_H }}>
-                  <div className="act-g-gutter" style={{ width: GUTTER }} onClick={() => onOpen?.({ id: r.id })} title={r.name}>
-                    <span className={`act-g-flowdot act-g-flowdot--${r.flow}`} />
-                    <span className="act-g-ref">{r.human_id || r.ref}</span>
-                    <span className="act-g-name">{r.name}</span>
+                <div key={r.id}  >
+                  <div   onClick={() => onOpen?.({ id: r.id })} title={r.name}>
+                    <span  />
+                    <span >{r.human_id || r.ref}</span>
+                    <span >{r.name}</span>
                   </div>
-                  <div className="act-g-track" style={{ width: trackW }}>
+                  <div  >
                     <GanttBar r={r} dayW={dayW} over={over}
                       onClick={() => { setSel(sel === r.id ? null : r.id); onOpen?.({ id: r.id }); }}
                       onHover={(e) => { const b = e.currentTarget.getBoundingClientRect(); setHover({ row: r, x: b.left + b.width / 2, y: b.top }); }}
@@ -158,9 +148,9 @@ export default function GanttView({ gantt, tasks = [], allTasks, rollup, regionW
         </div>
       </div>
 
-      <div className="act-g-legend">
-        {LEGEND.map((k) => <span key={k} className="act-g-leg"><i className={`act-gseg act-gseg--${k}`} /> {SEG_LABEL[k]}</span>)}
-        <span className="act-g-leg"><i className="act-g-leg-tick" /> ◆ deadline</span>
+      <div >
+        {LEGEND.map((k) => <span key={k} ><i  /> {SEG_LABEL[k]}</span>)}
+        <span ><i  /> ◆ deadline</span>
       </div>
 
       {hover && <BarPopover {...hover} />}
@@ -172,21 +162,21 @@ function GanttBar({ r, dayW, over, onClick, onHover, onLeave }) {
   const left = r.left_day * dayW;
   const tickAt = (r.base_day - r.left_day) * dayW;   // committed deadline tick, relative to the bar's left
   return (
-    <div className="act-gbar" style={{ left, height: BAR_H, top: BAR_TOP }}
+    <div  
       onClick={(e) => { e.stopPropagation(); onClick(); }} onMouseEnter={onHover} onMouseLeave={onLeave}>
       {(r.segs || []).map((s, i) => (
-        <span key={i} className={`act-gseg act-gseg--${s[0]}`} style={{ width: s[1] * dayW }} data-kind={s[0]} />
+        <span key={i}   data-kind={s[0]} />
       ))}
       {/* committed deadline tick — 1px neutral mark, drawn on top, never a fill */}
-      {r.base_day != null && <span className="act-gtick" style={{ left: tickAt }} title={`Committed deadline · D${r.base_day}`} />}
+      {r.base_day != null && <span   title={`Committed deadline · D${r.base_day}`} />}
       {/* current owner avatar pinned to the left of the bar (always hittable, any zoom) */}
       {r.assignee?.id && (
-        <span className="act-gbar-av" title={r.assignee.name}>
+        <span  title={r.assignee.name}>
           <ActAvatar person={r.assignee} size={16} />
-          {over > 0 && <span className="act-av-badge act-av-badge--sm" title={`${over} overlapping commitment${over === 1 ? '' : 's'}`}>{over}</span>}
+          {over > 0 && <span  title={`${over} overlapping commitment${over === 1 ? '' : 's'}`}>{over}</span>}
         </span>
       )}
-      {r.dev_hours ? <span className="act-gbar-h">{r.dev_hours}h</span> : null}
+      {r.dev_hours ? <span >{r.dev_hours}h</span> : null}
     </div>
   );
 }
@@ -195,16 +185,16 @@ function BarPopover({ row, x, y }) {
   const kinds = [...new Set((row.segs || []).map((s) => s[0]))];
   const style = { left: Math.min(Math.max(196, x), (typeof window !== 'undefined' ? window.innerWidth : 1200) - 280), top: y - 12, transform: 'translate(-50%, -100%)' };
   return (
-    <div className="act-barpop" style={style}>
-      <div className="act-barpop-head"><span className="act-barpop-ref">{row.human_id || row.ref}</span> {row.name}</div>
-      <div className="act-barpop-dates">
+    <div  >
+      <div ><span >{row.human_id || row.ref}</span> {row.name}</div>
+      <div >
         <Ic k="calendar" size={11} /> D{row.left_day} → D{row.end_day} · {row.dev_hours || 0}h · {STATUS_LABEL[row.status] || row.status}
-        {row.at_risk ? <span className="act-barpop-risk"> · at-risk</span> : null}
+        {row.at_risk ? <span > · at-risk</span> : null}
       </div>
-      <div className="act-barpop-legrow">
-        {kinds.map((k) => <span key={k} className="act-barpop-state"><i className={`act-gseg act-gseg--${k}`} /> {SEG_LABEL[k] || k}</span>)}
+      <div >
+        {kinds.map((k) => <span key={k} ><i  /> {SEG_LABEL[k] || k}</span>)}
       </div>
-      {row.assignee?.id && <div className="act-barpop-who"><ActAvatar person={row.assignee} size={15} /> {row.assignee.name}</div>}
+      {row.assignee?.id && <div ><ActAvatar person={row.assignee} size={15} /> {row.assignee.name}</div>}
     </div>
   );
 }

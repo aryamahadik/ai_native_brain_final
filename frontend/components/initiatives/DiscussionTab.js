@@ -72,20 +72,20 @@ export default function DiscussionTab({ iid, initiative }) {
 
   if (loading) {
     return (
-      <div className="atmos-ui iv-disc">
-        <div className="iv-disc-empty faint">Loading discussion…</div>
+      <div >
+        <div >Loading discussion…</div>
       </div>
     );
   }
 
   return (
-    <div className="atmos-ui iv-disc">
-      <div className="block__head iv-disc-head">
-        <h3 className="iv-disc-title">Discussion</h3>
-        <span className="tab__count">{messages.length}</span>
+    <div >
+      <div >
+        <h3 >Discussion</h3>
+        <span >{messages.length}</span>
       </div>
 
-      <div className="iv-disc-body">
+      <div >
         {messages.length === 0 ? (
           <EmptyState icon="inbox" title="No messages yet">
             Ask a question, note a concern, or discuss trade-offs.
@@ -95,14 +95,14 @@ export default function DiscussionTab({ iid, initiative }) {
             const mine = me && m.user_id === me.id;
             const who = m.user_name || 'Anonymous';
             return (
-              <div key={m.id || i} className={`iv-disc-msg${mine ? ' mine' : ''}`}>
-                {!mine && <Avatar name={who} size="sm" className="iv-disc-avatar" />}
-                <div className={`iv-disc-bubble${mine ? ' mine' : ''}`}>
-                  {!mine && <div className="iv-disc-author strong">{who}</div>}
-                  <div className="iv-disc-text">{m.text}</div>
-                  <div className="iv-disc-time mono faint">{formatTime(m.created_at)}</div>
+              <div key={m.id || i} >
+                {!mine && <Avatar name={who} size="sm"  />}
+                <div >
+                  {!mine && <div >{who}</div>}
+                  <div >{m.text}</div>
+                  <div >{formatTime(m.created_at)}</div>
                 </div>
-                {mine && <Avatar name={who} size="sm" className="iv-disc-avatar mine" />}
+                {mine && <Avatar name={who} size="sm"  />}
               </div>
             );
           })
@@ -110,14 +110,14 @@ export default function DiscussionTab({ iid, initiative }) {
         <div ref={bottomRef} />
       </div>
 
-      <form className="iv-disc-input" onSubmit={send}>
+      <form  onSubmit={send}>
         <Input
           type="text"
           placeholder="Type a message…"
           value={text}
           onChange={(e) => setText(e.target.value)}
           disabled={sending}
-          style={{ flex: 1 }}
+          
         />
         <Button type="submit" variant="accent" disabled={!text.trim() || sending}>
           {sending ? '…' : 'Send'}

@@ -1,8 +1,3 @@
-// atmos-ui — the shared Atmosphor React component library (design-contract).
-// Built one component at a time; screens compose from here. See
-// design-contract/HANDOVER.md + react-conversion-plan.md.
-//
-// UNIT 1 — Foundation (tokens/scoped-CSS wired in layout.js):
 export { AtmosProvider, useAtmos, useToast } from './AtmosProvider';
 export { default as AtmosRoot } from './AtmosRoot';
 export { default as Icon, ATMOS_ICONS } from './Icon';

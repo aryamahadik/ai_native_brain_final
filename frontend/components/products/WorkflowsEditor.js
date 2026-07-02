@@ -19,7 +19,6 @@ import { useEffect, useState } from 'react';
 import { setProductWorkflows } from '@/lib/productsApi';
 import { toast } from '@/lib/notify';
 import { SegmentedControl, Button, IconButton, Select, Chip } from '@/components/atmos-ui';
-import './products.css';
 
 export const WF_TYPE = {
   tech:    { label: 'Engineering', short: 'Tech',     color: 'var(--info)' },
@@ -65,7 +64,7 @@ const WF_OFFICIAL = [
 /* rank-based flow diagram (port of the prototype's SVG renderer — bezier links, branch-aware) */
 export function FlowDiagram({ wf }) {
   const stages = wf.stages || [];
-  if (!stages.length) return <div className="pr-fd-empty">No states yet</div>;
+  if (!stages.length) return <div >No states yet</div>;
   const rank = {};
   const dfs = (id, seen) => {
     if (rank[id] != null) return rank[id];
@@ -88,25 +87,7 @@ export function FlowDiagram({ wf }) {
   const mid = `fd-${wf.id}`;
   const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   return (
-    <svg className="pr-fd" viewBox={`-1 -1 ${W + 3} ${H + 3}`} style={{ width: W + 2, height: H + 2, maxWidth: '100%' }}>
-      <defs><marker id={mid} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" className="pr-fd-head" /></marker></defs>
-      {stages.flatMap((s) => (s.next || []).map((n) => {
-        const a = pos[s.id]; const b = pos[n];
-        if (!a || !b) return null;
-        const x1 = a.x + NW; const y1 = a.y + NH / 2; const x2 = b.x - 1; const y2 = b.y + NH / 2; const mx = (x1 + x2) / 2;
-        return <path key={`${s.id}-${n}`} d={`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`} className="pr-fd-arrow" markerEnd={`url(#${mid})`} />;
-      }))}
-      {stages.map((s) => {
-        const p = pos[s.id];
-        return (
-          <g key={s.id} transform={`translate(${p.x},${p.y})`}>
-            <rect className="pr-fd-node" width={NW} height={NH} rx="5" />
-            <circle cx="12" cy={NH / 2} r="4" style={{ fill: WF_CAT[s.cat] || WF_CAT.active }} />
-            <text x="23" y={NH / 2 + 3.6} className="pr-fd-tx">{clip(s.name, 14)}</text>
-          </g>
-        );
-      })}
-    </svg>
+    <></>
   );
 }
 
@@ -117,17 +98,17 @@ const wfIcon = (n) => WF_ICON[n] || 'share';
 function WfCard({ wf, action, official }) {
   const ty = WF_TYPE[wf.type] || WF_TYPE.custom;
   return (
-    <div className="pr-pwf-card">
-      <div className="pr-pwf-head">
-        <span className="wfm-ic"><svg className="ic" aria-hidden="true"><use href={`#i-${wfIcon(wf.icon)}`} /></svg></span>
-        <span className="pr-pwf-name strong">{wf.name}</span>
-        <Chip mono style={{ color: ty.color, borderColor: 'currentColor' }}>{ty.short}</Chip>
-        {official && <Chip mono accent><svg className="ic" aria-hidden="true" style={{ width: 11, height: 11 }}><use href="#i-check" /></svg> Official</Chip>}
-        <span className="pr-grow" />
+    <div >
+      <div >
+        <span ><></></span>
+        <span >{wf.name}</span>
+        <Chip mono >{ty.short}</Chip>
+        {official && <Chip mono accent><></> Official</Chip>}
+        <span  />
         {action}
       </div>
-      {wf.desc ? <p className="pr-pwf-desc faint">{wf.desc}</p> : null}
-      <div className="pr-pwf-diagram"><FlowDiagram wf={wf} /></div>
+      {wf.desc ? <p >{wf.desc}</p> : null}
+      <div ><FlowDiagram wf={wf} /></div>
     </div>
   );
 }
@@ -163,22 +144,22 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
   const TYPE_OPTS = Object.keys(WF_TYPE).map((tk) => ({ value: tk, label: WF_TYPE[tk].label, dot: WF_TYPE[tk].color }));
 
   return (
-    <div className="atmos-ui pr-set-pane">
-      <div className="pr-seg">
+    <div >
+      <div >
         <SegmentedControl
           value={sub}
           onChange={setSub}
           options={[{ value: 'flows', label: 'Workflows' }, { value: 'templates', label: 'Templates' }, { value: 'official', label: 'Official' }]}
         />
-        <span className="pr-grow" />
-        {saveState === 'saving' && <span className="pr-wf-save faint">Saving…</span>}
-        {saveState === 'saved' && <span className="pr-wf-save pr-wf-save--ok">Saved ✓</span>}
-        {saveState === 'error' && <span className="pr-wf-save pr-wf-save--err">Save failed</span>}
+        <span  />
+        {saveState === 'saving' && <span >Saving…</span>}
+        {saveState === 'saved' && <span >Saved ✓</span>}
+        {saveState === 'error' && <span >Save failed</span>}
       </div>
 
       {sub === 'templates' && (
-        <div className="pr-pwf-list">
-          <p className="pr-pwf-intro faint">Starter workflows you can drop into <b className="strong">{product.name}</b> — each is copied in as a fully editable flow.</p>
+        <div >
+          <p >Starter workflows you can drop into <b >{product.name}</b> — each is copied in as a fully editable flow.</p>
           {WF_TEMPLATES.map((tp) => (
             <WfCard key={tp.id} wf={tp} action={
               <Button size="sm" icon="plus" onClick={() => addLibrary(tp, 'added')}>Add</Button>
@@ -188,8 +169,8 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
       )}
 
       {sub === 'official' && (
-        <div className="pr-pwf-list">
-          <p className="pr-pwf-intro faint">Workflows <b className="strong">officially published by your company</b> — vetted, standard flows any team can adopt. Add one and it becomes a fully editable copy.</p>
+        <div >
+          <p >Workflows <b >officially published by your company</b> — vetted, standard flows any team can adopt. Add one and it becomes a fully editable copy.</p>
           {WF_OFFICIAL.map((tp) => (
             <WfCard key={tp.id} wf={tp} official action={
               <Button size="sm" icon="plus" onClick={() => addLibrary(tp, 'adopted')}>Use</Button>
@@ -200,12 +181,12 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
 
       {sub === 'flows' && (
         <>
-          <div className="wfm-list">
+          <div >
             {wfs.map((wf) => (
-              <div key={wf.id} className="wfm-row">
-                <div className="wfm-row__h">
-                  <span className="wfm-ic"><svg className="ic" aria-hidden="true"><use href={`#i-${wfIcon(wf.icon)}`} /></svg></span>
-                  <input className="wfm-name" value={wf.name}
+              <div key={wf.id} >
+                <div >
+                  <span ><></></span>
+                  <input  value={wf.name}
                     onChange={(e) => edit((n) => { wfOf(n, wf.id).name = e.target.value; })}
                     onBlur={() => mutate((n) => { const w = wfOf(n, wf.id); w.name = (w.name || '').trim() || 'Workflow'; })} />
                   <Select
@@ -214,8 +195,8 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
                     options={TYPE_OPTS}
                     onChange={(tk) => mutate((n) => { wfOf(n, wf.id).type = tk; })}
                   />
-                  <span className="wfm-count mono faint">{wf.stages.length} states</span>
-                  <span className="wfm-row__acts">
+                  <span >{wf.stages.length} states</span>
+                  <span >
                     <IconButton variant="ghost" size="sm" icon="copy" title="Duplicate"
                       onClick={() => mutate((n) => { n.push({ ...wfCopy(wf), name: `${wf.name} copy` }); })} />
                     <IconButton variant="ghost" size="sm" icon="trash" title="Delete"
@@ -225,41 +206,41 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
                       }} />
                   </span>
                 </div>
-                <div className="pr-wfm-stages">
+                <div >
                   {wf.stages.map((s) => (
-                    <span key={s.id} className="pr-wfm-stg">
-                      <span className="pr-wfm-dotwrap">
-                        <button className="pr-wfm-dot" style={{ background: WF_CAT[s.cat] || WF_CAT.active }}
+                    <span key={s.id} >
+                      <span >
+                        <button  
                           title={`State kind: ${WF_CAT_LABEL[s.cat] || 'Active'}`}
                           onClick={(e) => { e.stopPropagation(); setDotMenu(dotMenu === `${wf.id}|${s.id}` ? '' : `${wf.id}|${s.id}`); }} />
                         {dotMenu === `${wf.id}|${s.id}` && (
-                          <span className="pr-wfm-menu" onClick={(e) => e.stopPropagation()}>
+                          <span  onClick={(e) => e.stopPropagation()}>
                             {Object.keys(WF_CAT).map((cc) => (
-                              <button key={cc} className={s.cat === cc ? 'on' : ''} onClick={() => { setDotMenu(''); mutate((n) => { const ss = wfOf(n, wf.id).stages.find((x) => x.id === s.id); ss.cat = cc; }); }}>
-                                <span className="pr-wfm-dot pr-wfm-dot--mini" style={{ background: WF_CAT[cc] }} />{WF_CAT_LABEL[cc]}
+                              <button key={cc}  onClick={() => { setDotMenu(''); mutate((n) => { const ss = wfOf(n, wf.id).stages.find((x) => x.id === s.id); ss.cat = cc; }); }}>
+                                <span   />{WF_CAT_LABEL[cc]}
                               </button>
                             ))}
                           </span>
                         )}
                       </span>
-                      <input className="pr-wfm-stgname" value={s.name} size={Math.max(4, s.name.length)}
+                      <input  value={s.name} size={Math.max(4, s.name.length)}
                         onChange={(e) => edit((n) => { const ss = wfOf(n, wf.id).stages.find((x) => x.id === s.id); ss.name = e.target.value; })}
                         onBlur={() => mutate((n) => { const ss = wfOf(n, wf.id).stages.find((x) => x.id === s.id); ss.name = (ss.name || '').trim() || 'State'; })} />
-                      <button className="pr-wfm-stgx" title="Remove state" onClick={() => {
+                      <button  title="Remove state" onClick={() => {
                         if (wf.stages.length <= 2) { toast('A workflow needs at least 2 states'); return; }
                         mutate((n) => { const w = wfOf(n, wf.id); const i = w.stages.findIndex((x) => x.id === s.id); w.stages.forEach((x) => { x.next = (x.next || []).filter((nx) => nx !== s.id); }); w.stages.splice(i, 1); wfLin(w.stages); });
-                      }}><svg className="ic" aria-hidden="true"><use href="#i-x" /></svg></button>
+                      }}><></></button>
                     </span>
                   ))}
-                  <button className="pr-wfm-addstg" onClick={() => mutate((n) => { const w = wfOf(n, wf.id); w.stages.splice(w.stages.length - 1, 0, wfStage('New state', 'active')); wfLin(w.stages); })}>
-                    <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> Add state
+                  <button  onClick={() => mutate((n) => { const w = wfOf(n, wf.id); w.stages.splice(w.stages.length - 1, 0, wfStage('New state', 'active')); wfLin(w.stages); })}>
+                    <></> Add state
                   </button>
                 </div>
-                <div className="pr-pwf-diagram pr-pwf-diagram--row"><FlowDiagram wf={wf} /></div>
+                <div ><FlowDiagram wf={wf} /></div>
               </div>
             ))}
           </div>
-          <div className="wfm-foot">
+          <div >
             <Button icon="plus" onClick={() => setSub('templates')}>Add from template</Button>
             <Button icon="plus" onClick={() => mutate((n) => { n.push({ id: rid('wf'), name: 'Custom workflow', type: 'custom', icon: 'share', desc: 'A custom flow.', stages: wfLin([wfStage('To Do', 'todo'), wfStage('In Progress', 'active'), wfStage('Done', 'done')]) }); })}>New workflow</Button>
           </div>

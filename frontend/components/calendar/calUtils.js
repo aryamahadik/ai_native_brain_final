@@ -6,9 +6,6 @@ export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
 export const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Muted, premium event palette (app3 design-contract signature) — desaturated tones that read
-// calm at full bleed, dark enough for ink-on-tint event blocks, never rainbow. Categorical calendar
-// colors are the one place multi-color is allowed; the orange accent stays reserved for CTAs elsewhere.
 export const EVENT_COLORS = [
   { name: 'Steel', hex: '#3b6390' }, { name: 'Sage', hex: '#4f7d5e' }, { name: 'Plum', hex: '#6f5388' },
   { name: 'Rose', hex: '#b06a64' }, { name: 'Ochre', hex: '#a9842f' }, { name: 'Clay', hex: '#b56a3d' },

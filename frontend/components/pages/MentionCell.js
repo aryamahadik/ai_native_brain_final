@@ -43,7 +43,7 @@ export default function MentionCell({ value, onChange, className = '', placehold
 
   return (
     <>
-      <div ref={ref} className={`pgdb-mcell ${className}`} contentEditable suppressContentEditableWarning role="textbox"
+      <div ref={ref}  contentEditable suppressContentEditableWarning role="textbox"
         data-ph={placeholder} spellCheck
         onInput={onInput}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') setMention(null); }}

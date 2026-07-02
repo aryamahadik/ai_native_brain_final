@@ -1,52 +1,15 @@
 <!DOCTYPE html><html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..600&family=Inter:wght@400;450;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/app/globals.css">
-<link rel="stylesheet" href="/frontend/components/products/products.css">
-<link rel="stylesheet" href="/frontend/components/report/report.css">
-<style>
-  html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
-  /* showcase-only frame chrome — NOT component CSS. A neutral page band so the two
-     real surfaces (Products platform + the Report document) read like printed pages
-     on a desk, with generous air between them. */
-  .sc-wrap { max-width: 1280px; margin: 0 auto; padding: 40px 32px 96px; }
-  .sc-band-label { display: flex; align-items: baseline; gap: 12px; margin: 0 0 18px; padding-top: 8px; }
-  .sc-band-label h2 { font-family: var(--font-display); font-weight: 400; font-size: 21px; letter-spacing: -0.018em; color: var(--ink); margin: 0; }
-  .sc-band-label .n { font-family: var(--font-mono); font-size: 12px; color: var(--ink-4); }
-  .sc-band-label .ln { flex: 1; height: 1px; background: var(--hairline); }
-  .sc-frame { border: 1px solid var(--hairline-strong); border-radius: var(--r-lg); overflow: hidden; background: var(--canvas); box-shadow: var(--shadow-product); }
-  .sc-gap { height: 64px; }
-  /* the Products platform is a full-height master-detail screen — give the static
-     frame a real height so the rail + detail read like the running section. */
-  .sc-frame--products { height: 760px; }
-  .sc-frame--products .pr-page { height: 100%; }
-  /* the Report is a document — render it on a paper column with reading margins. */
-  .sc-frame--report { padding: 0; }
-  .sc-doc { max-width: 860px; margin: 0 auto; padding: 56px 64px 72px; }
-  /* catalog block: a clean editorial grid of product cards (the brief's first ask),
-     built from the same Products color/logo vocabulary. */
-  .sc-cat { padding: 28px 30px 32px; }
-  .sc-cat-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
-  .sc-cat-titlewrap { display: flex; align-items: baseline; gap: 11px; }
-  .sc-cat-title { font-family: var(--font-display); font-weight: 400; font-size: 30px; letter-spacing: -0.02em; line-height: 1; color: var(--ink); margin: 0; }
-  .sc-cat-sub { margin: 8px 0 0; font-size: var(--t-sm); color: var(--ink-3); }
-  .sc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border: 1px solid var(--hairline); border-radius: var(--r-lg); overflow: hidden; }
-  .sc-card { padding: 22px 22px 20px; border-right: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 0; cursor: pointer; transition: background var(--dur-1) var(--ease); }
-  .sc-card:nth-child(3n) { border-right: 0; }
-  .sc-card:nth-last-child(-n+3) { border-bottom: 0; }
-  .sc-card:hover { background: var(--pearl); }
-  .sc-card-top { display: flex; align-items: center; gap: 11px; margin-bottom: 16px; }
-  .sc-card-name { font-family: var(--font-display); font-weight: 400; font-size: 22px; letter-spacing: -0.018em; line-height: 1.08; color: var(--ink); flex: 1; min-width: 0; }
-  .sc-card-meta { font-size: var(--t-xs); color: var(--ink-3); margin: 0 0 14px; line-height: 1.5; }
-  .sc-card-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--hairline); }
-  .sc-card-cov { font-size: 11px; color: var(--ink-4); font-variant-numeric: tabular-nums; margin-left: auto; }
-  @media(max-width:980px){ .sc-grid{grid-template-columns:1fr} .sc-card{border-right:0} }
-</style>
+
+
+
+
+
 </head><body>
 
 <!-- icon sprite (copied verbatim from frontend/app/IconSprite.js so <use href="#i-*"> resolves) -->
-<svg aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></symbol>
   <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"></path></symbol>
@@ -94,21 +57,21 @@
         </div>
         <div class="pr-rail-list">
           <button class="pr-rail-item pr-rail-item--active">
-            <span class="pr-rail-dot" style="background:#2a40d0"></span>
+            <span class="pr-rail-dot"></span>
             <span class="pr-rail-item-body">
               <span class="pr-rail-item-name">Checkout &amp; Payments</span>
               <span class="pr-rail-item-meta">Commerce · 7 integrations · 3 initiatives</span>
             </span>
           </button>
           <button class="pr-rail-item">
-            <span class="pr-rail-dot" style="background:#5b6ee1"></span>
+            <span class="pr-rail-dot"></span>
             <span class="pr-rail-item-body">
               <span class="pr-rail-item-name">Mobile App</span>
               <span class="pr-rail-item-meta">Apps · 6 integrations · 2 initiatives</span>
             </span>
           </button>
           <button class="pr-rail-item">
-            <span class="pr-rail-dot" style="background:#0e8a9b"></span>
+            <span class="pr-rail-dot"></span>
             <span class="pr-rail-item-body">
               <span class="pr-rail-item-name">Billing Portal</span>
               <span class="pr-rail-item-meta">Revenue · 4 integrations · 1 initiative</span>
@@ -121,19 +84,19 @@
       <main class="pr-main">
         <header class="pr-head">
           <div class="pr-head-id">
-            <span class="pr-head-badge" style="background:#2a40d01f;color:#2a40d0;border-color:#2a40d055">CP</span>
+            <span class="pr-head-badge">CP</span>
             <div class="pr-head-text">
               <div class="pr-head-titlerow">
                 <h2 class="pr-head-title">Checkout &amp; Payments</h2>
-                <span class="pr-status" style="background:#2f9e6b1a;color:#2f9e6b">
-                  <span class="pr-status-dot" style="background:#2f9e6b"></span>Active
+                <span class="pr-status">
+                  <span class="pr-status-dot"></span>Active
                 </span>
               </div>
               <p class="pr-head-desc">The end-to-end purchase flow — cart, promo codes, payment and post-purchase.</p>
               <div class="pr-head-meta">
                 <span class="pr-head-area">Commerce</span>
                 <span class="pr-head-sep">·</span>
-                <span class="pr-head-owner"><span class="pr-avatar" style="width:18px;height:18px;background:#2a40d01f;color:#2a40d0;border-color:#2a40d055">AM</span> Arya Mahadik</span>
+                <span class="pr-head-owner"><span class="pr-avatar">AM</span> Arya Mahadik</span>
               </div>
             </div>
           </div>
@@ -228,21 +191,21 @@
                 </div>
                 <div class="pr-panel-body">
                   <div class="pr-mini-init">
-                    <span class="pr-mini-init-dot" style="background:#3b7dd8"></span>
+                    <span class="pr-mini-init-dot"></span>
                     <div class="pr-mini-init-body">
                       <div class="pr-mini-init-title">Fix promo-code validation</div>
                       <div class="pr-mini-init-meta">In progress · Arya Mahadik · due Jun 24</div>
                     </div>
                   </div>
                   <div class="pr-mini-init">
-                    <span class="pr-mini-init-dot" style="background:#8a8478"></span>
+                    <span class="pr-mini-init-dot"></span>
                     <div class="pr-mini-init-body">
                       <div class="pr-mini-init-title">Checkout funnel revamp</div>
                       <div class="pr-mini-init-meta">Planned · Mara Liu · due Jul 02</div>
                     </div>
                   </div>
                   <div class="pr-mini-init">
-                    <span class="pr-mini-init-dot" style="background:#2f9e6b"></span>
+                    <span class="pr-mini-init-dot"></span>
                     <div class="pr-mini-init-body">
                       <div class="pr-mini-init-title">One-tap Apple Pay</div>
                       <div class="pr-mini-init-meta">Shipped · Devin Park · due May 30</div>
@@ -271,13 +234,13 @@
                     </div>
                   </div>
                   <div class="pr-cov-chips">
-                    <span class="pr-cov-chip"><span class="pr-logo" style="width:16px;height:16px"><img src="https://api.iconify.design/logos:stripe.svg" alt="" /></span> Stripe</span>
-                    <span class="pr-cov-chip"><span class="pr-logo" style="width:16px;height:16px"><img src="https://api.iconify.design/logos:mixpanel.svg" alt="" /></span> Mixpanel</span>
-                    <span class="pr-cov-chip"><span class="pr-logo" style="width:16px;height:16px"><img src="https://api.iconify.design/logos:amplitude-icon.svg" alt="" /></span> Amplitude</span>
-                    <span class="pr-cov-chip"><span class="pr-logo" style="width:16px;height:16px"><img src="https://api.iconify.design/logos:sentry-icon.svg" alt="" /></span> Sentry</span>
-                    <span class="pr-cov-chip"><span class="pr-logo" style="width:16px;height:16px"><img src="https://api.iconify.design/logos:zendesk-icon.svg" alt="" /></span> Zendesk</span>
-                    <span class="pr-cov-chip"><span class="pr-logo" style="width:16px;height:16px"><img src="https://api.iconify.design/logos:jira.svg" alt="" /></span> Jira</span>
-                    <span class="pr-cov-chip"><span class="pr-logo" style="width:16px;height:16px"><img src="https://api.iconify.design/logos:posthog-icon.svg" alt="" /></span> PostHog</span>
+                    <span class="pr-cov-chip"><span class="pr-logo"><img src="https://api.iconify.design/logos:stripe.svg" alt="" /></span> Stripe</span>
+                    <span class="pr-cov-chip"><span class="pr-logo"><img src="https://api.iconify.design/logos:mixpanel.svg" alt="" /></span> Mixpanel</span>
+                    <span class="pr-cov-chip"><span class="pr-logo"><img src="https://api.iconify.design/logos:amplitude-icon.svg" alt="" /></span> Amplitude</span>
+                    <span class="pr-cov-chip"><span class="pr-logo"><img src="https://api.iconify.design/logos:sentry-icon.svg" alt="" /></span> Sentry</span>
+                    <span class="pr-cov-chip"><span class="pr-logo"><img src="https://api.iconify.design/logos:zendesk-icon.svg" alt="" /></span> Zendesk</span>
+                    <span class="pr-cov-chip"><span class="pr-logo"><img src="https://api.iconify.design/logos:jira.svg" alt="" /></span> Jira</span>
+                    <span class="pr-cov-chip"><span class="pr-logo"><img src="https://api.iconify.design/logos:posthog-icon.svg" alt="" /></span> PostHog</span>
                   </div>
                 </div>
               </section>
@@ -312,88 +275,88 @@
       <div class="sc-grid">
         <div class="sc-card">
           <div class="sc-card-top">
-            <span class="pr-rail-dot" style="background:#2a40d0;width:11px;height:11px"></span>
+            <span class="pr-rail-dot"></span>
             <span class="sc-card-name">Checkout &amp; Payments</span>
-            <span class="pr-status" style="background:#2f9e6b1a;color:#2f9e6b"><span class="pr-status-dot" style="background:#2f9e6b"></span>Active</span>
+            <span class="pr-status"><span class="pr-status-dot"></span>Active</span>
           </div>
           <p class="sc-card-meta">Commerce · Arya Mahadik<br>Cart, promo codes, payment and post-purchase.</p>
           <div class="sc-card-foot">
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:stripe.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:mixpanel.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:sentry-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:stripe.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:mixpanel.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:sentry-icon.svg" alt="" /></span>
             <span class="sc-card-cov">7 / 18</span>
           </div>
         </div>
 
         <div class="sc-card">
           <div class="sc-card-top">
-            <span class="pr-rail-dot" style="background:#5b6ee1;width:11px;height:11px"></span>
+            <span class="pr-rail-dot"></span>
             <span class="sc-card-name">Mobile App</span>
-            <span class="pr-status" style="background:#2f9e6b1a;color:#2f9e6b"><span class="pr-status-dot" style="background:#2f9e6b"></span>Active</span>
+            <span class="pr-status"><span class="pr-status-dot"></span>Active</span>
           </div>
           <p class="sc-card-meta">Apps · Mara Liu<br>iOS &amp; Android — onboarding, navigation, offline.</p>
           <div class="sc-card-foot">
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:amplitude-icon.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:github-icon.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:linear-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:amplitude-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:github-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:linear-icon.svg" alt="" /></span>
             <span class="sc-card-cov">6 / 18</span>
           </div>
         </div>
 
         <div class="sc-card">
           <div class="sc-card-top">
-            <span class="pr-rail-dot" style="background:#0e8a9b;width:11px;height:11px"></span>
+            <span class="pr-rail-dot"></span>
             <span class="sc-card-name">Billing Portal</span>
-            <span class="pr-status" style="background:#b8862f1a;color:#b8862f"><span class="pr-status-dot" style="background:#b8862f"></span>Planning</span>
+            <span class="pr-status"><span class="pr-status-dot"></span>Planning</span>
           </div>
           <p class="sc-card-meta">Revenue · Devin Park<br>Self-serve plans, invoices and subscriptions.</p>
           <div class="sc-card-foot">
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:stripe.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:zendesk-icon.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:notion-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:stripe.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:zendesk-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:notion-icon.svg" alt="" /></span>
             <span class="sc-card-cov">4 / 18</span>
           </div>
         </div>
 
         <div class="sc-card">
           <div class="sc-card-top">
-            <span class="pr-rail-dot" style="background:#9b5bb0;width:11px;height:11px"></span>
+            <span class="pr-rail-dot"></span>
             <span class="sc-card-name">Insights &amp; Reporting</span>
-            <span class="pr-status" style="background:#2f9e6b1a;color:#2f9e6b"><span class="pr-status-dot" style="background:#2f9e6b"></span>Active</span>
+            <span class="pr-status"><span class="pr-status-dot"></span>Active</span>
           </div>
           <p class="sc-card-meta">Data · Priya Nair<br>Dashboards, exports and the metrics warehouse.</p>
           <div class="sc-card-foot">
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:amplitude-icon.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:posthog-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:amplitude-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:posthog-icon.svg" alt="" /></span>
             <span class="sc-card-cov">5 / 18</span>
           </div>
         </div>
 
         <div class="sc-card">
           <div class="sc-card-top">
-            <span class="pr-rail-dot" style="background:#b8862f;width:11px;height:11px"></span>
+            <span class="pr-rail-dot"></span>
             <span class="sc-card-name">Onboarding</span>
-            <span class="pr-status" style="background:#8a84781a;color:#8a8478"><span class="pr-status-dot" style="background:#8a8478"></span>Paused</span>
+            <span class="pr-status"><span class="pr-status-dot"></span>Paused</span>
           </div>
           <p class="sc-card-meta">Growth · Devin Park<br>First-run, activation and the welcome flow.</p>
           <div class="sc-card-foot">
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:posthog-icon.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:slack-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:posthog-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:slack-icon.svg" alt="" /></span>
             <span class="sc-card-cov">3 / 18</span>
           </div>
         </div>
 
         <div class="sc-card">
           <div class="sc-card-top">
-            <span class="pr-rail-dot" style="background:#2f9e6b;width:11px;height:11px"></span>
+            <span class="pr-rail-dot"></span>
             <span class="sc-card-name">Support Desk</span>
-            <span class="pr-status" style="background:#2f9e6b1a;color:#2f9e6b"><span class="pr-status-dot" style="background:#2f9e6b"></span>Active</span>
+            <span class="pr-status"><span class="pr-status-dot"></span>Active</span>
           </div>
           <p class="sc-card-meta">Service · Mara Liu<br>Tickets, conversations and the help center.</p>
           <div class="sc-card-foot">
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:zendesk-icon.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:intercom-icon.svg" alt="" /></span>
-            <span class="pr-logo" style="width:18px;height:18px"><img src="https://api.iconify.design/logos:confluence.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:zendesk-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:intercom-icon.svg" alt="" /></span>
+            <span class="pr-logo"><img src="https://api.iconify.design/logos:confluence.svg" alt="" /></span>
             <span class="sc-card-cov">5 / 18</span>
           </div>
         </div>
@@ -425,10 +388,10 @@
               </div>
               <p class="report-section-reason">Root-cause investigation over 7 connected integrations · derived at query time</p>
               <div class="report-provenance">
-                <span class="report-prov-chip"><span class="report-prov-dot" style="background:#7a4cc4"></span>Sentry</span>
-                <span class="report-prov-chip"><span class="report-prov-dot" style="background:#635bff"></span>Stripe</span>
-                <span class="report-prov-chip"><span class="report-prov-dot" style="background:#2f80ed"></span>Mixpanel</span>
-                <span class="report-prov-chip"><span class="report-prov-dot" style="background:#1868db"></span>Jira</span>
+                <span class="report-prov-chip"><span class="report-prov-dot"></span>Sentry</span>
+                <span class="report-prov-chip"><span class="report-prov-dot"></span>Stripe</span>
+                <span class="report-prov-chip"><span class="report-prov-dot"></span>Mixpanel</span>
+                <span class="report-prov-chip"><span class="report-prov-dot"></span>Jira</span>
               </div>
             </div>
             <div class="report-section-actions">
@@ -461,11 +424,11 @@
           </div>
           <div class="report-section-blocks">
             <div class="rb-kpi-row" data-kind="kpi_row">
-              <div class="rb-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-5) var(--s-6)">
+              <div class="rb-kpi-grid">
                 <div class="rb-kpi-item">
                   <div class="rb-kpi-value">
                     <span class="rb-metric rb-kpi-num">224</span>
-                    <span class="rb-kpi-delta" style="--d:var(--danger)">+183%</span>
+                    <span class="rb-kpi-delta">+183%</span>
                   </div>
                   <div class="rb-label rb-kpi-label"><span class="rb-kpi-labeltext">Failed checkouts</span></div>
                 </div>
@@ -484,7 +447,7 @@
                 <div class="rb-kpi-item">
                   <div class="rb-kpi-value">
                     <span class="rb-metric rb-kpi-num">18</span><span class="rb-kpi-unit-inline">%</span>
-                    <span class="rb-kpi-delta" style="--d:var(--danger)">−18%</span>
+                    <span class="rb-kpi-delta">−18%</span>
                   </div>
                   <div class="rb-label rb-kpi-label"><span class="rb-kpi-labeltext">Purchase rate</span><span class="rb-kpi-unit-word">mixpanel</span></div>
                 </div>
@@ -508,9 +471,9 @@
               <div class="rb-evtable-controls">
                 <div class="rb-evtable-filters">
                   <button class="rb-evtable-pill is-active">All</button>
-                  <button class="rb-evtable-pill"><span class="rb-evtable-pilldot" style="background:#7a4cc4"></span>sentry</button>
-                  <button class="rb-evtable-pill"><span class="rb-evtable-pilldot" style="background:#635bff"></span>stripe</button>
-                  <button class="rb-evtable-pill"><span class="rb-evtable-pilldot" style="background:#1868db"></span>jira</button>
+                  <button class="rb-evtable-pill"><span class="rb-evtable-pilldot"></span>sentry</button>
+                  <button class="rb-evtable-pill"><span class="rb-evtable-pilldot"></span>stripe</button>
+                  <button class="rb-evtable-pill"><span class="rb-evtable-pilldot"></span>jira</button>
                 </div>
                 <span class="rb-evtable-count rb-mono rb-tnum">5 of 5</span>
               </div>
@@ -530,7 +493,7 @@
                     <tr class="rb-evtable-row">
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-cite rb-cite--fact rb-cite--click">[F7]</span></td>
                       <td class="rb-evtable-td rb-evtable-td--claim">v2.2.1 introduced a promo-code validation regression in checkout-service</td>
-                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot" style="background:#1868db"></span><span class="rb-evtable-srcname">jira</span></span></td>
+                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot"></span><span class="rb-evtable-srcname">jira</span></span></td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--when rb-mono rb-tnum">Jun 17 · 09:42</td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-entail rb-entail--confirms" title="Entailed by source">✓</span></td>
                       <td class="rb-evtable-td rb-evtable-td--num rb-evtable-score rb-mono rb-tnum rb-evtable-score--confirms">0.913</td>
@@ -538,7 +501,7 @@
                     <tr class="rb-evtable-row">
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-cite rb-cite--fact rb-cite--click">[F4]</span></td>
                       <td class="rb-evtable-td rb-evtable-td--claim">PromoValidationError spiked in checkout-service after the 09:40 deploy</td>
-                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot" style="background:#7a4cc4"></span><span class="rb-evtable-srcname">sentry</span></span></td>
+                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot"></span><span class="rb-evtable-srcname">sentry</span></span></td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--when rb-mono rb-tnum">Jun 17 · 09:48</td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-entail rb-entail--confirms" title="Entailed by source">✓</span></td>
                       <td class="rb-evtable-td rb-evtable-td--num rb-evtable-score rb-mono rb-tnum rb-evtable-score--confirms">0.871</td>
@@ -546,7 +509,7 @@
                     <tr class="rb-evtable-row">
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-cite rb-cite--telemetry rb-cite--click">[E2]</span></td>
                       <td class="rb-evtable-td rb-evtable-td--claim">53 Stripe charges declined on carts carrying a SAVE20 discount</td>
-                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot" style="background:#635bff"></span><span class="rb-evtable-srcname">stripe</span></span></td>
+                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot"></span><span class="rb-evtable-srcname">stripe</span></span></td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--when rb-mono rb-tnum">Jun 17 · 10:05</td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-entail rb-entail--confirms" title="Entailed by source">✓</span></td>
                       <td class="rb-evtable-td rb-evtable-td--num rb-evtable-score rb-mono rb-tnum rb-evtable-score--confirms">0.804</td>
@@ -554,7 +517,7 @@
                     <tr class="rb-evtable-row">
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-cite rb-cite--telemetry rb-cite--click">[E5]</span></td>
                       <td class="rb-evtable-td rb-evtable-td--claim">Purchase events down 18% day-over-day, concentrated on discounted orders</td>
-                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot" style="background:#2f80ed"></span><span class="rb-evtable-srcname">mixpanel</span></span></td>
+                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot"></span><span class="rb-evtable-srcname">mixpanel</span></span></td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--when rb-mono rb-tnum">Jun 17 · 11:20</td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-entail rb-entail--correlates" title="Correlated, not entailed">⚠</span></td>
                       <td class="rb-evtable-td rb-evtable-td--num rb-evtable-score rb-mono rb-tnum rb-evtable-score--correlates">0.642</td>
@@ -562,7 +525,7 @@
                     <tr class="rb-evtable-row">
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-cite rb-cite--fact rb-cite--click">[F9]</span></td>
                       <td class="rb-evtable-td rb-evtable-td--claim">Zendesk ticket: "promo code won't apply at checkout" — 4 reports</td>
-                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot" style="background:#17494d"></span><span class="rb-evtable-srcname">zendesk</span></span></td>
+                      <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-evtable-src"><span class="rb-evtable-srcdot"></span><span class="rb-evtable-srcname">zendesk</span></span></td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap rb-evtable-td--when rb-mono rb-tnum">Jun 17 · 12:55</td>
                       <td class="rb-evtable-td rb-evtable-td--nowrap"><span class="rb-entail rb-entail--correlates" title="Correlated, not entailed">⚠</span></td>
                       <td class="rb-evtable-td rb-evtable-td--num rb-evtable-score rb-mono rb-tnum rb-evtable-score--correlates">0.588</td>

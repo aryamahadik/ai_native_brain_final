@@ -7,553 +7,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- Real V7 faces: serif = "Martina Plantijn Light" (300) → free sub FRAUNCES; sans = "STK Bureau Sans" → free sub INTER; mono = "PP Neue Montreal Mono" → free sub GEIST MONO -->
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..600&family=Inter:wght@400;450;500;600;700&family=Geist+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,300..500&display=swap" rel="stylesheet">
-<style>
-/* ============================================================================
-   V7 DESIGN TOKENS  (extracted from the 16 reference screenshots of v7labs.com)
-   ========================================================================== */
-:root{
-  /* ---- Brand orange (the signature) — live-DOM values ---- */
-  --orange-700:#EC580A;   /* --accent-deep: pressed / hover */
-  --orange-600:#FF6300;   /* --accent: brand orange — badges, highlighted words, ✓ checks, result numbers */
-  --orange-500:#FF683D;   /* --accent-coral: in-page coral (buttons, hover tint) */
-  --orange-400:#FF8A53;
-  --orange-300:#FFA877;
-  /* hero / panel gradient stops (the orange-hero campaign variant from the screenshots) */
-  --hero-a:#FF9A66;
-  --hero-b:#F86A33;
-  --hero-c:#EC551E;
 
-  /* ---- Ink (V7 "Mine Shaft" — never pure black) ---- */
-  --ink:#292929;          /* primary text (live --ink) */
-  --ink-2:#3A3631;
-  --ink-soft:#6E6A63;     /* muted body / sublines */
-  --ink-faint:#8A8A8A;    /* live --text-muted: eyebrow / captions / placeholder */
-  --ink-ghost:#C9C4BC;    /* greyed-out (problem X-lists, line-1 of hero) */
 
-  /* ---- Surfaces ---- */
-  --paper:#FFFFFF;        /* --surface */
-  --cream:#F7F6F5;        /* live --bg-paper: warm-paper section band */
-  --cream-2:#FCF8F2;      /* live --bg-paper-warm */
-  --sand:#F2F0ED;         /* live --bg-paper-alt */
-  --dark:#171717;         /* live --bg-dark: hero/metrics/footer dark band */
-  --dark-2:#262624;       /* inset card on dark (live --card-dark #333332 lighter) */
-  --dark-3:#332F2A;
-  --black:#0C0B0A;        /* announcement bar / pure black btn */
-  --btn-black:#171717;
-
-  /* ---- Hairlines (live: rgba(0,0,0,.07) most common) ---- */
-  --line:#EBEAE9;         /* --border-solid */
-  --line-strong:#D9D4CC;
-  --line-dark:rgba(255,255,255,.10);
-
-  /* ---- Product / status accents (semantic, INSIDE UI mockups only) ---- */
-  --blue:#0099FF;         /* live --link */
-  --blue-tint:#CCEEFF;
-  --green:#14A249;        /* live --success ; positive metric = #8ED78E */
-  --green-tint:#E4F6EC;
-  --purple:#7C3AED;       /* live --data-violet (the "Thinking…" dots) */
-  --red:#E53935;          /* live --error */
-  --yellow:#FFBA00;       /* live --accent-amber */
-
-  /* ---- Type (real faces documented; free subs loaded) ---- */
-  --serif:'Fraunces','Martina Plantijn',Georgia,'Times New Roman',serif;  /* headings · 300 */
-  --sans:'Inter','STK Bureau Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
-  --mono:'Geist Mono','PP Neue Montreal Mono',ui-monospace,Menlo,monospace;
-
-  /* ---- Radii (MINIMAL / boxy — V7 keeps surfaces sharp; only pills + small tiles round) ---- */
-  --r-pill:999px;          /* buttons & chips ONLY */
-  --r-card:8px;            /* cards stay tight */
-  --r-card-lg:10px;        /* large media cards */
-  --r-tile:8px;            /* logo tiles */
-  --r-tag:6px;             /* tags / status soft-squares */
-
-  /* ---- Layout ---- */
-  --maxw:1200px;          /* live --container 1200 / --frame 1336 (nav) */
-  --gutter:clamp(20px,4vw,24px);
-  /* live signature: soft 6-stop floating shadow */
-  --shadow-card:0 .5px 1.3px rgba(0,0,0,.01),0 1.2px 3.1px rgba(0,0,0,.01),0 2.3px 5.8px rgba(0,0,0,.01),0 4px 10.5px rgba(0,0,0,.02),0 7.5px 19px rgba(0,0,0,.02),0 18px 47px rgba(0,0,0,.03);
-  --shadow-pop:0 12px 40px rgba(0,0,0,.12);
-  --shadow-float:0 18px 50px rgba(0,0,0,.16);
-}
-
-/* ============================================================================
-   RESET / BASE
-   ========================================================================== */
-*{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:smooth}
-body{
-  font-family:var(--sans);
-  color:var(--ink);
-  background:#E9E5DE;
-  -webkit-font-smoothing:antialiased;
-  text-rendering:optimizeLegibility;
-  line-height:1.5;
-}
-img{max-width:100%;display:block}
-a{color:inherit;text-decoration:none}
-button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
-.container{max-width:var(--maxw);margin:0 auto;padding-inline:var(--gutter)}
-
-/* ============================================================================
-   DOC CHROME (this reference page's own sidebar + annotations — not part of V7)
-   ========================================================================== */
-.doc-shell{display:flex}
-.doc-nav{
-  position:sticky;top:0;align-self:flex-start;
-  width:248px;min-width:248px;height:100vh;overflow-y:auto;
-  background:#16140F;color:#E8E4DC;padding:26px 18px;
-  font-size:12.5px;
-}
-.doc-nav h1{font-family:var(--serif);font-size:21px;font-weight:500;color:#fff;letter-spacing:-.01em;line-height:1.1;margin-bottom:3px}
-.doc-nav .dn-sub{color:#8C877E;font-size:11px;margin-bottom:18px;line-height:1.4}
-.doc-nav .dn-group{color:#7A756C;text-transform:uppercase;letter-spacing:.12em;font-size:9.5px;margin:18px 0 7px}
-.doc-nav a{display:block;padding:5px 9px;border-radius:7px;color:#BDB8AE;transition:.15s}
-.doc-nav a:hover{background:rgba(255,255,255,.06);color:#fff}
-.doc-main{flex:1;min-width:0}
-
-/* a labelled "spec card" frame around each rebuilt section */
-.spec{padding:46px var(--gutter) 10px;background:#E9E5DE}
-.spec-head{max-width:var(--maxw);margin:0 auto 14px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
-.spec-tag{font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#fff;background:var(--orange-600);padding:4px 9px;border-radius:6px}
-.spec-title{font-size:15px;font-weight:650;color:var(--ink)}
-.spec-note{font-size:12.5px;color:var(--ink-soft);max-width:760px;line-height:1.5;margin:0 auto;display:block;padding-bottom:18px}
-.spec-frame{max-width:1340px;margin:0 auto;border-radius:10px;overflow:hidden;box-shadow:0 20px 56px rgba(20,18,15,.10);border:1px solid var(--line-strong)}
-
-/* ============================================================================
-   TYPOGRAPHY PRIMITIVES (the V7 type system)
-   ========================================================================== */
-.h-serif{font-family:var(--serif);font-weight:400;font-optical-sizing:auto;letter-spacing:-.022em;line-height:1.02}
-.h-sans{font-family:var(--sans);font-weight:600;letter-spacing:-.025em;line-height:1.04}
-/* signature two-tone heading: line 1 solid, line 2 muted */
-.two-tone .t1{color:var(--ink)}
-.two-tone .t2{color:var(--ink-faint)}
-
-/* ---- Eyebrow pill (dot + label) ---- */
-.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--ink)}
-.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
-.eyebrow.red .dot{background:var(--red)}
-.eyebrow.ink .dot{background:var(--ink)}
-.eyebrow.orange .dot{background:var(--orange-600)}
-
-/* ---- Buttons / pills ---- */
-.btn{display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:500;
-  padding:13px 26px;border-radius:var(--r-pill);transition:.18s;white-space:nowrap}
-.btn-black{background:var(--btn-black);color:#fff}
-.btn-black:hover{background:#000;transform:translateY(-1px)}
-.btn-white{background:#fff;color:var(--ink);border:1px solid var(--line)}
-.btn-white:hover{box-shadow:var(--shadow-card);transform:translateY(-1px)}
-.btn-ghost{background:transparent;color:var(--ink);border:1px solid var(--line-strong)}
-.btn-sm{padding:9px 18px;font-size:13.5px}
-
-/* ---- Tag / chip ---- */
-.tag{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-soft);
-  border:1px solid var(--line);border-radius:var(--r-tag);padding:6px 11px;background:#fff}
-.tag.muted{color:var(--ink-faint);border-color:var(--line)}
-
-/* ---- Status pills (inside product UI) ---- */
-.status{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;padding:3px 9px;border-radius:6px}
-.status.green{background:var(--green-tint);color:var(--green)}
-.status.orange{background:#FDE3D6;color:var(--orange-700)}
-.status.red{background:#FBDDD8;color:var(--red)}
-
-/* ---- Metric badge (pill with clock) used on the dark cards ---- */
-.metric-badge{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#cfc9bf;
-  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.10);border-radius:var(--r-pill);padding:7px 13px}
-
-/* ============================================================================
-   SHARED: announcement bar + nav
-   ========================================================================== */
-.anno{background:var(--black);color:#fff;height:46px;display:flex;align-items:center;justify-content:center;
-  font-size:14px;gap:10px;padding-inline:16px}
-.anno b{font-weight:600}
-.anno .muted{color:#9a948b}
-.anno .dot{width:7px;height:7px;border-radius:50%;background:var(--orange-500);display:inline-block;margin-right:4px}
-.anno .sep{width:1px;height:18px;background:rgba(255,255,255,.2);margin:0 10px}
-.anno .cta{font-weight:600;display:inline-flex;align-items:center;gap:7px}
-
-.nav{display:flex;align-items:center;justify-content:space-between;height:74px}
-.logo{font-family:var(--sans);font-weight:800;font-size:26px;letter-spacing:-.04em;display:inline-flex;align-items:center}
-.logo svg{height:22px;width:auto}
-.nav-links{display:flex;gap:34px}
-.nav-links a{font-size:15px;font-weight:450;color:inherit;display:inline-flex;align-items:center;gap:5px;opacity:.92;transition:.15s}
-.nav-links a:hover{opacity:1}
-.nav-right{display:flex;align-items:center;gap:22px}
-.nav-right .login{font-size:15px;font-weight:450}
-/* nav themes */
-.nav-on-orange{color:#fff}
-.nav-on-orange .logo{color:#fff}
-.nav-on-orange .btn-white{background:#fff;color:var(--ink);border:none}
-.nav-on-light{color:var(--ink)}
-
-/* small caret */
-.caret{width:10px;height:10px;display:inline-block}
-
-/* ============================================================================
-   1 · HERO (orange, serif)  — img01
-   ========================================================================== */
-.hero{position:relative;text-align:center;color:#fff;overflow:hidden;
-  background:linear-gradient(155deg,var(--hero-a) 0%,var(--hero-b) 46%,var(--hero-c) 100%);}
-/* the signature vertical "curtain" light streaks */
-.hero::before{content:"";position:absolute;inset:0;
-  background:repeating-linear-gradient(90deg,
-    rgba(255,255,255,.05) 0px,rgba(255,255,255,.05) 2px,
-    rgba(255,255,255,0) 2px,rgba(255,255,255,0) 26px),
-    repeating-linear-gradient(90deg,
-    rgba(150,40,0,.05) 0px,rgba(150,40,0,.05) 1px,
-    rgba(150,40,0,0) 1px,rgba(150,40,0,0) 60px);
-  mix-blend-mode:soft-light;pointer-events:none}
-.hero::after{content:"";position:absolute;inset:0;
-  background:radial-gradient(120% 80% at 50% 0%,rgba(255,255,255,.18),transparent 60%);pointer-events:none}
-.hero-inner{position:relative;z-index:2;padding:84px var(--gutter) 70px;max-width:1100px;margin:0 auto}
-.hero h1{font-family:var(--serif);font-weight:400;letter-spacing:-.02em;line-height:1.0;
-  font-size:clamp(40px,6.6vw,92px)}
-.hero h1 .l1{display:block;color:rgba(255,255,255,.62)}
-.hero h1 .l2{display:block;color:#fff}
-.hero-sub{font-family:var(--serif);font-weight:300;font-size:clamp(18px,2.1vw,27px);line-height:1.45;
-  color:rgba(255,255,255,.72);max-width:640px;margin:26px auto 0}
-.hero-sub b{font-weight:500;color:#fff}
-.hero-cta{margin-top:34px}
-.hero .btn-white{font-size:16px;padding:15px 32px}
-.logo-cloud{display:flex;align-items:center;justify-content:center;gap:clamp(24px,4vw,58px);
-  margin-top:72px;flex-wrap:wrap;opacity:.92}
-.logo-cloud .lc{font-weight:600;color:#fff;font-size:18px;letter-spacing:.02em;opacity:.85;white-space:nowrap}
-.hero-thumb{position:absolute;right:24px;bottom:18px;z-index:3;width:220px;text-align:center}
-.hero-thumb .card{background:#fff;border-radius:10px;height:128px;box-shadow:var(--shadow-float);overflow:hidden;
-  display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:10px}
-.hero-thumb .bar{height:10px;border-radius:3px;background:var(--yellow)}
-.hero-thumb .cap{color:#fff;font-family:var(--serif);font-size:18px;margin-top:9px;text-shadow:0 1px 8px rgba(0,0,0,.2)}
-
-/* ============================================================================
-   2 · DARK WORKFLOWS + 4 cards  — img02
-   ========================================================================== */
-.dark-sec{background:var(--dark);color:#EDE9E1}
-.dark-sec .container{padding-block:96px 84px}
-.dark-sec h2{font-family:var(--serif);font-weight:400;font-size:clamp(34px,4.6vw,62px);letter-spacing:-.02em;
-  line-height:1.02;color:#F4F0E8;max-width:18ch}
-.wf-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:56px}
-.wf-card{background:var(--dark-2);border:1px solid var(--line-dark);border-radius:var(--r-card);
-  padding:22px 22px 26px;min-height:480px;display:flex;flex-direction:column}
-.wf-art{flex:1;min-height:230px;border-radius:12px;margin-bottom:18px;position:relative;overflow:hidden;
-  background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,0))}
-.wf-card h3{font-size:19px;font-weight:600;letter-spacing:-.02em;color:#F4F0E8;margin-bottom:8px}
-.wf-card p{font-size:14px;color:#A39E94;line-height:1.5}
-.wf-card .metric-badge{margin-bottom:18px;align-self:flex-start}
-/* tiny mock content for the art panels */
-.mini{font-size:12px;color:#8f8a80}
-.mini-row{display:flex;align-items:center;gap:10px;padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.05)}
-.mini-row .n{color:#6f6a61;width:14px}
-.mini-row .v{color:#cfc9bf;font-variant-numeric:tabular-nums}
-.mini-step{display:flex;gap:9px;margin-bottom:13px}
-.mini-step .ic{color:#9a958b;margin-top:2px}
-.mini-step b{color:#d7d2c8;font-weight:500;font-size:13px;display:block}
-.mini-step span{color:#7c776e;font-size:11.5px}
-.callout{background:#fff;color:#1a1a1a;font-size:11px;font-weight:500;border-radius:6px;padding:5px 8px;
-  display:inline-flex;gap:7px;align-items:center;box-shadow:0 4px 14px rgba(0,0,0,.3);margin-bottom:8px}
-.callout .idx{background:#f0ede8;color:#888;border-radius:4px;padding:1px 5px;font-size:10px}
-
-/* 3 orange stat blocks */
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:18px}
-.stat{position:relative;border-radius:var(--r-card);overflow:hidden;min-height:200px;display:flex;align-items:flex-end;
-  padding:30px 32px;color:#fff;
-  background:linear-gradient(150deg,var(--hero-a),var(--hero-c))}
-.stat::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,
-  rgba(255,255,255,.06) 0 2px,transparent 2px 24px);mix-blend-mode:soft-light}
-.stat .num{position:relative;font-family:var(--serif);font-weight:400;font-size:76px;line-height:.9;letter-spacing:-.02em}
-
-/* ============================================================================
-   3 · 2×2 FEATURE GRID  — img03
-   ========================================================================== */
-.feat-sec{background:var(--paper)}
-.feat-grid{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line)}
-.feat-cell{padding:40px 44px;border:1px solid var(--line);min-height:430px;display:flex;flex-direction:column}
-.feat-cell .ey{font-size:13px;color:var(--ink-faint);margin-bottom:14px}
-.feat-cell h3{font-family:var(--sans);font-weight:600;font-size:clamp(22px,2.3vw,29px);letter-spacing:-.025em;
-  line-height:1.12;color:var(--ink);margin-bottom:22px;max-width:18ch}
-.feat-art{flex:1;display:flex;align-items:center;justify-content:center;position:relative}
-.menu-mock{background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow-card);
-  width:280px;padding:8px;font-size:14px}
-.menu-mock .mi{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:8px;color:var(--ink-2)}
-.menu-mock .mi.active{background:#F0F4FF}
-.menu-mock .mi .ico{width:16px;height:16px}
-.chip-cloud{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;max-width:430px}
-.chip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:var(--r-pill);
-  padding:9px 15px;font-size:14px;background:#fff;color:var(--ink-2)}
-.intg-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:11px;max-width:440px}
-.intg-tile{width:46px;height:46px;border-radius:12px;display:flex;align-items:center;justify-content:center;
-  font-weight:700;font-size:13px;color:#fff;box-shadow:var(--shadow-card)}
-.support-row{display:flex;align-items:center;gap:12px;margin-top:18px}
-.support-row .lbl{font-size:13px;color:var(--ink-faint)}
-
-/* ============================================================================
-   4 · TESTIMONIALS + COMPARISON TABLE  — img04
-   ========================================================================== */
-.tst-sec{background:var(--cream)}
-.tst-sec .container{padding-block:0}
-.tst-grid{display:grid;grid-template-columns:1fr 1fr}
-.tst{padding:46px 48px;border:1px solid var(--line)}
-.tst .ey{font-size:13px;color:var(--ink-faint)}
-.tst .big{font-size:24px;font-weight:600;letter-spacing:-.02em;color:var(--ink);margin-top:3px}
-.tst blockquote{font-family:var(--serif);font-weight:400;font-size:clamp(20px,2vw,26px);line-height:1.42;
-  color:var(--ink);margin:30px 0 36px}
-.tst blockquote .q{color:var(--orange-600)}
-.tst .who{display:flex;align-items:center;gap:12px}
-.tst .av{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#bbb,#777);flex:none}
-.tst .who b{font-weight:600;font-size:15px}
-.tst .who span{color:var(--ink-faint);font-size:15px}
-.cmp{border:1px solid var(--line);border-top:none;padding:14px 48px 40px}
-.cmp table{width:100%;border-collapse:collapse;font-size:14px}
-.cmp thead th{text-align:left;color:var(--ink-faint);font-weight:500;font-size:13px;padding:18px 8px 14px}
-.cmp tbody td{padding:18px 8px;border-top:1px solid var(--line);vertical-align:top}
-.cmp .wf{display:flex;align-items:center;gap:14px}
-.cmp .wf .lg{width:30px;height:30px;border-radius:7px;background:#fff;border:1px solid var(--line);
-  display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:var(--ink-soft)}
-.cmp .wf b{font-weight:500;font-size:15.5px;color:var(--ink)}
-.cmp .lbl{display:block;color:var(--ink-faint);font-size:12.5px;margin-bottom:3px}
-.cmp .val{color:var(--ink-2);font-size:15px}
-.cmp .res{color:var(--orange-600);font-weight:500;font-size:15px}
-
-/* ============================================================================
-   5 · SOLUTION SPLIT (decks)  — img05  &  16 · RAG PROBLEM  — img16
-   ========================================================================== */
-.split{background:var(--paper)}
-.split .container{padding-block:96px;display:grid;grid-template-columns:1fr 1.05fr;gap:64px;align-items:center}
-.split-l h2{font-family:var(--sans);font-weight:600;font-size:clamp(28px,3.3vw,42px);letter-spacing:-.03em;
-  line-height:1.08;margin:18px 0 4px;color:var(--ink)}
-.split-l h2 .t2{color:var(--ink-faint)}
-.list{margin-top:30px;display:flex;flex-direction:column;gap:14px}
-.list li{list-style:none;display:flex;gap:12px;font-size:18px;line-height:1.4}
-.list .x{color:var(--ink-ghost)}
-.list .x .ic{color:var(--ink-ghost)}
-.list .ok{color:var(--ink)}
-.list .ok .ic{color:var(--orange-600);font-weight:700}
-.list .ok em{font-style:normal;color:var(--orange-600);font-weight:500}
-.gap{height:18px}
-/* orange panel with slide grid */
-.panel-orange{position:relative;border-radius:10px;overflow:hidden;padding:30px;min-height:520px;
-  background:linear-gradient(150deg,var(--hero-a),var(--hero-c));display:flex;flex-direction:column}
-.panel-orange::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,
-  rgba(255,255,255,.06) 0 2px,transparent 2px 24px);mix-blend-mode:soft-light;pointer-events:none}
-.slide-grid{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:14px;flex:1}
-.slide{background:#fff;border-radius:7px;box-shadow:0 8px 24px rgba(120,30,0,.18);padding:9px;font-size:6px;color:#555;overflow:hidden}
-.slide .st{font-size:7px;font-weight:700;color:#222;margin-bottom:5px}
-.slide .ln{height:3px;background:#e6e3dd;border-radius:2px;margin:3px 0}
-.slide .ln.s{width:60%}
-.panel-cap{position:relative;text-align:center;font-family:var(--serif);color:#fff;font-size:24px;margin-top:18px;
-  text-shadow:0 1px 10px rgba(120,30,0,.25)}
-/* red-orange grainy panel for RAG */
-.panel-grain{position:relative;border-radius:6px;overflow:hidden;min-height:430px;
-  background:linear-gradient(135deg,#FF9D77,#F25A2A 55%,#E8430F);
-  display:flex;align-items:center;justify-content:center;padding:40px}
-.panel-grain::before{content:"";position:absolute;inset:0;opacity:.5;mix-blend-mode:overlay;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E")}
-.doc-card{position:relative;background:#fff;border-radius:6px;box-shadow:var(--shadow-float);padding:18px;width:330px;font-size:13px}
-.doc-card .hl{display:inline-block;font-size:12px;border-radius:4px;padding:2px 6px;margin-bottom:8px}
-.doc-card .hl.g{background:#E4F6EC;color:#178a4e}
-.doc-card .hl.r{background:#FBDDD8;color:var(--red)}
-.doc-card p{font-family:var(--serif);color:#2a2a2a;font-size:14px;line-height:1.5;margin-bottom:16px}
-.doc-card .pen{display:flex;gap:8px}.doc-card .pen .i{color:#999}
-
-/* ============================================================================
-   7 · SKILLS HERO (centered sans)  — img07 ; 12/14/15 templated heroes
-   ========================================================================== */
-.center-hero{background:var(--paper);text-align:center}
-.center-hero .container{padding-block:96px}
-.pill-eyebrow{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:var(--r-pill);
-  padding:7px 16px;font-size:14px;font-weight:500}
-.pill-eyebrow .dot{width:9px;height:9px;border-radius:50%;background:var(--ink)}
-.center-hero h1{font-family:var(--sans);font-weight:600;letter-spacing:-.035em;line-height:1.02;
-  font-size:clamp(38px,6vw,76px);margin:30px auto 0;max-width:16ch}
-.center-hero h1 .t2{color:var(--ink-faint)}
-.center-hero h1 .blue{color:var(--blue)}
-.center-hero .sub{font-size:clamp(17px,1.7vw,21px);color:var(--ink-soft);margin:26px auto 0;max-width:46ch;line-height:1.5}
-.center-hero .cta{display:flex;gap:14px;justify-content:center;margin-top:36px}
-/* faint background patterns */
-.bg-squares{background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
-  background-size:96px 96px;background-position:center;opacity:1}
-.bg-dots{background-image:radial-gradient(circle,var(--line) 1.4px,transparent 1.4px);background-size:30px 30px}
-.bg-circles{position:relative}
-.bg-circles::before{content:"";position:absolute;inset:0;
-  background-image:radial-gradient(circle at center,transparent 26px,#f0ede8 27px,transparent 28px);
-  background-size:120px 120px;opacity:.6;pointer-events:none}
-
-/* prompt/search card mock */
-.prompt-card{max-width:760px;margin:40px auto 0;background:#fff;border:1px solid var(--line);border-radius:12px;
-  box-shadow:var(--shadow-card);padding:22px 24px;text-align:left}
-.prompt-card .q{font-size:18px;color:var(--ink-2);line-height:1.45}
-.prompt-card .files{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.prompt-card .toolbar{display:flex;align-items:center;gap:12px;margin-top:20px;color:var(--ink-faint)}
-.prompt-card .toolbar .blue-pill{display:inline-flex;align-items:center;gap:7px;background:var(--blue-tint);
-  color:var(--blue);border-radius:var(--r-pill);padding:7px 13px;font-size:13.5px;font-weight:500}
-.prompt-card .toolbar .grey-pill{display:inline-flex;align-items:center;gap:7px;background:#F3F1ED;color:var(--ink-soft);
-  border-radius:var(--r-pill);padding:7px 13px;font-size:13.5px}
-.prompt-card .send{margin-left:auto;width:34px;height:34px;border-radius:50%;background:#F0EDE8;color:var(--ink-faint);
-  display:flex;align-items:center;justify-content:center}
-
-/* ============================================================================
-   11/12 · TAB-DRIVEN PRODUCT SECTIONS  — img11 / img12
-   ========================================================================== */
-.tabsec{background:var(--cream-2)}
-.tab-pills{display:inline-flex;background:#ECE8E1;border-radius:var(--r-pill);padding:5px;gap:3px;margin:0 auto;
-  box-shadow:inset 0 0 0 1px var(--line)}
-.tab-pills .tp{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-soft);padding:9px 18px;border-radius:var(--r-pill)}
-.tab-pills .tp.active{background:#fff;color:var(--ink);box-shadow:var(--shadow-card);font-weight:500}
-.orch{display:grid;grid-template-columns:1fr 1.15fr;gap:48px;align-items:start;margin-top:56px}
-.orch h2{font-family:var(--sans);font-weight:600;font-size:clamp(28px,3vw,40px);letter-spacing:-.03em;line-height:1.1}
-.orch h2 .t2{color:var(--ink-faint)}
-.orch p{color:var(--ink-soft);font-size:17px;line-height:1.55;margin-top:20px;max-width:42ch}
-.canvas{background:#fff;border:1px solid var(--line);border-radius:10px;min-height:430px;padding:30px;position:relative;
-  background-image:radial-gradient(circle,#E2DED7 1.2px,transparent 1.2px);background-size:22px 22px}
-.node{background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow-card);
-  padding:16px 20px;font-size:15px;color:var(--ink-2);display:flex;align-items:center;gap:11px;max-width:340px;margin:0 auto 16px}
-.node.sel{border:1.5px solid var(--blue);box-shadow:0 0 0 4px rgba(47,107,255,.10)}
-.node .pico{width:22px;height:22px;border-radius:7px;background:#FFF3D6;display:flex;align-items:center;justify-content:center}
-.tooltip-dark{background:#1c1a18;color:#e7e3da;border-radius:12px;padding:14px 16px;max-width:340px;margin:0 auto 16px;font-size:13.5px}
-.tooltip-dark b{color:#fff;font-weight:600;display:block;margin-bottom:4px}
-.tooltip-dark .ic-row{display:flex;gap:8px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,.1)}
-.tooltip-dark .ic-row .n{margin-left:auto;color:#9a958b;font-size:12px}
-
-/* big product window (the table mockups) */
-.prodwin{background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-card);overflow:hidden;margin-top:48px}
-.prodwin .pw-top{display:flex;align-items:center;gap:14px;padding:14px 18px;border-bottom:1px solid var(--line);background:#FBFAF8}
-.pw-bc{display:flex;align-items:center;gap:8px;color:var(--ink-faint);font-size:14px}
-.pw-bc b{color:var(--ink);font-weight:500}
-.pw-tabs{display:flex;gap:4px;margin:0 auto}
-.pw-tabs .t{font-size:13.5px;color:var(--ink-faint);padding:6px 13px;border-radius:7px}
-.pw-tabs .t.active{background:#EDEAE4;color:var(--ink);font-weight:500}
-.pw-actions{display:flex;gap:8px;margin-left:auto}
-.pw-tablewrap{overflow:auto}
-.pw-table{width:100%;border-collapse:collapse;font-size:13.5px;min-width:820px}
-.pw-table th{text-align:left;font-weight:500;color:var(--ink-soft);padding:11px 14px;border-bottom:1px solid var(--line);background:#fff;white-space:nowrap}
-.pw-table td{padding:11px 14px;border-bottom:1px solid #F1EEE9;color:var(--ink-2);white-space:nowrap}
-.pw-table .num{color:var(--ink-faint);width:30px}
-.pw-table .file{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:2px}
-.thinking{display:inline-flex;align-items:center;gap:60px;color:var(--ink-faint)}
-.thinking .pdot{width:8px;height:8px;border-radius:50%;background:var(--purple)}
-.float-label{display:inline-flex;align-items:center;gap:9px;background:#fff;border:1px solid var(--line);border-radius:var(--r-pill);
-  box-shadow:var(--shadow-float);padding:10px 16px;font-size:14px;font-weight:500}
-.float-label .pd{width:14px;height:14px;border-radius:50%;background:var(--purple)}
-.float-cta{display:inline-flex;align-items:center;background:#17150F;border-radius:var(--r-pill);box-shadow:var(--shadow-float);
-  padding:7px 7px 7px 9px;gap:6px}
-.float-cta .av{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#c89,#857)}
-.float-cta a{color:#fff;font-size:14px;font-weight:500;padding:9px 16px;border-radius:var(--r-pill);display:inline-flex;gap:7px;align-items:center}
-.float-cta a:hover{background:rgba(255,255,255,.08)}
-
-/* step labels row (img12) */
-.steps-row{display:grid;grid-template-columns:repeat(5,1fr);gap:24px;margin-top:42px}
-.steps-row .s{font-size:16px;color:var(--ink-faint);line-height:1.3;padding-bottom:14px;border-bottom:2px solid transparent}
-.steps-row .s.active{color:var(--ink);border-bottom-color:var(--ink)}
-
-/* flow cards (automate slack) img14 */
-.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;align-items:center;gap:14px;margin-top:50px}
-.flow .fcard{background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-card);overflow:hidden}
-.flow .fcard.dash{border:1.5px dashed var(--line-strong);box-shadow:none;min-height:170px;background:#FBFAF8}
-.flow .fhead{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);font-size:14px;color:var(--ink-soft)}
-.flow .fbody{padding:16px}
-.flow .fbody h4{font-size:17px;font-weight:600;letter-spacing:-.02em}
-.flow .fbody p{font-size:13px;color:var(--ink-soft);margin-top:4px}
-.flow .sub-card{background:#F7F5F1;border-radius:10px;padding:12px;margin-top:14px;font-size:13px}
-.flow .arrow{width:38px;height:38px;border-radius:50%;background:#F0EDE8;display:flex;align-items:center;justify-content:center;color:var(--ink-soft)}
-
-/* ============================================================================
-   6 · INTEGRATIONS DIRECTORY  — img06
-   ========================================================================== */
-.dir{background:var(--paper)}
-.dir .container{padding-block:40px 80px;display:grid;grid-template-columns:248px 1fr;gap:40px}
-.dir-top{display:flex;align-items:center;justify-content:space-between;grid-column:1 / -1;padding-bottom:8px}
-.toggle{display:inline-flex;align-items:center;gap:10px;font-size:15px;color:var(--ink-soft)}
-.toggle .sw{width:38px;height:22px;border-radius:var(--r-pill);background:#E5E1DA;position:relative}
-.toggle .sw::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;top:3px;left:3px;box-shadow:0 1px 2px rgba(0,0,0,.2)}
-.sortby{font-size:15px;color:var(--ink-soft);display:inline-flex;gap:8px;align-items:center}
-.sortby b{color:var(--ink);font-weight:500}
-.dir-side .search{width:100%;border:1px solid var(--line);border-radius:8px;padding:15px 18px;font-size:16px;color:var(--ink-faint);margin-bottom:26px}
-.dir-side .cat-h{font-size:19px;font-weight:500;color:var(--ink);margin-bottom:14px}
-.cat{display:flex;align-items:center;gap:12px;padding:9px 0;font-size:17px;color:var(--ink-faint)}
-.cat .rb{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--line-strong)}
-.cat.active{color:var(--ink)}
-.cat.active .rb{border-color:var(--ink);background:radial-gradient(circle,var(--ink) 0 5px,#fff 6px)}
-.dir-grid{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);border-left:1px solid var(--line)}
-.dir-card{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:26px 24px;min-height:300px}
-.dir-card .tile{width:54px;height:54px;border-radius:9px;background:#fff;border:1px solid var(--line);box-shadow:var(--shadow-card);
-  display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;margin-bottom:18px}
-.dir-card h3{font-size:24px;font-weight:500;letter-spacing:-.02em;margin-bottom:12px}
-.dir-card p{font-size:14.5px;color:var(--ink-soft);line-height:1.5;margin-bottom:18px}
-.dir-card .tags{display:flex;flex-wrap:wrap;gap:8px}
-
-/* ============================================================================
-   8 / 13 · MEGA MENUS  — img08 (light) / img13 (dark)
-   ========================================================================== */
-.mega{padding:36px var(--gutter) 44px}
-.mega-light{background:linear-gradient(180deg,#F6F2EE,#FBEBE6);position:relative}
-.mega-inner{max-width:var(--maxw);margin:0 auto;display:grid;grid-template-columns:1fr 1fr 1fr 1.1fr;gap:30px}
-.mega-col .mh{font-size:15px;color:var(--ink-faint);margin-bottom:22px}
-.mega-link{display:block;margin-bottom:22px}
-.mega-link b{font-size:21px;font-weight:500;letter-spacing:-.01em;color:var(--ink);display:block}
-.mega-link span{font-size:14px;color:var(--ink-faint)}
-.mega-feature{border-radius:10px;overflow:hidden;position:relative;min-height:300px;
-  background:linear-gradient(160deg,#9aa,#557);display:flex;align-items:flex-end}
-.mega-feature .ov{position:absolute;inset:0;background:linear-gradient(180deg,transparent 40%,rgba(0,0,0,.55))}
-.mega-feature .cap{position:relative;padding:24px;color:#fff}
-.mega-feature .cap b{font-size:24px;font-weight:500;display:block}
-.mega-feature .cap span{font-size:14px;opacity:.85}
-.mega-feature .arrow{position:absolute;right:22px;bottom:22px;width:40px;height:40px;border-radius:50%;background:#fff;color:#111;display:flex;align-items:center;justify-content:center}
-/* dark variant */
-.mega-dark{background:var(--dark);color:#EDE9E1;position:relative}
-.mega-dark::after{content:"";position:absolute;left:0;right:0;bottom:0;height:60px;background:linear-gradient(180deg,transparent,rgba(236,85,30,.5))}
-.mega-dark .mega-inner{grid-template-columns:280px 1fr}
-.mega-dark .mh{color:#8c877e}
-.mega-dark .industries .mega-link b{font-size:26px;color:#F4F0E8}
-.mega-dark .industries .mega-link span{color:#8c877e}
-.vert-tabs{display:flex;gap:26px;margin-bottom:26px;font-size:22px;color:#6f6a61}
-.vert-tabs .vt.active{color:#F4F0E8;border-bottom:2px solid #F4F0E8;padding-bottom:5px}
-.vert-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:26px 34px}
-.vert-item b{font-size:22px;font-weight:500;color:#F4F0E8;display:block;letter-spacing:-.01em}
-.vert-item span{font-size:14px;color:#8c877e}
-
-/* ============================================================================
-   FOOTER (inferred standard V7 footer)
-   ========================================================================== */
-.footer{background:var(--black);color:#cfc9bf;padding:70px var(--gutter) 36px}
-.footer-inner{max-width:var(--maxw);margin:0 auto;display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr 1fr;gap:30px}
-.footer .logo{color:#fff;font-size:30px;margin-bottom:16px}
-.footer .blurb{font-size:14px;color:#8c877e;max-width:30ch;line-height:1.5}
-.footer .fcta{margin-top:20px}
-.footer .fcol h5{font-size:13px;color:#7a756c;text-transform:uppercase;letter-spacing:.1em;margin-bottom:16px}
-.footer .fcol a{display:block;font-size:14.5px;color:#bdb8ae;margin-bottom:11px}
-.footer .fcol a:hover{color:#fff}
-.footer-bottom{max-width:var(--maxw);margin:48px auto 0;padding-top:24px;border-top:1px solid rgba(255,255,255,.1);
-  display:flex;justify-content:space-between;color:#7a756c;font-size:13px;flex-wrap:wrap;gap:12px}
-
-/* ============================================================================
-   DESIGN-TOKEN REFERENCE BLOCKS (the style-guide part of this doc)
-   ========================================================================== */
-.guide{background:#fff;border-radius:10px;max-width:1340px;margin:0 auto;overflow:hidden;
-  box-shadow:0 20px 56px rgba(20,18,15,.10);border:1px solid var(--line-strong)}
-.guide-band{padding:48px 56px;border-bottom:1px solid var(--line)}
-.guide-band h2{font-family:var(--serif);font-size:30px;font-weight:500;letter-spacing:-.01em;margin-bottom:6px}
-.guide-band .lead{color:var(--ink-soft);font-size:15px;margin-bottom:30px;max-width:70ch}
-.sw-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
-.sw{border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.sw .chip{height:74px}
-.sw .meta{padding:10px 12px;font-size:12px}
-.sw .meta b{display:block;font-size:13px;font-weight:600}
-.sw .meta code{color:var(--ink-soft);font-size:11.5px}
-.type-row{display:flex;align-items:baseline;gap:20px;padding:16px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.type-row .spec-meta{font-size:12px;color:var(--ink-faint);min-width:200px;font-family:var(--sans)}
-.comp-gallery{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
-.token-table{width:100%;border-collapse:collapse;font-size:14px}
-.token-table td{padding:10px 12px;border-bottom:1px solid var(--line)}
-.token-table td:first-child{font-family:var(--sans);color:var(--ink-soft);width:230px}
-.token-table code{background:#F4F1EC;padding:2px 7px;border-radius:5px;font-size:12.5px}
-
-@media(max-width:1000px){
-  .doc-nav{display:none}
-  .wf-grid,.intg-grid{grid-template-columns:repeat(2,1fr)}
-  .stats,.feat-grid,.tst-grid,.dir-grid,.steps-row{grid-template-columns:1fr}
-  .split .container,.orch,.mega-inner,.dir .container,.footer-inner,.flow{grid-template-columns:1fr}
-  .flow{gap:18px}
-}
-</style>
 </head>
 <body>
 <div class="doc-shell">
@@ -594,15 +49,15 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
   <main class="doc-main">
 
   <!-- ============================ COVER ============================ -->
-  <div style="background:linear-gradient(155deg,#FF9A66,#EC551E);color:#fff;padding:90px var(--gutter);text-align:center;position:relative;overflow:hidden">
-    <div style="position:absolute;inset:0;background:repeating-linear-gradient(90deg,rgba(255,255,255,.06) 0 2px,transparent 2px 26px);mix-blend-mode:soft-light"></div>
-    <div style="position:relative;max-width:900px;margin:0 auto">
-      <div style="font-weight:800;font-size:40px;letter-spacing:-.04em;margin-bottom:8px">V7</div>
-      <h1 style="font-family:var(--serif);font-weight:400;font-size:clamp(34px,5vw,64px);line-height:1.04;letter-spacing:-.02em">
-        <span style="color:rgba(255,255,255,.62);display:block">A complete design map.</span>
-        <span style="display:block">Every section, rebuilt.</span>
+  <div>
+    <div></div>
+    <div>
+      <div>V7</div>
+      <h1>
+        <span>A complete design map.</span>
+        <span>Every section, rebuilt.</span>
       </h1>
-      <p style="font-family:var(--serif);font-weight:300;font-size:21px;color:rgba(255,255,255,.8);margin-top:22px;max-width:600px;margin-inline:auto;line-height:1.5">
+      <p>
         Design tokens, the dual serif/sans type system, the full component library, and a pixel-faithful HTML rebuild of all 16 reference screens — ready to copy, fork, and redesign.
       </p>
     </div>
@@ -611,7 +66,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
   <!-- ============================ BRAND / MOOD ============================ -->
   <section class="spec" id="brand">
     <div class="spec-head"><span class="spec-tag">System</span><span class="spec-title">Brand &amp; mood — “Mission Control”</span></div>
-    <div class="guide"><div class="guide-band" style="border-bottom:none">
+    <div class="guide"><div class="guide-band">
       <h2>The feeling to reproduce</h2>
       <p class="lead">V7's own design language is called <b>“Mission Control”</b> (lunar-era instrumentation — deliberate, status-driven, high-trust). The essence is <i>“precision AI for institutional workflows.”</i> Serious, enterprise-grade, no-hype. It is <b>NOT</b> a gradient-startup look: near-monochrome warm-white &amp; charcoal, detonated by <b>one hot orange</b> used sparingly as functional signal. Real product-UI screenshots float in soft 6-stop shadows. No 3D, no stock photography, no neon glow, no blueprint grid, no dark-mode toggle.</p>
       <table class="token-table">
@@ -634,20 +89,20 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
         <h2>The palette</h2>
         <p class="lead">V7 runs on a warm, near-monochrome base (cream + warm-charcoal + paper) detonated by one vivid <b>orange</b>. Orange is used sparingly — hero/panel gradients, highlighted words, ✓ checks, result numbers — never as a flat fill behind text. Product-UI mockups add blue (links), green (success), purple (loading), red (problems).</p>
         <div class="sw-grid">
-          <div class="sw"><div class="chip" style="background:#F2622E"></div><div class="meta"><b>Orange 600</b><code>#F2622E</code><br>accent / highlight</div></div>
-          <div class="sw"><div class="chip" style="background:linear-gradient(150deg,#FF9A66,#EC551E)"></div><div class="meta"><b>Hero gradient</b><code>#FF9A66→#EC551E</code><br>hero / panels / stats</div></div>
-          <div class="sw"><div class="chip" style="background:#1A1714"></div><div class="meta"><b>Ink</b><code>#1A1714</code><br>primary text</div></div>
-          <div class="sw"><div class="chip" style="background:#6E6A63"></div><div class="meta"><b>Ink soft</b><code>#6E6A63</code><br>muted body</div></div>
-          <div class="sw"><div class="chip" style="background:#A8A39B"></div><div class="meta"><b>Ink faint</b><code>#A8A39B</code><br>eyebrow / 2nd-line</div></div>
-          <div class="sw"><div class="chip" style="background:#211F1C"></div><div class="meta"><b>Dark</b><code>#211F1C</code><br>charcoal section</div></div>
-          <div class="sw"><div class="chip" style="background:#F4F1EC;border-bottom:1px solid #E7E3DC"></div><div class="meta"><b>Cream</b><code>#F4F1EC</code><br>light section</div></div>
-          <div class="sw"><div class="chip" style="background:#FFFFFF;border-bottom:1px solid #E7E3DC"></div><div class="meta"><b>Paper</b><code>#FFFFFF</code></div></div>
-          <div class="sw"><div class="chip" style="background:#E7E3DC"></div><div class="meta"><b>Hairline</b><code>#E7E3DC</code><br>1px borders</div></div>
-          <div class="sw"><div class="chip" style="background:#2F6BFF"></div><div class="meta"><b>Blue</b><code>#2F6BFF</code><br>UI links/pills</div></div>
-          <div class="sw"><div class="chip" style="background:#1FA463"></div><div class="meta"><b>Green</b><code>#1FA463</code><br>success</div></div>
-          <div class="sw"><div class="chip" style="background:#6D54F0"></div><div class="meta"><b>Purple</b><code>#6D54F0</code><br>“Thinking…”</div></div>
-          <div class="sw"><div class="chip" style="background:#EC3B26"></div><div class="meta"><b>Red</b><code>#EC3B26</code><br>problem dot</div></div>
-          <div class="sw"><div class="chip" style="background:#0C0B0A"></div><div class="meta"><b>Black</b><code>#0C0B0A</code><br>anno bar / btn</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Orange 600</b><code>#F2622E</code><br>accent / highlight</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Hero gradient</b><code>#FF9A66→#EC551E</code><br>hero / panels / stats</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Ink</b><code>#1A1714</code><br>primary text</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Ink soft</b><code>#6E6A63</code><br>muted body</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Ink faint</b><code>#A8A39B</code><br>eyebrow / 2nd-line</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Dark</b><code>#211F1C</code><br>charcoal section</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Cream</b><code>#F4F1EC</code><br>light section</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Paper</b><code>#FFFFFF</code></div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Hairline</b><code>#E7E3DC</code><br>1px borders</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Blue</b><code>#2F6BFF</code><br>UI links/pills</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Green</b><code>#1FA463</code><br>success</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Purple</b><code>#6D54F0</code><br>“Thinking…”</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Red</b><code>#EC3B26</code><br>problem dot</div></div>
+          <div class="sw"><div class="chip"></div><div class="meta"><b>Black</b><code>#0C0B0A</code><br>anno bar / btn</div></div>
         </div>
       </div>
 
@@ -657,40 +112,40 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
         <p class="lead"><b>This is the single most important V7 signature.</b> An elegant light-weight <b>serif</b> — V7 ships <code>Martina Plantijn Light</code> (weight <b>300</b>); free sub here is <b>Fraunces</b> — carries the <i>emotional / brand</i> moments: homepage hero, pull-quotes, and the giant stat numbers. A neutral <b>grotesque sans</b> — V7 ships <code>STK Bureau Sans</code>; free sub here is <b>Inter</b> — carries every <i>functional / product</i> heading and all body copy. A <b>mono</b> (V7: <code>PP Neue Montreal Mono</code> → free sub <b>Geist Mono</b>) labels indices/filenames/tickers. Rules that carry the identity: <b>letter-spacing always negative</b> (serif −0.03em · sans −0.04em · body −0.01em), <b>line-height 1.0 on every display heading</b>, eyebrows are <b>sentence-case</b> (never UPPERCASE wide-tracked), ink is <code>#292929</code> not black. The other signature: <b>two-tone headings</b> — line 1 solid ink, line 2 muted grey (or one blue/orange word).</p>
 
         <div class="type-row"><div class="spec-meta">Serif display · 92px / 400 / −.02em<br>line 1.0 — HERO</div>
-          <div class="h-serif" style="font-size:54px"><span style="color:var(--ink-faint)">Stop reading documents.</span><br>Start making decisions.</div></div>
+          <div class="h-serif"><span>Stop reading documents.</span><br>Start making decisions.</div></div>
         <div class="type-row"><div class="spec-meta">Serif H2 · 62px / 400 — dark sections</div>
-          <div class="h-serif" style="font-size:40px">The workflows firms operationalize first.</div></div>
+          <div class="h-serif">The workflows firms operationalize first.</div></div>
         <div class="type-row"><div class="spec-meta">Serif number · 76px / 400 — stats</div>
-          <div class="h-serif" style="font-size:62px;color:var(--orange-600)">3.6T</div></div>
+          <div class="h-serif">3.6T</div></div>
         <div class="type-row"><div class="spec-meta">Serif quote · 26px / 400 / 1.42</div>
-          <div class="h-serif" style="font-size:24px;max-width:30ch"><span style="color:var(--orange-600)">“</span>Partnering with V7 turns our toughest data into solutions in hours.<span style="color:var(--orange-600)">”</span></div></div>
+          <div class="h-serif"><span>“</span>Partnering with V7 turns our toughest data into solutions in hours.<span>”</span></div></div>
         <div class="type-row"><div class="spec-meta">Sans H1 · 76px / 600 / −.035em — product heroes</div>
-          <div class="h-sans" style="font-size:46px">Skills tell V7 Go <span style="color:var(--ink-faint)">how to do real work</span></div></div>
+          <div class="h-sans">Skills tell V7 Go <span>how to do real work</span></div></div>
         <div class="type-row"><div class="spec-meta">Sans H3 · 29px / 600 — feature cards</div>
-          <div class="h-sans" style="font-size:26px">Generate investor-ready materials</div></div>
+          <div class="h-sans">Generate investor-ready materials</div></div>
         <div class="type-row"><div class="spec-meta">Body · 17px / 400 / 1.55 — Inter</div>
-          <div style="font-size:17px;color:var(--ink-soft);max-width:46ch">Automate complex workflows across all your tools — seamlessly connecting data, actions, and systems.</div></div>
+          <div>Automate complex workflows across all your tools — seamlessly connecting data, actions, and systems.</div></div>
         <div class="type-row"><div class="spec-meta">Eyebrow / caption · 13px / 500 — faint</div>
-          <div style="font-size:13px;color:var(--ink-faint)">+280 Agents to start building with</div></div>
+          <div>+280 Agents to start building with</div></div>
       </div>
 
       <!-- COMPONENTS -->
       <div class="guide-band" id="components">
         <h2>Component library</h2>
         <p class="lead">Everything is pill-shaped or softly rounded. Buttons come in black-fill (dark CTA) and white (hero CTA + secondary). Eyebrows are a dot + label. Tags are 8px-radius outlines. Status pills are tinted. The tab switcher is a pill-group with a white active card.</p>
-        <div class="comp-gallery" style="margin-bottom:26px">
+        <div class="comp-gallery">
           <button class="btn btn-black">Book a demo</button>
           <button class="btn btn-white">Request a demo</button>
           <button class="btn btn-ghost">Explore all skills</button>
           <button class="btn btn-black btn-sm">See how it works →</button>
         </div>
-        <div class="comp-gallery" style="margin-bottom:26px">
+        <div class="comp-gallery">
           <span class="eyebrow"><i class="dot"></i>Solution</span>
           <span class="eyebrow red"><i class="dot"></i>Widespread problems</span>
           <span class="pill-eyebrow"><i class="dot"></i>Skills</span>
-          <span class="metric-badge" style="background:#EFEBE4;border-color:var(--line);color:var(--ink-soft)">⏱ 21x faster. 54% more accurate</span>
+          <span class="metric-badge">⏱ 21x faster. 54% more accurate</span>
         </div>
-        <div class="comp-gallery" style="margin-bottom:26px">
+        <div class="comp-gallery">
           <span class="tag">Accounting &amp; Tax</span>
           <span class="tag muted">Invoice Automation</span>
           <span class="status green">✓ On Track</span>
@@ -719,7 +174,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
       </div>
 
       <!-- MOTION -->
-      <div class="guide-band" id="motion" style="border-bottom:none">
+      <div class="guide-band" id="motion">
         <h2>Motion &amp; shadow</h2>
         <p class="lead">Personality: quiet, premium, fade-<b>up</b> — no springs, no bounce. Built on framer-motion; reproduce the <i>behavior</i>. Always respect <code>prefers-reduced-motion</code>.</p>
         <table class="token-table">
@@ -759,17 +214,17 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
           <p class="hero-sub">V7 runs <b>due diligence</b>, builds <b>IC memos</b>, and delivers <b>decision-ready outputs</b> from your <b>data room</b>. Every number traced to source.</p>
           <div class="hero-cta"><button class="btn btn-white">Book a demo</button></div>
           <div class="logo-cloud">
-            <span class="lc" style="font-family:var(--serif)">Grant Thornton</span>
-            <span class="lc" style="font-family:var(--serif);font-size:14px">STAR MOUNTAIN<br><small>CAPITAL</small></span>
+            <span class="lc">Grant Thornton</span>
+            <span class="lc">STAR MOUNTAIN<br><small>CAPITAL</small></span>
             <span class="lc">AXA</span>
-            <span class="lc" style="letter-spacing:.18em">ALARIS</span>
+            <span class="lc">ALARIS</span>
             <span class="lc">⊂ CENTERLINE</span>
           </div>
         </div>
         <div class="hero-thumb">
           <div class="card">
-            <div><div class="bar"></div><div class="bar" style="margin-top:5px;width:70%"></div><div class="bar" style="margin-top:5px;width:85%;background:#2563eb"></div></div>
-            <div style="font-size:7px;color:#333">$3.9B&nbsp;&nbsp;+9.4%<br><br>5.8%&nbsp;4.1Yrs</div>
+            <div><div class="bar"></div><div class="bar"></div><div class="bar"></div></div>
+            <div>$3.9B&nbsp;&nbsp;+9.4%<br><br>5.8%&nbsp;4.1Yrs</div>
           </div>
           <div class="cap">Launching AI Slides</div>
         </div>
@@ -787,7 +242,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
         <div class="wf-grid">
           <!-- card 1 -->
           <div class="wf-card">
-            <div class="wf-art" style="padding:14px">
+            <div class="wf-art">
               <div class="mini-step"><span class="ic">▷</span><div><b>Sourcing targets</b><span>PitchBook / Dealroom</span></div></div>
               <div class="mini-step"><span class="ic">▷</span><div><b>Pulling documents</b><span>Data room / OneDrive</span></div></div>
               <div class="mini-step"><span class="ic">▷</span><div><b>Analyzing with agent</b><span>Financial Legal Agent</span></div></div>
@@ -800,11 +255,11 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
           </div>
           <!-- card 2 -->
           <div class="wf-card">
-            <div class="wf-art" style="padding:16px">
-              <div class="mini-row"><span class="n">1</span><span class="v">$374,372</span><span class="status orange" style="margin-left:auto">Conflict</span></div>
-              <div class="mini-row"><span class="n">2</span><span class="v">$2,374,372</span><span class="tag" style="margin-left:auto;font-size:11px;padding:3px 8px;background:#3a3631;border-color:#4a453f;color:#cfc9bf">filename.pdf</span></div>
-              <div class="mini-row"><span class="n">3</span><span class="v">$374,372</span><span class="status orange" style="margin-left:auto">Conflict</span></div>
-              <div class="mini-row"><span class="n">4</span><span class="v">$2,374,372</span><span class="tag" style="margin-left:auto;font-size:11px;padding:3px 8px;background:#3a3631;border-color:#4a453f;color:#cfc9bf">filename.pdf</span></div>
+            <div class="wf-art">
+              <div class="mini-row"><span class="n">1</span><span class="v">$374,372</span><span class="status orange">Conflict</span></div>
+              <div class="mini-row"><span class="n">2</span><span class="v">$2,374,372</span><span class="tag">filename.pdf</span></div>
+              <div class="mini-row"><span class="n">3</span><span class="v">$374,372</span><span class="status orange">Conflict</span></div>
+              <div class="mini-row"><span class="n">4</span><span class="v">$2,374,372</span><span class="tag">filename.pdf</span></div>
             </div>
             <span class="metric-badge">⏱ Pre-qualification time down 65%</span>
             <h3>Screening as a repeatable system</h3>
@@ -812,10 +267,10 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
           </div>
           <!-- card 3 -->
           <div class="wf-card">
-            <div class="wf-art" style="display:flex;flex-direction:column;justify-content:center;gap:10px;padding:18px">
+            <div class="wf-art">
               <span class="callout"><span class="idx">01</span>1.5% management fee</span>
-              <span class="callout" style="margin-left:30px"><span class="idx">02</span>8% preferred return (annual)</span>
-              <span class="callout" style="margin-left:60px"><span class="idx">03</span>90-day termination notice</span>
+              <span class="callout"><span class="idx">02</span>8% preferred return (annual)</span>
+              <span class="callout"><span class="idx">03</span>90-day termination notice</span>
             </div>
             <span class="metric-badge">⏱ 21x faster. 54% more accurate</span>
             <h3>Automated Diligence your team can rely on</h3>
@@ -823,11 +278,11 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
           </div>
           <!-- card 4 -->
           <div class="wf-card">
-            <div class="wf-art" style="display:flex;align-items:center;justify-content:center">
-              <div style="display:flex;gap:8px;transform:rotate(-8deg)">
-                <div style="width:90px;height:120px;background:#34302b;border:1px solid #4a453f;border-radius:8px"></div>
-                <div style="width:90px;height:120px;background:#3a3631;border:1px solid #4a453f;border-radius:8px;margin-top:14px"></div>
-                <div style="width:34px;height:34px;background:#fff;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#D24726;font-weight:800;margin-top:40px">P</div>
+            <div class="wf-art">
+              <div>
+                <div></div>
+                <div></div>
+                <div>P</div>
               </div>
             </div>
             <span class="metric-badge">⏱ 3 days to 4 hours</span>
@@ -837,7 +292,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
         </div>
       </div></div>
 
-      <div id="s-stats" style="background:var(--dark);padding:0 var(--gutter) 40px"><div style="max-width:var(--maxw);margin:0 auto">
+      <div id="s-stats"><div>
         <div class="stats">
           <div class="stat"><span class="num">3.6T</span></div>
           <div class="stat"><span class="num">280K</span></div>
@@ -853,17 +308,17 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <span class="spec-note">Four equal white cells separated by shared 1px hairlines. Each: a faint grey eyebrow, a bold sans heading, and a product graphic (menu mockup · node graph + pill tags · integration-logo grid). Nav here is solid on white with a <b>black</b> demo button.</span>
     <div class="spec-frame">
       <div class="anno"><span class="dot"></span>A new framework for building AI agents. Meet AI Skills in V7 Go.<span class="sep"></span><span class="cta">See how it works →</span></div>
-      <div class="nav-on-light" style="background:#fff;border-bottom:1px solid var(--line)"><div class="container"><nav class="nav">
+      <div class="nav-on-light"><div class="container"><nav class="nav">
         <span class="logo">V7</span>
         <div class="nav-links"><a>Product</a><a>Solutions</a><a>Resources</a><a>Company</a></div>
         <div class="nav-right"><span class="login">Log in</span><button class="btn btn-black btn-sm">Book a demo</button></div>
       </nav></div></div>
-      <div class="feat-sec"><div class="container" style="padding-block:40px 60px">
+      <div class="feat-sec"><div class="container">
         <div class="feat-grid">
           <div class="feat-cell">
             <div class="ey">+280 Agents to start building with</div>
             <h3>Use Agents created by Industry experts or create your own</h3>
-            <div class="feat-art"><div style="opacity:.35;font-size:11px;line-height:1.9;color:var(--ink-faint)">▪ Diligence Agent &nbsp; ▪ IC Memo Agent<br>▪ Contract Review &nbsp; ▪ Screening Agent<br>▪ Valuation Agent &nbsp; ▪ Risk Agent</div></div>
+            <div class="feat-art"><div>▪ Diligence Agent &nbsp; ▪ IC Memo Agent<br>▪ Contract Review &nbsp; ▪ Screening Agent<br>▪ Valuation Agent &nbsp; ▪ Risk Agent</div></div>
           </div>
           <div class="feat-cell">
             <div class="ey">#4 Globally for Excel on SpreadsheetBench</div>
@@ -877,10 +332,10 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
               </div>
             </div>
             <div class="support-row"><span class="lbl">Supporting</span>
-              <span class="intg-tile" style="width:24px;height:24px;background:#2B579A;font-size:10px">W</span>
-              <span class="intg-tile" style="width:24px;height:24px;background:#217346;font-size:10px">X</span>
-              <span class="intg-tile" style="width:24px;height:24px;background:#D24726;font-size:10px">P</span>
-              <span class="intg-tile" style="width:24px;height:24px;background:#D93025;font-size:10px">A</span>
+              <span class="intg-tile">W</span>
+              <span class="intg-tile">X</span>
+              <span class="intg-tile">P</span>
+              <span class="intg-tile">A</span>
             </div>
           </div>
           <div class="feat-cell">
@@ -896,13 +351,13 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
           <div class="feat-cell">
             <div class="ey">Over 300 Integrations &amp; MCP's available</div>
             <h3>MCP or API, no setup needed, supports custom integrations</h3>
-            <div class="feat-art"><div class="intg-grid" style="grid-template-columns:repeat(6,1fr)">
-              <span class="intg-tile" style="background:#1a1a2e">B</span><span class="intg-tile" style="background:#111">C</span>
-              <span class="intg-tile" style="background:#0a1f44">m</span><span class="intg-tile" style="background:#1a1a1a">◈</span>
-              <span class="intg-tile" style="background:#2962FF">∞</span><span class="intg-tile" style="background:#0aa">F</span>
-              <span class="intg-tile" style="background:#7c3aed">G</span><span class="intg-tile" style="background:#16a34a">$</span>
-              <span class="intg-tile" style="background:#0ea5e9">N</span><span class="intg-tile" style="background:#dc2626">S</span>
-              <span class="intg-tile" style="background:#0284c7">☁</span><span class="intg-tile" style="background:#ea580c">A</span>
+            <div class="feat-art"><div class="intg-grid">
+              <span class="intg-tile">B</span><span class="intg-tile">C</span>
+              <span class="intg-tile">m</span><span class="intg-tile">◈</span>
+              <span class="intg-tile">∞</span><span class="intg-tile">F</span>
+              <span class="intg-tile">G</span><span class="intg-tile">$</span>
+              <span class="intg-tile">N</span><span class="intg-tile">S</span>
+              <span class="intg-tile">☁</span><span class="intg-tile">A</span>
             </div></div>
           </div>
         </div>
@@ -915,14 +370,14 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <div class="spec-head"><span class="spec-tag">Section 04</span><span class="spec-title">Testimonials + before/after comparison table</span></div>
     <span class="spec-note">Cream section. Two testimonial cells (faint eyebrow + bold stat, serif pull-quote with orange quote-marks, avatar + name + grey role). Below, a comparison table: row = logo + workflow; columns Before / With V7 / Result; the <b>Result</b> values are orange.</span>
     <div class="spec-frame">
-      <div class="tst-sec"><div class="container" style="padding:0"><div style="border:1px solid var(--line);border-bottom:none">
+      <div class="tst-sec"><div class="container"><div>
         <div class="tst-grid">
           <div class="tst">
             <div class="ey">Custom solution delivery</div><div class="big">In hours, not weeks</div>
             <blockquote><span class="q">"</span>Partnering with V7 means bringing our toughest data challenges to a team that turns them into solutions in hours. Their Solutions Engineers have redefined what's possible for our business.<span class="q">"</span></blockquote>
             <div class="who"><span class="av"></span><b>Allen Darby</b><span>CEO of Alaris Acquisitions</span></div>
           </div>
-          <div class="tst" style="border-left:none">
+          <div class="tst">
             <div class="ey">Time saving for invoice processing</div><div class="big">95%</div>
             <blockquote><span class="q">"</span>We are looking for V7 Go and AI in general to be the beating heart of our company and our growth. It will make us more productive as a company, liaising with customers, automating tasks, even finding new work.<span class="q">"</span></blockquote>
             <div class="who"><span class="av"></span><b>James Tomlinson</b><span>Managing Director</span></div>
@@ -999,7 +454,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
         <div class="split-l">
           <span class="eyebrow red"><i class="dot"></i>Widespread problems</span>
           <h2>RAG misses details<br><span class="t2">Enterprises pay the price</span></h2>
-          <ul class="list" style="margin-top:120px">
+          <ul class="list">
             <li class="x"><span class="ic">✕</span> Critical info gets lost</li>
             <li class="x"><span class="ic">✕</span> Legacy CRMs stay shallow</li>
             <li class="x"><span class="ic">✕</span> Simple tools lack rigor</li>
@@ -1011,7 +466,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
             <span class="hl g">RAG identifies headline clauses</span>
             <p>The Service Provider shall issue invoices, payable within 30 days. In case of disputes, both parties first attempt mediation before litigation.</p>
             <span class="hl r">RAG doesn't identify the hidden penalty clause</span>
-            <div class="pen"><span class="i">1</span><p style="margin:0;font-size:13px">Late-payment penalty: An additional interest per month will accrue on balances beyond 15 days.</p></div>
+            <div class="pen"><span class="i">1</span><p>Late-payment penalty: An additional interest per month will accrue on balances beyond 15 days.</p></div>
           </div>
         </div>
       </div></div>
@@ -1024,7 +479,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <span class="spec-note">Centered white hero. Outlined dot-pill eyebrow, huge two-tone sans headline (line 2 grey), grey subhead, two pills (black “Explore all skills” + white-outline “Book a demo”). The reusable template behind Skills / Slack / Calls / etc.</span>
     <div class="spec-frame">
       <div class="anno"><span class="dot"></span>A new framework for building AI agents. Meet AI Skills in V7 Go.<span class="sep"></span><span class="cta">See how it works →</span></div>
-      <div class="nav-on-light" style="background:#fff"><div class="container"><nav class="nav">
+      <div class="nav-on-light"><div class="container"><nav class="nav">
         <span class="logo">V7</span><div class="nav-links"><a>Product</a><a>Solutions</a><a>Resources</a><a>Company</a></div>
         <div class="nav-right"><span class="login">Log in</span><button class="btn btn-black btn-sm">Book a demo</button></div>
       </nav></div></div>
@@ -1043,35 +498,35 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <span class="spec-note">Centered sans headline with a brand logo set inline mid-sentence (2nd line grey), over a faint square grid. Below: Input → AI Agent → Destination cards joined by circular arrows; the final card is an empty dashed “drop zone”.</span>
     <div class="spec-frame">
       <div class="anno"><span class="dot"></span>A new framework for building AI agents. Meet AI Skills in V7 Go.<span class="sep"></span><span class="cta">See how it works →</span></div>
-      <div class="nav-on-light" style="background:#fff"><div class="container"><nav class="nav">
+      <div class="nav-on-light"><div class="container"><nav class="nav">
         <span class="logo">V7</span><div class="nav-links"><a>Product</a><a>Solutions</a><a>Resources</a><a>Company</a></div>
         <div class="nav-right"><span class="login">Log in</span><button class="btn btn-black btn-sm">Book a demo</button></div>
       </nav></div></div>
-      <div class="center-hero bg-squares"><div class="container" style="padding-block:80px 90px">
-        <h1 style="display:flex;flex-direction:column;align-items:center;gap:0">
-          <span style="display:inline-flex;align-items:center;gap:18px">Automate <span style="font-size:.85em">🔵</span> Slack</span>
+      <div class="center-hero bg-squares"><div class="container">
+        <h1>
+          <span>Automate <span>🔵</span> Slack</span>
           <span class="t2">with AI agents.</span>
         </h1>
         <div class="flow">
           <div class="fcard">
             <div class="fhead">Input <span class="status orange">⊘ New command</span></div>
             <div class="fbody"><h4>New Transaction Created</h4><p>Emit new event for each new transaction created in Ramp.</p>
-              <div class="sub-card"><div style="display:flex;align-items:center;gap:8px;color:var(--ink-soft);font-size:12px;margin-bottom:10px">▤ Details</div>
+              <div class="sub-card"><div>▤ Details</div>
                 <span class="status green">✓ Completed</span>
-                <div style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px"><span style="width:18px;height:18px;background:#FF5A5F;border-radius:4px"></span><b>Airbnb</b> <span style="color:var(--ink-faint)">Lodging</span></div>
-                <div style="font-size:13px;margin-top:6px"><b>$2,135.87</b> <span style="color:var(--ink-faint)">Tuesday, December 6, 2025</span></div>
+                <div><span></span><b>Airbnb</b> <span>Lodging</span></div>
+                <div><b>$2,135.87</b> <span>Tuesday, December 6, 2025</span></div>
               </div>
             </div>
           </div>
           <div class="arrow">→</div>
           <div class="fcard">
-            <div class="fhead">AI Agent <span style="width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#5ec,#c66)"></span></div>
+            <div class="fhead">AI Agent <span></span></div>
             <div class="fbody"><h4>AI Business Intelligence &amp; Analytics</h4><p>Generating sales report</p>
-              <div class="sub-card" style="display:flex;align-items:center;gap:8px"><span style="width:18px;height:18px;background:#635BFF;border-radius:4px"></span>Check customer revenue on Stripe</div>
+              <div class="sub-card"><span></span>Check customer revenue on Stripe</div>
             </div>
           </div>
           <div class="arrow">→</div>
-          <div class="fcard dash"><div class="fhead" style="border:none">Destination</div></div>
+          <div class="fcard dash"><div class="fhead">Destination</div></div>
         </div>
       </div></div>
     </div>
@@ -1083,11 +538,11 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <span class="spec-note">Same centered-hero template with a faint circle grid; the final noun is colored blue with an inline blue icon. A search/prompt card sits below with a toolbar (+ · globe · sparkle · blue “Knowledge Hub” pill · send).</span>
     <div class="spec-frame">
       <div class="anno"><span class="dot"></span>A new framework for building AI agents. Meet AI Skills in V7 Go.<span class="sep"></span><span class="cta">See how it works →</span></div>
-      <div class="nav-on-light" style="background:#fff"><div class="container"><nav class="nav">
+      <div class="nav-on-light"><div class="container"><nav class="nav">
         <span class="logo">V7</span><div class="nav-links"><a>Product</a><a>Solutions</a><a>Resources</a><a>Company</a></div>
         <div class="nav-right"><span class="login">Log in</span><button class="btn btn-black btn-sm">Book a demo</button></div>
       </nav></div></div>
-      <div class="center-hero bg-circles"><div class="container" style="padding-block:80px 90px">
+      <div class="center-hero bg-circles"><div class="container">
         <h1>Search across all your <span class="t2">Organization's</span> <span class="blue">🔎 Calls</span></h1>
         <div class="prompt-card">
           <div class="q">What impact did our most recent property management partnership have on revenue and pipeline?</div>
@@ -1106,28 +561,28 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <div class="spec-head"><span class="spec-tag">Section 10</span><span class="spec-title">Tab-driven split — “Connect all your apps to AI”</span></div>
     <span class="spec-note">Pill tab-switcher up top (AI Agents / Integrations / Knowledge / Doc Gen). Left two-tone sans heading + body. Right: a dotted-grid workflow canvas with node cards (one selected w/ blue ring + dark tooltip + app-icon row). SaaS logo chips below; a floating black CTA pill overlaps the bottom.</span>
     <div class="spec-frame">
-      <div class="tabsec"><div class="container" style="padding-block:48px 90px">
-        <div style="text-align:center"><div class="tab-pills"><span class="tp">▦ AI Agents</span><span class="tp active">▣ Integrations</span><span class="tp">🏛 Knowledge</span><span class="tp">▤ Doc Gen</span></div></div>
+      <div class="tabsec"><div class="container">
+        <div><div class="tab-pills"><span class="tp">▦ AI Agents</span><span class="tp active">▣ Integrations</span><span class="tp">🏛 Knowledge</span><span class="tp">▤ Doc Gen</span></div></div>
         <div class="orch">
           <div>
             <h2>Connect all your apps to AI<br><span class="t2">and orchestrate them from one place</span></h2>
             <p>Automate complex workflows across all your tools — seamlessly connecting data, actions, and systems through AI-powered orchestration.</p>
-            <div style="margin-top:40px"><div class="ey" style="color:var(--ink-faint);font-size:13px;margin-bottom:14px">Including professional SaaS like</div>
-              <div class="chip-cloud" style="justify-content:flex-start;max-width:none">
+            <div><div class="ey">Including professional SaaS like</div>
+              <div class="chip-cloud">
                 <span class="chip">▤ Yardi</span><span class="chip">◧ DealCloud</span><span class="chip">▣ PitchBook</span><span class="chip">▮ Bloomberg</span><span class="chip">✉ Gmail</span><span class="chip">◔ Microsoft Outlook</span><span class="chip">P Plain</span>
               </div>
             </div>
           </div>
           <div class="canvas">
             <div class="node"><span class="pico">＋</span>Select a trigger</div>
-            <div class="tooltip-dark" style="background:transparent;color:var(--ink-soft);text-align:center;font-size:14px;border:none;padding:6px">⌗ Choose next step</div>
-            <div class="node sel"><span class="pico" style="background:#FFF3D6">⚙</span>Perform an action</div>
+            <div class="tooltip-dark">⌗ Choose next step</div>
+            <div class="node sel"><span class="pico">⚙</span>Perform an action</div>
             <div class="tooltip-dark"><b>Perform action using Integrations</b>Mention data like sender, subject, body, or attachments in your outputs.
               <div class="ic-row">🟣🟧🟦⬛🟩🟥 <span class="n">5.000+</span></div></div>
-            <div class="node"><span class="pico" style="background:#E0F2FF">⤵</span>Select a trigger</div>
+            <div class="node"><span class="pico">⤵</span>Select a trigger</div>
           </div>
         </div>
-        <div style="text-align:center;margin-top:36px"><span class="float-cta"><span class="av"></span><a>Book a demo ↗</a><a>Explore AI Agents ↗</a></span></div>
+        <div><span class="float-cta"><span class="av"></span><a>Book a demo ↗</a><a>Explore AI Agents ↗</a></span></div>
       </div></div>
     </div>
   </section>
@@ -1138,13 +593,13 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <span class="spec-note">Two-tone sans heading, a pill tab-switcher, a 5-step caption rail (active step underlined), then a full product window: breadcrumb + Build/Review/Workflow tabs + Export/Share, and a spreadsheet table with purple “Thinking…” cells. Floating black CTA pill overlaps.</span>
     <div class="spec-frame">
       <div class="anno"><span class="dot"></span>A new framework for building AI agents. Meet AI Skills in V7 Go.<span class="sep"></span><span class="cta">See how it works →</span></div>
-      <div class="nav-on-light" style="background:transparent"><div class="container"><nav class="nav">
+      <div class="nav-on-light"><div class="container"><nav class="nav">
         <span class="logo">V7</span><div class="nav-links"><a>Product</a><a>Solutions</a><a>Resources</a><a>Company</a></div>
         <div class="nav-right"><span class="login">Log in</span><button class="btn btn-black btn-sm">Book a demo</button></div>
       </nav></div></div>
-      <div style="background:linear-gradient(180deg,#F4F1EC,#FBEFE9)"><div class="container" style="padding-block:50px 0">
-        <h2 class="h-sans" style="font-size:clamp(32px,4vw,56px)">Before you book a demo<br><span style="color:var(--ink-faint)">Explore our product</span></h2>
-        <div style="margin-top:30px"><div class="tab-pills"><span class="tp active">▦ AI Agents</span><span class="tp">🏛 Knowledge</span><span class="tp">▤ Doc Gen</span></div></div>
+      <div><div class="container">
+        <h2 class="h-sans">Before you book a demo<br><span>Explore our product</span></h2>
+        <div><div class="tab-pills"><span class="tp active">▦ AI Agents</span><span class="tp">🏛 Knowledge</span><span class="tp">▤ Doc Gen</span></div></div>
         <div class="steps-row">
           <div class="s">Input files, pick agent, or let Concierge pick one for you</div>
           <div class="s active">An AI generated table starts building</div>
@@ -1169,7 +624,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
             </tbody>
           </table></div>
         </div>
-        <div style="text-align:center;margin:-22px 0 50px;position:relative;z-index:5"><span class="float-cta"><span class="av"></span><a>Book a demo ↗</a><a>Explore AI Agents ↗</a></span></div>
+        <div><span class="float-cta"><span class="av"></span><a>Book a demo ↗</a><a>Explore AI Agents ↗</a></span></div>
       </div></div>
     </div>
   </section>
@@ -1179,29 +634,29 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <div class="spec-head"><span class="spec-tag">Section 12</span><span class="spec-title">Product mockup hero — prompt card + “Suggested Apps” dropdown</span></div>
     <span class="spec-note">Peach dotted gradient backdrop, a small carousel control (‹ ↻ ›) floating at top. Central white prompt card: task text, file chips, a toolbar with a blue scope pill + “Get data from” dropdown, and an open app-suggestion list with logos + chevrons.</span>
     <div class="spec-frame">
-      <div style="background:radial-gradient(120% 90% at 50% 0,#FBE3DA,#F7CFC2);padding:30px var(--gutter) 60px;position:relative">
-        <div style="text-align:center;margin-bottom:24px"><span style="display:inline-flex;gap:8px;background:#fff;border-radius:14px;box-shadow:var(--shadow-card);padding:8px"><button style="width:38px;height:38px;border:1px solid var(--line);border-radius:9px">‹</button><button style="width:38px;height:38px;border:1px solid var(--line);border-radius:9px">↻</button><button style="width:38px;height:38px;border:1px solid var(--line);border-radius:9px">›</button></span></div>
-        <div style="max-width:560px;margin:40px auto 0;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-float);padding:22px 24px">
-          <div style="font-size:16.5px;color:var(--ink-2);line-height:1.5">Qualify this week's new institutional targets, enrich with financials, assess deal potential, and prepare outreach briefs for the investment team.</div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px">
-            <span class="tag" style="font-size:12.5px">📄 Acme Robotics – Financials.pdf</span>
-            <span class="tag" style="font-size:12.5px">📄 Zephyr Capital – Q1 Pipeline.pdf</span>
-            <span class="tag" style="font-size:12.5px">📄 Analyst Notes – Industrial Automation.pdf</span>
+      <div>
+        <div><span><button>‹</button><button>↻</button><button>›</button></span></div>
+        <div>
+          <div>Qualify this week's new institutional targets, enrich with financials, assess deal potential, and prepare outreach briefs for the investment team.</div>
+          <div>
+            <span class="tag">📄 Acme Robotics – Financials.pdf</span>
+            <span class="tag">📄 Zephyr Capital – Q1 Pipeline.pdf</span>
+            <span class="tag">📄 Analyst Notes – Industrial Automation.pdf</span>
           </div>
-          <div style="display:flex;align-items:center;gap:12px;margin-top:18px;color:var(--ink-faint)">
-            ＋ 🌐 <span class="blue-pill" style="display:inline-flex;align-items:center;gap:6px;background:var(--blue-tint);color:var(--blue);border-radius:var(--r-pill);padding:7px 12px;font-size:13px;font-weight:500">🏛 M&amp;A – Industrials Criteria ▾</span>
-            <span style="display:inline-flex;align-items:center;gap:6px;background:#F3F1ED;border-radius:var(--r-pill);padding:7px 12px;font-size:13px;color:var(--ink-soft)">⚙ Get data from ▾</span>
-            <span style="margin-left:auto;width:32px;height:32px;border-radius:50%;background:#F0EDE8;display:flex;align-items:center;justify-content:center;color:var(--ink-faint)">→</span>
+          <div>
+            ＋ 🌐 <span class="blue-pill">🏛 M&amp;A – Industrials Criteria ▾</span>
+            <span>⚙ Get data from ▾</span>
+            <span>→</span>
           </div>
         </div>
-        <div style="max-width:330px;margin:8px auto 0;margin-left:max(50%,calc(50% - 0px));transform:translateX(-50px);background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-pop);padding:10px">
-          <div style="font-size:11px;color:var(--ink-faint);padding:6px 10px">Suggested Apps</div>
-          <div class="menu-mock" style="border:none;box-shadow:none;width:auto;padding:0">
-            <div class="mi"><span class="intg-tile" style="width:22px;height:22px;background:#00A1E0;font-size:9px">sf</span>Salesforce <span style="margin-left:auto;color:var(--ink-faint)">›</span></div>
-            <div class="mi"><span class="intg-tile" style="width:22px;height:22px;background:#6E2CF4;font-size:9px">G</span>Gong <span style="margin-left:auto;color:var(--ink-faint)">›</span></div>
-            <div class="mi"><span class="intg-tile" style="width:22px;height:22px;background:#FF7A59;font-size:9px">h</span>HubSpot <span style="margin-left:auto;color:var(--ink-faint)">›</span></div>
-            <div class="mi"><span class="intg-tile" style="width:22px;height:22px;background:#1FA463;font-size:9px">▲</span>Google Drive <span style="margin-left:auto;color:var(--ink-faint)">›</span></div>
-            <div class="mi"><span class="intg-tile" style="width:22px;height:22px;background:#0F9D58;font-size:9px">▦</span>Google Sheets <span style="margin-left:auto;color:var(--ink-faint)">›</span></div>
+        <div>
+          <div>Suggested Apps</div>
+          <div class="menu-mock">
+            <div class="mi"><span class="intg-tile">sf</span>Salesforce <span>›</span></div>
+            <div class="mi"><span class="intg-tile">G</span>Gong <span>›</span></div>
+            <div class="mi"><span class="intg-tile">h</span>HubSpot <span>›</span></div>
+            <div class="mi"><span class="intg-tile">▲</span>Google Drive <span>›</span></div>
+            <div class="mi"><span class="intg-tile">▦</span>Google Sheets <span>›</span></div>
           </div>
         </div>
       </div>
@@ -1214,7 +669,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <span class="spec-note">Left rail: pill search + “Categories” radio list (filled active radio). Top bar: a “Featured” toggle + “Sort by Popularity ▾”. Right: 3-column grid of integration cards drawn with shared hairlines — logo tile, name, description, outlined tag pills.</span>
     <div class="spec-frame">
       <div class="anno"><span class="dot"></span>A new framework for building AI agents. Meet AI Skills in V7 Go.<span class="sep"></span><span class="cta">See how it works →</span></div>
-      <div class="nav-on-light" style="background:#fff;border-bottom:1px solid var(--line)"><div class="container"><nav class="nav">
+      <div class="nav-on-light"><div class="container"><nav class="nav">
         <span class="logo">V7</span><div class="nav-links"><a>Product</a><a>Solutions</a><a>Resources</a><a>Company</a></div>
         <div class="nav-right"><span class="login">Log in</span><button class="btn btn-black btn-sm">Book a demo</button></div>
       </nav></div></div>
@@ -1237,12 +692,12 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
           <div class="cat"><span class="rb"></span>Finance &amp; Investing</div>
         </aside>
         <div class="dir-grid">
-          <div class="dir-card"><div class="tile" style="color:#2CA01C">qb</div><h3>QuickBooks</h3><p>Connect QuickBooks to V7 Go and automate financial workflows, invoice processing, customer management, and accounting operations with intelligent AI coordination.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Invoice Automation</span><span class="tag muted">Financial Reconciliation</span><span class="tag muted">Customer Management</span></div></div>
-          <div class="dir-card"><div class="tile" style="color:#13B5EA">xero</div><h3>Xero Accounting</h3><p>Connect Xero Accounting to V7 Go and automate invoice processing, financial reconciliation, and accounting workflows to accelerate month-end close.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Invoice Automation</span><span class="tag muted">Payment Processing</span></div></div>
-          <div class="dir-card"><div class="tile" style="color:#111">□</div><h3>Square</h3><p>Connect Square to V7 Go and automate order processing, invoice management, customer workflows, and payment operations with intelligent AI coordination.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Order Automation</span><span class="tag muted">Invoice Management</span></div></div>
-          <div class="dir-card"><div class="tile" style="color:#FF5A1F">C</div><h3>Chargebee</h3><p>Connect Chargebee to V7 Go and automate subscription billing, customer lifecycle management, and revenue operations workflows.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Subscription Billing</span></div></div>
-          <div class="dir-card"><div class="tile" style="color:#234FB4">Z</div><h3>Zoho Books</h3><p>Connect Zoho Books to V7 Go and automate invoice processing, expense tracking, financial reporting, and accounting workflows.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Expense Tracking</span></div></div>
-          <div class="dir-card"><div class="tile" style="color:#0F8A4F">E</div><h3>Expensify</h3><p>Connect Expensify to V7 Go and automate expense tracking, receipt processing, and financial reporting to reduce manual data entry.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Receipt Processing</span></div></div>
+          <div class="dir-card"><div class="tile">qb</div><h3>QuickBooks</h3><p>Connect QuickBooks to V7 Go and automate financial workflows, invoice processing, customer management, and accounting operations with intelligent AI coordination.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Invoice Automation</span><span class="tag muted">Financial Reconciliation</span><span class="tag muted">Customer Management</span></div></div>
+          <div class="dir-card"><div class="tile">xero</div><h3>Xero Accounting</h3><p>Connect Xero Accounting to V7 Go and automate invoice processing, financial reconciliation, and accounting workflows to accelerate month-end close.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Invoice Automation</span><span class="tag muted">Payment Processing</span></div></div>
+          <div class="dir-card"><div class="tile">□</div><h3>Square</h3><p>Connect Square to V7 Go and automate order processing, invoice management, customer workflows, and payment operations with intelligent AI coordination.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Order Automation</span><span class="tag muted">Invoice Management</span></div></div>
+          <div class="dir-card"><div class="tile">C</div><h3>Chargebee</h3><p>Connect Chargebee to V7 Go and automate subscription billing, customer lifecycle management, and revenue operations workflows.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Subscription Billing</span></div></div>
+          <div class="dir-card"><div class="tile">Z</div><h3>Zoho Books</h3><p>Connect Zoho Books to V7 Go and automate invoice processing, expense tracking, financial reporting, and accounting workflows.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Expense Tracking</span></div></div>
+          <div class="dir-card"><div class="tile">E</div><h3>Expensify</h3><p>Connect Expensify to V7 Go and automate expense tracking, receipt processing, and financial reporting to reduce manual data entry.</p><div class="tags"><span class="tag">Accounting &amp; Tax</span><span class="tag muted">Receipt Processing</span></div></div>
         </div>
       </div></div>
     </div>
@@ -1254,7 +709,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <span class="spec-note">Soft pink gradient panel under a blurred nav. Three link columns (group header + bold link + grey description), and a featured media card on the right with a gradient overlay caption + circular arrow.</span>
     <div class="spec-frame">
       <div class="anno"><span class="dot"></span>A new framework for building AI agents. Meet AI Skills in V7 Go.<span class="sep"></span><span class="cta">See how it works →</span></div>
-      <div class="nav-on-light" style="background:rgba(255,255,255,.7);backdrop-filter:blur(10px)"><div class="container"><nav class="nav">
+      <div class="nav-on-light"><div class="container"><nav class="nav">
         <span class="logo">V7</span><div class="nav-links"><a>Product</a><a>Solutions</a><a>Resources ↓</a><a>Company</a></div>
         <div class="nav-right"><span class="login">Log in</span><button class="btn btn-black btn-sm">Book a demo</button></div>
       </nav></div></div>
@@ -1283,7 +738,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
             <a class="mega-link"><b>Directory</b><span>Explore certified partners</span></a>
             <a class="mega-link"><b>Program</b><span>Partner program details</span></a>
           </div>
-          <div class="mega-feature" style="background:linear-gradient(160deg,#6b8e6b,#3a5a3a)">
+          <div class="mega-feature">
             <div class="ov"></div>
             <div class="cap"><b>Meet AI Skills in V7 Go</b><span>A new framework for building AI agents.</span></div>
             <span class="arrow">→</span>
@@ -1299,9 +754,9 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     <span class="spec-note">Full-dark panel. Left “Industries” column (big link + “AI Platform for…” desc). Right “Verticals” with a filter-tab row (All active underlined) and a 3-column grid of vertical links, each with a “Built for…” description. An orange gradient peeks at the bottom edge.</span>
     <div class="spec-frame">
       <div class="anno"><span class="dot"></span>A new framework for building AI agents. Meet AI Skills in V7 Go.<span class="sep"></span><span class="cta">See how it works →</span></div>
-      <div class="nav-on-orange" style="background:var(--dark)"><div class="container"><nav class="nav">
-        <span class="logo" style="color:#fff">V7</span><div class="nav-links" style="color:#EDE9E1"><a>Product</a><a>Solutions ↓</a><a>Resources</a><a>Company</a></div>
-        <div class="nav-right" style="color:#fff"><span class="login">Log in</span><button class="btn btn-white btn-sm">Book a demo</button></div>
+      <div class="nav-on-orange"><div class="container"><nav class="nav">
+        <span class="logo">V7</span><div class="nav-links"><a>Product</a><a>Solutions ↓</a><a>Resources</a><a>Company</a></div>
+        <div class="nav-right"><span class="login">Log in</span><button class="btn btn-white btn-sm">Book a demo</button></div>
       </nav></div></div>
       <div class="mega mega-dark">
         <div class="mega-inner">
@@ -1357,7 +812,7 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
     </div>
   </section>
 
-  <div style="height:60px"></div>
+  <div></div>
   </main>
 </div>
 </body>

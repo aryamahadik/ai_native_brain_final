@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import '@/components/GraphPage.css';
 import ForceGraph2D from '@/lib/forceGraphDynamic';
 import { getGraph, getGraphNode } from '@/lib/dataApi';
 import { getKgTheme, edgeColor, displayLabel, ENTITY_COLORS, signalColor, nodeRingColor } from '@/lib/kgGraphPalette';
@@ -33,14 +32,7 @@ function cleanLabel(s) { return (s || '').replace(/\*\*/g, '').replace(/`/g, '')
 function GlyphImg({ slug, color, size = 13 }) {
   if (!slug) return null;
   return (
-    <img
-      className="gl-glyph"
-      width={size}
-      height={size}
-      alt=""
-      loading="lazy"
-      src={glyphUrl(slug, color, 64)}
-    />
+    <></>
   );
 }
 
@@ -49,7 +41,7 @@ function NodeMark({ node, size = 16, isLight = false }) {
   if (node?.integration) return <DataBrandLogo slug={node.integration} name={node.integration} size={size} />;
   const ring = nodeRingColor(node);
   return (
-    <span className="nd-mark" style={{ width: size, height: size, background: `${ring}1f` }}>
+    <span  >
       <GlyphImg slug={glyphSlugFor(node)} color={glyphTint(ring, isLight)} size={Math.round(size * 0.74)} />
     </span>
   );
@@ -74,17 +66,17 @@ function KgCompactLegend({ integrations = [], themeName = 'dark', className = ''
   const light = themeName === 'light';
 
   return (
-    <div className={`graph-legend graph-legend--compact ${className}`.trim()}>
-      <div className="gl-compact-main">
+    <div >
+      <div >
         {NODE_CHIPS.map((t) => (
-          <span key={t.key} className="gl-compact-chip">
+          <span key={t.key} >
             <GlyphImg slug={t.slug} color={glyphTint(t.color, light)} size={13} />
             {t.label}
           </span>
         ))}
         <button
           type="button"
-          className={`gl-compact-toggle${open === 'types' ? ' gl-compact-toggle--on' : ''}`}
+          
           onClick={() => toggle('types')}
           aria-expanded={open === 'types'}
         >
@@ -93,7 +85,7 @@ function KgCompactLegend({ integrations = [], themeName = 'dark', className = ''
         {slugs.length > 0 && (
           <button
             type="button"
-            className={`gl-compact-toggle${open === 'sources' ? ' gl-compact-toggle--on' : ''}`}
+            
             onClick={() => toggle('sources')}
             aria-expanded={open === 'sources'}
           >
@@ -102,10 +94,10 @@ function KgCompactLegend({ integrations = [], themeName = 'dark', className = ''
         )}
       </div>
       {open === 'types' && (
-        <div className="gl-compact-types">
+        <div >
           {ENTITY_LEGEND.map((e) => (
-            <span key={e.key} className="gl-compact-type">
-              <span className="gl-type-mark" style={{ background: `${e.color}1f`, borderColor: `${e.color}55` }}>
+            <span key={e.key} >
+              <span  >
                 <GlyphImg slug={e.slug} color={glyphTint(e.color, light)} size={12} />
               </span>
               {e.key}
@@ -114,9 +106,9 @@ function KgCompactLegend({ integrations = [], themeName = 'dark', className = ''
         </div>
       )}
       {open === 'sources' && slugs.length > 0 && (
-        <div className="gl-compact-sources">
+        <div >
           {slugs.map((slug) => (
-            <span key={slug} className="gl-compact-src">
+            <span key={slug} >
               <DataBrandLogo slug={slug} name={slug} size={13} />
               {slug}
             </span>
@@ -140,6 +132,7 @@ export default function DataGraphView({
   onStats,
   embedDetail = true,
 }) {
+  return null;
   const [data, setData] = useState({ nodes: [], links: [], truncated: false });
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
@@ -295,29 +288,29 @@ export default function DataGraphView({
   }, [data.nodes]);
 
   return (
-    <div className="data-graph">
-      <div className="graph-canvas data-graph-canvas" ref={wrapRef}>
-        <div className="graph-canvas-bar">
-          <div className="gcb-lead">
-            <span className="gcb-eyebrow">{loading ? 'Loading' : 'Live view'}</span>
-            <span className="gcb-count">
-              {loading ? <span className="spin spin--sm gcb-spin" aria-hidden="true" /> : null}
+    <div >
+      <div  ref={wrapRef}>
+        <div >
+          <div >
+            <span >{loading ? 'Loading' : 'Live view'}</span>
+            <span >
+              {loading ? <span  aria-hidden="true" /> : null}
               {loading ? (
-                <span className="gcb-loading">Building graph…</span>
+                <span >Building graph…</span>
               ) : (
                 <>
-                  <b className="gcb-num">{data.nodes.length.toLocaleString()}</b>
-                  <span className="gcb-unit">nodes</span>
-                  <span className="gcb-sep" />
-                  <b className="gcb-num">{data.links.length.toLocaleString()}</b>
-                  <span className="gcb-unit">edges</span>
+                  <b >{data.nodes.length.toLocaleString()}</b>
+                  <span >nodes</span>
+                  <span  />
+                  <b >{data.links.length.toLocaleString()}</b>
+                  <span >edges</span>
                 </>
               )}
             </span>
-            {data.truncated ? <span className="gcb-trunc">Top by connectivity</span> : null}
+            {data.truncated ? <span >Top by connectivity</span> : null}
           </div>
-          <div className="gcb-actions">
-            <label className="data-graph-limit" title="Max nodes to render">
+          <div >
+            <label  title="Max nodes to render">
               <span>Max</span>
               <select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
                 {limitOptions.map((n) => (
@@ -329,7 +322,7 @@ export default function DataGraphView({
               </select>
             </label>
             <button onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit to view">
-              <svg className="ic"><use href="#i-target" /></svg>
+              <></>
               <span>Fit</span>
             </button>
           </div>
@@ -387,8 +380,8 @@ export default function DataGraphView({
           />
         )}
         {!loading && data.nodes.length === 0 && (
-          <div className="data-graph-empty">
-            <div className="data-graph-empty-title">Nothing to visualize</div>
+          <div >
+            <div >Nothing to visualize</div>
             <p>No knowledge-graph nodes match the current filters. Clear a filter or run the AI Brain to build this workspace’s graph.</p>
           </div>
         )}
@@ -459,116 +452,116 @@ function NodeDetail({ node, detail, onClose, onOpen, themeName = 'dark' }) {
   const src = detail?.source;
   const summary = !isEntity ? summarizeSource(src) : null;
   return (
-    <aside className="node-detail">
-      <div className="nd-head">
-        <div className="nd-head-top">
-          <span className="eyebrow">Node detail</span>
-          <button className="nd-close" onClick={onClose} aria-label="Close panel"><svg className="ic"><use href="#i-x" /></svg></button>
+    <aside >
+      <div >
+        <div >
+          <span >Node detail</span>
+          <button  onClick={onClose} aria-label="Close panel"><></></button>
         </div>
-        <div className="nd-type" style={{ color: nodeColor(node) }}>
+        <div  >
           {isEntity ? node.entity_type : (node.integration || 'signal')} · {node.node_type}
         </div>
-        <div className="nd-title-row">
+        <div >
           <NodeMark node={node} size={26} isLight={themeName === 'light'} />
-          <div className="nd-title">{cleanLabel(node.label)}</div>
+          <div >{cleanLabel(node.label)}</div>
         </div>
       </div>
 
-      <div className="nd-meta">
-        <div className="nd-metric">
-          <span className="nd-metric-v">{fmt(node.degree)}</span>
-          <span className="nd-metric-l">connections</span>
+      <div >
+        <div >
+          <span >{fmt(node.degree)}</span>
+          <span >connections</span>
         </div>
         {node.source_count != null && (
-          <div className="nd-metric">
-            <span className="nd-metric-v">{fmt(node.source_count)}</span>
-            <span className="nd-metric-l">sources</span>
+          <div >
+            <span >{fmt(node.source_count)}</span>
+            <span >sources</span>
           </div>
         )}
         {node.stream && (
-          <div className="nd-metric nd-metric--text">
-            <span className="nd-metric-v nd-metric-v--text">{node.stream}</span>
-            <span className="nd-metric-l">stream</span>
+          <div >
+            <span >{node.stream}</span>
+            <span >stream</span>
           </div>
         )}
       </div>
 
-      {!detail && <div className="nd-loading">Loading detail…</div>}
+      {!detail && <div >Loading detail…</div>}
 
       {detail && (
-        <div className="nd-body">
+        <div >
           {!isEntity && src?.normalized_text && (
-            <div className="nd-section">
-              <div className="nd-section-title">Signal text</div>
-              <div className="nd-text">{src.normalized_text}</div>
+            <div >
+              <div >Signal text</div>
+              <div >{src.normalized_text}</div>
             </div>
           )}
           {summary && summary.length > 0 && (
-            <div className="nd-section">
-              <div className="nd-section-title">{src.integration} · source</div>
-              <div className="nd-kv">
+            <div >
+              <div >{src.integration} · source</div>
+              <div >
                 {summary.map(([k, v]) => (
-                  <div key={k} className="nd-kv-row"><span className="nd-k">{k}</span><span className="nd-v">{String(v).slice(0, 240)}</span></div>
+                  <div key={k} ><span >{k}</span><span >{String(v).slice(0, 240)}</span></div>
                 ))}
               </div>
             </div>
           )}
 
           {isEntity && src?.resolved_from && (
-            <div className="nd-section">
-              <div className="nd-section-title">Resolved from {src.resolved_from.length} mention(s)</div>
-              <div className="nd-chips">
+            <div >
+              <div >Resolved from {src.resolved_from.length} mention(s)</div>
+              <div >
                 {src.resolved_from.slice(0, 30).map((m, i) => (
-                  <span key={i} className="nd-chip" title={`${m.mention_type} · ${m.method}`}>{m.mention_text}</span>
+                  <span key={i}  title={`${m.mention_type} · ${m.method}`}>{m.mention_text}</span>
                 ))}
               </div>
             </div>
           )}
 
           {detail.facts?.length > 0 && (
-            <div className="nd-section">
-              <div className="nd-section-title">Facts ({detail.facts.length})</div>
-              <div className="nd-kv">
+            <div >
+              <div >Facts ({detail.facts.length})</div>
+              <div >
                 {detail.facts.slice(0, 40).map((f, i) => (
-                  <div key={i} className="nd-kv-row">
-                    <span className="nd-k">{f.predicate}</span>
-                    <span className="nd-v">{String(f.value ?? '').slice(0, 120)}</span>
+                  <div key={i} >
+                    <span >{f.predicate}</span>
+                    <span >{String(f.value ?? '').slice(0, 120)}</span>
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          <div className="nd-section">
-            <div className="nd-section-title">Outbound ({detail.outbound?.length || 0})</div>
-            <div className="nd-edges">
+          <div >
+            <div >Outbound ({detail.outbound?.length || 0})</div>
+            <div >
               {(detail.outbound || []).slice(0, 60).map((e, i) => (
-                <button key={i} className="nd-edge" onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
-                  <span className="nd-edge-pred">{e.predicate || e.edge_type}</span>
-                  <svg className="ic nd-edge-arrow"><use href="#i-arrow-right" /></svg>
-                  <span className="nd-edge-target">{e.label}</span>
+                <button key={i}  onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
+                  <span >{e.predicate || e.edge_type}</span>
+                  <></>
+                  <span >{e.label}</span>
                 </button>
               ))}
-              {!detail.outbound?.length && <span className="nd-empty">none</span>}
+              {!detail.outbound?.length && <span >none</span>}
             </div>
           </div>
 
-          <div className="nd-section">
-            <div className="nd-section-title">Inbound ({detail.inbound?.length || 0})</div>
-            <div className="nd-edges">
+          <div >
+            <div >Inbound ({detail.inbound?.length || 0})</div>
+            <div >
               {(detail.inbound || []).slice(0, 60).map((e, i) => (
-                <button key={i} className="nd-edge" onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
-                  <span className="nd-edge-target">{e.label}</span>
-                  <svg className="ic nd-edge-arrow"><use href="#i-arrow-right" /></svg>
-                  <span className="nd-edge-pred">{e.predicate || e.edge_type}</span>
+                <button key={i}  onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
+                  <span >{e.label}</span>
+                  <></>
+                  <span >{e.predicate || e.edge_type}</span>
                 </button>
               ))}
-              {!detail.inbound?.length && <span className="nd-empty">none</span>}
+              {!detail.inbound?.length && <span >none</span>}
             </div>
           </div>
 
           {!isEntity && src?.payload && (
-            <details className="nd-raw">
+            <details >
               <summary>Raw payload</summary>
               <pre>{JSON.stringify(src.payload, null, 2)}</pre>
             </details>

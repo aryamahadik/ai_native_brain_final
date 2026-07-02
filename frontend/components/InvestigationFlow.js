@@ -1,34 +1,11 @@
 'use client';
 
-/* ───────────────────────────────────────────────────────────────
-   InvestigationFlow — ONE woven answer.
-
-   The RJR prose is the spine; the matching report visuals are
-   embedded INLINE at their natural anchor (the impact numbers +
-   charts where the prose talks about impact; the actions after the
-   verdict; the exhaustive detail behind one quiet "full breakdown").
-   It STREAMS: each woven visual fades in the moment its preceding
-   prose segment finishes typing. Reduced-motion → no animation.
-
-   Owns ONLY its own flow CSS (styled-jsx below). The prose adopts
-   InvestigationAnswer's `.case-*` rhythm (imported) and the report
-   visuals are the real `report` REGISTRY blocks via SectionBlock with
-   `forceOpen` (no accordion chrome). Apple tokens only; one accent;
-   whitespace + rhythm, never per-block cards.
-
-   ROBUST BY DESIGN: a real LLM answer's structure varies, so every
-   field is guarded and there is a no-anchor fallback (full prose →
-   kpis + impact → breakdown). It never crashes and always weaves at
-   least the headline numbers + the impact chart.
-   ─────────────────────────────────────────────────────────────── */
 
 import { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 
 import { tokenizeProse, splitParagraphs } from '@/lib/parseCaseFile';
 import SectionBlock from './report/SectionBlock';
-import './InvestigationAnswer.css';
-import './report/report.css';
 
 /* ── The block-kind → renderer REGISTRY (mirrors ReportView's). Charts
    pull in recharts, so lazy-load them — the prose paints first. ── */
@@ -45,7 +22,7 @@ import CoverageStrip from './report/blocks/CoverageStrip';
 const ChartBlock = dynamic(() => import('./report/blocks/ChartBlock'), {
   ssr: false,
   loading: () => (
-    <div className="rb-stub" data-kind="chart"><span className="rb-stub-tag">chart</span></div>
+    <div  data-kind="chart"><span >chart</span></div>
   ),
 });
 
@@ -119,15 +96,13 @@ function segmentCaseFile(text) {
 const IMPACT_RE = /impact|measured|revenue|cost|\$|churn|failed|affected/i;
 const HAPPENED_RE = /what happened|timeline|sequence|signal|began|deploy|started|first/i;
 
-/* ── One woven prose segment (reuses InvestigationAnswer's `.case-*`
-   styling + cite chips so prose here reads identically). ── */
 function CiteChip({ id, citations, onOpenCitation }) {
   const meta = citations?.[id];
   const clickable = !!(meta?.node_id && onOpenCitation);
   const kind = id.startsWith('E') ? 'telemetry' : 'fact';
   return (
     <span
-      className={`case-cite case-cite--${kind}${clickable ? ' case-cite--click' : ''}`}
+      
       onClick={clickable ? () => onOpenCitation(meta) : undefined}
       onKeyDown={clickable ? (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenCitation(meta); }
@@ -144,11 +119,11 @@ function CiteChip({ id, citations, onOpenCitation }) {
 function RichParagraph({ text, citations, onOpenCitation }) {
   const tokens = tokenizeProse(text);
   return (
-    <p className="case-p">
+    <p >
       {tokens.map((tok, i) => {
         if (tok.kind === 'text') return <span key={i}>{tok.value}</span>;
         if (tok.kind === 'bold') return <strong key={i}>{tok.value}</strong>;
-        if (tok.kind === 'when') return <time key={i} className="case-when">{tok.value}</time>;
+        if (tok.kind === 'when') return <time key={i} >{tok.value}</time>;
         if (tok.kind === 'cite') {
           return <CiteChip key={i} id={tok.id} citations={citations} onOpenCitation={onOpenCitation} />;
         }
@@ -166,36 +141,31 @@ function ProseSegment({ seg, visibleText, citations, onOpenCitation }) {
   ));
 
   if (seg.key === 'lead') {
-    return <div className="case-lead">{body}</div>;
+    return <div >{body}</div>;
   }
   if (seg.key === 'verdict') {
     return (
-      <section className="case-section case-verdict">
-        <h2 className="case-heading">{seg.title}</h2>
-        <div className="case-verdict-body">{body}</div>
+      <section >
+        <h2 >{seg.title}</h2>
+        <div >{body}</div>
       </section>
     );
   }
   return (
-    <section className="case-section">
-      <h2 className="case-heading">{seg.title}</h2>
-      <div className="case-section-body">{body}</div>
+    <section >
+      <h2 >{seg.title}</h2>
+      <div >{body}</div>
     </section>
   );
 }
 
-/* ── A woven visual cluster: one or more REAL report sections rendered
-   open (forceOpen, no accordion). It only MOUNTS once `revealed` is true
-   (streaming → the moment its segment finishes typing; history → from the
-   start), and plays ONE calm rise on mount via CSS animation (no rAF, no
-   transition-from-class race — robust). Reduced-motion → no animation. ── */
 function WovenVisual({ sections, registry, onOpenCitation, reduceMotion, staggerIndex }) {
   if (!sections.length) return null;
   const delay = reduceMotion ? 0 : Math.min(staggerIndex * STAGGER_MS, STAGGER_CAP_MS);
   return (
     <div
-      className={`iflow-visual${reduceMotion ? ' iflow-visual--still' : ' iflow-visual--rise'}`}
-      style={!reduceMotion ? { animationDelay: `${delay}ms` } : undefined}
+      
+      
     >
       {sections.map((section, i) => (
         <SectionBlock
@@ -226,7 +196,7 @@ function FullBreakdown({ sections, registry, onOpenCitation }) {
             onOpenCitation={onOpenCitation}
             onAction={() => {}}
             index={i}
-            style={{ animationDelay: `${delay}ms` }}
+            
           />
         );
       })}
@@ -234,22 +204,20 @@ function FullBreakdown({ sections, registry, onOpenCitation }) {
   );
 }
 
-/* The single quiet "Show the full breakdown" disclosure (mirrors
-   ReportView's appendix toggle styling exactly). */
 function BreakdownToggle({ children }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="report-appendix iflow-breakdown">
+    <div >
       <button
         type="button"
-        className="report-appendix-toggle"
+        
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <svg className="report-appendix-chevron" aria-hidden="true"><use href="#i-chev-right" /></svg>
+        <></>
         <span>{open ? 'Hide the full breakdown' : 'Show the full breakdown'}</span>
       </button>
-      {open && <div className="report-appendix-body">{children}</div>}
+      {open && <div >{children}</div>}
     </div>
   );
 }
@@ -382,24 +350,22 @@ export default function InvestigationFlow({
   }, [fullProse, byId, allSections]);
 
   if (!fullProse && !allSections.length) {
-    return <div className="iflow-empty">No answer to display.</div>;
+    return <div >No answer to display.</div>;
   }
 
-  // A visual cluster reveals once its anchoring segment has finished typing
-  // (in history / reduced-motion it's revealed from the start).
   const segDone = (seg) => !typing || typedLen >= (seg?.end ?? 0);
 
   let visualOrder = 0;
 
   return (
-    <div className={`iflow${typing ? ' iflow--streaming' : ''}`}>
+    <div >
       {plan.woven.map(({ seg, visuals }, i) => {
         const visibleText = typing ? typedProse.slice(seg.start, Math.min(seg.end, typedLen)) : seg.text;
         const revealVisuals = segDone(seg);
         const idx = visualOrder;
         if (visuals.length) visualOrder += 1;
         return (
-          <div className="iflow-seg" key={`${seg.key}-${i}`}>
+          <div  key={`${seg.key}-${i}`}>
             <ProseSegment
               seg={seg}
               visibleText={visibleText}
@@ -420,7 +386,7 @@ export default function InvestigationFlow({
       })}
 
       {/* Streaming caret while the prose is still typing. */}
-      {typing && typedLen < fullProse.length && <span className="streaming-cursor" />}
+      {typing && typedLen < fullProse.length && <span  />}
 
       {/* The full breakdown only mounts once the prose has fully typed. */}
       {(!typing || typedLen >= fullProse.length) && (
@@ -431,92 +397,7 @@ export default function InvestigationFlow({
         />
       )}
 
-      <style jsx>{`
-        /* ── The flow column: ONE measure / left edge shared by prose AND
-           every woven visual, so nothing reads offset. The report blocks
-           render full-bleed inside this column; their own internal rhythm
-           (rb-*) is untouched. ── */
-        .iflow {
-          display: flex;
-          flex-direction: column;
-          color: var(--ink);
-        }
-
-        /* Each segment owns its prose + the visual that follows it. The gap
-           BELOW the prose, before its visual, and BELOW the visual, before
-           the next segment, is one deliberate rhythm (--s-6 = 32px). No
-           floating voids, no cramming — the same air everywhere. */
-        .iflow-seg {
-          display: flex;
-          flex-direction: column;
-        }
-
-        /* A woven visual sits with intentional space above + below — never
-           floating in a void, never cramped against the prose. It also
-           never carries its own top hairline (it's not a report "section"
-           boundary here; whitespace is the separator). */
-        .iflow :global(.iflow-visual) {
-          margin-top: var(--s-6);
-        }
-        /* the report SectionBlock pads its top by --rb-section-gap to space
-           sections; inside the woven flow OUR margin owns the rhythm, so
-           neutralize the block's own top padding to keep spacing certain. */
-        .iflow :global(.iflow-visual > .report-section) {
-          padding-top: 0;
-        }
-        /* a second stacked section inside one cluster (kpis THEN impact)
-           keeps a comfortable, deliberate gap between the two. */
-        .iflow :global(.iflow-visual > .report-section + .report-section) {
-          padding-top: var(--s-6);
-        }
-
-        /* The prose segment that FOLLOWS a visual gets the same 32px of air
-           above it (symmetry: prose → 32 → visual → 32 → prose). */
-        .iflow-seg + .iflow-seg :global(.case-section),
-        .iflow-seg + .iflow-seg :global(.case-lead) {
-          margin-top: var(--s-6);
-        }
-        /* the very first segment hugs the top — no leading void. */
-        .iflow-seg:first-child :global(.case-lead),
-        .iflow-seg:first-child :global(.case-section) {
-          margin-top: 0;
-        }
-
-        /* ── Reveal: each cluster MOUNTS the moment its segment finishes
-           (streaming) or on first paint (history) and plays ONE calm rise —
-           the same 8px settle (--dur-3 --ease-out) the report uses, so the
-           woven visual "builds" in place. animation-delay (set inline)
-           staggers history. Reduced motion → no animation. ── */
-        .iflow :global(.iflow-visual--rise) {
-          animation: iflow-rise var(--dur-3) var(--ease-out) both;
-          will-change: opacity, transform;
-        }
-        .iflow :global(.iflow-visual--still) {
-          animation: none;
-        }
-
-        /* the breakdown toggle sits below the whole flow with the report's
-           own appendix rhythm (it brings .report-appendix). Give it the
-           flow's section air above so it's a deliberate close, not a gap. */
-        .iflow :global(.iflow-breakdown) {
-          margin-top: var(--s-6);
-        }
-
-        .iflow-empty {
-          color: var(--ink-3);
-          font-size: var(--t-sm);
-          padding: var(--s-4) 0;
-        }
-
-        @keyframes iflow-rise {
-          from { opacity: 0; transform: translateY(8px); }
-          to   { opacity: 1; transform: translateY(0); }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          .iflow :global(.iflow-visual--rise) { animation: none; }
-        }
-      `}</style>
+      <></>
     </div>
   );
 }

@@ -123,15 +123,15 @@
   }
 
   /* ---- atoms ---- */
-  function typeChip(type) { var ty = TYPE[type] || TYPE.tech; return '<span class="tchip" style="--tc:' + ty.color + '">' + ty.short + '</span>'; }
-  function prioTag(p) { var pr = PRIO[p] || PRIO.P3; return '<span class="prio" title="Priority · ' + pr.label + '"><span class="prio__dot" style="background:' + pr.color + '"></span>' + p + '</span>'; }
-  function stagePill(t) { var s = stageOf(t); return '<span class="spill"><span class="spill__dot" style="background:' + PHASE[s.phase].color + '"></span>' + esc(s.name) + '</span>'; }
-  function iniChip(key, full) { var x = INIS[key]; return '<span class="spill" title="' + esc(x.code + ' · ' + x.name) + '"><span class="spill__dot" style="background:' + x.color + '"></span>' + x.code + (full ? ' · ' + esc(x.name) : '') + '</span>'; }
+  function typeChip(type) { var ty = TYPE[type] || TYPE.tech; return '<span class="tchip">' + ty.short + '</span>'; }
+  function prioTag(p) { var pr = PRIO[p] || PRIO.P3; return '<span class="prio" title="Priority · ' + pr.label + '"><span class="prio__dot"></span>' + p + '</span>'; }
+  function stagePill(t) { var s = stageOf(t); return '<span class="spill"><span class="spill__dot"></span>' + esc(s.name) + '</span>'; }
+  function iniChip(key, full) { var x = INIS[key]; return '<span class="spill" title="' + esc(x.code + ' · ' + x.name) + '"><span class="spill__dot"></span>' + x.code + (full ? ' · ' + esc(x.name) : '') + '</span>'; }
 
   var KPI_COLOR = { total: 'var(--accent)', progress: 'var(--accent)', review: 'var(--info)', bugs: 'var(--danger)', done: 'var(--success)' };
   function kpiCell(key, l, v) {
     var on = key !== 'total' && TS.f.metric === key;
-    return '<button type="button" class="actx-kpi actx-kpi--btn' + (on ? ' is-on' : '') + '" data-kpi="' + key + '" style="--kc:' + (KPI_COLOR[key] || 'var(--text-strong)') + '" title="Show ' + esc(l.toLowerCase()) + ' in a list"><div class="actx-kpi__l">' + l + '</div><div class="actx-kpi__v">' + v + '</div></button>';
+    return '<button type="button" class="actx-kpi actx-kpi--btn' + (on ? ' is-on' : '') + '" data-kpi="' + key + '" title="Show ' + esc(l.toLowerCase()) + ' in a list"><div class="actx-kpi__l">' + l + '</div><div class="actx-kpi__v">' + v + '</div></button>';
   }
 
   /* ============================== RENDER ============================== */
@@ -172,7 +172,7 @@
       '<div class="actx-kpis">' +
         kpiCell('total', 'Tasks', c.total) + kpiCell('progress', 'In progress', c.progress) + kpiCell('review', 'In review', c.review) +
         kpiCell('bugs', 'Open bugs', c.bugs) + kpiCell('done', 'Done', c.done + ' / ' + c.total) +
-        '<div class="actx-kpi actx-kpi--prog" style="flex:none;max-width:240px"><div class="actx-kpi__l">Completion</div><div class="actx-progwrap"><div class="actx-prog"><span style="width:' + c.pct + '%"></span></div><span class="actx-kpi__pct">' + c.pct + '%</span></div></div>' +
+        '<div class="actx-kpi actx-kpi--prog"><div class="actx-kpi__l">Completion</div><div class="actx-progwrap"><div class="actx-prog"><span></span></div><span class="actx-kpi__pct">' + c.pct + '%</span></div></div>' +
       '</div>' +
     '</div>';
   }
@@ -182,9 +182,9 @@
     var ts = visible();
     if (TS.group === 'ini') return INI_ORDER.map(function (k) { return { id: k, head: iniChip(k, true), items: ts.filter(function (t) { return t.ini === k; }) }; });
     if (TS.group === 'type') return Object.keys(TYPE).map(function (k) { return { id: k, head: typeChip(k) + '<span class="kb-col__t">' + esc(TYPE[k].label) + '</span>', items: ts.filter(function (t) { return t.type === k; }) }; }).filter(function (c) { return c.items.length; });
-    if (TS.group === 'pri') return ['P1', 'P2', 'P3', 'P4'].map(function (p) { return { id: p, head: '<span class="kb-col__t"><span class="spill__dot" style="background:' + PRIO[p].color + '"></span>' + p + ' · ' + PRIO[p].label + '</span>', items: ts.filter(function (t) { return t.pri === p; }) }; }).filter(function (c) { return c.items.length; });
+    if (TS.group === 'pri') return ['P1', 'P2', 'P3', 'P4'].map(function (p) { return { id: p, head: '<span class="kb-col__t"><span class="spill__dot"></span>' + p + ' · ' + PRIO[p].label + '</span>', items: ts.filter(function (t) { return t.pri === p; }) }; }).filter(function (c) { return c.items.length; });
     /* default: stage phases */
-    return PHASE_ORDER.map(function (k) { return { id: k, drop: true, head: '<span class="kb-col__t"><span class="spill__dot" style="background:' + PHASE[k].color + '"></span>' + PHASE[k].label + '</span>', items: ts.filter(function (t) { return phaseOf(t) === k; }) }; });
+    return PHASE_ORDER.map(function (k) { return { id: k, drop: true, head: '<span class="kb-col__t"><span class="spill__dot"></span>' + PHASE[k].label + '</span>', items: ts.filter(function (t) { return phaseOf(t) === k; }) }; });
   }
   function boardView() {
     var ts = visible();
@@ -196,8 +196,8 @@
         '<div class="kb-col__body"' + (col.drop ? ' data-drop="' + col.id + '"' : '') + '>' + (items.map(function (t) { return card(t, byPhase); }).join('') || '<div class="kb-empty faint">—</div>') + '</div></div>';
     }).join('');
     var cap = TS.group === 'phase'
-      ? '<span class="faint" style="font-size:10px">stages flow left → right</span>'
-      : '<span class="faint" style="font-size:10px">grouped by ' + esc((GROUPS[TS.group] || '').toLowerCase()) + '</span>';
+      ? '<span class="faint">stages flow left → right</span>'
+      : '<span class="faint">grouped by ' + esc((GROUPS[TS.group] || '').toLowerCase()) + '</span>';
     return '<div class="kb-cap"><span class="kb-cap__l">BOARD</span><span class="kb-cap__n">' + esc(GROUPS[TS.group] || 'Stage') + '</span>' + cap + '</div>' +
       '<div class="kb"><div class="kb-cols">' + cols + '</div></div>';
   }
@@ -223,7 +223,7 @@
     var head = '<div class="lst-head"><span class="lst-c-title">Task</span><span class="lst-c-as">Initiative</span><span class="lst-c-pri">Priority</span><span class="lst-c-st">Stage</span><span class="lst-c-est">Est</span><span class="lst-c-due">Due</span></div>';
     var body = groups.map(function (g) {
       var rows = g[1].slice().sort(cmp), doneN = rows.filter(isDone).length;
-      return '<div class="lst-group"><div class="lst-group__h"><span class="lst-group__dot" style="background:' + g[2] + '"></span><span class="lst-group__t">' + g[0] + '</span><span class="lst-group__n">' + rows.length + '</span><span class="lst-group__pct faint mono">' + doneN + '/' + rows.length + ' done</span></div>' + rows.map(listRow).join('') + '</div>';
+      return '<div class="lst-group"><div class="lst-group__h"><span class="lst-group__dot"></span><span class="lst-group__t">' + g[0] + '</span><span class="lst-group__n">' + rows.length + '</span><span class="lst-group__pct faint mono">' + doneN + '/' + rows.length + ' done</span></div>' + rows.map(listRow).join('') + '</div>';
     }).join('');
     return '<div class="lst">' + head + body + '</div>';
   }
@@ -294,7 +294,7 @@
   /* ---- contextual subnav = initiative filter ---- */
   w.SUBNAV = w.SUBNAV || {};
   w.SUBNAV.tasks = function (el) {
-    function item(k, label, n, active) { return '<div class="subitem ' + (active ? 'subitem--active' : '') + '" data-tini="' + k + '"><span class="subitem__icon">' + (k ? '<span class="spill__dot" style="display:block;width:9px;height:9px;background:' + INIS[k].color + '">' + '</span>' : w.icon('star', 16)) + '</span><span class="subitem__main"><span class="subitem__t">' + esc(label) + '</span></span>' + (n != null ? '<span class="subitem__badge">' + n + '</span>' : '') + '</div>'; }
+    function item(k, label, n, active) { return '<div class="subitem ' + (active ? 'subitem--active' : '') + '" data-tini="' + k + '"><span class="subitem__icon">' + (k ? '<span class="spill__dot">' + '</span>' : w.icon('star', 16)) + '</span><span class="subitem__main"><span class="subitem__t">' + esc(label) + '</span></span>' + (n != null ? '<span class="subitem__badge">' + n + '</span>' : '') + '</div>'; }
     el.innerHTML = U.subnavShell({
       sub: 'MINE', title: mem(ME).name.split(' ')[0] + '’s tasks',
       body: '<div class="subnav__group">By initiative</div>' + item('', 'All initiatives', pool().length, TS.f.ini === '') +

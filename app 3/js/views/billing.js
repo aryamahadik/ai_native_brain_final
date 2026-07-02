@@ -137,13 +137,13 @@
           '<div class="bill__plan-id">' +
             '<div class="row gap2"><span class="eyebrow">CURRENT PLAN</span>' +
               (t.popular ? '<span class="bill__pop">Popular</span>' : '') + '</div>' +
-            '<div class="row gap2" style="align-items:center;margin-top:9px"><span class="bill__tier">' + t.name + '</span>' +
+            '<div class="row gap2"><span class="bill__tier">' + t.name + '</span>' +
               '<span class="status bill__active"><span class="dot dot--success"></span>Active</span></div>' +
             '<span class="bill__tagline">' + t.blurb + '</span>' +
           '</div>' +
           '<div class="bill__plan-price">' +
             '<div class="bill__price"><span class="bill__price-v">' + money(eff) + '</span><span class="bill__price-u">/ mo</span></div>' +
-            '<span class="mono faint" style="font-size:var(--t-2xs)">' + (annual ? 'billed annually' : 'billed monthly · USD') + '</span>' +
+            '<span class="mono faint">' + (annual ? 'billed annually' : 'billed monthly · USD') + '</span>' +
           '</div>' +
         '</div>' +
         '<div class="bill__specs">' + specs.map(function (s) {
@@ -170,7 +170,7 @@
     var t = BY[CUR];
     return '<div class="bill__box">' +
       '<div class="bill__box-head"><span class="eyebrow">USAGE &amp; CAPACITY</span><span class="grow"></span>' +
-        '<span class="mono faint" style="font-size:var(--t-xs)">Signals reset ' + RENEW_SHORT + ' · storage is cumulative</span></div>' +
+        '<span class="mono faint">Signals reset ' + RENEW_SHORT + ' · storage is cumulative</span></div>' +
       '<div class="bill__caps">' +
         cap({ label: 'Signals', used: USE.signals, incl: inclOf('signals'), unit: 'M', rate: t.sigOver, rateUnit: 'M', action: 'Overage', act: 'addsig', period: 'monthly' }) +
         cap({ label: 'Storage', used: USE.storage, incl: inclOf('storage'), added: TOPUP.storage, unit: 'GB', rate: t.stoOver, rateUnit: 'GB', action: t.stoOver != null ? 'Add storage' : 'Raise limit', act: 'addsto', period: 'alltime' }) +
@@ -202,8 +202,8 @@
     }
     return '<div class="bill__cap bill__cap--' + state + '">' +
       '<div class="bill__cap-head"><span class="bill__cap-lead"><span class="bill__cap-label">' + o.label + '</span><span class="bill__cap-tag">monthly</span></span>' +
-        '<span class="num bill__cap-num" style="color:' + col + '">' + processed + ' / ' + incl + ' M</span></div>' +
-      '<div class="usage-bar' + (over ? ' usage-bar--over' : '') + '"><div class="usage-bar__fill" style="width:' + pct + '%;background:' + col + '"></div></div>' +
+        '<span class="num bill__cap-num">' + processed + ' / ' + incl + ' M</span></div>' +
+      '<div class="usage-bar' + (over ? ' usage-bar--over' : '') + '"><div class="usage-bar__fill"></div></div>' +
       '<div class="bill__cap-foot"><span class="bill__cap-cap mono">' + foot + '</span>' +
         '<button class="btn btn--sm btn--ghost" data-cap="addsig">' + icon('bolt', 12) + o.action + '</button></div>' +
     '</div>';
@@ -247,8 +247,8 @@
     }
     return '<div class="bill__cap bill__cap--' + state + '">' +
       '<div class="bill__cap-head"><span class="bill__cap-lead"><span class="bill__cap-label">' + o.label + '</span>' + periodTag + '</span>' +
-        '<span class="num bill__cap-num" style="color:' + numCol + '">' + right + '</span></div>' +
-      '<div class="usage-bar' + (over ? ' usage-bar--over' : '') + '"><div class="usage-bar__fill" style="width:' + pct + '%;background:' + barCol + '"></div></div>' +
+        '<span class="num bill__cap-num">' + right + '</span></div>' +
+      '<div class="usage-bar' + (over ? ' usage-bar--over' : '') + '"><div class="usage-bar__fill"></div></div>' +
       '<div class="bill__cap-foot"><span class="bill__cap-cap mono">' + cap + '</span>' +
         '<button class="btn btn--sm btn--ghost" data-cap="' + o.act + '">' + icon(o.act === 'seats' ? 'team' : 'plus', 12) + o.action + '</button></div>' +
     '</div>';
@@ -257,8 +257,8 @@
   /* dedicated full-bleed invoices page (#/billing/invoices) */
   function renderInvoices(root) {
     root.innerHTML =
-      '<div class="view__pad view__pad--wide bill" style="padding-left:0;padding-right:0">' +
-        '<div class="phead" style="padding:0 30px;align-items:flex-end">' +
+      '<div class="view__pad view__pad--wide bill">' +
+        '<div class="phead">' +
           '<div class="phead__title">' +
             '<button class="bill__back" data-back>' + icon('chevLeft', 13) + 'Billing</button>' +
             '<h1>Invoices</h1>' +
@@ -271,10 +271,10 @@
         '</tr></thead><tbody>' +
           INVOICES.map(function (i) {
             return '<tr>' +
-              '<td><span class="mono" style="color:var(--text-strong)">' + i[4] + '</span></td>' +
-              '<td class="mono faint" style="font-size:var(--t-xs)">' + i[0] + '</td>' +
-              '<td style="color:var(--text-2)">' + i[1] + '</td>' +
-              '<td class="num" style="color:var(--text-strong)">' + i[2] + '</td>' +
+              '<td><span class="mono">' + i[4] + '</span></td>' +
+              '<td class="mono faint">' + i[0] + '</td>' +
+              '<td>' + i[1] + '</td>' +
+              '<td class="num">' + i[2] + '</td>' +
               '<td><span class="status"><span class="dot dot--success"></span>' + i[3] + '</span></td>' +
               '<td class="td-right"><button class="btn btn--sm btn--ghost" data-pdf="' + i[4] + '">' + icon('upload', 12) + 'PDF</button></td>' +
             '</tr>';
@@ -305,7 +305,7 @@
       '<span class="eyebrow">ESTIMATED NEXT INVOICE</span>' +
       '<div class="bill__lines">' + lines + '</div>' +
       '<div class="bill__total"><div class="col gap1"><span class="bill__total-l">Total due ' + RENEW_SHORT + '</span>' +
-        '<span class="mono faint" style="font-size:var(--t-2xs)">' + (BT.period === 'annual' ? 'next annual cycle' : 'billed on the 1st · estimate') + '</span></div>' +
+        '<span class="mono faint">' + (BT.period === 'annual' ? 'next annual cycle' : 'billed on the 1st · estimate') + '</span></div>' +
         '<span class="num bill__total-v">' + money(e.total) + '</span></div>' +
       '<p class="bill__note">On the <b>1st</b> you’re charged platform + seats for the upcoming month, plus last month’s signal &amp; storage overage.</p>' +
     '</div>';
@@ -317,8 +317,8 @@
     return '<div class="bill__box">' +
       '<div class="row between"><span class="eyebrow">PAYMENT METHOD</span><button class="btn btn--sm btn--ghost" data-update>Update</button></div>' +
       '<div class="bill__pay"><span class="bill__card-mark">VISA</span>' +
-        '<div class="col gap1"><span class="strong" style="font-size:var(--t-sm)">Visa ···· 4242</span>' +
-          '<span class="mono faint" style="font-size:var(--t-xs)">Expires 08 / 27</span></div></div>' +
+        '<div class="col gap1"><span class="strong">Visa ···· 4242</span>' +
+          '<span class="mono faint">Expires 08 / 27</span></div></div>' +
       '<div class="bill__hr"></div>' +
       '<div class="row between"><span class="eyebrow">BILLING DETAILS</span><button class="btn btn--sm btn--ghost" data-editdetails>Edit</button></div>' +
       '<div class="bill__details">' + rows.map(function (r) {
@@ -370,7 +370,7 @@
         '<span class="bill__cmp-price"><span class="num">' + money(eff) + '</span><span class="bill__cmp-u">/mo</span></span>' +
         (cur ? '<span class="bill__cmp-cur">Current plan</span>'
              : (SCHEDULED && SCHEDULED.key === t.key
-                 ? '<span class="bill__cmp-cur" style="color:var(--warn)">From ' + RENEW_SHORT + '</span>'
+                 ? '<span class="bill__cmp-cur">From ' + RENEW_SHORT + '</span>'
                  : '<button class="btn btn--sm ' + (t.price > BY[CUR].price ? 'btn--primary' : '') + '" data-pick="' + t.key + '">' + (t.price > BY[CUR].price ? 'Upgrade' : 'Downgrade') + '</button>')) +
       '</th>';
     }).join('') + '</tr>';
@@ -557,8 +557,8 @@
 
       var head = '<div class="seat-cap">' +
           '<div class="seat-cap__head"><span class="seat-cap__l">Seats in use</span>' +
-            '<span class="num seat-cap__n"' + (over ? ' style="color:var(--danger)"' : near ? ' style="color:var(--warn)"' : '') + '>' + tot + ' / ' + (unlimited ? 'Unlimited' : cap) + '</span></div>' +
-          '<div class="usage-bar' + (over ? ' usage-bar--over' : '') + '"><div class="usage-bar__fill" style="width:' + pct + '%;background:' + barCol + '"></div></div>' +
+            '<span class="num seat-cap__n"' + (over ? '' : near ? '' : '') + '>' + tot + ' / ' + (unlimited ? 'Unlimited' : cap) + '</span></div>' +
+          '<div class="usage-bar' + (over ? ' usage-bar--over' : '') + '"><div class="usage-bar__fill"></div></div>' +
           '<div class="seat-cap__foot mono">' + (unlimited ? 'No seat limit on ' + t.name : (over ? (tot - cap) + ' over your plan limit — billed as extra seats' : left + ' of ' + cap + ' seats available on ' + t.name)) + '</div>' +
         '</div>';
 

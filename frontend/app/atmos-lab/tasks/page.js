@@ -11,7 +11,7 @@ import MyTasksPage from '../../../components/tasks/MyTasksPage';
 export default function TasksPreview() {
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'auto', background: 'var(--ground)' }}>
+      <div >
         <MyTasksPage onOpenTask={(iid, taskId) => { /* eslint-disable-next-line no-console */ console.log('open task', iid, taskId); }} />
       </div>
     </AtmosProvider>

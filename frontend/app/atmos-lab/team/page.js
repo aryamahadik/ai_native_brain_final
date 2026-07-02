@@ -11,7 +11,7 @@ import TeamPage from '../../../components/team/TeamPage';
 export default function TeamPreview() {
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <TeamPage onUpgrade={() => {}} />
       </div>
     </AtmosProvider>

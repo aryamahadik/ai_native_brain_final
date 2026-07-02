@@ -1,9 +1,4 @@
 'use client';
-// Reports — re-skinned onto atmos-ui (Path A: data/state/handlers UNCHANGED, only
-// presentation swapped). Adopts app3's Reports design language: `.phead` header,
-// `.tbl` table, FileBadge, `.ini-conf` confidence, Avatar, Chip, atmos buttons; the
-// product's richer two-pane inline ReportView detail is preserved. Scoped under
-// `.atmos-ui` (structural layout containers kept in reports.css).
 import { useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from '@/lib/notify';
@@ -11,7 +6,6 @@ import { REPORTS, REPORT_AUTHORS } from '@/lib/reportsData';
 import ReportsSubnav from './ReportsSubnav';
 import reportFixture from '../../.report-fixture.json';
 import { Button, IconButton, FileBadge, Avatar, Chip, Spinner, EmptyState } from '@/components/atmos-ui';
-import './reports.css';
 
 const ReportView = dynamic(() => import('@/components/report/ReportView'), { ssr: false });
 
@@ -47,30 +41,30 @@ export default function ReportsPage() {
   const onNew = () => toast('Generating a new cited report…', { type: 'success' });
 
   return (
-    <div className="atmos-ui rp-page">
-      <div className="rp-shell">
+    <div >
+      <div >
         <ReportsSubnav filter={filter} onFilter={setFilter} onNew={onNew} />
 
-        <div className="rp-main">
-          <div className="view__pad view__pad--wide">
-            <div className="phead">
-              <div className="phead__title">
-                <div className="eyebrow">SYNTHESIS</div>
+        <div >
+          <div >
+            <div >
+              <div >
+                <div >SYNTHESIS</div>
                 <h1>Reports</h1>
-                <div className="phead__sub">
-                  <span className="num">{rows.length}</span><span>reports</span><span>·</span><span>cited &amp; downloadable</span>
+                <div >
+                  <span >{rows.length}</span><span>reports</span><span>·</span><span>cited &amp; downloadable</span>
                 </div>
               </div>
               <Button variant="accent" pill icon="spark" onClick={onNew}>New report</Button>
             </div>
 
-            <div className="rp-split">
-              <div className="rp-listpane">
-                <table className="tbl tbl--card">
+            <div >
+              <div >
+                <table >
                   <thead>
                     <tr>
                       <th>Report</th><th>Confidence</th><th>Author</th><th>Generated</th>
-                      <th className="td-right">Size</th><th />
+                      <th >Size</th><th />
                     </tr>
                   </thead>
                   <tbody>
@@ -80,37 +74,37 @@ export default function ReportsPage() {
                       return (
                         <tr
                           key={r.id}
-                          style={{ cursor: 'pointer', opacity: busy ? 0.55 : 1, background: selectedId === r.id ? 'var(--fill-2)' : undefined }}
+                          
                           onClick={() => setSelectedId(r.id)}
                         >
                           <td>
-                            <div className="row gap3">
+                            <div >
                               <FileBadge ext={r.kind} size={30} />
-                              <div className="col">
-                                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{r.title}</span>
-                                <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{r.cat.toUpperCase()} · {r.kind.toUpperCase()}</span>
+                              <div >
+                                <span  >{r.title}</span>
+                                <span  >{r.cat.toUpperCase()} · {r.kind.toUpperCase()}</span>
                               </div>
                             </div>
                           </td>
                           <td>
-                            <span className="ini-conf">
-                              <span className={`ini-conf__n ${confCls(r.conf)}`}>{r.conf.toFixed(1)}</span>
-                              <span className="faint mono" style={{ fontSize: 9 }}>R/10</span>
+                            <span >
+                              <span >{r.conf.toFixed(1)}</span>
+                              <span  >R/10</span>
                             </span>
                           </td>
                           <td>
-                            <span className="row gap2">
+                            <span >
                               <Avatar name={author.name} size="sm" />
-                              <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)' }}>{author.name.split(' ')[0]}</span>
+                              <span >{author.name.split(' ')[0]}</span>
                             </span>
                           </td>
-                          <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>
+                          <td  >
                             {r.when}
-                            {r.fresh && <Chip mono accent style={{ fontSize: 9, padding: '1px 5px', marginLeft: 6 }}>UPDATED</Chip>}
+                            {r.fresh && <Chip mono accent >UPDATED</Chip>}
                           </td>
-                          <td className="td-right td-num muted">{r.size}</td>
-                          <td className="td-right">
-                            <div className="row gap1" style={{ justifyContent: 'flex-end' }}>
+                          <td >{r.size}</td>
+                          <td >
+                            <div  >
                               <IconButton
                                 variant="ghost" size="sm"
                                 icon={busy ? <Spinner size={13} /> : 'refresh'}
@@ -128,27 +122,27 @@ export default function ReportsPage() {
                 </table>
               </div>
 
-              <div className="rp-detailpane">
+              <div >
                 {selected ? (
                   <>
-                    <div className="rp-detail-head">
+                    <div >
                       <Button variant="ghost" size="sm" icon="chevLeft" onClick={() => setSelectedId(null)}>All reports</Button>
-                      <div className="rp-detail-meta">
-                        <h2 style={{ fontSize: 'var(--t-h3)' }}>{selected.title}</h2>
-                        <div className="row gap2" style={{ marginTop: 6 }}>
+                      <div >
+                        <h2 >{selected.title}</h2>
+                        <div  >
                           <Chip mono>{selected.cat}</Chip>
-                          <span className="ini-conf">
-                            <span className={`ini-conf__n ${confCls(selected.conf)}`}>{selected.conf.toFixed(1)}</span>
-                            <span className="faint mono" style={{ fontSize: 9 }}>confidence</span>
+                          <span >
+                            <span >{selected.conf.toFixed(1)}</span>
+                            <span  >confidence</span>
                           </span>
                         </div>
                       </div>
-                      <div className="row gap1">
+                      <div >
                         <IconButton variant="ghost" size="sm" icon="refresh" title="Regenerate" onClick={() => regenerate(selected.id)} />
                         <Button size="sm" icon="upload" onClick={() => onDownload(selected)}>Download PDF</Button>
                       </div>
                     </div>
-                    <div className="rp-report-wrap">
+                    <div >
                       <ReportView report={reportFixture} leadWithProse={false} />
                     </div>
                   </>

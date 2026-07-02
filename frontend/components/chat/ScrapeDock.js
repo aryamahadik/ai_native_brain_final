@@ -28,7 +28,7 @@ const STATUS_META = {
 const trim = (s, n = 42) => { s = (s || '').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const domainOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
-function Spin({ sm }) { return <span className={`cw-sd-spin${sm ? ' cw-sd-spin--sm' : ''}`} aria-hidden="true" />; }
+function Spin({ sm }) { return <span  aria-hidden="true" />; }
 
 function LogLine({ line }) {
   // scraper lines are "HH:MM:SS  message"; split the leading timestamp out so it reads as a feed
@@ -36,9 +36,9 @@ function LogLine({ line }) {
   const time = m ? m[1] : '';
   const msg = m ? m[2] : (line || '');
   return (
-    <div className="cw-sd-log">
-      {time && <span className="cw-sd-log-t">{time}</span>}
-      <span className="cw-sd-log-m">{msg}</span>
+    <div >
+      {time && <span >{time}</span>}
+      <span >{msg}</span>
     </div>
   );
 }
@@ -48,21 +48,21 @@ function ItemCard({ it }) {
   const title = (it.title || it.name || it.heading || '').trim();
   const text = (it.text || it.body || it.content || it.review || '').trim();
   return (
-    <a className="cw-sd-item" href={it._url || undefined} target="_blank" rel="noopener noreferrer">
-      <div className="cw-sd-item-top">
-        <span className="cw-sd-item-title">{title || (text ? trim(text, 60) : 'Item')}</span>
-        {dom && <span className="cw-sd-item-dom mono">{dom}</span>}
+    <a  href={it._url || undefined} target="_blank" rel="noopener noreferrer">
+      <div >
+        <span >{title || (text ? trim(text, 60) : 'Item')}</span>
+        {dom && <span >{dom}</span>}
       </div>
-      {title && text && <div className="cw-sd-item-text">{trim(text, 150)}</div>}
+      {title && text && <div >{trim(text, 150)}</div>}
     </a>
   );
 }
 
 function Stat({ label, value }) {
   return (
-    <div className="cw-sd-stat">
-      <span className="cw-sd-stat-v mono">{value}</span>
-      <span className="cw-sd-stat-l eyebrow">{label}</span>
+    <div >
+      <span >{value}</span>
+      <span >{label}</span>
     </div>
   );
 }
@@ -123,63 +123,63 @@ export default function ScrapeDock() {
   return (
     <>
       {showChip && !open && (
-        <button className={`cw-sd-chip cw-sd-chip--${meta.cls}`} onClick={() => setOpen(true)} title="Open the web scrape">
-          <span className="cw-sd-chip-ic">{running ? <Spin /> : <Icon name="globe" size={15} />}</span>
-          <span className="cw-sd-chip-main">
-            <span className="cw-sd-chip-title">Web scrape{running ? ' · running' : ` · ${meta.label.toLowerCase()}`}</span>
-            <span className="cw-sd-chip-sub mono">{query ? trim(query, 30) : 'web data'} · {itemCount} items</span>
+        <button  onClick={() => setOpen(true)} title="Open the web scrape">
+          <span >{running ? <Spin /> : <Icon name="globe" size={15} />}</span>
+          <span >
+            <span >Web scrape{running ? ' · running' : ` · ${meta.label.toLowerCase()}`}</span>
+            <span >{query ? trim(query, 30) : 'web data'} · {itemCount} items</span>
           </span>
-          <span className="cw-sd-chip-exp" aria-hidden="true">
+          <span  aria-hidden="true">
             <Icon name="arrowR" size={14} />
           </span>
           {finished && (
-            <span className="cw-sd-chip-x" role="button" aria-label="Dismiss"
+            <span  role="button" aria-label="Dismiss"
               onClick={(e) => { e.stopPropagation(); setDismissed(true); }}>×</span>
           )}
         </button>
       )}
 
       {open && (
-        <aside className="cw-sd-panel" role="complementary" aria-label="Web scrape">
-          <header className="cw-sd-head">
-            <div className="cw-sd-head-l">
-              <span className={`cw-sd-badge cw-sd-badge--${meta.cls}`}>{running && <Spin sm />}{meta.label}</span>
-              <span className="cw-sd-head-title">Web scrape</span>
+        <aside  role="complementary" aria-label="Web scrape">
+          <header >
+            <div >
+              <span >{running && <Spin sm />}{meta.label}</span>
+              <span >Web scrape</span>
             </div>
-            <div className="cw-sd-head-r">
-              {running && <button className="cw-sd-stopbtn" onClick={() => { stopScrape().catch(() => {}); }}>Stop</button>}
-              <button className="cw-sd-icon" onClick={() => setOpen(false)} aria-label="Collapse panel" title="Collapse">
+            <div >
+              {running && <button  onClick={() => { stopScrape().catch(() => {}); }}>Stop</button>}
+              <button  onClick={() => setOpen(false)} aria-label="Collapse panel" title="Collapse">
                 <Icon name="collapse" size={15} />
               </button>
             </div>
           </header>
 
-          {query && <div className="cw-sd-query">“{query}”</div>}
-          {status === 'error' && st?.error && <div className="cw-sd-err">{st.error}</div>}
+          {query && <div >“{query}”</div>}
+          {status === 'error' && st?.error && <div >{st.error}</div>}
 
-          <div className="cw-sd-stats">
+          <div >
             <Stat label="Status" value={meta.label} />
             <Stat label="Pages" value={pageCount} />
             <Stat label="Items" value={itemCount} />
           </div>
 
-          <div className="cw-sd-sec">
-            <span className="cw-sd-sec-lbl eyebrow">Live activity</span>
-            {running && <span className="cw-sd-live"><Spin sm /> streaming</span>}
+          <div >
+            <span >Live activity</span>
+            {running && <span ><Spin sm /> streaming</span>}
           </div>
-          <div className="cw-sd-logs" ref={logRef}>
+          <div  ref={logRef}>
             {logs.length === 0
-              ? <div className="cw-sd-empty">{running ? 'Waiting for the scraper to report…' : 'No activity logged.'}</div>
+              ? <div >{running ? 'Waiting for the scraper to report…' : 'No activity logged.'}</div>
               : logs.slice(-300).map((l, i) => <LogLine key={i} line={l} />)}
           </div>
 
           {items.length > 0 && (
             <>
-              <div className="cw-sd-sec">
-                <span className="cw-sd-sec-lbl eyebrow">Scraped data</span>
-                <span className="cw-sd-count mono">{itemCount}</span>
+              <div >
+                <span >Scraped data</span>
+                <span >{itemCount}</span>
               </div>
-              <div className="cw-sd-items">
+              <div >
                 {items.slice(-40).reverse().map((it, i) => <ItemCard key={i} it={it} />)}
               </div>
             </>

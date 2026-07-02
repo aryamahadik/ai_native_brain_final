@@ -72,42 +72,42 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
   const doDelete = async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(occ); };
 
   return (
-    <div className="cal-evpop-scrim" onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
-      <div className="cal-evpop" role="dialog" aria-label="Event">
-        <div className="cal-evpop-top">
+    <div  onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
+      <div  role="dialog" aria-label="Event">
+        <div >
           {amOrg ? (
-            <div className="cal-evpop-acts">
+            <div >
               <IconButton variant="ghost" size="sm" icon="edit" onClick={() => onEdit(occ)} aria-label="Edit" />
               <IconButton variant="ghost" size="sm" icon="trash" onClick={doDelete} aria-label="Delete" />
             </div>
-          ) : <span className="cal-evpop-kind">{amGuest ? 'Invitation' : 'Event'}</span>}
+          ) : <span >{amGuest ? 'Invitation' : 'Event'}</span>}
           <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
         </div>
 
-        <div className="cal-evpop-body">
-          <div className="cal-evpop-title"><span className="cal-dot" style={{ background: occ.color }} /><h3>{occ.title || '(no title)'}</h3></div>
-          <div className="cal-evpop-time">{dateLabel}<br />{timeLabel}</div>
+        <div >
+          <div ><span   /><h3>{occ.title || '(no title)'}</h3></div>
+          <div >{dateLabel}<br />{timeLabel}</div>
 
           {canJoin ? (
-            <Button size="sm" variant="accent" icon="video" style={{ alignSelf: 'flex-start' }} onClick={() => { openMeeting(occ.id); onClose(); }}>{occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
+            <Button size="sm" variant="accent" icon="video"  onClick={() => { openMeeting(occ.id); onClose(); }}>{occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
           ) : ended ? (
-            <div className="cal-evpop-hint">{occ.ended_reason === 'not_started'
+            <div >{occ.ended_reason === 'not_started'
               ? 'This meeting wasn’t held in time.'
               : 'This meeting has ended.'}</div>
           ) : mustRespond ? (
-            <div className="cal-evpop-hint">Respond <b>Yes</b> below to get the join link when it’s time.</div>
+            <div >Respond <b>Yes</b> below to get the join link when it’s time.</div>
           ) : null}
 
           {/* ORGANIZER: pending proposed times → accept (reschedules for everyone) / decline */}
           {amOrg && pendingProps.length ? (
-            <div className="cal-prop-block">
-              <div className="cal-prop-hd">Proposed times</div>
-              <div className="cal-prop-tip">Open one in the calendar to see it against everyone’s schedule — then accept or decline there.</div>
+            <div >
+              <div >Proposed times</div>
+              <div >Open one in the calendar to see it against everyone’s schedule — then accept or decline there.</div>
               {pendingProps.map((p) => (
-                <div className="cal-prop-card" key={p.id}>
-                  <div className="cal-prop-info">
-                    <span className="cal-prop-by">{p.by_name || 'A guest'} proposed</span>
-                    <span className="cal-prop-when">{fmtProp(p)}</span>
+                <div  key={p.id}>
+                  <div >
+                    <span >{p.by_name || 'A guest'} proposed</span>
+                    <span >{fmtProp(p)}</span>
                   </div>
                   <Button size="sm" icon="calendar" onClick={() => onViewProposal(occ, p)}>View in calendar</Button>
                 </div>
@@ -117,11 +117,11 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
 
           {/* Going? — only an invited guest responds */}
           {amGuest && !amOrg ? (
-            <div className="cal-rsvp">
-              <span className="cal-rsvp-q">Going?</span>
-              <div className="cal-rsvp-btns">
+            <div >
+              <span >Going?</span>
+              <div >
                 {[['accepted', 'Yes'], ['declined', 'No'], ['maybe', 'Maybe']].map(([st, lbl]) => (
-                  <button type="button" key={st} className={`cal-rsvp-btn${myStatus === st ? ` on ${st}` : ''}`} onClick={() => onRsvp(occ.id, st)}>{lbl}</button>
+                  <button type="button" key={st}  onClick={() => onRsvp(occ.id, st)}>{lbl}</button>
                 ))}
               </div>
             </div>
@@ -130,28 +130,28 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
           {/* GUEST: propose a new time → opens the calendar compose directly (pick time + see everyone's
               conflicts in the left panel). No intermediate form. */}
           {canPropose ? (
-            <div className="cal-prop-block">
-              {myPending ? <div className="cal-prop-mine">You proposed <b>{fmtProp(myPending)}</b> — waiting for the organizer.</div> : null}
-              <Button size="sm" icon="clock" style={{ alignSelf: 'flex-start' }} onClick={() => onProposeOnCalendar(occ)}>{myPending ? 'Propose a different time' : 'Propose a new time'}</Button>
+            <div >
+              {myPending ? <div >You proposed <b>{fmtProp(myPending)}</b> — waiting for the organizer.</div> : null}
+              <Button size="sm" icon="clock"  onClick={() => onProposeOnCalendar(occ)}>{myPending ? 'Propose a different time' : 'Propose a new time'}</Button>
             </div>
           ) : null}
 
-          {occ.location ? <div className="cal-sched-readrow"><span className="cal-sched-readlbl">Location</span><span>{occ.location}</span></div> : null}
+          {occ.location ? <div ><span >Location</span><span>{occ.location}</span></div> : null}
 
           {attendees.length ? (
-            <div className="cal-guests-block">
-              <div className="cal-guests-sum">{attendees.length} guest{attendees.length > 1 ? 's' : ''}{(counts.accepted || counts.declined || counts.maybe) ? ` · ${counts.accepted || 0} yes${counts.declined ? ` · ${counts.declined} no` : ''}${counts.maybe ? ` · ${counts.maybe} maybe` : ''}` : ''}</div>
+            <div >
+              <div >{attendees.length} guest{attendees.length > 1 ? 's' : ''}{(counts.accepted || counts.declined || counts.maybe) ? ` · ${counts.accepted || 0} yes${counts.declined ? ` · ${counts.declined} no` : ''}${counts.maybe ? ` · ${counts.maybe} maybe` : ''}` : ''}</div>
               {attendees.map((a) => {
                 const b = BADGE[statusOf(a)];
                 return (
-                  <div className="cal-guest-line" key={a.id}>
-                    <span className="cal-guest-av-wrap">
+                  <div  key={a.id}>
+                    <span >
                       <UserAvatar user={{ id: a.id, name: a.name, email: a.email, avatar: (byId.get(a.id) || {}).avatar }} size={24} />
-                      {b ? <span className="cal-guest-badge" style={{ background: b.bg }}><svg viewBox="0 0 16 16" width="9" height="9" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={b.d} /></svg></span> : null}
+                      {b ? <span  ><></></span> : null}
                     </span>
-                    <span className="cal-guest-info">
-                      <span className="cal-guest-nm">{a.name || a.email || 'Member'}{a.id === me ? ' (you)' : ''}</span>
-                      <span className="cal-guest-rl">{a.role === 'organizer' ? 'Organizer' : (a.role === 'required' ? 'Required' : 'Optional')}</span>
+                    <span >
+                      <span >{a.name || a.email || 'Member'}{a.id === me ? ' (you)' : ''}</span>
+                      <span >{a.role === 'organizer' ? 'Organizer' : (a.role === 'required' ? 'Required' : 'Optional')}</span>
                     </span>
                   </div>
                 );
@@ -159,11 +159,11 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
             </div>
           ) : null}
 
-          {occ.description ? <div className="cal-sched-readrow"><span className="cal-sched-readlbl">Notes</span><span style={{ whiteSpace: 'pre-wrap' }}>{occ.description}</span></div> : null}
+          {occ.description ? <div ><span >Notes</span><span >{occ.description}</span></div> : null}
           {Array.isArray(occ.notifications) && occ.notifications.length ? (
-            <div className="cal-sched-readrow"><span className="cal-sched-readlbl">Reminder</span><span>{occ.notifications.map((n) => `${n.minutes} min before`).join(' · ')}</span></div>
+            <div ><span >Reminder</span><span>{occ.notifications.map((n) => `${n.minutes} min before`).join(' · ')}</span></div>
           ) : null}
-          {(occ.organizer || {}).name ? <div className="cal-sched-readrow"><span className="cal-sched-readlbl">Calendar</span><span>{occ.organizer.name}</span></div> : null}
+          {(occ.organizer || {}).name ? <div ><span >Calendar</span><span>{occ.organizer.name}</span></div> : null}
         </div>
       </div>
     </div>

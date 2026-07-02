@@ -43,12 +43,12 @@
           return '<div class="ptile" data-prod="' + esc(p) + '" role="button" tabindex="0">' +
             '<div class="ptile__art" data-mg="' + artFor(p, i) + '"></div>' +
             '<div class="ptile__body">' +
-              '<div class="ptile__top"><div class="col gap1" style="min-width:0"><span class="ptile__name">' + esc(p) + '</span><span class="ptile__tag"><span class="ent-code">' + prodCode(p) + '</span> · ' + esc(tagFor(p)) + '</span></div>' +
-                '<span class="status none" style="font-size:var(--t-xs);flex:none"><span class="dot dot--' + (m[1] === 'healthy' ? 'success' : 'warn') + '"></span>' + m[1] + '</span></div>' +
-              '<div class="ptile__foot"><span class="row gap2">' + U.avatar(owner.name, { cls: 'avatar--sm' }) + '<span class="faint" style="font-size:var(--t-xs)">' + esc(owner.name.split(' ')[0]) + '</span></span>' +
+              '<div class="ptile__top"><div class="col gap1"><span class="ptile__name">' + esc(p) + '</span><span class="ptile__tag"><span class="ent-code">' + prodCode(p) + '</span> · ' + esc(tagFor(p)) + '</span></div>' +
+                '<span class="status none"><span class="dot dot--' + (m[1] === 'healthy' ? 'success' : 'warn') + '"></span>' + m[1] + '</span></div>' +
+              '<div class="ptile__foot"><span class="row gap2">' + U.avatar(owner.name, { cls: 'avatar--sm' }) + '<span class="faint">' + esc(owner.name.split(' ')[0]) + '</span></span>' +
                 '<span class="ptile__stats"><b class="strong">' + st.inits.length + '</b> init · <b class="strong">' + fmtSig(st.sig) + '</b> sig · <b class="strong">' + st.avg.toFixed(2) + '</b></span></div>' +
             '</div></div>';
-        }).join('') + '</div>' : '<div class="empty" style="padding:60px 0;text-align:center"><div class="faint">No products match this filter.</div></div>') +
+        }).join('') + '</div>' : '<div class="empty"><div class="faint">No products match this filter.</div></div>') +
       '</div>';
     U.$$('.ptile[data-prod]', root).forEach(function (t) { t.addEventListener('click', function () { PT.sel = this.getAttribute('data-prod'); PT.tab = 'overview'; PT.setPane = 'general'; render(root); syncSub(); }); });
     U.$('[data-newprod]', root) && U.$('[data-newprod]', root).addEventListener('click', newProductModal);
@@ -59,10 +59,10 @@
     var m = pmeta(p), owner = S.member(m[0]);
     root.innerHTML =
       '<div class="view__pad view__pad--wide">' +
-        '<button class="btn btn--sm btn--ghost" data-back style="margin-bottom:14px;padding-left:6px">' + w.icon('chevLeft', 14) + 'All products</button>' +
+        '<button class="btn btn--sm btn--ghost" data-back>' + w.icon('chevLeft', 14) + 'All products</button>' +
         '<div class="phead"><div class="phead__title"><div class="eyebrow">PRODUCT · ' + prodCode(p) + '</div><h1>' + esc(p) + '</h1>' +
           '<div class="phead__sub"><span class="status"><span class="dot dot--' + (m[1] === 'healthy' ? 'success' : 'warn') + '"></span>' + m[1] + '</span><span>·</span><span class="row gap2">' + U.avatar(owner.name, { cls: 'avatar--sm' }) + 'owner ' + esc(owner.name) + '</span></div>' +
-          (DESC[p] ? '<p class="faint" style="font-size:var(--t-sm);margin-top:8px;max-width:560px">' + esc(DESC[p]) + '</p>' : '') + '</div>' +
+          (DESC[p] ? '<p class="faint">' + esc(DESC[p]) + '</p>' : '') + '</div>' +
           '<div class="row gap2"><button class="btn btn--accent btn--pill" data-new>' + w.icon('plus', 14) + 'New initiative</button></div></div>' +
         '<div class="tabs ptabs">' +
           [['overview', 'Overview', ''], ['settings', 'Settings', 'settings']].map(function (t) {
@@ -85,16 +85,16 @@
     var st = pstats(p);
     body.innerHTML =
       '<div class="pdetail-hero"><div class="ptile__art ptile__art--banner" data-mg="' + artFor(p, 0) + '"></div></div>' +
-      '<div class="kpis" style="margin:18px 0">' +
+      '<div class="kpis">' +
         '<div class="kpi"><span class="kpi__l">Active initiatives</span><span class="kpi__v">' + String(inits.length).padStart(2, '0') + '</span></div>' +
         '<div class="kpi"><span class="kpi__l">Captured signals</span><span class="kpi__v kpi__v--accent">' + fmtSig(st.sig) + '</span></div>' +
         '<div class="kpi"><span class="kpi__l">Avg confidence</span><span class="kpi__v">' + st.avg.toFixed(2) + '</span></div>' +
         '<div class="kpi"><span class="kpi__l">Decision-ready</span><span class="kpi__v">' + String(st.ready).padStart(2, '0') + '</span></div>' +
       '</div>' +
-        '<div class="block"><div class="block__head"><h3 style="font-size:var(--t-subtitle)">Initiatives</h3><span class="tab__count">' + inits.length + '</span></div>' +
+        '<div class="block"><div class="block__head"><h3>Initiatives</h3><span class="tab__count">' + inits.length + '</span></div>' +
           (inits.length ? '<div class="ini-box"><table class="ini-tbl"><tbody>' + inits.map(function (it) {
-            return '<tr data-open="' + it.id + '" style="cursor:pointer"><td><div class="ini-name"><span class="ini-name__t">' + esc(it.name) + '</span><span class="ini-name__m">' + (it.type === 'Problem' ? '<span class="dot dot--danger"></span>' : '<span class="dot dot--info"></span>') + esc(it.type) + ' · ' + esc(it.stage) + '</span></div></td><td style="width:110px">' + U.ladder(it.stageIdx, 5, true) + '</td><td class="td-right" style="width:84px"><span class="ini-conf__n ' + (it.conf >= .7 ? 'ini-conf__n--ready' : it.conf < .5 ? 'ini-conf__n--low' : '') + '">' + it.conf.toFixed(2) + '</span></td></tr>';
-          }).join('') + '</tbody></table></div>' : '<div class="empty" style="padding:32px"><p>No active initiatives for this product yet.</p></div>') + '</div>';
+            return '<tr data-open="' + it.id + '"><td><div class="ini-name"><span class="ini-name__t">' + esc(it.name) + '</span><span class="ini-name__m">' + (it.type === 'Problem' ? '<span class="dot dot--danger"></span>' : '<span class="dot dot--info"></span>') + esc(it.type) + ' · ' + esc(it.stage) + '</span></div></td><td>' + U.ladder(it.stageIdx, 5, true) + '</td><td class="td-right"><span class="ini-conf__n ' + (it.conf >= .7 ? 'ini-conf__n--ready' : it.conf < .5 ? 'ini-conf__n--low' : '') + '">' + it.conf.toFixed(2) + '</span></td></tr>';
+          }).join('') + '</tbody></table></div>' : '<div class="empty"><p>No active initiatives for this product yet.</p></div>') + '</div>';
     U.$$('[data-open]', body).forEach(function (r) { r.addEventListener('click', function () { location.hash = '#/initiatives/' + this.getAttribute('data-open'); }); });
     mountArt(body);
   }
@@ -105,7 +105,7 @@
     S.state.initiatives.forEach(function (i) { if (i.product === p && !i.archived && i.owner && ids.indexOf(i.owner) < 0) ids.push(i.owner); });
     return ids.map(function (id) { return S.member(id); }).filter(Boolean);
   }
-  function setHead(t, d) { return '<div class="pset-head"><h2>' + esc(t) + '</h2>' + (d ? '<p class="faint" style="font-size:var(--t-sm);margin-top:4px;max-width:580px;line-height:1.5">' + esc(d) + '</p>' : '') + '</div>'; }
+  function setHead(t, d) { return '<div class="pset-head"><h2>' + esc(t) + '</h2>' + (d ? '<p class="faint">' + esc(d) + '</p>' : '') + '</div>'; }
 
   function renderSettings(body, p, root) {
     var FEATURES = [['general', 'settings', 'General'], ['workflows', 'node', 'Workflows'], ['sources', 'bolt', 'Signal sources'], ['members', 'team', 'Members'], ['danger', 'flag', 'Danger zone']];
@@ -134,14 +134,14 @@
   function setGeneral(host, p, root) {
     var m = pmeta(p); GEN.owner = m[0]; GEN.health = m[1];
     host.innerHTML = setHead('General', 'Identity and ownership for this product. Renaming it updates every linked initiative.') +
-      '<div class="set-sec"><div class="set-sec__head"><h3 style="font-size:var(--t-subtitle)">Details</h3></div>' +
+      '<div class="set-sec"><div class="set-sec__head"><h3>Details</h3></div>' +
         '<div class="field"><span class="label">Product name</span><input class="input" data-g="name" value="' + esc(p) + '"></div>' +
-        '<div class="row gap3" style="margin-top:12px"><div class="field grow"><span class="label">Owner</span>' +
+        '<div class="row gap3"><div class="field grow"><span class="label">Owner</span>' +
           U.dd({ value: m[0], placeholder: 'Owner', options: S.state.members.map(function (mm) { return { value: mm.id, label: mm.name, avatar: mm.name, sub: mm.role }; }), onChange: function (v) { GEN.owner = v; }, width: 170 }) + '</div>' +
           '<div class="field grow"><span class="label">Health</span>' +
           U.dd({ value: m[1], options: [{ value: 'healthy', label: 'Healthy', dot: 'var(--success)' }, { value: 'at risk', label: 'At risk', dot: 'var(--warn)' }], onChange: function (v) { GEN.health = v; }, width: 150 }) + '</div></div>' +
-        '<div class="field" style="margin-top:12px"><span class="label">Description</span><textarea class="textarea" data-g="desc" rows="3" placeholder="What this product covers">' + esc(DESC[p] || '') + '</textarea></div>' +
-        '<div class="row between" style="margin-top:16px;align-items:center"><span class="faint mono" style="font-size:var(--t-xs)">' + prodCode(p) + '</span><button class="btn btn--accent btn--pill" data-gsave>' + w.icon('check', 14) + 'Save changes</button></div>' +
+        '<div class="field"><span class="label">Description</span><textarea class="textarea" data-g="desc" rows="3" placeholder="What this product covers">' + esc(DESC[p] || '') + '</textarea></div>' +
+        '<div class="row between"><span class="faint mono">' + prodCode(p) + '</span><button class="btn btn--accent btn--pill" data-gsave>' + w.icon('check', 14) + 'Save changes</button></div>' +
       '</div>';
     U.$('[data-gsave]', host) && U.$('[data-gsave]', host).addEventListener('click', function () { saveGeneral(p, root); });
   }
@@ -166,7 +166,7 @@
 
   function setWorkflows(host, p, body) {
     host.innerHTML = setHead('Workflows', 'The states each initiative in this product moves work through — a state can branch to multiple next states. Every initiative’s Act board follows what you set here.') +
-      '<div class="seg seg--box" style="margin-bottom:16px">' +
+      '<div class="seg seg--box">' +
         [['flows', 'Workflows'], ['templates', 'Templates'], ['official', 'Official']].map(function (t) { return '<button class="seg__item' + (PT.wfTab === t[0] ? ' seg__item--active' : '') + '" data-wftab="' + t[0] + '">' + t[1] + '</button>'; }).join('') +
       '</div><div data-wfhost></div>';
     U.$$('[data-wftab]', host).forEach(function (b) { b.addEventListener('click', function () { PT.wfTab = this.getAttribute('data-wftab'); setWorkflows(host, p, body); }); });
@@ -180,12 +180,12 @@
   function setSources(host, p) {
     var SRC = [['Stripe', 42, 'Payments & checkout events'], ['Sentry', 31, 'Errors & performance traces'], ['Support', 18, 'Tickets & conversations'], ['Datadog', 9, 'Infra & uptime metrics']];
     host.innerHTML = setHead('Signal sources', 'Connected systems feeding signals into this product. Weights reflect each source’s share of captured signal.') +
-      '<div class="set-sec"><div class="set-sec__head"><h3 style="font-size:var(--t-subtitle)">Connected</h3></div>' +
+      '<div class="set-sec"><div class="set-sec__head"><h3>Connected</h3></div>' +
         SRC.map(function (s, i) {
-          return '<div class="set-row"><div class="row gap3" style="min-width:0"><span style="flex:none">' + U.brandLogo(s[0], 20) + '</span><div class="col gap1" style="min-width:0"><span class="strong" style="font-size:var(--t-sm)">' + esc(s[0]) + '</span><span class="faint" style="font-size:var(--t-xs)">' + esc(s[2]) + '</span></div></div>' +
-            '<div class="row gap3" style="align-items:center;flex:none"><div class="bar" style="width:120px"><div class="bar__fill" style="width:' + s[1] + '%;background:' + (i === 0 ? 'var(--accent)' : 'var(--text-3)') + '"></div></div><span class="mono faint" style="font-size:var(--t-xs);width:34px;text-align:right">' + s[1] + '%</span></div></div>';
+          return '<div class="set-row"><div class="row gap3"><span>' + U.brandLogo(s[0], 20) + '</span><div class="col gap1"><span class="strong">' + esc(s[0]) + '</span><span class="faint">' + esc(s[2]) + '</span></div></div>' +
+            '<div class="row gap3"><div class="bar"><div class="bar__fill"></div></div><span class="mono faint">' + s[1] + '%</span></div></div>';
         }).join('') +
-        '<div style="margin-top:14px"><button class="btn btn--pill" data-connect>' + w.icon('plus', 14) + 'Connect source</button></div>' +
+        '<div><button class="btn btn--pill" data-connect>' + w.icon('plus', 14) + 'Connect source</button></div>' +
       '</div>';
     U.$('[data-connect]', host) && U.$('[data-connect]', host).addEventListener('click', function () { location.hash = '#/integrations'; });
   }
@@ -193,26 +193,26 @@
   function setMembers(host, p) {
     var mem = membersOf(p), ownerId = pmeta(p)[0];
     host.innerHTML = setHead('Members', 'People with access to this product, drawn from its owner and initiative leads.') +
-      '<div class="set-sec"><div class="set-sec__head"><h3 style="font-size:var(--t-subtitle)">Team</h3></div>' +
+      '<div class="set-sec"><div class="set-sec__head"><h3>Team</h3></div>' +
         mem.map(function (mm) {
-          return '<div class="set-row"><div class="row gap3" style="min-width:0">' + U.avatar(mm.name, { cls: 'avatar--sm' }) + '<div class="col gap1" style="min-width:0"><span class="strong" style="font-size:var(--t-sm)">' + esc(mm.name) + '</span><span class="faint" style="font-size:var(--t-xs)">' + esc(mm.title || mm.role) + '</span></div></div>' +
+          return '<div class="set-row"><div class="row gap3">' + U.avatar(mm.name, { cls: 'avatar--sm' }) + '<div class="col gap1"><span class="strong">' + esc(mm.name) + '</span><span class="faint">' + esc(mm.title || mm.role) + '</span></div></div>' +
             '<span class="chip">' + (mm.id === ownerId ? 'Owner' : esc(mm.perm || 'Member')) + '</span></div>';
         }).join('') +
-        '<div style="margin-top:14px"><button class="btn btn--pill" data-invite>' + w.icon('plus', 14) + 'Add member</button></div>' +
+        '<div><button class="btn btn--pill" data-invite>' + w.icon('plus', 14) + 'Add member</button></div>' +
       '</div>';
     U.$('[data-invite]', host) && U.$('[data-invite]', host).addEventListener('click', function () { location.hash = '#/team'; });
   }
 
   function setDanger(host, p, root) {
     host.innerHTML = setHead('Danger zone', 'Irreversible actions for this product.') +
-      '<div class="card card--danger card--pad"><div class="row between" style="align-items:center;gap:16px"><div class="col gap1" style="min-width:0"><span class="strong" style="color:var(--danger)">Delete product</span><span class="faint" style="font-size:var(--t-xs)">Removes ' + esc(p) + ' from the catalog. Linked initiatives are unlinked. This can’t be undone.</span></div><button class="btn btn--danger btn--pill" data-deletep style="flex:none">' + w.icon('trash', 14) + 'Delete product</button></div></div>';
+      '<div class="card card--danger card--pad"><div class="row between"><div class="col gap1"><span class="strong">Delete product</span><span class="faint">Removes ' + esc(p) + ' from the catalog. Linked initiatives are unlinked. This can’t be undone.</span></div><button class="btn btn--danger btn--pill" data-deletep>' + w.icon('trash', 14) + 'Delete product</button></div></div>';
     U.$('[data-deletep]', host) && U.$('[data-deletep]', host).addEventListener('click', function () { deleteProduct(p); });
   }
 
   function deleteProduct(p) {
     var n = S.state.initiatives.filter(function (i) { return i.product === p && !i.archived; }).length;
     U.modal({ eyebrow: 'DELETE PRODUCT', title: 'Delete ' + p + '?',
-      body: '<p class="faint" style="font-size:var(--t-sm)">This removes the product from the catalog' + (n ? '. Its <b class="strong">' + n + '</b> active initiative' + (n > 1 ? 's' : '') + ' will be unlinked from a product' : '') + '. This can\'t be undone.</p>',
+      body: '<p class="faint">This removes the product from the catalog' + (n ? '. Its <b class="strong">' + n + '</b> active initiative' + (n > 1 ? 's' : '') + ' will be unlinked from a product' : '') + '. This can\'t be undone.</p>',
       foot: [U.el('<button class="btn btn--pill" data-close>Cancel</button>'), (function () {
         var b = U.el('<button class="btn btn--danger btn--pill">' + w.icon('trash', 14) + 'Delete product</button>');
         b.addEventListener('click', function () {

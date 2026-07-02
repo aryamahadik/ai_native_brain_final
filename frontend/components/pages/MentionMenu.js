@@ -28,14 +28,14 @@ export default function MentionMenu({ state, onPick, onClose }) {
   const top = Math.min((r.bottom || 80) + 4, (typeof window !== 'undefined' ? window.innerHeight : 800) - 60 - filtered.length * 42);
   const left = Math.min(r.left || 40, (typeof window !== 'undefined' ? window.innerWidth : 800) - 268);
   return (
-    <div className="pg-mention" style={{ top: Math.max(8, top), left: Math.max(8, left) }}>
-      <div className="pg-mention-hd">Mention a teammate</div>
+    <div  >
+      <div >Mention a teammate</div>
       {filtered.map((m) => (
-        <button type="button" key={m.id} className="pg-mention-item" onMouseDown={(e) => { e.preventDefault(); onPick(m); }}>
-          <Avatar id={m.avatar} seed={m.email || m.id} size={28} className="pg-mention-av" />
-          <span className="pg-mention-main">
-            <span className="pg-mention-name">{m.name}{m.is_me ? ' (you)' : ''}</span>
-            {m.email ? <span className="pg-mention-email">{m.email}</span> : null}
+        <button type="button" key={m.id}  onMouseDown={(e) => { e.preventDefault(); onPick(m); }}>
+          <Avatar id={m.avatar} seed={m.email || m.id} size={28}  />
+          <span >
+            <span >{m.name}{m.is_me ? ' (you)' : ''}</span>
+            {m.email ? <span >{m.email}</span> : null}
           </span>
         </button>
       ))}

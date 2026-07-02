@@ -1,8 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import './Onboarding.css';
-import './ProfileSetup.css';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import IdentityGrid from '@/components/identity/IdentityGrid';
 import { Avatar, resolveAvatarId } from '@/lib/avatars';
@@ -43,102 +41,100 @@ export default function ProfileSetup({ user, onCompleted, onLogout }) {
   }
 
   return (
-    <div className="onb-shell">
+    <div >
       {/* ── LEFT: dark brand rail with the boxy stepper ───────────────────── */}
-      <aside className="onb-rail" aria-hidden="true">
-        <div className="onb-rail-grid" />
-        <div className="onb-rail-top">
-          <span className="onb-rail-wordmark">Atmosphor</span>
-          <span className="onb-rail-tag">Setup</span>
+      <aside  aria-hidden="true">
+        <div  />
+        <div >
+          <span >Atmosphor</span>
+          <span >Setup</span>
         </div>
-        <div className="onb-rail-body">
-          <p className="onb-rail-kicker">[ your profile ]</p>
-          <h2 className="onb-rail-head">Put a face<br />to your name.</h2>
-          <ol className="onb-steps">
-            <li className="onb-step is-done">
-              <span className="onb-step-dot"><svg viewBox="0 0 24 24" width="13" height="13"><use href="#i-check" /></svg></span>
-              <span className="onb-step-text"><b>Account</b><em>Signed in</em></span>
+        <div >
+          <p >[ your profile ]</p>
+          <h2 >Put a face<br />to your name.</h2>
+          <ol >
+            <li >
+              <span ><></></span>
+              <span ><b>Account</b><em>Signed in</em></span>
             </li>
-            <li className="onb-step is-active">
-              <span className="onb-step-dot">2</span>
-              <span className="onb-step-text"><b>Your profile</b><em>Name &amp; avatar</em></span>
+            <li >
+              <span >2</span>
+              <span ><b>Your profile</b><em>Name &amp; avatar</em></span>
             </li>
-            <li className="onb-step">
-              <span className="onb-step-dot">3</span>
-              <span className="onb-step-text"><b>Workspace</b><em>Create or join</em></span>
+            <li >
+              <span >3</span>
+              <span ><b>Workspace</b><em>Create or join</em></span>
             </li>
           </ol>
         </div>
-        <div className="onb-rail-foot">
-          <span>Seen by teammates</span><span className="onb-rail-foot-sep" />
+        <div >
+          <span>Seen by teammates</span><span  />
           <span>Change anytime</span>
         </div>
       </aside>
 
       {/* ── RIGHT: the profile form column ─────────────────────────────────── */}
-      <main className="onb-formcol">
-        <div className="onb-card">
-          <div className="onb-brand"><AtmosphorLogo height={28} /></div>
+      <main >
+        <div >
+          <div ><AtmosphorLogo height={28} /></div>
 
-          <header className="onb-head">
-            <span className="onb-eyebrow">Your profile</span>
-            <h1 className="onb-title">Set up your profile</h1>
-            <p className="onb-sub">
+          <header >
+            <span >Your profile</span>
+            <h1 >Set up your profile</h1>
+            <p >
               {user?.name ? `Almost there, ${user.name.split(' ')[0]}. ` : ''}
               A few details so teammates recognise you across chat, comments and calendar. You can change them anytime.
             </p>
           </header>
 
-          <form className="onb-body" onSubmit={submit}>
+          <form  onSubmit={submit}>
             {/* live preview header */}
-            <div className="ps-preview">
-              <span className="ps-preview-av"><Avatar id={avatar} seed={seed} size={60} /></span>
-              <div className="ps-preview-meta">
-                <span className="ps-preview-name">{name.trim() || 'Your name'}</span>
-                <span className="ps-preview-sub">{title.trim() || user?.email || 'Add a role below'}</span>
+            <div >
+              <span ><Avatar id={avatar} seed={seed} size={60} /></span>
+              <div >
+                <span >{name.trim() || 'Your name'}</span>
+                <span >{title.trim() || user?.email || 'Add a role below'}</span>
               </div>
             </div>
 
-            <label className="onb-field">
-              <span>Display name <i className="ps-req">required</i></span>
+            <label >
+              <span>Display name <i >required</i></span>
               <input type="text" required autoFocus value={name} maxLength={80}
                      onChange={(e) => setName(e.target.value)} placeholder="e.g. Alex Chen" />
             </label>
 
-            <label className="onb-field">
-              <span>Role / title <i className="ps-opt">optional</i></span>
+            <label >
+              <span>Role / title <i >optional</i></span>
               <input type="text" value={title} maxLength={120}
                      onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Product Manager" />
             </label>
 
-            <label className="onb-field">
-              <span>About you <i className="ps-opt">optional</i></span>
-              <textarea className="ps-textarea" value={bio} maxLength={300} rows={2}
+            <label >
+              <span>About you <i >optional</i></span>
+              <textarea  value={bio} maxLength={300} rows={2}
                         onChange={(e) => setBio(e.target.value)}
                         placeholder="A short line about what you do — shown on your profile." />
             </label>
 
-            <div className="onb-field">
-              <span>Choose your avatar <i className="ps-req">required</i></span>
-              <div className="ps-avatar">
+            <div >
+              <span>Choose your avatar <i >required</i></span>
+              <div >
                 <IdentityGrid kind="avatar" value={avatar} seed={seed} onSelect={setAvatar} tile={46} label="Pick a character" />
               </div>
             </div>
 
-            {error && <div className="onb-msg onb-msg--err">{error}</div>}
+            {error && <div >{error}</div>}
 
-            <button type="submit" className="onb-submit" disabled={!valid || busy}>
-              <span className="onb-submit-label">{busy ? 'Saving…' : 'Continue'}</span>
+            <button type="submit"  disabled={!valid || busy}>
+              <span >{busy ? 'Saving…' : 'Continue'}</span>
               {!busy && (
-                <svg className="onb-submit-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                  <use href="#i-arrow-right" />
-                </svg>
+                <></>
               )}
             </button>
           </form>
 
-          <div className="onb-foot">
-            <button type="button" className="onb-link" onClick={onLogout}>Sign out</button>
+          <div >
+            <button type="button"  onClick={onLogout}>Sign out</button>
           </div>
         </div>
       </main>

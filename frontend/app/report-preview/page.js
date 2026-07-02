@@ -32,7 +32,7 @@ class Boundary extends React.Component {
   render() {
     if (this.state.err) {
       return (
-        <pre id="__rperr" style={{ whiteSpace: 'pre-wrap', color: '#e8503a', fontSize: 12, padding: 16, background: 'rgba(255,80,60,0.06)', border: '1px solid #e8503a', borderRadius: 8, overflowX: 'auto' }}>
+        <pre id="__rperr" >
           {String((this.state.err && this.state.err.stack) || this.state.err)}
           {'\n\n--- component stack ---'}
           {this.state.info && this.state.info.componentStack}
@@ -54,19 +54,15 @@ export default function ReportPreviewPage() {
   }, []);
 
   return (
-    <div style={{ maxWidth: 1080, margin: '0 auto', padding: 'var(--s-7) var(--s-6) var(--s-9)' }}>
+    <div >
       <div
-        style={{
-          marginBottom: 'var(--s-5)',
-          paddingBottom: 'var(--s-3)',
-          borderBottom: '1px solid var(--hairline)',
-        }}
+        
       >
-        <div className="eyebrow">Dev preview{lead0 ? ' · chat mode (lead=0)' : ''}</div>
-        <h1 style={{ fontSize: 'var(--t-title)', fontWeight: 600, letterSpacing: '-0.02em', margin: '4px 0 0' }}>
+        <div >Dev preview{lead0 ? ' · chat mode (lead=0)' : ''}</div>
+        <h1 >
           ReportView · fixture
         </h1>
-        <p style={{ color: 'var(--ink-3)', fontSize: 'var(--t-sm)', margin: '6px 0 0' }}>
+        <p >
           {(fixture?.sections?.length ?? 0)} sections · archetype “{fixture?.archetype}”
           {lead0 ? ' · leadWithProse=false' : ''}
         </p>
@@ -78,7 +74,7 @@ export default function ReportPreviewPage() {
              prose spine + report visuals inline + the full-breakdown toggle.
              Constrained to the REAL narrow chat measure so the preview matches
              what a user sees in the chat column. */
-          <div style={{ maxWidth: 720, margin: '0 auto' }}>
+          <div >
             <InvestigationFlow
               result={{ ...fixture, answer: PREVIEW_PROSE }}
               report={fixture}

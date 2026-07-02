@@ -1,8 +1,6 @@
 'use client';
 import React from 'react';
 
-// Clean line icons matching the platform sprite style (24-grid, stroke=currentColor, round caps).
-// Used across the live-chat UI so nothing relies on emoji glyphs (which render inconsistently).
 const P = {
   hash: <path d="M9 4 7 20M17 4l-2 16M4.5 9H20M4 15h15.5" />,
   lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
@@ -41,10 +39,6 @@ export default function Icon({ name, size = 18, className = '', style }) {
   const body = P[name];
   if (!body) return null;
   return (
-    <svg className={`lc-ic ${className}`} width={size} height={size} viewBox="0 0 24 24" fill="none"
-      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-      aria-hidden="true" style={style}>
-      {body}
-    </svg>
+    <></>
   );
 }

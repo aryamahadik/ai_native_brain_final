@@ -32,29 +32,17 @@ export default function DataBrandLogo({ name, slug, size = 18, className = '' })
 
   if (icon && !bad) {
     return (
-      <span className={`data-brandlogo ${className}`} style={{ width: size, height: size }} title={name}>
-        <img
-          src={`https://api.iconify.design/logos:${icon}.svg`}
-          width={size}
-          height={size}
-          alt=""
-          onError={() => setBad(true)}
-        />
+      <span   title={name}>
+        <></>
       </span>
     );
   }
 
   const domain = domainFor(name, slug);
   return (
-    <span className={`data-brandlogo ${className}`} style={{ width: size, height: size }} title={name}>
-      <img
-        src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`}
-        width={size}
-        height={size}
-        alt=""
-        onError={(e) => { e.target.style.display = 'none'; }}
-      />
-      <span className="data-brandlogo__f">{letter}</span>
+    <span   title={name}>
+      <></>
+      <span >{letter}</span>
     </span>
   );
 }

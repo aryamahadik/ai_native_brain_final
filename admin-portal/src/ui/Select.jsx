@@ -55,8 +55,8 @@ export function Select({ value, onChange, options, placeholder = 'Select…', si
             <button type="button" key={o.value} role="option" aria-selected={o.value === value}
               className={`sel-opt ${o.value === value ? 'sel-active' : ''} ${i === hl ? 'hl' : ''} ${o.disabled ? 'is-disabled' : ''}`}
               onMouseEnter={() => setHl(i)} onClick={() => pick(o)}
-              style={o.disabled ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}>
-              {o.dot && <span className="dot" style={{ background: o.dot }} />}
+              >
+              {o.dot && <span className="dot"  />}
               <span>{render ? render(o) : o.label}</span>
               {o.sub && <span className="sub">{o.sub}</span>}
               <Icon name="check" className="tick" size={14} />

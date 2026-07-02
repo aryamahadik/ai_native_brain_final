@@ -41,7 +41,7 @@ export default function Overview({ toast, can }) {
         <Kpi label="Needs attention" value={fmtInt(t.suspended + t.banned)} sub={`${fmtInt(t.suspended)} suspended · ${fmtInt(t.banned)} banned`} />
       </div>
 
-      <div className="grid-2" style={{ marginTop: 18 }}>
+      <div className="grid-2" >
         <div className="card">
           <div className="card-head"><div className="grow"><h3>Signups</h3><div className="sub">New accounts · last 30 days</div></div>
             <span className="badge">{fmtInt(t.new_30d)} total</span></div>
@@ -53,8 +53,8 @@ export default function Overview({ toast, can }) {
             <DistBar data={data.by_plan} colors={PLAN_COLORS} />
             <div className="divider" />
             <div className="row between">
-              <span className="muted" style={{ fontSize: 12.5 }}>Sign-in method</span>
-              <span className="row gap20" style={{ fontSize: 12.5 }}>
+              <span className="muted" >Sign-in method</span>
+              <span className="row gap20" >
                 {Object.entries(data.by_provider).map(([k, v]) => (
                   <span key={k}><b>{fmtInt(v)}</b> <span className="muted">{titleCase(k)}</span></span>
                 ))}
@@ -65,20 +65,20 @@ export default function Overview({ toast, can }) {
       </div>
 
       {can('view_audit') && (
-        <div className="card" style={{ marginTop: 18 }}>
+        <div className="card" >
           <div className="card-head"><div className="grow"><h3>Recent admin activity</h3><div className="sub">Last privileged actions across the back-office</div></div></div>
           {!audit ? <Loading rows={4} /> : audit.length === 0 ? (
             <div className="card-pad"><span className="muted">No admin actions recorded yet.</span></div>
           ) : (
             <div>
               {audit.map((e) => (
-                <div key={e.id} className="row" style={{ gap: 12, padding: '12px 20px', borderTop: '1px solid var(--line)' }}>
-                  <div className="av" style={{ width: 28, height: 28, fontSize: 11 }}>{(e.actor.name || '?').slice(0, 2).toUpperCase()}</div>
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 13 }}><b>{e.actor.name}</b> <span className="muted">{e.title.toLowerCase()}</span>
-                      {e.target.label && <> · <span className="mono" style={{ fontSize: 12 }}>{e.target.label}</span></>}</div>
+                <div key={e.id} className="row" >
+                  <div className="av" >{(e.actor.name || '?').slice(0, 2).toUpperCase()}</div>
+                  <div className="grow" >
+                    <div ><b>{e.actor.name}</b> <span className="muted">{e.title.toLowerCase()}</span>
+                      {e.target.label && <> · <span className="mono" >{e.target.label}</span></>}</div>
                   </div>
-                  <span className="muted mono" style={{ fontSize: 11 }}>{timeAgo(e.ts)}</span>
+                  <span className="muted mono" >{timeAgo(e.ts)}</span>
                 </div>
               ))}
             </div>

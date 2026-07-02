@@ -31,10 +31,7 @@ import {
   EmptyState,
   Skeleton,
 } from "@/components/atmos-ui";
-import "./hypotheses.css";
 
-// ── colours (token-driven) ─────────────────────────────────────────────────────
-// bands map to design tokens: high=success, medium=warn, low=muted.
 const BAND = { high: "var(--success)", medium: "var(--warn)", low: "var(--text-3)" };
 const STATUS_BADGE = {
   likely: { label: "Likely", color: "var(--success)" },
@@ -137,17 +134,7 @@ const G = {
 };
 function Ic({ k, size = 14, fill = false }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      width={size}
-      height={size}
-      fill={fill ? "currentColor" : "none"}
-      stroke={fill ? "none" : "currentColor"}
-      strokeWidth="1.7"
-      aria-hidden="true"
-    >
-      {G[k] || G.dot}
-    </svg>
+    <></>
   );
 }
 
@@ -229,7 +216,7 @@ function attLead(att) {
             : null;
   if (slug && att.by === "Atmos") return <Logo slug={slug} name={att.label} size={22} />;
   return (
-    <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>
+    <span aria-hidden="true" >
       {ATT_GLYPH[att.type] || "💬"}
     </span>
   );
@@ -264,43 +251,43 @@ function AttDetail({ att, pair, iid, onClose }) {
     "";
 
   return (
-    <div className="att-detail">
-      <div className="row between gap2" style={{ marginBottom: 10 }}>
-        <span className="metric__label">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+    <div >
+      <div  >
+        <span >{ATT_TAG[att.type] || "EVIDENCE"}</span>
         <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
           Close
         </Button>
       </div>
       {att.type === "message" && (
-        <div className="att-bubble">
-          <div className="att-bubble__head">
-            <span className="strong">{att.by}</span>
-            <span className="att-bubble__time">{att.when}</span>
+        <div >
+          <div >
+            <span >{att.by}</span>
+            <span >{att.when}</span>
           </div>
-          <div className="att-bubble__txt">{excerpt || att.label}</div>
+          <div >{excerpt || att.label}</div>
         </div>
       )}
       {att.type === "transcript" && (
-        <div className="att-script">
-          <div className="att-turn">
-            <span className="att-turn__sp">{att.by}</span>
-            <span className="att-turn__tx">{excerpt || att.label}</span>
+        <div >
+          <div >
+            <span >{att.by}</span>
+            <span >{excerpt || att.label}</span>
           </div>
         </div>
       )}
       {(att.type === "statement" || att.type === "file" || att.type === "page") && (
-        <div className="att-state">
-          <div className="att-state__row">
-            <span className="att-state__k">Statement</span>
-            <span className="strong">{att.label}</span>
+        <div >
+          <div >
+            <span >Statement</span>
+            <span >{att.label}</span>
           </div>
-          <div className="att-state__row">
-            <span className="att-state__k">Source</span>
+          <div >
+            <span >Source</span>
             <span>{pair?.src || att.source || "Initiative evidence"}</span>
           </div>
-          <div className="att-state__row">
-            <span className="att-state__k">Observed</span>
-            <span className="num">
+          <div >
+            <span >Observed</span>
+            <span >
               {att.when}
               {pair?.records ? ` · across ${pair.records} records` : ""}
             </span>
@@ -308,22 +295,17 @@ function AttDetail({ att, pair, iid, onClose }) {
         </div>
       )}
       {loading && (
-        <p className="faint" style={{ fontSize: "var(--t-xs)", marginTop: 10 }}>
+        <p  >
           Loading full content…
         </p>
       )}
       {!loading && file?.blocks?.length > 0 && (
-        <div className="col gap2" style={{ marginTop: 10 }}>
+        <div  >
           {file.blocks.slice(0, 6).map((b, i) =>
             b?.text ? (
               <p
                 key={i}
-                style={{
-                  fontSize: "var(--t-sm)",
-                  lineHeight: 1.55,
-                  color: "var(--text-2)",
-                  margin: 0,
-                }}
+                
               >
                 {b.text}
               </p>
@@ -337,14 +319,14 @@ function AttDetail({ att, pair, iid, onClose }) {
 
 function AttRow({ att, onOpen }) {
   return (
-    <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(att)}>
-      <span className="att-row__lead">{attLead(att)}</span>
-      <span className="att-row__t">{att.label}</span>
-      <span className="att-row__tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
-      <span className="att-row__by">
+    <div  role="button" tabIndex={0} onClick={() => onOpen(att)}>
+      <span >{attLead(att)}</span>
+      <span >{att.label}</span>
+      <span >{ATT_TAG[att.type] || "EVIDENCE"}</span>
+      <span >
         {att.by === "Atmos" ? `Atmos · ${att.when}` : `${att.by} · ${att.when}`}
       </span>
-      <span className="att-row__go" aria-hidden="true">
+      <span  aria-hidden="true">
         <Icon name="chevRight" size={13} />
       </span>
     </div>
@@ -355,8 +337,8 @@ function AttRow({ att, onOpen }) {
 function ConfGauge({ value, color, base, boost, threshold }) {
   const p = Math.max(0, Math.min(1, (value || 0) / 10));
   return (
-    <div style={{ textAlign: "center" }}>
-      <span className="eyebrow">CONFIDENCE</span>
+    <div >
+      <span >CONFIDENCE</span>
       <Gauge
         value={p}
         size={150}
@@ -366,7 +348,7 @@ function ConfGauge({ value, color, base, boost, threshold }) {
         color={color}
       />
       {(base != null || threshold != null) && (
-        <div className="faint" style={{ fontSize: "var(--t-xs)", marginTop: 2 }}>
+        <div  >
           {base != null && boost != null
             ? `base ${base} + boost ${boost}`
             : base != null
@@ -384,18 +366,18 @@ function FactorBar({ label, score, max }) {
   const pct = max ? Math.round((score / max) * 100) : 0;
   const fill = pct >= 70 ? "var(--accent)" : pct >= 40 ? "var(--warn)" : "var(--fill-2)";
   return (
-    <div className="rlink" style={{ margin: "9px -4px 0", padding: "5px 4px" }}>
+    <div  >
       <div
-        className="row between"
-        style={{ fontSize: "var(--t-xs)", color: "var(--text-2)", marginBottom: 3 }}
+        
+        
       >
         <span title={FACTOR_INFO[label] || label}>{label}</span>
-        <span className="mono">
+        <span >
           {score}/{max}
         </span>
       </div>
-      <div className="bar">
-        <div className="bar__fill" style={{ width: `${pct}%`, background: fill }} />
+      <div >
+        <div   />
       </div>
     </div>
   );
@@ -409,23 +391,23 @@ function InvEvidenceRow({ item, onOpen, active }) {
       ? "TELEMETRY"
       : (item.stream || "FACT").toUpperCase().slice(0, 12);
   return (
-    <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(item)}>
-      <span className="att-row__lead">
+    <div  role="button" tabIndex={0} onClick={() => onOpen(item)}>
+      <span >
         {slug ? (
           <Logo slug={slug} name={item.integration || item.label} size={22} />
         ) : (
-          <span className="ent-code">[{item.ref}]</span>
+          <span >[{item.ref}]</span>
         )}
       </span>
-      <span className="att-row__t">{item.label || item.claim}</span>
-      <span className="att-row__tag">{tag}</span>
-      <span className="att-row__by">
+      <span >{item.label || item.claim}</span>
+      <span >{tag}</span>
+      <span >
         {item.integration
           ? `${item.integration}${item.stream ? ` · ${item.stream}` : ""}`
           : "Investigation"}
         {item.time ? ` · ${relT(item.time)}` : ""}
       </span>
-      <span className="att-row__go" aria-hidden="true">
+      <span  aria-hidden="true">
         <Icon name="chevRight" size={13} />
       </span>
     </div>
@@ -436,10 +418,10 @@ function InvEvidenceDetail({ item, onClose }) {
   if (!item) return null;
   const slug = item.integration_slug || item.integration;
   return (
-    <div className="att-detail">
-      <div className="row between gap2">
-        <span className="row gap2" style={{ alignItems: "center" }}>
-          <span className="ent-code">[{item.ref}]</span>
+    <div >
+      <div >
+        <span  >
+          <span >[{item.ref}]</span>
           {slug && <Logo slug={slug} name={item.integration} size={18} />}
         </span>
         <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
@@ -447,19 +429,14 @@ function InvEvidenceDetail({ item, onClose }) {
         </Button>
       </div>
       <p
-        style={{
-          fontSize: "var(--t-sm)",
-          lineHeight: 1.55,
-          color: "var(--text)",
-          margin: 0,
-        }}
+        
       >
         {item.claim}
       </p>
       {(item.integration || item.time) && (
         <div
-          className="row gap3"
-          style={{ fontFamily: "var(--mono)", fontSize: "var(--t-xs)", color: "var(--text-3)" }}
+          
+          
         >
           {item.integration && (
             <span>
@@ -485,7 +462,7 @@ function InvEvidenceRowList({ items }) {
   const [openItem, setOpenItem] = useState(null);
   if (!items.length)
     return (
-      <p className="faint" style={{ fontSize: "var(--t-xs)" }}>
+      <p  >
         None linked yet.
       </p>
     );
@@ -507,7 +484,7 @@ function PostEvidenceRowList({ items, iid }) {
   const attached = useMemo(() => items.map(sigToAttached), [items]);
   if (!attached.length)
     return (
-      <p className="faint" style={{ fontSize: "var(--t-xs)" }}>
+      <p  >
         None linked yet.
       </p>
     );
@@ -534,36 +511,36 @@ function EvidenceRowSection({ label, sub, forItems, againstItems, RowList, rowLi
   const [tab, setTab] = useState(forItems.length ? "for" : "against");
   if (!hasAny) {
     return (
-      <div className="ev-sec">
-        <div className="ev-sec__head">
-          <span className="eyebrow">{label}</span>
-          <span className="ev-sec__sub">{sub}</span>
+      <div >
+        <div >
+          <span >{label}</span>
+          <span >{sub}</span>
         </div>
-        <p className="ev-note">No {emptyWord} signals map to this hypothesis yet.</p>
+        <p >No {emptyWord} signals map to this hypothesis yet.</p>
       </div>
     );
   }
   const active = tab === "against" ? againstItems : forItems;
   return (
-    <div className="ev-sec">
-      <div className="ev-sec__head">
-        <span className="eyebrow">{label}</span>
-        <span className="ev-sec__sub">{sub}</span>
-        <span className="grow" />
-        <span className="seg seg--box ev-seg">
+    <div >
+      <div >
+        <span >{label}</span>
+        <span >{sub}</span>
+        <span  />
+        <span >
           <button
             type="button"
-            className={`seg__item${tab === "for" ? " seg__item--active" : ""}`}
+            
             onClick={() => setTab("for")}
           >
-            Supporting evidence<span className="ev-seg__n">{forItems.length}</span>
+            Supporting evidence<span >{forItems.length}</span>
           </button>
           <button
             type="button"
-            className={`seg__item${tab === "against" ? " seg__item--active" : ""}`}
+            
             onClick={() => setTab("against")}
           >
-            Counter-evidence<span className="ev-seg__n">{againstItems.length}</span>
+            Counter-evidence<span >{againstItems.length}</span>
           </button>
         </span>
       </div>
@@ -582,23 +559,23 @@ function EvidenceBlock({ h, iid }) {
   if (!total) return null;
 
   return (
-    <div className="block block--box ev-block">
+    <div >
       <div
-        className="block__head ev-block__head"
+        
         role="button"
         tabIndex={0}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
       >
-        <span className="eyebrow">EVIDENCE</span>
-        <span className="grow" />
+        <span >EVIDENCE</span>
+        <span  />
         <Chip mono>{total} LINKED</Chip>
-        <span className={`ev-block__chev${open ? " open" : ""}`} aria-hidden="true">
+        <span  aria-hidden="true">
           <Icon name="chevDown" size={16} />
         </span>
       </div>
       {open && (
-        <div className="ev-block__body">
+        <div >
           <EvidenceRowSection
             label="PRE-INITIATIVE EVIDENCE"
             sub="captured before the initiative existed"
@@ -616,9 +593,9 @@ function EvidenceBlock({ h, iid }) {
             rowListProps={{ iid }}
             emptyWord="post-initiative"
           />
-          <p className="ev-note">
+          <p >
             A signal can back more than one hypothesis — those are tagged{" "}
-            <b className="strong">SHARED</b>. Unlinking recomputes confidence.
+            <b >SHARED</b>. Unlinking recomputes confidence.
           </p>
         </div>
       )}
@@ -630,25 +607,25 @@ function CausalChainSection({ steps, fallback }) {
   if (!steps?.length && !fallback) return null;
   const chain = steps?.length ? steps : [fallback].filter(Boolean);
   return (
-    <div className="block--box">
-      <div className="block__head">
-        <span className="eyebrow">CAUSAL CHAIN</span>
+    <div >
+      <div >
+        <span >CAUSAL CHAIN</span>
       </div>
       <p
-        className="faint"
-        style={{ fontSize: "var(--t-xs)", margin: "-4px 0 12px", lineHeight: 1.5 }}
+        
+        
       >
         Because this happened → we believe this follows → this is what we think is going on.
       </p>
-      <div className="chain">
+      <div >
         {chain.map((step, i) => (
-          <span key={i} className="row" style={{ alignItems: "center", gap: 2 }}>
+          <span key={i}  >
             {i > 0 && (
-              <span className="chain__arrow" aria-hidden="true">
+              <span  aria-hidden="true">
                 <Icon name="arrowR" size={13} />
               </span>
             )}
-            <span className="chain__node">{step}</span>
+            <span >{step}</span>
           </span>
         ))}
       </div>
@@ -683,39 +660,39 @@ function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
   };
 
   return (
-    <div className="block" style={{ marginTop: 8 }}>
+    <div  >
       <div
-        className="hyprow"
+        
         role="button"
         tabIndex={0}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        style={{ border: "1px solid var(--hairline)", borderRadius: "var(--r)", background: "var(--bg-elev)" }}
+        
       >
-        <span className="hyprow__rank" aria-hidden="true">
+        <span  aria-hidden="true">
           <Icon name="inbox" size={15} />
         </span>
-        <div className="hyprow__main">
-          <div className="hyprow__t" style={{ color: "var(--text-2)" }}>
+        <div >
+          <div  >
             Unrelated signals
           </div>
-          <div className="hyprow__m">
+          <div >
             <span>{unrelated.length} signals</span>
             <span>·</span>
             <span>don&apos;t map to any hypothesis yet</span>
           </div>
         </div>
         <Chip mono>
-          <span className="dot" /> UNSORTED
+          <span  /> UNSORTED
         </Chip>
-        <span className="hyprow__chev" aria-hidden="true">
+        <span  aria-hidden="true">
           <Icon name={open ? "arrowUp" : "chevDown"} size={16} />
         </span>
       </div>
 
       {open && (
-        <div className="col gap2" style={{ marginTop: 12 }}>
-          <p className="faint" style={{ fontSize: "var(--t-xs)", margin: 0 }}>
+        <div  >
+          <p  >
             These signals scored below the hypothesis threshold. Mark one as evidence to route it
             into hypothesis scoring.
           </p>
@@ -727,24 +704,24 @@ function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
             const band = score == null ? 'var(--text-3)' : score >= 8 ? 'var(--success)' : score >= 5 ? 'var(--warn)' : 'var(--text-3)';
             const isMarked = localMarked[sig.id] || sig.marked;
             return (
-              <div key={sig.id} className={`corr-item${isExp ? ' open' : ''}`}>
-                <div className="corr-item__head">
+              <div key={sig.id} >
+                <div >
                   <span
-                    className="corr-item__l"
+                    
                     role="button"
                     tabIndex={0}
                     onClick={() => setExpandedId(isExp ? null : sig.id)}
-                    style={{ cursor: 'pointer' }}
+                    
                   >
-                    <span className="corr-item__pair">
+                    <span >
                       <span aria-hidden="true">{glyph}</span>
-                      <span className="strong">{sig.label}</span>
+                      <span >{sig.label}</span>
                     </span>
                   </span>
-                  <span className="corr-item__r">
+                  <span >
                     {score != null && (
-                      <span className="mono" style={{ fontSize: 'var(--t-xs)' }}>
-                        R <span style={{ color: band }}>{score.toFixed(1)}</span>
+                      <span  >
+                        R <span >{score.toFixed(1)}</span>
                       </span>
                     )}
                     <Button
@@ -758,12 +735,12 @@ function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
                       {isMarked ? 'Evidence' : marking === sig.id ? '…' : 'Mark as evidence'}
                     </Button>
                     <span
-                      className="corr-item__exp"
+                      
                       role="button"
                       tabIndex={0}
                       onClick={() => setExpandedId(isExp ? null : sig.id)}
                       aria-hidden="true"
-                      style={{ cursor: 'pointer' }}
+                      
                     >
                       <Icon name="chevDown" size={14} />
                     </span>
@@ -771,42 +748,32 @@ function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
                 </div>
 
                 {isExp && (
-                  <div className="corr-item__att" style={{ display: 'block' }}>
+                  <div  >
                     {sig.summary && (
                       <p
-                        style={{
-                          fontSize: 'var(--t-sm)',
-                          lineHeight: 1.55,
-                          color: 'var(--text-2)',
-                          margin: '6px 0 0',
-                        }}
+                        
                       >
                         {sig.summary}
                       </p>
                     )}
-                    <div className="row gap5 wrap" style={{ marginTop: 10, alignItems: 'flex-start' }}>
-                      <div className="col gap1" style={{ minWidth: 180 }}>
-                        <span className="metric__label">SIGNAL DETAIL</span>
-                        <div className="status" style={{ marginTop: 3 }}>
-                          <span className="dot" /> {label}
+                    <div  >
+                      <div  >
+                        <span >SIGNAL DETAIL</span>
+                        <div  >
+                          <span  /> {label}
                           {sig.by?.name ? ` · ${sig.by.name}` : ''}
                         </div>
                         {sig.time && (
-                          <div className="status">
-                            <span className="dot" /> Last seen {relT(sig.time)}
+                          <div >
+                            <span  /> Last seen {relT(sig.time)}
                           </div>
                         )}
                       </div>
                       {score != null && (
-                        <div className="col gap1" style={{ minWidth: 180, flex: 1 }}>
-                          <span className="metric__label">COVERAGE</span>
+                        <div  >
+                          <span >COVERAGE</span>
                           <p
-                            style={{
-                              fontSize: 'var(--t-sm)',
-                              lineHeight: 1.5,
-                              color: 'var(--text-2)',
-                              margin: '3px 0 0',
-                            }}
+                            
                           >
                             GLM relationship score {score.toFixed(1)}/10 — grounded in signal text vs
                             problem &amp; hypotheses.
@@ -815,15 +782,10 @@ function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
                       )}
                     </div>
                     {sig.why && (
-                      <div className="col gap1" style={{ marginTop: 10 }}>
-                        <span className="metric__label">WHY IT MAY RELATE</span>
+                      <div  >
+                        <span >WHY IT MAY RELATE</span>
                         <p
-                          style={{
-                            fontSize: 'var(--t-sm)',
-                            lineHeight: 1.5,
-                            color: 'var(--text-2)',
-                            margin: '3px 0 0',
-                          }}
+                          
                         >
                           {sig.why}
                         </p>
@@ -892,39 +854,39 @@ function CorCard({
   const recordCount = Math.max(sig.dupe_count || 1, sig.signal_count || 0);
 
   return (
-    <div className={`corr-item${open ? " open" : ""}`}>
+    <div >
       {/* collapsed header row */}
-      <div className="corr-item__head">
-        <span className="corr-item__exp" aria-hidden="true">
+      <div >
+        <span  aria-hidden="true">
           <Icon name="chevDown" size={14} />
         </span>
         <span
-          className="corr-item__l"
+          
           role="button"
           tabIndex={0}
           onClick={onToggle}
           aria-expanded={open}
-          style={{ cursor: "pointer" }}
+          
         >
-          <span className="corr-item__pair">
-            <span className="strong">
+          <span >
+            <span >
               <span aria-hidden="true">{srcIcon}</span> {sig.label}
             </span>
-            <span className="corr-item__link" aria-hidden="true">
+            <span  aria-hidden="true">
               <Icon name="link" size={12} />
             </span>
-            <span className="faint">{target}</span>
+            <span >{target}</span>
             {sharedCount > 1 && (
               <span
-                className="corr-item__shared"
+                
                 title={`Also linked to ${sharedCount - 1} other hypothesis(es)`}
               >
-                <span className="dot dot--info" /> SHARED ×{sharedCount}
+                <span  /> SHARED ×{sharedCount}
               </span>
             )}
           </span>
-          <span className="corr-item__meta">
-            <span className="pill-flag pill-flag--accent">LIVE</span>
+          <span >
+            <span >LIVE</span>
             {recordCount > 0 && <> · {recordCount} records</>}
             {attached.length > 0 && <> · {attached.length} attached</>}
             {sig.by?.name && (
@@ -936,10 +898,10 @@ function CorCard({
             {!recordCount && !attached.length && !sig.by?.name && <> · {srcLabel}</>}
           </span>
         </span>
-        <span className="corr-item__r">
+        <span >
           {score != null && (
-            <span className="mono" style={{ fontSize: "var(--t-xs)" }}>
-              R <span style={{ color: band }}>{score.toFixed(1)}</span>
+            <span  >
+              R <span >{score.toFixed(1)}</span>
             </span>
           )}
           <Button
@@ -960,54 +922,44 @@ function CorCard({
 
       {/* expanded body */}
       {open && (
-        <div className="corr-item__att" style={{ display: "block" }}>
+        <div  >
           {sig.why && (
-            <div className="col gap1" style={{ paddingTop: 8 }}>
-              <span className="metric__label">HOW THEY RELATE</span>
+            <div  >
+              <span >HOW THEY RELATE</span>
               <p
-                style={{
-                  fontSize: "var(--t-sm)",
-                  lineHeight: 1.55,
-                  color: "var(--text-2)",
-                  margin: "3px 0 0",
-                }}
+                
               >
                 {sig.why}
               </p>
             </div>
           )}
-          <div className="row gap5 wrap" style={{ marginTop: 10, alignItems: "flex-start" }}>
+          <div  >
             {sig.hypothesis_impact && (
-              <div className="col gap1" style={{ minWidth: 180 }}>
-                <span className="metric__label">MECHANISM</span>
-                <div className="strong" style={{ fontSize: "var(--t-sm)", marginTop: 3 }}>
+              <div  >
+                <span >MECHANISM</span>
+                <div  >
                   {sig.hypothesis_impact}
                 </div>
               </div>
             )}
-            <div className="col gap1" style={{ minWidth: 180, flex: 1 }}>
-              <span className="metric__label">SIGNAL DETAIL</span>
-              <div className="status" style={{ marginTop: 3 }}>
-                <span className="dot" /> {srcLabel}
+            <div  >
+              <span >SIGNAL DETAIL</span>
+              <div  >
+                <span  /> {srcLabel}
                 {sig.by?.name ? ` · ${sig.by.name}` : ""}
               </div>
               {sig.time && (
-                <div className="status">
-                  <span className="dot" /> Last updated {relT(sig.time)}
+                <div >
+                  <span  /> Last updated {relT(sig.time)}
                 </div>
               )}
             </div>
           </div>
           {score != null && (
-            <div className="col gap1" style={{ marginTop: 10 }}>
-              <span className="metric__label">COVERAGE</span>
+            <div  >
+              <span >COVERAGE</span>
               <p
-                style={{
-                  fontSize: "var(--t-sm)",
-                  lineHeight: 1.5,
-                  color: "var(--text-2)",
-                  margin: "3px 0 0",
-                }}
+                
               >
                 GLM relationship score {score.toFixed(1)}/10 — grounded in the signal text vs the
                 problem &amp; hypotheses, not inferred.
@@ -1016,23 +968,17 @@ function CorCard({
           )}
           {verdict && (
             <div
-              className="status"
-              style={{
-                marginTop: 10,
-                gap: 6,
-                color: band,
-                fontSize: "var(--t-xs)",
-                fontWeight: 500,
-              }}
+              
+              
             >
               <Icon name="check" size={13} /> {verdict}
             </div>
           )}
           {attached.length > 0 && (
-            <div style={{ marginTop: 12 }}>
-              <div className="corr-item__atth">
-                <span className="metric__label">ATTACHED EVIDENCE · {attached.length}</span>
-                <span className="faint" style={{ fontSize: "var(--t-xs)" }}>
+            <div >
+              <div >
+                <span >ATTACHED EVIDENCE · {attached.length}</span>
+                <span  >
                   messages, transcripts &amp; statements — click any to open
                 </span>
               </div>
@@ -1062,17 +1008,17 @@ function HypList({ hyps, corsById, intro, onOpen }) {
   // confidence band → app3 confidence class (ready ≥.7 = accent, low <.5 = muted)
   const confCls = (c) => (c >= 0.7 ? "ini-conf__n--ready" : c < 0.5 ? "ini-conf__n--low" : "");
   return (
-    <div className="fade-in">
-      <div className="block__head iv-vh-list-hdr">
-        <h3 style={{ fontSize: "var(--t-subtitle)" }}>Hypotheses</h3>
-        {hyps.length > 0 && <span className="tab__count">{hyps.length}</span>}
-        <span className="grow" />
+    <div >
+      <div >
+        <h3 >Hypotheses</h3>
+        {hyps.length > 0 && <span >{hyps.length}</span>}
+        <span  />
         {anchored > 0 && (
-          <span className="faint" style={{ fontSize: "var(--t-xs)", marginRight: 8 }}>
+          <span  >
             {anchored} anchored
           </span>
         )}
-        <div className="iv-vh-list-actions">
+        <div >
           <Button size="sm" icon="share" onClick={() => toast("Signal graph coming soon")}>
             Signal graph
           </Button>
@@ -1081,7 +1027,7 @@ function HypList({ hyps, corsById, intro, onOpen }) {
           </Button>
         </div>
       </div>
-      <p className="faint" style={{ fontSize: "var(--t-xs)", margin: "-4px 0 14px" }}>
+      <p  >
         Each hypothesis is a possible cause. Open one to see the signals that support or
         contradict it.
       </p>
@@ -1092,7 +1038,7 @@ function HypList({ hyps, corsById, intro, onOpen }) {
           to populate hypotheses.
         </EmptyState>
       ) : (
-        <MergedList className="hyplist">
+        <MergedList >
           {hyps.map((h, i) => {
             const band = BAND[h.band] || BAND.low;
             const rScore = (h.confidence_pct || 0) / 10;
@@ -1126,18 +1072,18 @@ function HypList({ hyps, corsById, intro, onOpen }) {
             return (
               <div
                 key={h.id}
-                className="hyprow"
+                
                 role="button"
                 tabIndex={0}
                 onClick={() => onOpen(h)}
               >
-                <span className="hyprow__rank">
+                <span >
                   {h.anchored ? <Ic k="anchor" size={15} /> : `H${i + 1}`}
                 </span>
-                <div className="hyprow__main">
-                  <div className="hyprow__t">{h.statement}</div>
-                  <div className="hyprow__m">
-                    <span className="ent-code">{h.human_id || h.id}</span>
+                <div >
+                  <div >{h.statement}</div>
+                  <div >
+                    <span >{h.human_id || h.id}</span>
                     {h.anchored && (
                       <Chip accent mono>
                         ANCHORED
@@ -1158,24 +1104,24 @@ function HypList({ hyps, corsById, intro, onOpen }) {
                     )}
                   </div>
                 </div>
-                <div className="hyprow__bar">
-                  <span className="metric__label" style={{ display: "block", marginBottom: 3 }}>
+                <div >
+                  <span  >
                     confidence
                   </span>
-                  <div className="bar">
+                  <div >
                     <div
-                      className="bar__fill"
-                      style={{ width: `${pct}%`, background: band }}
+                      
+                      
                     />
                   </div>
                 </div>
-                <div className="hyprow__score">
-                  <span className={`ini-conf__n ${confCls(conf)}`} style={{ fontSize: 20 }}>
+                <div >
+                  <span  >
                     {conf.toFixed(2)}
                   </span>
-                  <span className="metric__label">R {rScore.toFixed(1)}</span>
+                  <span >R {rScore.toFixed(1)}</span>
                 </div>
-                <span className="hyprow__chev" aria-hidden="true">
+                <span  aria-hidden="true">
                   <Icon name="chevRight" size={16} />
                 </span>
               </div>
@@ -1279,32 +1225,32 @@ function HypDetail({
   // one accent: an anchored hypothesis (the PM's committed cause) is the primary CTA.
   const anchorReady = h.anchored;
   return (
-    <div className="fade-in">
+    <div >
       {/* back nav */}
       <Button
         variant="ghost"
         size="sm"
         icon="chevLeft"
         onClick={onBack}
-        style={{ marginBottom: 14, paddingLeft: 6 }}
+        
       >
         All hypotheses
       </Button>
 
-      <div className="detail-grid">
+      <div >
         {/* ── LEFT main ── */}
-        <div className="col" style={{ gap: 0 }}>
+        <div  >
           {/* hypothesis header */}
-          <div className="detail-hero">
-            <div className="row gap2 wrap" style={{ marginBottom: 11 }}>
-              <Chip mono className="ent-chip">
+          <div >
+            <div  >
+              <Chip mono >
                 {h.human_id || h.id}
               </Chip>
               <Chip
                 mono
-                style={{ color: statusBadge.color, borderColor: statusBadge.color }}
+                
               >
-                <span className="dot" style={{ background: statusBadge.color }} />
+                <span   />
                 {statusBadge.label.toUpperCase()}
               </Chip>
               {h.anchored && (
@@ -1314,25 +1260,25 @@ function HypDetail({
               )}
               {h.origin === "investigation" && <Chip mono>FROM INVESTIGATION</Chip>}
             </div>
-            <h2 style={{ fontSize: 23, lineHeight: 1.3 }}>{h.statement}</h2>
+            <h2 >{h.statement}</h2>
           </div>
 
-          <div className="block-card">
+          <div >
             {/* PROPOSED MECHANISM — shown when h.mechanism is available */}
             {mechanismSteps && mechanismSteps.length > 1 && (
-              <div className="block--box">
-                <div className="block__head">
-                  <span className="eyebrow">PROPOSED MECHANISM</span>
+              <div >
+                <div >
+                  <span >PROPOSED MECHANISM</span>
                 </div>
-                <div className="chain">
+                <div >
                   {mechanismSteps.map((step, i) => (
-                    <span key={i} className="row" style={{ alignItems: "center", gap: 2 }}>
+                    <span key={i}  >
                       {i > 0 && (
-                        <span className="chain__arrow" aria-hidden="true">
+                        <span  aria-hidden="true">
                           <Icon name="arrowR" size={13} />
                         </span>
                       )}
-                      <span className="chain__node">{step}</span>
+                      <span >{step}</span>
                     </span>
                   ))}
                 </div>
@@ -1350,28 +1296,28 @@ function HypDetail({
             <EvidenceBlock h={h} iid={iid} />
 
             {/* LIVE CORRELATIONS — post-create signals */}
-            <div className="block--box">
-              <div className="block__head">
-                <span className="eyebrow">LIVE CORRELATIONS</span>
+            <div >
+              <div >
+                <span >LIVE CORRELATIONS</span>
               </div>
               <p
-                className="faint"
-                style={{ fontSize: "var(--t-xs)", margin: "-4px 0 10px", lineHeight: 1.5 }}
+                
+                
               >
                 Chat messages, meeting transcripts, and tagged pages scored after this initiative
                 was created.
               </p>
-              <div className="metric__label" style={{ marginBottom: 10 }}>
+              <div  >
                 {supporting.length} proposed solution
                 {supporting.length !== 1 ? "s" : ""}
               </div>
               {supporting.length === 0 ? (
-                <p className="faint" style={{ fontSize: "var(--t-xs)", lineHeight: 1.5 }}>
+                <p  >
                   No live signals are linked yet. Tag chat or attach transcripts — as they score
                   they appear here with attached evidence.
                 </p>
               ) : (
-                <div className="col gap2">
+                <div >
                   {supporting.map((item) => (
                     <CorCard
                       key={item.id}
@@ -1389,23 +1335,23 @@ function HypDetail({
                 </div>
               )}
               {cors.length > 0 && (
-                <p className="ev-note" style={{ marginTop: 12 }}>
+                <p  >
                   A live signal can back more than one hypothesis — those are tagged{" "}
-                  <b className="strong">SHARED</b>. Unlinking recomputes confidence.
+                  <b >SHARED</b>. Unlinking recomputes confidence.
                 </p>
               )}
             </div>
 
             {/* LIVE COUNTER-SIGNALS */}
             {counter.length > 0 && (
-              <div className="block--box">
-                <div className="block__head">
-                  <span className="eyebrow">LIVE COUNTER-SIGNALS</span>
+              <div >
+                <div >
+                  <span >LIVE COUNTER-SIGNALS</span>
                 </div>
-                <div className="metric__label" style={{ marginBottom: 10 }}>
+                <div  >
                   {counter.length} signal{counter.length !== 1 ? "s" : ""}
                 </div>
-                <div className="col gap2">
+                <div >
                   {counter.map((item) => (
                     <CorCard
                       key={item.id}
@@ -1426,28 +1372,28 @@ function HypDetail({
 
             {/* SOLUTION ALIGNMENT — solution/task clusters aligned to this hypothesis */}
             {(h.solution_clusters || []).length > 0 && (
-              <div className="block--box">
-                <div className="block__head">
-                  <span className="eyebrow">SOLUTION CLUSTERS (LIVE)</span>
+              <div >
+                <div >
+                  <span >SOLUTION CLUSTERS (LIVE)</span>
                 </div>
-                <div className="metric__label" style={{ marginBottom: 10 }}>
+                <div  >
                   {h.solution_clusters.length} cluster
                   {h.solution_clusters.length !== 1 ? "s" : ""} from live signals
                 </div>
-                <div className="col gap2">
+                <div >
                   {h.solution_clusters.map((sc) => (
-                    <div key={sc.cluster_id} className="hcard">
-                      <div className="row between gap2">
-                        <span className="hcard__t" style={{ fontSize: "var(--t-sm)" }}>
+                    <div key={sc.cluster_id} >
+                      <div >
+                        <span  >
                           {sc.statement}
                         </span>
-                        <span className="status">
-                          <span className={`dot${sc.is_new ? " dot--accent" : " dot--success"}`} />
+                        <span >
+                          <span  />
                           {sc.is_new ? "creates new" : "aligns"}
                         </span>
                       </div>
                       {sc.count > 0 && (
-                        <div className="metric__label">
+                        <div >
                           EFFORT M · {sc.count} SIGNAL{sc.count !== 1 ? "S" : ""}
                         </div>
                       )}
@@ -1475,7 +1421,7 @@ function HypDetail({
           {/* confidence factors */}
           {factors.length > 0 && (
             <DrailSection>
-              <span className="eyebrow">CONFIDENCE FACTORS</span>
+              <span >CONFIDENCE FACTORS</span>
               <div>
                 {factors.map((f, i) => (
                   <FactorBar key={i} label={f.label} score={f.score} max={f.max} />
@@ -1486,29 +1432,29 @@ function HypDetail({
 
           {/* evidence stats 2×2 grid */}
           <DrailSection>
-            <span className="eyebrow">EVIDENCE</span>
-            <div className="statgrid">
-              <div className="col gap1">
-                <span className="metric__label">INVEST · SUPPORT</span>
-                <span className="metric__value" style={{ fontSize: 23 }}>
+            <span >EVIDENCE</span>
+            <div >
+              <div >
+                <span >INVEST · SUPPORT</span>
+                <span  >
                   {invSup}
                 </span>
               </div>
-              <div className="col gap1">
-                <span className="metric__label">INVEST · AGAINST</span>
-                <span className="metric__value" style={{ fontSize: 23 }}>
+              <div >
+                <span >INVEST · AGAINST</span>
+                <span  >
                   {invCtr}
                 </span>
               </div>
-              <div className="col gap1">
-                <span className="metric__label">LIVE · SUPPORT</span>
-                <span className="metric__value" style={{ fontSize: 23 }}>
+              <div >
+                <span >LIVE · SUPPORT</span>
+                <span  >
                   {supporting.length}
                 </span>
               </div>
-              <div className="col gap1">
-                <span className="metric__label">LIVE · AGAINST</span>
-                <span className="metric__value" style={{ fontSize: 23 }}>
+              <div >
+                <span >LIVE · AGAINST</span>
+                <span  >
                   {counter.length}
                 </span>
               </div>
@@ -1523,7 +1469,7 @@ function HypDetail({
             icon={h.anchored ? "check" : "target"}
             onClick={toggleAnchor}
             disabled={anchorBusy}
-            style={{ width: "100%", justifyContent: "center" }}
+            
           >
             {anchorBusy ? "…" : h.anchored ? "Anchored" : "Anchor hypothesis"}
           </Button>
@@ -1580,7 +1526,7 @@ export default function HypothesesView({ iid, data }) {
 
   if (err) {
     return (
-      <div className="atmos-ui iv-hyp">
+      <div >
         <EmptyState icon="help" title="Could not load hypotheses">
           {err}
         </EmptyState>
@@ -1590,10 +1536,10 @@ export default function HypothesesView({ iid, data }) {
 
   if (!hypsData || !evidData) {
     return (
-      <div className="atmos-ui iv-hyp">
-        <Skeleton height={28} width="40%" style={{ marginBottom: 16 }} />
+      <div >
+        <Skeleton height={28} width="40%"  />
         {[...Array(3)].map((_, i) => (
-          <Skeleton key={i} height={64} style={{ marginBottom: 10 }} />
+          <Skeleton key={i} height={64}  />
         ))}
       </div>
     );
@@ -1608,7 +1554,7 @@ export default function HypothesesView({ iid, data }) {
     const currentH = hyps.find((h) => h.id === hypDetail.id) || hypDetail;
     const cors = corsById[currentH.human_id] || corsById[currentH.id] || [];
     return (
-      <div className="atmos-ui iv-hyp">
+      <div >
         <HypDetail
           h={currentH}
           hyps={hyps}
@@ -1627,7 +1573,7 @@ export default function HypothesesView({ iid, data }) {
   }
 
   return (
-    <div className="atmos-ui iv-hyp">
+    <div >
       <HypList
         hyps={hyps}
         corsById={corsById}

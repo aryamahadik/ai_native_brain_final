@@ -1,14 +1,4 @@
 'use client';
-// Menu — the ONE dropdown/context-menu popover primitive. Verbatim port of
-// `UI.menu(anchor, items, opts)` + `.menu` (atmosphor.css): sharp corners, self-
-// zoom, flips left/up near the viewport edge, auto search box (forced or ≥6
-// items), optional match-score column. Leading visual per `itemVisual` priority:
-//   avatar (people) ▸ brand (tools/sources) ▸ colored dot (status) ▸ glyph icon.
-//
-// Item: { label, sub, avatar|brand|dot|icon, selected, danger, score, scoreBand,
-//         sep, onClick }.
-//
-// Use imperatively via useMenu(): const open = useMenu(); open(anchorEl, items, opts).
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import Icon from '../Icon';
 import Avatar from '../primitives/Avatar';
@@ -21,26 +11,26 @@ export function ItemVisual({ it }) {
   if (!it) return null;
   if (it.avatar) return <Avatar name={it.avatar} size="sm" />;
   if (it.brand) return <BrandLogo name={it.brand} size={16} />;
-  if (it.dot) return <span className="menu__dot" style={{ background: it.dot }} />;
+  if (it.dot) return <span   />;
   if (it.icon) return <Icon name={it.icon} size={14} />;
   return null;
 }
 
 function MenuItem({ it, onPick }) {
-  if (it.sep) return <div className="menu__sep" />;
+  if (it.sep) return <div  />;
   const cls = ['menu__item', it.danger && 'menu__item--danger', it.selected && 'menu__item--on'].filter(Boolean).join(' ');
   return (
-    <div className={cls} onClick={() => onPick(it)}>
+    <div  onClick={() => onPick(it)}>
       <ItemVisual it={it} />
-      <span className="menu__item-t">{it.label}</span>
-      {it.sub && <span className="menu__item-sub">{it.sub}</span>}
+      <span >{it.label}</span>
+      {it.sub && <span >{it.sub}</span>}
       {it.score != null && (
-        <span className={`menu__item-score menu__item-score--${it.scoreBand || 'mid'}`} title={`${it.score}% match for this ticket`}>
-          <span className="bar bar--thin menu__item-score-bar"><span className="bar__fill" style={{ width: `${it.score}%` }} /></span>
-          <span className="menu__item-score-n">{it.score}<span className="menu__item-score-pct">%</span></span>
+        <span  title={`${it.score}% match for this ticket`}>
+          <span ><span   /></span>
+          <span >{it.score}<span >%</span></span>
         </span>
       )}
-      {it.selected && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}
+      {it.selected && <span ><Icon name="check" size={14} /></span>}
     </div>
   );
 }
@@ -74,15 +64,15 @@ export function Menu({ anchorRect, items = [], search = false, placeholder = 'Se
 
   return (
     <>
-      <div style={{ position: 'fixed', inset: 0, zIndex: 'calc(var(--z-modal) + 1)' }} onClick={close} />
-      <div ref={ref} className={cls} style={{ zoom, zIndex: 'calc(var(--z-modal) + 2)' }}>
+      <div  onClick={close} />
+      <div ref={ref}  >
         {search ? (
           <>
-            <div className="menu__search">
+            <div >
               <Icon name="search" size={13} />
-              <input ref={searchRef} className="menu__sinput" placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} />
+              <input ref={searchRef}  placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
-            <div className="menu__list">{body}</div>
+            <div >{body}</div>
           </>
         ) : (
           body

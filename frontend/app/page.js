@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import '@/lib/apiFetch';   // patch fetch to send the session cookie to the API (side-effect import)
-import './App.css';
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
 import DashboardPage from '@/components/dashboard/DashboardPage';
@@ -340,7 +339,7 @@ export default function App() {
   }, [activeWorkspaceId]);
 
   const shell = (content) => (
-    <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+    <div >
       <MasterPanel
         activeSection={activeSection}
         onSectionChange={setActiveSection}
@@ -356,18 +355,18 @@ export default function App() {
         onOpenAccount={() => openSettings('profile')}
         hiddenSections={hiddenSections}
       />
-      <div className="app-content">
+      <div >
         {/* Products owns its full-height layout (catalog rail + its own command bar), so the
             global TopBar is suppressed there to render the section pixel-faithfully. */}
         {activeSection !== 'products' && <TopBar />}
         {/* keyed by workspace so a switch remounts the section → it re-fetches that workspace's data */}
-        <div className="app-section" key={activeWorkspaceId || 'none'} style={{ display: 'contents' }}>
+        <div  key={activeWorkspaceId || 'none'} >
           {/* ChatWorkspace stays MOUNTED across section switches: a live investigation / streaming turn
               keeps running in the background and is still visible (with its progress) when the user
               returns to chat. Hidden via display:none (NOT unmounted) when another section is active.
               It still remounts on a WORKSPACE switch (this wrapper's key changes). */}
           {entered && canChat && (
-            <div style={{ display: activeSection === 'chat' ? 'contents' : 'none' }}>
+            <div >
               <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
             </div>
           )}
@@ -395,7 +394,7 @@ export default function App() {
     else if (activeSection === 'chat') content = canChat
       ? null
       : (
-        <div className="placeholder-page">
+        <div >
           <h2>AI chat isn’t included on your seat</h2>
           <p>Your workspace seat is a Power seat (data &amp; dashboards). Ask a workspace owner or admin for a Max seat to use the AI chat and investigations.</p>
         </div>
@@ -468,7 +467,7 @@ export default function App() {
       />
     );
     else content = (
-      <div className="placeholder-page">
+      <div >
         <h2>{NAV_LABELS[activeSection] || 'Coming soon'}</h2>
         <p>Coming soon — this section isn&apos;t built yet.</p>
       </div>
@@ -490,7 +489,7 @@ export default function App() {
   // ── Gate: auth → choose / create a workspace → the shell ──
   let gate;
   if (authLoading) {
-    gate = <div className="auth-boot" aria-busy="true" />;
+    gate = <div  aria-busy="true" />;
   } else if (!session || !session.user) {
     gate = <AuthFlow onAuthed={onAuthed} />;
   } else if (session.billing?.enabled && session.billing?.needs_plan && !pendingInvite) {
@@ -510,7 +509,7 @@ export default function App() {
     gate = <ProfileSetup user={session.user} onCompleted={applyPayload} onLogout={onLogout} />;
   } else if (pendingInvite) {
     // Accepting an email invitation → land straight in the workspace (no plan picker, no onboarding flash).
-    gate = <div className="auth-boot" aria-busy="true" />;
+    gate = <div  aria-busy="true" />;
   } else if (!entered) {
     // After login or a delete: PICK an existing workspace, or open the create/join form. With no
     // workspaces (or when the user chose "create"), show the Onboarding form directly.

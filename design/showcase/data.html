@@ -1,19 +1,14 @@
 <!DOCTYPE html><html lang="en" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;450;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/app/globals.css">
-<link rel="stylesheet" href="/frontend/components/data/data.css">
-<style>
-  html,body{height:auto!important;overflow:auto!important;background:var(--canvas)}body{margin:0}
-  /* showcase-only: the live section fills 100% of the shell; give the static frame a real
-     height so the band + rail + table + sticky footer read like the running product. NOT component CSS. */
-  .data-page{min-height:980px}
-</style>
+
+
+
+
 </head><body>
 
 <!-- icon sprite (copied from frontend/app/IconSprite.js so <use href="#i-*"> resolves) -->
-<svg aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></symbol>
   <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"></path></symbol>
@@ -88,27 +83,27 @@
         <div class="data-fgroup-items">
           <button class="data-fitem data-fitem--on">
             <span class="data-fcheck data-fcheck--on"><svg class="ic" aria-hidden="true"><use href="#i-check"></use></svg></span>
-            <span class="data-dot" style="background:hsl(0 47% 62%)"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">Jira</span><span class="data-fitem-count">151</span>
           </button>
           <button class="data-fitem">
             <span class="data-fcheck"></span>
-            <span class="data-dot" style="background:hsl(138 47% 62%)"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">GitHub</span><span class="data-fitem-count">204</span>
           </button>
           <button class="data-fitem">
             <span class="data-fcheck"></span>
-            <span class="data-dot" style="background:hsl(275 47% 62%)"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">Stripe</span><span class="data-fitem-count">200</span>
           </button>
           <button class="data-fitem">
             <span class="data-fcheck"></span>
-            <span class="data-dot" style="background:hsl(53 47% 62%)"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">Slack</span><span class="data-fitem-count">188</span>
           </button>
           <button class="data-fitem">
             <span class="data-fcheck"></span>
-            <span class="data-dot" style="background:hsl(190 47% 62%)"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">Sentry</span><span class="data-fitem-count">60</span>
           </button>
         </div>
@@ -121,22 +116,22 @@
         <div class="data-fgroup-items">
           <button class="data-fitem">
             <span class="data-fcheck"></span>
-            <span class="data-dot" style="background:#9d7fd6"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">Version</span><span class="data-fitem-count">42</span>
           </button>
           <button class="data-fitem data-fitem--on">
             <span class="data-fcheck data-fcheck--on"><svg class="ic" aria-hidden="true"><use href="#i-check"></use></svg></span>
-            <span class="data-dot" style="background:#e8593f"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">Bug</span><span class="data-fitem-count">37</span>
           </button>
           <button class="data-fitem">
             <span class="data-fcheck"></span>
-            <span class="data-dot" style="background:#23b0a0"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">Service</span><span class="data-fitem-count">29</span>
           </button>
           <button class="data-fitem">
             <span class="data-fcheck"></span>
-            <span class="data-dot" style="background:#5b9bd5"></span>
+            <span class="data-dot"></span>
             <span class="data-fitem-label">Product</span><span class="data-fitem-count">18</span>
           </button>
         </div>
@@ -189,14 +184,14 @@
           <!-- rows -->
           <button class="data-grid data-grid--all data-row data-row--clickable">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:hsl(0 47% 62%)"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">AT-355 · Promo code rejected at checkout</span>
                 <span class="data-name-sub">Jira · Issues</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:hsl(0 47% 62%);background:hsl(0 47% 62% / .11)"><span class="data-dot" style="background:hsl(0 47% 62%)"></span>Signal</span></div>
-            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot" style="background:hsl(0 47% 62%)"></span>Jira</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Signal</span></div>
+            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot"></span>Jira</span></div>
             <div class="data-td data-td--stream"><span class="data-mono">Issues</span></div>
             <div class="data-td data-td--route"><span class="data-route data-route--H">H</span></div>
             <div class="data-td data-td--chev"><svg class="ic" aria-hidden="true"><use href="#i-chev-right"></use></svg></div>
@@ -204,13 +199,13 @@
 
           <button class="data-grid data-grid--all data-row data-row--clickable data-row--active">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:#9d7fd6"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">v2.2.1</span>
                 <span class="data-name-sub">Version</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:#9d7fd6;background:#9d7fd61c"><span class="data-dot" style="background:#9d7fd6"></span>Entity</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Entity</span></div>
             <div class="data-td data-td--integration"><span class="data-muted">—</span></div>
             <div class="data-td data-td--stream"><span class="data-muted">—</span></div>
             <div class="data-td data-td--route"><span class="data-muted">—</span></div>
@@ -219,14 +214,14 @@
 
           <button class="data-grid data-grid--all data-row data-row--clickable">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:hsl(275 47% 62%)"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">ch_3PqL8 · $49.00 failed — card_declined</span>
                 <span class="data-name-sub">Stripe · Charges</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:hsl(275 47% 62%);background:hsl(275 47% 62% / .11)"><span class="data-dot" style="background:hsl(275 47% 62%)"></span>Signal</span></div>
-            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot" style="background:hsl(275 47% 62%)"></span>Stripe</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Signal</span></div>
+            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot"></span>Stripe</span></div>
             <div class="data-td data-td--stream"><span class="data-mono">Charges</span></div>
             <div class="data-td data-td--route"><span class="data-route data-route--S">S</span></div>
             <div class="data-td data-td--chev"><svg class="ic" aria-hidden="true"><use href="#i-chev-right"></use></svg></div>
@@ -234,13 +229,13 @@
 
           <button class="data-grid data-grid--all data-row data-row--clickable">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:#f5a623"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">Promo-code failure at checkout</span>
                 <span class="data-name-sub">14 members</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:#f5a623;background:#f5a6231c"><span class="data-dot" style="background:#f5a623"></span>Topic</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Topic</span></div>
             <div class="data-td data-td--integration"><span class="data-muted">—</span></div>
             <div class="data-td data-td--stream"><span class="data-muted">—</span></div>
             <div class="data-td data-td--route"><span class="data-muted">—</span></div>
@@ -249,14 +244,14 @@
 
           <button class="data-grid data-grid--all data-row data-row--clickable">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:hsl(138 47% 62%)"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">fix(cart): guard null promo on validate · #482</span>
                 <span class="data-name-sub">GitHub · Commits</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:hsl(138 47% 62%);background:hsl(138 47% 62% / .11)"><span class="data-dot" style="background:hsl(138 47% 62%)"></span>Signal</span></div>
-            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot" style="background:hsl(138 47% 62%)"></span>GitHub</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Signal</span></div>
+            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot"></span>GitHub</span></div>
             <div class="data-td data-td--stream"><span class="data-mono">Commits</span></div>
             <div class="data-td data-td--route"><span class="data-route data-route--H">H</span></div>
             <div class="data-td data-td--chev"><svg class="ic" aria-hidden="true"><use href="#i-chev-right"></use></svg></div>
@@ -264,13 +259,13 @@
 
           <button class="data-grid data-grid--all data-row data-row--clickable">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:#23b0a0"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">checkout-service</span>
                 <span class="data-name-sub">Service</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:#23b0a0;background:#23b0a01c"><span class="data-dot" style="background:#23b0a0"></span>Entity</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Entity</span></div>
             <div class="data-td data-td--integration"><span class="data-muted">—</span></div>
             <div class="data-td data-td--stream"><span class="data-muted">—</span></div>
             <div class="data-td data-td--route"><span class="data-muted">—</span></div>
@@ -279,14 +274,14 @@
 
           <button class="data-grid data-grid--all data-row data-row--clickable">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:hsl(190 47% 62%)"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">PromoValidationError in validatePromo()</span>
                 <span class="data-name-sub">Sentry · Issues</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:hsl(190 47% 62%);background:hsl(190 47% 62% / .11)"><span class="data-dot" style="background:hsl(190 47% 62%)"></span>Signal</span></div>
-            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot" style="background:hsl(190 47% 62%)"></span>Sentry</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Signal</span></div>
+            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot"></span>Sentry</span></div>
             <div class="data-td data-td--stream"><span class="data-mono">Issues</span></div>
             <div class="data-td data-td--route"><span class="data-route data-route--T">T</span></div>
             <div class="data-td data-td--chev"><svg class="ic" aria-hidden="true"><use href="#i-chev-right"></use></svg></div>
@@ -294,14 +289,14 @@
 
           <button class="data-grid data-grid--all data-row data-row--clickable">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:hsl(53 47% 62%)"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">@here checkout is throwing 500s after the v2.2.1 deploy</span>
                 <span class="data-name-sub">Slack · Messages</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:hsl(53 47% 62%);background:hsl(53 47% 62% / .11)"><span class="data-dot" style="background:hsl(53 47% 62%)"></span>Signal</span></div>
-            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot" style="background:hsl(53 47% 62%)"></span>Slack</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Signal</span></div>
+            <div class="data-td data-td--integration"><span class="data-pill"><span class="data-dot"></span>Slack</span></div>
             <div class="data-td data-td--stream"><span class="data-mono">Messages</span></div>
             <div class="data-td data-td--route"><span class="data-route data-route--T">T</span></div>
             <div class="data-td data-td--chev"><svg class="ic" aria-hidden="true"><use href="#i-chev-right"></use></svg></div>
@@ -309,13 +304,13 @@
 
           <button class="data-grid data-grid--all data-row data-row--clickable">
             <div class="data-td data-td--name"><div class="data-cell-name">
-              <span class="data-name-dot" style="background:#52b86e"></span>
+              <span class="data-name-dot"></span>
               <div class="data-name-text">
                 <span class="data-name-main">SAVE20</span>
                 <span class="data-name-sub">Feature</span>
               </div>
             </div></div>
-            <div class="data-td data-td--type"><span class="data-typebadge" style="color:#52b86e;background:#52b86e1c"><span class="data-dot" style="background:#52b86e"></span>Entity</span></div>
+            <div class="data-td data-td--type"><span class="data-typebadge"><span class="data-dot"></span>Entity</span></div>
             <div class="data-td data-td--integration"><span class="data-muted">—</span></div>
             <div class="data-td data-td--stream"><span class="data-muted">—</span></div>
             <div class="data-td data-td--route"><span class="data-muted">—</span></div>
@@ -343,11 +338,11 @@
      DETAIL DRAWER — rendered statically below the table so the surface can be judged
      in the same screenshot (the live drawer slides over a scrim on row click).
      ════════════════════════════════════════════════════════════════════════════ -->
-<div style="position:relative;height:720px;margin-top:48px;border-top:1px solid var(--hairline)">
-  <div class="data-drawer-scrim" style="position:absolute;animation:none"></div>
-  <aside class="data-drawer" style="position:absolute;animation:none;box-shadow:var(--shadow-modal)" role="dialog" aria-label="Record detail">
+<div>
+  <div class="data-drawer-scrim"></div>
+  <aside class="data-drawer" role="dialog" aria-label="Record detail">
     <header class="data-drawer-head">
-      <span class="data-drawer-dot" style="background:hsl(0 47% 62%)"></span>
+      <span class="data-drawer-dot"></span>
       <div class="data-drawer-titles">
         <span class="data-drawer-kind">Jira · Issues</span>
         <h2 class="data-drawer-title">AT-355 · Promo code rejected at checkout</h2>
@@ -394,22 +389,22 @@
         <h3 class="data-section-title">Connections (4)</h3>
         <div class="data-neighbors">
           <button class="data-neighbor">
-            <span class="data-neighbor-dot" style="background:#9d7fd6"></span>
+            <span class="data-neighbor-dot"></span>
             <span class="data-neighbor-rel">→ has version</span>
             <span class="data-neighbor-label">v2.2.1</span>
           </button>
           <button class="data-neighbor">
-            <span class="data-neighbor-dot" style="background:hsl(138 47% 62%)"></span>
+            <span class="data-neighbor-dot"></span>
             <span class="data-neighbor-rel">→ fixed in</span>
             <span class="data-neighbor-label">fix(cart): guard null promo on validate · #482</span>
           </button>
           <button class="data-neighbor">
-            <span class="data-neighbor-dot" style="background:hsl(190 47% 62%)"></span>
+            <span class="data-neighbor-dot"></span>
             <span class="data-neighbor-rel">← relates to</span>
             <span class="data-neighbor-label">PromoValidationError in validatePromo()</span>
           </button>
           <button class="data-neighbor">
-            <span class="data-neighbor-dot" style="background:#52b86e"></span>
+            <span class="data-neighbor-dot"></span>
             <span class="data-neighbor-rel">→ mentions</span>
             <span class="data-neighbor-label">SAVE20</span>
           </button>

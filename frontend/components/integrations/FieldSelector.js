@@ -21,12 +21,12 @@ function allPaths(fields) {
 
 function Check({ state, onClick }) {
   return (
-    <span className={`ig-check ${state === 'on' ? 'ig-check--on' : state === 'partial' ? 'ig-check--part' : ''}`}
+    <span 
          onClick={(e) => { e.stopPropagation(); onClick(); }} role="checkbox"
          aria-checked={state === 'on'} tabIndex={0}
          onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); onClick(); } }}>
       {state === 'on' && <Icon name="check" size={11} />}
-      {state === 'partial' && <span className="ig-check__dash" />}
+      {state === 'partial' && <span  />}
     </span>
   );
 }
@@ -34,7 +34,7 @@ function Check({ state, onClick }) {
 function FillBar({ rate }) {
   const pct = Math.round((rate || 0) * 100);
   const cls = pct === 0 ? 'ig-fill--zero' : pct < 40 ? 'ig-fill--low' : '';
-  return <span className={`ig-fill ${cls}`} title={`${pct}% populated`}><i style={{ width: `${Math.max(pct, 3)}%` }} /></span>;
+  return <span  title={`${pct}% populated`}><i  /></span>;
 }
 
 // One field row + its (lazy-expandable) children. Pure-ish; selection via the path set.
@@ -58,17 +58,17 @@ function FieldRow({ field, depth, selected, onToggle, query, forceOpen }) {
 
   return (
     <>
-      <div className="ig-field" style={{ paddingLeft: 10 + depth * 18 }}>
+      <div  >
         <Check state={state} onClick={() => onToggle(field, state !== 'on')} />
-        <div className="ig-field__main">
+        <div >
           {hasKids ? (
-            <span className={`ig-twirl ${isOpen ? 'ig-twirl--open' : ''}`} onClick={() => setOpen((v) => !v)}><Icon name="chevRight" size={11} /></span>
-          ) : <span style={{ width: 14, flex: 'none' }} />}
-          <span className={`ig-fname ${field.seen_in_data === false ? 'faint' : ''}`}>{field.name}</span>
-          <span className="ig-ftype">{field.type}{field.element ? '[]' : ''}</span>
-          {field.description && <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>— {field.description}</span>}
+            <span  onClick={() => setOpen((v) => !v)}><Icon name="chevRight" size={11} /></span>
+          ) : <span  />}
+          <span >{field.name}</span>
+          <span >{field.type}{field.element ? '[]' : ''}</span>
+          {field.description && <span  >— {field.description}</span>}
         </div>
-        <div className="ig-fmeta">
+        <div >
           {field.is_id && <Chip mono>id</Chip>}
           {field.is_cursor && <Chip mono>cursor</Chip>}
           {field.seen_in_data === false
@@ -112,7 +112,7 @@ export default function FieldSelector({ schema, value, onChange }) {
   const selCount = everyPath.filter((p) => selected.has(p)).length;
 
   if (!fields.length) {
-    return <p className="faint" style={{ padding: 14 }}>
+    return <p  >
       {schema?.total_records === 0
         ? 'No records stored for this stream yet — run a sync to discover its fields.'
         : 'No fields discovered.'}
@@ -121,29 +121,29 @@ export default function FieldSelector({ schema, value, onChange }) {
 
   return (
     <>
-      <div className="ig-fp__head">
+      <div >
         <div>
-          <div className="strong">{schema.display_name || schema.stream}</div>
-          <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>
-            <b className="strong">{selCount}</b> of {everyPath.length} fields selected · {schema.discovered_count} seen in data
+          <div >{schema.display_name || schema.stream}</div>
+          <div  >
+            <b >{selCount}</b> of {everyPath.length} fields selected · {schema.discovered_count} seen in data
             {schema.documented_unseen_count ? ` · ${schema.documented_unseen_count} documented` : ''}
             {schema.total_records ? ` · ${schema.total_records.toLocaleString()} records` : ''}
           </div>
         </div>
-        <div className="row gap2">
-          <Search value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search fields…" style={{ width: 160 }} />
-          <button className="btn btn--sm btn--ghost" onClick={() => onChange(null)}>All</button>
-          <button className="btn btn--sm btn--ghost" onClick={() => onChange([])}>None</button>
+        <div >
+          <Search value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search fields…"  />
+          <button  onClick={() => onChange(null)}>All</button>
+          <button  onClick={() => onChange([])}>None</button>
         </div>
       </div>
-      <div className="ig-fp__body">
+      <div >
         {fields.map((f) => (
           <FieldRow key={f.path} field={f} depth={0} selected={selected}
                     onToggle={onToggle} query={query} forceOpen={!!query} />
         ))}
       </div>
       {schema.edge_cases?.length > 0 && (
-        <details className="ig-notes">
+        <details >
           <summary>{schema.edge_cases.length} edge cases & gotchas for this stream</summary>
           <ul>{schema.edge_cases.slice(0, 12).map((e, i) => <li key={i}>{e}</li>)}</ul>
         </details>

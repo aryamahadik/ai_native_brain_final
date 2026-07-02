@@ -50,10 +50,10 @@ function GraphLegend({ integrations }) {
   const shown = integrations.filter(Boolean).slice(0, 10);
   if (!shown.length) return null;
   return (
-    <div className="iviz-legend">
+    <div >
       {shown.map((ix) => (
-        <span key={ix} className="iviz-legend-item">
-          <span className="iviz-legend-dot" style={{ background: intColor(ix) }} />
+        <span key={ix} >
+          <span   />
           {ix}
         </span>
       ))}
@@ -62,6 +62,7 @@ function GraphLegend({ integrations }) {
 }
 
 export default function EvidenceGraph({ data, height = 420, dag = false }) {
+  return null;
   const wrapRef = useRef(null);
   const fgRef = useRef();
   const [focus, setFocus] = useState(null);
@@ -79,7 +80,6 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
     return () => ro.disconnect();
   }, []);
 
-  // Track the active theme so the canvas recolors to the live design tokens.
   useEffect(() => {
     if (typeof MutationObserver === 'undefined') return undefined;
     const apply = () => { refreshTokens(); setTk(readTokens()); };
@@ -122,12 +122,12 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
   if (!graph.nodes.length) return null;
 
   return (
-    <div className="iviz-graph-stage" ref={wrapRef}>
+    <div  ref={wrapRef}>
       <GraphLegend integrations={integrations} />
       {!ready && (
-        <div className="iviz-graph-loading"><InvSpinner size={14} /> Mapping evidence…</div>
+        <div ><InvSpinner size={14} /> Mapping evidence…</div>
       )}
-      <div className="iviz-graph-canvas" style={{ height, opacity: ready ? 1 : 0.35 }}>
+      <div  >
         <ForceGraph2D
           ref={fgRef}
           graphData={graph}
@@ -160,10 +160,10 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
         />
       </div>
       {focus && (
-        <div className="iviz-focus-bar">
-          <span className="iviz-legend-dot" style={{ background: intColor(focus.integration) }} />
+        <div >
+          <span   />
           <strong>{focus.ref ? `${focus.ref} · ` : ''}{focus.name}</strong>
-          <span className="iviz-focus-meta">{focus.integration}</span>
+          <span >{focus.integration}</span>
         </div>
       )}
     </div>

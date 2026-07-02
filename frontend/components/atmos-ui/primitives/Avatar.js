@@ -25,29 +25,22 @@ export default function Avatar({ name, size = 'md', src, person, className = '',
   const cls = ['avatar', SIZE[size] || '', className].filter(Boolean).join(' ');
   return (
     <span
-      className={cls}
-      style={{ background: col, ...style }}
+      
+      
       title={name}
       data-pname={name}
       data-person={person || undefined}
       {...rest}
     >
-      <img
-        className="avatar__img"
-        src={url}
-        alt=""
-        loading="lazy"
-        onError={(e) => { e.currentTarget.style.display = 'none'; }}
-      />
-      <span className="avatar__ini">{initials(name)}</span>
+      <></>
+      <span >{initials(name)}</span>
     </span>
   );
 }
 
-// AvatarStack — overlapping row (−7px). Pass `names` for a quick stack or children.
 export function AvatarStack({ names, size = 'sm', className = '', children, ...rest }) {
   return (
-    <span className={['avatar-stack', className].filter(Boolean).join(' ')} {...rest}>
+    <span  {...rest}>
       {names ? names.map((n) => <Avatar key={n} name={n} size={size} />) : children}
     </span>
   );

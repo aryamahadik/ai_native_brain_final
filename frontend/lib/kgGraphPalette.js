@@ -1,4 +1,3 @@
-/** Hex palette + theme for KG canvas graphs (SVG/canvas cannot rely on CSS vars in paint). */
 
 export const INTEGRATIONS = [
   'jira', 'linear', 'github', 'gitlab', 'zendesk', 'intercom', 'slack', 'teams', 'notion',
@@ -47,7 +46,6 @@ export function nodeRingColor(n) {
   return signalColor(n.integration);
 }
 
-/** Parse #rgb / #rrggbb → [r,g,b] (canvas can't use CSS color-mix in paint). */
 function hx(hex) {
   let s = String(hex || '').trim().replace('#', '');
   if (s.length === 3) s = s.split('').map((c) => c + c).join('');

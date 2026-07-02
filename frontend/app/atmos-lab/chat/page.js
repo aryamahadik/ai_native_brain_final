@@ -13,7 +13,7 @@ export default function ChatPreview() {
   const [theme, setTheme] = useState('light');
   return (
     <AtmosProvider>
-      <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--ground)' }}>
+      <div >
         <ChatWorkspace
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
