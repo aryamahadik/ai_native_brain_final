@@ -1,0 +1,44 @@
+'use client';
+// Subnav — `UI.subnavShell` / `UI.subItem` (ui.js) + `.subnav*` / `.subitem*`
+// (app.css). The 236px contextual rail: head (title/sub + actions), scrolling body
+// of SubItems (icon/avatar + label + meta + badge), optional foot. Active = --fill-2
+// bg + ink (NO left marker, NOT orange).
+import React from 'react';
+import Icon from '../Icon';
+import Avatar from '../primitives/Avatar';
+
+export function SubnavShell({ title, sub, actions, foot, className = '', children, ...rest }) {
+  return (
+    <div className={['subnav', className].filter(Boolean).join(' ')} {...rest}>
+      <div className="subnav__head">
+        <div className="subnav__title">
+          {sub && <span className="subnav__sub">{sub}</span>}
+          <span className="subnav__t">{title}</span>
+        </div>
+        {actions}
+      </div>
+      <div className="subnav__body">{children}</div>
+      {foot && <div className="subnav__foot">{foot}</div>}
+    </div>
+  );
+}
+
+export function SubnavGroup({ children }) {
+  return <div className="subnav__group">{children}</div>;
+}
+
+export function SubItem({ label, icon, avatar, meta, badge, badgeAccent = false, active = false, className = '', ...rest }) {
+  return (
+    <div className={['subitem', active && 'subitem--active', className].filter(Boolean).join(' ')} {...rest}>
+      {avatar ? <span className="subitem__icon"><Avatar name={avatar} size="sm" /></span>
+        : icon ? <span className="subitem__icon"><Icon name={icon} size={16} /></span> : null}
+      <span className="subitem__main">
+        <span className="subitem__t">{label}</span>
+        {meta && <span className="subitem__meta">{meta}</span>}
+      </span>
+      {badge != null && <span className={['subitem__badge', badgeAccent && 'subitem__badge--accent'].filter(Boolean).join(' ')}>{badge}</span>}
+    </div>
+  );
+}
+
+export default SubnavShell;

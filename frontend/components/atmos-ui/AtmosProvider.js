@@ -1,0 +1,131 @@
+'use client';
+// AtmosProvider + OverlayHost — the foundation every atmos-ui overlay rides on.
+//
+// • Density: exposes {density,setDensity} (0.8 default, toggle .8/.9/1). The
+//   density is applied by <AtmosRoot> to in-flow content and by the OverlayHost
+//   to portaled overlays, so both render at the same zoom (the app 3/js/ui.js
+//   trick: overlays live on <body> and carry their OWN zoom, so position:fixed
+//   resolves against the true viewport — not the zoomed content box).
+// • OverlayHost: a single portal node (`#atmos-overlay-root.atmos-ui`) appended
+//   to <body>, OUTSIDE the zoomed app content. It carries the atmos scope class
+//   (so overlays get tokens + verbatim styles) and mirrors density. Theme needs
+//   no JS here — it is a child of <html data-theme>, and the scoped CSS keys off
+//   `[data-theme="dark"] .atmos-ui`.
+// • Generic overlay stack: pushOverlay(render) → {id, close}. Toast/Modal/Menu/
+//   DatePicker/PersonCard (later units) each render through this one host.
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+
+const AtmosCtx = createContext(null);
+
+export function useAtmos() {
+  const ctx = useContext(AtmosCtx);
+  if (!ctx) throw new Error('useAtmos must be used within <AtmosProvider>');
+  return ctx;
+}
+
+let _oid = 0;
+let _tid = 0;
+
+export function AtmosProvider({ children, density: densityProp = 0.8 }) {
+  const [density, setDensity] = useState(densityProp);
+  const [overlays, setOverlays] = useState([]); // {id, render}
+  const [toasts, setToasts] = useState([]); // {id, msg, kind}
+  const [host, setHost] = useState(null);
+
+  // theme is CSS-driven off <html data-theme>; we mirror it for consumers that
+  // want to read/toggle it (e.g. a future theme switch).
+  const [theme, setThemeState] = useState('dark');
+  useEffect(() => {
+    const read = () => setThemeState(document.documentElement.getAttribute('data-theme') || 'light');
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => mo.disconnect();
+  }, []);
+  const setTheme = useCallback((t) => {
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem('theme', t); } catch {}
+    setThemeState(t);
+  }, []);
+
+  // create the single body-level overlay host once (client only)
+  useEffect(() => {
+    let node = document.getElementById('atmos-overlay-root');
+    let owned = false;
+    if (!node) {
+      node = document.createElement('div');
+      node.id = 'atmos-overlay-root';
+      document.body.appendChild(node);
+      owned = true;
+    }
+    // The host carries the atmos scope (tokens + styles) but is NOT zoomed — each
+    // overlay sets its OWN zoom (the ui.js trick: overlays live on unzoomed <body>
+    // so position:fixed resolves against the true viewport; the node self-zooms to
+    // match density). Zooming the host too would double-zoom every overlay.
+    node.className = 'atmos-ui';
+    node.style.setProperty('--zoom', String(density));
+    setHost(node);
+    return () => { if (owned && node.parentNode) node.parentNode.removeChild(node); };
+  }, []);
+
+  // keep the host's density in sync
+  useEffect(() => {
+    if (host) host.style.setProperty('--zoom', String(density));
+  }, [host, density]);
+
+  const removeOverlay = useCallback((id) => {
+    setOverlays((list) => list.filter((o) => o.id !== id));
+  }, []);
+
+  const pushOverlay = useCallback((render) => {
+    const id = ++_oid;
+    const close = () => removeOverlay(id);
+    setOverlays((list) => [...list, { id, render, close }]);
+    return { id, close };
+  }, [removeOverlay]);
+
+  // toast — `UI.toast(msg,{kind})`. One shared `.toast-wrap`, stacked, auto-dismiss.
+  const toast = useCallback((msg, opts = {}) => {
+    const id = ++_tid;
+    setToasts((list) => [...list, { id, msg, kind: opts.kind || 'accent' }]);
+    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), opts.ms || 2400);
+    return id;
+  }, []);
+
+  const value = useMemo(
+    () => ({ density, setDensity, theme, setTheme, pushOverlay, removeOverlay, toast, host, zoom: density }),
+    [density, theme, setTheme, pushOverlay, removeOverlay, toast, host]
+  );
+
+  return (
+    <AtmosCtx.Provider value={value}>
+      {children}
+      {host &&
+        createPortal(
+          <>
+            {overlays.map((o) => (
+              <React.Fragment key={o.id}>
+                {typeof o.render === 'function' ? o.render({ close: o.close, id: o.id }) : o.render}
+              </React.Fragment>
+            ))}
+            {toasts.length > 0 && (
+              <div className="toast-wrap" style={{ zoom: density }}>
+                {toasts.map((t) => (
+                  <div key={t.id} className="toast">
+                    <span className={`dot dot--${t.kind}`} />
+                    <span>{t.msg}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>,
+          host
+        )}
+    </AtmosCtx.Provider>
+  );
+}
+
+export function useToast() {
+  return useAtmos().toast;
+}
