@@ -1,0 +1,301 @@
+/* Initiative → Files pane, app2-matched layout. Reuses shared iv-* primitives
+   (iv-dgrid/iv-drail-card/iv-statgrid/iv-eyebrow/iv-tab-count/iv-block-head/
+   iv-card--frame/iv-dot--success) — this file only adds what those don't cover:
+   the row-list file layout + the storage stat card body. All tokens are the
+   --a2-* set (scoped on the .iv-page ancestor) so it themes with the app. */
+
+.iv-fzr-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+
+/* dropzone, in the app2 card--frame style (dashed, centered, click-to-upload) */
+.iv-fzr-drop {
+    padding: 26px 20px;
+    text-align: center;
+    cursor: pointer;
+    margin-bottom: 16px;
+    transition: border-color var(--a2-d1) var(--a2-ease), background var(--a2-d1) var(--a2-ease);
+}
+.iv-fzr-drop:hover,
+.iv-fzr-drop.over {
+    border-color: var(--accent);
+    background: var(--accent-weak);
+}
+.iv-fzr-drop-ic {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 10px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--a2-text3);
+    background: var(--a2-fill);
+    border: 1px solid var(--a2-hairline);
+}
+.iv-fzr-drop:hover .iv-fzr-drop-ic,
+.iv-fzr-drop.over .iv-fzr-drop-ic {
+    color: var(--accent);
+    background: var(--a2-over);
+}
+.iv-fzr-drop-title {
+    font-size: var(--a2-t-body);
+    font-weight: 600;
+    color: var(--a2-text-strong);
+}
+.iv-fzr-drop-sub {
+    font-size: var(--a2-t-xs);
+    color: var(--a2-text2);
+    margin: 4px 0 0;
+}
+
+/* file rows — a single joined list, hairline between rows (last has none) */
+.iv-fzr-rows {
+    display: flex;
+    flex-direction: column;
+}
+.iv-fzr-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 8px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--a2-hairline);
+    border-radius: var(--a2-r-sm);
+    transition: background var(--a2-d1) var(--a2-ease);
+}
+.iv-fzr-row:last-child { border-bottom: 0; }
+.iv-fzr-row:hover { background: var(--a2-hover2); }
+.iv-fzr-row-l {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+.iv-fzr-badge {
+    width: 32px;
+    height: 32px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: var(--a2-r-sm);
+    border: 1px solid;
+    font-family: var(--font-mono);
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+.iv-fzr-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.iv-fzr-name {
+    font-size: var(--a2-t-sm);
+    font-weight: 500;
+    color: var(--a2-text-strong);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.iv-fzr-sub {
+    font-family: var(--font-mono);
+    font-size: var(--a2-t-xs);
+    color: var(--a2-text2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.iv-fzr-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+}
+.iv-fzr-del {
+    opacity: 0;
+    color: var(--a2-text3);
+    transition: opacity var(--a2-d1) var(--a2-ease), color var(--a2-d1) var(--a2-ease), background var(--a2-d1) var(--a2-ease);
+}
+.iv-fzr-row:hover .iv-fzr-del,
+.iv-fzr-row:focus-within .iv-fzr-del { opacity: 1; }
+.iv-fzr-del:hover { color: var(--a2-danger); }
+.iv-fzr-arrow {
+    color: var(--a2-text3);
+}
+
+.iv-fzr-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: var(--a2-t-2xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 2px 7px;
+    border: 1px solid;
+    border-radius: var(--a2-r-pill);
+    white-space: nowrap;
+    flex: none;
+}
+.iv-fzr-tag--up { color: var(--a2-success); border-color: var(--a2-success); background: var(--a2-success-weak); }
+.iv-fzr-tag--fresh { color: var(--accent); border-color: var(--accent-line); background: var(--accent-weak); }
+.iv-fzr-tag--ok { color: var(--a2-text2); border-color: var(--a2-frame); }
+.iv-fzr-tag--muted { color: var(--a2-text3); border-color: var(--a2-hairline); }
+
+/* skeleton rows while loading */
+.iv-fzr-skel-row {
+    height: 56px;
+    border-radius: var(--a2-r-sm);
+    margin-bottom: 2px;
+    background: linear-gradient(90deg, var(--a2-fill), var(--a2-fill2), var(--a2-fill));
+    background-size: 200% 100%;
+    animation: ivFzrSkel 1.3s var(--a2-ease) infinite;
+}
+@keyframes ivFzrSkel {
+    to { background-position: -200% 0; }
+}
+
+/* empty state */
+.iv-fzr-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    padding: 40px 20px;
+}
+.iv-fzr-empty-ic {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--a2-r-sm);
+    display: grid;
+    place-items: center;
+    color: var(--a2-text3);
+    background: var(--a2-fill);
+    border: 1px solid var(--a2-hairline);
+}
+.iv-fzr-empty-title {
+    font-size: var(--a2-t-lg);
+    font-weight: 600;
+    color: var(--a2-text-strong);
+}
+.iv-fzr-empty p {
+    font-size: var(--a2-t-sm);
+    color: var(--a2-text2);
+    max-width: 420px;
+    line-height: 1.6;
+    margin: 0;
+}
+
+/* processing / error strips (kept from the working build, retokened) */
+.iv-fzr-proc {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 10px 13px;
+    font-size: var(--a2-t-sm);
+    color: var(--a2-text2);
+    border: 1px solid var(--a2-hairline);
+    border-radius: var(--a2-r);
+    background: var(--a2-fill);
+}
+.iv-fzr-spin {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--a2-frame);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: ivFzrSpin 0.7s linear infinite;
+    flex: none;
+}
+@keyframes ivFzrSpin {
+    to { transform: rotate(360deg); }
+}
+.iv-fzr-err {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 10px 13px;
+    font-size: var(--a2-t-sm);
+    color: var(--a2-danger);
+    border: 1px solid var(--a2-danger);
+    background: var(--a2-danger-weak);
+    border-radius: var(--a2-r);
+}
+.iv-fzr-err button {
+    border: 0;
+    background: transparent;
+    color: var(--a2-danger);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--a2-t-xs);
+}
+
+/* update notice (post-upload verdict banner) */
+.iv-fzr-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--a2-hairline);
+    border-radius: var(--a2-r);
+    background: var(--a2-fill);
+    margin-bottom: 14px;
+}
+.iv-fzr-notice.up {
+    border-color: var(--a2-success);
+    background: var(--a2-success-weak);
+}
+.iv-fzr-notice .iv-fz-ic { color: var(--a2-text3); margin-top: 2px; }
+.iv-fzr-notice.up .iv-fz-ic { color: var(--a2-success); }
+.iv-fzr-notice-body { min-width: 0; flex: 1; }
+.iv-fzr-notice-body b { font-size: var(--a2-t-sm); color: var(--a2-text-strong); }
+.iv-fzr-notice-body p {
+    margin: 4px 0 0;
+    font-size: var(--a2-t-sm);
+    color: var(--a2-text2);
+    line-height: 1.55;
+}
+.iv-fzr-notice-x {
+    border: 0;
+    background: transparent;
+    color: var(--a2-text3);
+    cursor: pointer;
+    padding: 2px;
+    flex: none;
+}
+.iv-fzr-changes {
+    margin: 7px 0 0;
+    padding-left: 16px;
+    font-size: var(--a2-t-sm);
+    color: var(--a2-text2);
+    line-height: 1.6;
+}
+.iv-fzr-changes b { font-weight: 600; color: var(--a2-text-strong); }
+
+/* right rail — evidence status row */
+.iv-fzr-evidence {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+}
+.iv-fzr-evidence span:last-child {
+    font-size: var(--a2-t-xs);
+    color: var(--a2-text2);
+    line-height: 1.5;
+}
+
+@media (max-width: 720px) {
+    .iv-fzr-row { flex-wrap: wrap; }
+}

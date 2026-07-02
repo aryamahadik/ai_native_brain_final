@@ -14,6 +14,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getEvidence, markEvidence, proceedDecide } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
+import './correlations.css';
 
 // ── brand logos (same Iconify `logos:` map the rest of Initiatives uses) ──
 const BRAND_ICON = {
@@ -57,14 +58,23 @@ function Ic({ k, size = 14, fill = false }) {
   );
 }
 
-// ── data colours (kept hardcoded per the theme rule — band / verdict / direction) ──
-const BAND_COLOR = { high: '#2f9e6b', medium: '#b8862f', low: '#8a8478' };
+// ── data colours — driven by the .iv-page app2 tokens (strong/accent · moderate/warn · weak/text-3 ·
+//    counter/danger), never hardcoded hex, so both themes stay in sync automatically ──
+const BAND_COLOR = { high: 'var(--a2-success)', medium: 'var(--a2-warn)', low: 'var(--a2-text3)' };
 const BAND_LABEL = { high: 'high', medium: 'medium', low: 'low' };
 const VERDICT = {
-  strong: { color: '#2f9e6b', text: 'Strong relationship · safe to anchor' },
-  moderate: { color: '#b8862f', text: 'Moderate relationship · corroborate before anchoring' },
-  weak: { color: '#8a8478', text: 'Weak signal · directional only' },
+  strong: { color: 'var(--accent)', text: 'Strong relationship · safe to anchor' },
+  moderate: { color: 'var(--a2-warn)', text: 'Moderate relationship · corroborate before anchoring' },
+  weak: { color: 'var(--a2-text3)', text: 'Weak signal · directional only' },
 };
+
+// tint a token color into a border/background pair via color-mix (replaces hex-alpha-suffix
+// concatenation now that colors are CSS var() references, not raw hex — same visual intent)
+const tint = (color, borderPct = 45, bgPct = 12) => ({
+  color,
+  borderColor: `color-mix(in oklab, ${color} ${borderPct}%, transparent)`,
+  background: `color-mix(in oklab, ${color} ${bgPct}%, var(--a2-over))`,
+});
 
 const csvEsc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
 const slugify = (s) => (s || 'pair').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
@@ -96,7 +106,7 @@ function Spark({ a = [], b = [], w = 168, h = 38 }) {
 }
 
 function OutcomeChips({ o }) {
-  const items = [['failure', o?.failure, '#c0492b'], ['success', o?.success, '#2f9e6b'], ['neutral', o?.neutral, '#8a8478']]
+  const items = [['failure', o?.failure, 'var(--a2-danger)'], ['success', o?.success, 'var(--a2-success)'], ['neutral', o?.neutral, 'var(--a2-text3)']]
     .filter(([, v]) => v > 0);
   if (!items.length) return null;
   return (
@@ -157,7 +167,7 @@ function Card({ p, days, open, onToggle }) {
             <span className="iv-cor-strength-track"><span className="iv-cor-strength-fill" style={{ width: `${strength * 100}%`, background: band }} /></span>
           </span>
           <span className="iv-cor-lag">{p.lead === 'sync' || !p.lag_days ? 'sync' : `lag ${p.lag_days}d`}</span>
-          <span className="iv-cor-band" style={{ color: band, borderColor: `${band}55`, background: `${band}14` }}>{BAND_LABEL[p.band]}</span>
+          <span className="iv-cor-band" style={tint(band)}>{BAND_LABEL[p.band]}</span>
           <span className="iv-cor-chev"><Ic k="chev" size={15} /></span>
         </span>
       </button>
@@ -211,7 +221,7 @@ function Card({ p, days, open, onToggle }) {
             </div>
           </div>
 
-          <div className="iv-cor-verdict" style={{ color: verdict.color, borderColor: `${verdict.color}40`, background: `${verdict.color}10` }}>
+          <div className="iv-cor-verdict" style={tint(verdict.color, 40, 10)}>
             <Ic k="check" size={14} /> {verdict.text}
           </div>
         </div>
@@ -224,6 +234,10 @@ function Card({ p, days, open, onToggle }) {
 //    card UI as the metric correlations; the strength bar shows the relationship score R (0-10). ──────────
 const scoreBand = (s) => (s >= 8 ? 'high' : s >= 5 ? 'medium' : 'low');
 const scoreVerdict = (s) => (s >= 8 ? 'strong' : s >= 5 ? 'moderate' : 'weak');
+
+// app2 att-row TYPE tag — a short uppercase label next to the title (MEETING/TRANSCRIPT/MESSAGE/
+// STATEMENT/FILE); mapped from the same `sig.source` values already used for the icon/label below.
+const SRC_TYPE_TAG = { page: 'STATEMENT', file: 'FILE', transcript: 'TRANSCRIPT', chat: 'MESSAGE' };
 
 function relTimeShort(ts) {
   if (!ts) return '';
@@ -253,6 +267,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
   const srcLabel = sig.source === 'page' ? 'Page' : sig.source === 'file' ? 'File' : sig.source === 'transcript' ? 'Meeting' : 'Chat';
   const target = sig.target_label || (sig.target_hid ? `Hypothesis ${sig.target_hid}` : 'This initiative’s problem');
   const strength = score != null ? Math.min(1, score / 10) : 0;
+  const byWhen = [sig.by?.name, sig.time ? relTimeShort(sig.time) : null].filter(Boolean).join(' · ');
 
   return (
     <section className={`iv-cor-card${open ? ' open' : ''}`}>
@@ -261,11 +276,13 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
           <span className="iv-cor-metric">
             <span className="iv-cor-logo iv-cor-logo--init" aria-hidden="true">{srcIcon}</span>
             <span className="iv-cor-metric-lbl">{sig.label}</span>
+            <span className="iv-cor-typetag">{SRC_TYPE_TAG[sig.source] || 'STATEMENT'}</span>
           </span>
           <span className="iv-cor-link"><Ic k="link" size={14} /></span>
           <span className="iv-cor-metric"><span className="iv-cor-metric-lbl">{target}</span></span>
         </span>
         <span className="iv-cor-head-r">
+          {byWhen && <span className="iv-cor-bywhen">{byWhen}</span>}
           {(() => {
             const n = sig.solution_count || sig.dupe_count || 1;     // duped + same-meaning folded into this solution
             if (!sig.is_solution && n <= 1) return null;             // only show where it's meaningful
@@ -290,7 +307,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
             </span>
           )}
           <span className="iv-cor-src-pill">{srcLabel.toLowerCase()}</span>
-          {!pending && !uncorrelated && <span className="iv-cor-band" style={{ color: band, borderColor: `${band}55`, background: `${band}14` }}>{BAND_LABEL[scoreBand(score)]}</span>}
+          {!pending && !uncorrelated && <span className="iv-cor-band" style={tint(band)}>{BAND_LABEL[scoreBand(score)]}</span>}
           <span className="iv-cor-chev"><Ic k="chev" size={15} /></span>
         </span>
       </button>
@@ -339,7 +356,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
           </div>
 
           {!pending && (
-            <div className="iv-cor-verdict" style={{ color: verdict.color, borderColor: `${verdict.color}40`, background: `${verdict.color}10` }}>
+            <div className="iv-cor-verdict" style={tint(verdict.color, 40, 10)}>
               <Ic k="check" size={14} /> {verdict.text}
             </div>
           )}
@@ -359,7 +376,7 @@ function SignalSection({ title, sub, cluster, open, onToggle, onMark, marking, u
       <div className="iv-cor-sigsec-head">
         <span className="iv-cor-sigsec-title"><i className={`iv-cor-sigbullet ${uncorrelated ? 'un' : 'rel'}`} /> {title}</span>
         <span className="iv-cor-sigsec-meta">
-          {capped ? `showing ${sigs.length} of ${total}` : `${total} signal${total !== 1 ? 's' : ''}`}
+          {capped ? `showing ${sigs.length} of ${total}` : `${total} LINKED`}
           {!uncorrelated && cluster.avg_score != null ? ` · avg R ${cluster.avg_score}/10` : ''}
         </span>
       </div>

@@ -425,12 +425,38 @@ def register(app):
         nonce = body.pop("nonce", "")
         msg = store.create_message(body)
         # recipients
+        room = None
         if req.scope == "room":
             room = store.get_room(req.parent_id)
             recips = (room or {}).get("member_ids")
         else:
             recips = _channel_recipients(store.get_channel(req.parent_id))
         _publish(recips, {"type": "message", "message": msg, "nonce": nonce})
+        # @mention inbox notifications (one row per mentioned user, deduped per message).
+        try:
+            me = _me()
+            author_id = str(me.get("id") or msg.get("author_id") or "")
+            mentions = [str(u) for u in (req.mentions or []) if u and str(u) != author_id]
+            if req.mention_everyone and recips:
+                mentions = list({str(u) for u in recips if str(u) != author_id})
+            if mentions and not req.e2ee and (req.content or "").strip():
+                import meetings.store as _minbox
+                ch = store.get_channel(req.parent_id) if req.scope == "channel" else None
+                thread = (ch or {}).get("name") or (room or {}).get("name") or "thread"
+                snippet = (req.content or "").strip()[:280]
+                author_name = msg.get("author_name") or me.get("name") or "Someone"
+                actor = {"id": author_id, "name": author_name}
+                db = actx.active_db() if actx else None
+                wid = actx.active_workspace_id() if actx else None
+                for uid in mentions:
+                    _minbox.notify(uid, "mention", title=f"{author_name} mentioned you in #{thread}",
+                                   body=snippet[:140], dedup_key=f"mention:{msg.get('id')}:{uid}",
+                                   workspace_id=wid, actor=actor, target=db,
+                                   meta={"scope": req.scope, "parent_id": req.parent_id,
+                                         "message_id": msg.get("id"), "quote": snippet,
+                                         "thread": thread, "channel_name": thread})
+        except Exception as _me:                               # noqa: BLE001
+            print("livechat mention inbox notify failed:", _me)
         # initiative tagging → AI-organized chat signal (fire-and-forget; never blocks the send). We use the
         # PLAINTEXT request content (skip e2ee rooms — the server can't read those) and capture the active
         # workspace db NOW (the contextvar won't reach the daemon thread).

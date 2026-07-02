@@ -104,6 +104,7 @@ export default function InlineScheduler({
     return n.map((x) => ({ method: x.method || 'notification', ...minutesToUnit(x.minutes ?? 30) }));
   });
   const [colorOpen, setColorOpen] = useState(false);
+  const [showMore, setShowMore] = useState(false);   // progressive disclosure — a fresh event stays compact (dummy parity)
   const colorRef = useRef(null);
   const titleRef = useRef(null);
   useEffect(() => { if (titleRef.current) titleRef.current.focus(); }, []);
@@ -148,6 +149,10 @@ export default function InlineScheduler({
   };
 
   const colorName = EVENT_COLORS.find((c) => c.hex === color)?.name || 'Color';
+  // Progressive disclosure (dummy parity): a fresh, guest-less event shows a compact form
+  // (title · date · time · all-day · repeat · availability) + a "More options" button. The
+  // video/location/color/reminders/description reveal once you expand, add a guest, or edit.
+  const moreShown = showMore || !isNew || (people || []).length > 0;
 
   // DETAIL view — 'rsvp' (you're an invited guest: see everything + respond Going? + join) or 'view'
   // (another person's overlaid event, look only). Mirrors the Google-Calendar event card.
@@ -274,6 +279,8 @@ export default function InlineScheduler({
         </div>
       ) : null}
 
+      {moreShown ? (
+      <>
       <div className="cal-sched-div" />
 
       {/* video meeting */}
@@ -345,6 +352,13 @@ export default function InlineScheduler({
         <Ico k="align" />
         <textarea className="cal-desc" placeholder="Add description" value={description} onChange={(e) => setDescription(e.target.value)} />
       </div>
+      </>
+      ) : (
+        <button type="button" className="cal-morebtn" onClick={() => setShowMore(true)}>
+          More options
+          <svg className="cal-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6l4 4 4-4" /></svg>
+        </button>
+      )}
 
       {/* actions at the BOTTOM of the panel (sticky so Save is always reachable) */}
       <div className="cal-sched-footer">

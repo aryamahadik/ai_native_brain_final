@@ -114,6 +114,18 @@ export async function inboxUnread() {
 export async function markInboxRead(ids = null) {
   try { await call('/api/inbox/read', { method: 'POST', body: { ids: ids || [] } }); } catch { /* ignore */ }
 }
+export async function markInboxUnread(ids) {
+  if (!ids?.length) return;
+  await call('/api/inbox/unread', { method: 'POST', body: { ids } });
+}
+export async function archiveInbox(ids) {
+  if (!ids?.length) return;
+  await call('/api/inbox/archive', { method: 'POST', body: { ids } });
+}
+export async function deleteInbox(ids) {
+  if (!ids?.length) return;
+  await call('/api/inbox/delete', { method: 'POST', body: { ids } });
+}
 
 // Open the meeting popup from anywhere (calendar event, inbox) — a global MeetingHost listens for this.
 export function openMeeting(eid) {
@@ -122,8 +134,15 @@ export function openMeeting(eid) {
   }
 }
 
+export function openInCalendar(eid) {
+  if (typeof window !== 'undefined' && eid) {
+    window.dispatchEvent(new CustomEvent('atmos-open-calendar-event', { detail: { eid } }));
+  }
+}
+
 export default {
   meetingsConfigured, joinMeeting, endMeeting, rsvpMeeting, proposeTime, acceptProposal, declineProposal,
   setRecording, postCaption, finalizeMeeting,
-  listWorkspaceMembers, listInbox, inboxUnread, markInboxRead, openMeeting,
+  listWorkspaceMembers, listInbox, inboxUnread, markInboxRead, markInboxUnread, archiveInbox, deleteInbox,
+  openMeeting, openInCalendar,
 };

@@ -10,6 +10,7 @@ import {
   markEvidence,
 } from "@/lib/initiativesApi";
 import { toast, confirmDialog } from "@/lib/notify";
+import "./hypotheses.css";
 
 // ── colours ──────────────────────────────────────────────────────────────────
 const BAND = { high: "#2f9e6b", medium: "#b8862f", low: "#8a8478" };
@@ -87,6 +88,14 @@ const G = {
     />
   ),
   plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
+  share: (
+    <g>
+      <circle cx="18" cy="5" r="2.6" />
+      <circle cx="6" cy="12" r="2.6" />
+      <circle cx="18" cy="19" r="2.6" />
+      <path d="M8.3 10.7l7.4-4.4M8.3 13.3l7.4 4.4" strokeLinecap="round" />
+    </g>
+  ),
   minus: <path d="M5 12h14" strokeLinecap="round" />,
   trash: (
     <path
@@ -1010,10 +1019,26 @@ function HypList({ hyps, corsById, intro, onOpen }) {
             <span className="iv-vh-anchbadge">{anchored} anchored</span>
           )}
         </div>
+        <div className="iv-vh-list-actions">
+          <button
+            type="button"
+            className="iv-btn iv-btn--sm"
+            onClick={() => toast("Signal graph coming soon")}
+          >
+            <Ic k="share" size={13} /> Signal graph
+          </button>
+          <button
+            type="button"
+            className="iv-btn iv-btn--sm"
+            onClick={() => toast("Add a hypothesis")}
+          >
+            <Ic k="plus" size={13} /> Add
+          </button>
+        </div>
       </div>
       <p className="iv-vh-list-sub">
-        Each hypothesis is a possible cause. Open one to see the correlations
-        that support or contradict it.
+        Each hypothesis is a possible cause. Open one to see the signals that
+        support or contradict it.
       </p>
 
       {hyps.length === 0 ? (

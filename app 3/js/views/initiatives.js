@@ -252,11 +252,25 @@
 
   /* ==================================================== DETAIL ============ */
   var DLS = {}; /* per-initiative phase state: { id: phase } */
-  /* The Act phase deep-link + the Act ticket/workflow hooks now live in
-     js/act/act.js (w.ActSection · w.openInitiativeTicket · w.openInitiativeAt ·
-     w.actWorkflow*). This exposes the private per-initiative phase map so that
-     module can switch an initiative to a given phase. */
-  w.setInitiativePhase = function (id, phase) { DLS[id] = phase; };
+  /* open an initiative directly at a given phase (used by Launches → Measure) */
+  w.openInitiativeAt = function (id, phase) { DLS[id] = phase; location.hash = '#/initiatives/' + id; };
+  /* open a SPECIFIC task's expanded ticket page on an initiative's Act board — so external
+     views (e.g. My tasks) land on the exact same ticket UI built here. Injects the task into
+     the initiative's Act model if it isn't there yet, then deep-links straight to its page. */
+  w.openInitiativeTicket = function (iniId, seed) {
+    var it = S.getInitiative(iniId); if (!it || !seed) return false;
+    var m = actModel(it), t = findT(m, seed.id);
+    if (!t) {
+      var wf = m.workflows.find(function (w0) { return w0.type === seed.type; }) || m.workflows[0];
+      var ord = orderedStages(wf), stage = (ord[Math.max(0, Math.min(seed.si || 0, ord.length - 1))] || ord[0]).id;
+      t = mk({ id: seed.id, title: seed.title, wf: wf.id, stage: stage, who: seed.who || ME, rep: seed.rep || ME, pri: seed.pri || 'P3', est: seed.est || 8, due: seed.due || null, labels: seed.labels || [], desc: seed.desc || '', acceptance: seed.acceptance || '', tech: seed.tech || '', bug: seed.type === 'bug', severity: seed.type === 'bug' ? (seed.severity || 'S2') : null });
+      m.tasks.push(t);
+    }
+    ACT.open = t.id; ACT.board = t.wf; DLS[iniId] = 'Act';
+    if (location.hash === '#/initiatives/' + iniId) renderDetail(U.$('#view'), iniId);
+    else location.hash = '#/initiatives/' + iniId;
+    return true;
+  };
   /* shared post-ship graph card — used by an initiative's Measure pane AND the Launches grid */
   w.measureGraphCard = function (g, init, opts) {
     opts = opts || {};
@@ -381,7 +395,7 @@
           lstat('Hypotheses', it._hyp.length, { label: 'Hypotheses', count: it._hyp.length, type: 'entity' }) +
           lstat('Relationships', corrN, { label: 'Relationships', count: corrN, type: 'metric' }) +
           lstat('Solutions', it._sol.length, { label: 'Solution candidates', count: it._sol.length, type: 'entity' }) +
-          lstat('Tasks in Act', ((w.ActSection && w.ActSection.taskCount(it.id)) || { open: 0 }).open, { label: 'Act tasks', count: ((w.ActSection && w.ActSection.taskCount(it.id)) || { total: 0 }).total, type: 'document' }) + '</div></div>' +
+          lstat('Tasks in Act', actModel(it).tasks.filter(function (t) { return !t.canceled; }).length, { label: 'Act tasks', count: actModel(it).tasks.length, type: 'document' }) + '</div></div>' +
         '<div class="drail__card" style="text-align:center"><span class="eyebrow">CONFIDENCE</span>' + U.gauge(it.conf, { size: 150, stroke: 9, label: 'GROUNDED' }) + '<div class="faint" style="font-size:var(--t-xs);margin-top:4px">' + anchored + ' of ' + it._hyp.length + ' hypotheses anchored</div></div>' +
         '<div class="drail__card"><span class="eyebrow">TEAM</span>' +
           [['Owner', it.owner], ['Assignee', it.assignee]].filter(function (r) { return r[1]; }).map(function (r) { return '<div class="tk__row person-row" data-person="' + r[1] + '" style="padding:6px 4px;margin:0 -4px;cursor:pointer"><span class="tk__k">' + r[0] + '</span><span class="row gap2">' + U.avatar(S.member(r[1]).name, { cls: 'avatar--sm' }) + '<span style="font-size:var(--t-sm)">' + esc(S.member(r[1]).name) + '</span></span></div>'; }).join('') + '</div>' +
@@ -986,10 +1000,10 @@
          materialize the real Act ticket (cached on _actId so re-opening lands on the same
          one, not a duplicate), seeded with the row's owner/detail, then deep-link to its
          expanded ticket page — the exact same UI the board opens. */
-      var type = t.flow || 'tech';
+      var m = actModel(it), type = t.flow || 'tech';
+      if (!t._actId) t._actId = nextId(m, prefixForType(type));
       w.openInitiativeTicket(it.id, {
-        seedKey: 'decide-' + p[0] + '-' + p[1] + '-' + p[2],
-        title: t.name || t.label, type: type, who: t.who || null,
+        id: t._actId, title: t.name || t.label, type: type, who: t.who || null,
         est: (t.devDays != null ? t.devDays * 8 : 8),
         desc: t.means || '',
         acceptance: (t.subs || []).map(function (x) { return '• ' + x; }).join('\n')
@@ -1012,14 +1026,790 @@
     else U.toast('Signal rejected', { kind: 'danger' });
   }
 
-  /* ==========================================================================
-     ACT — the live execution cockpit now lives in js/act/act.js (w.ActSection),
-     backed by app2_backend.py (people · tasks · time allocations · SSE). paneAct
-     and PANEWIRE.Act delegate to it; the cross-view hooks (openInitiativeTicket /
-     openInitiativeAt / actWorkflow*) are exported from that module.
+  /* ============================================================================
+     ACT — execution board (v3). Tickets that ship.
+       • Board (one big sharp board) + List + Table
+       • Typed tickets; PRODUCT-level branching workflows (state machine, arrows)
+       • Rich tickets: AI overview, description, acceptance criteria, technical
+         details, ATTACHMENTS, assignee-only SUB-TASKS, and a DEVELOPMENT panel
+         that AUTO-ROUTES tech/bug tickets from git + CI events
+       • Manual "New task" / "New bug" popups with all fields
      ========================================================================== */
-  function paneAct(it) { return (w.ActSection && w.ActSection.pane(it)) || '<div class="view__pad"><p class="faint">Act module not loaded.</p></div>'; }
-  PANEWIRE.Act = function (box, it) { if (w.ActSection) w.ActSection.wire(box, it); };
+
+  var TYPE = {
+    tech:    { label: 'Engineering', short: 'Tech',     color: '#3b6ea5' },
+    design:  { label: 'Design',      short: 'Design',   color: '#7c5cc4' },
+    nontech: { label: 'Non-tech',    short: 'Non-tech', color: '#2f8e7a' },
+    bug:     { label: 'Bug',         short: 'Bug',      color: '#c0432f' },
+    custom:  { label: 'Custom',      short: 'Custom',   color: '#b8791f' }
+  };
+  var PRIO = { P1: { label: 'Urgent', color: 'var(--danger)' }, P2: { label: 'High', color: 'var(--warn)' }, P3: { label: 'Medium', color: '#3b6ea5' }, P4: { label: 'Low', color: 'var(--text-3)' } };
+  var SEV = { S1: 'P1', S2: 'P2', S3: 'P3', S4: 'P4' };
+  var SEVLBL = { S1: 'Critical', S2: 'Major', S3: 'Minor', S4: 'Trivial' };
+  var CAT = { todo: '#9a948c', active: 'var(--accent)', done: 'var(--success)' };
+  var GROUPS = { wf: 'Workflow', who: 'Assignee', pri: 'Priority', none: 'None' };
+  var TEAM = ['al', 'ng', 'pk', 'jm', 'sl', 'dh'];
+  var ME = 'al'; /* signed-in account — only the assignee may add sub-tasks */
+  var ATT_SAMPLES = [['repro.png', 'png', '248 KB'], ['stacktrace.txt', 'txt', '12 KB'], ['spec.pdf', 'pdf', '1.2 MB'], ['metrics.csv', 'csv', '64 KB'], ['mock.fig', 'fig', '3.1 MB'], ['payload.json', 'json', '8 KB']];
+
+  var ACT = { view: 'board', board: null, open: null, group: 'wf', f: { wf: '', who: '', pri: '', metric: '' }, q: '' };
+  var SID = 1000, WID = 1000, FDID = 0;
+  function newSid() { return 'st' + (SID++); }
+  function newWfId(wfs) { var id; do { id = 'wf' + (WID++); } while (wfs.some(function (x) { return x.id === id; })); return id; }
+  function idNum(id) { return parseInt(String(id).replace(/\D/g, ''), 10) || 0; }
+  function slug(id, title) { return (id + '-' + title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 46); }
+
+  function memName(id) { var x = S.member(id); return x ? x.name : (id === 'Atmos' ? 'Atmos · auto' : id); }
+  function av(id, cls) { return U.avatar(memName(id), { cls: cls || 'avatar--sm' }); }
+
+  /* ---- assignment match score ----
+     Every ticket-assignment picker ranks people by how well they fit THIS ticket.
+     Deterministic 1–99 blend of: role↔work-type fit (primary), current open-task
+     load (availability), familiarity with the ticket's workflow, and presence. */
+  var ROLE_FIT = {
+    tech:    { Eng: 96, Data: 80, PM: 58, Design: 46 },
+    bug:     { Eng: 95, Data: 74, PM: 54, Design: 44 },
+    design:  { Design: 96, PM: 66, Eng: 54, Data: 48 },
+    nontech: { PM: 93, Design: 72, Data: 68, Eng: 60 },
+    custom:  { PM: 82, Eng: 80, Design: 78, Data: 78 }
+  };
+  function openLoad(m, id) { return (m.tasks || []).filter(function (t) { return !t.canceled && !t.sub && t.who === id && !isDone(m, t); }).length; }
+  function matchScore(ctx, id) {
+    var mem = S.member(id) || {};
+    var fit = ROLE_FIT[ctx.type] || ROLE_FIT.custom;
+    var base = fit[mem.role] != null ? fit[mem.role] : 60;
+    var avail = Math.max(-12, 6 - openLoad(ctx.m, id) * 3);          /* lighter load → more available */
+    var fam = (ctx.m.tasks || []).some(function (t) { return t.who === id && t.wf === ctx.wf && !t.canceled; }) ? 6 : 0;
+    var pres = ({ online: 3, away: 0, dnd: -3, offline: -5 })[mem.pres] || 0;
+    var urg = ctx.pri === 'P1' ? Math.round((base - 60) * 0.12) : 0;  /* urgent leans harder on specialists */
+    return Math.max(1, Math.min(99, Math.round(base + avail + fam + pres + urg)));
+  }
+  function scoreBand(s) { return s >= 78 ? 'hi' : s >= 60 ? 'mid' : 'lo'; }
+  /* People list for a ticket-assignment picker. Pass `ctx` ({ m, type, pri, wf }) to
+     score each person against the ticket and sort best-match first (default order). */
+  function memberOpts(cb, ctx) {
+    var list = TEAM.map(function (id) {
+      var o = { label: memName(id), sub: (S.member(id) || {}).role || '', avatar: memName(id), onClick: function () { cb(id); } };
+      if (ctx) { o.score = matchScore(ctx, id); o.scoreBand = scoreBand(o.score); }
+      return o;
+    });
+    if (ctx) list.sort(function (a, b) { return b.score - a.score || a.label.localeCompare(b.label); });
+    return list;
+  }
+  function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+
+  /* ---- workflows (PRODUCT-scoped registry; branching state machine) ---- */
+  function stg(id, name, cat) { return { id: id, name: name, cat: cat, next: [] }; }
+  function lin(stages) { for (var i = 0; i < stages.length - 1; i++) stages[i].next = [stages[i + 1].id]; return stages; }
+  function defaultWorkflows() {
+    return [
+      { id: 'eng', name: 'Engineering', type: 'tech', icon: 'layers', desc: 'Code work — branch to merge, gated by review and QA.', stages: lin([stg('backlog', 'Backlog', 'todo'), stg('progress', 'In Progress', 'active'), stg('review', 'In Review', 'active'), stg('qa', 'QA', 'active'), stg('done', 'Done', 'done')]) },
+      { id: 'design', name: 'Design', type: 'design', icon: 'spark', desc: 'Design work — explore, review, approve, hand off.', stages: lin([stg('backlog', 'Backlog', 'todo'), stg('designing', 'Designing', 'active'), stg('review', 'Review', 'active'), stg('approved', 'Approved', 'active'), stg('done', 'Done', 'done')]) },
+      { id: 'content', name: 'Content', type: 'nontech', icon: 'file', desc: 'Docs, comms and other non-engineering deliverables.', stages: lin([stg('todo', 'To Do', 'todo'), stg('draft', 'Drafting', 'active'), stg('review', 'Review', 'active'), stg('published', 'Published', 'done')]) },
+      { id: 'bug', name: 'Bug triage', type: 'bug', icon: 'flag', desc: 'Defects — triage, investigate, fix, verify.', stages: lin([stg('triage', 'Triage', 'todo'), stg('investigating', 'Investigating', 'active'), stg('fixing', 'Fixing', 'active'), stg('verifying', 'Verifying', 'active'), stg('closed', 'Closed', 'done')]) },
+      { id: 'cust', name: 'Custom workflow', type: 'custom', icon: 'node', desc: 'Branching flow — Intake fans out to Review or Fast-track, both land at Done.', stages: (function () { var s = [stg('intake', 'Intake', 'todo'), stg('review', 'Review', 'active'), stg('fast', 'Fast-track', 'active'), stg('done', 'Done', 'done')]; s[0].next = ['review', 'fast']; s[1].next = ['done']; s[2].next = ['done']; return s; })() }
+    ];
+  }
+  function templateLibrary() {
+    return [
+      { id: 'launch', name: 'Marketing launch', type: 'nontech', icon: 'rocket', desc: 'GTM / launch checklist.', stages: lin([stg('planned', 'Planned', 'todo'), stg('progress', 'In Progress', 'active'), stg('review', 'Review', 'active'), stg('scheduled', 'Scheduled', 'active'), stg('live', 'Live', 'done')]) },
+      { id: 'research', name: 'Research', type: 'custom', icon: 'eye', desc: 'Discovery, interviews and synthesis.', stages: lin([stg('queued', 'Queued', 'todo'), stg('running', 'Running', 'active'), stg('synthesis', 'Synthesis', 'active'), stg('shared', 'Shared', 'done')]) },
+      { id: 'data', name: 'Data / Analytics', type: 'tech', icon: 'chart', desc: 'Instrumentation, models and dashboards.', stages: lin([stg('backlog', 'Backlog', 'todo'), stg('building', 'Building', 'active'), stg('validating', 'Validating', 'active'), stg('shipped', 'Shipped', 'done')]) },
+      { id: 'ops', name: 'Ops / Approvals', type: 'nontech', icon: 'check', desc: 'Cross-functional approvals & rollout.', stages: lin([stg('requested', 'Requested', 'todo'), stg('inreview', 'In Review', 'active'), stg('approved', 'Approved', 'active'), stg('done', 'Done', 'done')]) }
+    ];
+  }
+  /* OFFICIAL, company-published workflows — vetted standards any team can adopt as-is */
+  function officialWorkflows() {
+    return [
+      { id: 'off-ivda', name: 'Atmos IVDA', type: 'custom', icon: 'target', desc: 'The canonical Identify → Validate → Decide → Act flow Atmos is built around. Recommended for every initiative.', stages: lin([stg('identify', 'Identify', 'todo'), stg('validate', 'Validate', 'active'), stg('decide', 'Decide', 'active'), stg('act', 'Act', 'active'), stg('shipped', 'Shipped', 'done')]) },
+      { id: 'off-eng', name: 'Engineering · review-gated', type: 'tech', icon: 'layers', desc: 'The company-standard engineering flow with mandatory code-review and QA gates before merge.', stages: lin([stg('backlog', 'Backlog', 'todo'), stg('progress', 'In Progress', 'active'), stg('review', 'In Review', 'active'), stg('qa', 'QA', 'active'), stg('done', 'Done', 'done')]) },
+      { id: 'off-incident', name: 'Incident response', type: 'bug', icon: 'flag', desc: 'Official on-call playbook — detect, mitigate, resolve, then a required post-mortem.', stages: lin([stg('detected', 'Detected', 'todo'), stg('mitigating', 'Mitigating', 'active'), stg('resolved', 'Resolved', 'active'), stg('postmortem', 'Post-mortem', 'done')]) },
+      { id: 'off-experiment', name: 'Experiment', type: 'custom', icon: 'spark', desc: 'Run a controlled experiment end-to-end with a ship/drop decision gate after analysis.', stages: (function () { var s = [stg('design', 'Design', 'todo'), stg('running', 'Running', 'active'), stg('analysis', 'Analysis', 'active'), stg('ship', 'Ship', 'done'), stg('drop', 'Drop', 'done')]; s[0].next = ['running']; s[1].next = ['analysis']; s[2].next = ['ship', 'drop']; return s; })() },
+      { id: 'off-gtm', name: 'Go-to-market', type: 'nontech', icon: 'rocket', desc: 'Official launch flow with marketing and comms sign-off before going live.', stages: lin([stg('planned', 'Planned', 'todo'), stg('build', 'Build', 'active'), stg('signoff', 'Sign-off', 'active'), stg('scheduled', 'Scheduled', 'active'), stg('live', 'Live', 'done')]) }
+    ];
+  }
+  w.ACTWF = w.ACTWF || {};
+  function productWorkflows(product) { product = product || '_'; if (!w.ACTWF[product]) w.ACTWF[product] = defaultWorkflows(); return w.ACTWF[product]; }
+
+  /* ---- tasks ---- */
+  function mk(o) { return { id: o.id, title: o.title, wf: o.wf, stage: o.stage, who: o.who, reporter: o.rep || o.who, pri: o.pri || 'P3', est: o.est || 8, due: o.due || null, labels: o.labels || [], blockedBy: o.blk ? [o.blk] : [], parent: o.parent || null, bug: !!o.bug, severity: o.severity || null, desc: o.desc || '', acceptance: o.acceptance || '', tech: o.tech || '', overview: o.overview || '', attachments: o.attachments || [], branch: o.branch || null, pr: o.pr || null, comments: [], canceled: false, sub: !!o.sub }; }
+  function seedTasks() {
+    return [
+      mk({ id: 'ENG-1', title: 'Edge cache for coupon rules', wf: 'eng', stage: 'review', who: 'ng', rep: 'al', pri: 'P1', est: 18, due: 'Jul 4', labels: ['caching'], acceptance: 'Coupon validation p95 < 40ms at 4× burst; cache hit-rate > 95%; zero stale coupons.', tech: 'Edge KV cache keyed by coupon+region, 60s TTL, single-flight stampede lock on miss.', branch: 'eng-1-edge-cache-coupon-rules', pr: { num: 1287, state: 'open' } }),
+      mk({ id: 'ENG-2', title: 'Pre-warm validator pool', wf: 'eng', stage: 'progress', who: 'sl', rep: 'al', pri: 'P1', est: 24, due: 'Jul 7', branch: 'eng-2-pre-warm-validator-pool' }),
+      mk({ id: 'ENG-3', title: 'Async tax recompute', wf: 'eng', stage: 'backlog', who: 'ng', rep: 'al', pri: 'P2', est: 30, blk: 'ENG-2' }),
+      mk({ id: 'ENG-4', title: 'Connection pool tuning', wf: 'eng', stage: 'progress', who: 'jm', rep: 'sl', pri: 'P2', est: 12 }),
+      mk({ id: 'ENG-5', title: 'Load test @ 4x burst', wf: 'eng', stage: 'backlog', who: 'sl', rep: 'al', pri: 'P3', est: 12, blk: 'ENG-3' }),
+      mk({ id: 'ENG-6', title: 'Rollout dashboards + alerts', wf: 'eng', stage: 'qa', who: 'jm', rep: 'al', pri: 'P2', est: 16, branch: 'eng-6-rollout-dashboards', pr: { num: 1290, state: 'merged' } }),
+      mk({ id: 'ENG-7', title: 'Idempotent webhook retries', wf: 'eng', stage: 'done', who: 'ng', rep: 'al', pri: 'P1', est: 14, branch: 'eng-7-idempotent-webhook-retries', pr: { num: 1271, state: 'merged' } }),
+      mk({ id: 'DES-1', title: 'Confirmation screen polish', wf: 'design', stage: 'review', who: 'pk', rep: 'pk', pri: 'P2', est: 10, labels: ['checkout'], attachments: [['confirm-v3.fig', 'fig', '2.4 MB', 'pk']].map(function (a) { return { name: a[0], ext: a[1], size: a[2], by: a[3] }; }) }),
+      mk({ id: 'DES-2', title: 'Error-state redlines', wf: 'design', stage: 'designing', who: 'pk', rep: 'al', pri: 'P3', est: 8 }),
+      mk({ id: 'DES-3', title: 'Promo badge component', wf: 'design', stage: 'approved', who: 'pk', rep: 'pk', pri: 'P3', est: 6 }),
+      mk({ id: 'DOC-1', title: 'Migration guide + changelog', wf: 'content', stage: 'draft', who: 'al', rep: 'al', pri: 'P3', est: 12 }),
+      mk({ id: 'DOC-2', title: 'Customer comms email', wf: 'content', stage: 'todo', who: 'dh', rep: 'al', pri: 'P4', est: 6 }),
+      mk({ id: 'DOC-3', title: 'API reference refresh', wf: 'content', stage: 'published', who: 'al', rep: 'al', pri: 'P3', est: 10 }),
+      mk({ id: 'BUG-1', title: 'Regression: tax rounding off by 1¢', wf: 'bug', stage: 'investigating', who: 'ng', rep: 'Atmos', pri: 'P1', est: 8, bug: true, severity: 'S1', parent: 'ENG-1', tech: 'Rounding uses float arithmetic; switch to integer cents before applying tax.', attachments: [['stacktrace.txt', 'txt', '12 KB', 'Atmos'], ['repro.har', 'json', '88 KB', 'ng']].map(function (a) { return { name: a[0], ext: a[1], size: a[2], by: a[3] }; }) }),
+      mk({ id: 'BUG-2', title: 'Coupon stacking allowed twice', wf: 'bug', stage: 'triage', who: 'sl', rep: 'jm', pri: 'P2', est: 6, bug: true, severity: 'S2' })
+    ];
+  }
+  function actModel(it) { if (!it._act || !it._act.tasks) it._act = { tasks: seedTasks() }; it._act.workflows = productWorkflows(it.product || '_'); return it._act; }
+
+  function wfById(m, id) { return m.workflows.find(function (w0) { return w0.id === id; }); }
+  function wfOf(m, t) { return wfById(m, t.wf) || m.workflows[0]; }
+  function stagesOf(m, t) { return wfOf(m, t).stages; }
+  function stageOf(m, t) { var s = stagesOf(m, t); return s.find(function (x) { return x.id === t.stage; }) || s[0]; }
+  function typeOf(m, t) { return wfOf(m, t).type; }
+  function isTechy(m, t) { var ty = typeOf(m, t); return ty === 'tech' || ty === 'bug' || t.bug; }
+  function isDone(m, t) { return stageOf(m, t).cat === 'done'; }
+  function isOpen(m, t) { return !t.canceled && !isDone(m, t); }
+  function findT(m, id) { return m.tasks.find(function (x) { return x.id === id; }); }
+  function blockedNow(m, t) { return (t.blockedBy || []).some(function (b) { var bt = findT(m, b); return bt && isOpen(m, bt); }); }
+  function setStage(m, t, sid) { t.stage = sid; }
+  function setStageIdx(m, t, i) { var ord = orderedStages(wfOf(m, t)); t.stage = ord[Math.max(0, Math.min(i, ord.length - 1))].id; }
+  function prefixForType(type) { return ({ tech: 'ENG', design: 'DES', nontech: 'DOC', bug: 'BUG', custom: 'TSK' })[type] || 'TSK'; }
+  function nextId(m, prefix) { var n = 1, re = new RegExp('^' + prefix + '-(\\d+)$'); m.tasks.forEach(function (t) { var mt = String(t.id).match(re); if (mt) n = Math.max(n, (+mt[1]) + 1); }); return prefix + '-' + n; }
+  function fileBug(it, parent) {
+    var m = actModel(it), bugWf = m.workflows.find(function (w0) { return w0.type === 'bug'; }) || m.workflows[0];
+    var b = mk({ id: nextId(m, 'BUG'), title: 'Regression in ' + parent.title.toLowerCase(), wf: bugWf.id, stage: bugWf.stages[0].id, who: parent.who, rep: 'Atmos', pri: 'P1', severity: 'S1', est: 6, bug: true, parent: parent.id });
+    var pi = m.tasks.indexOf(parent); m.tasks.splice(pi + 1, 0, b);
+    if (parent.blockedBy.indexOf(b.id) < 0) parent.blockedBy.push(b.id);
+    return b;
+  }
+  function wfRanks(wf) { var stages = wf.stages, rank = {}; function dfs(id, seen) { if (rank[id] != null) return rank[id]; if (seen[id]) return 0; seen[id] = 1; var r = 0; stages.forEach(function (p) { if ((p.next || []).indexOf(id) > -1) r = Math.max(r, dfs(p.id, seen) + 1); }); seen[id] = 0; rank[id] = r; return r; } stages.forEach(function (s) { dfs(s.id, {}); }); return rank; }
+  function orderedStages(wf) { var rank = wfRanks(wf), idx = {}; wf.stages.forEach(function (s, i) { idx[s.id] = i; }); return wf.stages.slice().sort(function (a, b) { return (rank[a.id] - rank[b.id]) || (idx[a.id] - idx[b.id]); }); }
+  function nextStages(wf, sid) { var s = wf.stages.find(function (x) { return x.id === sid; }); if (!s) return []; return (s.next || []).map(function (n) { return wf.stages.find(function (x) { return x.id === n; }); }).filter(Boolean); }
+
+  function counts(m) {
+    var open = m.tasks.filter(function (t) { return !t.canceled; });
+    var done = open.filter(function (t) { return isDone(m, t); }).length;
+    var active = open.filter(function (t) { return isOpen(m, t) && stageOf(m, t).cat === 'active'; }).length;
+    var blocked = open.filter(function (t) { return isOpen(m, t) && blockedNow(m, t); }).length;
+    var bugs = open.filter(function (t) { return t.bug && isOpen(m, t); }).length;
+    return { total: open.length, done: done, active: active, blocked: blocked, bugs: bugs, pct: open.length ? Math.round(done / open.length * 100) : 0 };
+  }
+  /* metric filters — each maps a KPI tile to the predicate behind its count, so clicking a tile shows exactly that list */
+  var METRICS = {
+    active: { label: 'In progress', test: function (m, t) { return isOpen(m, t) && stageOf(m, t).cat === 'active'; } },
+    blocked: { label: 'Blocked', test: function (m, t) { return isOpen(m, t) && blockedNow(m, t); } },
+    bugs: { label: 'Open bugs', test: function (m, t) { return t.bug && isOpen(m, t); } },
+    done: { label: 'Done', test: function (m, t) { return isDone(m, t); } }
+  };
+  function visibleTasks(m, skipWf) {
+    var q = (ACT.q || '').toLowerCase(), met = METRICS[ACT.f.metric];
+    return m.tasks.filter(function (t) {
+      if (t.canceled || t.sub) return false;
+      if (!skipWf && ACT.f.wf && t.wf !== ACT.f.wf) return false;
+      if (ACT.f.who && t.who !== ACT.f.who) return false;
+      if (ACT.f.pri && t.pri !== ACT.f.pri) return false;
+      if (met && !met.test(m, t)) return false;
+      if (q && t.title.toLowerCase().indexOf(q) < 0 && t.id.toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+  }
+
+  /* ---- atoms ---- */
+  function typeChip(type) { var ty = TYPE[type] || TYPE.custom; return '<span class="tchip" style="--tc:' + ty.color + '">' + ty.short + '</span>'; }
+  function prioTag(p) { var pr = PRIO[p] || PRIO.P3; return '<span class="prio" title="Priority · ' + pr.label + '"><span class="prio__dot" style="background:' + pr.color + '"></span>' + p + '</span>'; }
+  function stagePill(st) { return '<span class="spill"><span class="spill__dot" style="background:' + CAT[st.cat] + '"></span>' + esc(st.name) + '</span>'; }
+  var KPI_COLOR = { total: 'var(--accent)', active: 'var(--info)', blocked: 'var(--warn)', bugs: 'var(--danger)', done: 'var(--success)' };
+  function kpiCell(key, l, v) {
+    var on = key !== 'total' && ACT.f.metric === key;
+    var tip = key === 'total' ? 'Show all tasks in a list' : 'Show ' + l.toLowerCase() + ' in a list';
+    return '<button type="button" class="actx-kpi actx-kpi--btn' + (on ? ' is-on' : '') + '" data-kpi="' + key + '" style="--kc:' + (KPI_COLOR[key] || 'var(--text-strong)') + '" title="' + tip + '"><div class="actx-kpi__l">' + l + '</div><div class="actx-kpi__v">' + v + '</div></button>';
+  }
+  function aiOverview(o) { return (o.bug ? 'Regression report. ' : '') + 'This ' + (o.typeLabel || 'task').toLowerCase() + ' — “' + (o.title || 'untitled') + '” — supports the “' + o.initiative + '” initiative' + (o.product ? ' in ' + o.product : '') + '. ' + (o.bug ? 'Reproduce the failure, isolate the regressing change, fix and verify; closing it rolls up to the parent task.' : 'Scope: deliver the change end-to-end on the ' + o.wfName + ' workflow. Define “done” by the acceptance criteria below, keep the estimate honest, and link a branch so the board tracks it automatically.'); }
+
+  /* ---- flow diagram (states + branching arrows) ---- */
+  function flowDiagram(wf) {
+    var stages = wf.stages; if (!stages.length) return '<div class="fd-empty faint">No states yet</div>';
+    var rank = wfRanks(wf), cols = {};
+    stages.forEach(function (s) { var r = rank[s.id] || 0; (cols[r] = cols[r] || []).push(s); });
+    var ranks = Object.keys(cols).map(Number).sort(function (a, b) { return a - b; });
+    var NW = 120, NH = 30, GX = 44, GY = 13, pos = {}, maxRows = 0;
+    ranks.forEach(function (r, ci) { cols[r].forEach(function (s, ri) { pos[s.id] = { x: ci * (NW + GX), y: ri * (NH + GY) }; }); maxRows = Math.max(maxRows, cols[r].length); });
+    var W = ranks.length * (NW + GX) - GX, H = Math.max(NH, maxRows * (NH + GY) - GY), id = 'fd' + (++FDID);
+    var lines = '';
+    stages.forEach(function (s) { (s.next || []).forEach(function (n) { var a = pos[s.id], b = pos[n]; if (!a || !b) return; var x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x - 1, y2 = b.y + NH / 2, mx = (x1 + x2) / 2; lines += '<path d="M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + '" class="fd-arrow" marker-end="url(#' + id + ')"/>'; }); });
+    var nodes = stages.map(function (s) { var p = pos[s.id]; return '<g transform="translate(' + p.x + ',' + p.y + ')"><rect class="fd-node" width="' + NW + '" height="' + NH + '"/><circle cx="12" cy="' + (NH / 2) + '" r="4" fill="' + CAT[s.cat] + '"/><text x="23" y="' + (NH / 2 + 3.6) + '" class="fd-tx">' + esc(clip(s.name, 14)) + '</text></g>'; }).join('');
+    return '<svg class="fd" viewBox="-1 -1 ' + (W + 3) + ' ' + (H + 3) + '" width="' + (W + 2) + '" height="' + (H + 2) + '"><defs><marker id="' + id + '" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" class="fd-head"/></marker></defs>' + lines + nodes + '</svg>';
+  }
+
+  /* ============================== RENDER ============================== */
+  function paneAct(it) {
+    if (ACT.open) return ticketPage(it, ACT.open);
+    var m = actModel(it);
+    if (!ACT.board || !wfById(m, ACT.board)) ACT.board = m.workflows[0] && m.workflows[0].id;
+    var c = counts(m);
+    var body = ACT.view === 'list' ? listView(it, m) : ACT.view === 'table' ? tableView(it, m) : boardView(it, m);
+    return '<div class="actx fade-in">' + actHead(it, m, c) + '<div class="actx-body" data-actbody>' + body + '</div></div>';
+  }
+  function anyFilter() { return !!(ACT.f.wf || ACT.f.who || ACT.f.pri || ACT.f.metric || ACT.q); }
+  function filterBtn(m, key, label) {
+    if (key === 'wf' && ACT.view === 'board') { var sel = wfById(m, ACT.board) || m.workflows[0]; return '<button class="actx-fbtn is-sel" data-filter="wf">' + typeChip(sel.type) + esc(sel.name) + w.icon('chevDown', 10) + '</button>'; }
+    var v = ACT.f[key], on = !!v, txt = label;
+    if (on) txt = key === 'who' ? memName(v).split(' ')[0] : key === 'wf' ? ((wfById(m, v) || {}).name || v) : ((PRIO[v] || {}).label || v);
+    return '<button class="actx-fbtn ' + (on ? 'is-on' : '') + '" data-filter="' + key + '">' + esc(txt) + w.icon('chevDown', 10) + '</button>';
+  }
+  function actHead(it, m, c) {
+    var allDone = c.total > 0 && c.done === c.total;
+    return '<div class="actx-head">' +
+      '<div class="actx-top">' +
+        '<div class="actx-views">' +
+          '<button class="actx-seg ' + (ACT.view === 'board' ? 'is-on' : '') + '" data-view="board">' + w.icon('grid', 13) + 'Board</button>' +
+          '<button class="actx-seg ' + (ACT.view === 'list' ? 'is-on' : '') + '" data-view="list">' + w.icon('card', 13) + 'List</button>' +
+          '<button class="actx-seg ' + (ACT.view === 'table' ? 'is-on' : '') + '" data-view="table">' + w.icon('db', 13) + 'Table</button>' +
+        '</div>' +
+        '<div class="actx-filters">' + filterBtn(m, 'wf', 'Workflow') + filterBtn(m, 'who', 'Assignee') + filterBtn(m, 'pri', 'Priority') +
+          (METRICS[ACT.f.metric] ? '<button class="actx-fbtn is-on" data-filter="metric">' + w.icon('filter', 11) + esc(METRICS[ACT.f.metric].label) + w.icon('chevDown', 10) + '</button>' : '') +
+          (ACT.view === 'list' ? '<button class="actx-fbtn" data-group>' + w.icon('layers', 12) + 'Group: ' + (GROUPS[ACT.group] || 'Workflow') + w.icon('chevDown', 10) + '</button>' : '') +
+          (anyFilter() ? '<button class="actx-fbtn actx-fbtn--clear" data-fclear>' + w.icon('x', 11) + 'Clear</button>' : '') +
+        '</div>' +
+        '<div class="actx-search">' + w.icon('search', 13) + '<input data-search placeholder="Search tasks…" value="' + esc(ACT.q) + '"></div>' +
+        '<div class="actx-actions">' +
+          '<button class="btn btn--sm" data-newbug>' + w.icon('flag', 13) + 'New bug</button>' +
+          '<button class="btn btn--sm btn--accent" data-newtask>' + w.icon('plus', 13) + 'New task</button>' +
+          '<button class="btn btn--sm btn--primary btn--pill" ' + (allDone ? '' : 'disabled') + ' data-ship>' + w.icon('rocket', 14) + 'Ship it</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="actx-kpis">' +
+        kpiCell('total', 'Tasks', c.total) + kpiCell('active', 'In progress', c.active) + kpiCell('blocked', 'Blocked', c.blocked) +
+        kpiCell('bugs', 'Open bugs', c.bugs) + kpiCell('done', 'Done', c.done + ' / ' + c.total) +
+        '<div class="actx-kpi actx-kpi--prog"><div class="actx-kpi__l">Completion</div><div class="actx-progwrap"><div class="actx-prog"><span style="width:' + c.pct + '%"></span></div><span class="actx-kpi__pct">' + c.pct + '%</span></div></div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  /* ---- BOARD ---- */
+  function boardView(it, m) {
+    var sel = wfById(m, ACT.board) || m.workflows[0];
+    if (!sel) return emptyState();
+    var stages = orderedStages(sel), vis = visibleTasks(m, true).filter(function (t) { return t.wf === sel.id; });
+    var cols = stages.map(function (st) {
+      var items = vis.filter(function (t) { return t.stage === st.id; });
+      return '<div class="kb-col"><div class="kb-col__h"><span class="kb-col__t"><span class="spill__dot" style="background:' + CAT[st.cat] + '"></span>' + esc(st.name) + '</span><span class="kb-col__n">' + items.length + '</span></div>' +
+        '<div class="kb-col__body" data-drop="' + st.id + '">' + items.map(function (t) { return card(m, t); }).join('') + '<button class="kb-add" data-addcard="' + st.id + '">' + w.icon('plus', 12) + 'Add</button></div></div>';
+    }).join('');
+    return '<div class="kb-cap"><span class="kb-cap__l">WORKFLOW</span>' + typeChip(sel.type) + '<span class="kb-cap__n">' + esc(sel.name) + '</span><span class="faint" style="font-size:10px">states flow left → right</span><span class="grow"></span><button class="kb-cap__edit" data-gowf>' + w.icon('settings', 12) + 'Customize in ' + esc(it.product || 'product') + w.icon('arrowR', 11) + '</button></div>' +
+      '<div class="kb"><div class="kb-cols">' + cols + '</div></div>';
+  }
+  function card(m, t) {
+    var bl = blockedNow(m, t), nch = m.tasks.filter(function (x) { return x.parent === t.id && !x.canceled; }).length;
+    return '<div class="kb-card" draggable="true" data-card="' + t.id + '">' +
+      '<div class="kb-card__top"><span class="kb-card__id">' + t.id + '</span>' + typeChip(typeOf(m, t)) + (t.bug ? '<span class="kb-flag" title="Bug">' + w.icon('flag', 10) + '</span>' : '') + (bl ? '<span class="kb-block" title="Blocked">' + w.icon('link', 10) + '</span>' : '') + ((t.attachments || []).length ? '<span class="kb-att" title="' + t.attachments.length + ' attachment(s)">' + w.icon('upload', 10) + '</span>' : '') + '</div>' +
+      '<div class="kb-card__t">' + esc(t.title) + '</div>' +
+      ((t.labels || []).length ? '<div class="kb-card__labels">' + t.labels.map(function (l) { return '<span class="lbl">' + esc(l) + '</span>'; }).join('') + '</div>' : '') +
+      '<div class="kb-card__foot">' + prioTag(t.pri) + '<span class="kb-card__est">' + t.est + 'h</span>' + (nch ? '<span class="kb-card__sub">' + w.icon('node', 10) + nch + '</span>' : '') + '<span class="grow"></span>' + av(t.who, 'avatar--xs') + '</div>' +
+    '</div>';
+  }
+
+  /* ---- LIST ---- */
+  function listView(it, m) {
+    var ts = visibleTasks(m);
+    if (!ts.length) return emptyState();
+    var groups;
+    if (ACT.group === 'none') groups = [['All tasks', ts, {}]];
+    else if (ACT.group === 'who') { var byw = {}; ts.forEach(function (t) { (byw[t.who] = byw[t.who] || []).push(t); }); groups = TEAM.filter(function (id) { return byw[id]; }).map(function (id) { return [memName(id), byw[id], { who: id }]; }); }
+    else if (ACT.group === 'pri') groups = ['P1', 'P2', 'P3', 'P4'].map(function (p) { return [PRIO[p].label, ts.filter(function (t) { return t.pri === p; }), { pri: p }]; }).filter(function (g) { return g[1].length; });
+    else groups = m.workflows.map(function (w0) { return [w0.name, ts.filter(function (t) { return t.wf === w0.id; }), { wf: w0 }]; }).filter(function (g) { return g[1].length; });
+    var head = '<div class="lst-head"><span class="lst-c-title">Task</span><span class="lst-c-as">Assignee</span><span class="lst-c-pri">Priority</span><span class="lst-c-st">Stage</span><span class="lst-c-est">Est</span><span class="lst-c-due">Due</span></div>';
+    var body = groups.map(function (g) {
+      var meta = g[2] || {}, dot = meta.wf ? (TYPE[meta.wf.type] || TYPE.custom).color : '', doneN = g[1].filter(function (t) { return isDone(m, t); }).length;
+      return '<div class="lst-group"><div class="lst-group__h">' + (dot ? '<span class="lst-group__dot" style="background:' + dot + '"></span>' : '') + '<span class="lst-group__t">' + esc(g[0]) + '</span>' + (meta.wf ? typeChip(meta.wf.type) : '') + '<span class="lst-group__n">' + g[1].length + '</span><span class="lst-group__pct faint mono">' + doneN + '/' + g[1].length + ' done</span></div>' + g[1].map(function (t) { return listRow(m, t); }).join('') + '</div>';
+    }).join('');
+    return '<div class="lst">' + head + body + '</div>';
+  }
+  function listRow(m, t) {
+    var bl = blockedNow(m, t);
+    return '<div class="lst-row" data-open="' + t.id + '">' +
+      '<span class="lst-c-title"><span class="lst-id">' + t.id + '</span>' + typeChip(typeOf(m, t)) + '<span class="lst-title' + (isDone(m, t) ? ' lst-title--done' : '') + '">' + (t.bug ? '<span class="kb-flag">' + w.icon('flag', 10) + '</span> ' : '') + esc(t.title) + '</span>' + (bl ? '<span class="lst-blk" title="Blocked">' + w.icon('link', 11) + '</span>' : '') + (t.labels || []).map(function (l) { return '<span class="lbl">' + esc(l) + '</span>'; }).join('') + '</span>' +
+      '<span class="lst-c-as">' + av(t.who, 'avatar--xs') + '<span class="lst-as__n">' + esc(memName(t.who).split(' ')[0]) + '</span></span>' +
+      '<span class="lst-c-pri">' + prioTag(t.pri) + '</span><span class="lst-c-st">' + stagePill(stageOf(m, t)) + '</span><span class="lst-c-est mono">' + t.est + 'h</span><span class="lst-c-due mono">' + (t.due || '—') + '</span>' +
+    '</div>';
+  }
+
+  /* ---- TABLE ---- */
+  function tableView(it, m) {
+    var ts = visibleTasks(m);
+    if (!ts.length) return emptyState();
+    return '<div class="atbl"><table><thead><tr><th>ID</th><th>Task</th><th>Type</th><th>Assignee</th><th>Priority</th><th>Stage</th><th class="ar">Est</th><th class="ar">Due</th></tr></thead><tbody>' +
+      ts.map(function (t) { return '<tr data-open="' + t.id + '"><td class="mono atbl-id">' + t.id + '</td><td class="atbl-t">' + (t.bug ? '<span class="kb-flag">' + w.icon('flag', 10) + '</span> ' : '') + '<span class="' + (isDone(m, t) ? 'lst-title--done' : '') + '">' + esc(t.title) + '</span></td><td>' + typeChip(typeOf(m, t)) + '</td><td><span class="row gap1">' + av(t.who, 'avatar--xs') + '<span style="font-size:11.5px">' + esc(memName(t.who).split(' ')[0]) + '</span></span></td><td>' + prioTag(t.pri) + '</td><td>' + stagePill(stageOf(m, t)) + '</td><td class="ar mono">' + t.est + 'h</td><td class="ar mono">' + (t.due || '—') + '</td></tr>'; }).join('') +
+      '</tbody></table></div>';
+  }
+  function emptyState() { return '<div class="actx-empty"><div class="actx-empty__i">' + w.icon('search', 22) + '</div><h3>Nothing here yet</h3><p class="muted">No tasks match — adjust filters, clear the search, or add a task.</p></div>'; }
+
+  /* ---- TICKET PAGE ---- */
+  function defaultDesc(it, m, t) {
+    if (t.bug) { var p = t.parent ? findT(m, t.parent) : null; return 'Auto-filed regression' + (p ? ' under ' + p.title : '') + '. Reproduce, fix and verify — closing it rolls up to the parent task.'; }
+    return 'Part of the “' + it.name + '” initiative. ' + ((TYPE[typeOf(m, t)] || {}).label || '') + ' work, tracked on the ' + wfOf(m, t).name + ' workflow.';
+  }
+  function attachmentsHtml(t) {
+    return '<div class="tkt-sec"><div class="row between" style="align-items:center"><div class="eyebrow">ATTACHMENTS' + ((t.attachments || []).length ? ' · ' + t.attachments.length : '') + '</div><button class="btn btn--sm btn--ghost" data-addatt>' + w.icon('upload', 12) + 'Add attachment</button></div>' +
+      ((t.attachments || []).length ? '<div class="tkt-atts">' + t.attachments.map(function (a, i) { return '<div class="tkt-att" data-att="' + i + '">' + U.fileBadge(a.ext, 22) + '<span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size || '') + (a.by ? ' · ' + esc(memName(a.by).split(' ')[0]) : '') + '</span>' + w.icon('arrowR', 12) + '</div>'; }).join('') + '</div>' : '<p class="faint" style="font-size:var(--t-xs);margin-top:7px">No attachments — add a screenshot, log, spec or mockup.</p>') + '</div>';
+  }
+  /* Compact dev block for the right-side meta box: label-over-value rows
+     (Branch / Pull request / Checks) plus the contextual auto-routing action.
+     The full auto-routing explainer was intentionally dropped here. */
+  function devMeta(it, m, t) {
+    var wf = wfOf(m, t), ord = orderedStages(wf), br = t.branch || slug(t.id, t.title);
+    var prNum = t.pr ? t.pr.num : (1200 + idNum(t.id)), merged = t.pr && t.pr.state === 'merged', open = t.pr && t.pr.state === 'open';
+    var sBranch = t.branch ? '<span class="dev-chip dev-chip--wrap"><span class="dev-chip__dot" style="background:var(--accent)"></span>' + esc(t.branch) + '</span>' : '<span class="faint">not linked</span>';
+    var sPr = t.pr ? '<span class="dev-chip"><span class="dev-chip__dot" style="background:' + (merged ? 'var(--success)' : 'var(--accent)') + '"></span>#' + prNum + ' · ' + t.pr.state + '</span>' : '<span class="faint">none</span>';
+    var sChecks = merged ? '<span class="dev-ok">' + w.icon('check', 11) + 'CI + Sentry · passing</span>' : (t.pr ? '<span class="faint">queued on merge</span>' : '<span class="faint">—</span>');
+    var done = isDone(m, t), acts;
+    if (done) acts = '<span class="dev-done">' + w.icon('check', 13) + 'Shipped — closed</span>';
+    else if (!t.branch) acts = '<button class="btn btn--sm btn--primary" data-dev="branch" style="justify-content:center">' + w.icon('node', 13) + 'Link branch</button><button class="btn btn--sm btn--ghost" data-copybranch="' + esc(br) + '" style="justify-content:center">' + w.icon('copy', 12) + 'Copy name</button>';
+    else if (!t.pr) acts = '<button class="btn btn--sm btn--primary" data-dev="pr" style="justify-content:center">' + w.icon('link', 13) + 'Open pull request</button>';
+    else if (open) acts = '<button class="btn btn--sm btn--primary" data-dev="merge" style="justify-content:center">' + w.icon('check', 13) + 'Merge PR</button>';
+    else acts = '<button class="btn btn--sm btn--primary" data-dev="pass" style="justify-content:center">' + w.icon('check', 13) + 'QA pass → ' + esc(ord[ord.length - 1].name) + '</button><button class="btn btn--sm btn--danger" data-dev="fail" style="justify-content:center">' + w.icon('flag', 13) + 'QA fail · file bug</button>';
+    return '<div class="tkt-props tkt-props--dev" style="margin-top:12px"><div class="tkt-props__h">Development</div>' +
+      '<div class="dev-meta">' +
+        '<div class="dev-meta__row"><span class="dev-meta__k">' + w.icon('node', 12) + 'Branch</span><span class="dev-meta__v">' + sBranch + '</span></div>' +
+        '<div class="dev-meta__row"><span class="dev-meta__k">' + w.icon('link', 12) + 'Pull request</span><span class="dev-meta__v">' + sPr + '</span></div>' +
+        '<div class="dev-meta__row"><span class="dev-meta__k">' + w.icon('check', 12) + 'Checks</span><span class="dev-meta__v">' + sChecks + '</span></div>' +
+      '</div>' +
+      '<div class="tkt-acts" style="margin:0;padding:12px 14px;border-top:1px solid var(--border)">' + acts + '</div>' +
+      '</div>';
+  }
+  function subtasksHtml(m, t) {
+    var children = m.tasks.filter(function (x) { return x.parent === t.id; });
+    var canSub = t.who === ME;
+    return '<div class="tkt-sec"><div class="row between" style="align-items:center"><div class="eyebrow">SUB-TASKS &amp; BUGS' + (children.length ? ' · ' + children.length : '') + '</div><span class="row gap1">' +
+      (canSub ? '<button class="btn btn--sm btn--ghost" data-addsub>' + w.icon('plus', 12) + 'Add sub-task</button>' : '') +
+      '<button class="btn btn--sm btn--ghost" data-filebug>' + w.icon('flag', 12) + 'File a bug</button></span></div>' +
+      (children.length ? children.map(function (c) { return '<div class="tkt-sub" data-open="' + c.id + '">' + (c.bug ? '<span class="kb-flag">' + w.icon('flag', 11) + '</span>' : '<span class="tkt-sub__ic">' + w.icon('node', 11) + '</span>') + '<span class="grow">' + esc(c.title) + '</span>' + av(c.who, 'avatar--xs') + '<span class="mono faint" style="font-size:9px">' + esc(stageOf(m, c).name) + '</span>' + w.icon('chevRight', 13) + '</div>'; }).join('') : '<p class="faint" style="font-size:var(--t-xs);margin-top:7px">No sub-tasks yet.</p>') +
+      '<p class="faint" style="font-size:9px;margin-top:7px">' + (canSub ? 'Only the assignee (you) can add sub-tasks — everyone can see them.' : 'Only the assignee (' + esc(memName(t.who).split(' ')[0]) + ') can add sub-tasks. Anyone can file a bug.') + '</p></div>';
+  }
+  function activity(m, t) {
+    var first = '<div class="tkt-act"><span class="tkt-act__a">' + av(t.who) + '</span><div class="tkt-act__b"><b class="strong">' + esc(memName(t.who).split(' ')[0]) + '</b> ' + (t.bug ? 'On it — looks like a rounding edge under burst load.' : 'Picked this up, the estimate looks about right.') + '<div class="mono faint" style="font-size:9px;margin-top:2px">2h ago</div></div></div>';
+    var cmts = (t.comments || []).map(function (c) { return '<div class="tkt-act"><span class="tkt-act__a">' + U.avatar('You', { cls: 'avatar--sm' }) + '</span><div class="tkt-act__b"><b class="strong">You</b> ' + esc(c) + '<div class="mono faint" style="font-size:9px;margin-top:2px">just now</div></div></div>'; }).join('');
+    return first + cmts + '<div class="tkt-cbar"><input class="tkt-input grow" data-comment placeholder="Add a comment…"><button class="btn btn--sm btn--accent" data-csend>' + w.icon('share', 12) + 'Send</button></div>';
+  }
+  function richSec(eyebrow, key, val, ph, actBtn) {
+    return '<div class="tkt-sec"><div class="row between" style="align-items:center"><div class="eyebrow">' + eyebrow + '</div>' + (actBtn || '') + '</div><textarea class="tkt-desc" data-rich="' + key + '" placeholder="' + ph + '">' + esc(val || '') + '</textarea></div>';
+  }
+  function ticketPage(it, tid) {
+    var m = actModel(it), t = findT(m, tid);
+    if (!t) { ACT.open = null; return paneAct(it); }
+    var wfo = wfOf(m, t), st = stageOf(m, t), nexts = nextStages(wfo, t.stage), techy = isTechy(m, t);
+    var parent = t.parent ? findT(m, t.parent) : null;
+    var blockers = (t.blockedBy || []).map(function (b) { return findT(m, b); }).filter(Boolean);
+    var openBlockers = blockers.filter(function (b) { return isOpen(m, b); });
+    var pr = PRIO[t.pri] || PRIO.P3;
+    function prop(icon, label, val) { return '<div class="tkt-prop"><span class="tkt-prop__k">' + w.icon(icon, 13) + label + '</span><span class="tkt-prop__v">' + val + '</span></div>'; }
+    var ovBtn = '<button class="btn btn--sm btn--ghost" data-genai>' + w.icon('spark', 12) + (t.overview ? 'Regenerate' : 'Generate with AI') + '</button>';
+    return '<div class="tkt fade-in">' +
+      '<div class="tkt-bar"><button class="btn btn--sm btn--ghost" data-back style="padding-left:6px">' + w.icon('chevLeft', 14) + (ACT.view === 'list' ? 'List' : ACT.view === 'table' ? 'Table' : 'Board') + '</button>' +
+        '<span class="mono faint" style="font-size:var(--t-xs)">' + (t.bug ? 'BUG' : t.sub ? 'SUB-TASK' : 'TASK') + ' · ' + t.id + '</span>' + typeChip(wfo.type) + '<span class="role-pill">' + esc(wfo.name) + '</span>' +
+        (t.bug && t.severity ? '<span class="chip chip--mono" style="color:var(--danger);border-color:var(--danger)">' + t.severity + ' · ' + SEVLBL[t.severity] + '</span>' : '') +
+        (parent ? '<span class="faint" style="font-size:var(--t-xs)">under <span class="chip chip--mono">' + parent.id + '</span></span>' : '') +
+        '<span class="grow"></span>' + (isOpen(m, t) ? '' : '<span class="chip chip--mono" style="color:var(--success);border-color:var(--success)">DONE</span>') + '</div>' +
+      '<input class="tkt-title" data-title value="' + esc(t.title) + '">' +
+      '<div class="tkt-grid"><div class="tkt-main">' +
+        (openBlockers.length ? '<div class="tkt-banner">' + w.icon('link', 14) + '<div>Blocked by ' + openBlockers.map(function (b) { return '<b class="strong">' + b.id + '</b> · ' + esc(b.title); }).join(', ') + '</div></div>' : '') +
+        '<div class="tkt-card">' +
+          richSec('OVERVIEW · AI', 'overview', t.overview, 'Generate an AI overview, or write your own…', ovBtn) +
+          richSec('DESCRIPTION', 'desc', t.desc || defaultDesc(it, m, t), 'Add a description…', '') +
+          richSec('ACCEPTANCE CRITERIA', 'acceptance', t.acceptance, 'When is this done? List the criteria…', '') +
+          (techy ? richSec('TECHNICAL DETAILS', 'tech', t.tech, 'Approach, design notes, risks…', '') : '') +
+          attachmentsHtml(t) +
+        '</div>' +
+        '<div class="tkt-card">' + subtasksHtml(m, t) + '</div>' +
+        '<div class="tkt-activity"><div class="eyebrow">ACTIVITY</div>' + activity(m, t) + '</div>' +
+      '</div>' +
+      '<aside class="tkt-side"><div class="tkt-props"><div class="tkt-props__h">Details</div>' +
+        prop('check', 'Stage', '<button class="tkt-edit" data-stagemenu><span class="spill__dot" style="background:' + CAT[st.cat] + '"></span>' + esc(st.name) + w.icon('chevDown', 11) + '</button>') +
+        prop('users', 'Assignee', '<button class="tkt-edit" data-assign>' + av(t.who) + '<span>' + esc(memName(t.who)) + '</span>' + w.icon('chevDown', 11) + '</button>') +
+        prop('edit', 'Reporter', t.reporter === 'Atmos' ? '<span class="faint" style="font-size:var(--t-sm)">Atmos · auto</span>' : '<span class="row gap2">' + av(t.reporter) + '<span style="font-size:var(--t-sm)">' + esc(memName(t.reporter)) + '</span></span>') +
+        prop('layers', 'Workflow · type', '<button class="tkt-edit" data-wfmenu>' + typeChip(wfo.type) + '<span style="font-size:var(--t-sm)">' + esc(wfo.name) + '</span>' + w.icon('chevDown', 11) + '</button>') +
+        prop('flag', 'Priority', '<button class="tkt-edit" data-primenu><span class="prio__dot" style="background:' + pr.color + '"></span>' + t.pri + ' · ' + pr.label + w.icon('chevDown', 11) + '</button>') +
+        prop('clock', 'Estimate', '<span class="row gap1"><input class="tkt-input" data-est value="' + t.est + '" style="width:54px">h</span>') +
+        prop('calendar', 'Due', '<button class="tkt-edit" data-due>' + (t.due ? esc(t.due) : '<span class="faint" style="font-size:var(--t-sm)">Set date</span>') + w.icon('chevDown', 11) + '</button>') +
+        prop('link', 'Blocked by', '<button class="tkt-edit" data-blockmenu>' + (blockers.length ? blockers.map(function (b) { return '<span class="chip chip--mono">' + b.id + '</span>'; }).join(' ') : '<span class="faint" style="font-size:var(--t-sm)">None</span>') + w.icon('chevDown', 11) + '</button>') +
+        prop('star', 'Labels', '<button class="tkt-edit" data-labels>' + ((t.labels || []).length ? t.labels.map(function (l) { return '<span class="lbl">' + esc(l) + '</span>'; }).join('') : '<span class="faint" style="font-size:var(--t-sm)">Add</span>') + '</button>') +
+      '</div>' +
+      (techy ? devMeta(it, m, t) : '') +
+      '<div class="tkt-acts">' +
+        (nexts.length ? '<button class="btn btn--sm btn--primary" data-advance style="justify-content:center">' + w.icon('arrowR', 13) + (nexts.length > 1 ? 'Advance…' : 'Move to ' + esc(nexts[0].name)) + '</button>' : '<button class="btn btn--sm" disabled style="justify-content:center">' + w.icon('check', 13) + 'Final state</button>') +
+        (isOpen(m, t) ? '<button class="btn btn--sm btn--ghost" data-cancel style="justify-content:center">Cancel task</button>' : '<button class="btn btn--sm btn--ghost" data-reopen style="justify-content:center">Reopen</button>') +
+      '</div></aside></div></div>';
+  }
+
+  /* ---- CREATE MODAL (Task / Bug, with all fields + attachments) ---- */
+  function attachMenu(anchor, onPick) { U.menu(anchor, ATT_SAMPLES.map(function (a) { return { label: a[0], sub: a[2], icon: 'file', onClick: function () { onPick({ name: a[0], ext: a[1], size: a[2], by: ME }); } }; }), { placeholder: 'Attach a file…' }); }
+  function createModal(it, opts) {
+    opts = opts || {}; var m = actModel(it);
+    var bugWf = (m.workflows.find(function (w0) { return w0.type === 'bug'; }) || m.workflows[0]).id;
+    var d = { mode: opts.mode || 'task', title: '', wf: (opts.mode === 'bug' ? bugWf : (wfById(m, ACT.board) ? ACT.board : m.workflows[0].id)), who: it.owner || 'al', owner: it.owner || 'al', pri: 'P3', severity: 'S2', est: 8, due: null, blockedBy: [], desc: '', acceptance: '', tech: '', overview: '', attachments: [], parent: opts.parent || null };
+    function wfo() { return wfById(m, d.mode === 'bug' ? bugWf : d.wf) || m.workflows[0]; }
+    function body() {
+      var wf = wfo(), techy = d.mode === 'bug' || wf.type === 'tech';
+      return '<div class="ntm">' +
+        '<div class="ntm-seg"><button class="' + (d.mode === 'task' ? 'is-on' : '') + '" data-mode="task">' + w.icon('check', 12) + 'Task</button><button class="' + (d.mode === 'bug' ? 'is-on' : '') + '" data-mode="bug">' + w.icon('flag', 12) + 'Bug</button></div>' +
+        '<div class="ntm-f"><span class="ntm-k">Title</span><input class="input" data-nt-title placeholder="' + (d.mode === 'bug' ? 'What broke?' : 'What needs doing?') + '" value="' + esc(d.title) + '"></div>' +
+        '<div class="ntm-grid">' +
+          (d.mode === 'bug'
+            ? '<div class="ntm-f"><span class="ntm-k">Severity</span><button class="ntm-pick" data-nt-sev><span class="prio__dot" style="background:' + PRIO[SEV[d.severity]].color + '"></span><span>' + d.severity + ' · ' + SEVLBL[d.severity] + '</span>' + w.icon('chevDown', 12) + '</button></div>'
+            : '<div class="ntm-f"><span class="ntm-k">Type · workflow</span><button class="ntm-pick" data-nt-wf>' + typeChip(wf.type) + '<span>' + esc(wf.name) + '</span>' + w.icon('chevDown', 12) + '</button></div>') +
+          '<div class="ntm-f"><span class="ntm-k">Assignee</span><button class="ntm-pick" data-nt-who>' + av(d.who) + '<span>' + esc(memName(d.who)) + '</span>' + w.icon('chevDown', 12) + '</button></div>' +
+          (d.mode === 'bug'
+            ? '<div class="ntm-f"><span class="ntm-k">Under task (optional)</span><button class="ntm-pick" data-nt-parent><span>' + (d.parent ? esc(d.parent) : 'None') + '</span>' + w.icon('chevDown', 12) + '</button></div>'
+            : '<div class="ntm-f"><span class="ntm-k">Priority</span><button class="ntm-pick" data-nt-pri><span class="prio__dot" style="background:' + PRIO[d.pri].color + '"></span><span>' + d.pri + ' · ' + PRIO[d.pri].label + '</span>' + w.icon('chevDown', 12) + '</button></div>') +
+          '<div class="ntm-f"><span class="ntm-k">Owner <span class="ntm-opt">optional</span></span><button class="ntm-pick" data-nt-owner>' + av(d.owner) + '<span>' + esc(memName(d.owner)) + '</span>' + w.icon('chevDown', 12) + '</button></div>' +
+          '<div class="ntm-f"><span class="ntm-k">Due date <span class="ntm-opt">optional</span></span><button class="ntm-pick" data-nt-due>' + w.icon('calendar', 13) + '<span' + (d.due ? '' : ' class="faint"') + '>' + (d.due ? esc(d.due) : 'No date') + '</span>' + w.icon('chevDown', 12) + '</button></div>' +
+          '<div class="ntm-f"><span class="ntm-k">Estimate</span><span class="row gap1"><input class="input" data-nt-est value="' + d.est + '" style="width:74px">h</span></div>' +
+        '</div>' +
+        '<div class="ntm-f"><span class="ntm-k">Blocked by <span class="ntm-opt">optional</span></span><button class="ntm-pick ntm-pick--full" data-nt-blk>' + w.icon('link', 13) + '<span' + (d.blockedBy.length ? '' : ' class="faint"') + '>' + (d.blockedBy.length ? d.blockedBy.map(function (b) { var bt = findT(m, b); return bt ? bt.id + ' · ' + esc(bt.title) : esc(b); }).join(', ') : 'Nothing — not blocked') + '</span>' + w.icon('chevDown', 12) + '</button></div>' +
+        '<div class="ntm-f"><span class="ntm-k row between">Overview · AI <button class="ntm-ai" data-nt-genai>' + w.icon('spark', 12) + 'Generate</button></span><textarea class="input ntm-ta" data-nt-overview placeholder="AI overview or your own…">' + esc(d.overview) + '</textarea></div>' +
+        '<div class="ntm-f"><span class="ntm-k">Description</span><textarea class="input ntm-ta" data-nt-desc placeholder="Context, problem, goal…">' + esc(d.desc) + '</textarea></div>' +
+        '<div class="ntm-f"><span class="ntm-k">Acceptance criteria</span><textarea class="input ntm-ta" data-nt-acceptance placeholder="When is this done?">' + esc(d.acceptance) + '</textarea></div>' +
+        (techy ? '<div class="ntm-f"><span class="ntm-k">Technical details</span><textarea class="input ntm-ta" data-nt-tech placeholder="Approach, design, risks…">' + esc(d.tech) + '</textarea></div>' : '') +
+        '<div class="ntm-f"><span class="ntm-k row between">Attachments <button class="ntm-ai" data-nt-addatt>' + w.icon('upload', 12) + 'Add file</button></span>' + (d.attachments.length ? '<div class="tkt-atts">' + d.attachments.map(function (a, i) { return '<div class="tkt-att"><span style="flex:none">' + U.fileBadge(a.ext, 20) + '</span><span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size) + '</span><button class="tkt-att__x" data-nt-rmatt="' + i + '">' + w.icon('x', 11) + '</button></div>'; }).join('') + '</div>' : '<p class="faint" style="font-size:var(--t-xs)">None yet.</p>') + '</div>' +
+        '<p class="faint" style="font-size:var(--t-xs);line-height:1.5">Starts in <b class="strong">' + esc(orderedStages(wf)[0].name) + '</b> on the ' + esc(wf.name) + ' workflow.</p>' +
+      '</div>';
+    }
+    U.modal({ eyebrow: 'ACT · NEW ' + (d.mode === 'bug' ? 'BUG' : 'TASK'), title: d.mode === 'bug' ? 'File a bug' : 'Create a task', body: body(),
+      foot: [U.el('<button class="btn btn--pill" data-close>Cancel</button>'), U.el('<button class="btn btn--accent btn--pill" data-create>' + w.icon('check', 13) + 'Create</button>')],
+      onMount: function (node, close) {
+        /* Roomier popup: wider so the field grid + textareas breathe, and a flex
+           column capped at the viewport so the whole form fits without scrolling
+           on a normal screen — head + Create button stay pinned, body only
+           scrolls as a last resort on short screens. */
+        node.style.width = '720px'; node.style.maxWidth = 'calc(100vw - 40px)';
+        node.style.display = 'flex'; node.style.flexDirection = 'column';
+        node.style.maxHeight = 'calc(100vh - 40px)';
+        var bodyEl = U.$('.modal__body', node);
+        bodyEl.style.flex = '1 1 auto'; bodyEl.style.minHeight = '0'; bodyEl.style.overflow = 'auto';
+        function rerender() { bodyEl.innerHTML = body(); wire(); }
+        function wire() {
+          U.$$('[data-mode]', node).forEach(function (b) { b.addEventListener('click', function () { d.mode = this.getAttribute('data-mode'); rerender(); }); });
+          var ti = U.$('[data-nt-title]', node); if (ti) ti.addEventListener('input', function () { d.title = this.value; });
+          var es = U.$('[data-nt-est]', node); if (es) es.addEventListener('change', function () { d.est = Math.max(1, parseInt(this.value) || d.est); });
+          ['overview', 'desc', 'acceptance', 'tech'].forEach(function (k) { var e = U.$('[data-nt-' + k + ']', node); if (e) e.addEventListener('change', function () { d[k] = this.value; }); });
+          var pw = U.$('[data-nt-wf]', node); if (pw) pw.addEventListener('click', function () { U.menu(this, m.workflows.map(function (w0) { return { label: w0.name, sub: (TYPE[w0.type] || TYPE.custom).short, dot: (TYPE[w0.type] || TYPE.custom).color, selected: w0.id === d.wf, onClick: function () { d.wf = w0.id; rerender(); } }; }).concat([{ sep: true }, { label: 'Customize workflows…', icon: 'settings', onClick: function () { close(); workflowManager(it.product, function () { renderDetail(U.$('#view'), it.id); }); } }])); });
+          var psev = U.$('[data-nt-sev]', node); if (psev) psev.addEventListener('click', function () { U.menu(this, ['S1', 'S2', 'S3', 'S4'].map(function (s) { return { label: s + ' · ' + SEVLBL[s], dot: PRIO[SEV[s]].color, selected: s === d.severity, onClick: function () { d.severity = s; rerender(); } }; })); });
+          var pp = U.$('[data-nt-parent]', node); if (pp) pp.addEventListener('click', function () { var items = [{ label: 'None', selected: !d.parent, onClick: function () { d.parent = null; rerender(); } }, { sep: true }]; m.tasks.forEach(function (o) { if (!o.canceled && !o.bug) items.push({ label: o.title, sub: o.id, selected: d.parent === o.id, onClick: function () { d.parent = o.id; rerender(); } }); }); U.menu(this, items, { search: true, placeholder: 'Under task…' }); });
+          var pa = U.$('[data-nt-who]', node); if (pa) pa.addEventListener('click', function () { var wf = wfo(); U.menu(this, memberOpts(function (id) { d.who = id; rerender(); }, { m: m, type: d.mode === 'bug' ? 'bug' : wf.type, pri: d.pri, wf: wf.id }), { search: true }); });
+          var pown = U.$('[data-nt-owner]', node); if (pown) pown.addEventListener('click', function () { U.menu(this, S.state.members.map(function (mem) { return { label: mem.name, sub: mem.role, avatar: mem.name, selected: mem.id === d.owner, onClick: function () { d.owner = mem.id; rerender(); } }; }), { search: true, placeholder: 'Set owner…' }); });
+          var pdue = U.$('[data-nt-due]', node); if (pdue) pdue.addEventListener('click', function () { U.datePicker(this, { value: d.due, onPick: function (v) { d.due = v; rerender(); } }); });
+          var pblk = U.$('[data-nt-blk]', node); if (pblk) pblk.addEventListener('click', function () { var items = [{ label: 'Nothing — not blocked', selected: !d.blockedBy.length, onClick: function () { d.blockedBy = []; rerender(); } }, { sep: true }]; m.tasks.forEach(function (o) { if (!o.canceled && o.id !== d.parent) items.push({ label: o.title, sub: o.id, icon: 'flag', selected: d.blockedBy.indexOf(o.id) > -1, onClick: function () { var i = d.blockedBy.indexOf(o.id); if (i > -1) d.blockedBy.splice(i, 1); else d.blockedBy.push(o.id); rerender(); } }); }); U.menu(this, items, { search: true, placeholder: 'Block on…' }); });
+          var ppr = U.$('[data-nt-pri]', node); if (ppr) ppr.addEventListener('click', function () { U.menu(this, ['P1', 'P2', 'P3', 'P4'].map(function (p) { return { label: p + ' · ' + PRIO[p].label, dot: PRIO[p].color, selected: p === d.pri, onClick: function () { d.pri = p; rerender(); } }; })); });
+          var ga = U.$('[data-nt-genai]', node); if (ga) ga.addEventListener('click', function () { d.overview = aiOverview({ title: d.title, typeLabel: (TYPE[wfo().type] || {}).label, wfName: wfo().name, initiative: it.name, product: it.product, bug: d.mode === 'bug' }); rerender(); });
+          var ad = U.$('[data-nt-addatt]', node); if (ad) ad.addEventListener('click', function () { attachMenu(this, function (a) { d.attachments.push(a); rerender(); }); });
+          U.$$('[data-nt-rmatt]', node).forEach(function (b) { b.addEventListener('click', function () { d.attachments.splice(+this.getAttribute('data-nt-rmatt'), 1); rerender(); }); });
+        }
+        wire();
+        var cr = U.$('[data-create]', node); if (cr) cr.addEventListener('click', function () {
+          var bug = d.mode === 'bug', wf = wfo();
+          var t = mk({ id: nextId(m, prefixForType(bug ? 'bug' : wf.type)), title: d.title.trim() || (bug ? 'Untitled bug' : 'Untitled task'), wf: wf.id, stage: orderedStages(wf)[0].id, who: d.who, rep: d.owner || it.owner || d.who, pri: bug ? SEV[d.severity] : d.pri, severity: bug ? d.severity : null, est: d.est, due: d.due, bug: bug, parent: bug ? d.parent : null, desc: d.desc, acceptance: d.acceptance, tech: d.tech, overview: d.overview, attachments: d.attachments.slice() });
+          t.blockedBy = (d.blockedBy || []).filter(function (b) { return b !== t.id; });
+          if (bug && d.parent) { var p = findT(m, d.parent); if (p && p.blockedBy.indexOf(t.id) < 0) p.blockedBy.push(t.id); }
+          m.tasks.push(t); close(); if (!bug) ACT.board = wf.id; ACT.open = t.id; renderDetail(U.$('#view'), it.id); U.toast(t.id + ' created', { kind: 'success' });
+        });
+      }
+    });
+  }
+
+  /* ---- ADD SUB-TASK MODAL (minimal: heading + description + attachments, nothing else) ---- */
+  function subtaskModal(it, parent) {
+    var m = actModel(it);
+    var d = { title: '', desc: '', attachments: [] };
+    function body() {
+      return '<div class="ntm">' +
+        '<div class="ntm-f"><span class="ntm-k">Heading</span><input class="input" data-st-title placeholder="What needs doing?" value="' + esc(d.title) + '"></div>' +
+        '<div class="ntm-f"><span class="ntm-k">Description</span><textarea class="input ntm-ta" data-st-desc placeholder="Add text…">' + esc(d.desc) + '</textarea></div>' +
+        '<div class="ntm-f"><span class="ntm-k row between">Attachments <button class="ntm-ai" data-st-addatt>' + w.icon('upload', 12) + 'Add attachment</button></span>' + (d.attachments.length ? '<div class="tkt-atts">' + d.attachments.map(function (a, i) { return '<div class="tkt-att"><span style="flex:none">' + U.fileBadge(a.ext, 20) + '</span><span class="tkt-att__n">' + esc(a.name) + '</span><span class="tkt-att__m mono">' + esc(a.size) + '</span><button class="tkt-att__x" data-st-rmatt="' + i + '">' + w.icon('x', 11) + '</button></div>'; }).join('') + '</div>' : '<p class="faint" style="font-size:var(--t-xs)">None yet.</p>') + '</div>' +
+      '</div>';
+    }
+    U.modal({ eyebrow: 'ACT · NEW SUB-TASK', title: 'Add a sub-task', body: body(),
+      foot: [U.el('<button class="btn btn--pill" data-close>Cancel</button>'), U.el('<button class="btn btn--accent btn--pill" data-create>' + w.icon('check', 13) + 'Add sub-task</button>')],
+      onMount: function (node, close) {
+        node.style.width = '520px'; node.style.maxWidth = 'calc(100vw - 40px)';
+        var bodyEl = U.$('.modal__body', node);
+        function rerender() { bodyEl.innerHTML = body(); wire(); }
+        function wire() {
+          var ti = U.$('[data-st-title]', node); if (ti) ti.addEventListener('input', function () { d.title = this.value; });
+          var de = U.$('[data-st-desc]', node); if (de) de.addEventListener('change', function () { d.desc = this.value; });
+          var ad = U.$('[data-st-addatt]', node); if (ad) ad.addEventListener('click', function () { attachMenu(this, function (a) { d.attachments.push(a); rerender(); }); });
+          U.$$('[data-st-rmatt]', node).forEach(function (b) { b.addEventListener('click', function () { d.attachments.splice(+this.getAttribute('data-st-rmatt'), 1); rerender(); }); });
+        }
+        wire();
+        var tf = U.$('[data-st-title]', node); if (tf) tf.focus();
+        var cr = U.$('[data-create]', node); if (cr) cr.addEventListener('click', function () {
+          var titleEl = U.$('[data-st-title]', node), descEl = U.$('[data-st-desc]', node);
+          var title = (titleEl ? titleEl.value : d.title).trim(), desc = descEl ? descEl.value : d.desc;
+          var wf = wfOf(m, parent);
+          var s = mk({ id: nextId(m, prefixForType(wf.type)), title: title || 'New sub-task', wf: wf.id, stage: orderedStages(wf)[0].id, who: ME, rep: ME, pri: parent.pri, est: 4, parent: parent.id, sub: true, desc: desc, attachments: d.attachments.slice() });
+          m.tasks.push(s); close(); ACT.open = s.id; renderDetail(U.$('#view'), it.id); U.toast(s.id + ' sub-task created — visible to all', { kind: 'accent' });
+        });
+      }
+    });
+  }
+
+  /* ---- WORKFLOW MANAGER (product-scoped; branching) ---- */
+  function usedCount(product, wfid) { var n = 0; S.state.initiatives.forEach(function (it) { if ((it.product || '_') === product && it._act && it._act.tasks) it._act.tasks.forEach(function (t) { if (t.wf === wfid && !t.canceled) n++; }); }); return n; }
+  function reassignStage(product, wfid, from, to) { S.state.initiatives.forEach(function (it) { if ((it.product || '_') === product && it._act && it._act.tasks) it._act.tasks.forEach(function (t) { if (t.wf === wfid && t.stage === from) t.stage = to; }); }); }
+  function wfmBody(product) {
+    var wfs = productWorkflows(product);
+    return '<p class="wfm__intro">Workflows for <b class="strong">' + esc(product) + '</b> — every initiative in this product runs on them. Build each flow visually: <b class="strong">drag a state</b> to move it, <b class="strong">drag the ● handle</b> on its right edge onto another state to connect them, and <b class="strong">click a line</b> to remove it. A state can branch to multiple next states.</p>' +
+      '<div class="wfm-list">' + wfs.map(function (wf) {
+        var used = usedCount(product, wf.id);
+        return '<div class="wfm-row">' +
+          '<div class="wfm-row__h"><span class="wfm-ic">' + w.icon(wf.icon || 'node', 16) + '</span><input class="wfm-name" data-wf-name="' + wf.id + '" value="' + esc(wf.name) + '">' +
+            '<span class="wfm-type">' + ['tech', 'design', 'nontech', 'bug', 'custom'].map(function (tk) { return '<button class="' + (wf.type === tk ? 'is-on' : '') + '" data-wf-type="' + wf.id + '" data-type="' + tk + '">' + TYPE[tk].short + '</button>'; }).join('') + '</span>' +
+            '<span class="faint mono" style="font-size:10px;white-space:nowrap">' + used + ' task' + (used === 1 ? '' : 's') + '</span>' +
+            '<span class="wfm-row__acts"><button class="btn btn--icon btn--ghost btn--sm" data-wf-dup="' + wf.id + '" title="Duplicate">' + w.icon('copy', 13) + '</button><button class="btn btn--icon btn--ghost btn--sm" data-wf-del="' + wf.id + '" title="Delete">' + w.icon('trash', 13) + '</button></span></div>' +
+          '<div class="wfm-canvas" data-wfc="' + wf.id + '"></div>' +
+        '</div>';
+      }).join('') + '</div>' +
+      '<div class="wfm-foot"><button class="btn btn--sm" data-wf-tpl>' + w.icon('plus', 13) + 'Add from template' + w.icon('chevDown', 10) + '</button><button class="btn btn--sm" data-wf-new>' + w.icon('plus', 13) + 'New blank workflow</button></div>';
+  }
+
+  /* ---------- interactive node-graph editor for ONE workflow (drag to move, drag handle to connect) ---------- */
+  var WFC_NW = 152, WFC_NH = 46, WFC_PAD = 18;
+  function seedLayout(wf) {
+    if (!wf.stages.some(function (s) { return s.x == null || s.y == null; })) return;
+    var rank = wfRanks(wf), cols = {}, GX = 78, GY = 22;
+    wf.stages.forEach(function (s) { var r = rank[s.id] || 0; (cols[r] = cols[r] || []).push(s); });
+    Object.keys(cols).map(Number).sort(function (a, b) { return a - b; }).forEach(function (r, ci) {
+      cols[r].forEach(function (s, ri) { if (s.x == null) s.x = WFC_PAD + ci * (WFC_NW + GX); if (s.y == null) s.y = WFC_PAD + ri * (WFC_NH + GY); });
+    });
+    wf.stages.forEach(function (s, i) { if (s.x == null) s.x = WFC_PAD + i * 26; if (s.y == null) s.y = WFC_PAD + i * 26; });
+  }
+  function mountFlowEditor(host, wf, product, onChange) {
+    var NW = WFC_NW, NH = WFC_NH, PAD = WFC_PAD, MID = 'wfc' + (++FDID);
+    seedLayout(wf);
+    host.innerHTML =
+      '<button class="wfc-add" type="button">' + w.icon('plus', 12) + 'Add state</button>' +
+      '<svg class="wfc-svg"><defs><marker id="' + MID + '" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" class="fd-head"/></marker></defs><g class="wfc-links"></g><path class="wfc-temp" style="display:none"></path></svg>' +
+      '<div class="wfc-nodes"></div>';
+    var svg = U.$('.wfc-svg', host), linksG = U.$('.wfc-links', host), temp = U.$('.wfc-temp', host), nodesEl = U.$('.wfc-nodes', host);
+    function st(id) { return wf.stages.find(function (x) { return x.id === id; }); }
+    function pOut(s) { return { x: s.x + NW, y: s.y + NH / 2 }; }
+    function pIn(s) { return { x: s.x, y: s.y + NH / 2 }; }
+    function curve(a, b) { var mx = (a.x + b.x) / 2; return 'M' + a.x + ' ' + a.y + ' C' + mx + ' ' + a.y + ' ' + mx + ' ' + b.y + ' ' + b.x + ' ' + b.y; }
+    function relPt(e) { var r = host.getBoundingClientRect(); return { x: e.clientX - r.left + host.scrollLeft, y: e.clientY - r.top + host.scrollTop }; }
+    function size() {
+      var mX = 0, mY = 0; wf.stages.forEach(function (s) { mX = Math.max(mX, s.x + NW); mY = Math.max(mY, s.y + NH); });
+      var W = mX + PAD, H = Math.max(190, mY + PAD);
+      svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+      nodesEl.style.width = W + 'px'; nodesEl.style.height = H + 'px';
+    }
+    function drawLinks() {
+      var h = '';
+      wf.stages.forEach(function (s) { (s.next || []).forEach(function (n) { var t = st(n); if (!t) return; var d = curve(pOut(s), pIn(t)); h += '<path class="wfc-link" d="' + d + '" marker-end="url(#' + MID + ')"></path><path class="wfc-link-hit" data-link="' + s.id + '|' + n + '" d="' + d + '"><title>Click to remove</title></path>'; }); });
+      linksG.innerHTML = h;
+      U.$$('.wfc-link-hit', linksG).forEach(function (p) { p.addEventListener('click', function () { var q = this.getAttribute('data-link').split('|'), s = st(q[0]); if (s) { s.next = (s.next || []).filter(function (x) { return x !== q[1]; }); refresh(); } }); });
+    }
+    function nodeHTML(s) {
+      return '<div class="wfc-node" data-node="' + s.id + '" style="left:' + s.x + 'px;top:' + s.y + 'px;width:' + NW + 'px;height:' + NH + 'px">' +
+        '<button class="wfc-node__dot" data-ndot="' + s.id + '" style="background:' + CAT[s.cat] + '" title="State type"></button>' +
+        '<input class="wfc-node__name" data-nname="' + s.id + '" value="' + esc(s.name) + '">' +
+        '<button class="wfc-node__del" data-ndel="' + s.id + '" title="Remove state">' + w.icon('x', 12) + '</button>' +
+        '<span class="wfc-port wfc-port--in"></span>' +
+        '<span class="wfc-port wfc-port--out" data-nout="' + s.id + '" title="Drag to connect"></span>' +
+      '</div>';
+    }
+    function drawNodes() { nodesEl.innerHTML = wf.stages.map(nodeHTML).join(''); wireNodes(); }
+    function refresh() { size(); drawNodes(); drawLinks(); if (onChange) onChange(); }
+    function wireNodes() {
+      U.$$('[data-nname]', nodesEl).forEach(function (inp) {
+        inp.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+        inp.addEventListener('change', function () { var s = st(this.getAttribute('data-nname')); if (s) { s.name = this.value.trim() || s.name; if (onChange) onChange(); } });
+      });
+      U.$$('[data-ndot]', nodesEl).forEach(function (b) { b.addEventListener('mousedown', function (e) { e.stopPropagation(); }); b.addEventListener('click', function (e) { e.stopPropagation(); var s = st(this.getAttribute('data-ndot')); if (!s) return; U.menu(this, ['todo', 'active', 'done'].map(function (cc) { return { label: cc.charAt(0).toUpperCase() + cc.slice(1), dot: CAT[cc], selected: s.cat === cc, onClick: function () { s.cat = cc; refresh(); } }; })); }); });
+      U.$$('[data-ndel]', nodesEl).forEach(function (b) { b.addEventListener('mousedown', function (e) { e.stopPropagation(); }); b.addEventListener('click', function (e) { e.stopPropagation(); var id = this.getAttribute('data-ndel'); if (wf.stages.length <= 2) { U.toast('A workflow needs at least 2 states'); return; } var idx = wf.stages.findIndex(function (x) { return x.id === id; }); var to = wf.stages[idx - 1] || wf.stages[idx + 1]; reassignStage(product, wf.id, id, to.id); wf.stages.forEach(function (x) { x.next = (x.next || []).filter(function (n) { return n !== id; }); }); wf.stages.splice(idx, 1); refresh(); }); });
+      U.$$('.wfc-node', nodesEl).forEach(function (el) { el.addEventListener('mousedown', function (e) { if (e.target.closest('.wfc-port, .wfc-node__del, .wfc-node__name, .wfc-node__dot')) return; nodeDrag(el, st(el.getAttribute('data-node')), e); }); });
+      U.$$('[data-nout]', nodesEl).forEach(function (port) { port.addEventListener('mousedown', function (e) { e.preventDefault(); e.stopPropagation(); connectDrag(st(this.getAttribute('data-nout')), e); }); });
+    }
+    function nodeDrag(el, s, e) {
+      if (!s) return; e.preventDefault();
+      var start = relPt(e), ox = s.x, oy = s.y;
+      el.classList.add('is-drag');
+      function mm(ev) { var p = relPt(ev); s.x = Math.max(0, ox + (p.x - start.x)); s.y = Math.max(0, oy + (p.y - start.y)); el.style.left = s.x + 'px'; el.style.top = s.y + 'px'; drawLinks(); }
+      function mu() { document.removeEventListener('mousemove', mm); document.removeEventListener('mouseup', mu); el.classList.remove('is-drag'); size(); }
+      document.addEventListener('mousemove', mm); document.addEventListener('mouseup', mu);
+    }
+    function connectDrag(s, e) {
+      if (!s) return; var a = pOut(s); temp.style.display = '';
+      function mm(ev) { temp.setAttribute('d', curve(a, relPt(ev))); }
+      function mu(ev) {
+        document.removeEventListener('mousemove', mm); document.removeEventListener('mouseup', mu);
+        temp.style.display = 'none'; temp.removeAttribute('d');
+        var el = document.elementFromPoint(ev.clientX, ev.clientY), node = el && el.closest && el.closest('.wfc-node');
+        if (node) { var tid = node.getAttribute('data-node'); if (tid && tid !== s.id) { s.next = s.next || []; if (s.next.indexOf(tid) < 0) { s.next.push(tid); refresh(); return; } } }
+      }
+      document.addEventListener('mousemove', mm); document.addEventListener('mouseup', mu);
+    }
+    U.$('.wfc-add', host).addEventListener('click', function () { var ny = PAD; wf.stages.forEach(function (s) { ny = Math.max(ny, s.y + NH + 16); }); var ns = stg(newSid(), 'New state', 'active'); ns.x = PAD; ns.y = ny; wf.stages.push(ns); refresh(); host.scrollTop = host.scrollHeight; });
+    size(); drawNodes(); drawLinks();
+  }
+
+  /* reusable inline workflow editor — used by the modal below AND by product Settings → Workflows */
+  w.actWorkflowEditor = function (host, product, onChange) {
+        product = product || '_';
+        var wfs = productWorkflows(product);
+        function wfg(id) { return wfs.find(function (x) { return x.id === id; }); }
+        function stOf(wf, sid) { return wf && wf.stages.find(function (x) { return x.id === sid; }); }
+        function commit() { host.innerHTML = wfmBody(product); wire(); if (onChange) onChange(); }
+        function wire() {
+          U.$$('[data-wf-name]', host).forEach(function (inp) { inp.addEventListener('change', function () { var wf = wfg(this.getAttribute('data-wf-name')); if (wf) { wf.name = this.value.trim() || wf.name; commit(); } }); });
+          U.$$('[data-wf-type]', host).forEach(function (b) { b.addEventListener('click', function () { var wf = wfg(this.getAttribute('data-wf-type')); if (wf) { wf.type = this.getAttribute('data-type'); commit(); } }); });
+          U.$$('[data-wfc]', host).forEach(function (el) { var wf = wfg(el.getAttribute('data-wfc')); if (wf) mountFlowEditor(el, wf, product, function () { if (onChange) onChange(); }); });
+          U.$$('[data-wf-dup]', host).forEach(function (b) { b.addEventListener('click', function () { var wf = wfg(this.getAttribute('data-wf-dup')), map = {}; var copy = { id: newWfId(wfs), name: wf.name + ' copy', type: wf.type, icon: wf.icon, desc: wf.desc, stages: wf.stages.map(function (s) { var ns = stg(newSid(), s.name, s.cat); ns.x = (s.x != null ? s.x + 18 : null); ns.y = (s.y != null ? s.y + 18 : null); map[s.id] = ns.id; return ns; }) }; copy.stages.forEach(function (ns, i) { ns.next = (wf.stages[i].next || []).map(function (n) { return map[n]; }).filter(Boolean); }); wfs.push(copy); commit(); }); });
+          U.$$('[data-wf-del]', host).forEach(function (b) { b.addEventListener('click', function () { var id = this.getAttribute('data-wf-del'); if (wfs.length <= 1) { U.toast('Keep at least one workflow'); return; } var u = usedCount(product, id); if (u) { U.toast(u + ' task' + (u === 1 ? '' : 's') + ' use this — move them first', { kind: 'danger' }); return; } var i = wfs.findIndex(function (x) { return x.id === id; }); wfs.splice(i, 1); commit(); }); });
+          var tpl = U.$('[data-wf-tpl]', host); if (tpl) tpl.addEventListener('click', function () { U.menu(this, templateLibrary().map(function (tp) { return { label: tp.name, sub: (TYPE[tp.type] || TYPE.custom).short, icon: tp.icon, onClick: function () { var map = {}; var nw = { id: newWfId(wfs), name: tp.name, type: tp.type, icon: tp.icon, desc: tp.desc, stages: tp.stages.map(function (s) { var ns = stg(newSid(), s.name, s.cat); map[s.id] = ns.id; return ns; }) }; nw.stages.forEach(function (ns, i) { ns.next = (tp.stages[i].next || []).map(function (n) { return map[n]; }).filter(Boolean); }); wfs.push(nw); U.toast(tp.name + ' added', { kind: 'success' }); commit(); } }; })); });
+          var nb = U.$('[data-wf-new]', host); if (nb) nb.addEventListener('click', function () { var a = stg(newSid(), 'To Do', 'todo'), b2 = stg(newSid(), 'In Progress', 'active'), c = stg(newSid(), 'Done', 'done'); a.next = [b2.id]; b2.next = [c.id]; wfs.push({ id: newWfId(wfs), name: 'Custom workflow', type: 'custom', icon: 'node', desc: 'A custom flow.', stages: [a, b2, c] }); commit(); });
+        }
+        commit();
+  };
+  function workflowManager(product, onChange) {
+    U.modal({ eyebrow: 'PRODUCT · WORKFLOWS', title: 'Workflows · ' + (product || '_'), body: '<div data-wfm></div>',
+      foot: [U.el('<button class="btn btn--accent btn--pill" data-close>Done</button>')],
+      onMount: function (node) { node.style.width = '820px'; node.style.maxWidth = '95vw'; w.actWorkflowEditor(U.$('[data-wfm]', node), product, onChange); }
+    });
+  }
+
+  /* product-page hooks */
+  w.actWorkflowsHtml = function (product) { var wfs = productWorkflows(product); return '<div class="pwf-list">' + wfs.map(function (wf) { return '<div class="pwf-card"><div class="pwf-card__h"><span class="wfm-ic">' + w.icon(wf.icon || 'node', 15) + '</span><span class="pwf-card__n">' + esc(wf.name) + '</span>' + typeChip(wf.type) + '<span class="grow"></span><span class="faint mono" style="font-size:10px">' + wf.stages.length + ' states</span></div><div class="pwf-card__d">' + flowDiagram(wf) + '</div></div>'; }).join('') + '</div>'; };
+  w.actWorkflowCount = function (product) { return productWorkflows(product).length; };
+  w.openProductWorkflows = function (product, onChange) { workflowManager(product, onChange); };
+  /* inline "Templates" sub-page for product Settings → Workflows */
+  w.actWorkflowTemplates = function (host, product, onChange) {
+    product = product || '_';
+    var wfs = productWorkflows(product), TPL = templateLibrary();
+    function add(tp) {
+      var map = {}, nw = { id: newWfId(wfs), name: tp.name, type: tp.type, icon: tp.icon, desc: tp.desc, stages: tp.stages.map(function (s) { var ns = stg(newSid(), s.name, s.cat); map[s.id] = ns.id; return ns; }) };
+      nw.stages.forEach(function (ns, i) { ns.next = (tp.stages[i].next || []).map(function (n) { return map[n]; }).filter(Boolean); });
+      wfs.push(nw); U.toast(tp.name + ' added to ' + product, { kind: 'success' }); if (onChange) onChange();
+    }
+    host.innerHTML = '<p class="wfm__intro">Starter workflows you can drop into <b class="strong">' + esc(product) + '</b> — each is copied in as a fully editable flow.</p>' +
+      '<div class="pwf-list">' + TPL.map(function (tp, i) {
+        return '<div class="pwf-card"><div class="pwf-card__h"><span class="wfm-ic">' + w.icon(tp.icon || 'node', 15) + '</span><span class="pwf-card__n">' + esc(tp.name) + '</span>' + typeChip(tp.type) + '<span class="grow"></span><button class="btn btn--sm" data-tpl-add="' + i + '">' + w.icon('plus', 12) + 'Add</button></div>' +
+          '<p class="faint" style="font-size:var(--t-xs);margin:8px 0 2px;line-height:1.5">' + esc(tp.desc) + '</p>' +
+          '<div class="pwf-card__d">' + flowDiagram(tp) + '</div></div>';
+      }).join('') + '</div>';
+    U.$$('[data-tpl-add]', host).forEach(function (b) { b.addEventListener('click', function () { add(TPL[+this.getAttribute('data-tpl-add')]); }); });
+  };
+  /* inline "Official" sub-page — company-published workflows for product Settings → Workflows */
+  w.actWorkflowOfficial = function (host, product, onChange) {
+    product = product || '_';
+    var wfs = productWorkflows(product), LIB = officialWorkflows();
+    var company = (S.state && S.state.workspace) || 'your company';
+    function add(tp) {
+      var map = {}, nw = { id: newWfId(wfs), name: tp.name, type: tp.type, icon: tp.icon, desc: tp.desc, stages: tp.stages.map(function (s) { var ns = stg(newSid(), s.name, s.cat); map[s.id] = ns.id; return ns; }) };
+      nw.stages.forEach(function (ns, i) { ns.next = (tp.stages[i].next || []).map(function (n) { return map[n]; }).filter(Boolean); });
+      wfs.push(nw); U.toast(tp.name + ' adopted in ' + product, { kind: 'success' }); if (onChange) onChange();
+    }
+    host.innerHTML = '<p class="wfm__intro">Workflows <b class="strong">officially published by ' + esc(company) + '</b> — vetted, company-standard flows any team can adopt as-is. Add one and it becomes a fully editable copy in this product.</p>' +
+      '<div class="pwf-list">' + LIB.map(function (tp, i) {
+        return '<div class="pwf-card pwf-card--official"><div class="pwf-card__h"><span class="wfm-ic">' + w.icon(tp.icon || 'node', 15) + '</span><span class="pwf-card__n">' + esc(tp.name) + '</span><span class="wfo-badge">' + w.icon('check', 10) + 'Official</span><span class="grow"></span><button class="btn btn--sm" data-off-add="' + i + '">' + w.icon('plus', 12) + 'Use</button></div>' +
+          '<p class="faint" style="font-size:var(--t-xs);margin:8px 0 2px;line-height:1.5">' + esc(tp.desc) + '</p>' +
+          '<div class="pwf-card__d">' + flowDiagram(tp) + '</div></div>';
+      }).join('') + '</div>';
+    U.$$('[data-off-add]', host).forEach(function (b) { b.addEventListener('click', function () { add(LIB[+this.getAttribute('data-off-add')]); }); });
+  };
+
+  /* ============================== WIRING ============================== */
+  PANEWIRE.Act = function (box, it) {
+    if (ACT.open) { wireTicket(box, it); return; }
+    var m = actModel(it);
+    function rr() { renderDetail(U.$('#view'), it.id); }
+    function repaint() { box.innerHTML = paneAct(it); PANEWIRE.Act(box, it); }
+    function openWF() { workflowManager(it.product, function () { renderDetail(U.$('#view'), it.id); }); }
+    U.$$('[data-view]', box).forEach(function (b) { b.addEventListener('click', function () { ACT.view = this.getAttribute('data-view'); repaint(); }); });
+    U.$$('[data-kpi]', box).forEach(function (b) { b.addEventListener('click', function () {
+      var k = this.getAttribute('data-kpi'), nm = (k === 'total' || ACT.f.metric === k) ? '' : k;
+      ACT.view = 'list'; ACT.f = { wf: '', who: '', pri: '', metric: nm }; ACT.q = ''; repaint();
+    }); });
+    U.$$('[data-filter]', box).forEach(function (b) { b.addEventListener('click', function () {
+      var key = this.getAttribute('data-filter');
+      if (key === 'metric') {
+        var om = [{ label: 'All tasks', selected: !ACT.f.metric, onClick: function () { ACT.f.metric = ''; repaint(); } }, { sep: true }];
+        ['active', 'blocked', 'bugs', 'done'].forEach(function (mk2) { om.push({ label: METRICS[mk2].label, selected: ACT.f.metric === mk2, onClick: function () { ACT.f.metric = mk2; repaint(); } }); });
+        U.menu(this, om); return;
+      }
+      if (key === 'wf') {
+        var opts;
+        if (ACT.view === 'board') { opts = m.workflows.map(function (w0) { var n = m.tasks.filter(function (t) { return !t.canceled && !t.sub && t.wf === w0.id; }).length; return { label: w0.name, sub: n + '', dot: (TYPE[w0.type] || TYPE.custom).color, selected: ACT.board === w0.id, onClick: function () { ACT.board = w0.id; repaint(); } }; }); }
+        else { opts = [{ label: 'All workflows', selected: !ACT.f.wf, onClick: function () { ACT.f.wf = ''; repaint(); } }, { sep: true }].concat(m.workflows.map(function (w0) { var n = m.tasks.filter(function (t) { return !t.canceled && !t.sub && t.wf === w0.id; }).length; return { label: w0.name, sub: n + '', dot: (TYPE[w0.type] || TYPE.custom).color, selected: ACT.f.wf === w0.id, onClick: function () { ACT.f.wf = w0.id; repaint(); } }; })); }
+        opts.push({ sep: true }); opts.push({ label: 'Customize workflows…', icon: 'settings', onClick: openWF });
+        U.menu(this, opts); return;
+      }
+      var o2 = [{ label: 'All ' + (key === 'who' ? 'assignees' : 'priorities'), selected: !ACT.f[key], onClick: function () { ACT.f[key] = ''; repaint(); } }, { sep: true }];
+      if (key === 'who') TEAM.forEach(function (id) { o2.push({ label: memName(id), avatar: memName(id), selected: ACT.f.who === id, onClick: function () { ACT.f.who = id; repaint(); } }); });
+      else ['P1', 'P2', 'P3', 'P4'].forEach(function (p) { o2.push({ label: p + ' · ' + PRIO[p].label, dot: PRIO[p].color, selected: ACT.f.pri === p, onClick: function () { ACT.f.pri = p; repaint(); } }); });
+      U.menu(this, o2, key === 'who' ? { search: true } : {});
+    }); });
+    var gb = U.$('[data-group]', box); if (gb) gb.addEventListener('click', function () { U.menu(this, Object.keys(GROUPS).map(function (k) { return { label: GROUPS[k], selected: ACT.group === k, onClick: function () { ACT.group = k; repaint(); } }; })); });
+    var fc = U.$('[data-fclear]', box); if (fc) fc.addEventListener('click', function () { ACT.f = { wf: '', who: '', pri: '', metric: '' }; ACT.q = ''; repaint(); });
+    var si = U.$('[data-search]', box); if (si) si.addEventListener('input', function () { ACT.q = this.value; var b = U.$('[data-actbody]', box); if (b) { b.innerHTML = ACT.view === 'list' ? listView(it, m) : ACT.view === 'table' ? tableView(it, m) : boardView(it, m); bindBody(); } });
+    var ntb = U.$('[data-newtask]', box); if (ntb) ntb.addEventListener('click', function () { createModal(it, { mode: 'task' }); });
+    var nbb = U.$('[data-newbug]', box); if (nbb) nbb.addEventListener('click', function () { createModal(it, { mode: 'bug' }); });
+    var sh = U.$('[data-ship]', box); if (sh) sh.addEventListener('click', function () { U.toast('🚀 Shipped — launch created from this initiative', { kind: 'success' }); });
+    function quickAdd(stageId) { var sel = wfById(m, ACT.board) || m.workflows[0]; var t = mk({ id: nextId(m, prefixForType(sel.type)), title: 'New task', wf: sel.id, stage: stageId, who: it.owner || 'al', rep: it.owner || 'al', pri: 'P3', est: 8 }); m.tasks.push(t); ACT.open = t.id; rr(); U.toast(t.id + ' created — add the details', { kind: 'accent' }); }
+    function bindBody() {
+      var gw = U.$('[data-gowf]', box); if (gw) gw.addEventListener('click', openWF);
+      U.$$('[data-open]', box).forEach(function (r) { r.addEventListener('click', function () { ACT.open = this.getAttribute('data-open'); rr(); }); });
+      U.$$('[data-addcard]', box).forEach(function (b) { b.addEventListener('click', function (e) { e.stopPropagation(); quickAdd(this.getAttribute('data-addcard')); }); });
+      var dragId = null;
+      U.$$('[data-card]', box).forEach(function (cardEl) {
+        cardEl.addEventListener('click', function (e) { if (e.target.closest('button')) return; ACT.open = this.getAttribute('data-card'); rr(); });
+        cardEl.addEventListener('dragstart', function (e) { dragId = this.getAttribute('data-card'); this.classList.add('is-drag'); try { e.dataTransfer.setData('text/plain', dragId); e.dataTransfer.effectAllowed = 'move'; } catch (_) {} });
+        cardEl.addEventListener('dragend', function () { this.classList.remove('is-drag'); dragId = null; U.$$('.kb-col__body.is-over', box).forEach(function (z) { z.classList.remove('is-over'); }); });
+      });
+      U.$$('[data-drop]', box).forEach(function (zone) {
+        zone.addEventListener('dragover', function (e) { e.preventDefault(); try { e.dataTransfer.dropEffect = 'move'; } catch (_) {} this.classList.add('is-over'); });
+        zone.addEventListener('dragleave', function () { this.classList.remove('is-over'); });
+        zone.addEventListener('drop', function (e) { e.preventDefault(); this.classList.remove('is-over'); var sid = this.getAttribute('data-drop'); var t = dragId && findT(m, dragId); if (t && t.stage !== sid) { setStage(m, t, sid); U.toast(t.id + ' → ' + stageOf(m, t).name, { kind: 'success' }); repaint(); } });
+      });
+    }
+    bindBody();
+  };
+
+  function wireTicket(box, it) {
+    var m = actModel(it), t = findT(m, ACT.open);
+    if (!t) { ACT.open = null; renderDetail(U.$('#view'), it.id); return; }
+    function rr() { renderDetail(U.$('#view'), it.id); }
+    function on(sel, ev, fn) { var e = U.$(sel, box); if (e) e.addEventListener(ev, fn); }
+    on('[data-back]', 'click', function () { ACT.open = null; rr(); });
+    on('[data-title]', 'change', function () { t.title = this.value.trim() || t.title; U.toast('Renamed'); });
+    U.$$('[data-rich]', box).forEach(function (e) { e.addEventListener('change', function () { t[this.getAttribute('data-rich')] = this.value; }); });
+    on('[data-genai]', 'click', function () { t.overview = aiOverview({ title: t.title, typeLabel: (TYPE[typeOf(m, t)] || {}).label, wfName: wfOf(m, t).name, initiative: it.name, product: it.product, bug: t.bug }); U.toast('AI overview generated', { kind: 'accent' }); rr(); });
+    on('[data-stagemenu]', 'click', function () { U.menu(this, stagesOf(m, t).map(function (s) { return { label: s.name, dot: CAT[s.cat], selected: s.id === t.stage, onClick: function () { setStage(m, t, s.id); U.toast(t.id + ' → ' + s.name, { kind: 'success' }); rr(); } }; })); });
+    on('[data-advance]', 'click', function () { var nx = nextStages(wfOf(m, t), t.stage); if (!nx.length) return; if (nx.length === 1) { setStage(m, t, nx[0].id); U.toast(t.id + ' → ' + nx[0].name, { kind: 'success' }); rr(); } else { U.menu(this, nx.map(function (s) { return { label: 'Move to ' + s.name, dot: CAT[s.cat], onClick: function () { setStage(m, t, s.id); U.toast(t.id + ' → ' + s.name, { kind: 'success' }); rr(); } }; })); } });
+    on('[data-assign]', 'click', function () { U.menu(this, memberOpts(function (id) { t.who = id; U.toast('Assigned to ' + memName(id).split(' ')[0], { kind: 'accent' }); rr(); }, { m: m, type: t.bug ? 'bug' : typeOf(m, t), pri: t.pri, wf: t.wf }), { search: true }); });
+    on('[data-wfmenu]', 'click', function () { var items = m.workflows.map(function (w0) { return { label: w0.name, sub: (TYPE[w0.type] || TYPE.custom).short, dot: (TYPE[w0.type] || TYPE.custom).color, selected: w0.id === t.wf, onClick: function () { t.wf = w0.id; if (!w0.stages.find(function (s) { return s.id === t.stage; })) t.stage = orderedStages(w0)[0].id; U.toast('Moved to ' + w0.name, { kind: 'accent' }); rr(); } }; }); items.push({ sep: true }); items.push({ label: 'Customize workflows…', icon: 'settings', onClick: function () { workflowManager(it.product, rr); } }); U.menu(this, items); });
+    on('[data-primenu]', 'click', function () { U.menu(this, ['P1', 'P2', 'P3', 'P4'].map(function (p) { return { label: p + ' · ' + PRIO[p].label, dot: PRIO[p].color, selected: p === t.pri, onClick: function () { t.pri = p; rr(); } }; })); });
+    on('[data-est]', 'change', function () { t.est = Math.max(1, parseInt(this.value) || t.est); U.toast('Estimate updated'); rr(); });
+    on('[data-due]', 'click', function () { U.datePicker(this, { value: t.due, onPick: function (v) { t.due = v; U.toast(v ? 'Due ' + v : 'Due date cleared', { kind: v ? 'accent' : undefined }); rr(); } }); });
+    on('[data-blockmenu]', 'click', function () { var items = [{ label: 'None — clear blockers', selected: !(t.blockedBy || []).length, onClick: function () { t.blockedBy = []; U.toast('Blockers cleared'); rr(); } }, { sep: true }]; m.tasks.forEach(function (o) { if (o.id !== t.id && !o.canceled) items.push({ label: o.title, sub: o.id, selected: (t.blockedBy || []).indexOf(o.id) > -1, icon: 'flag', onClick: function () { t.blockedBy = [o.id]; U.toast('Blocked by ' + o.id, { kind: 'accent' }); rr(); } }); }); U.menu(this, items, { search: true, placeholder: 'Block on…' }); });
+    on('[data-labels]', 'click', function () { var items = ['checkout', 'caching', 'mobile', 'billing', 'infra', 'copy', 'a11y'].map(function (l) { return { label: l, selected: (t.labels || []).indexOf(l) > -1, onClick: function () { t.labels = t.labels || []; var i = t.labels.indexOf(l); if (i > -1) t.labels.splice(i, 1); else t.labels.push(l); rr(); } }; }); U.menu(this, items, { search: true, placeholder: 'Toggle label…' }); });
+    /* attachments */
+    var ab = U.$('[data-addatt]', box); if (ab) ab.addEventListener('click', function () { attachMenu(this, function (a) { t.attachments = t.attachments || []; t.attachments.push(a); U.toast('Attached ' + a.name, { kind: 'accent' }); rr(); }); });
+    U.$$('[data-att]', box).forEach(function (el) { el.addEventListener('click', function () { var a = t.attachments[+this.getAttribute('data-att')]; if (a) U.fileViewer({ name: a.name, ext: a.ext, size: a.size, by: a.by ? memName(a.by) : '' }); }); });
+    /* development auto-routing */
+    U.$$('[data-dev]', box).forEach(function (db) { db.addEventListener('click', function () {
+      var ev = this.getAttribute('data-dev'), ord = orderedStages(wfOf(m, t));
+      if (ev === 'branch') { t.branch = slug(t.id, t.title); setStageIdx(m, t, 1); U.toast('Branch linked · push detected → ' + stageOf(m, t).name, { kind: 'accent' }); }
+      else if (ev === 'pr') { if (!t.branch) t.branch = slug(t.id, t.title); t.pr = { num: 1200 + idNum(t.id), state: 'open' }; setStageIdx(m, t, 2); U.toast('PR #' + t.pr.num + ' opened → ' + stageOf(m, t).name, { kind: 'accent' }); }
+      else if (ev === 'merge') { t.pr.state = 'merged'; setStageIdx(m, t, ord.length - 2); U.toast('Merged · CI + Sentry green → ' + stageOf(m, t).name + ' (verify)', { kind: 'success' }); }
+      else if (ev === 'pass') { setStageIdx(m, t, ord.length - 1); U.toast(t.id + ' verified → ' + stageOf(m, t).name, { kind: 'success' }); }
+      else if (ev === 'fail') { var b = fileBug(it, t); setStageIdx(m, t, ord.length - 2); U.toast('QA failed · bug ' + b.id + ' auto-filed → bounced to ' + stageOf(m, t).name, { kind: 'danger' }); ACT.open = b.id; }
+      rr();
+    }); });
+    on('[data-copybranch]', 'click', function () { var v = this.getAttribute('data-copybranch'); try { navigator.clipboard.writeText(v); } catch (_) {} U.toast('Copied ' + v); });
+    /* sub-tasks + bugs */
+    on('[data-addsub]', 'click', function () { if (t.who !== ME) { U.toast('Only the assignee can add sub-tasks'); return; } subtaskModal(it, t); });
+    on('[data-filebug]', 'click', function () { createModal(it, { mode: 'bug', parent: t.id }); });
+    on('[data-cancel]', 'click', function () { t.canceled = true; U.toast(t.id + ' canceled'); ACT.open = t.parent || null; rr(); });
+    on('[data-reopen]', 'click', function () { t.canceled = false; if (isDone(m, t)) t.stage = orderedStages(wfOf(m, t))[0].id; U.toast(t.id + ' reopened', { kind: 'accent' }); rr(); });
+    U.$$('[data-open]', box).forEach(function (r) { r.addEventListener('click', function () { ACT.open = this.getAttribute('data-open'); rr(); }); });
+    var cmt = U.$('[data-comment]', box);
+    function send() { var v = cmt && cmt.value.trim(); if (!v) return; t.comments = t.comments || []; t.comments.push(v); U.toast('Comment added'); rr(); }
+    on('[data-csend]', 'click', send);
+    if (cmt) cmt.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+  }
+
 
   /* --- Measure --- */
   function paneMeasure(it) {

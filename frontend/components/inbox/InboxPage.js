@@ -1,79 +1,97 @@
 'use client';
 
-/*
-  Inbox — a premium, full-screen, two-pane notification center (think Linear / a top-tier AI-SaaS inbox).
-  LEFT: searchable, filterable, day-grouped list of notifications, each with the triggering person's AVATAR
-  + a type badge. RIGHT: a rich detail pane — who/what/when, a live meeting card (organizer + attendee
-  avatars with RSVP state, a Join-now / open-in-calendar action). Per-item read on open + Mark-all-read;
-  polls so a meeting going live appears without a refresh. OUR theme (design-system tokens, ib-* classes).
-
-  Data per item (enriched server-side): {id, kind, title, body, read, created_at, meeting_id,
-    actor:{id,name,email,avatar}, joinable, meeting:{title,starts_at,ends_at,all_day,meeting_state,
-    ended_reason, organizer:{...}, attendees:[{...,status}]}}.
-*/
-
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import Avatar from '@/lib/avatars';
 import { AtmosphorMark } from '@/components/AtmosphorLogo';
-import { listInbox, markInboxRead, openMeeting } from '@/lib/meetingsApi';
+import {
+  listInbox, markInboxRead, markInboxUnread, archiveInbox, deleteInbox,
+  openMeeting, openInCalendar,
+} from '@/lib/meetingsApi';
+import * as livechatApi from '@/lib/livechatApi';
+import { toast } from '@/lib/notify';
 import './inbox.css';
 
-// PURE system reminders (the scheduler, no human acted) wear the Atmos "A" mark. Everything else is a
-// person's action (rsvp / proposal / start / invite / a time the organizer changed) and shows that person —
-// the actor, falling back to the meeting organizer — and only the Atmos "A" if no real person resolves
-// (never a blank "?").
+// ── taxonomy (keep in sync with backend `kind` values) ───────────────────────
+const MEETING_KINDS = new Set([
+  'meeting', 'meeting_ready', 'meeting_live', 'meeting_overtime',
+  'invite', 'meeting_invite', 'rsvp', 'proposal', 'time_changed', 'proposal_declined', 'ooo_declined',
+]);
+
+const TYPES = {
+  meeting:     { icon: 'cal',     label: 'Meeting',     tint: 'neutral', cat: 'meeting' },
+  mention:     { icon: 'at',      label: 'Mention',     tint: 'neutral', cat: 'mention' },
+  signal:      { icon: 'target',  label: 'Signal',      tint: 'accent',  cat: 'signal' },
+  decision:    { icon: 'check',   label: 'Decision',    tint: 'accent',  cat: 'decision' },
+  act_task:    { icon: 'flag',    label: 'Act task',    tint: 'warn',    cat: 'task' },
+  task:        { icon: 'flag',    label: 'Act task',    tint: 'warn',    cat: 'task' },
+  launch:      { icon: 'rocket',  label: 'Launch',      tint: 'success', cat: 'launch' },
+  integration: { icon: 'plug',    label: 'Integration', tint: 'danger',  cat: 'integration' },
+  digest:      { icon: 'inbox',   label: 'Digest',      tint: 'neutral', cat: 'digest' },
+};
+
+function resolveType(kind) {
+  if (MEETING_KINDS.has(kind)) return TYPES.meeting;
+  return TYPES[kind] || { icon: 'bell', label: 'Notification', tint: 'neutral', cat: 'other' };
+}
+
+function categoryOf(kind) {
+  return resolveType(kind).cat;
+}
+
+const VIEW_FILTERS = [
+  { id: 'all', label: 'All', section: 'views' },
+  { id: 'unread', label: 'Unread', section: 'views', accent: true },
+];
+
+const CAT_FILTERS = [
+  { id: 'meeting', label: 'Meetings', icon: 'cal' },
+  { id: 'mention', label: 'Mentions', icon: 'at' },
+  { id: 'signal', label: 'Signals', icon: 'target' },
+  { id: 'decision', label: 'Decisions', icon: 'check' },
+  { id: 'task', label: 'Act tasks', icon: 'flag' },
+  { id: 'launch', label: 'Launches', icon: 'rocket' },
+  { id: 'integration', label: 'Integrations', icon: 'plug' },
+  { id: 'digest', label: 'Digests', icon: 'inbox' },
+];
+
 const SYSTEM_KINDS = new Set(['meeting_ready', 'meeting_overtime']);
-const isSystem = (kind) => SYSTEM_KINDS.has(kind);
-// a usable person = a real chosen avatar OR a real name (not the "" / "Someone" placeholder)
 const hasPerson = (a) => !!(a && (a.avatar || (a.name && a.name.trim() && a.name !== 'Someone')));
 
-// ── per-kind presentation (icon glyph + label + a CSS tint class) ────────────────────────────────────
-const KIND = {
-  meeting_ready:     { label: 'Ready to start',   icon: 'cal',   cls: 'ready' },
-  meeting_live:      { label: 'Live now',          icon: 'cam',   cls: 'live' },
-  meeting_overtime:  { label: 'Overtime',          icon: 'clock', cls: 'warn' },
-  invite:            { label: 'Invitation',        icon: 'cal',   cls: 'invite' },
-  meeting_invite:    { label: 'Invitation',        icon: 'cal',   cls: 'invite' },
-  rsvp:              { label: 'Response',           icon: 'check', cls: 'rsvp' },
-  proposal:          { label: 'New time proposed',  icon: 'clock', cls: 'rsvp' },
-  time_changed:      { label: 'Time changed',       icon: 'clock', cls: 'invite' },
-  proposal_declined: { label: 'Proposal declined',  icon: 'x',     cls: 'muted' },
-  ooo_declined:      { label: 'Out of office',      icon: 'moon',  cls: 'muted' },
-};
-const META = (k) => KIND[k] || { label: 'Notification', icon: 'bell', cls: 'muted' };
-
 const G = {
-  cal:   <><rect x="3.5" y="4.5" width="17" height="16" rx="2" /><path d="M3.5 9h17M8 2.5v4M16 2.5v4" /></>,
-  cam:   <><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m21 8-5 4 5 4V8z" /></>,
-  bell:  <><path d="M6 8a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6Z" /><path d="M9.5 20a2.5 2.5 0 0 0 5 0" /></>,
+  cal: <><rect x="3.5" y="4.5" width="17" height="16" rx="2" /><path d="M3.5 9h17M8 2.5v4M16 2.5v4" /></>,
+  cam: <><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m21 8-5 4 5 4V8z" /></>,
+  bell: <><path d="M6 8a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6Z" /><path d="M9.5 20a2.5 2.5 0 0 0 5 0" /></>,
   check: <path d="M20 6 9 17l-5-5" />,
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
-  x:     <path d="M18 6 6 18M6 6l12 12" />,
-  moon:  <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z" />,
-  search:<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
-  refresh:<><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v5h-5" /></>,
+  at: <><circle cx="12" cy="12" r="10" /><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" /><path d="M12 16v2" /></>,
+  target: <><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="4" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>,
+  flag: <path d="M5 3v18M5 4h11l-2 4 2 4H5" />,
+  rocket: <path d="M4.5 16.5c3-3 6-8 7.5-12 4 1.5 9 4.5 12 7.5-4 1.5-9 4-12 4.5ZM9 12l3 3" />,
+  plug: <><path d="M12 22v-5" /><path d="M9 8V2M15 8V2M7 8h10v4a5 5 0 0 1-10 0V8Z" /></>,
   inbox: <><path d="M3 13h5l2 3h4l2-3h5" /><path d="M5 5h14l2 8v6H3v-6L5 5Z" /></>,
-  pin:   <><path d="M12 21v-7" /><path d="M9 3h6l-1 6 3 2v2H7v-2l3-2-1-6Z" /></>,
-  back:  <path d="M15 18l-6-6 6-6" />,
-  dot:   <circle cx="12" cy="12" r="4" />,
+  search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+  archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M10 12h4" /></>,
+  trash: <><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></>,
+  share: <><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" /></>,
+  arrowR: <path d="M5 12h14M13 6l6 6-6 6" />,
+  file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /></>,
+  eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></>,
+  dot: <circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" />,
 };
+
 function Ic({ k, size = 18 }) {
-  return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{G[k] || G.bell}</svg>;
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {G[k] || G.bell}
+    </svg>
+  );
 }
 
-function openInCalendar(eid) {
-  if (typeof window !== 'undefined' && eid) window.dispatchEvent(new CustomEvent('atmos-open-calendar-event', { detail: { eid } }));
-}
-
-// ── time helpers ─────────────────────────────────────────────────────────────────────────────────────
-function asDate(ts) {
-  if (!ts) return null;
-  const d = new Date(ts.includes('Z') || ts.includes('+') ? ts : `${ts}Z`);   // notification ts are UTC
-  return isNaN(d) ? null : d;
-}
 function relTime(ts) {
-  const d = asDate(ts);
-  if (!d) return '';
+  if (!ts) return '';
+  const d = new Date(ts.includes('Z') || ts.includes('+') ? ts : `${ts}Z`);
+  if (Number.isNaN(d.getTime())) return '';
   const s = Math.floor((Date.now() - d.getTime()) / 1000);
   if (s < 45) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m`;
@@ -81,176 +99,243 @@ function relTime(ts) {
   if (s < 604800) return `${Math.floor(s / 86400)}d`;
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
-function dayBucket(ts) {
-  const d = asDate(ts);
-  if (!d) return 'Earlier';
-  const now = new Date();
-  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((start(now) - start(d)) / 86400000);
-  if (diff <= 0) return 'Today';
-  if (diff === 1) return 'Yesterday';
-  if (diff < 7) return 'This week';
-  return 'Earlier';
-}
-// meeting times are LOCAL naive ISO (no Z) — parse as local
-function localDate(ts) { if (!ts) return null; const d = new Date(ts); return isNaN(d) ? null : d; }
-function fmtMeetingWhen(m) {
-  const s = localDate(m.starts_at), e = localDate(m.ends_at);
-  if (!s) return '';
-  const day = s.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-  if (m.all_day) return `${day} · All day`;
-  const t = (x) => x.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return `${day} · ${t(s)}${e ? ` to ${t(e)}` : ''}`;
-}
-function stateMeta(m) {
-  if (!m) return null;
-  const st = m.meeting_state;
-  if (st === 'live') return { label: 'Live now', cls: 'live' };
-  if (st === 'ended') return m.ended_reason === 'not_started'
-    ? { label: 'Not held', cls: 'muted' } : { label: 'Ended', cls: 'muted' };
-  return { label: 'Scheduled', cls: 'sched' };
-}
 
-const RSVP_BADGE = {
-  accepted:  { t: 'Going',     cls: 'ok' },
-  declined:  { t: 'Declined',  cls: 'no' },
-  maybe:     { t: 'Maybe',     cls: 'maybe' },
-  organizer: { t: 'Organizer', cls: 'org' },
-  pending:   { t: 'Invited',   cls: 'pend' },
-};
-
-const TILE_COLORS = ['#dbeafe', '#dcfce7', '#fef3c7', '#fae8ff', '#e0e7ff', '#fee2e2', '#d1fae5', '#ffedd5'];
-function tileColor(seed) {
-  const s = String(seed || '');
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return TILE_COLORS[h % TILE_COLORS.length];
-}
-function initialsOf(name) {
-  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return '?';
-  return ((parts[0][0] || '') + (parts[1] ? parts[1][0] : '')).toUpperCase();
-}
-function PersonAvatar({ person, size = 40 }) {
+function PersonAvatar({ person, size = 32 }) {
   const p = person || {};
-  // Show ONLY a real, chosen avatar (resolved from the users table). If none resolves, render clean
-  // INITIALS — never a fabricated DiceBear character, so the inbox can't show a "stranger" who isn't a
-  // real workspace user. The same unresolved person always renders the same initials tile.
   if (p.avatar) return <Avatar id={p.avatar} seed={p.id || p.email || p.name || 'x'} size={size} rounded />;
-  return (
-    <span className="ib-initials" style={{ width: size, height: size, background: tileColor(p.id || p.email || p.name), fontSize: Math.round(size * 0.4) }}>
-      {initialsOf(p.name)}
-    </span>
-  );
+  const seed = p.id || p.email || p.name || '?';
+  const initials = String(p.name || '?').trim().split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase() || '?';
+  return <span className="ib-initials" style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }}>{initials}</span>;
 }
 
-// the Atmos "A" mark on a soft branded tile — the avatar for system notifications
-function SystemAvatar({ size = 40 }) {
+function SystemAvatar({ size = 32 }) {
   return (
     <span className="ib-sysava" style={{ width: size, height: size }}>
-      <AtmosphorMark size={Math.round(size * 0.62)} />
+      <AtmosphorMark size={Math.round(size * 0.58)} />
     </span>
   );
 }
 
-// system reminders wear the Atmos mark; a person's action shows that person; an unresolvable person
-// (legacy / deleted meeting) falls back to the Atmos mark — NEVER a blank "?" face.
-function ActorAvatar({ n, size = 40 }) {
+function ActorAvatar({ n, size = 32 }) {
   if (isSystem(n.kind)) return <SystemAvatar size={size} />;
   if (hasPerson(n.actor)) return <PersonAvatar person={n.actor} size={size} />;
   return <SystemAvatar size={size} />;
 }
 
-// ── the list row ───────────────────────────────────────────────────────────────────────────────────
-function Row({ n, active, onClick }) {
-  const meta = META(n.kind);
+function Medal({ type, size = 'md' }) {
+  const cat = type.cat || 'other';
+  const cls = `ib-medal ib-medal--${cat} ib-medal--tone-${type.tint}${size === 'lg' ? ' ib-medal--lg' : size === 'xs' ? ' ib-medal--xs' : ''}`;
+  return <span className={cls}><Ic k={type.icon} size={size === 'lg' ? 20 : 14} /></span>;
+}
+
+// ── filter rail ───────────────────────────────────────────────────────────────
+function FilterRail({ filter, counts, onFilter }) {
   return (
-    <button type="button" className={`ib-row${active ? ' active' : ''}${n.read ? '' : ' unread'}`} onClick={onClick}>
-      <span className="ib-row-dot" aria-hidden="true" />
-      <span className="ib-ava">
-        <ActorAvatar n={n} size={40} />
-        <span className={`ib-ava-badge k-${meta.cls}`} title={meta.label}><Ic k={meta.icon} size={11} /></span>
-      </span>
-      <span className="ib-row-main">
-        <span className="ib-row-top">
-          <span className="ib-row-title">{n.title || meta.label}</span>
-          <span className="ib-row-time">{relTime(n.created_at)}</span>
+    <aside className="ib-filters">
+      <div className="ib-filters__head">
+        <span className="ib-filters__title">Inbox</span>
+      </div>
+      <div className="ib-filters__body">
+        <div className="ib-filters__group">Views</div>
+        {VIEW_FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            className={`ib-filter ib-filter--${f.id}${filter === f.id ? ' active' : ''}`}
+            onClick={() => onFilter(f.id)}
+          >
+            <span className="ib-filter__label">{f.label}</span>
+            <span className={`ib-filter__count${f.accent && counts.unread ? ' accent' : ''}`}>
+              {f.id === 'all' ? counts.all : counts.unread}
+            </span>
+          </button>
+        ))}
+        <div className="ib-filters__group">Categories</div>
+        {CAT_FILTERS.map((f) => {
+          const n = counts[f.id] || 0;
+          return (
+            <button
+              key={f.id}
+              type="button"
+              className={`ib-filter ib-filter--${f.id}${filter === f.id ? ' active' : ''}`}
+              onClick={() => onFilter(f.id)}
+            >
+              <span className="ib-filter__icon"><Ic k={f.icon} size={14} /></span>
+              <span className="ib-filter__label">{f.label}</span>
+              <span className="ib-filter__count">{n}</span>
+            </button>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}
+
+// ── list row ──────────────────────────────────────────────────────────────────
+function InboxItemRow({ n, active, onClick }) {
+  const t = resolveType(n.kind);
+  return (
+    <button
+      type="button"
+      className={`ib-item ib-item--${t.cat}${active ? ' active' : ''}${n.read ? '' : ' unread'}`}
+      onClick={onClick}
+    >
+      <Medal type={t} />
+      <span className="ib-item__body">
+        <span className="ib-item__top">
+          {!n.read ? <span className="ib-item__dot" aria-hidden="true" /> : null}
+          <span className={`ib-item__tag ib-item__tag--${t.tint}`}>{t.label}</span>
+          <span className="ib-item__when">{relTime(n.created_at)}</span>
         </span>
-        {n.body ? <span className="ib-row-body">{n.body}</span> : null}
-        <span className="ib-row-meta">
-          <span className={`ib-chip k-${meta.cls}`}>{meta.label}</span>
-          {n.kind === 'meeting_live' ? <span className="ib-livedot" aria-hidden="true" /> : null}
-        </span>
+        <span className="ib-item__title">{n.title || t.label}</span>
+        {n.body ? <span className="ib-item__sub">{n.body}</span> : null}
       </span>
+      <Ic k="arrowR" size={14} />
     </button>
   );
 }
 
-// ── the detail pane ─────────────────────────────────────────────────────────────────────────────────
-function Detail({ n, onJoin, onView, onBack }) {
-  const meta = META(n.kind);
-  const m = n.meeting;
-  const sm = stateMeta(m);
-  const when = m ? fmtMeetingWhen(m) : '';
-  const abs = asDate(n.created_at);
+// ── reading pane heroes ───────────────────────────────────────────────────────
+function StatTriplet({ rows }) {
   return (
-    <div className="ib-detail">
-      <div className="ib-detail-bar">
-        <button type="button" className="ib-back" onClick={onBack} aria-label="Back"><Ic k="back" size={18} /></button>
-        <span className={`ib-chip lg k-${meta.cls}`}><Ic k={meta.icon} size={13} /> {meta.label}</span>
-        <span className="ib-detail-time">{abs ? abs.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}</span>
-      </div>
+    <div className="ib-stats">
+      {rows.map((r, i) => (
+        <div key={r.label} className="ib-stats__cell">
+          {i > 0 ? <span className="ib-stats__sep" aria-hidden="true" /> : null}
+          <span className="ib-stats__label">{r.label}</span>
+          <span className={`ib-stats__val${r.accent ? ' accent' : ''}`}>{r.v}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
-      <div className="ib-detail-scroll">
-        <div className="ib-detail-head">
-          <span className="ib-ava xl">
-            <ActorAvatar n={n} size={64} />
-            <span className={`ib-ava-badge k-${meta.cls}`}><Ic k={meta.icon} size={13} /></span>
-          </span>
-          <div className="ib-detail-who">
-            <div className="ib-detail-actor">{(!isSystem(n.kind) && hasPerson(n.actor)) ? n.actor.name : 'Atmos'}</div>
-            <div className="ib-detail-sub">{meta.label}{relTime(n.created_at) ? ` · ${relTime(n.created_at)} ago` : ''}</div>
+function MeetingHero({ n }) {
+  const m = n.meta || {};
+  const items = m.action_items || [];
+  return (
+    <div className="ib-hero">
+      <div className="ib-hero__head">
+        <span className="ib-hero__eyebrow">Captured from meeting</span>
+        {m.dur ? <span className="ib-hero__meta"><Ic k="clock" size={13} /> {m.dur}</span> : null}
+      </div>
+      <StatTriplet rows={[
+        { label: 'Action items', v: m.actions ?? items.length ?? 0 },
+        { label: 'Signals', v: m.signals ?? 0, accent: true },
+        { label: 'Decisions', v: m.decisions ?? 0 },
+      ]} />
+      {items.length ? (
+        <div className="ib-rows">
+          {items.map((a, i) => (
+            <div key={i} className="ib-row">
+              <span className="ib-row__t">{a.t}</span>
+              <span className={`ib-chip${a.routed ? ' ok' : ''}`}>{a.routed ? 'ROUTED' : 'OPEN'}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function MentionHero({ n, reply, onReplyChange, onReplySend, replyBusy }) {
+  const m = n.meta || {};
+  const quote = m.quote || n.body;
+  return (
+    <>
+      <div className="ib-hero ib-quote">
+        <div className="ib-quote__head">
+          <ActorAvatar n={n} size={28} />
+          <div>
+            <div className="ib-quote__who">{n.actor?.name || 'Someone'}</div>
+            <div className="ib-quote__ctx">in #{m.thread || m.channel_name || 'thread'} · {relTime(n.created_at)} ago</div>
           </div>
         </div>
+        <p className="ib-quote__body">{quote}</p>
+      </div>
+      <div className="ib-reply">
+        <textarea
+          className="ib-reply__input"
+          rows={3}
+          placeholder="Write a reply…"
+          value={reply}
+          onChange={(e) => onReplyChange(e.target.value)}
+        />
+        <button type="button" className="ib-btn primary" disabled={!reply.trim() || replyBusy} onClick={onReplySend}>
+          {replyBusy ? 'Sending…' : 'Send reply'}
+        </button>
+      </div>
+    </>
+  );
+}
 
-        <h2 className="ib-detail-title">{n.title || meta.label}</h2>
-        {n.body ? <p className="ib-detail-body">{n.body}</p> : null}
+function SignalHero({ n }) {
+  const m = n.meta || {};
+  const conf = m.conf ?? 0.74;
+  const threshold = m.threshold ?? 0.7;
+  return (
+    <div className="ib-hero ib-hero--row">
+      <div className="ib-gauge" aria-hidden="true">
+        <svg viewBox="0 0 120 120" width="100" height="100">
+          <circle cx="60" cy="60" r="52" fill="none" stroke="var(--hairline)" strokeWidth="8" />
+          <circle cx="60" cy="60" r="52" fill="none" stroke="var(--ib-orange, var(--accent))" strokeWidth="8"
+            strokeDasharray={`${conf * 327} 327`} transform="rotate(-90 60 60)" strokeLinecap="round" />
+          <text x="60" y="64" textAnchor="middle" fontSize="18" fontWeight="600" fill="var(--ink)">{conf.toFixed(2)}</text>
+        </svg>
+        <span className="ib-gauge__label">Confidence</span>
+      </div>
+      <div className="ib-hero__side">
+        <div className="ib-hero__block">
+          <span className="ib-hero__eyebrow">Threshold</span>
+          <span>Crossed {threshold.toFixed(2)} — now {conf.toFixed(2)}</span>
+        </div>
+        {m.solution ? (
+          <div className="ib-hero__block">
+            <span className="ib-hero__eyebrow">Subject</span>
+            <span>{m.solution}</span>
+          </div>
+        ) : null}
+        {m.ready !== false ? (
+          <span className="ib-pill accent"><Ic k="check" size={12} /> Decision-ready</span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
-        {m ? (
-          <div className="ib-mcard">
-            <div className="ib-mcard-top">
-              <span className="ib-mcard-ic"><Ic k={m.meeting_state === 'live' ? 'cam' : 'cal'} size={18} /></span>
-              <div className="ib-mcard-headtext">
-                <div className="ib-mcard-title">{m.title}</div>
-                <div className="ib-mcard-when">{when}</div>
-              </div>
-              {sm ? <span className={`ib-state k-${sm.cls}`}>{sm.cls === 'live' ? <span className="ib-livedot" /> : null}{sm.label}</span> : null}
-            </div>
+function DecisionHero({ n }) {
+  const m = n.meta || {};
+  const conf = m.conf ?? 0.78;
+  return (
+    <div className="ib-hero">
+      <div className="ib-hero__head">
+        <span className="ib-hero__eyebrow">Recommended solution</span>
+        <span className="ib-chip">{m.options || 1} candidates scored</span>
+      </div>
+      <div className="ib-hero__split">
+        <div>
+          <div className="ib-hero__solution">{m.solution || n.title}</div>
+          <p className="ib-hero__hint">Clears the decision bar — approve to generate Act tasks.</p>
+        </div>
+        <div className="ib-conf-big">{conf.toFixed(2)}</div>
+      </div>
+    </div>
+  );
+}
 
-            {Array.isArray(m.attendees) && m.attendees.length ? (
-              <div className="ib-att">
-                <div className="ib-att-label">{m.attendees.length} {m.attendees.length === 1 ? 'person' : 'people'}</div>
-                <div className="ib-att-list">
-                  {m.attendees.map((a) => {
-                    const rb = RSVP_BADGE[a.status] || RSVP_BADGE.pending;
-                    return (
-                      <div className="ib-att-row" key={a.id || a.name}>
-                        <PersonAvatar person={a} size={30} />
-                        <span className="ib-att-name">{a.name}</span>
-                        <span className={`ib-rsvp r-${rb.cls}`}>{rb.t}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
-
-            <div className="ib-mcard-acts">
-              {n.joinable ? (
-                <button type="button" className="ib-btn primary" onClick={onJoin}><Ic k="cam" size={15} /> Join now</button>
-              ) : null}
-              <button type="button" className="ib-btn ghost" onClick={onView}><Ic k="cal" size={15} /> Open in calendar</button>
-            </div>
+function TaskHero({ n }) {
+  const m = n.meta || {};
+  return (
+    <div className={`ib-hero${m.atrisk ? ' risk' : ''}`}>
+      {m.atrisk ? <div className="ib-banner risk"><Ic k="flag" size={13} /> At risk — scheduled finish is past the committed date.</div> : null}
+      <div className="ib-props">
+        <div className="ib-prop"><span className="ib-prop__k">Status</span><span className="ib-prop__v">{m.status || 'In Progress'}</span></div>
+        <div className="ib-prop"><span className="ib-prop__k">Assignee</span><span className="ib-prop__v">{m.assignee || '—'}</span></div>
+        <div className="ib-prop"><span className="ib-prop__k">Due</span><span className="ib-prop__v mono">{m.due || '—'}</span></div>
+        {m.blocker ? (
+          <div className="ib-prop danger">
+            <span className="ib-prop__k">Blocked by</span>
+            <span className="ib-prop__v">{m.blocker.name || m.blocker.code}</span>
           </div>
         ) : null}
       </div>
@@ -258,146 +343,403 @@ function Detail({ n, onJoin, onView, onBack }) {
   );
 }
 
-function DetailEmpty() {
+function LaunchHero({ n }) {
+  const m = n.meta || {};
+  const good = m.good !== false;
+  const col = good ? 'var(--success)' : 'var(--danger)';
+  const series = m.series || [12, 14, 16, 18, 21];
+  const max = Math.max(...series, 1);
   return (
-    <div className="ib-detail empty">
-      <div className="ib-empty-art"><Ic k="inbox" size={30} /></div>
-      <div className="ib-empty-h">Select a notification</div>
-      <p className="ib-empty-p">Invites, responses, time changes and live meetings show up here. Pick one to see the details and respond or join.</p>
+    <div className="ib-hero">
+      <div className="ib-hero__head">
+        <span className="ib-hero__eyebrow">Post-ship metric</span>
+        <span className="ib-pill" style={{ color: col }}>{good ? 'Improving' : 'Regressing'}</span>
+      </div>
+      <div className="ib-hero__split">
+        <div>
+          <div className="ib-hero__solution">{m.metric || 'Metric'}</div>
+          <div className="ib-conf-big" style={{ color: col, fontSize: 28 }}>{m.delta || ''}</div>
+        </div>
+        <svg className="ib-spark" viewBox={`0 0 ${series.length * 12} 48`} width={120} height={48}>
+          {series.map((v, i) => (
+            <rect key={i} x={i * 12 + 2} y={48 - (v / max) * 40} width={8} height={(v / max) * 40} fill={col} rx={2} />
+          ))}
+        </svg>
+      </div>
     </div>
   );
 }
 
-const FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'unread', label: 'Unread' },
-  { id: 'meetings', label: 'Meetings' },
-];
-const MEETING_KINDS = new Set(['meeting_ready', 'meeting_live', 'meeting_overtime', 'invite', 'meeting_invite', 'time_changed']);
+function IntegrationHero({ n }) {
+  const m = n.meta || {};
+  const st = m.status || 'error';
+  const labels = { error: 'Disconnected', auth: 'Needs re-auth', synced: 'Healthy' };
+  return (
+    <div className="ib-hero ib-hero--row">
+      <span className="ib-tool-logo">{(m.tool || 'Integration').slice(0, 2).toUpperCase()}</span>
+      <div>
+        <div className="ib-hero__solution">{m.tool || n.title}</div>
+        <span className={`ib-pill${st === 'error' ? ' danger' : ''}`}>{labels[st] || labels.error}</span>
+        <p className="ib-hero__hint">{m.detail || n.body}</p>
+      </div>
+    </div>
+  );
+}
 
-export default function InboxPage({ demoItems }) {
-  const [items, setItems] = useState(demoItems ? demoItems : null);   // null = loading
+function DigestHero({ n }) {
+  const stats = (n.meta || {}).stats || [];
+  return (
+    <div className="ib-hero">
+      <span className="ib-hero__eyebrow">Since you were away</span>
+      <div className="ib-rows">
+        {stats.map((s, i) => (
+          <button key={i} type="button" className="ib-row link" onClick={() => s.route && (window.location.hash = s.route)}>
+            <span className={`ib-stats__val${s.accent ? ' accent' : ''}`} style={{ minWidth: 34 }}>{s.n}</span>
+            <span className="ib-row__t">{s.label}</span>
+            <Ic k="arrowR" size={13} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RoutedCard({ initiativeId, initiativeName, onOpen }) {
+  if (!initiativeId) return null;
+  return (
+    <div className="ib-routed">
+      <div>
+        <span className="ib-hero__eyebrow">Routed to initiative</span>
+        <div className="ib-routed__name">{initiativeName || initiativeId}</div>
+      </div>
+      <button type="button" className="ib-btn pill" onClick={() => onOpen(initiativeId, 'Identify')}>
+        Open <Ic k="arrowR" size={13} />
+      </button>
+    </div>
+  );
+}
+
+function ReadingPane({
+  n, reply, onReplyChange, onReplySend, replyBusy,
+  onOpenInitiative, onOpenCalendar, onOpenLiveChat, onNavigate, onJoin,
+  onMarkUnread, onArchive, onDelete,
+}) {
+  if (!n) {
+    return (
+      <div className="ib-read-empty">
+        <Medal type={{ icon: 'inbox', tint: 'neutral' }} size="lg" />
+        <h3>Inbox zero</h3>
+        <p>Nothing selected in this folder.</p>
+      </div>
+    );
+  }
+
+  const t = resolveType(n.kind);
+  const m = n.meta || {};
+  const tags = m.tags || [];
+  const cat = categoryOf(n.kind);
+  const initId = m.initiative_id || m.initiative;
+  const initName = m.initiative_name || '';
+
+  let hero = null;
+  if (cat === 'meeting' && (n.kind === 'meeting' || m.action_items)) hero = <MeetingHero n={n} />;
+  else if (cat === 'mention') hero = <MentionHero n={n} reply={reply} onReplyChange={onReplyChange} onReplySend={onReplySend} replyBusy={replyBusy} />;
+  else if (cat === 'signal') hero = <SignalHero n={n} />;
+  else if (cat === 'decision') hero = <DecisionHero n={n} />;
+  else if (cat === 'task') hero = <TaskHero n={n} />;
+  else if (cat === 'launch') hero = <LaunchHero n={n} />;
+  else if (cat === 'integration') hero = <IntegrationHero n={n} />;
+  else if (cat === 'digest') hero = <DigestHero n={n} />;
+  else if (n.meeting) {
+    hero = (
+      <div className="ib-hero">
+        <div className="ib-hero__solution">{n.meeting.title}</div>
+        <p className="ib-hero__hint">{n.body}</p>
+        {n.joinable ? (
+          <button type="button" className="ib-btn primary" onClick={onJoin}><Ic k="cam" size={14} /> Join now</button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="ib-read">
+      <header className="ib-read__head">
+        <Medal type={t} size="lg" />
+        <span className="ib-read__eyebrow">{t.label} review</span>
+        <h1 className="ib-read__title">{n.title || t.label}</h1>
+        <p className="ib-read__sub">{n.body}</p>
+        <div className="ib-read__src">
+          <ActorAvatar n={n} size={18} />
+          <span>{hasPerson(n.actor) ? n.actor.name : 'Atmos'} · {relTime(n.created_at)} ago</span>
+        </div>
+      </header>
+
+      {hero}
+      <RoutedCard initiativeId={initId} initiativeName={initName} onOpen={onOpenInitiative} />
+
+      {tags.length ? (
+        <div className="ib-tags">
+          {tags.map((tg) => <span key={tg} className="ib-tag">{tg}</span>)}
+        </div>
+      ) : null}
+
+      <div className="ib-read__actions">
+        {cat === 'meeting' && m.page_id ? (
+          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Identify')}>
+            <Ic k="file" size={13} /> Open summary
+          </button>
+        ) : null}
+        {cat === 'meeting' && n.meeting_id ? (
+          <>
+            <button type="button" className="ib-btn ghost" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</button>
+            <button type="button" className="ib-btn ghost" onClick={() => onOpenCalendar(n.meeting_id)}><Ic k="eye" size={13} /> Recording</button>
+          </>
+        ) : null}
+        {cat === 'mention' ? (
+          <button type="button" className="ib-btn primary" onClick={() => onOpenLiveChat({ scope: m.scope, parent_id: m.parent_id })}>
+            Open in Live chat <Ic k="arrowR" size={13} />
+          </button>
+        ) : null}
+        {cat === 'decision' && initId ? (
+          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Decide')}>
+            Approve & plan <Ic k="check" size={13} />
+          </button>
+        ) : null}
+        {cat === 'signal' && initId ? (
+          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Validate')}>
+            Review evidence <Ic k="arrowR" size={13} />
+          </button>
+        ) : null}
+        {cat === 'task' && initId ? (
+          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Act')}>
+            Open ticket <Ic k="arrowR" size={13} />
+          </button>
+        ) : null}
+        {cat === 'launch' && initId ? (
+          <button type="button" className="ib-btn primary" onClick={() => onOpenInitiative(initId, 'Measure')}>
+            Open in Measure <Ic k="arrowR" size={13} />
+          </button>
+        ) : null}
+        {cat === 'integration' ? (
+          <button type="button" className="ib-btn primary" onClick={() => onNavigate && onNavigate('integrations')}>
+            <Ic k="plug" size={13} /> Reconnect
+          </button>
+        ) : null}
+        {n.joinable ? (
+          <button type="button" className="ib-btn primary" onClick={onJoin}><Ic k="cam" size={14} /> Join meeting</button>
+        ) : null}
+      </div>
+
+      <footer className="ib-read__foot">
+        <button type="button" className="ib-link" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>Share</button>
+        <button type="button" className="ib-link" onClick={onMarkUnread}>Mark as unread</button>
+        <button type="button" className="ib-link" onClick={onArchive}>Archive</button>
+        <button type="button" className="ib-link danger" onClick={onDelete}>Delete</button>
+      </footer>
+    </div>
+  );
+}
+
+export default function InboxPage({
+  onOpenInitiative,
+  onOpenCalendar,
+  onOpenLiveChat,
+  onNavigate,
+}) {
+  const [items, setItems] = useState(null);
   const [selId, setSelId] = useState(null);
   const [filter, setFilter] = useState('all');
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
-  const [mobileDetail, setMobileDetail] = useState(false);
+  const [reply, setReply] = useState('');
+  const [replyBusy, setReplyBusy] = useState(false);
   const aliveRef = useRef(true);
 
   const load = useCallback(async (showBusy) => {
-    if (demoItems) return;
     if (showBusy) setBusy(true);
-    try { const d = await listInbox(); if (aliveRef.current) setItems(d.items || []); }
-    catch { if (aliveRef.current) setItems((p) => p || []); }
-    finally { if (aliveRef.current && showBusy) setBusy(false); }
-  }, [demoItems]);
+    try {
+      const d = await listInbox();
+      if (aliveRef.current) setItems(d.items || []);
+    } catch {
+      if (aliveRef.current) setItems((p) => p || []);
+    } finally {
+      if (aliveRef.current && showBusy) setBusy(false);
+    }
+  }, []);
 
   useEffect(() => {
     aliveRef.current = true;
     load(false);
-    const t = demoItems ? null : setInterval(() => load(false), 20000);
-    return () => { aliveRef.current = false; if (t) clearInterval(t); };
-  }, [load, demoItems]);
+    const t = setInterval(() => load(false), 20000);
+    return () => { aliveRef.current = false; clearInterval(t); };
+  }, [load]);
 
   const all = items || [];
-  const unreadCount = all.filter((n) => !n.read).length;
+
+  const counts = useMemo(() => {
+    const c = { all: all.length, unread: 0 };
+    CAT_FILTERS.forEach((f) => { c[f.id] = 0; });
+    all.forEach((n) => {
+      if (!n.read) c.unread += 1;
+      const cat = categoryOf(n.kind);
+      if (c[cat] != null) c[cat] += 1;
+    });
+    return c;
+  }, [all]);
 
   const filtered = useMemo(() => {
     let list = all;
     if (filter === 'unread') list = list.filter((n) => !n.read);
-    else if (filter === 'meetings') list = list.filter((n) => MEETING_KINDS.has(n.kind));
+    else if (filter !== 'all') list = list.filter((n) => categoryOf(n.kind) === filter);
     const term = q.trim().toLowerCase();
-    if (term) list = list.filter((n) => `${n.title} ${n.body} ${(n.actor && n.actor.name) || ''} ${(n.meeting && n.meeting.title) || ''}`.toLowerCase().includes(term));
+    if (term) {
+      list = list.filter((n) =>
+        `${n.title} ${n.body} ${(n.actor && n.actor.name) || ''} ${(n.meeting && n.meeting.title) || ''}`.toLowerCase().includes(term));
+    }
     return list;
   }, [all, filter, q]);
 
-  // group filtered list by day, preserving server order (newest first)
-  const groups = useMemo(() => {
-    const order = ['Today', 'Yesterday', 'This week', 'Earlier'];
-    const by = {};
-    filtered.forEach((n) => { const b = dayBucket(n.created_at); (by[b] = by[b] || []).push(n); });
-    return order.filter((g) => by[g] && by[g].length).map((g) => ({ g, items: by[g] }));
-  }, [filtered]);
-
-  // keep a valid selection; auto-select the first when nothing is chosen (desktop)
   useEffect(() => {
     if (selId && !all.some((n) => n.id === selId)) setSelId(null);
   }, [all, selId]);
 
+  useEffect(() => {
+    if (!filtered.length) return;
+    if (!selId || !filtered.some((n) => n.id === selId)) setSelId(filtered[0].id);
+  }, [filtered, filter]);
+
   const selected = all.find((n) => n.id === selId) || null;
+
+  useEffect(() => { setReply(''); }, [selId]);
 
   const select = (n) => {
     setSelId(n.id);
-    setMobileDetail(true);
     if (!n.read) {
       setItems((prev) => (prev || []).map((x) => (x.id === n.id ? { ...x, read: true } : x)));
       markInboxRead([n.id]);
     }
   };
+
   const markAll = () => {
     setItems((prev) => (prev || []).map((x) => ({ ...x, read: true })));
     markInboxRead();
   };
 
+  const handleMarkUnread = async () => {
+    if (!selected) return;
+    setItems((prev) => (prev || []).map((x) => (x.id === selected.id ? { ...x, read: false } : x)));
+    await markInboxUnread([selected.id]);
+  };
+
+  const handleArchive = async () => {
+    if (!selected) return;
+    const id = selected.id;
+    setItems((prev) => (prev || []).filter((x) => x.id !== id));
+    setSelId(null);
+    await archiveInbox([id]);
+    toast('Archived', { kind: 'success' });
+  };
+
+  const handleDelete = async () => {
+    if (!selected) return;
+    const id = selected.id;
+    setItems((prev) => (prev || []).filter((x) => x.id !== id));
+    setSelId(null);
+    await deleteInbox([id]);
+    toast('Deleted', { kind: 'danger' });
+  };
+
+  const handleReplySend = async () => {
+    if (!selected || categoryOf(selected.kind) !== 'mention') return;
+    const m = selected.meta || {};
+    const text = reply.trim();
+    if (!text || !m.parent_id) return;
+    setReplyBusy(true);
+    try {
+      await livechatApi.sendMessage({
+        scope: m.scope || 'channel',
+        parent_id: m.parent_id,
+        content: text,
+        kind: 'text',
+        mentions: selected.actor?.id ? [selected.actor.id] : [],
+      });
+      setReply('');
+      toast('Reply sent', { kind: 'success' });
+    } catch (e) {
+      toast(e.message || 'Could not send reply', { kind: 'danger' });
+    } finally {
+      setReplyBusy(false);
+    }
+  };
+
+  const openCal = (eid) => {
+    if (onOpenCalendar) onOpenCalendar(eid);
+    else openInCalendar(eid);
+  };
+
+  const folderLabel = [...VIEW_FILTERS, ...CAT_FILTERS].find((f) => f.id === filter)?.label || 'All';
+
   return (
-    <div className={`ib-shell${mobileDetail ? ' show-detail' : ''}`}>
-      {/* LEFT — list */}
-      <section className="ib-list-col">
-        <header className="ib-lh">
-          <div className="ib-lh-top">
-            <div>
-              <div className="ib-eyebrow">Notifications</div>
-              <h1 className="ib-title">Inbox{unreadCount ? <span className="ib-unread-pill">{unreadCount}</span> : null}</h1>
-            </div>
-            <div className="ib-lh-acts">
-              <button type="button" className="ib-iconbtn" onClick={() => load(true)} title="Refresh" disabled={busy}><Ic k="refresh" size={16} /></button>
-              <button type="button" className="ib-markall" onClick={markAll} disabled={!unreadCount}>Mark all read</button>
-            </div>
-          </div>
-          <div className="ib-searchwrap">
-            <Ic k="search" size={15} />
-            <input className="ib-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search notifications" />
-          </div>
-          <div className="ib-tabs">
-            {FILTERS.map((f) => (
-              <button type="button" key={f.id} className={`ib-tab${filter === f.id ? ' on' : ''}`} onClick={() => setFilter(f.id)}>
-                {f.label}{f.id === 'unread' && unreadCount ? <span className="ib-tab-c">{unreadCount}</span> : null}
-              </button>
-            ))}
-          </div>
-        </header>
+    <div className="ib-v3">
+      <div className="ib-v3-split">
+        <FilterRail filter={filter} counts={counts} onFilter={setFilter} />
 
-        <div className="ib-scroll">
-          {items === null ? (
-            [...Array(5)].map((_, i) => <div key={i} className="ib-skel" />)
-          ) : filtered.length === 0 ? (
-            <div className="ib-listempty">
-              <div className="ib-empty-art sm"><Ic k="inbox" size={22} /></div>
-              <div className="ib-empty-h">{all.length === 0 ? 'You’re all caught up' : 'Nothing here'}</div>
-              <p className="ib-empty-p">{all.length === 0 ? 'Invites, responses and live meetings will appear here.' : 'Try a different filter or search.'}</p>
-            </div>
-          ) : (
-            groups.map(({ g, items: rows }) => (
-              <div className="ib-group" key={g}>
-                <div className="ib-group-h">{g}</div>
-                {rows.map((n) => <Row key={n.id} n={n} active={n.id === selId} onClick={() => select(n)} />)}
+        <section className="ib-list-col">
+          <header className="ib-list-col__head">
+            <div className="ib-list-col__top">
+              <div>
+                <span className="ib-list-col__eyebrow">{folderLabel.toUpperCase()}</span>
+                <h2 className="ib-list-col__title">
+                  Inbox
+                  {counts.unread ? <span className="ib-list-col__badge">{counts.unread}</span> : null}
+                </h2>
               </div>
-            ))
-          )}
-        </div>
-      </section>
+              <button type="button" className="ib-markall" onClick={markAll} disabled={!counts.unread}>
+                <Ic k="check" size={13} /> Mark all read
+              </button>
+            </div>
+            <label className="ib-search">
+              <Ic k="search" size={14} />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search inbox" />
+            </label>
+          </header>
+          <div className="ib-list-col__scroll">
+            {items === null ? (
+              [...Array(6)].map((_, i) => <div key={i} className="ib-skel" />)
+            ) : filtered.length === 0 ? (
+              <div className="ib-list-empty">
+                <Ic k="inbox" size={22} />
+                <p>Nothing in {folderLabel.toLowerCase()}.</p>
+              </div>
+            ) : (
+              filtered.map((n) => (
+                <InboxItemRow key={n.id} n={n} active={n.id === selId} onClick={() => select(n)} />
+              ))
+            )}
+          </div>
+        </section>
 
-      {/* RIGHT — detail */}
-      <section className="ib-detail-col">
-        {selected ? (
-          <Detail
+        <section className="ib-read-wrap">
+          <ReadingPane
             n={selected}
-            onJoin={() => selected.meeting_id && openMeeting(selected.meeting_id)}
-            onView={() => selected.meeting_id && openInCalendar(selected.meeting_id)}
-            onBack={() => setMobileDetail(false)}
+            reply={reply}
+            onReplyChange={setReply}
+            onReplySend={handleReplySend}
+            replyBusy={replyBusy}
+            onOpenInitiative={onOpenInitiative || (() => {})}
+            onOpenCalendar={openCal}
+            onOpenLiveChat={onOpenLiveChat || (() => {})}
+            onNavigate={onNavigate}
+            onJoin={() => selected?.meeting_id && openMeeting(selected.meeting_id)}
+            onMarkUnread={handleMarkUnread}
+            onArchive={handleArchive}
+            onDelete={handleDelete}
           />
-        ) : <DetailEmpty />}
-      </section>
+        </section>
+      </div>
     </div>
   );
 }
+
+function isSystem(kind) { return SYSTEM_KINDS.has(kind); }

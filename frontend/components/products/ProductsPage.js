@@ -101,57 +101,119 @@ function HealthChip({ product }) {
   return <span className="pr-health"><span className="pr-health-dot" style={{ background: h.color }} />{h.label}</span>;
 }
 
-/* ── Generative tile art — deterministic per product (pattern by hash, tinted by its color).
-      Mirrors the prototype's MG graphics (funnel · ladder · coins · orbit · pipeline · heatgrid). ── */
-function ProductArt({ product, banner = false }) {
-  const c = product.color || '#1863dc';
-  const kind = hashOf(product.id || product.name) % 6;
-  const W = 400; const H = 190;
+/* ── Generative tile art — deterministic isometric black-&-orange illustrations that mirror the
+      Atmosphor prototype exactly: funnel · beam+vial · puck · globe · cubes+trend · heat-diamond.
+      One `kind` (0-5) per product, assigned by catalog order (PRO-1 = funnel …). Fill/stroke are
+      CSS vars so the art tracks light/dark. viewBox 300×200, centered (meet). ── */
+// shared SVG paint (CSS vars → theme-aware)
+const A = {
+  ink:   { fill: 'var(--pr-ink)' },
+  ink2:  { fill: 'var(--pr-ink)', opacity: 0.82 },
+  ink3:  { fill: 'var(--pr-ink)', opacity: 0.6 },
+  face:  { fill: 'var(--pr-face)', stroke: 'var(--pr-ink)', strokeOpacity: 0.55, strokeWidth: 1 },
+  dot:   { fill: 'var(--pr-faint)' },
+  or:    { fill: 'var(--pr-orange)' },
+  orS:   { fill: 'none', stroke: 'var(--pr-orange)', strokeLinecap: 'round', strokeLinejoin: 'round' },
+  inkS:  { fill: 'none', stroke: 'var(--pr-ink)', strokeLinecap: 'round', strokeOpacity: 0.5 },
+};
+// deterministic little PRNG for the funnel scatter
+function lcg(seed) { let s = (seed || 1) >>> 0; return () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }; }
+// iso cuboid → three visible face polygons (top/left/right) given the front-bottom corner
+const RX = [0.9, 0.42]; const RY = [-0.9, 0.42];
+function isoBox(px, py, w, d, h) {
+  const F = [px, py], R = [px + w * RX[0], py + w * RX[1]];
+  const B = [R[0] + d * RY[0], R[1] + d * RY[1]], L = [px + d * RY[0], py + d * RY[1]];
+  const up = (p) => [p[0], p[1] - h];
+  const j = (a) => a.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  return { top: j([up(F), up(R), up(B), up(L)]), right: j([F, R, up(R), up(F)]), left: j([F, L, up(L), up(F)]) };
+}
+
+function ProductArt({ product, kind, banner = false }) {
+  const k = (kind == null ? hashOf(product.id || product.name) % 6 : kind);
   const els = [];
-  if (kind === 0) {          // funnel
-    [150, 110, 74, 44].forEach((w, i) => els.push(
-      <rect key={i} x={200 - w} y={34 + i * 34} width={w * 2} height={22} rx={4}
-        fill={c} opacity={0.16 + i * 0.17} />,
-    ));
-  } else if (kind === 1) {   // ladder
-    [0, 1, 2, 3, 4].forEach((i) => els.push(
-      <rect key={i} x={70 + i * 56} y={140 - i * 26} width={34} height={26 + i * 26} rx={4}
-        fill={c} opacity={0.22 + i * 0.16} />,
-    ));
-  } else if (kind === 2) {   // coins
-    [0, 1, 2].forEach((s) => [0, 1, 2, 3].forEach((i) => els.push(
-      <ellipse key={`${s}-${i}`} cx={120 + s * 80} cy={150 - i * 17 - s * 8} rx={34} ry={11}
-        fill={c} opacity={0.14 + i * 0.14} />,
-    )));
-  } else if (kind === 3) {   // orbit
-    els.push(<circle key="c" cx={200} cy={95} r={26} fill={c} opacity={0.75} />);
-    [46, 72, 98].forEach((r, i) => els.push(
-      <ellipse key={`o${i}`} cx={200} cy={95} rx={r * 1.6} ry={r * 0.62} fill="none"
-        stroke={c} strokeOpacity={0.4 - i * 0.1} strokeWidth={1.6} />,
-    ));
-    [0, 1, 2].forEach((i) => els.push(
-      <circle key={`p${i}`} cx={200 + [70, -108, 140][i]} cy={95 + [-24, 30, 12][i]} r={6 - i}
-        fill={c} opacity={0.8 - i * 0.2} />,
-    ));
-  } else if (kind === 4) {   // pipeline
-    [0, 1, 2].forEach((i) => els.push(
-      <path key={i} d={`M20 ${60 + i * 34} C 120 ${30 + i * 40}, 280 ${96 + i * 22}, 380 ${58 + i * 30}`}
-        fill="none" stroke={c} strokeOpacity={0.7 - i * 0.22} strokeWidth={9 - i * 2.6} strokeLinecap="round" />,
-    ));
-  } else {                    // heatgrid
-    for (let r = 0; r < 4; r++) for (let col = 0; col < 9; col++) {
-      const o = ((hashOf(`${product.id}${r}${col}`) % 80) / 100) + 0.08;
-      els.push(<rect key={`${r}-${col}`} x={32 + col * 38} y={30 + r * 36} width={30} height={28} rx={4} fill={c} opacity={o} />);
+  const push = (i, tag, props) => els.push({ tag, key: i, props });
+
+  if (k === 0) {                                   // ── funnel (Checkout) ──
+    push('ft', 'polygon', { points: '150,30 224,66 150,102 76,66', style: A.face });
+    const rnd = lcg(hashOf(product.id || product.name || 'f'));
+    for (let i = 0; i < 15; i++) {
+      let u, v, g = 0; do { u = rnd() * 2 - 1; v = rnd() * 2 - 1; g++; } while (Math.abs(u) + Math.abs(v) > 0.9 && g < 8);
+      push(`d${i}`, 'circle', { cx: 150 + u * 66, cy: 66 + v * 30, r: 1.7, style: A.dot });
+    }
+    push('fl', 'polygon', { points: '76,66 150,102 150,158', style: A.ink });
+    push('fr', 'polygon', { points: '224,66 150,102 150,158', style: A.ink2 });
+    push('ol', 'line', { x1: 150, y1: 150, x2: 150, y2: 179, style: { ...A.orS, strokeWidth: 2.4 } });
+    push('on', 'rect', { x: 145, y: 178, width: 10, height: 10, rx: 2, transform: 'rotate(45 150 183)', style: A.or });
+    push('ob', 'line', { x1: 62, y1: 186, x2: 238, y2: 186, style: { ...A.orS, strokeWidth: 1.4, strokeDasharray: '2 5', opacity: 0.5 } });
+  } else if (k === 1) {                            // ── beam + vial (Onboarding) ──
+    const b = isoBox(52, 122, 118, 30, 22);
+    push('bt', 'polygon', { points: b.top, style: A.ink3 });
+    push('bl', 'polygon', { points: b.left, style: A.ink });
+    push('br', 'polygon', { points: b.right, style: A.ink2 });
+    push('pl', 'line', { x1: 62, y1: 106, x2: 62, y2: 82, style: { ...A.orS, strokeWidth: 2 } });
+    push('pf', 'polygon', { points: '62,82 78,88 62,94', style: A.or });
+    push('vo', 'path', { d: 'M228 68 L228 138 Q228 150 239 150 Q250 150 250 138 L250 68', style: { ...A.inkS, strokeWidth: 2, strokeOpacity: 0.6 } });
+    push('vr', 'line', { x1: 224, y1: 68, x2: 254, y2: 68, style: { ...A.inkS, strokeWidth: 2, strokeOpacity: 0.6 } });
+    push('vf', 'path', { d: 'M230 110 L230 138 Q230 148 239 148 Q248 148 248 138 L248 110 Z', style: A.or });
+    push('vm', 'ellipse', { cx: 239, cy: 110, rx: 9, ry: 2.6, style: { fill: 'var(--pr-orange)', opacity: 0.7 } });
+  } else if (k === 2) {                            // ── puck (Billing) ──
+    const cx = 150, ty = 100, by = 116, rx = 36, ry = 13;
+    push('sh', 'ellipse', { cx, cy: 150, rx: 46, ry: 8, style: { fill: 'var(--pr-ink)', opacity: 0.07 } });
+    push('pb', 'ellipse', { cx, cy: by, rx, ry, style: { fill: 'var(--pr-orange)', opacity: 0.55 } });
+    push('ps', 'path', { d: `M${cx - rx} ${ty} L${cx - rx} ${by} A${rx} ${ry} 0 0 0 ${cx + rx} ${by} L${cx + rx} ${ty} Z`, style: { fill: 'var(--pr-orange)', opacity: 0.82 } });
+    push('pt', 'ellipse', { cx, cy: ty, rx, ry, style: A.or });
+    push('ph', 'ellipse', { cx: cx - 8, cy: ty - 2, rx: rx * 0.5, ry: ry * 0.4, style: { fill: '#fff', opacity: 0.2 } });
+  } else if (k === 3) {                            // ── globe (Mobile App) ──
+    const cx = 150, cy = 100, R = 60;
+    push('g', 'circle', { cx, cy, r: R, style: { ...A.inkS, strokeWidth: 1.4, strokeOpacity: 0.55 } });
+    [18, 38, 54].forEach((rx, i) => push(`m${i}`, 'ellipse', { cx, cy, rx, ry: R, style: { ...A.inkS, strokeWidth: 1, strokeOpacity: 0.36 } }));
+    push('ax', 'line', { x1: cx, y1: cy - R, x2: cx, y2: cy + R, style: { ...A.inkS, strokeWidth: 1, strokeOpacity: 0.3 } });
+    [[0, R, 13], [-27, 52, 10], [27, 52, 10], [-47, 33, 7], [47, 33, 7]].forEach(([dy, rx, ry], i) =>
+      push(`l${i}`, 'ellipse', { cx, cy: cy + dy, rx, ry, style: { ...A.inkS, strokeWidth: 1, strokeOpacity: 0.36 } }));
+    push('or', 'circle', { cx: 185, cy: 76, r: 8, style: { fill: 'none', stroke: 'var(--pr-orange)', strokeOpacity: 0.45, strokeWidth: 1.5 } });
+    push('od', 'circle', { cx: 185, cy: 76, r: 4.5, style: A.or });
+  } else if (k === 4) {                            // ── cubes + trend (Cart API) ──
+    push('base', 'line', { x1: 34, y1: 164, x2: 266, y2: 164, style: { stroke: 'var(--pr-orange)', opacity: 0.32, strokeWidth: 1.4, strokeDasharray: '2 5' } });
+    const hs = [26, 32, 30, 40, 46];
+    for (let i = 0; i < 5; i++) {
+      const b = isoBox(48 + i * 46, 160, 20, 16, hs[i]);
+      push(`bl${i}`, 'polygon', { points: b.left, style: A.ink });
+      push(`br${i}`, 'polygon', { points: b.right, style: A.ink2 });
+      push(`bt${i}`, 'polygon', { points: b.top, style: A.ink3 });
+    }
+    push('tl', 'polyline', { points: '52,150 98,140 144,130 190,110 240,84', style: { ...A.orS, strokeWidth: 2.6 } });
+    push('te', 'circle', { cx: 240, cy: 84, r: 4.6, style: A.or });
+  } else {                                          // ── heat diamond (Analytics) ──
+    const S = 22, ox = 150, oy = 44, GX = [0.9, 0.5], GY = [-0.9, 0.5], n = 6;
+    const pt = (i, j) => `${(ox + i * GX[0] * S + j * GY[0] * S).toFixed(1)},${(oy + i * GX[1] * S + j * GY[1] * S).toFixed(1)}`;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const p = `${pt(i, j)} ${pt(i + 1, j)} ${pt(i + 1, j + 1)} ${pt(i, j + 1)}`;
+      const noise = 0.5 + (hashOf(`${i}h${j}`) % 26) / 100;
+      push(`c${i}-${j}`, 'polygon', { points: p, style: { fill: 'var(--pr-ink)', opacity: noise, stroke: 'var(--pr-art)', strokeWidth: 1 } });
+      const heat = Math.max(0, 1 - Math.hypot(i + 0.5 - 3, j + 0.5 - 3) / 2.4);
+      if (heat > 0.12) push(`o${i}-${j}`, 'polygon', { points: p, style: { fill: 'var(--pr-orange)', opacity: heat, stroke: 'var(--pr-art)', strokeWidth: 1 } });
     }
   }
+
   return (
     <div className={banner ? 'pr-art pr-art--banner' : 'pr-art'} aria-hidden="true">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice">{els}</svg>
+      <svg viewBox="0 0 300 200" preserveAspectRatio="xMidYMid meet">
+        {els.map(({ tag: T, key, props }) => {
+          const P = { key, ...props };
+          if (T === 'circle') return <circle {...P} />;
+          if (T === 'ellipse') return <ellipse {...P} />;
+          if (T === 'rect') return <rect {...P} />;
+          if (T === 'line') return <line {...P} />;
+          if (T === 'polyline') return <polyline {...P} />;
+          if (T === 'path') return <path {...P} />;
+          return <polygon {...P} />;
+        })}
+      </svg>
     </div>
   );
 }
 
-export default function ProductsPage({ workspaceId, onNavigate, onOpenInitiative }) {
+export default function ProductsPage({ workspaceId, workspaceName, theme, onToggleTheme, onNavigate, onOpenInitiative }) {
   const [products, setProducts] = useState(null);    // null until loaded
   const [inits, setInits] = useState(null);          // ALL live initiatives (per-product stats)
   const [team, setTeam] = useState(null);            // workspace members (owner picker + Members pane)
@@ -160,10 +222,11 @@ export default function ProductsPage({ workspaceId, onNavigate, onOpenInitiative
   const [modal, setModal] = useState(false);         // New-product modal
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [filter, setFilter] = useState({ type: 'all' });  // catalog rail: all | health:<h> | owner:<name>
 
   useEffect(() => {
     let alive = true;
-    setProducts(null); setInits(null); setSel(null); setError(null);
+    setProducts(null); setInits(null); setSel(null); setError(null); setFilter({ type: 'all' });
     listProducts()
       .then((ps) => { if (alive) setProducts(ps); })
       .catch((e) => { if (!alive) return; setProducts([]); setError(e.message || 'Could not load products'); });
@@ -176,12 +239,13 @@ export default function ProductsPage({ workspaceId, onNavigate, onOpenInitiative
     return () => { alive = false; };
   }, [workspaceId]);
 
-  // Stable PRD-N code per product (PRD-1 = oldest; creation-ordered so it never shifts).
-  const codeById = useMemo(() => {
+  // Catalog order (oldest first) drives BOTH the stable PRO-N code AND the deterministic art kind
+  // (PRO-1 → funnel, PRO-2 → beam+vial, …) so the grid renders exactly like the reference.
+  const { codeById, artKindById } = useMemo(() => {
     const ordered = [...(products || [])].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
-    const m = {};
-    ordered.forEach((p, i) => { m[p.id] = `PRD-${i + 1}`; });
-    return m;
+    const code = {}, art = {};
+    ordered.forEach((p, i) => { code[p.id] = `PRO-${i + 1}`; art[p.id] = i % 6; });
+    return { codeById: code, artKindById: art };
   }, [products]);
 
   // Per-product initiative stats (the tile footer + the Overview KPIs).
@@ -197,7 +261,32 @@ export default function ProductsPage({ workspaceId, onNavigate, onOpenInitiative
     return m;
   }, [products, inits]);
 
+  // Owners rail — unique owners in catalog order, with their product counts + avatar.
+  const owners = useMemo(() => {
+    const ordered = [...(products || [])].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    const map = new Map();
+    ordered.forEach((p) => {
+      const nm = (p.owner || '').trim(); if (!nm) return;
+      const e = map.get(nm) || { name: nm, count: 0, avatar: null };
+      e.count += 1;
+      if (!e.avatar) { const m = (team || []).find((t) => (t.name || '').trim().toLowerCase() === nm.toLowerCase()); e.avatar = m ? m.avatar : null; }
+      map.set(nm, e);
+    });
+    return [...map.values()];
+  }, [products, team]);
+
+  const healthyCount = (products || []).filter((p) => (p.health || 'healthy') === 'healthy').length;
+  const atRiskCount = (products || []).filter((p) => (p.health || 'healthy') === 'at_risk').length;
+
+  const shown = useMemo(() => {
+    const list = products || [];
+    if (filter.type === 'health') return list.filter((p) => (p.health || 'healthy') === filter.value);
+    if (filter.type === 'owner') return list.filter((p) => (p.owner || '').trim() === filter.value);
+    return list;
+  }, [products, filter]);
+
   const selected = useMemo(() => (products || []).find((p) => p.id === sel) || null, [products, sel]);
+  const isActive = (type, value) => filter.type === type && (value === undefined || filter.value === value);
 
   async function saveNew(form) {
     setSaving(true); setError(null);
@@ -224,84 +313,181 @@ export default function ProductsPage({ workspaceId, onNavigate, onOpenInitiative
     catch (e) { setProducts(prev); setError(e.message || 'Could not delete the product'); }
   }
 
-  if (!products) {
-    return <div className="pr-page"><div className="pr-pagepad"><div className="pr-skel" /><div className="pr-skel" /><div className="pr-skel" /></div></div>;
-  }
+  // ── Middle catalog rail (Health filters + Owners) ──
+  const rail = (
+    <aside className="pr-rail">
+      <div className="pr-rail-head">
+        <div className="pr-rail-eyebrow">Catalog</div>
+        <div className="pr-rail-titlerow">
+          <span className="pr-rail-title">Products</span>
+          <button className="pr-rail-add" onClick={() => setModal(true)} aria-label="New product">
+            <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
+          </button>
+        </div>
+      </div>
+      <div className="pr-rail-scroll">
+        <div className="pr-rail-group">
+          <div className="pr-rail-glabel">Health</div>
+          <button className={`pr-rail-item${isActive('all') ? ' pr-rail-item--active' : ''}`} onClick={() => { setFilter({ type: 'all' }); setSel(null); }}>
+            <svg className="ic" aria-hidden="true"><use href="#i-grid" /></svg>
+            <span className="pr-rail-lbl">All products</span>
+            <span className="pr-rail-count">{(products || []).length}</span>
+          </button>
+          <button className={`pr-rail-item pr-rail-ico--green${isActive('health', 'healthy') ? ' pr-rail-item--active' : ''}`} onClick={() => { setFilter({ type: 'health', value: 'healthy' }); setSel(null); }}>
+            <svg className="ic" aria-hidden="true"><use href="#i-check" /></svg>
+            <span className="pr-rail-lbl">Healthy</span>
+            <span className="pr-rail-count">{healthyCount}</span>
+          </button>
+          <button className={`pr-rail-item pr-rail-ico--orange${isActive('health', 'at_risk') ? ' pr-rail-item--active' : ''}`} onClick={() => { setFilter({ type: 'health', value: 'at_risk' }); setSel(null); }}>
+            <svg className="ic" aria-hidden="true"><use href="#i-flag" /></svg>
+            <span className="pr-rail-lbl">At risk</span>
+            <span className="pr-rail-count">{atRiskCount}</span>
+          </button>
+        </div>
+        {owners.length > 0 && (
+          <div className="pr-rail-group">
+            <div className="pr-rail-glabel">Owners</div>
+            {owners.map((o) => (
+              <button key={o.name} className={`pr-rail-item${isActive('owner', o.name) ? ' pr-rail-item--active' : ''}`} onClick={() => { setFilter({ type: 'owner', value: o.name }); setSel(null); }}>
+                <span className="pr-rail-avatar"><Avatar name={o.name} avatar={o.avatar} size={18} /></span>
+                <span className="pr-rail-lbl">{o.name}</span>
+                <span className="pr-rail-count">{o.count}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
 
-  return (
-    <div className="pr-page">
-      <div className="pr-pagepad">
+  // ── Command bar (breadcrumb + search + quick-add + bell + zoom + theme) ──
+  const topbar = (
+    <header className="pr-topbar">
+      <div className="pr-crumb">
         {selected ? (
-          <ProductDetail
-            product={selected}
-            code={codeById[selected.id]}
-            stats={statsById[selected.id] || { items: [], sig: 0, avg: 0, ready: 0 }}
-            team={team}
-            tab={tab}
-            onTab={setTab}
-            onBack={() => { setSel(null); setTab('overview'); }}
-            onNavigate={onNavigate}
-            onOpenInitiative={onOpenInitiative}
-            onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
-            onDelete={() => removeProduct(selected)}
-          />
+          <>
+            <button className="pr-crumb-link" onClick={() => { setSel(null); setTab('overview'); }}>{workspaceName || 'Workspace'}</button>
+            <svg className="ic" aria-hidden="true"><use href="#i-chev-right" /></svg>
+            <button className="pr-crumb-link" onClick={() => { setSel(null); setTab('overview'); }}>Products</button>
+            <svg className="ic" aria-hidden="true"><use href="#i-chev-right" /></svg>
+            <span className="pr-crumb-cur">{selected.name}</span>
+          </>
         ) : (
           <>
-            <div className="pr-phead">
-              <div className="pr-phead-text">
-                <div className="pr-eyebrow">CATALOG</div>
-                <h1 className="pr-h1">Products</h1>
-                <div className="pr-psub">
-                  <span className="pr-num">{products.length}</span><span>product{products.length === 1 ? '' : 's'}</span>
-                  <span>·</span><span>{(inits || []).length} active initiative{(inits || []).length === 1 ? '' : 's'}</span>
-                </div>
-              </div>
-              <button className="pr-btn pr-btn--primary pr-btn--pill" onClick={() => setModal(true)}>
-                <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> New product
-              </button>
-            </div>
-            {error && <div className="pr-error" role="alert">{error}</div>}
-            {products.length === 0 ? (
-              <div className="pr-blank">
-                <div className="pr-blank-icon"><svg className="ic" aria-hidden="true"><use href="#i-grid" /></svg></div>
-                <h2 className="pr-blank-title">No products yet</h2>
-                <p className="pr-blank-sub">Add your first product — everything you investigate and ship orbits it.</p>
-                <button className="pr-btn pr-btn--primary" onClick={() => setModal(true)}>
-                  <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> Add product
-                </button>
-              </div>
-            ) : (
-              <div className="pr-grid">
-                {products.map((p) => {
-                  const st = statsById[p.id] || { items: [], sig: 0, avg: 0 };
-                  return (
-                    <button key={p.id} className="pr-tile" onClick={() => { setSel(p.id); setTab('overview'); }}>
-                      <ProductArt product={p} />
-                      <div className="pr-tile-body">
-                        <div className="pr-tile-top">
-                          <div className="pr-tile-names">
-                            <span className="pr-tile-name">{p.name}</span>
-                            <span className="pr-tile-tag"><span className="pr-code">{codeById[p.id]}</span> · {p.area || 'Product area'}</span>
-                          </div>
-                          <HealthChip product={p} />
-                        </div>
-                        <div className="pr-tile-foot">
-                          <span className="pr-tile-owner">
-                            <Avatar name={p.owner || '—'} size={20} />
-                            <span>{(p.owner || 'Unassigned').split(' ')[0]}</span>
-                          </span>
-                          <span className="pr-tile-stats">
-                            <b>{st.items.length}</b> init · <b>{fmtSig(st.sig)}</b> sig · <b>{st.avg.toFixed(2)}</b>
-                          </span>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <span className="pr-crumb-ws">{workspaceName || 'Workspace'}</span>
+            <svg className="ic" aria-hidden="true"><use href="#i-chev-right" /></svg>
+            <span className="pr-crumb-cur">Products</span>
           </>
         )}
+      </div>
+      <div className="pr-topactions">
+        <div className="pr-topsearch">
+          <svg className="ic" aria-hidden="true"><use href="#i-search" /></svg>
+          <input type="text" placeholder="Search or jump to…" aria-label="Search or jump to" />
+          <span className="pr-kbd">⌘K</span>
+        </div>
+        <button className="pr-topbtn" type="button" aria-label="Quick add" onClick={() => setModal(true)}>
+          <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg>
+        </button>
+        <button className="pr-topbtn" type="button" aria-label="Notifications">
+          <svg className="ic" aria-hidden="true"><use href="#i-bell" /></svg>
+        </button>
+        <span className="pr-zoom">100%</span>
+        <button className="pr-topbtn" type="button" aria-label="Toggle theme" onClick={onToggleTheme}>
+          <svg className="ic" aria-hidden="true"><use href={theme === 'dark' ? '#i-sun' : '#i-moon'} /></svg>
+        </button>
+      </div>
+    </header>
+  );
+
+  return (
+    <div className="pr-shell">
+      {rail}
+      <div className="pr-main">
+        {topbar}
+        <div className="pr-scroll">
+          <div className="pr-scroll-inner">
+            {!products ? (
+              <div className="pr-grid">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="pr-tile pr-tile--skel"><div className="pr-art" /></div>)}</div>
+            ) : selected ? (
+              <ProductDetail
+                product={selected}
+                code={codeById[selected.id]}
+                artKind={artKindById[selected.id]}
+                stats={statsById[selected.id] || { items: [], sig: 0, avg: 0, ready: 0 }}
+                team={team}
+                tab={tab}
+                onTab={setTab}
+                onBack={() => { setSel(null); setTab('overview'); }}
+                onNavigate={onNavigate}
+                onOpenInitiative={onOpenInitiative}
+                onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
+                onDelete={() => removeProduct(selected)}
+              />
+            ) : (
+              <>
+                <div className="pr-phead">
+                  <div className="pr-phead-text">
+                    <div className="pr-eyebrow">Catalog</div>
+                    <h1 className="pr-h1">Products</h1>
+                    <div className="pr-psub">
+                      <span className="pr-num">{products.length}</span><span>product{products.length === 1 ? '' : 's'}</span>
+                      <span>·</span><span>{(inits || []).length} active initiative{(inits || []).length === 1 ? '' : 's'}</span>
+                    </div>
+                  </div>
+                  <button className="pr-btn pr-btn--primary" onClick={() => setModal(true)}>
+                    <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> New product
+                  </button>
+                </div>
+                {error && <div className="pr-error" role="alert">{error}</div>}
+                {products.length === 0 ? (
+                  <div className="pr-blank">
+                    <div className="pr-blank-icon"><svg className="ic" aria-hidden="true"><use href="#i-grid" /></svg></div>
+                    <h2 className="pr-blank-title">No products yet</h2>
+                    <p className="pr-blank-sub">Add your first product — everything you investigate and ship orbits it.</p>
+                    <button className="pr-btn pr-btn--primary" onClick={() => setModal(true)}>
+                      <svg className="ic" aria-hidden="true"><use href="#i-plus" /></svg> Add product
+                    </button>
+                  </div>
+                ) : shown.length === 0 ? (
+                  <div className="pr-blank">
+                    <div className="pr-blank-icon"><svg className="ic" aria-hidden="true"><use href="#i-filter" /></svg></div>
+                    <h2 className="pr-blank-title">Nothing here</h2>
+                    <p className="pr-blank-sub">No products match this filter.</p>
+                    <button className="pr-btn" onClick={() => setFilter({ type: 'all' })}>Clear filter</button>
+                  </div>
+                ) : (
+                  <div className="pr-grid">
+                    {shown.map((p) => {
+                      const st = statsById[p.id] || { items: [], sig: 0, avg: 0 };
+                      return (
+                        <button key={p.id} className="pr-tile" onClick={() => { setSel(p.id); setTab('overview'); }}>
+                          <ProductArt product={p} kind={artKindById[p.id]} />
+                          <div className="pr-tile-body">
+                            <div className="pr-tile-top">
+                              <span className="pr-tile-name">{p.name}</span>
+                              <HealthChip product={p} />
+                            </div>
+                            <div className="pr-tile-tag"><span className="pr-code">{codeById[p.id]}</span> · {p.area || 'Product area'}</div>
+                            <div className="pr-tile-foot">
+                              <span className="pr-tile-owner">
+                                <Avatar name={p.owner || '—'} avatar={(owners.find((o) => o.name === (p.owner || '').trim()) || {}).avatar} size={20} />
+                                <span>{(p.owner || 'Unassigned').split(' ')[0]}</span>
+                              </span>
+                              <span className="pr-tile-stats">
+                                <b>{st.items.length}</b> init · <b>{fmtSig(st.sig)}</b> sig · <b>{st.avg.toFixed(2)}</b>
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
       </div>
 
       {modal && (
@@ -312,7 +498,7 @@ export default function ProductsPage({ workspaceId, onNavigate, onOpenInitiative
 }
 
 /* ── Detail — back · PRD header · health/owner · New initiative · Overview|Settings ── */
-function ProductDetail({ product, code, stats, team, tab, onTab, onBack, onNavigate, onOpenInitiative, onProductUpdated, onDelete }) {
+function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack, onNavigate, onOpenInitiative, onProductUpdated, onDelete }) {
   return (
     <>
       <button className="pr-back" onClick={onBack}>
@@ -345,7 +531,7 @@ function ProductDetail({ product, code, stats, team, tab, onTab, onBack, onNavig
 
       {tab === 'settings'
         ? <SettingsTab product={product} code={code} team={team} onNavigate={onNavigate} onDelete={onDelete} onProductUpdated={onProductUpdated} />
-        : <OverviewTab product={product} stats={stats} onOpenInitiative={onOpenInitiative} />}
+        : <OverviewTab product={product} artKind={artKind} stats={stats} onOpenInitiative={onOpenInitiative} />}
     </>
   );
 }
@@ -359,11 +545,11 @@ function Ladder({ idx }) {
   );
 }
 
-function OverviewTab({ product, stats, onOpenInitiative }) {
+function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
   const list = stats.items;
   return (
     <div className="pr-ovwrap">
-      <ProductArt product={product} banner />
+      <ProductArt product={product} kind={artKind} banner />
       <div className="pr-kpis">
         <div className="pr-kpi"><span className="pr-kpi-l">Active initiatives</span><span className="pr-kpi-v">{pad2(list.length)}</span></div>
         <div className="pr-kpi"><span className="pr-kpi-l">Captured signals</span><span className="pr-kpi-v pr-kpi-v--accent">{fmtSig(stats.sig)}</span></div>

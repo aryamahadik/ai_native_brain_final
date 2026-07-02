@@ -1781,7 +1781,8 @@ def _enrich_inbox_items(items):
             nm = _name_from_text(it.get("title")) or (_name_from_text(it.get("body")) if it.get("kind") == "meeting_live" else "")
             if nm:
                 actor = resolve_by_name(nm) or {"id": "", "name": nm, "email": "", "avatar": ""}
-        out.append({**it, "actor": actor, "meeting": mc, "joinable": bool(mc and mc.get("joinable"))})
+        out.append({**it, "actor": actor, "meeting": mc, "joinable": bool(mc and mc.get("joinable")),
+                    "meta": it.get("meta") if isinstance(it.get("meta"), dict) else {}})
     return out
 
 
@@ -1809,6 +1810,34 @@ def inbox_read_ep(req: InboxReadIn):
     uid = _my_id()
     if uid:
         meetings.store.mark_inbox_read(uid, req.ids or None)
+    return {"ok": True}
+
+
+class InboxIdsIn(BaseModel):
+    ids: list = []
+
+
+@app.post("/api/inbox/unread")
+def inbox_unread_mark_ep(req: InboxIdsIn):
+    uid = _my_id()
+    if uid and req.ids:
+        meetings.store.mark_inbox_unread(uid, req.ids)
+    return {"ok": True}
+
+
+@app.post("/api/inbox/archive")
+def inbox_archive_ep(req: InboxIdsIn):
+    uid = _my_id()
+    if uid and req.ids:
+        meetings.store.archive_inbox(uid, req.ids)
+    return {"ok": True}
+
+
+@app.post("/api/inbox/delete")
+def inbox_delete_ep(req: InboxIdsIn):
+    uid = _my_id()
+    if uid and req.ids:
+        meetings.store.delete_inbox(uid, req.ids)
     return {"ok": True}
 
 
@@ -2141,6 +2170,7 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
             audience = sorted(x for x in audience if x)
             org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
             iid = (ev.get("initiative_id") or "").strip()
+            it = None
 
             # speaker-labelled transcript blocks (from the buffer) or markdown parse (external-agent text)
             body_blocks = ([{"type": "paragraph", "text": f"{u['speaker_name']}: {u['text']}"} for u in buf]
@@ -2221,6 +2251,69 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
             ref_kind = "initiative" if iid else "page"
             ref_id = iid if iid else (pid or "")
             meetings.store.record_transcript(eid, ref_kind, ref_id, target=db)
+            # Inbox: notify attendees that the meeting was captured (action items + transcript ready).
+            try:
+                action_items = []
+                n_decisions = 0
+                in_decisions = False
+                for b in (summary_blocks or []):
+                    if not isinstance(b, dict):
+                        continue
+                    bt = b.get("type") or ""
+                    if bt == "heading_3" and (b.get("text") or "").strip().lower() == "decisions":
+                        in_decisions = True
+                        continue
+                    if bt == "heading_3":
+                        in_decisions = False
+                    if bt == "to_do" and (b.get("text") or "").strip():
+                        action_items.append({"t": (b.get("text") or "")[:280], "routed": bool(iid)})
+                    elif in_decisions and bt == "bulleted_list_item" and (b.get("text") or "").strip():
+                        n_decisions += 1
+                dur = ""
+                try:
+                    from datetime import datetime as _dt
+                    s0, e0 = ev.get("starts_at"), ev.get("ends_at")
+                    if s0 and e0:
+                        ds = _dt.fromisoformat(str(s0).replace("Z", ""))
+                        de = _dt.fromisoformat(str(e0).replace("Z", ""))
+                        mins = max(1, int((de - ds).total_seconds() // 60))
+                        dur = f"{mins // 60}h {mins % 60}m".replace("0h ", "") if mins >= 60 else f"{mins}m"
+                except Exception:
+                    dur = ""
+                init_name = ""
+                if it:
+                    init_name = it.get("name") or ""
+                elif iid:
+                    init_name = ev.get("initiative_name") or ""
+                meta = {
+                    "initiative_id": iid or "",
+                    "initiative_name": init_name,
+                    "page_id": pid or "",
+                    "dur": dur,
+                    "actions": len(action_items),
+                    "signals": 1 if iid else 0,
+                    "decisions": n_decisions,
+                    "action_items": action_items[:8],
+                    "tags": ["action items", "recording"],
+                }
+                routed_n = sum(1 for a in action_items if a.get("routed"))
+                n_act = len(action_items)
+                body = (f"Atmos captured this meeting and routed {routed_n} of {n_act} "
+                        f"action items into the active initiative." if iid and n_act
+                        else "Recording and transcript are ready.")
+                wid = None
+                try:
+                    from auth import db as _authdb
+                    wrows = _authdb.aq("SELECT id FROM workspaces WHERE db_name = :d LIMIT 1", {"d": db})
+                    wid = wrows[0].get("id") if wrows else None
+                except Exception:
+                    wid = None
+                for uid in audience:
+                    meetings.store.notify(uid, "meeting", meeting_id=eid, dedup_key=f"meeting_capture:{eid}",
+                                          title=title, body=body, workspace_id=wid,
+                                          actor=org if isinstance(org, dict) else None, meta=meta, target=db)
+            except Exception as _ne:                              # noqa: BLE001
+                print("meeting capture inbox notify failed:", _ne)
             # 4) index the meeting RECORDING into central Storage (Recordings folder). When the meeting is
             # linked to an initiative, create_file already registered the transcript as a recording — so we
             # only register here for the page-only (unlinked) case, to avoid a double count. Metadata only.

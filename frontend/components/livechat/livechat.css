@@ -346,20 +346,40 @@
 .lc-att-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 
 /* ── capture-as-signal (tag an initiative) ── */
-.lc-tag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--lc-fill); border: 1px solid var(--lc-line); border-bottom: none; border-radius: var(--r-sm) var(--r-sm) 0 0; padding: 7px 10px; }
-.lc-tag-chip { display: inline-flex; align-items: center; gap: 5px; background: var(--lc-accent-weak); border: 1px solid var(--lc-accent-line); color: var(--ink); border-radius: 7px; padding: 2px 4px 2px 7px; font-size: 12px; font-weight: 550; }
-.lc-tag-chip-ic { font-size: 14px; }
+.lc-tag-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  background: linear-gradient(0deg, var(--lc-accent-weak), transparent), var(--lc-fill);
+  border: 1px solid var(--lc-accent-line); border-bottom: none;
+  border-radius: var(--r-lg) var(--r-lg) 0 0; padding: 8px 12px;
+}
+.lc-tag-bar-lead {
+  display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono);
+  font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--lc-accent); margin-right: 2px;
+}
+.lc-tag-chip {
+  display: inline-flex; align-items: center; gap: 5px; background: var(--lc-main);
+  border: 1px solid var(--lc-accent-line); color: var(--ink); border-radius: 8px;
+  padding: 3px 5px 3px 8px; font-size: 12px; font-weight: 550; box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.05));
+}
+.lc-tag-chip-ic { display: inline-flex; }
 .lc-tag-chip-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lc-tag-chip-stage { font-size: 9px; font-weight: 600; padding: 1px 5px; border-radius: 3px; text-transform: capitalize; }
-.lc-tag-chip-x { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border: none; background: transparent; color: var(--lc-muted); cursor: pointer; border-radius: 4px; }
-.lc-tag-chip-x:hover { color: var(--ink); background: var(--lc-hover); }
+.lc-tag-chip-stage { display: inline-flex; align-items: center; font-size: 9px; font-weight: 600; padding: 1px 6px; border-radius: 4px; text-transform: capitalize; }
+.lc-tag-chip-x { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: none; background: transparent; color: var(--lc-muted); cursor: pointer; border-radius: 5px; }
+.lc-tag-chip-x:hover { color: var(--lc-on-dnd); background: var(--lc-hover); }
+.lc-tag-bar-add {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  border: 1px dashed var(--lc-accent-line); background: transparent; color: var(--lc-accent);
+  border-radius: 7px; cursor: pointer; transition: background .13s;
+}
+.lc-tag-bar-add:hover { background: var(--lc-accent-weak); }
 .lc-tag-hint { font-size: 11px; color: var(--lc-muted); margin-left: 2px; }
-.lc-tag-empty { padding: 16px 12px; font-size: 12.5px; color: var(--lc-muted); text-align: center; }
+.lc-tag-empty { padding: 26px 16px; font-size: 12.5px; color: var(--lc-muted); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; line-height: 1.5; }
+.lc-tag-empty-ic { display: inline-flex; color: var(--lc-muted); opacity: .55; }
 
 /* a sent message shows which initiative(s) it tagged — visible to everyone */
-.lc-msg-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
-.lc-msg-tag { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; background: var(--lc-accent-weak); border: 1px solid var(--lc-accent-line); color: var(--ink); border-radius: 7px; padding: 2px 9px 2px 7px; font-size: 11.5px; font-weight: 550; }
-.lc-msg-tag-ic { font-size: 11px; line-height: 1; }
+.lc-msg-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.lc-msg-tag { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; background: var(--lc-accent-weak); border: 1px solid var(--lc-accent-line); color: var(--ink); border-radius: 999px; padding: 2px 10px 2px 7px; font-size: 11.5px; font-weight: 550; }
+.lc-msg-tag-ic { display: inline-flex; color: var(--lc-accent); line-height: 1; }
 .lc-msg-tag-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* slash command (/initiatives) row in the autocomplete */
@@ -370,28 +390,38 @@
 
 /* /initiatives search-and-attach popup */
 .lc-tagmodal-scrim { position: fixed; inset: 0; z-index: 200; background: color-mix(in oklab, var(--canvas) 55%, transparent); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 24px; }
-.lc-tagmodal { width: 460px; max-width: 100%; max-height: min(560px, 84vh); display: flex; flex-direction: column; background: var(--lc-main); border: 1px solid var(--lc-line); border-radius: var(--r-lg, 14px); box-shadow: 0 24px 64px rgba(0, 0, 0, .34); overflow: hidden; }
-.lc-tagmodal-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--lc-line); gap: 12px; }
-.lc-tagmodal-title { font-family: var(--font-display, inherit); font-size: 16px; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
-.lc-tagmodal-sub { font-size: 11.5px; color: var(--lc-muted); margin-top: 2px; }
-.lc-tagmodal-x { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: none; background: transparent; color: var(--lc-muted); cursor: pointer; border-radius: var(--r-sm); }
+.lc-tagmodal { width: 472px; max-width: 100%; max-height: min(580px, 84vh); display: flex; flex-direction: column; background: var(--lc-main); border: 1px solid var(--lc-line); border-radius: var(--r-xl, 16px); box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .5), 0 8px 24px -12px rgba(0, 0, 0, .3); overflow: hidden; }
+.lc-tagmodal-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 16px 15px; border-bottom: 1px solid var(--lc-line); background: linear-gradient(180deg, var(--lc-accent-weak), transparent); }
+.lc-tagmodal-badge {
+  flex: 0 0 auto; width: 38px; height: 38px; border-radius: 10px; display: inline-flex; align-items: center;
+  justify-content: center; background: var(--lc-accent-weak); color: var(--lc-accent);
+  border: 1px solid var(--lc-accent-line);
+}
+.lc-tagmodal-headmeat { flex: 1 1 auto; min-width: 0; }
+.lc-tagmodal-title { font-family: var(--font-display, inherit); font-size: 16px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; display: block; }
+.lc-tagmodal-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; line-height: 1.5; }
+.lc-tagmodal-x { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: none; background: transparent; color: var(--lc-muted); cursor: pointer; border-radius: var(--r-sm); }
 .lc-tagmodal-x:hover { color: var(--ink); background: var(--lc-hover); }
-.lc-tagmodal-search { border: none; border-bottom: 1px solid var(--lc-line); background: var(--lc-fill); color: var(--ink); font-size: 14px; padding: 12px 16px; outline: none; }
+.lc-tagmodal-searchwrap { position: relative; display: flex; align-items: center; border-bottom: 1px solid var(--lc-line); }
+.lc-tagmodal-search-ic { position: absolute; left: 16px; display: inline-flex; color: var(--lc-muted); pointer-events: none; }
+.lc-tagmodal-search { flex: 1 1 auto; border: none; background: transparent; color: var(--ink); font-size: 14px; padding: 12px 16px 12px 40px; outline: none; font-family: var(--font-sans); }
 .lc-tagmodal-search::placeholder { color: var(--lc-muted); }
-.lc-tagmodal-list { flex: 1; overflow-y: auto; padding: 6px; min-height: 80px; }
-.lc-tagmodal-opt { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; border: none; background: transparent; cursor: pointer; padding: 10px 11px; border-radius: var(--r-sm); color: var(--ink-2); }
+.lc-tagmodal-list { flex: 1; overflow-y: auto; padding: 6px; min-height: 96px; }
+.lc-tagmodal-opt { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; border: none; background: transparent; cursor: pointer; padding: 9px 10px; border-radius: var(--r-md); color: var(--ink-2); transition: background .12s; }
 .lc-tagmodal-opt:hover { background: var(--lc-hover); color: var(--ink); }
 .lc-tagmodal-opt.on { background: var(--lc-accent-weak); }
-.lc-tagmodal-opt-ic { font-size: 18px; flex: none; }
-.lc-tagmodal-opt-meat { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.lc-tagmodal-opt-ic { flex: none; width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; }
+.lc-tagmodal-opt-meat { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .lc-tagmodal-opt-name { font-size: 13.5px; font-weight: 550; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lc-tagmodal-opt-meta { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--lc-muted); flex-wrap: wrap; }
+.lc-tagmodal-opt-meta { display: flex; gap: 7px; align-items: center; font-size: 11px; color: var(--lc-muted); flex-wrap: wrap; }
 .lc-tagmodal-prod { color: var(--ink-3); font-weight: 500; }
-.lc-tagmodal-stage { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; text-transform: capitalize; }
-.lc-tagmodal-check { flex: none; width: 20px; text-align: center; color: var(--accent); font-weight: 700; }
-.lc-tagmodal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--lc-line); }
+.lc-tagmodal-stage { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 5px; border-radius: 5px; font-size: 10px; font-weight: 600; text-transform: capitalize; }
+.lc-tagmodal-stage-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; }
+.lc-tagmodal-check { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid var(--lc-line-2); color: transparent; transition: background .12s, border-color .12s; }
+.lc-tagmodal-check.on { background: var(--lc-accent); border-color: var(--lc-accent); color: var(--lc-on-accent); }
+.lc-tagmodal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--lc-line); background: var(--lc-fill); }
 .lc-tagmodal-count { font-size: 12px; color: var(--lc-muted); }
-.lc-tagmodal-done { border: none; background: var(--lc-accent); color: var(--lc-on-accent); font-size: 13px; font-weight: 600; padding: 8px 18px; border-radius: 7px; cursor: pointer; }
+.lc-tagmodal-done { border: none; background: var(--lc-accent); color: var(--lc-on-accent); font-size: 13px; font-weight: 600; padding: 8px 20px; border-radius: 8px; cursor: pointer; transition: filter .12s; }
 .lc-tagmodal-done:hover { filter: brightness(1.06); }
 
 /* autocomplete */

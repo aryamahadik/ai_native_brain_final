@@ -112,14 +112,11 @@
     if (view === 'week') { var ws = startOfWeek(cursor); return { start: ws, end: addDays(ws, 7) }; }
     var ds = startOfDay(cursor); return { start: ds, end: addDays(ds, 1) };
   }
-  /* Act-scheduled time blocks surfaced as read-only calendar events (see js/act/act.js) */
-  function actCalEvents() { try { return (window.ActBridge && window.ActBridge.calendarEvents && window.ActBridge.calendarEvents()) || []; } catch (e) { return []; } }
-  function allCalEvents() { return EVENTS.concat(actCalEvents()); }
-  function myEvents() { return allCalEvents().filter(function (e) { return eventOwnedBy(e, ME.id) || !(e.organizer && e.organizer.id); }); }
+  function myEvents() { return EVENTS.filter(function (e) { return eventOwnedBy(e, ME.id) || !(e.organizer && e.organizer.id); }); }
   function visiblePeople() { return overlayPeople.filter(function (p) { return p.visible !== false; }); }
   function taggedOccurrences(rg) {
     var mine = occurrencesIn(myEvents(), rg.start, rg.end);
-    var all = occurrencesIn(allCalEvents(), rg.start, rg.end);
+    var all = occurrencesIn(EVENTS, rg.start, rg.end);
     var comparing = visiblePeople().length > 0;
     var meColor = EVENT_COLORS[0].hex;
     var mineKeys = new Set(mine.map(function (o) { return o.id; }));
@@ -322,7 +319,7 @@
     var tag = taggedOccurrences(rg);
     var meLane = { id: 'me', name: 'You', color: EVENT_COLORS[0].hex, isMe: true };
     var columns = teamsMode ? [meLane].concat(visiblePeople()) : days.map(function (d) { return { day: d }; });
-    var allOcc = occurrencesIn(allCalEvents(), rg.start, rg.end);
+    var allOcc = occurrencesIn(EVENTS, rg.start, rg.end);
     var today = new Date();
     var colCount = columns.length;
     var cols = 'var(--gutter) repeat(' + colCount + ',1fr)';
@@ -764,11 +761,7 @@
   function closeAnyPopover() { var p = $('datePop'); if (p) p.remove(); }
 
   /* ===================== event card popover ===================== */
-  function openDetail(occ) {
-    if (!occ) return;
-    if (occ._act) { toast('“' + occ.title + '” is scheduled in the Act board — open the initiative’s Act board to change it.', { type: 'info' }); return; }
-    scheduling = null; renderSideBody(); renderEventCard(occ);
-  }
+  function openDetail(occ) { if (!occ) return; scheduling = null; renderSideBody(); renderEventCard(occ); }
   function closePopover() { var p = $('popoverHost'); if (p) p.innerHTML = ''; }
   /* The popover host renders full-screen, flex-centered scrims (event card, day list,
      meeting room). It's authored inside the calendar view, which lives under .app's

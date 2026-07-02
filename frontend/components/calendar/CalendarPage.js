@@ -566,7 +566,7 @@ function OwnerChip({ o, comparing, onOpen }) {
   const rsvpCls = o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-chip--${o._rsvp}` : '';
   return (
     <button type="button" className={`cal-chip${o.allDay ? ' allday' : ''}${rsvpCls}`}
-      style={o.allDay ? { background: o._color, color: '#fff' } : undefined}
+      style={o.allDay ? { '--evc': o._color } : undefined}
       onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title || '(no title)'}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
       {!o.allDay ? <span className="cal-chip-dot" style={{ background: o._color }} /> : null}
       {comparing && o._owner ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={14} />
@@ -809,7 +809,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
           return (
             <div key={col.id || ci} className="cal-tg-allday-cell" onClick={() => onSlot(cd, 0, { allDay: true })}>
               {items.map((o) => (
-                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`} className={`cal-chip allday${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-chip--${o._rsvp}` : ''}`} style={{ background: o._color || o.color, color: '#fff' }} onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
+                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`} className={`cal-chip allday${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-chip--${o._rsvp}` : ''}`} style={{ '--evc': o._color || o.color }} onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
                   {comparing && !teamsMode && o._owner ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={13} />
                     : (o._inviter ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={13} /> : null)}
                   <span className="cal-chip-title">{o.title || '(no title)'}</span>
@@ -850,7 +850,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                   return (
                     <button type="button" key={o._tkey || o._key} className={`cal-tg-ev${otherOwner ? ' cal-tg-ev--other' : ''}${o._mine && (!o.recurrence || o.recurrence === 'none') ? ' cal-tg-ev--drag' : ''}${o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-tg-ev--${o._rsvp}` : ''}`}
                       title={`${o.title} · ${fmtTimeRange(o._start, o._end)}${otherOwner ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}
-                      style={{ top: g.top, height: g.height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)`, background: o._color || o.color }}
+                      style={{ top: g.top, height: g.height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)`, '--evc': o._color || o.color }}
                       onPointerDown={(e) => startDrag(e, 'event', o, ci)}
                       onClick={(e) => { e.stopPropagation(); if (!dragged.current) onOpen(o); }}>
                       <span className="cal-tg-ev-row">

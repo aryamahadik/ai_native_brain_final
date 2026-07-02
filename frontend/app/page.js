@@ -356,7 +356,9 @@ export default function App() {
         hiddenSections={hiddenSections}
       />
       <div className="app-content">
-        <TopBar />
+        {/* Products owns its full-height layout (catalog rail + its own command bar), so the
+            global TopBar is suppressed there to render the section pixel-faithfully. */}
+        {activeSection !== 'products' && <TopBar />}
         {/* keyed by workspace so a switch remounts the section → it re-fetches that workspace's data */}
         <div className="app-section" key={activeWorkspaceId || 'none'} style={{ display: 'contents' }}>
           {/* ChatWorkspace stays MOUNTED across section switches: a live investigation / streaming turn
@@ -402,6 +404,9 @@ export default function App() {
     else if (activeSection === 'products') content = (
       <ProductsPage
         workspaceId={activeWorkspaceId}
+        workspaceName={activeWorkspace?.name}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onNavigate={setActiveSection}
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
       />
@@ -434,7 +439,15 @@ export default function App() {
     else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
     else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} />;
-    else if (activeSection === 'inbox') content = <InboxPage key={activeWorkspaceId} />;
+    else if (activeSection === 'inbox') content = (
+      <InboxPage
+        key={activeWorkspaceId}
+        onOpenInitiative={(id, tab) => { setInitiativeDeepLink({ id, tab }); setActiveSection('initiatives'); }}
+        onOpenCalendar={(eid) => { setPendingCalEvent(eid); setActiveSection('calendar'); }}
+        onOpenLiveChat={(target) => { setPendingLiveChat(target); setActiveSection('livechat'); }}
+        onNavigate={setActiveSection}
+      />
+    );
     else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} />;
     else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (

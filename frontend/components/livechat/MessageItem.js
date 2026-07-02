@@ -151,8 +151,8 @@ export default function MessageItem({
                 {msg.tagged_initiatives.map((t, i) => {
                   const name = (t && typeof t === 'object') ? (t.name || 'Initiative') : 'Initiative';
                   return (
-                    <span className="lc-msg-tag" key={(t && typeof t === 'object' ? t.id : t) || i} title={`Tagged to ${name}`}>
-                      <span className="lc-msg-tag-ic" aria-hidden="true">🎯</span>
+                    <span className="lc-msg-tag" key={(t && typeof t === 'object' ? t.id : t) || i} title={`Captured as a signal · ${name}`}>
+                      <span className="lc-msg-tag-ic" aria-hidden="true"><Icon name="target" size={11} /></span>
                       <span className="lc-msg-tag-name">{name}</span>
                     </span>
                   );

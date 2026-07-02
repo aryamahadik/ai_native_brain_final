@@ -33,6 +33,8 @@ const P = {
   arrowr: <path d="M5 12h14M13 6l6 6-6 6" />,
   spark: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" />,
   quote: <path d="M9 7c-2.5.8-4 2.7-4 5.5V17h5v-5H7.6C7.7 10.4 8.5 9.3 10 8.7zM19 7c-2.5.8-4 2.7-4 5.5V17h5v-5h-2.4c.1-1.6.9-2.7 2.4-3.3z" />,
+  target: <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="3.4" /><path d="M12 1.5v3.4M12 19.1v3.4M1.5 12h3.4M19.1 12h3.4" /></>,
+  check: <path d="M20 6 9 17l-5-5" />,
 };
 
 export default function Icon({ name, size = 18, className = '', style }) {

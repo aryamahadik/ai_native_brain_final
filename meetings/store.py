@@ -274,7 +274,7 @@ def mark_notified(eid, target=None):
 
 
 # ── inbox / notifications ──────────────────────────────────────────────────────
-def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None, dedup_key=None, target=None, actor=None):
+def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None, dedup_key=None, target=None, actor=None, meta=None):
     """Fire-and-forget inbox notification for a single workspace member. Deduped per (user, dedup_key) — or
     (user, meeting, kind) when no dedup_key — so a re-tick doesn't double-post. The scheduler passes a
     start-time-aware dedup_key so a RESCHEDULED meeting re-announces (a new start = a new notification).
@@ -296,6 +296,8 @@ def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None
                "body": (body or "")[:600], "read": False, "created_at": _now()}
         if isinstance(actor, dict) and (actor.get("id") or actor.get("name")):
             doc["actor"] = {"id": str(actor.get("id") or ""), "name": (actor.get("name") or "")[:120]}
+        if isinstance(meta, dict) and meta:
+            doc["meta"] = meta
         _arcade(f"INSERT INTO {_INBOX} CONTENT :doc", {"doc": doc}, target, kind="command")
     except Exception as e:
         print("[meetings] notify failed:", e)
@@ -304,21 +306,30 @@ def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None
 def list_inbox(user_id, limit=80, target=None):
     target = ensure_schema(target)
     try:
-        rows = _arcade(f"SELECT FROM {_INBOX} WHERE user_id=:u ORDER BY created_at DESC LIMIT {int(limit)}",
+        rows = _arcade(f"SELECT FROM {_INBOX} WHERE user_id=:u AND (archived IS NULL OR archived=false) "
+                       f"ORDER BY created_at DESC LIMIT {int(limit)}",
                        {"u": str(user_id)}, target)
-        return [{"id": r.get("id"), "kind": r.get("kind"), "meeting_id": r.get("meeting_id"),
-                 "title": r.get("title") or "", "body": r.get("body") or "",
-                 "read": bool(r.get("read")), "created_at": r.get("created_at"),
-                 "actor": r.get("actor") if isinstance(r.get("actor"), dict) else None} for r in rows]
+        return [_inbox_row(r) for r in rows]
     except Exception as e:
         print("[meetings] list_inbox failed:", e)
         return []
 
 
+def _inbox_row(r):
+    meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}
+    return {"id": r.get("id"), "kind": r.get("kind"), "meeting_id": r.get("meeting_id"),
+            "title": r.get("title") or "", "body": r.get("body") or "",
+            "read": bool(r.get("read")), "archived": bool(r.get("archived")),
+            "created_at": r.get("created_at"),
+            "actor": r.get("actor") if isinstance(r.get("actor"), dict) else None,
+            "meta": meta}
+
+
 def inbox_unread_count(user_id, target=None):
     target = ensure_schema(target)
     try:
-        rows = _arcade(f"SELECT count(*) as c FROM {_INBOX} WHERE user_id=:u AND (read IS NULL OR read=false)",
+        rows = _arcade(f"SELECT count(*) as c FROM {_INBOX} WHERE user_id=:u "
+                       f"AND (read IS NULL OR read=false) AND (archived IS NULL OR archived=false)",
                        {"u": str(user_id)}, target)
         return int(rows[0].get("c")) if rows else 0
     except Exception:
@@ -344,6 +355,69 @@ def mark_inbox_read(user_id, ids=None, target=None):
         return True
     except Exception as e:
         print("[meetings] mark_inbox_read failed:", e)
+        return False
+
+
+def mark_inbox_unread(user_id, ids, target=None):
+    target = ensure_schema(target)
+    if not ids:
+        return False
+    try:
+        capped = list(ids[:200])
+        params = {"u": str(user_id)}
+        keys = []
+        for n, i in enumerate(capped):
+            k = f"id{n}"
+            params[k] = str(i)
+            keys.append(f":{k}")
+        inlist = ", ".join(keys)
+        _arcade(f"UPDATE {_INBOX} SET read=false WHERE user_id=:u AND id IN [{inlist}]",
+                params, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] mark_inbox_unread failed:", e)
+        return False
+
+
+def archive_inbox(user_id, ids, target=None):
+    target = ensure_schema(target)
+    if not ids:
+        return False
+    try:
+        capped = list(ids[:200])
+        params = {"u": str(user_id)}
+        keys = []
+        for n, i in enumerate(capped):
+            k = f"id{n}"
+            params[k] = str(i)
+            keys.append(f":{k}")
+        inlist = ", ".join(keys)
+        _arcade(f"UPDATE {_INBOX} SET archived=true WHERE user_id=:u AND id IN [{inlist}]",
+                params, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] archive_inbox failed:", e)
+        return False
+
+
+def delete_inbox(user_id, ids, target=None):
+    target = ensure_schema(target)
+    if not ids:
+        return False
+    try:
+        capped = list(ids[:200])
+        params = {"u": str(user_id)}
+        keys = []
+        for n, i in enumerate(capped):
+            k = f"id{n}"
+            params[k] = str(i)
+            keys.append(f":{k}")
+        inlist = ", ".join(keys)
+        _arcade(f"DELETE FROM {_INBOX} WHERE user_id=:u AND id IN [{inlist}]",
+                params, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] delete_inbox failed:", e)
         return False
 
 

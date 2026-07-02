@@ -1,94 +1,135 @@
 'use client';
 
 /*
-  InitiativeSidebar — design-system left nav for the initiative detail workspace.
-  Matches the Atmosphor Design System reference: fixed left rail, monospace section labels,
-  accent active marker, brand square-diamond, status dot on avatar.
+  InitiativeSidebar — the per-initiative left subnav, ported faithfully from the
+  app2 `subnavDetail` design: an "INITIATIVE" eyebrow + name + back affordance,
+  three grouped sections (Workspace · Workflow · Attachments) whose phase rows
+  carry a done-check / current-dot progress indicator, and a conf + signals foot.
 */
 
-import { activity as activityApi } from '@/lib/activityApi';
+// The five workflow phases, in order — used to derive each row's done/current state.
+const STAGE_ORDER = ['Identify', 'Validate', 'Decide', 'Act', 'Measure'];
 
 const SECTIONS = [
+  { label: 'Workspace', items: [{ key: 'Overview', label: 'Overview', icon: 'home' }] },
   {
     label: 'Workflow',
     items: [
-      { key: 'Identify', label: 'Identify', icon: 'tag' },
-      { key: 'Validate', label: 'Validate', icon: 'check' },
-      { key: 'Decide', label: 'Decide', icon: 'branch' },
-      { key: 'Act', label: 'Act', icon: 'zap' },
+      { key: 'Identify', label: 'Identify', icon: 'target' },
+      { key: 'Validate', label: 'Validate', icon: 'share' },
+      { key: 'Decide', label: 'Decide', icon: 'spark' },
+      { key: 'Act', label: 'Act', icon: 'rocket' },
       { key: 'Measure', label: 'Measure', icon: 'chart' },
     ],
   },
-  {
-    label: 'Context',
-    items: [
-      { key: 'Discussion', label: 'Discussion', icon: 'chat' },
-      { key: 'Files', label: 'Files', icon: 'file' },
-      { key: 'Activity', label: 'Activity', icon: 'clock' },
-    ],
-  },
+  { label: 'Attachments', items: [{ key: 'Files', label: 'Files', icon: 'file' }] },
 ];
 
+// app2 icon geometry (js/icons.js) — 24-grid, stroke=currentColor, round caps.
 const G = {
-  tag: <path d="M3 12l9-9 9 9-9 9-9-9z M12 8a1 1 0 110 2 1 1 0 010-2z" />,
-  check: <path d="M5 12.5l4 4L19 6.5" />,
-  branch: <path d="M12 3v12 M6 9a3 3 0 016 0 M18 15a3 3 0 01-6 0" />,
-  zap: <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />,
-  chart: <path d="M4 20h16 M6 16V10 M11 16V6 M16 16v-8" />,
-  chat: <path d="M4 5h16v11H7l-3 3V5z" />,
-  file: <path d="M6 3h8l5 5v13H6V3z M13 3v6h6" />,
-  clock: <path d="M12 7v5l3 2 M12 22a10 10 0 100-20 10 10 0 000 20z" />,
-  back: <path d="M19 12H5 M12 6l-6 6 6 6" />,
+  home: <><path d="M4 11.5 12 5l8 6.5" /><path d="M6 10v9h12v-9" /></>,
+  target: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="4" />
+      <circle cx="12" cy="12" r=".6" fill="currentColor" stroke="none" />
+    </>
+  ),
+  share: (
+    <>
+      <circle cx="6" cy="12" r="2.5" />
+      <circle cx="17" cy="6" r="2.5" />
+      <circle cx="17" cy="18" r="2.5" />
+      <path d="M8.2 10.8 14.8 7.2M8.2 13.2l6.6 3.6" />
+    </>
+  ),
+  spark: (
+    <>
+      <path d="M12 3v6M12 15v6M3 12h6M15 12h6" />
+      <path d="M12 9a3 3 0 0 0 3 3 3 3 0 0 0-3 3 3 3 0 0 0-3-3 3 3 0 0 0 3-3z" />
+    </>
+  ),
+  rocket: <path d="M5 15c-1 2-1 4-1 4s2 0 4-1m-3-3 3 3m-3-3c0-4 2-8 8-11 3 1 4 2 5 5-3 6-7 8-11 8m4-9a1.5 1.5 0 1 0 2 2 1.5 1.5 0 0 0-2-2z" />,
+  chart: <><path d="M4 4v16h16" /><path d="M8 16v-4M12 16V9M16 16v-6" /></>,
+  file: (
+    <>
+      <path d="M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />
+      <path d="M14 3v4h4" />
+      <path d="M9 13h6M9 16h6" />
+    </>
+  ),
+  check: <path d="m5 12 4.5 4.5L19 7" />,
+  chevLeft: <path d="m15 6-6 6 6 6" />,
 };
 
-const ICON_SIZE = 16;
-
-function Icon({ name }) {
-  const path = G[name] || G.tag;
+function Icon({ name, size = 16 }) {
   return (
-    <svg viewBox="0 0 24 24" width={ICON_SIZE} height={ICON_SIZE} fill="none"
-      stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
-      aria-hidden="true">{path}</svg>
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {G[name] || G.home}
+    </svg>
   );
 }
 
-export default function InitiativeSidebar({ activeTab, onTabChange, onBack, workspaceName, initiativeId }) {
+export default function InitiativeSidebar({
+  activeTab,
+  onTabChange,
+  onBack,
+  initiativeName = 'Initiative',
+  stageIdx = 0,
+  conf = 0,
+  signals = 0,
+}) {
+  const confReady = conf >= 0.7;
   return (
     <aside className="iv-ds-sidebar">
-      {/* brand */}
-      <div className="iv-ds-brand" onClick={onBack} role="button" title="Back to initiatives">
-        <span className="iv-ds-brand-mark">
-          <span className="iv-ds-diamond" />
-        </span>
-        <span className="iv-ds-brand-text">{workspaceName || 'Atmosphor'}</span>
-        <span className="iv-ds-brand-chev">›</span>
+      {/* header — INITIATIVE eyebrow · name · back */}
+      <div className="iv-ds-head">
+        <div className="iv-ds-head-txt">
+          <div className="iv-ds-eyebrow">INITIATIVE</div>
+          <div className="iv-ds-title" title={initiativeName}>{initiativeName}</div>
+        </div>
+        <button className="iv-ds-back" onClick={onBack} title="All initiatives" aria-label="All initiatives">
+          <Icon name="chevLeft" size={15} />
+        </button>
       </div>
 
-      {/* nav */}
+      {/* nav — grouped phase rows with progress indicators */}
       <nav className="iv-ds-nav">
         {SECTIONS.map((section) => (
           <div key={section.label} className="iv-ds-nav-group">
-            <div className="iv-ds-nav-label">{section.label.toUpperCase()}</div>
-            {section.items.map((item) => (
-              <button
-                key={item.key}
-                className={`iv-ds-nav-item${activeTab === item.key ? ' on' : ''}`}
-                onClick={() => onTabChange(item.key)}
-              >
-                <Icon name={item.icon} />
-                <span>{item.label}</span>
-              </button>
-            ))}
+            <div className="iv-ds-nav-label">{section.label}</div>
+            {section.items.map((item) => {
+              const si = STAGE_ORDER.indexOf(item.key);
+              const done = si > -1 && si < stageIdx;
+              const current = si > -1 && si === stageIdx;
+              return (
+                <button
+                  key={item.key}
+                  className={`iv-ds-nav-item${activeTab === item.key ? ' on' : ''}`}
+                  onClick={() => onTabChange(item.key)}
+                >
+                  <span className="iv-ds-item-ic"><Icon name={item.icon} /></span>
+                  <span className="iv-ds-item-t">{item.label}</span>
+                  {done ? (
+                    <span className="iv-ds-check" aria-hidden="true"><Icon name="check" size={12} /></span>
+                  ) : current ? (
+                    <span className="iv-ds-cur-dot" title="Current phase" />
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
         ))}
       </nav>
 
-      {/* footer */}
+      {/* footer — conf · signals */}
       <div className="iv-ds-foot">
-        <div className="iv-ds-foot-row">
-          <span className="iv-ds-foot-dot" />
-          <span>Connected</span>
-        </div>
+        <span className="iv-ds-foot-conf">
+          <span className={`iv-ds-foot-dot${confReady ? ' on' : ''}`} />
+          conf {Number(conf || 0).toFixed(2)}
+        </span>
+        <span className="iv-ds-foot-sig">{Number(signals || 0).toLocaleString()} signals</span>
       </div>
     </aside>
   );

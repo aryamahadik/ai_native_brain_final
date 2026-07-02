@@ -7,13 +7,17 @@
   `tracking_metric` — with the FULL math: formula, numerator/denominator events, the window,
   the derivation reasoning, and the value computed AT investigation time (the natural
   baseline). This view shows that math, lets the PM LOCK it as the baseline, then tracks how
-  the metric grows via readings (recompute the same recipe over a current window). OUR theme
-  (design-system tokens, iv-ms-* classes).
+  the metric grows via readings (recompute the same recipe over a current window).
+
+  Restyled to the app2 "Measure pane" (POST-SHIP outcome graphs): an eyebrow + title header,
+  an outcome-graph card (sparkline + baseline→current + IMPROVING/REGRESSING tag) in the main
+  column, and a sticky right rail (TARGET vs ACTUAL + VERDICT). Data/logic unchanged.
 */
 
 import { useState } from 'react';
 import { lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
+import './measure.css';
 
 // ── inline icons (stroke, currentColor) ──
 const G = {
@@ -22,6 +26,7 @@ const G = {
   up: <path d="M5 19V9m0 0l-3 3m3-3l3 3M12 19V5m0 0l-3 3m3-3l3 3M19 19v-6m0 0l-3 3m3-3l3 3" strokeLinecap="round" strokeLinejoin="round" />,
   arrowUp: <path d="M12 19V5M6 11l6-6 6 6" strokeLinecap="round" strokeLinejoin="round" />,
   arrowDn: <path d="M12 5v14M6 13l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
+  arrowR: <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
   refresh: <path d="M4 12a8 8 0 0114-5.3L21 9M20 12a8 8 0 01-14 5.3L3 15M21 4v5h-5M3 20v-5h5" strokeLinecap="round" strokeLinejoin="round" />,
   check: <path d="M5 12.5l4.2 4.2L19 6.5" strokeLinecap="round" strokeLinejoin="round" />,
   x: <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />,
@@ -37,16 +42,16 @@ function Ic({ k, size = 16, fill = false }) {
 }
 
 const SUIT = {
-  suitable:       { label: 'Suitable',       color: '#2f9e6b' },
-  suggestive:     { label: 'Suggestive',     color: '#b8862f' },
-  not_measurable: { label: 'Not measurable', color: '#8a8478' },
+  suitable:       { label: 'Suitable',       color: 'var(--a2-success)' },
+  suggestive:     { label: 'Suggestive',     color: 'var(--a2-warn)' },
+  not_measurable: { label: 'Not measurable', color: 'var(--a2-text3)' },
 };
-const CONF = { high: '#2f9e6b', medium: '#b8862f', low: '#8a8478' };
+const CONF = { high: 'var(--a2-success)', medium: 'var(--a2-warn)', low: 'var(--a2-text3)' };
 const STATUS_META = {
-  tracking:    { label: 'Tracking',     color: '#3b7dd8' },
-  shipped:     { label: 'Shipped',      color: '#2f9e6b' },
-  rolled_back: { label: 'Rolled back',  color: '#c0492b' },
-  paused:      { label: 'Paused',       color: '#8a8478' },
+  tracking:    { label: 'Tracking',     color: 'var(--a2-info)' },
+  shipped:     { label: 'Shipped',      color: 'var(--a2-success)' },
+  rolled_back: { label: 'Rolled back',  color: 'var(--a2-danger)' },
+  paused:      { label: 'Paused',       color: 'var(--a2-text3)' },
 };
 
 function fmtWindow(w) {
@@ -95,6 +100,7 @@ function MathCard({ metric }) {
   const capped = metric?.suitability?.capped;
   return (
     <div className="iv-ms-math">
+      <span className="iv-ms-math-eyebrow">The math</span>
       <div className="iv-ms-math-head">
         <div className="iv-ms-math-name">
           <Ic k="target" size={18} /> {metric.metric_name}
@@ -137,7 +143,7 @@ function MathCard({ metric }) {
 
       <div className="iv-ms-meta">
         <span className="iv-ms-badge" style={{ '--c': suit.color }}>{suit.label}</span>
-        {conf && <span className="iv-ms-badge" style={{ '--c': CONF[conf] || '#8a8478' }}>{conf} confidence</span>}
+        {conf && <span className="iv-ms-badge" style={{ '--c': CONF[conf] || 'var(--a2-text3)' }}>{conf} confidence</span>}
         {typeof N === 'number' && <span className="iv-ms-tag">N = {N}</span>}
         {(metric.scope_integrations || []).map((s) => <span key={s} className="iv-ms-tag">{s}</span>)}
         <span className="iv-ms-tag">window: {fmtWindow(metric.window)}</span>
@@ -148,36 +154,86 @@ function MathCard({ metric }) {
   );
 }
 
-// ── readings trend (hand-rolled SVG; baseline anchor line + the snapshot series) ──
-function Trend({ baseline, snapshots, metric }) {
+// ── outcome-graph sparkline (baseline anchor + the reading series), interactive crosshair ──
+function Spark({ baseline, snapshots, metric, good }) {
   const pts = (snapshots || []).filter((s) => typeof s.value === 'number');
-  if (!pts.length) return <div className="iv-ms-trend-empty">No readings yet — take one to start the growth line.</div>;
+  const [hover, setHover] = useState(null);
+  if (!pts.length) return <div className="iv-ms-spark-empty">No readings yet — take one to start the growth line.</div>;
   const pct = metric?.type === 'rate' || metric?.type === 'percentage';
   const vals = pts.map((p) => p.value).concat(typeof baseline === 'number' ? [baseline] : []);
   let lo = Math.min(...vals), hi = Math.max(...vals);
   if (lo === hi) { lo -= Math.abs(lo) * 0.1 || 0.1; hi += Math.abs(hi) * 0.1 || 0.1; }
-  const W = 640, H = 150, P = 28;
+  const W = 320, H = 78, P = 10;
   const x = (i) => P + (pts.length === 1 ? (W - 2 * P) / 2 : (i / (pts.length - 1)) * (W - 2 * P));
   const y = (v) => H - P - ((v - lo) / (hi - lo)) * (H - 2 * P);
   const disp = (v) => (pct ? `${(v * 100).toFixed(1)}%` : `${v}`);
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
-  const lower = metric?.direction === 'lower_better';
+  const labelFor = (i) => (i === 0 ? 'baseline' : i === pts.length - 1 ? 'latest' : `reading ${i + 1}`);
   return (
-    <svg className="iv-ms-trend" viewBox={`0 0 ${W} ${H}`} width="100%" preserveAspectRatio="xMidYMid meet">
-      {typeof baseline === 'number' && (
+    <div className="iv-ms-spark" onMouseLeave={() => setHover(null)}>
+      <svg className={`iv-ms-spark-svg${good ? ' good' : ' bad'}`} viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none">
+        {typeof baseline === 'number' && (
+          <line x1={P} x2={W - P} y1={y(baseline)} y2={y(baseline)} className="iv-ms-spark-base" strokeDasharray="3 3" />
+        )}
+        <path d={line} className="iv-ms-spark-curve" fill="none" />
+        {pts.map((p, i) => (
+          <circle key={i} cx={x(i)} cy={y(p.value)} r={hover === i ? 3.6 : 2.6} className="iv-ms-spark-pt"
+            onMouseEnter={() => setHover(i)} />
+        ))}
+      </svg>
+      {hover != null && pts[hover] && (
         <>
-          <line x1={P} x2={W - P} y1={y(baseline)} y2={y(baseline)} className="iv-ms-baseline" strokeDasharray="4 4" />
-          <text x={W - P} y={y(baseline) - 5} textAnchor="end" className="iv-ms-axis">baseline {disp(baseline)}</text>
+          <div className="iv-ms-spark-cross" style={{ left: `${(x(hover) / W) * 100}%` }} />
+          <div className="iv-ms-spark-tip" style={{ left: `${(x(hover) / W) * 100}%`, top: `${(y(pts[hover].value) / H) * 100}%` }}>
+            <b>{disp(pts[hover].value)}</b><span>{labelFor(hover)}</span>
+          </div>
         </>
       )}
-      <path d={line} className={`iv-ms-curve${lower ? ' lower' : ''}`} fill="none" />
-      {pts.map((p, i) => (
-        <g key={i}>
-          <circle cx={x(i)} cy={y(p.value)} r="3.4" className={`iv-ms-pt${lower ? ' lower' : ''}`} />
-          {(i === pts.length - 1) && <text x={x(i)} y={y(p.value) - 8} textAnchor="middle" className="iv-ms-axis">{disp(p.value)}</text>}
-        </g>
-      ))}
-    </svg>
+    </div>
+  );
+}
+
+// ── one outcome-graph card (the app2 `.lgraph` — metric + delta, sparkline, baseline→current, tag) ──
+function OutcomeGraphCard({ active, baseline, measure }) {
+  const lower = active.direction === 'lower_better';
+  const pct = active.type === 'rate' || active.type === 'percentage';
+  const snaps = measure.snapshots || [];
+  const last = snaps[snaps.length - 1];
+  const d = last && last.delta_from_baseline;
+  const good = typeof d === 'number' ? (lower ? d < 0 : d > 0) : true;
+  const deltaDisp = typeof d === 'number'
+    ? `${d > 0 ? '+' : ''}${pct ? `${(d * 100).toFixed(1)}%` : d}`
+    : null;
+
+  return (
+    <div className="iv-ms-lgraph">
+      <div className="iv-ms-lgraph-top">
+        <div style={{ minWidth: 0 }}>
+          <div className="iv-ms-lgraph-metric">{active.metric_name}</div>
+          <div className="iv-ms-lgraph-from">shipped {(baseline.locked_at || '').slice(0, 10) || '—'}</div>
+        </div>
+        {deltaDisp && (
+          <span className={`iv-ms-lgraph-delta${good ? ' good' : ' bad'}`}>{deltaDisp}</span>
+        )}
+      </div>
+
+      <div className="iv-ms-lgraph-chart">
+        <Spark baseline={baseline.value} snapshots={measure.snapshots} metric={active} good={good} />
+      </div>
+
+      <div className="iv-ms-lgraph-foot">
+        <span className="iv-ms-lgraph-base">
+          {baseline.value_display || '—'}
+          <Ic k="arrowR" size={11} />
+          <b className="iv-ms-strong">{(last && last.value_display) || baseline.value_display || '—'}</b>
+        </span>
+        {last && (
+          <span className={`iv-ms-lgraph-tag${good ? ' good' : ' bad'}`}>
+            <span className="iv-ms-dot" />{good ? 'improving' : 'regressing'}
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -221,76 +277,58 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
   const status = measure.status || 'tracking';
   const sm = STATUS_META[status] || STATUS_META.tracking;
   const baseline = measure.baseline || {};
+  const lower = active.direction === 'lower_better';
+  const snaps = measure.snapshots || [];
+  const last = snaps[snaps.length - 1];
+  const d = last && last.delta_from_baseline;
+  const nBad = typeof d === 'number' && !(lower ? d < 0 : d > 0) ? 1 : 0;
 
   return (
     <div className="iv-ms">
-      {/* header */}
-      <div className="iv-ms-top">
-        <div>
-          <div className="iv-ms-eyebrow">North-Star metric · derived at investigation</div>
-          <h3 className="iv-ms-title">{active.metric_name}</h3>
+      {/* header — POST-SHIP eyebrow + Outcome graphs title */}
+      <div className="iv-ms-head">
+        <div className="iv-ms-head-l">
+          <span className="iv-ms-eyebrow">{locked ? 'Post-ship' : 'North-star metric · derived at investigation'}</span>
+          <h3 className="iv-ms-title">{locked ? 'Outcome graphs' : active.metric_name}</h3>
         </div>
+        <span className="iv-ms-grow" />
         {locked
           ? <span className="iv-ms-status" style={{ '--c': sm.color }}><Ic k="dot" size={10} fill /> {sm.label}</span>
           : <span className="iv-ms-status iv-ms-status--cand"><Ic k="flask" size={13} /> Candidate</span>}
       </div>
+      {locked && (
+        <p className="iv-ms-sub">
+          The metric this initiative set out to move, tracked since ship. This rolls up into Launches.
+        </p>
+      )}
 
-      {/* the math */}
-      <MathCard metric={active} />
-
-      {/* lock / actions */}
       {!locked ? (
-        <div className="iv-ms-lockbar">
-          <div className="iv-ms-lockbar-text">
-            <b>Lock this as the baseline.</b> The value computed at investigation time ({active.value_display})
-            becomes the immutable baseline, and Measure starts tracking how it moves.
-          </div>
-          <button className="iv-ms-btn iv-ms-btn--primary" disabled={busy === 'lock'}
-            onClick={() => run('lock', () => lockMeasure(iid))}>
-            <Ic k="lock" size={15} /> {busy === 'lock' ? 'Locking…' : 'Lock as baseline'}
-          </button>
-        </div>
-      ) : (
         <>
-          {/* baseline + latest */}
-          <div className="iv-ms-stats">
-            <div className="iv-ms-stat">
-              <div className="iv-ms-stat-lbl">Baseline (at investigation)</div>
-              <div className="iv-ms-stat-val">{baseline.value_display || '—'}</div>
-              <div className="iv-ms-stat-sub">locked {(baseline.locked_at || '').slice(0, 10)}</div>
-            </div>
-            {(() => {
-              const snaps = measure.snapshots || [];
-              const last = snaps[snaps.length - 1];
-              if (!last) return (
-                <div className="iv-ms-stat iv-ms-stat--muted">
-                  <div className="iv-ms-stat-lbl">Latest reading</div>
-                  <div className="iv-ms-stat-val">—</div>
-                  <div className="iv-ms-stat-sub">no readings yet</div>
-                </div>
-              );
-              const d = last.delta_from_baseline;
-              const up = typeof d === 'number' && d > 0;
-              const lower = active.direction === 'lower_better';
-              const good = typeof d === 'number' && (lower ? d < 0 : d > 0);
-              return (
-                <div className="iv-ms-stat">
-                  <div className="iv-ms-stat-lbl">Latest reading</div>
-                  <div className="iv-ms-stat-val">{last.value_display || '—'}</div>
-                  <div className="iv-ms-stat-sub" style={{ color: typeof d === 'number' ? (good ? '#2f9e6b' : '#c0492b') : undefined }}>
-                    {typeof d === 'number'
-                      ? `${up ? '+' : ''}${active.type === 'rate' || active.type === 'percentage' ? `${(d * 100).toFixed(1)}pp` : d} vs baseline`
-                      : (last.at || '').slice(0, 10)}
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
+          {/* the math (candidate) */}
+          <MathCard metric={active} />
 
-          {/* trend */}
-          <div className="iv-ms-card">
-            <div className="iv-ms-card-head">
-              <span>Growth over time</span>
+          {/* lock bar */}
+          <div className="iv-ms-lockbar">
+            <div className="iv-ms-lockbar-text">
+              <b>Lock this as the baseline.</b> The value computed at investigation time ({active.value_display})
+              becomes the immutable baseline, and Measure starts tracking how it moves.
+            </div>
+            <button className="iv-ms-btn iv-ms-btn--primary" disabled={busy === 'lock'}
+              onClick={() => run('lock', () => lockMeasure(iid))}>
+              <Ic k="lock" size={15} /> {busy === 'lock' ? 'Locking…' : 'Lock as baseline'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="iv-ms-grid">
+          {/* main column */}
+          <div className="iv-ms-col">
+            <div className="iv-ms-lgrid">
+              <OutcomeGraphCard active={active} baseline={baseline} measure={measure} />
+            </div>
+
+            {/* take a reading */}
+            <div className="iv-ms-actions">
               <button className="iv-ms-btn" disabled={busy === 'read'}
                 onClick={() => run('read', async () => {
                   const out = await takeMeasureReading(iid, { current: true });
@@ -300,29 +338,72 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
                 <Ic k="refresh" size={14} /> {busy === 'read' ? 'Measuring…' : 'Take a reading'}
               </button>
             </div>
-            <Trend baseline={baseline.value} snapshots={measure.snapshots} metric={active} />
+
+            {/* the math (locked) */}
+            <MathCard metric={active} />
+
+            {/* resolve */}
+            <div className="iv-ms-resolve">
+              <span className="iv-ms-resolve-lbl">Resolution</span>
+              <div className="iv-ms-resolve-btns">
+                {['shipped', 'rolled_back', 'tracking'].map((s) => (
+                  <button key={s} className={`iv-ms-pill${status === s ? ' on' : ''}`} disabled={busy === 's' + s}
+                    style={status === s ? { '--c': (STATUS_META[s] || {}).color } : undefined}
+                    onClick={() => run('s' + s, () => setMeasureStatus(iid, s))}>
+                    {(STATUS_META[s] || {}).label || s}
+                  </button>
+                ))}
+              </div>
+              <button className="iv-ms-unlock" disabled={busy === 'unlock'}
+                onClick={async () => {
+                  if (await confirmDialog('Unlock the baseline? The derived metric stays, but the baseline + readings are cleared.')) {
+                    run('unlock', () => unlockMeasure(iid));
+                  }
+                }}>Unlock</button>
+            </div>
           </div>
 
-          {/* resolve */}
-          <div className="iv-ms-resolve">
-            <span className="iv-ms-resolve-lbl">Resolution</span>
-            <div className="iv-ms-resolve-btns">
-              {['shipped', 'rolled_back', 'tracking'].map((s) => (
-                <button key={s} className={`iv-ms-pill${status === s ? ' on' : ''}`} disabled={busy === 's' + s}
-                  style={status === s ? { '--c': (STATUS_META[s] || {}).color } : undefined}
-                  onClick={() => run('s' + s, () => setMeasureStatus(iid, s))}>
-                  {(STATUS_META[s] || {}).label || s}
-                </button>
-              ))}
+          {/* right rail — target vs actual + verdict */}
+          <div className="iv-ms-drail">
+            <div className="iv-ms-drail-card">
+              <span className="iv-ms-drail-eyebrow">Target vs actual</span>
+              <div className="iv-ms-tkrow">
+                <div className="iv-ms-tkrow-l">
+                  <span className="iv-ms-tkrow-name">Baseline (at investigation)</span>
+                  <span className="iv-ms-tkrow-goal">locked {(baseline.locked_at || '').slice(0, 10) || '—'}</span>
+                </div>
+                <span className="iv-ms-tkrow-val">{baseline.value_display || '—'}</span>
+              </div>
+              <div className="iv-ms-tkrow iv-ms-tkrow--last">
+                <div className="iv-ms-tkrow-l">
+                  <span className="iv-ms-tkrow-name">Latest reading</span>
+                  <span className="iv-ms-tkrow-goal">
+                    {last ? (typeof d === 'number'
+                      ? `${d > 0 ? '+' : ''}${active.type === 'rate' || active.type === 'percentage' ? `${(d * 100).toFixed(1)}pp` : d} vs baseline`
+                      : (last.at || '').slice(0, 10)) : 'no readings yet'}
+                  </span>
+                </div>
+                <span className="iv-ms-tkrow-val" style={{ color: last ? (nBad ? 'var(--a2-danger)' : 'var(--a2-success)') : undefined }}>
+                  {(last && last.value_display) || '—'}
+                </span>
+              </div>
             </div>
-            <button className="iv-ms-unlock" disabled={busy === 'unlock'}
-              onClick={async () => {
-                if (await confirmDialog('Unlock the baseline? The derived metric stays, but the baseline + readings are cleared.')) {
-                  run('unlock', () => unlockMeasure(iid));
-                }
-              }}>Unlock</button>
+
+            <div className="iv-ms-drail-card">
+              <span className="iv-ms-drail-eyebrow">Verdict</span>
+              <div className="iv-ms-verdict">
+                <span className={`iv-ms-vdot${nBad ? ' warn' : ' success'}`} />
+                <span className="iv-ms-verdict-txt">
+                  {!last
+                    ? 'No readings yet — take one to see how the metric is moving.'
+                    : nBad
+                      ? '1 metric regressing — hold before closing.'
+                      : 'Goal trending in the right direction. Holding for one more cycle before closing.'}
+                </span>
+              </div>
+            </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

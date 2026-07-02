@@ -1,0 +1,318 @@
+/* ════════════════════════════════════════════════════════════════════════════
+   VALIDATE → CORRELATIONS — additive app2 polish on top of the existing
+   iv-cor-* family in initiatives.css. Only NEW rules live here (never edit
+   initiatives.css). Uses the .iv-page-scoped --a2-* tokens (surfaces/text/
+   semantic/radii/type) + the shared --accent/--accent-weak/--accent-line
+   Atmosphor accent — same pattern as hypotheses.css for the sibling view.
+
+   Target (app2 blueprint): an "EVIDENCE"-style boxed block with an eyebrow +
+   "N LINKED" count chip; att-row style rows (lead logo/avatar → title → a
+   small TYPE tag → "by · when" meta → chevron); relationship strength bands
+   colored strong=accent / moderate=warn / weak=text-3 / counter=danger.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── section = the "EVIDENCE" boxed block (eyebrow + N LINKED chip head) ── */
+.iv-cor-sigsec {
+    border: 1px solid var(--a2-border);
+    border-radius: var(--a2-r-lg);
+    background: var(--a2-over);
+    padding: 15px 17px 17px;
+    box-shadow: var(--a2-shadow-sm);
+}
+.iv-cor-sigsec-head {
+    align-items: center;
+    padding-bottom: 11px;
+    margin-bottom: 13px;
+    border-bottom: 1px solid var(--a2-hairline);
+}
+.iv-cor-sigsec-title {
+    font-family: var(--font-sans);
+    font-size: var(--a2-t-lg);
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--a2-text-strong);
+}
+.iv-cor-sigsec-meta {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    font-family: var(--font-mono);
+    font-size: var(--a2-t-2xs);
+    letter-spacing: 0.03em;
+    color: var(--a2-text2);
+    background: var(--a2-fill);
+    border: 1px solid var(--a2-hairline);
+    border-radius: var(--a2-r-pill);
+    white-space: nowrap;
+}
+.iv-cor-sigsec-sub {
+    color: var(--a2-text2);
+}
+
+/* ── card = one att-row-family unit; joined list reads like the ev-sec rows ── */
+.iv-cor-card {
+    border-color: var(--a2-hairline);
+    border-radius: var(--a2-r);
+    background: var(--a2-over);
+    transition: border-color var(--a2-d1) var(--a2-ease), background var(--a2-d1) var(--a2-ease);
+}
+.iv-cor-card:hover {
+    border-color: var(--a2-frame);
+}
+.iv-cor-card.open {
+    border-color: var(--accent-line);
+    background: var(--accent-weak);
+    box-shadow: none;
+}
+
+/* ── att-row head: lead → title → TYPE tag → meta → strength → chevron ── */
+.iv-cor-head {
+    color: var(--a2-text);
+    padding: 11px 14px;
+}
+.iv-cor-metric-lbl {
+    font-size: var(--a2-t-body);
+    font-weight: 500;
+    color: var(--a2-text-strong);
+}
+.iv-cor-link {
+    background: var(--a2-fill);
+    color: var(--a2-text3);
+}
+.iv-cor-logo {
+    background: var(--a2-fill);
+}
+.iv-cor-logo--init {
+    background: var(--a2-fill);
+    border-color: var(--a2-hairline);
+    color: var(--a2-text2);
+}
+
+/* TYPE tag — MEETING / TRANSCRIPT / MESSAGE / STATEMENT / FILE (app2 att-row__tag) */
+.iv-cor-typetag {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--a2-text3);
+    border: 1px solid var(--a2-hairline);
+    border-radius: var(--a2-r-xs);
+    padding: 2px 6px;
+    white-space: nowrap;
+}
+
+/* "by · when" meta, right before the chevron */
+.iv-cor-bywhen {
+    flex: none;
+    font-size: var(--a2-t-xs);
+    color: var(--a2-text3);
+    white-space: nowrap;
+}
+
+.iv-cor-chev {
+    color: var(--a2-text3);
+}
+
+/* strength — relationship band coloring via CSS vars, not hardcoded hex */
+.iv-cor-strength-lbl {
+    color: var(--a2-text3);
+}
+.iv-cor-strength-track {
+    background: var(--a2-fill2);
+}
+.iv-cor-band {
+    border-radius: var(--a2-r-xs);
+}
+.iv-cor-lag,
+.iv-cor-src-pill,
+.iv-cor-pending {
+    color: var(--a2-text3);
+}
+.iv-cor-src-pill {
+    border-color: var(--a2-hairline);
+    border-radius: var(--a2-r-xs);
+}
+
+/* strength-band semantic colors (strong=accent · moderate=warn · weak=text-3 · counter=danger) */
+.iv-band-strong { color: var(--accent); }
+.iv-band-moderate { color: var(--a2-warn); }
+.iv-band-weak { color: var(--a2-text3); }
+.iv-band-counter { color: var(--a2-danger); }
+
+.iv-cor-sum {
+    padding: 0 14px 12px 14px;
+    color: var(--a2-text2);
+}
+.iv-cor-card.open .iv-cor-sum {
+    color: var(--a2-text);
+}
+
+.iv-cor-body {
+    border-top-color: var(--a2-hairline);
+    padding: 14px;
+}
+.iv-cor-spark-wrap {
+    background: var(--a2-fill);
+    border-color: var(--a2-hairline);
+    border-radius: var(--a2-r-sm);
+}
+.iv-cor-sec-lbl {
+    color: var(--a2-text3);
+}
+.iv-cor-sec-body {
+    color: var(--a2-text);
+}
+.iv-cor-detail-row {
+    color: var(--a2-text2);
+}
+.iv-cor-cov {
+    color: var(--a2-text);
+}
+.iv-cor-ent {
+    color: var(--accent);
+    background: var(--accent-weak);
+    border-color: var(--accent-line);
+    border-radius: var(--a2-r-xs);
+}
+.iv-cor-foot {
+    border-top-color: var(--a2-hairline);
+}
+.iv-cor-tools-lbl {
+    color: var(--a2-text3);
+}
+.iv-cor-tool {
+    color: var(--a2-text2);
+    border-color: var(--a2-hairline);
+    background: var(--a2-over);
+    border-radius: var(--a2-r-xs);
+}
+.iv-cor-dl {
+    border-color: var(--a2-frame);
+    background: var(--a2-over);
+    color: var(--a2-text2);
+    border-radius: var(--a2-r-xs);
+}
+.iv-cor-dl:hover {
+    border-color: var(--a2-text3);
+    color: var(--a2-text);
+}
+.iv-cor-verdict {
+    border-radius: var(--a2-r-sm);
+}
+
+/* mark-as-evidence / off-topic / solution pill — accent-driven, token-based */
+.iv-cor-mark {
+    color: var(--accent);
+    background: var(--accent-weak);
+    border-color: var(--accent-line);
+    border-radius: var(--a2-r-xs);
+}
+.iv-cor-mark:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--accent) 16%, var(--a2-over));
+    border-color: var(--accent);
+}
+.iv-cor-marked {
+    color: var(--a2-success);
+}
+.iv-cor-unmark {
+    background: var(--a2-success-weak);
+    border-color: color-mix(in oklab, var(--a2-success) 35%, transparent);
+    border-radius: var(--a2-r-xs);
+}
+.iv-cor-unmark:hover:not(:disabled) {
+    color: var(--a2-danger);
+    background: var(--a2-danger-weak);
+    border-color: color-mix(in oklab, var(--a2-danger) 35%, transparent);
+}
+.iv-cor-offtopic {
+    color: var(--a2-text3);
+    border-color: var(--a2-hairline);
+    border-radius: var(--a2-r-xs);
+}
+.iv-cor-solpill {
+    color: var(--a2-text2);
+    border-color: var(--a2-hairline);
+    border-radius: var(--a2-r-xs);
+}
+.iv-cor-solpill.is-sol {
+    color: var(--a2-success);
+    border-color: color-mix(in oklab, var(--a2-success) 45%, transparent);
+    background: var(--a2-success-weak);
+}
+
+/* section bullets — rel/un/metric, token-driven */
+.iv-cor-sigbullet.rel {
+    background: var(--a2-success);
+    box-shadow: 0 0 0 3px var(--a2-success-weak);
+}
+.iv-cor-sigbullet.un {
+    background: var(--a2-text3);
+    box-shadow: 0 0 0 3px var(--a2-fill2);
+}
+.iv-cor-sigbullet.metric {
+    background: var(--a2-info);
+    box-shadow: 0 0 0 3px var(--a2-info-weak);
+}
+
+/* intro / empty / skeleton copy */
+.iv-cor-intro {
+    color: var(--a2-text2);
+}
+.iv-cor-intro b {
+    color: var(--a2-text-strong);
+}
+.iv-cor-intro-meta {
+    color: var(--a2-text3);
+}
+.iv-cor-empty-ic {
+    color: var(--a2-text3);
+    background: var(--a2-fill);
+    border-color: var(--a2-hairline);
+    border-radius: var(--a2-r-sm);
+}
+.iv-cor-empty-title {
+    font-family: var(--font-sans);
+    color: var(--a2-text-strong);
+}
+.iv-cor-empty p {
+    color: var(--a2-text3);
+}
+
+/* proceed banner — accent boxed block per the app2 language */
+.iv-cor-proceed {
+    border-color: var(--accent-line);
+    border-left-color: var(--accent);
+    border-radius: var(--a2-r-sm);
+    background: var(--accent-weak);
+}
+.iv-cor-proceed.done {
+    border-color: color-mix(in oklab, var(--a2-success) 35%, transparent);
+    border-left-color: var(--a2-success);
+    background: var(--a2-success-weak);
+}
+.iv-cor-proceed-title {
+    color: var(--a2-text-strong);
+}
+.iv-cor-proceed.done .iv-cor-proceed-title {
+    color: var(--a2-success);
+}
+.iv-cor-proceed-sub {
+    color: var(--a2-text2);
+}
+.iv-cor-proceed-sub b {
+    color: var(--a2-text-strong);
+}
+.iv-cor-proceed-btn {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-radius: var(--a2-r-sm);
+}
+
+@media (max-width: 720px) {
+    .iv-cor-sigsec-head {
+        flex-wrap: wrap;
+    }
+}

@@ -2260,7 +2260,7 @@ const DETAIL_TABS = [
 function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null }) {
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
-  const [tab, setTab] = useState(initialTab || "Identify"); // Overview is empty for now → open on Identify
+  const [tab, setTab] = useState(initialTab || "Overview"); // default to the Overview workspace pane (app2)
   const [openCluster, setOpenCluster] = useState(null); // expanded cluster → its records table
 
   useEffect(() => {
@@ -2268,7 +2268,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     setData(null);
     setErr(null);
     setOpenCluster(null);
-    setTab(initialTab || "Identify");
+    setTab(initialTab || "Overview");
     getInitiative(id)
       .then((it) => {
         if (live) setData(it);
@@ -2288,8 +2288,10 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
           activeTab={tab}
           onTabChange={setTab}
           onBack={onBack}
-          workspaceName={data?.product_name || ""}
-          initiativeId={id}
+          initiativeName={data?.name || "Initiative"}
+          stageIdx={STAGES.indexOf(normStage(data?.stage))}
+          conf={(data?.confidence_pct || 0) / 100}
+          signals={data?.signals_total || data?.signals || 0}
         />
         <div className="iv-detail-main">
           {err ? (
@@ -2305,7 +2307,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : openCluster ? (
             <>
-              <DetailHeader it={data} members={members} />
+              <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} />
               <ClusterRecordsView
                 iid={id}
                 cluster={openCluster}
@@ -2334,7 +2336,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : (
             <>
-              <DetailHeader it={data} members={members} />
+              <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} />
               <div className="iv-detail-body">
                 {tab === "Overview" && (
                   <OverviewTab data={data} members={members} onGoToTab={setTab} />
@@ -2379,87 +2381,107 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   );
 }
 
-function DetailHeader({ it, members }) {
+// app2 impact glyph — 3 signal bars, `on` count reads the magnitude at a glance.
+function ImpactBars({ impact }) {
+  const on = impact === "high" ? 3 : impact === "medium" ? 2 : 1;
+  return (
+    <span className={`iv-ms-bars iv-ms-bars--${impact || "medium"}`} aria-hidden="true">
+      {[1, 2, 3].map((i) => (
+        <i key={i} className={i <= on ? "on" : ""} />
+      ))}
+    </span>
+  );
+}
+
+// app2 phase ladder — 5 segments, done/current filled with the accent.
+function DhLadder({ stageIdx }) {
+  return (
+    <span className="iv-ladder" aria-hidden="true">
+      {[0, 1, 2, 3, 4].map((idx) => (
+        <i key={idx} className={idx < stageIdx ? "done" : idx === stageIdx ? "cur" : ""} />
+      ))}
+    </span>
+  );
+}
+
+function DetailHeader({ it, members, onBack, onGoToTab }) {
   const tm = TYPE_META[it.type] || TYPE_META.problem;
-  const sm = STAGE_META[normStage(it.stage)];
   const im = IMPACT_META[it.impact] || IMPACT_META.medium;
+  const stageIdx = STAGES.indexOf(normStage(it.stage));
+  const signals = it.signals_total || it.signals || 0;
+  const conf = (it.confidence_pct || 0) / 100;
+  const iniCode =
+    it.human_id || "INI-" + String(it.id || "").replace(/\D/g, "");
   return (
     <header className="iv-dh">
-      <div className="iv-dh-status">
-        {it.human_id ? (
-          <span className="iv-key" title="Initiative ID">
-            {it.human_id}
-          </span>
-        ) : null}
-        {it.product_name ? (
-          <span className="iv-product">
+      <div className="iv-dh-top">
+        <div className="iv-dh-title-col">
+          <button className="iv-dh-back" onClick={onBack} type="button">
+            <Ic k="back" size={13} />
+            <span>All initiatives</span>
+          </button>
+          <div className="iv-dh-name">{it.name}</div>
+          <div className="iv-dh-metastrip">
+            <span className="iv-ms-code">{iniCode}</span>
+            <span className="iv-ms-div" />
             <span
-              className="iv-product-dot"
-              style={{ background: colorFor(it.product_id || it.product_name) }}
-            />{" "}
-            <span>{it.product_name}</span>
-          </span>
-        ) : (
-          <span className="iv-muted iv-product">
-            <span
-              className="iv-product-dot"
-              style={{ background: "var(--ink-4)" }}
-            />{" "}
-            <span>Unknown product</span>
-          </span>
-        )}
-        <span className={`iv-pill iv-pill--${tm.tone}`}>{tm.label}</span>
-        <span
-          className="iv-stage"
-          style={{ color: sm.color, background: `${sm.color}16` }}
-        >
-          <span className="iv-dot" style={{ background: sm.color }} />{" "}
-          {sm.label}
-        </span>
-      </div>
-      <div className="iv-dh-row">
-        <h1 className="iv-dh-title">{it.name}</h1>
-        <div className="iv-dh-meta">
-          <span className="iv-impact">
-            <span className="iv-dot" style={{ background: im.color }} />{" "}
-            {im.label} impact
-          </span>
-          <ConfBar pct={it.confidence_pct} />
-          <span
-            className="iv-person"
-            title={it.owner?.name ? `Owner · ${it.owner.name}` : "Owner"}
-          >
-            <span className="iv-person-lbl">Owner</span>
-            <Avatar
-              name={it.owner?.name}
-              person={it.owner}
-              members={members}
-              size={28}
-            />
-          </span>
-          <span
-            className="iv-person"
-            title={
-              it.assignee?.name
-                ? `Assignee · ${it.assignee.name}`
-                : "Unassigned"
-            }
-          >
-            <span className="iv-person-lbl">Assignee</span>
-            {it.assignee?.name ? (
-              <Avatar
-                name={it.assignee.name}
-                person={it.assignee}
-                members={members}
-                size={28}
-              />
-            ) : (
+              className={`iv-ms-item iv-ms-type ${it.type === "opportunity" ? "is-opp" : "is-problem"}`}
+            >
+              <span className="iv-ms-tdot" />
+              {tm.label}
+            </span>
+            <span className="iv-ms-div" />
+            <span className="iv-ms-item iv-ms-product">
               <span
-                className="iv-avatar iv-avatar--empty"
-                style={{ width: 28, height: 28 }}
-              ></span>
-            )}
-          </span>
+                className="iv-ms-pdot"
+                style={{ background: colorFor(it.product_id || it.product_name || "?") }}
+              />
+              {it.product_name || "Unknown product"}
+            </span>
+            <span className="iv-ms-div" />
+            <span className={`iv-ms-item iv-ms-impact iv-ms-impact--${it.impact || "medium"}`}>
+              <ImpactBars impact={it.impact} />
+              {im.label} impact
+            </span>
+            {it.owner?.name ? (
+              <>
+                <span className="iv-ms-div" />
+                <span
+                  className="iv-ms-owner"
+                  title={`Owner · ${it.owner.name}`}
+                >
+                  <Avatar name={it.owner.name} person={it.owner} members={members} size={22} />
+                  <span className="iv-ms-owner-txt">
+                    <span className="iv-ms-owner-k">Owner</span>
+                    <span className="iv-ms-owner-n">{it.owner.name}</span>
+                  </span>
+                </span>
+              </>
+            ) : null}
+          </div>
+        </div>
+        <div className="iv-dh-stats">
+          <button
+            className="iv-dstat iv-dstat--link"
+            type="button"
+            title="Open these signals in Data"
+            onClick={() => onGoToTab && onGoToTab("Identify")}
+          >
+            <span className="iv-dstat-l">
+              Signals <Ic k="arrowR" size={10} />
+            </span>
+            <span className="iv-dstat-v">{signals.toLocaleString()}</span>
+          </button>
+          <div className="iv-dstat">
+            <span className="iv-dstat-l">Confidence</span>
+            <span className="iv-dstat-v iv-dstat-v--accent">{conf.toFixed(2)}</span>
+          </div>
+          <div className="iv-dstat">
+            <span className="iv-dstat-l">Phase</span>
+            <span className="iv-dstat-v iv-dstat-v--ladder">
+              <DhLadder stageIdx={stageIdx} />
+            </span>
+          </div>
         </div>
       </div>
     </header>
@@ -3370,8 +3392,9 @@ function OverviewTab({ data, members, onGoToTab }) {
       <div className="iv-ov-grid">
         {/* ── Left column ── */}
         <div className="iv-ov-main">
-          {/* THE PROBLEM */}
-          <div className="iv-ov-block">
+          <div className="iv-ov-blockcard">
+            {/* THE PROBLEM */}
+            <div className="iv-ov-block">
             <div className="iv-ov-block-head">
               <span className="iv-eyebrow">THE PROBLEM</span>
               <span className="iv-ov-block-sub">What we're solving</span>
@@ -3438,6 +3461,7 @@ function OverviewTab({ data, members, onGoToTab }) {
               </div>
             </div>
           </div>
+          </div>{/* /iv-ov-blockcard */}
 
           {/* Action buttons */}
           <div className="iv-ov-cta">
