@@ -85,80 +85,95 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
   const pipelines = data?.pipelines_live ?? 0;
 
   return (
-    <div >
-      <div >
-        {/* ── Header ── */}
-        <div >
-          <div >
-            <div ><span   />{dateLabel} · {pipelines} {pipelines === 1 ? 'pipeline' : 'pipelines'} live</div>
-            <h1>Good {greeting}, {firstName}</h1>
-          </div>
-          <div >
-            <span  role="tablist" aria-label="Time range">
-              {RANGES.map(([val, lbl]) => (
-                <button key={val} 
-                        onClick={() => setRange(val)} role="tab" aria-selected={range === val}>{lbl}</button>
-              ))}
-            </span>
-            <IconButton variant="ghost" size="sm"
-                        icon={refreshing ? <Spinner /> : 'refresh'}
-                        title="Refresh" onClick={() => load({ silent: true, manual: true })} />
-            <Button variant="accent" pill icon="plus" onClick={() => nav('integrations')}>New run</Button>
-          </div>
+    <div className="view__pad view__pad--wide">
+      {/* ── Header ── */}
+      <div className="phead">
+        <div className="phead__title">
+          <div className="eyebrow"><span className="dot dot--accent" style={{ marginRight: 6 }} />{dateLabel} · {pipelines} {pipelines === 1 ? 'pipeline' : 'pipelines'} live</div>
+          <h1>Good {greeting}, {firstName}</h1>
         </div>
-
-        {error ? (
-          <div >
-            <Icon name="flag" size={18} />
-            <div><b>Couldn’t load the dashboard.</b><div >{error}</div></div>
-            <Button size="sm" onClick={() => load()}>Try again</Button>
-          </div>
-        ) : (
-          <>
-            {/* ── KPI strip (one hairline frame, hero = orange) ── */}
-            <KPIs>
-              <Kpi label="Signals" value={loading ? '' : fmtBig(k.signals?.value)}
-                   accent sub={<span >{k.signals?.source === 'raw' ? 'synced records' : 'in the graph'}</span>}
-                   onClick={() => nav('data')} loading={loading} />
-              <Kpi label="Active runs" value={loading ? '' : pad2(k.active_runs?.value)}
-                   sub={<span ><span  />live</span>}
-                   onClick={() => nav('integrations')} loading={loading} />
-              <Kpi label="Confidence" value={loading ? '' : (k.confidence?.value ?? 0).toFixed(2)}
-                   sub={<span >{`${k.confidence?.n || 0} tracked`}</span>}
-                   onClick={() => nav('initiatives')} loading={loading} />
-              <Kpi label="Escalations" value={loading ? '' : String(k.escalations?.value ?? 0)}
-                   sub={<span >need attention</span>} onClick={() => nav('initiatives')} loading={loading} />
-              <Kpi label="Decision-ready" value={loading ? '' : pad2(k.decision_ready?.value)}
-                   sub={<span >{`of ${k.decision_ready?.total ?? 0}`}</span>}
-                   onClick={() => nav('initiatives')} loading={loading} />
-            </KPIs>
-
-            {/* ── Throughput + Recent activity ── */}
-            <div >
-              <Throughput series={data?.throughput} loading={loading} />
-              <ActivityCard items={data?.activity} q={actq} setQ={setActq} loading={loading} onAll={() => nav('activity')} />
-            </div>
-
-            {/* ── Decision-ready · Sources · Where time goes ── */}
-            <div >
-              <DecisionReady items={data?.decision_ready_list} loading={loading} onOpen={onOpenInitiative} onAll={() => nav('initiatives')} />
-              <Sources items={data?.sources} loading={loading} onAll={() => nav('integrations')} />
-              <TimeGoes items={data?.time_allocation} loading={loading} onAll={() => nav('initiatives')} />
-            </div>
-          </>
-        )}
+        <div className="row gap2">
+          <span className="seg seg--box" role="tablist" aria-label="Time range">
+            {RANGES.map(([val, lbl]) => (
+              <button
+                key={val}
+                className={`seg__item${range === val ? ' seg__item--active' : ''}`}
+                onClick={() => setRange(val)}
+                role="tab"
+                aria-selected={range === val}
+              >
+                {lbl}
+              </button>
+            ))}
+          </span>
+          <IconButton
+            variant="ghost"
+            size="sm"
+            title="Refresh"
+            onClick={() => load({ silent: true, manual: true })}
+          >
+            {refreshing ? <Spinner /> : <Icon name="refresh" size={15} />}
+          </IconButton>
+          <Button variant="accent" pill onClick={() => nav('integrations')}>
+            <Icon name="plus" size={14} />New run
+          </Button>
+        </div>
       </div>
+
+      {error ? (
+        <div className="card card--pad row gap3" style={{ alignItems: 'center' }}>
+          <Icon name="flag" size={18} />
+          <div className="grow">
+            <b>Couldn&rsquo;t load the dashboard.</b>
+            <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>{error}</div>
+          </div>
+          <Button size="sm" onClick={() => load()}>Try again</Button>
+        </div>
+      ) : (
+        <>
+          {/* ── KPI strip (one hairline frame, hero = orange) ── */}
+          <KPIs>
+            <Kpi label="Signals" value={loading ? '' : fmtBig(k.signals?.value)}
+                 accent sub={<span className="faint mono" style={{ fontSize: 9 }}>{k.signals?.source === 'raw' ? 'synced records' : 'in the graph'}</span>}
+                 onClick={() => nav('data')} loading={loading} />
+            <Kpi label="Active runs" value={loading ? '' : pad2(k.active_runs?.value)}
+                 sub={<span className="status" style={{ fontSize: 'var(--t-2xs)' }}><span className="dot dot--accent" />live</span>}
+                 onClick={() => nav('integrations')} loading={loading} />
+            <Kpi label="Confidence" value={loading ? '' : (k.confidence?.value ?? 0).toFixed(2)}
+                 sub={<span className="faint mono" style={{ fontSize: 9 }}>{`${k.confidence?.n || 0} tracked`}</span>}
+                 onClick={() => nav('initiatives')} loading={loading} />
+            <Kpi label="Escalations" value={loading ? '' : String(k.escalations?.value ?? 0)}
+                 sub={<span className="faint mono" style={{ fontSize: 9 }}>need attention</span>} onClick={() => nav('initiatives')} loading={loading} />
+            <Kpi label="Decision-ready" value={loading ? '' : pad2(k.decision_ready?.value)}
+                 sub={<span className="faint mono" style={{ fontSize: 9 }}>{`of ${k.decision_ready?.total ?? 0}`}</span>}
+                 onClick={() => nav('initiatives')} loading={loading} />
+          </KPIs>
+
+          {/* ── Throughput + Recent activity ── */}
+          <div className="dash-grid">
+            <Throughput series={data?.throughput} loading={loading} />
+            <ActivityCard items={data?.activity} q={actq} setQ={setActq} loading={loading} onAll={() => nav('activity')} />
+          </div>
+
+          {/* ── Decision-ready · Sources · Where time goes ── */}
+          <div className="dash-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+            <DecisionReady items={data?.decision_ready_list} loading={loading} onOpen={onOpenInitiative} onAll={() => nav('initiatives')} />
+            <Sources items={data?.sources} loading={loading} onAll={() => nav('integrations')} />
+            <TimeGoes items={data?.time_allocation} loading={loading} onAll={() => nav('initiatives')} />
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
 // tiny spinning refresh glyph
-function Spinner() { return <Icon name="refresh" size={13}  />; }
+function Spinner() { return <Icon name="refresh" size={13} className="spin" />; }
 
 function Kpi({ label, value, sub, accent, onClick, loading }) {
   return (
     <KPI
-      
+      className="kpi"
       label={<>{label} <Icon name="arrowR" size={11} /></>}
       accent={accent}
       value={loading ? <Skeleton width={72} height={26} /> : value}
@@ -167,7 +182,7 @@ function Kpi({ label, value, sub, accent, onClick, loading }) {
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick && onClick(); } }}
-      
+      style={{ cursor: 'pointer' }}
     />
   );
 }
@@ -178,33 +193,35 @@ function Throughput({ series, loading }) {
   const max = Math.max(1, ...s.map((c) => Math.max(c.processed, c.baseline)));
   const empty = !loading && s.length > 0 && s.every((c) => c.processed === 0);
   return (
-    <section >
-      <div  >
-        <div  ><h3>Throughput</h3></div>
-        <div >
-          <span ><span  />processed</span>
-          <span ><span  />baseline</span>
+    <section className="card card--pad">
+      <div className="row between" style={{ marginBottom: 6 }}>
+        <div className="block__head" style={{ margin: 0 }}><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Throughput</h3></div>
+        <div className="row gap3">
+          <span className="status" style={{ fontSize: 'var(--t-xs)' }}><span className="dot dot--accent" />processed</span>
+          <span className="status" style={{ fontSize: 'var(--t-xs)' }}><span className="dot" style={{ background: 'var(--fill-2)' }} />baseline</span>
         </div>
       </div>
       {loading ? (
-        <div >{[...Array(7)].map((_, i) => <span key={i}   />)}</div>
+        <div className="row gap2" style={{ alignItems: 'flex-end', height: 124 }}>
+          {[...Array(7)].map((_, i) => <Skeleton key={i} width={24} height={40 + (i % 3) * 20} />)}
+        </div>
       ) : (
-        <div  role="img" aria-label="Throughput by period">
+        <div className="barchart" role="img" aria-label="Throughput by period">
           {s.map((c, i) => {
             const ph = Math.max(3, (c.processed / max) * 100);
             const bh = c.processed > 0 ? Math.min(100, (c.baseline / c.processed) * 100) : 0;
             return (
-              <div  key={i} title={`${c.w}: ${c.processed} processed · ${c.baseline} baseline`}>
-                <div  >
-                  <div   />
-                  <div   />
+              <div className="barchart__col" key={i} title={`${c.w}: ${c.processed} processed · ${c.baseline} baseline`}>
+                <div className="barchart__stack" style={{ height: `${ph}%` }}>
+                  <div className="barchart__seg" style={{ height: `${bh}%`, background: 'var(--fill-2)' }} />
+                  <div className="barchart__seg" style={{ height: `${100 - bh}%`, background: 'var(--accent)' }} />
                 </div>
-                <span >{c.w}</span>
+                <span className="barchart__x">{c.w}</span>
               </div>
             );
           })}
-          {empty && <div >No activity in this range yet</div>}
-          {s.length === 0 && <div >No data yet</div>}
+          {empty && <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>No activity in this range yet</p>}
+          {s.length === 0 && <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>No data yet</p>}
         </div>
       )}
     </section>
@@ -217,29 +234,38 @@ function ActivityCard({ items, q, setQ, loading, onAll }) {
   const ql = (q || '').toLowerCase();
   const filtered = list.filter((a) => !ql || (a.title + ' ' + (a.detail || '')).toLowerCase().includes(ql));
   return (
-    <section >
-      <div  >
-        <div  ><h3>Recent activity</h3></div>
-        <Search  value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter activity…" />
+    <section className="card card--pad">
+      <div className="row between" style={{ marginBottom: 8 }}>
+        <div className="block__head" style={{ margin: 0 }}><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Recent activity</h3></div>
+        <Search
+          style={{ maxWidth: 170 }}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Filter activity…"
+        />
       </div>
       {loading ? (
-        <div>{[...Array(5)].map((_, i) => <Skeleton key={i} height={28}  />)}</div>
+        <div>{[...Array(5)].map((_, i) => <Skeleton key={i} height={28} style={{ marginBottom: 6 }} />)}</div>
       ) : filtered.length ? (
         <div>
           {filtered.map((a) => (
-            <div  key={a.id}>
-              <span   />
-              <div >
-                <div >{a.title}</div>
-                {a.detail && <div  >{a.detail}</div>}
+            <div className="actfeed__row" key={a.id}>
+              <span className={`dot${a.dot ? ` dot--${a.dot}` : ''}`} style={{ marginTop: 5 }} />
+              <div className="grow">
+                <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text)' }}>{a.title}</div>
+                {a.detail && <div className="actfeed__when">{a.detail}</div>}
               </div>
-              <span >{relTime(a.ts)}</span>
+              <span className="actfeed__when">{relTime(a.ts)}</span>
             </div>
           ))}
-          <button  onClick={onAll}>View all activity<Icon name="arrowR" size={13} /></button>
+          <button className="row gap1" onClick={onAll} style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', padding: '8px 2px 0', cursor: 'pointer' }}>
+            View all activity<Icon name="arrowR" size={13} />
+          </button>
         </div>
       ) : (
-        <div >{list.length ? 'No matching activity.' : 'No activity yet — as your team works, it shows up here.'}</div>
+        <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>
+          {list.length ? 'No matching activity.' : 'No activity yet — as your team works, it shows up here.'}
+        </p>
       )}
     </section>
   );
@@ -249,23 +275,29 @@ function ActivityCard({ items, q, setQ, loading, onAll }) {
 function DecisionReady({ items, loading, onOpen, onAll }) {
   const list = items || [];
   return (
-    <section >
-      <div  ><h3>Decision-ready initiatives</h3></div>
+    <section className="card card--pad">
+      <div className="block__head" style={{ marginBottom: 6 }}><h3 style={{ fontSize: 'var(--t-body)' }}>Decision-ready initiatives</h3></div>
       {loading ? (
-        <div>{[...Array(3)].map((_, i) => <Skeleton key={i} height={30}  />)}</div>
+        <div>{[...Array(3)].map((_, i) => <Skeleton key={i} height={30} style={{ marginBottom: 6 }} />)}</div>
       ) : list.length ? (
         <div>
           {list.map((it) => (
-            <button  key={it.id} onClick={() => (onOpen ? onOpen(it.id) : null)} type="button">
-              <span >{it.name || 'Untitled initiative'}</span>
-              <span  >
+            <button
+              className="row between"
+              key={it.id}
+              onClick={() => (onOpen ? onOpen(it.id) : null)}
+              type="button"
+              style={{ width: '100%', padding: '8px 0', borderBottom: '1px solid var(--hairline)', cursor: 'pointer', background: 'none', border: 'none', borderBottomStyle: 'solid' }}
+            >
+              <span style={{ fontSize: 'var(--t-sm)', color: 'var(--text)' }}>{it.name || 'Untitled initiative'}</span>
+              <span className="ini-conf__n ini-conf__n--ready" style={{ fontSize: 13 }}>
                 {(it.confidence_pct / 100).toFixed(2)}
               </span>
             </button>
           ))}
         </div>
       ) : (
-        <div >No decision-ready initiatives yet.</div>
+        <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>No decision-ready initiatives yet.</p>
       )}
     </section>
   );
@@ -275,26 +307,32 @@ function DecisionReady({ items, loading, onOpen, onAll }) {
 function Sources({ items, loading, onAll }) {
   const list = items || [];
   const LABEL = { healthy: 'healthy', syncing: 'syncing', error: 'error', idle: 'idle' };
-  const DOT = { healthy: 'success', syncing: 'accent', error: 'danger', idle: 'muted' };
+  const DOT = { healthy: 'success', syncing: 'warn', error: 'danger', idle: 'muted' };
   return (
-    <section >
-      <div  ><h3>Source sync health</h3></div>
+    <section className="card card--pad">
+      <div className="block__head" style={{ marginBottom: 6 }}><h3 style={{ fontSize: 'var(--t-body)' }}>Source sync health</h3></div>
       {loading ? (
-        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={28}  />)}</div>
+        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={28} style={{ marginBottom: 6 }} />)}</div>
       ) : list.length ? (
         <div>
           {list.map((s) => (
-            <div  key={s.slug}>
-              <span  ><BrandLogo name={s.slug} size={16} />{s.name}</span>
-              <span >
-                <span  />
+            <div className="row between" key={s.slug} style={{ padding: '8px 0', borderBottom: '1px solid var(--hairline)' }}>
+              <span className="row gap2" style={{ fontSize: 'var(--t-sm)' }}><BrandLogo name={s.slug} size={16} />{s.name}</span>
+              <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
+                <span className={`dot dot--${DOT[s.status] || 'muted'}`} />
                 {LABEL[s.status] || s.status}
               </span>
             </div>
           ))}
         </div>
       ) : (
-        <button  onClick={onAll}>No sources connected — connect one →</button>
+        <button
+          className="faint"
+          onClick={onAll}
+          style={{ fontSize: 'var(--t-xs)', padding: '12px 2px', cursor: 'pointer', background: 'none', border: 'none', textAlign: 'left' }}
+        >
+          No sources connected — connect one →
+        </button>
       )}
     </section>
   );
@@ -304,23 +342,23 @@ function Sources({ items, loading, onAll }) {
 function TimeGoes({ items, loading, onAll }) {
   const list = items || [];
   return (
-    <section >
-      <div  ><h3>Where time goes</h3></div>
+    <section className="card card--pad">
+      <div className="block__head" style={{ marginBottom: 6 }}><h3 style={{ fontSize: 'var(--t-body)' }}>Where time goes</h3></div>
       {loading ? (
-        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={26}  />)}</div>
+        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={26} style={{ marginBottom: 8 }} />)}</div>
       ) : list.length ? (
-        <div >
+        <div style={{ padding: '6px 0' }}>
           {list.map((t, i) => (
-            <div  key={t.label}>
-              <div  >
-                <span>{t.label}</span><span >{t.pct}%</span>
+            <div key={t.label} style={{ marginBottom: 9 }}>
+              <div className="row between" style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', marginBottom: 3 }}>
+                <span>{t.label}</span><span className="mono">{t.pct}%</span>
               </div>
-              <div ><span   /></div>
+              <div className="bar"><span className="bar__fill" style={{ width: `${t.pct}%`, background: i === 0 ? 'var(--accent)' : 'var(--fill-2)' }} /></div>
             </div>
           ))}
         </div>
       ) : (
-        <div >No active initiatives to allocate yet.</div>
+        <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>No active initiatives to allocate yet.</p>
       )}
     </section>
   );

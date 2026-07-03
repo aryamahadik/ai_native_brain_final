@@ -55,14 +55,14 @@ export default function LaunchesPage({ onOpenInitiative }) {
   const doLock = useCallback((m) => {
     setBusyId(m.initiative_id);
     lockMeasure(m.initiative_id)
-      .then(() => { toast(`Now tracking “${m.label}”`, { type: 'success' }); return load(true); })
+      .then(() => { toast(`Now tracking "${m.label}"`, { type: 'success' }); return load(true); })
       .catch((e) => toast(e.message || 'Could not lock the metric', { type: 'error' }))
       .finally(() => setBusyId(null));
   }, [load]);
 
   const doRead = useCallback((m) => {
     setBusyId(m.initiative_id);
-    toast(`Measuring “${m.label}” over the current window…`);
+    toast(`Measuring "${m.label}" over the current window…`);
     takeMeasureReading(m.initiative_id, { current: true })
       .then((r) => { toast(`Reading recorded · ${r?.reading?.value_display ?? ''}`.trim(), { type: 'success' }); return load(true); })
       .catch((e) => toast(e.message || 'Could not take a reading', { type: 'error' }))
@@ -79,10 +79,21 @@ export default function LaunchesPage({ onOpenInitiative }) {
 
   if (data === null) {
     return (
-      <div >
-        <div >
-          <Skeleton  />
-          <Skeleton  />
+      <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
+        <LaunchesSubnav
+          counts={{}}
+          filters={filters}
+          onOutcome={() => {}}
+          onOwner={() => {}}
+          onImpact={() => {}}
+          onProduct={() => {}}
+          onClear={() => {}}
+        />
+        <div className="view">
+          <div className="view__pad view__pad--wide">
+            <Skeleton height={22} width={220} style={{ marginBottom: 10 }} />
+            <Skeleton height={80} />
+          </div>
         </div>
       </div>
     );
@@ -99,148 +110,148 @@ export default function LaunchesPage({ onOpenInitiative }) {
   ];
 
   return (
-    <div >
-      <div >
-        <LaunchesSubnav
-          counts={counts}
-          byOwner={data.by_owner || []}
-          byImpact={data.by_impact || []}
-          byProduct={data.by_product || []}
-          filters={filters}
-          onOutcome={(v) => setFilters((f) => ({ ...f, outcome: v }))}
-          onOwner={(o) => setFilters((f) => ({ ...f, owner: f.owner === o ? 'all' : o }))}
-          onImpact={(im) => setFilters((f) => ({ ...f, impact: f.impact === im ? 'all' : im }))}
-          onProduct={(p) => setFilters((f) => ({ ...f, product: f.product === p ? 'all' : p }))}
-          onClear={() => setFilters((f) => ({ ...f, product: 'all', owner: 'all', impact: 'all' }))}
-        />
+    <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
+      <LaunchesSubnav
+        counts={counts}
+        byOwner={data.by_owner || []}
+        byImpact={data.by_impact || []}
+        byProduct={data.by_product || []}
+        filters={filters}
+        onOutcome={(v) => setFilters((f) => ({ ...f, outcome: v }))}
+        onOwner={(o) => setFilters((f) => ({ ...f, owner: f.owner === o ? 'all' : o }))}
+        onImpact={(im) => setFilters((f) => ({ ...f, impact: f.impact === im ? 'all' : im }))}
+        onProduct={(p) => setFilters((f) => ({ ...f, product: f.product === p ? 'all' : p }))}
+        onClear={() => setFilters((f) => ({ ...f, product: 'all', owner: 'all', impact: 'all' }))}
+      />
 
-        <div >
-          <div >
-            <div >
-              <div >
-                <div >POST-SHIP OUTCOMES</div>
-                <h1>Launches</h1>
-                <div >
-                  <span >{counts.all || 0}</span>
-                  <span>tracked metric{counts.all === 1 ? '' : 's'}</span>
-                  <span>·</span>
-                  <span>from {data.initiative_count || 0} initiative{data.initiative_count === 1 ? '' : 's'}</span>
-                  {counts.regressing > 0 && (
-                    <>
-                      <span>·</span>
-                      <span >{counts.regressing} regressing</span>
-                    </>
-                  )}
-                  {counts.candidates > 0 && (
-                    <>
-                      <span>·</span>
-                      <span >{counts.candidates} ready to track</span>
-                    </>
-                  )}
-                </div>
+      <div className="view">
+        <div className="view__pad view__pad--wide">
+          <div className="phead">
+            <div className="phead__title">
+              <div className="eyebrow">POST-SHIP OUTCOMES</div>
+              <h1>Launches</h1>
+              <div className="phead__sub">
+                <span className="num">{counts.all || 0}</span>
+                <span>tracked metric{counts.all === 1 ? '' : 's'}</span>
+                <span>·</span>
+                <span>from {data.initiative_count || 0} initiative{data.initiative_count === 1 ? '' : 's'}</span>
+                {counts.regressing > 0 && (
+                  <>
+                    <span>·</span>
+                    <span style={{ color: 'var(--danger)' }}>{counts.regressing} regressing</span>
+                  </>
+                )}
+                {counts.candidates > 0 && (
+                  <>
+                    <span>·</span>
+                    <span style={{ color: 'var(--text-3)' }}>{counts.candidates} ready to track</span>
+                  </>
+                )}
               </div>
-              <span >
+            </div>
+            <div className="row gap2">
+              <span className="seg seg--box">
                 {SEG.map(([k, label, n]) => (
                   <button
                     key={k}
                     type="button"
-                    
+                    className={`seg__item${filters.outcome === k ? ' seg__item--active' : ''}`}
                     onClick={() => setFilters((f) => ({ ...f, outcome: k }))}
                   >
-                    {label} <span >{n}</span>
+                    {label} <span className="seg__n">{n}</span>
                   </button>
                 ))}
               </span>
             </div>
-
-            {ctxChips.length > 0 && (
-              <div >
-                <span  >
-                  <Icon name="filter" size={14} />
-                  {ctxChips.map((c, i) => (
-                    <span key={c.kind} >
-                      {i > 0 && <span >·</span>}
-                      <span  >
-                        {c.kind === 'owner' ? 'Owner' : c.kind === 'product' ? 'Product' : 'Impact'}
-                      </span>
-                      {c.kind === 'owner' && (
-                        <RealAvatar id={c.avatar?.avatar} seed={c.label} size={18} rounded  />
-                      )}
-                      <b >{c.label}</b>
-                    </span>
-                  ))}
-                </span>
-                <Button variant="ghost" size="sm" onClick={() => setFilters((f) => ({ ...f, product: 'all', owner: 'all', impact: 'all' }))}>
-                  Clear
-                </Button>
-              </div>
-            )}
-
-            {error && (
-              <div
-                role="alert"
-                
-                
-              >
-                {error}
-              </div>
-            )}
-
-            {!anyContent ? (
-              <EmptyState icon="rocket" title="No outcome metrics yet">
-                Every investigation derives a North-Star metric for the initiative it creates. Open an initiative&apos;s Measure tab and lock its metric — post-ship readings then appear here as improving / regressing outcome graphs.
-              </EmptyState>
-            ) : (
-              <>
-                {!candidateOnlyLane && (
-                  shownTracked.length > 0 ? (
-                    <div >
-                      {shownTracked.map((m) => (
-                        <MeasureGraphCard
-                          key={m.initiative_id}
-                          graph={m}
-                          initiative={toInit(m)}
-                          showFrom
-                          busy={busyId === m.initiative_id}
-                          onRead={doRead}
-                          onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <EmptyState icon="filter" title="No tracked metrics match this filter">
-                      Adjust the filters, or lock a candidate below to start tracking it.
-                    </EmptyState>
-                  )
-                )}
-
-                {showCandidateStrip && shownCandidates.length > 0 && (
-                  <section >
-                    <div
-                      
-                      
-                    >
-                      <span >READY TO TRACK</span>
-                      <span  >Derived metrics awaiting a lock — locking sets the baseline and starts the outcome graph.</span>
-                    </div>
-                    <div >
-                      {shownCandidates.map((m) => (
-                        <MeasureGraphCard
-                          key={m.initiative_id}
-                          graph={m}
-                          initiative={toInit(m)}
-                          showFrom
-                          busy={busyId === m.initiative_id}
-                          onLock={doLock}
-                          onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                )}
-              </>
-            )}
           </div>
+
+          {ctxChips.length > 0 && (
+            <div className="ctxbar">
+              <span className="row gap2">
+                <Icon name="filter" size={14} />
+                {ctxChips.map((c, i) => (
+                  <span key={c.kind} className="row gap2">
+                    {i > 0 && <span className="faint">·</span>}
+                    <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
+                      {c.kind === 'owner' ? 'Owner' : c.kind === 'product' ? 'Product' : 'Impact'}
+                    </span>
+                    {c.kind === 'owner' && (
+                      <RealAvatar id={c.avatar?.avatar} seed={c.label} size={18} rounded />
+                    )}
+                    <b className="strong">{c.label}</b>
+                  </span>
+                ))}
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => setFilters((f) => ({ ...f, product: 'all', owner: 'all', impact: 'all' }))}>
+                Clear
+              </Button>
+            </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="chip"
+              style={{ marginBottom: 12, color: 'var(--danger)', borderColor: 'var(--danger)' }}
+            >
+              {error}
+            </div>
+          )}
+
+          {!anyContent ? (
+            <EmptyState icon="rocket" title="No outcome metrics yet">
+              Every investigation derives a North-Star metric for the initiative it creates. Open an initiative&apos;s Measure tab and lock its metric — post-ship readings then appear here as improving / regressing outcome graphs.
+            </EmptyState>
+          ) : (
+            <>
+              {!candidateOnlyLane && (
+                shownTracked.length > 0 ? (
+                  <div className="lgrid">
+                    {shownTracked.map((m) => (
+                      <MeasureGraphCard
+                        key={m.initiative_id}
+                        graph={m}
+                        initiative={toInit(m)}
+                        showFrom
+                        busy={busyId === m.initiative_id}
+                        onRead={doRead}
+                        onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <EmptyState icon="filter" title="No tracked metrics match this filter">
+                    Adjust the filters, or lock a candidate below to start tracking it.
+                  </EmptyState>
+                )
+              )}
+
+              {showCandidateStrip && shownCandidates.length > 0 && (
+                <section style={{ marginTop: 28 }}>
+                  <div
+                    className="row between"
+                    style={{ marginBottom: 10, alignItems: 'baseline' }}
+                  >
+                    <span className="eyebrow">READY TO TRACK</span>
+                    <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Derived metrics awaiting a lock — locking sets the baseline and starts the outcome graph.</span>
+                  </div>
+                  <div className="lgrid">
+                    {shownCandidates.map((m) => (
+                      <MeasureGraphCard
+                        key={m.initiative_id}
+                        graph={m}
+                        initiative={toInit(m)}
+                        showFrom
+                        busy={busyId === m.initiative_id}
+                        onLock={doLock}
+                        onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>

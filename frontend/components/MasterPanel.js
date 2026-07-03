@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Avatar } from '@/lib/avatars';
+import { Icon } from '@/components/atmos-ui';
 import StatusDot from '@/components/StatusDot';
 import { confirmDialog } from '@/lib/notify';
 import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS,
@@ -18,33 +19,34 @@ const STATUS_EMOJI = ['💬', '🎯', '☕', '🍽️', '🏠', '🌴', '🤒', 
 // Grouped primary navigation (Pinned · Work · Knowledge · Setup). Items whose id maps to a
 // built page (chat · data · integrations) route there; every other
 // item renders a "coming soon" placeholder (see app/page.js). Order/labels mirror the design.
+// Icon ids map onto the shared atmos-ui <Icon/> glyph set (spark/home/inbox/grid/star/…).
 export const NAV_GROUPS = [
   { title: 'Pinned', items: [
-    { id: 'chat',         label: 'Chat',              icon: 'i-spark' },
-    { id: 'dashboard',    label: 'Dashboard',         icon: 'i-home' },
-    { id: 'tasks',        label: 'My tasks',          icon: 'i-check' },
-    { id: 'inbox',        label: 'Inbox',             icon: 'i-inbox', badge: true },
+    { id: 'chat',         label: 'Chat',              icon: 'spark' },
+    { id: 'dashboard',    label: 'Dashboard',         icon: 'home' },
+    { id: 'tasks',        label: 'My tasks',          icon: 'check' },
+    { id: 'inbox',        label: 'Inbox',             icon: 'inbox', badge: true },
   ] },
   { title: 'Work', items: [
-    { id: 'products',     label: 'Products',          icon: 'i-grid' },
-    { id: 'initiatives',  label: 'Initiatives',       icon: 'i-star' },
-    { id: 'launches',     label: 'Launches',          icon: 'i-rocket' },
-    { id: 'livechat',     label: 'Live chat',         icon: 'i-users' },
-    { id: 'pages',        label: 'Pages',             icon: 'i-file' },
-    { id: 'calendar',     label: 'Calendar',          icon: 'i-calendar' },
+    { id: 'products',     label: 'Products',          icon: 'grid' },
+    { id: 'initiatives',  label: 'Initiatives',       icon: 'star' },
+    { id: 'launches',     label: 'Launches',          icon: 'rocket' },
+    { id: 'livechat',     label: 'Live chat',         icon: 'users' },
+    { id: 'pages',        label: 'Pages',             icon: 'file' },
+    { id: 'calendar',     label: 'Calendar',          icon: 'calendar' },
   ] },
   { title: 'Knowledge', items: [
-    { id: 'data',         label: 'Data',              icon: 'i-db' },
-    { id: 'reports',      label: 'Reports',           icon: 'i-chart' },
+    { id: 'data',         label: 'Data',              icon: 'db' },
+    { id: 'reports',      label: 'Reports',           icon: 'chart' },
   ] },
   { title: 'Setup', items: [
-    { id: 'team',         label: 'Team',              icon: 'i-users' },
-    { id: 'activity',     label: 'Activity log',      icon: 'i-bolt' },
-    { id: 'integrations', label: 'Integrations',      icon: 'i-link' },
-    { id: 'storage',      label: 'Storage',           icon: 'i-folder' },
-    { id: 'billing',      label: 'Billing',           icon: 'i-card' },
-    { id: 'settings',     label: 'Settings',          icon: 'i-sliders' },
-    { id: 'help',         label: 'Help & docs',       icon: 'i-help' },
+    { id: 'team',         label: 'Team',              icon: 'team' },
+    { id: 'activity',     label: 'Activity log',      icon: 'activity' },
+    { id: 'integrations', label: 'Integrations',      icon: 'plug' },
+    { id: 'storage',      label: 'Storage',           icon: 'archive' },
+    { id: 'billing',      label: 'Billing',           icon: 'card' },
+    { id: 'settings',     label: 'Settings',          icon: 'settings' },
+    { id: 'help',         label: 'Help & docs',       icon: 'help' },
   ] },
 ];
 
@@ -143,108 +145,115 @@ export default function MasterPanel({
 
   const roleLabel = activeRole === 'owner' ? 'Owner' : activeRole === 'admin' ? 'Admin' : 'Member';
 
+  // Collapse is normally driven by an ancestor `.app[data-collapsed="1"]` selector (app3 shell); this
+  // component owns its own root, so the same widths/visibility are applied inline when collapsed —
+  // same visual contract, self-contained.
+  const railStyle = collapsed ? { width: 64 } : undefined;
+  const hideWhenCollapsed = collapsed ? { display: 'none' } : undefined;
+
   return (
-    <nav  aria-label="Primary">
+    <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'} style={railStyle}>
       {/* Brand lockup — atmos brand mark (accent square, the one sanctioned accent here) + wordmark */}
-      <div >
-        <div >
-          <div ><i /></div>
-          <span >Atmosphor</span>
-        </div>
+      <div className="brand" style={collapsed ? { justifyContent: 'center', padding: '16px 0 14px' } : undefined}>
+        <div className="brand__mark"><i /></div>
+        {!collapsed && <span className="brand__name">Atmosphor</span>}
       </div>
 
       {/* Workspace switcher — a boxy bordered card; the chevron opens the dropdown */}
-      <div  ref={wsRef}>
+      <div className="ws" ref={wsRef} style={hideWhenCollapsed}>
         <button
-          
+          className="row gap2"
+          style={{ width: '100%', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left', alignItems: 'center' }}
           onClick={() => { if (collapsed) { toggle(); } else { setWsOpen((o) => !o); } }}
           aria-haspopup="menu"
           aria-expanded={wsOpen}
           title={collapsed ? 'Expand sidebar' : `${activeName} — workspace`}
         >
-          <span  aria-hidden="true" >
+          <span className="ws__tile" aria-hidden="true" style={ART_BOX}>
             <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={34} rounded={false} />
           </span>
-          <span >
-            <span >Workspace</span>
-            <span >{activeName}</span>
-            <span >{roleLabel}</span>
+          <span className="grow" style={{ minWidth: 0 }}>
+            <span className="eyebrow" style={{ display: 'block' }}>Workspace</span>
+            <span className="ws__name" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeName}</span>
+            <span className="ws__plan">{roleLabel}</span>
           </span>
-          <></>
+          <span className="ws__chev"><Icon name="chevDown" size={14} /></span>
         </button>
         {wsOpen && (
-          <div  role="menu">
-            <div >Switch workspace</div>
-            <div >
+          <div className="menu" role="menu" style={{ position: 'absolute', left: 10, marginTop: 6, width: 260, zIndex: 'var(--z-modal)' }}>
+            <div className="eyebrow" style={{ padding: '9px 11px 5px' }}>Switch workspace</div>
+            <div className="menu__list" style={{ maxHeight: 260 }}>
               {workspaces.length === 0 && (
-                <div >No workspaces yet.</div>
+                <div className="faint" style={{ padding: '10px 11px' }}>No workspaces yet.</div>
               )}
               {workspaces.map((w) => {
                 const isActive = w.id === activeWorkspaceId;
                 return (
                   <button
                     key={w.id}
-                    
+                    className={'menu__item' + (isActive ? ' menu__item--on' : '')}
+                    style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
                     role="menuitemradio"
                     aria-checked={isActive}
                     onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
                   >
-                    <span  aria-hidden="true" >
+                    <span aria-hidden="true" style={{ ...ART_BOX, width: 24, height: 24, borderRadius: 5, flex: 'none' }}>
                       <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={32} rounded={false} />
                     </span>
-                    <span >
-                      <span >
-                        <span >{w.name}</span>
-                        <span >{w.tag || 'created'}</span>
+                    <span className="menu__item-t">
+                      <span className="row gap1" style={{ alignItems: 'baseline' }}>
+                        <span className="strong">{w.name}</span>
+                        <span className="faint mono" style={{ fontSize: 9, textTransform: 'uppercase' }}>{w.tag || 'created'}</span>
                       </span>
-                      <span >{w.slug}</span>
+                      <span className="faint mono" style={{ display: 'block', fontSize: 10 }}>{w.slug}</span>
                     </span>
-                    {isActive && (
-                      <></>
-                    )}
+                    {isActive && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}
                   </button>
                 );
               })}
             </div>
 
-            <div  />
+            <div className="menu__sep" />
 
-            <button  role="menuitem"
+            <button className="menu__item" style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
+                    role="menuitem"
                     onClick={() => { setWsOpen(false); onAddWorkspace?.(); }}>
-              <></>
+              <Icon name="plus" size={14} />
               <span>Create or join workspace</span>
             </button>
             {activeWorkspace?.role === 'owner' ? (
               <button
-                
+                className="menu__item menu__item--danger"
+                style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
                 role="menuitem"
                 onClick={async () => {
                   setWsOpen(false);
                   if (activeWorkspaceId && await confirmDialog(
                     'This permanently erases all of its data. Integrations stay connected.',
-                    { title: `Delete workspace “${activeName}”?`, confirmLabel: 'Delete', danger: true })) {
+                    { title: `Delete workspace "${activeName}"?`, confirmLabel: 'Delete', danger: true })) {
                     onDeleteWorkspace?.(activeWorkspaceId);
                   }
                 }}
               >
-                <></>
+                <Icon name="trash" size={14} />
                 <span>Delete this workspace</span>
               </button>
             ) : (
               activeWorkspaceId && (
                 <button
-                  
+                  className="menu__item menu__item--danger"
+                  style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
                   role="menuitem"
                   onClick={async () => {
                     setWsOpen(false);
                     if (await confirmDialog(
                       "You'll lose access until someone invites you again.",
-                      { title: `Leave workspace “${activeName}”?`, confirmLabel: 'Leave', danger: true })) {
+                      { title: `Leave workspace "${activeName}"?`, confirmLabel: 'Leave', danger: true })) {
                       onLeaveWorkspace?.(activeWorkspaceId);
                     }
                   }}
                 >
-                  <></>
+                  <Icon name="x" size={14} />
                   <span>Leave this workspace</span>
                 </button>
               )
@@ -253,29 +262,30 @@ export default function MasterPanel({
         )}
       </div>
 
-      <div >
+      <div className="nav" style={{ position: 'relative' }}>
         {NAV_GROUPS.map((group) => {
           const items = group.items.filter((it) => !_hidden.has(it.id));
           if (items.length === 0) return null;
           return (
-          <div  key={group.title}>
-            <div >{group.title}</div>
+          <div className="nav-group" key={group.title}>
+            {!collapsed && <div className="nav-group__title">{group.title}</div>}
             {items.map((item) => {
               const active = activeSection === item.id;
               return (
                 <button
                   key={item.id}
-                  
+                  className={'nav-item' + (active ? ' nav-item--active' : '')}
+                  style={{ width: '100%', background: active ? undefined : 'transparent', border: 0, cursor: 'pointer', ...(collapsed ? { justifyContent: 'center', padding: 0 } : null) }}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => onSectionChange(item.id)}
                   title={item.label}
                 >
-                  <span >
-                    <></>
+                  <span className="nav-item__icon">
+                    <Icon name={item.icon} size={16} />
                   </span>
-                  <span >{item.label}</span>
-                  {item.badge && reviewCount > 0 && (
-                    <span >{reviewCount > 99 ? '99+' : reviewCount}</span>
+                  {!collapsed && <span className="nav-item__label">{item.label}</span>}
+                  {item.badge && reviewCount > 0 && !collapsed && (
+                    <span className="nav-item__badge">{reviewCount > 99 ? '99+' : reviewCount}</span>
                   )}
                 </button>
               );
@@ -286,90 +296,98 @@ export default function MasterPanel({
       </div>
 
       {/* Footer — account row + collapse control, pinned to the base */}
-      <div >
+      <div style={{ flex: 'none', position: 'relative' }}>
         <button
-          
+          className="acct"
+          style={{ width: '100%', border: 0, borderTop: '1px solid var(--hairline)', textAlign: 'left', ...(collapsed ? { justifyContent: 'center' } : null) }}
           type="button"
           title={user?.email ? `Account — ${user.email}` : 'Account'}
           onClick={() => onOpenAccount?.()}
         >
           <span
             ref={statusRef}
-            
-            
+            className="acct__av"
             role="button"
             tabIndex={0}
             title="Set your status"
             onClick={toggleStatus}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleStatus(e); } }}
           >
-            <Avatar id={user?.avatar} seed={user?.email || user?.name} size={32} rounded={false} />
-            <StatusDot status={presence} size={13} ring="var(--parchment)" />
-          </span>
-          <span >
-            <span >{user?.name || user?.email || 'Account'}</span>
-            <span >
-              {custom.text || custom.emoji
-                ? <>{custom.emoji ? <span >{custom.emoji}</span> : null}{custom.text || (PRESENCE_OPTIONS.find((o) => o.id === presence) || {}).label}</>
-                : (user?.email && user?.name ? user.email : 'Manage account')}
+            <span style={{ ...ART_BOX, width: 32, height: 32, borderRadius: 7, display: 'inline-flex' }}>
+              <Avatar id={user?.avatar} seed={user?.email || user?.name} size={32} rounded={false} />
+            </span>
+            <span className="acct__pres" style={{ overflow: 'hidden' }}>
+              <StatusDot status={presence} size={9} ring="var(--bg-elev)" />
             </span>
           </span>
-          <></>
+          {!collapsed && (
+            <span className="acct__meta">
+              <span className="acct__name">{user?.name || user?.email || 'Account'}</span>
+              <span className="acct__status">
+                {custom.text || custom.emoji
+                  ? <>{custom.emoji ? <span>{custom.emoji} </span> : null}{custom.text || (PRESENCE_OPTIONS.find((o) => o.id === presence) || {}).label}</>
+                  : (user?.email && user?.name ? user.email : 'Manage account')}
+              </span>
+            </span>
+          )}
         </button>
 
         {/* Status menu — anchored INSIDE the panel (absolute) when expanded; popped out to the right
             (fixed coords) only on the narrow collapsed rail, which clips overflow. */}
         {statusOpen && (
-          <div  ref={menuRef}
-               
+          <div className="menu" ref={menuRef}
+               style={collapsed && statusPos
+                 ? { position: 'fixed', left: statusPos.left, bottom: statusPos.bottom, width: 236, zIndex: 'var(--z-modal)' }
+                 : { position: 'absolute', left: 10, right: 10, bottom: '100%', marginBottom: 6, width: 'auto', zIndex: 'var(--z-modal)' }}
                role="menu" onClick={(e) => e.stopPropagation()}>
-            <div >Set a status</div>
+            <div className="eyebrow" style={{ padding: '9px 11px 5px' }}>Set a status</div>
             {PRESENCE_OPTIONS.map((o) => (
-              <button key={o.id} type="button" 
+              <button key={o.id} type="button" className={'menu__item' + (presence === o.id ? ' menu__item--on' : '')}
+                      style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
                       onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
-                <StatusDot status={o.id} size={12}  ring="var(--canvas)" />
-                <span >{o.label}</span>
-                {presence === o.id && (
-                  <></>
-                )}
+                <StatusDot status={o.id} size={12} ring="var(--over)" />
+                <span className="menu__item-t">{o.label}</span>
+                {presence === o.id && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}
               </button>
             ))}
-            <div  />
-            <div >Custom status</div>
-            <div >
+            <div className="menu__sep" />
+            <div className="eyebrow" style={{ padding: '0 11px 5px' }}>Custom status</div>
+            <div className="row wrap gap1" style={{ padding: '0 11px 8px' }}>
               {STATUS_EMOJI.map((em) => (
                 <button key={em} type="button" title={`Use ${em}`}
-                        
+                        className="chip"
+                        style={{ cursor: 'pointer', padding: '3px 7px' }}
                         onClick={(e) => { e.stopPropagation(); setDraft((d) => ({ ...d, emoji: em })); }}>{em}</button>
               ))}
             </div>
-            <div >
-              <input  value={draft.emoji} maxLength={8}
+            <div className="row gap1" style={{ padding: '0 11px 8px' }}>
+              <input className="input" style={{ width: 44, textAlign: 'center', flex: 'none' }} value={draft.emoji} maxLength={8}
                      onChange={(e) => setDraft((d) => ({ ...d, emoji: e.target.value }))}
                      placeholder="😀" aria-label="Status emoji" />
-              <input  value={draft.text} maxLength={120}
+              <input className="input grow" value={draft.text} maxLength={120}
                      onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))}
                      onKeyDown={(e) => { if (e.key === 'Enter') saveCustom(); }}
                      placeholder="What's happening?" aria-label="Custom status" />
             </div>
-            <div >
-              {(custom.text || custom.emoji) ? <button type="button"  onClick={clearCustom}>Clear status</button> : <span />}
-              <button type="button"  onClick={saveCustom}>Save</button>
+            <div className="row between" style={{ padding: '0 11px 11px' }}>
+              {(custom.text || custom.emoji) ? <button type="button" className="btn btn--ghost btn--sm" onClick={clearCustom}>Clear status</button> : <span />}
+              <button type="button" className="btn btn--sm btn--primary" onClick={saveCustom}>Save</button>
             </div>
           </div>
         )}
 
         <button
-          
+          className="nav-item"
+          style={{ width: '100%', background: 'transparent', border: 0, borderTop: '1px solid var(--hairline)', borderRadius: 0, cursor: 'pointer', height: 34, ...(collapsed ? { justifyContent: 'center', padding: 0 } : null) }}
           onClick={toggle}
           aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
           aria-expanded={!collapsed}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          <span >
-            <></>
+          <span className="nav-item__icon" style={collapsed ? { transform: 'rotate(180deg)' } : undefined}>
+            <Icon name="collapse" size={16} />
           </span>
-          <span >Collapse</span>
+          {!collapsed && <span className="nav-item__label">Collapse</span>}
         </button>
       </div>
     </nav>

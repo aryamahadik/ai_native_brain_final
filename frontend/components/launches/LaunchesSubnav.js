@@ -26,14 +26,14 @@ export default function LaunchesSubnav({
   return (
     <SubnavShell sub="DELIVERY" title="Launches">
       <SubnavGroup>Outcome</SubnavGroup>
-      <SubItem icon="activity" label="All metrics" badge={c.all || 0} badgeAccent={filters.outcome === 'all'} active={filters.outcome === 'all'} onClick={() => onOutcome('all')}  />
-      <SubItem icon="arrowUp" label="Improving" badge={c.improving || 0} badgeAccent={filters.outcome === 'good'} active={filters.outcome === 'good'} onClick={() => onOutcome('good')}  />
-      <SubItem icon="arrowDn" label="Regressing" badge={c.regressing || 0} badgeAccent={filters.outcome === 'bad'} active={filters.outcome === 'bad'} onClick={() => onOutcome('bad')}  />
+      <SubItem icon="activity" label="All metrics" badge={c.all || 0} badgeAccent={filters.outcome === 'all'} active={filters.outcome === 'all'} onClick={() => onOutcome('all')} />
+      <SubItem icon="arrowUp" label="Improving" badge={c.improving || 0} badgeAccent={filters.outcome === 'good'} active={filters.outcome === 'good'} onClick={() => onOutcome('good')} />
+      <SubItem icon="arrowDn" label="Regressing" badge={c.regressing || 0} badgeAccent={filters.outcome === 'bad'} active={filters.outcome === 'bad'} onClick={() => onOutcome('bad')} />
       {c.awaiting > 0 && (
-        <SubItem icon="clock" label="Awaiting reading" badge={c.awaiting} badgeAccent={filters.outcome === 'awaiting'} active={filters.outcome === 'awaiting'} onClick={() => onOutcome('awaiting')}  />
+        <SubItem icon="clock" label="Awaiting reading" badge={c.awaiting} badgeAccent={filters.outcome === 'awaiting'} active={filters.outcome === 'awaiting'} onClick={() => onOutcome('awaiting')} />
       )}
       {c.candidates > 0 && (
-        <SubItem icon="target" label="Ready to track" badge={c.candidates} badgeAccent={filters.outcome === 'candidates'} active={filters.outcome === 'candidates'} onClick={() => onOutcome('candidates')}  />
+        <SubItem icon="target" label="Ready to track" badge={c.candidates} badgeAccent={filters.outcome === 'candidates'} active={filters.outcome === 'candidates'} onClick={() => onOutcome('candidates')} />
       )}
 
       {byOwner.length > 0 && (
@@ -44,18 +44,18 @@ export default function LaunchesSubnav({
             return (
               <div
                 key={o.key}
-                
+                className={`subitem${on ? ' subitem--active' : ''}`}
                 onClick={() => onOwner(o.key)}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onOwner(o.key); }}
-                
+                style={{ cursor: 'pointer' }}
               >
-                <span >
-                  <RealAvatar id={o.avatar} seed={o.name} size={20} rounded  />
+                <span className="subitem__icon">
+                  <RealAvatar id={o.avatar} seed={o.name} size={20} rounded />
                 </span>
-                <span ><span >{o.name}</span></span>
-                <span >{o.count}</span>
+                <span className="subitem__main"><span className="subitem__t">{o.name}</span></span>
+                <span className="subitem__badge">{o.count}</span>
               </div>
             );
           })}
@@ -74,7 +74,6 @@ export default function LaunchesSubnav({
               badgeAccent={filters.impact === im.key}
               active={filters.impact === im.key}
               onClick={() => onImpact(im.key)}
-              
             />
           ))}
         </>
@@ -91,14 +90,13 @@ export default function LaunchesSubnav({
               badgeAccent={filters.product === p.name}
               active={filters.product === p.name}
               onClick={() => onProduct(p.name)}
-              
             />
           ))}
         </>
       )}
 
       {activeFilters && (
-        <button type="button"   onClick={onClear}>
+        <button type="button" className="btn btn--sm btn--ghost" style={{ width: '100%', marginTop: 8 }} onClick={onClear}>
           Clear filters
         </button>
       )}

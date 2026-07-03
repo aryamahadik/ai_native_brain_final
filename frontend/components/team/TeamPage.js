@@ -7,7 +7,7 @@ import { Avatar as RealAvatar } from '@/lib/avatars';
 import { openUserProfile } from '@/lib/userProfile';
 import StatusDot from '@/components/StatusDot';
 import {
-  Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs,
+  Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs, PillFlag,
 } from '@/components/atmos-ui';
 
 const fmtDate = (iso) => {
@@ -19,22 +19,24 @@ const fmtDate = (iso) => {
 
 function Avatar({ name, email, avatar, size = 36, userId }) {
   // canonical DiceBear avatar (same as the rest of the app); seed-derived when no id picked yet
-  const art = <RealAvatar id={avatar} seed={email || name} size={size} rounded title={name || email}
-     />;
+  const art = <RealAvatar id={avatar} seed={email || name} size={size} rounded title={name || email} />;
   if (!userId) return art;   // an invited (not-yet-joined) email has no user → not clickable
   const open = (e) => { e.stopPropagation(); openUserProfile({ id: userId, name, email, avatar }); };
   return (
-    <span  role="button" tabIndex={0} title={name || email}
+    <span className="row" style={{ position: 'relative', display: 'inline-flex', cursor: 'pointer' }}
+          role="button" tabIndex={0} title={name || email}
           onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } }}>
       {art}
-      <StatusDot userId={userId} size={Math.max(9, Math.round(size * 0.32))} />
+      <span style={{ position: 'absolute', right: -1, bottom: -1 }}>
+        <StatusDot userId={userId} size={Math.max(9, Math.round(size * 0.32))} />
+      </span>
     </span>
   );
 }
 
 function RoleBadge({ role, meta }) {
   const m = meta[role] || { label: role, color: 'var(--text-3)' };
-  return <span  >{m.label}</span>;
+  return <span className="role-pill">{m.label}</span>;
 }
 
 // Calm seat-budget meter — segmented pips for small plans, a slim bar for large,
@@ -46,14 +48,18 @@ function SeatMeter({ used, limit }) {
   const over = Math.max(0, used - limit);
   if (limit <= 12) {
     const pips = [];
-    for (let i = 0; i < limit; i++) pips.push(<span key={i}  />);
-    for (let i = 0; i < over; i++) pips.push(<span key={`o${i}`}  />);
-    return <div  aria-hidden="true">{pips}</div>;
+    for (let i = 0; i < limit; i++) {
+      pips.push(<span key={i} className="ladder__seg ladder__seg--done" />);
+    }
+    for (let i = 0; i < over; i++) {
+      pips.push(<span key={`o${i}`} className="ladder__seg" style={{ background: 'var(--danger)' }} />);
+    }
+    return <div className="ladder" aria-hidden="true">{pips}</div>;
   }
   const pct = Math.min(100, Math.round((used / limit) * 100));
   return (
-    <div  aria-hidden="true">
-      <div   />
+    <div className="bar" aria-hidden="true" style={{ width: 140 }}>
+      <div className="bar__fill" style={{ width: `${pct}%` }} />
     </div>
   );
 }
@@ -184,8 +190,29 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   const seatLabel = (st) => (st === 'power' ? 'Power seat' : 'Max seat');
 
   const pageCls = `atmos-ui tm-page${embedded ? ' tm-page--embed' : ''}`;
-  if (loading) return <div ><div ><div  /></div></div>;
-  if (error && !data) return <div ><div ><div >{error}</div></div></div>;
+
+  if (loading) {
+    return (
+      <div className={pageCls}>
+        <div className="view__pad view__pad--wide">
+          <div className="thinking"><i /><i /><i /></div>
+        </div>
+      </div>
+    );
+  }
+  if (error && !data) {
+    return (
+      <div className={pageCls}>
+        <div className="view__pad view__pad--wide">
+          <div className="empty">
+            <span className="empty__icon"><Icon name="team" size={20} /></span>
+            <h3>Couldn&rsquo;t load the team</h3>
+            <div>{error}</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!data) return null;
 
   const members = data.members || [];
@@ -206,336 +233,362 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   const roleOptions = (data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk, dot: roleMeta[rk]?.color }));
   const seatOptions = seatTypes.map((s) => ({ value: s.key, label: s.label }));
 
+  const memberColStyle = { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 160px 150px 140px 40px', gap: 12, alignItems: 'center' };
+
   return (
-    <div >
-      <div >
-      {/* Header (hidden when embedded inside Settings, which provides its own) */}
-      {!embedded && (
-      <>
-      <div >
-        <div >
-          <div >WORKSPACE</div>
-          <h1>Team</h1>
-          <div >
-            Manage who has access to <b>{wsName}</b> — roles, permissions, and what each person can do.
-          </div>
-        </div>
-        {canInvite && !membersLocked && (
-          <Button variant="accent" pill icon="link" onClick={focusInvite}>Invite people</Button>
-        )}
-      </div>
-
-      {/* Workspace identity band — display-face stats through KPIs (ONE hairline frame) */}
-      <KPIs  items={[
-        { label: 'Workspace', value: wsName },
-        { label: memberCount === 1 ? 'Member' : 'Members', value: memberCount, accent: true },
-        { label: 'Seats', value: seatStat },
-        { label: 'Roles', value: roleCount },
-      ]} />
-      </>
-      )}
-
-      {/* Tabs — flat accent underline */}
-      <div  role="tablist">
-        <button role="tab" aria-selected={tab === 'members'}  onClick={() => setTab('members')}>Members</button>
-        <button role="tab" aria-selected={tab === 'roles'}  onClick={() => setTab('roles')}>Roles &amp; permissions</button>
-      </div>
-
-      {error && <div >{error}</div>}
-
-      {/* Members */}
-      {tab === 'members' && (
-        <>
-          {/* Plan & seats — a calm budget card, not a glaring usage bar */}
-          {(data.plan || data.seats) && (
-            <div  >
-              <div >
-                <span >PLAN</span>
-                <span  >
-                  {data.plan?.name || ''}
-                  {membersLocked && <Chip mono>Single seat</Chip>}
-                </span>
-                <span  >
-                  {seatTypes.find((s) => s.key === 'chat')?.desc || 'Full AI chat + investigations'}
-                </span>
-              </div>
-              <div  >
-                <div >
-                  {seatLimit == null
-                    ? <b>{seatUsed}</b>
-                    : <><b>{seatUsed} of {seatLimit}</b> <span >{seatLimit === 1 ? 'seat' : 'seats'} used</span></>}
+    <div className={pageCls}>
+      <div className="view__pad view__pad--wide">
+        {/* Header (hidden when embedded inside Settings, which provides its own) */}
+        {!embedded && (
+          <>
+            <div className="phead">
+              <div className="phead__title">
+                <div className="eyebrow">WORKSPACE</div>
+                <h1>Team</h1>
+                <div className="phead__sub">
+                  Manage who has access to <b>{wsName}</b> — roles, permissions, and what each person can do.
                 </div>
-                <SeatMeter used={seatUsed} limit={seatLimit} />
-                {(membersLocked || atCapacity) && (
-                  <Button variant="ghost" size="sm" iconRight="arrowR" onClick={upgrade}>
-                    {membersLocked ? 'Upgrade to add teammates' : 'Upgrade to add seats'}
-                  </Button>
-                )}
               </div>
-            </div>
-          )}
-
-          {/* Invite — gated upgrade panel on single-seat plans, otherwise two balanced surfaces */}
-          {canInvite && membersLocked && (
-            <div >
-              <div ><span >Invite teammates</span></div>
-              <div >
-                <div ><Icon name="flag" size={20} /></div>
-                <div >
-                  <div >Inviting teammates is a Growth feature</div>
-                  <div >Your <b>{data.plan?.name || 'current'}</b> plan includes a single seat. Upgrade to Growth or higher to invite people into <b>{wsName}</b>.</div>
-                </div>
-                <Button variant="accent" pill icon="rocket" onClick={upgrade}>Upgrade plan</Button>
-              </div>
-            </div>
-          )}
-
-          {canInvite && !membersLocked && (
-            <div >
-              <div ><span >Invite teammates</span></div>
-              <div >
-                {/* Invite by email */}
-                <div >
-                  <div ><Icon name="mail" size={15} /><span >Invite by email</span></div>
-                  <div >
-                    <form  onSubmit={sendInvite}>
-                      <Field label="Email address">
-                        <input ref={emailRef}  type="email" required placeholder="teammate@company.com"
-                               value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
-                      </Field>
-                      <div >
-                        <Field label="Role" >
-                          <Select value={inviteRole} onChange={setInviteRole} aria-label="Role" options={roleOptions} width="100%" />
-                        </Field>
-                        <Field label="Seat" >
-                          <Select value={inviteSeat} onChange={setInviteSeat} aria-label="Seat" options={seatOptions} width="100%" />
-                        </Field>
-                      </div>
-                      <div >
-                        {seatTypes.find((s) => s.key === inviteSeat)?.desc || (inviteSeat === 'power' ? 'Data & dashboards, no AI chat.' : 'Full AI chat + investigations.')}
-                      </div>
-                      <div >
-                        <Button type="submit" variant="accent" pill icon="mail" disabled={inviteBusy || !inviteEmail.trim()}>
-                          {inviteBusy ? 'Sending…' : 'Send invite'}
-                        </Button>
-                      </div>
-                      {inviteMsg && <div >{inviteMsg}</div>}
-                      {devInviteLink && (
-                        <div >Dev (no email configured): <a href={devInviteLink}>open invite link</a></div>
-                      )}
-                    </form>
-                  </div>
-                </div>
-
-                {/* Share an invite link */}
-                {data.invite_code && (() => {
-                  const dirty = codeRole !== (data.default_role || 'engineer') || codeSeat !== (data.default_seat || 'chat');
-                  return (
-                    <div >
-                      <div ><Icon name="link" size={15} /><span >Share an invite link</span></div>
-                      <div >
-                        <Field label="New members join as">
-                          <div >
-                            <div >
-                              <Select value={codeRole} onChange={setCodeRole} aria-label="Default role" options={roleOptions} width="100%" />
-                            </div>
-                            <div >
-                              <Select value={codeSeat} onChange={setCodeSeat} aria-label="Default seat" options={seatOptions} width="100%" />
-                            </div>
-                            <Button variant="accent" pill size="sm" disabled={!dirty || codeBusy} onClick={saveJoinDefaults}>
-                              {codeBusy ? 'Saving…' : codeSaved ? 'Saved ✓' : 'Save'}
-                            </Button>
-                          </div>
-                        </Field>
-                        {/* SUPER INVITE — let anyone with any email join via the code (overrides the domain lock) */}
-                        <div >
-                          <div >
-                            <div >Super invite</div>
-                            <div >Let anyone with <b>any email</b> join with this code — overrides the domain / email-only restriction.</div>
-                          </div>
-                          <Switch checked={!!data.open_invite} disabled={codeBusy} onChange={toggleOpenInvite} title="Super invite" />
-                        </div>
-                        <div >
-                          <Icon name={data.open_invite ? 'link' : (data.org_domain ? 'flag' : 'help')} size={14} />
-                          <span>
-                            {data.open_invite
-                              ? <>Super invite is <b>on</b> — anyone with any email address can join with this code.</>
-                              : data.org_domain
-                                ? <>Only people with an <b>@{data.org_domain}</b> email can join with this code.</>
-                                : 'This code is restricted — invite teammates by email, or turn on Super invite to let anyone join.'}
-                          </span>
-                        </div>
-                        <div >
-                          <span >Invite code</span>
-                          <code >{data.invite_code}</code>
-                          <Button variant="ghost" size="sm" icon={copied ? 'check' : 'copy'} onClick={copyInvite}>
-                            {copied ? 'Copied' : 'Copy'}
-                          </Button>
-                          <Button variant="ghost" size="sm" icon="refresh" disabled={codeBusy} onClick={regenerateCode}>
-                            Regenerate
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-          )}
-
-          {/* Pending invitations */}
-          {canInvite && (data.invitations || []).length > 0 && (
-            <div >
-              <div >
-                <span >Pending invitations</span>
-                <span >{data.invitations.length}</span>
-              </div>
-              <div >
-                {data.invitations.map((inv) => (
-                  <div key={inv.id} >
-                    <div >
-                      <Avatar email={inv.email} size={30} />
-                      <span >{inv.email}</span>
-                    </div>
-                    <div >
-                      <span >Pending</span>
-                      <span >{roleMeta[inv.role]?.label || inv.role} · {seatLabel(inv.seat_type)}</span>
-                      <Button variant="ghost" size="sm" onClick={() => revokeInvite(inv.id)}>Revoke</Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Members roster — merged hairline table */}
-          <div >
-            <div >
-              <span >Members</span>
-              <span >{memberCount}</span>
-            </div>
-            <div >
-              <div >
-                <div >
-                  <div >Member</div>
-                  <div >Role</div>
-                  <div >Seat</div>
-                  <div >Joined</div>
-                  <div  />
-                </div>
-                {members.map((m) => (
-                  <div  key={m.user_id}>
-                    <div >
-                      <Avatar name={m.name} email={m.email} avatar={m.avatar} userId={m.user_id} />
-                      <div >
-                        <div >{m.name || m.email}{m.is_me && <Chip mono accent>You</Chip>}</div>
-                        <div >{m.email}</div>
-                      </div>
-                    </div>
-                    <div >
-                      {isOwner && !m.is_owner ? (
-                        <Select value={m.role} onChange={(v) => changeRole(m.user_id, v)} disabled={busyUser === m.user_id}
-                          aria-label="Role" options={roleOptions} sm width="100%" />
-                      ) : (
-                        <RoleBadge role={m.role} meta={roleMeta} />
-                      )}
-                    </div>
-                    <div >
-                      {canInvite && !m.is_owner ? (
-                        <Select value={m.seat_type || 'chat'} onChange={(v) => changeSeat(m.user_id, v)} disabled={seatBusy === m.user_id}
-                          aria-label="Seat" options={seatOptions} sm width="100%" />
-                      ) : (
-                        <span >{seatLabel(m.seat_type)}</span>
-                      )}
-                    </div>
-                    <div >
-                      <span >{m.tag === 'created' ? 'Creator' : 'Joined'}</span>
-                      <span >{fmtDate(m.joined_at)}</span>
-                    </div>
-                    <div >
-                      {isOwner && !m.is_owner && (
-                        <IconButton variant="danger" size="sm" icon="trash" title="Remove from workspace"
-                                disabled={busyUser === m.user_id} onClick={() => removeMember(m.user_id, m.name || m.email)} />
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              {memberCount === 1 && (data.invitations || []).length === 0 && (
-                <div >You’re the only one here yet{canInvite && !membersLocked ? ' — invite teammates by email above.' : '.'}</div>
+              {canInvite && !membersLocked && (
+                <Button variant="accent" pill icon="link" onClick={focusInvite}>Invite people</Button>
               )}
             </div>
-          </div>
-        </>
-      )}
 
-      {/* Roles & permissions */}
-      {tab === 'roles' && (
-        <>
-          <div >
-            <div ><span >The {roleCount === 5 ? 'five' : roleCount} roles</span></div>
-            <div >
-              {(data.roles || []).map((r) => (
-                <div  key={r.key}>
-                  <div >
-                    <span   />
-                    <span >{r.label}</span>
-                    <span >{countByRole[r.key] || 0}</span>
-                  </div>
-                  <p >{r.desc}</p>
+            {/* Workspace identity band — display-face stats through KPIs (ONE hairline frame) */}
+            <KPIs className="kpis" style={{ marginBottom: 18 }} items={[
+              { label: 'Workspace', value: wsName },
+              { label: memberCount === 1 ? 'Member' : 'Members', value: memberCount, accent: true },
+              { label: 'Seats', value: seatStat },
+              { label: 'Roles', value: roleCount },
+            ]} />
+          </>
+        )}
+
+        {/* Tabs — flat accent underline */}
+        <div className="tabs" role="tablist" style={{ marginBottom: 18 }}>
+          <button type="button" role="tab" aria-selected={tab === 'members'}
+                  className={`tab${tab === 'members' ? ' tab--active' : ''}`} onClick={() => setTab('members')}>Members</button>
+          <button type="button" role="tab" aria-selected={tab === 'roles'}
+                  className={`tab${tab === 'roles' ? ' tab--active' : ''}`} onClick={() => setTab('roles')}>Roles &amp; permissions</button>
+        </div>
+
+        {error && (
+          <div className="card card--danger card--pad" style={{ marginBottom: 16, fontSize: 'var(--t-sm)' }}>{error}</div>
+        )}
+
+        {/* Members */}
+        {tab === 'members' && (
+          <>
+            {/* Plan & seats — a calm budget card, not a glaring usage bar */}
+            {(data.plan || data.seats) && (
+              <div className="card card--pad row between" style={{ marginBottom: 16, alignItems: 'center' }}>
+                <div className="col gap1">
+                  <span className="eyebrow">PLAN</span>
+                  <span className="strong row gap2" style={{ fontSize: 'var(--t-subtitle)', alignItems: 'center' }}>
+                    {data.plan?.name || ''}
+                    {membersLocked && <Chip mono>Single seat</Chip>}
+                  </span>
+                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
+                    {seatTypes.find((s) => s.key === 'chat')?.desc || 'Full AI chat + investigations'}
+                  </span>
                 </div>
-              ))}
-            </div>
-          </div>
-
-          <div >
-            <div >
-              {isOwner ? 'Toggle what each role can do. Changes apply to everyone with that role.' : 'What each role can do in this workspace. Only the owner can change these.'}
-            </div>
-            <div  >
-              <div >
-                <div >Permission</div>
-                {(data.roles || []).map((r) => (
-                  <div  key={r.key}>
-                    <span   />
-                    <span>{r.label}</span>
-                    {savedRole === r.key && <span >Saved</span>}
+                <div className="col gap2" style={{ alignItems: 'flex-end' }}>
+                  <div className="mono" style={{ fontSize: 'var(--t-sm)' }}>
+                    {seatLimit == null
+                      ? <b>{seatUsed}</b>
+                      : <><b>{seatUsed} of {seatLimit}</b> <span className="faint">{seatLimit === 1 ? 'seat' : 'seats'} used</span></>}
                   </div>
-                ))}
+                  <SeatMeter used={seatUsed} limit={seatLimit} />
+                  {(membersLocked || atCapacity) && (
+                    <Button variant="ghost" size="sm" iconRight="arrowR" onClick={upgrade}>
+                      {membersLocked ? 'Upgrade to add teammates' : 'Upgrade to add seats'}
+                    </Button>
+                  )}
+                </div>
               </div>
-              {groupPermissions(data.permissions).map((grp) => (
-                <div key={grp.group}>
-                  <div >{grp.group}</div>
-                  {grp.items.map((perm) => (
-                    <div  key={perm.key}>
-                      <div >{perm.label}</div>
-                      {(data.roles || []).map((r) => {
-                        const on = (data.matrix[r.key] || []).includes(perm.key);
-                        const locked = r.key === 'owner' || !isOwner;
-                        return (
-                          <div  key={r.key}>
-                            <button
-                              
-                              disabled={locked}
-                              aria-pressed={on}
-                              title={locked ? (r.key === 'owner' ? 'Owner always has full access' : 'Only the owner can change this') : (on ? 'Allowed — click to revoke' : 'Click to allow')}
-                              onClick={() => !locked && togglePerm(r.key, perm.key, on)}
-                            >
-                              {on
-                                ? <></>
-                                : <span  />}
-                            </button>
+            )}
+
+            {/* Invite — gated upgrade panel on single-seat plans, otherwise two balanced surfaces */}
+            {canInvite && membersLocked && (
+              <div className="block">
+                <div className="block__head"><span className="eyebrow">Invite teammates</span></div>
+                <div className="card card--pad row gap4" style={{ alignItems: 'center' }}>
+                  <div className="none" style={{ color: 'var(--accent)' }}><Icon name="flag" size={20} /></div>
+                  <div className="col gap1 grow">
+                    <div className="strong">Inviting teammates is a Growth feature</div>
+                    <div className="muted" style={{ fontSize: 'var(--t-sm)' }}>
+                      Your <b>{data.plan?.name || 'current'}</b> plan includes a single seat. Upgrade to Growth or higher to invite people into <b>{wsName}</b>.
+                    </div>
+                  </div>
+                  <Button variant="accent" pill icon="rocket" onClick={upgrade}>Upgrade plan</Button>
+                </div>
+              </div>
+            )}
+
+            {canInvite && !membersLocked && (
+              <div className="block">
+                <div className="block__head"><span className="eyebrow">Invite teammates</span></div>
+                <div className="row gap4 wrap" style={{ alignItems: 'stretch' }}>
+                  {/* Invite by email */}
+                  <div className="card card--pad col gap3" style={{ flex: '1 1 340px', minWidth: 300 }}>
+                    <div className="row gap2" style={{ alignItems: 'center' }}>
+                      <Icon name="mail" size={15} /><span className="strong">Invite by email</span>
+                    </div>
+                    <div>
+                      <form className="col gap3" onSubmit={sendInvite}>
+                        <Field label="Email address">
+                          <input ref={emailRef} className="input" type="email" required placeholder="teammate@company.com"
+                                 value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
+                        </Field>
+                        <div className="row gap3">
+                          <Field label="Role" className="grow">
+                            <Select value={inviteRole} onChange={setInviteRole} aria-label="Role" options={roleOptions} width="100%" />
+                          </Field>
+                          <Field label="Seat" className="grow">
+                            <Select value={inviteSeat} onChange={setInviteSeat} aria-label="Seat" options={seatOptions} width="100%" />
+                          </Field>
+                        </div>
+                        <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>
+                          {seatTypes.find((s) => s.key === inviteSeat)?.desc || (inviteSeat === 'power' ? 'Data & dashboards, no AI chat.' : 'Full AI chat + investigations.')}
+                        </div>
+                        <div>
+                          <Button type="submit" variant="accent" pill icon="mail" disabled={inviteBusy || !inviteEmail.trim()}>
+                            {inviteBusy ? 'Sending…' : 'Send invite'}
+                          </Button>
+                        </div>
+                        {inviteMsg && (
+                          <div className={inviteErr ? 'card card--danger card--pad' : 'faint'} style={{ fontSize: 'var(--t-xs)' }}>{inviteMsg}</div>
+                        )}
+                        {devInviteLink && (
+                          <div className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>Dev (no email configured): <a href={devInviteLink}>open invite link</a></div>
+                        )}
+                      </form>
+                    </div>
+                  </div>
+
+                  {/* Share an invite link */}
+                  {data.invite_code && (() => {
+                    const dirty = codeRole !== (data.default_role || 'engineer') || codeSeat !== (data.default_seat || 'chat');
+                    return (
+                      <div className="card card--pad col gap3" style={{ flex: '1 1 340px', minWidth: 300 }}>
+                        <div className="row gap2" style={{ alignItems: 'center' }}>
+                          <Icon name="link" size={15} /><span className="strong">Share an invite link</span>
+                        </div>
+                        <div className="col gap3">
+                          <Field label="New members join as">
+                            <div className="row gap2" style={{ alignItems: 'center' }}>
+                              <div className="grow">
+                                <Select value={codeRole} onChange={setCodeRole} aria-label="Default role" options={roleOptions} width="100%" />
+                              </div>
+                              <div className="grow">
+                                <Select value={codeSeat} onChange={setCodeSeat} aria-label="Default seat" options={seatOptions} width="100%" />
+                              </div>
+                              <Button variant="accent" pill size="sm" disabled={!dirty || codeBusy} onClick={saveJoinDefaults}>
+                                {codeBusy ? 'Saving…' : codeSaved ? 'Saved ✓' : 'Save'}
+                              </Button>
+                            </div>
+                          </Field>
+                          {/* SUPER INVITE — let anyone with any email join via the code (overrides the domain lock) */}
+                          <div className="row between" style={{ alignItems: 'center' }}>
+                            <div className="col gap1">
+                              <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>Super invite</div>
+                              <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>Let anyone with <b>any email</b> join with this code — overrides the domain / email-only restriction.</div>
+                            </div>
+                            <Switch checked={!!data.open_invite} disabled={codeBusy} onChange={toggleOpenInvite} title="Super invite" />
                           </div>
-                        );
-                      })}
+                          <div className="status faint" style={{ fontSize: 'var(--t-xs)' }}>
+                            <Icon name={data.open_invite ? 'link' : (data.org_domain ? 'flag' : 'help')} size={14} />
+                            <span>
+                              {data.open_invite
+                                ? <>Super invite is <b>on</b> — anyone with any email address can join with this code.</>
+                                : data.org_domain
+                                  ? <>Only people with an <b>@{data.org_domain}</b> email can join with this code.</>
+                                  : 'This code is restricted — invite teammates by email, or turn on Super invite to let anyone join.'}
+                            </span>
+                          </div>
+                          <div className="row gap2" style={{ alignItems: 'center' }}>
+                            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Invite code</span>
+                            <code className="mono strong" style={{ fontSize: 'var(--t-sm)' }}>{data.invite_code}</code>
+                            <Button variant="ghost" size="sm" icon={copied ? 'check' : 'copy'} onClick={copyInvite}>
+                              {copied ? 'Copied' : 'Copy'}
+                            </Button>
+                            <Button variant="ghost" size="sm" icon="refresh" disabled={codeBusy} onClick={regenerateCode}>
+                              Regenerate
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
+
+            {/* Pending invitations */}
+            {canInvite && (data.invitations || []).length > 0 && (
+              <div className="block">
+                <div className="block__head row gap2" style={{ alignItems: 'center' }}>
+                  <span className="eyebrow">Pending invitations</span>
+                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{data.invitations.length}</span>
+                </div>
+                <div className="au-list">
+                  {data.invitations.map((inv) => (
+                    <div key={inv.id} className="row between" style={{ padding: '11px 14px', alignItems: 'center' }}>
+                      <div className="row gap3" style={{ alignItems: 'center' }}>
+                        <Avatar email={inv.email} size={30} />
+                        <span style={{ fontSize: 'var(--t-sm)' }}>{inv.email}</span>
+                      </div>
+                      <div className="row gap3" style={{ alignItems: 'center' }}>
+                        <PillFlag>Pending</PillFlag>
+                        <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{roleMeta[inv.role]?.label || inv.role} · {seatLabel(inv.seat_type)}</span>
+                        <Button variant="ghost" size="sm" onClick={() => revokeInvite(inv.id)}>Revoke</Button>
+                      </div>
                     </div>
                   ))}
                 </div>
-              ))}
+              </div>
+            )}
+
+            {/* Members roster — merged hairline table */}
+            <div className="block">
+              <div className="block__head row gap2" style={{ alignItems: 'center' }}>
+                <span className="eyebrow">Members</span>
+                <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{memberCount}</span>
+              </div>
+              <div>
+                <div className="au-list">
+                  <div style={memberColStyle}>
+                    <div className="faint" style={{ fontSize: 'var(--t-2xs)', textTransform: 'uppercase', letterSpacing: '.06em', padding: '10px 14px' }}>Member</div>
+                    <div className="faint" style={{ fontSize: 'var(--t-2xs)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Role</div>
+                    <div className="faint" style={{ fontSize: 'var(--t-2xs)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Seat</div>
+                    <div className="faint" style={{ fontSize: 'var(--t-2xs)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Joined</div>
+                    <div />
+                  </div>
+                  {members.map((m) => (
+                    <div style={{ ...memberColStyle, padding: '10px 14px' }} key={m.user_id}>
+                      <div className="row gap3" style={{ alignItems: 'center' }}>
+                        <Avatar name={m.name} email={m.email} avatar={m.avatar} userId={m.user_id} />
+                        <div className="col gap1">
+                          <div className="strong row gap2" style={{ fontSize: 'var(--t-sm)', alignItems: 'center' }}>
+                            {m.name || m.email}{m.is_me && <Chip mono accent>You</Chip>}
+                          </div>
+                          <div className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{m.email}</div>
+                        </div>
+                      </div>
+                      <div>
+                        {isOwner && !m.is_owner ? (
+                          <Select value={m.role} onChange={(v) => changeRole(m.user_id, v)} disabled={busyUser === m.user_id}
+                            aria-label="Role" options={roleOptions} sm width="100%" />
+                        ) : (
+                          <RoleBadge role={m.role} meta={roleMeta} />
+                        )}
+                      </div>
+                      <div>
+                        {canInvite && !m.is_owner ? (
+                          <Select value={m.seat_type || 'chat'} onChange={(v) => changeSeat(m.user_id, v)} disabled={seatBusy === m.user_id}
+                            aria-label="Seat" options={seatOptions} sm width="100%" />
+                        ) : (
+                          <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>{seatLabel(m.seat_type)}</span>
+                        )}
+                      </div>
+                      <div className="col gap1">
+                        <span style={{ fontSize: 'var(--t-xs)' }}>{m.tag === 'created' ? 'Creator' : 'Joined'}</span>
+                        <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{fmtDate(m.joined_at)}</span>
+                      </div>
+                      <div className="td-right">
+                        {isOwner && !m.is_owner && (
+                          <IconButton variant="danger" size="sm" icon="trash" title="Remove from workspace"
+                                  disabled={busyUser === m.user_id} onClick={() => removeMember(m.user_id, m.name || m.email)} />
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {memberCount === 1 && (data.invitations || []).length === 0 && (
+                  <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '14px 4px' }}>
+                    You&rsquo;re the only one here yet{canInvite && !membersLocked ? ' — invite teammates by email above.' : '.'}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )}
+
+        {/* Roles & permissions */}
+        {tab === 'roles' && (
+          <>
+            <div className="block">
+              <div className="block__head"><span className="eyebrow">The {roleCount === 5 ? 'five' : roleCount} roles</span></div>
+              <div className="row gap3 wrap">
+                {(data.roles || []).map((r) => (
+                  <div className="card card--pad col gap2" style={{ flex: '1 1 200px', minWidth: 180 }} key={r.key}>
+                    <div className="row gap2" style={{ alignItems: 'center' }}>
+                      <span className="dot" style={{ background: r.color || 'var(--text-3)' }} />
+                      <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{r.label}</span>
+                      <span className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginLeft: 'auto' }}>{countByRole[r.key] || 0}</span>
+                    </div>
+                    <p className="faint" style={{ fontSize: 'var(--t-xs)', margin: 0 }}>{r.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="block">
+              <div className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 14 }}>
+                {isOwner ? 'Toggle what each role can do. Changes apply to everyone with that role.' : 'What each role can do in this workspace. Only the owner can change these.'}
+              </div>
+              <div className="card" style={{ overflowX: 'auto' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: `minmax(180px,1fr) repeat(${(data.roles || []).length}, 120px)`, borderBottom: '1px solid var(--hairline)' }}>
+                  <div className="faint" style={{ fontSize: 'var(--t-2xs)', textTransform: 'uppercase', letterSpacing: '.06em', padding: '11px 14px' }}>Permission</div>
+                  {(data.roles || []).map((r) => (
+                    <div className="col gap1 center" style={{ padding: '11px 6px', position: 'relative' }} key={r.key}>
+                      <span className="dot" style={{ background: r.color || 'var(--text-3)' }} />
+                      <span style={{ fontSize: 'var(--t-2xs)' }}>{r.label}</span>
+                      {savedRole === r.key && <span className="faint" style={{ fontSize: 'var(--t-2xs)', color: 'var(--success)', position: 'absolute', top: 2, right: 4 }}>Saved</span>}
+                    </div>
+                  ))}
+                </div>
+                {groupPermissions(data.permissions).map((grp) => (
+                  <div key={grp.group}>
+                    <div className="eyebrow" style={{ padding: '10px 14px 4px' }}>{grp.group}</div>
+                    {grp.items.map((perm) => (
+                      <div style={{ display: 'grid', gridTemplateColumns: `minmax(180px,1fr) repeat(${(data.roles || []).length}, 120px)`, borderBottom: '1px solid var(--hairline)', alignItems: 'center' }} key={perm.key}>
+                        <div style={{ fontSize: 'var(--t-sm)', padding: '9px 14px' }}>{perm.label}</div>
+                        {(data.roles || []).map((r) => {
+                          const on = (data.matrix[r.key] || []).includes(perm.key);
+                          const locked = r.key === 'owner' || !isOwner;
+                          return (
+                            <div className="center" style={{ padding: '9px 6px' }} key={r.key}>
+                              <button
+                                type="button"
+                                className="btn btn--icon btn--sm"
+                                style={{
+                                  background: on ? 'var(--accent-weak)' : 'transparent',
+                                  borderColor: on ? 'var(--accent-line)' : 'var(--border)',
+                                  color: on ? 'var(--accent)' : 'var(--text-3)',
+                                  cursor: locked ? 'default' : 'pointer',
+                                  opacity: locked && !on ? 0.5 : 1,
+                                }}
+                                disabled={locked}
+                                aria-pressed={on}
+                                title={locked ? (r.key === 'owner' ? 'Owner always has full access' : 'Only the owner can change this') : (on ? 'Allowed — click to revoke' : 'Click to allow')}
+                                onClick={() => !locked && togglePerm(r.key, perm.key, on)}
+                              >
+                                {on
+                                  ? <Icon name="check" size={14} />
+                                  : <span className="dot" />}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

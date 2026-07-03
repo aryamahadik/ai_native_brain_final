@@ -10,11 +10,10 @@
 // Docs nav active state is NEUTRAL (--fill-2 / ink), never orange.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '@/lib/notify';
-import { ATMOS_ICONS, SubnavShell, SubItem, Button } from '@/components/atmos-ui';
+import { ATMOS_ICONS, SubnavShell, SubnavGroup, SubItem, Button, Icon, Search } from '@/components/atmos-ui';
 
 /* ── atmos icon → SVG string (mirrors app3 w.icon(name,sz)) ─────────────── */
 function iconHtml(name, size) {
-  return '';
   const path = ATMOS_ICONS[name] || ATMOS_ICONS.dots;
   return (
     '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" ' +
@@ -268,9 +267,9 @@ function blockHtml(b) {
   if (t === 'list') return '<ul class="dx-list">' + b[1].map((i) => '<li>' + inline(i) + '</li>').join('') + '</ul>';
   if (t === 'cols') return '<div class="doc__cols">' + b[1].map((c) => '<div><div class="strong">' + esc(c[0]) + '</div><p>' + inline(c[1]) + '</p></div>').join('') + '</div>';
   if (t === 'callout') {
-    const kinds = { info: ['ℹ️', ''], tip: ['💡', ''], warn: ['⚠️', ''], accent: ['◆', ''] };
+    const kinds = { info: ['ℹ️', ''], tip: ['💡', ''], warn: ['⚠️', ' callout--warn'], accent: ['◆', ' callout--accent'] };
     const k = kinds[b[1]] || kinds.info;
-    return '<div class="callout"' + k[1] + '><span class="callout__i">' + k[0] + '</span><span>' + inline(b[2]) + '</span></div>';
+    return '<div class="callout' + k[1] + '"><span class="callout__i">' + k[0] + '</span><span>' + inline(b[2]) + '</span></div>';
   }
   if (t === 'steps') return '<div class="dx-steps">' + b[1].map((s) => '<div class="dx-step"><div class="dx-step__t">' + inline(s[0]) + '</div><div class="dx-step__d">' + inline(s[1]) + '</div></div>').join('') + '</div>';
   if (t === 'params') return '<table class="dx-params"><thead><tr><th>Field</th><th>Description</th></tr></thead><tbody>' +
@@ -388,93 +387,71 @@ export default function HelpPage({ onNavigate }) {
   const tree = CATS.map((c) => ({ c, items: c.items.filter(match) })).filter((g) => g.items.length);
 
   return (
-    <div >
-      <div >
-        <SubnavShell
-          
-          sub="DOCUMENTATION"
-          title="Help & docs"
-        >
-          <div >
-            <span aria-hidden><SvgIcon name="search" size={13} /></span>
-            <input
-              
-              placeholder="Search docs…"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </div>
-          {tree.length ? tree.map((g) => (
-            <React.Fragment key={g.c.id}>
-              <div >
-                <SvgIcon name={g.c.icon} size={13} />
-                {g.c.label}
-                <span  >{g.items.length}</span>
-              </div>
-              {g.items.map((id) => (
-                <SubItem
-                  key={id}
-                  icon="file"
-                  label={DOCS[id].title}
-                  active={sel === id}
-                  onClick={() => go(id)}
-                  
-                />
-              ))}
-            </React.Fragment>
-          )) : (
-            <div  >
-              <p  >No pages match “{q}”.</p>
-            </div>
-          )}
-        </SubnavShell>
-
-        <div  ref={scrollRef}>
-          <div  >
-            <div >
-              <article
-                
-                ref={articleRef}
-                onClick={onArticleClick}
-                dangerouslySetInnerHTML={{ __html: articleHtml }}
+    <div className="main">
+      <SubnavShell sub="DOCUMENTATION" title="Help & docs">
+        <div style={{ margin: '0 0 8px' }}>
+          <Search
+            placeholder="Search docs…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+        {tree.length ? tree.map((g) => (
+          <React.Fragment key={g.c.id}>
+            <SubnavGroup>{g.c.label}</SubnavGroup>
+            {g.items.map((id) => (
+              <SubItem
+                key={id}
+                icon="file"
+                label={DOCS[id].title}
+                active={sel === id}
+                onClick={() => go(id)}
               />
+            ))}
+          </React.Fragment>
+        )) : (
+          <div style={{ padding: '14px 10px' }}>
+            <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>No pages match “{q}”.</p>
+          </div>
+        )}
+      </SubnavShell>
 
-              <aside >
-                {heads.length ? (
-                  <div >
-                    <div >On this page</div>
-                    {heads.map((h) => (
-                      // eslint-disable-next-line jsx-a11y/anchor-is-valid
-                      <a
-                        key={h.id}
-                        
-                        onClick={() => scrollToHead(h.id)}
-                      >{h.label}</a>
-                    ))}
-                  </div>
-                ) : null}
-                <div >
-                  <div  >Still stuck?</div>
-                  <p  >
-                    Ask Atmos, or reach a human — we reply in under an hour.
-                  </p>
-                  <Button variant="accent" pill icon="spark" onClick={onAsk} >Ask Atmos</Button>
-                  <Button pill onClick={onContact} >Contact support</Button>
+      <div className="view" ref={scrollRef} style={{ overflowY: 'auto' }}>
+        <div className="view__pad view__pad--wide" style={{ paddingTop: 20 }}>
+          <div className="dx-grid">
+            <article
+              className="dx fade-in"
+              ref={articleRef}
+              onClick={onArticleClick}
+              dangerouslySetInnerHTML={{ __html: articleHtml }}
+            />
+
+            <aside className="dx-rail">
+              {heads.length ? (
+                <div className="dx-toc">
+                  <div className="dx-toc__h">On this page</div>
+                  {heads.map((h) => (
+                    // eslint-disable-next-line jsx-a11y/anchor-is-valid
+                    <a
+                      key={h.id}
+                      className={h.id === tocCur ? 'dx-toc--on' : undefined}
+                      onClick={() => scrollToHead(h.id)}
+                    >{h.label}</a>
+                  ))}
                 </div>
-              </aside>
-            </div>
+              ) : null}
+              <div className="drail__card">
+                <div className="strong" style={{ marginBottom: 4 }}>Still stuck?</div>
+                <p className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 12, lineHeight: 1.5 }}>
+                  Ask Atmos, or reach a human — we reply in under an hour.
+                </p>
+                <Button variant="accent" pill icon="spark" onClick={onAsk} style={{ width: '100%', justifyContent: 'center' }}>Ask Atmos</Button>
+                <Button pill onClick={onContact} style={{ width: '100%', justifyContent: 'center', marginTop: 8 }}>Contact support</Button>
+              </div>
+            </aside>
           </div>
         </div>
       </div>
     </div>
-  );
-}
-
-// small inline React SVG for the subnav search icon + category glyphs (native
-// atmos Icon markup — same viewBox/stroke as ATMOS_ICONS).
-function SvgIcon({ name, size }) {
-  const path = ATMOS_ICONS[name] || ATMOS_ICONS.dots;
-  return (
-    <></>
   );
 }

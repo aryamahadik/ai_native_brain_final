@@ -56,25 +56,24 @@ export default function MeasureGraphCard({ graph, initiative, showFrom, onClick,
 
   return (
     <article
-      
+      className="lgraph"
       {...(clickable ? { 'data-ginit': initiative.id } : {})}
       onClick={clickable ? () => onClick(initiative) : undefined}
       role={clickable ? 'button' : undefined}
       tabIndex={clickable ? 0 : undefined}
       onKeyDown={clickable ? (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(initiative); } : undefined}
-      
     >
-      <div >
-        <div >
-          <div >{graph.label}</div>
+      <div className="lgraph__top">
+        <div style={{ minWidth: 0 }}>
+          <div className="lgraph__metric">{graph.label}</div>
           {showFrom && initiative
-            ? <div >{initiative.name}</div>
-            : <div >shipped {graph.shipped_at?.slice?.(0, 10) || graph.shipped?.slice?.(0, 10) || ''}</div>}
+            ? <div className="lgraph__from">{initiative.name}</div>
+            : <div className="lgraph__from">shipped {graph.shipped_at?.slice?.(0, 10) || graph.shipped?.slice?.(0, 10) || ''}</div>}
         </div>
-        <span  >{graph.delta}</span>
+        <span className="lgraph__delta" style={{ color: col }}>{graph.delta}</span>
       </div>
 
-      <div >
+      <div className="lgraph__chart">
         {series.length ? (
           <Spark
             values={sparkValues}
@@ -87,56 +86,54 @@ export default function MeasureGraphCard({ graph, initiative, showFrom, onClick,
           />
         ) : (
           <div
-            
-            
+            className="faint"
+            style={{ padding: '20px 0', textAlign: 'center', fontSize: 'var(--t-xs)' }}
           >
             No value computed yet
           </div>
         )}
         {single && series.length > 0 && (
           <span
-            
-            
+            className="faint"
+            style={{ display: 'block', textAlign: 'center', fontSize: 'var(--t-xs)', marginTop: 4 }}
           >
             {pts[0]?.label || 'baseline'}
           </span>
         )}
       </div>
 
-      <div >
-        <span >
+      <div className="lgraph__foot">
+        <span className="lgraph__base">
           {graph.baseline}
           <Icon name="arrowR" size={11} />
-          <b >{graph.current}</b>
+          <b className="strong">{graph.current}</b>
         </span>
-        <span  >
-          <span   />
+        <span className="lgraph__tag" style={{ color: col }}>
+          <span className="dot" style={{ background: col }} />
           {tagText}
         </span>
       </div>
 
       <div
-        
-        
+        className="row gap2 wrap"
+        style={{ paddingTop: 8, borderTop: '1px solid var(--hairline)' }}
       >
         <Chip
           mono
-          
-          
         >
           {statusLabel}
         </Chip>
         {graph.tracked && graph.reading_count > 0 && (
-          <span  >
+          <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
             {graph.reading_count} reading{graph.reading_count === 1 ? '' : 's'}
           </span>
         )}
         {graph.window_label && (
-          <span  >
+          <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
             {graph.window_label}
           </span>
         )}
-        <span  >
+        <span className="row gap2" style={{ marginLeft: 'auto' }}>
           {graph.can_lock && onLock && (
             <Button
               size="sm"
