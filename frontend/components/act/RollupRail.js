@@ -6,7 +6,7 @@
 // a MergedList, gates are KPIs, and the ONE accent is reserved for the enabled Ship CTA + the progress ring.
 // The state signal reads via --danger / --warn tokens (no raw hex). Scoped under `.atmos-ui`.
 import React from 'react';
-import { DrailCard, DrailSection, MergedList, KPIs, Button, Icon } from '@/components/atmos-ui';
+import { DrailCard, DrailSection, MergedList, KPIs, Ring, Button, Icon } from '@/components/atmos-ui';
 import { fmtDate } from './util';
 
 export default function RollupRail({ rollup, tasks, meta, onLaunch, onJump }) {
@@ -26,51 +26,51 @@ export default function RollupRail({ rollup, tasks, meta, onLaunch, onJump }) {
   const stateColor = red ? 'var(--danger)' : atRisk ? 'var(--warn)' : 'var(--success)';
 
   return (
-    <aside >
+    <aside className="col gap3" style={{ width: 300, flex: 'none' }}>
       <DrailCard>
         <DrailSection>
-          <div  >
-            <Ring pct={pct} red={red} />
-            <div  >
-              <div  >
+          <div className="row gap3" style={{ alignItems: 'center' }}>
+            <Ring value={pct / 100} size={40} stroke={4} />
+            <div className="col" style={{ gap: 2 }}>
+              <div className="strong" style={{ fontSize: 'var(--t-sm)', color: stateColor }}>
                 {red ? `${rl.overrun_days || 0} day${rl.overrun_days === 1 ? '' : 's'} late` : atRisk ? 'Timebox at risk' : 'On track'}
               </div>
-              <div  >
+              <div className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>
                 {done}/{total} done · {openBugs} open bug{openBugs === 1 ? '' : 's'}
               </div>
             </div>
           </div>
-          <div  >
-            <div  >
-              <span >Finish</span>
-              <span  >{fmtDate(rl.computed_completion) || '—'}</span>
+          <div className="col gap1" style={{ marginTop: 12 }}>
+            <div className="row between">
+              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Finish</span>
+              <span className="mono" style={{ fontSize: 'var(--t-xs)' }}>{fmtDate(rl.computed_completion) || '—'}</span>
             </div>
-            <div  >
-              <span >Target</span>
-              <span  >{fmtDate(rl.target_date) || 'not set'}</span>
+            <div className="row between">
+              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Target</span>
+              <span className="mono" style={{ fontSize: 'var(--t-xs)' }}>{fmtDate(rl.target_date) || 'not set'}</span>
             </div>
           </div>
         </DrailSection>
 
         {red && (rl.critical_chain || []).length > 0 && (
           <DrailSection>
-            <span  >
+            <span className="row gap1 eyebrow" style={{ color: 'var(--danger)', alignItems: 'center', marginBottom: 8 }}>
               <Icon name="flag" size={13} /> What broke the deadline
             </span>
             <MergedList>
               {rl.critical_chain.map((c, i) => (
                 <div
                   key={i}
-                  
+                  className="col gap1"
                   role="button"
                   onClick={onJump}
-                  
+                  style={{ padding: '9px 10px', cursor: 'pointer' }}
                 >
-                  <div  >
-                    <span  >{c.ref}</span>
-                    <span  >{c.title}</span>
+                  <div className="row gap2" style={{ alignItems: 'baseline' }}>
+                    <span className="mono" style={{ fontSize: 'var(--t-xs)', color: 'var(--text-3)' }}>{c.ref}</span>
+                    <span style={{ fontSize: 'var(--t-sm)' }}>{c.title}</span>
                   </div>
-                  <span  >{reason(c.reason)} · {c.assignee}</span>
+                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{reason(c.reason)} · {c.assignee}</span>
                 </div>
               ))}
             </MergedList>
@@ -78,17 +78,17 @@ export default function RollupRail({ rollup, tasks, meta, onLaunch, onJump }) {
         )}
 
         <DrailSection>
-          <span >Gates</span>
+          <span className="eyebrow">Gates</span>
           <KPIs items={[
             { label: 'Verifying', value: verifying },
             { label: 'Bounced', value: bounced },
-          ]}  />
+          ]} style={{ marginTop: 8 }} />
         </DrailSection>
 
         {atRisk && !red && (
           <DrailSection>
-            <div  >
-              <Icon name="clock" size={13}  />
+            <div className="row gap2" style={{ alignItems: 'center', color: 'var(--warn)', fontSize: 'var(--t-sm)' }}>
+              <Icon name="clock" size={13} />
               <span>{tb.warn_msg || 'Planned past the timebox.'}</span>
             </div>
           </DrailSection>
@@ -101,19 +101,12 @@ export default function RollupRail({ rollup, tasks, meta, onLaunch, onJump }) {
         icon="rocket"
         disabled={!allDone}
         onClick={onLaunch}
-        
+        style={{ width: '100%', justifyContent: 'center' }}
         title={allDone ? 'Ship and move to Measure' : 'Finish all tasks + close every bug first'}
       >
         {allDone ? 'Ship → Measure' : 'Ship when complete'}
       </Button>
     </aside>
-  );
-}
-
-function Ring({ pct, red }) {
-  const r = 18, c = 2 * Math.PI * r, off = c * (1 - pct / 100);
-  return (
-    <></>
   );
 }
 

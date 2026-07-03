@@ -11,6 +11,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { listStorage, storageDownloadUrl } from '@/lib/storageApi';
 import FileViewer from '../storage/FileViewer';
+import { Icon, IconButton, Button } from '@/components/atmos-ui';
 
 const KIND_TINT = {
   pdf: '#e8593f', doc: '#3b6fd6', sheet: '#1d9d63', slides: '#e0813a', image: '#9d7fd6',
@@ -32,7 +33,12 @@ function fmtBytes(n) {
 function Glyph({ kind, ext, size = 34 }) {
   const c = tint(kind);
   return (
-    <></>
+    <span
+      className="row center"
+      style={{ width: size, height: size, borderRadius: 'var(--r-sm)', background: `${c}1c`, color: c, flex: 'none' }}
+    >
+      <Icon name="file" size={Math.round(size * 0.5)} />
+    </span>
   );
 }
 
@@ -75,18 +81,18 @@ export default function StorageFileBlock({ block, onChange, onNavigate }) {
 
   if (picking) {
     return (
-      <div  ref={pickRef}>
-        <div ><span>📎</span> Attach a file from Storage</div>
-        <input  autoFocus placeholder="Search your storage…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div >
-          {items === null ? <div >Loading…</div>
-            : items.length === 0 ? <div >No files yet. Upload one in the Storage section.</div>
+      <div className="card card--fill" style={{ margin: '6px 0', padding: 10 }} ref={pickRef}>
+        <div className="row gap2 strong" style={{ padding: '2px 4px 8px', fontSize: 'var(--t-sm)' }}><span>📎</span> Attach a file from Storage</div>
+        <input className="input" style={{ width: '100%', marginBottom: 8 }} autoFocus placeholder="Search your storage…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="col gap1" style={{ maxHeight: 260, overflowY: 'auto' }}>
+          {items === null ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>Loading…</div>
+            : items.length === 0 ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>No files yet. Upload one in the Storage section.</div>
               : items.map((it) => (
-                <button type="button" key={it.id}  onClick={() => choose(it)}>
+                <button type="button" key={it.id} className="menu__item" style={{ height: 'auto', padding: '7px 9px' }} onClick={() => choose(it)}>
                   <Glyph kind={it.file_kind} ext={it.ext} size={26} />
-                  <span >
-                    <span >{it.name}</span>
-                    <span >{SRC_LABEL[it.source] || it.source}{it.size_bytes ? ` · ${fmtBytes(it.size_bytes)}` : ''}</span>
+                  <span className="col" style={{ minWidth: 0 }}>
+                    <span className="menu__item-t" style={{ fontWeight: 500 }}>{it.name}</span>
+                    <span className="menu__item-sub" style={{ fontFamily: 'var(--font)' }}>{SRC_LABEL[it.source] || it.source}{it.size_bytes ? ` · ${fmtBytes(it.size_bytes)}` : ''}</span>
                   </span>
                 </button>
               ))}
@@ -101,17 +107,17 @@ export default function StorageFileBlock({ block, onChange, onNavigate }) {
   };
 
   return (
-    <div >
-      <span ><Glyph kind={block.file_kind} ext={block.ext} size={36} /></span>
-      <div >
-        <div  title={block.name}>{block.name || 'Untitled file'}</div>
-        <div >{SRC_LABEL[block.source] || block.source || 'File'}{block.size_bytes ? ` · ${fmtBytes(block.size_bytes)}` : ''}</div>
+    <div className="card card--fill row gap2" style={{ margin: '6px 0', padding: 12 }}>
+      <Glyph kind={block.file_kind} ext={block.ext} size={36} />
+      <div className="col grow" style={{ minWidth: 0 }}>
+        <div className="strong" style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={block.name}>{block.name || 'Untitled file'}</div>
+        <div className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{SRC_LABEL[block.source] || block.source || 'File'}{block.size_bytes ? ` · ${fmtBytes(block.size_bytes)}` : ''}</div>
       </div>
-      <div >
-        <button type="button" onClick={() => setViewing(true)} title="View">View</button>
-        <a href={storageDownloadUrl(block.file_id)} download={block.name} title="Download">Download</a>
-        {onNavigate ? <button type="button" onClick={() => onNavigate('storage', block.file_id)} title="Open in Storage">Storage ↗</button> : null}
-        {onChange ? <button type="button"  onClick={() => setPicking(true)} title="Replace">Change</button> : null}
+      <div className="row gap1" style={{ flex: 'none' }}>
+        <Button size="sm" variant="ghost" onClick={() => setViewing(true)} title="View">View</Button>
+        <a className="btn btn--sm btn--ghost" href={storageDownloadUrl(block.file_id)} download={block.name} title="Download">Download</a>
+        {onNavigate ? <Button size="sm" variant="ghost" onClick={() => onNavigate('storage', block.file_id)} title="Open in Storage">Storage ↗</Button> : null}
+        {onChange ? <Button size="sm" variant="ghost" onClick={() => setPicking(true)} title="Replace">Change</Button> : null}
       </div>
       {viewing && <FileViewer item={item} onClose={() => setViewing(false)}
                               onOpenInStorage={onNavigate ? () => onNavigate('storage', block.file_id) : null} />}

@@ -9,6 +9,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { listProducts } from '@/lib/productsApi';
+import { Icon } from '@/components/atmos-ui';
 
 const KINDS = [
   { id: 'initiative', label: 'Initiative', icon: '🎯' },
@@ -50,13 +51,19 @@ export default function EmbedBlock({ block, onChange }) {
 
   if (!picking && block.ref_id) {
     return (
-      <button type="button"  onClick={() => setPicking(true)} title="Change linked item">
-        <span >{km.icon}</span>
-        <span >
-          <span >{block.label || 'Linked item'}</span>
-          <span >{km.label}{block.meta && block.meta.sub ? ` · ${block.meta.sub}` : ''}</span>
+      <button
+        type="button"
+        className="row gap2 between"
+        style={{ margin: '6px 0', padding: '11px 14px', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', background: 'var(--fill)', width: '100%', textAlign: 'left', cursor: 'pointer' }}
+        onClick={() => setPicking(true)}
+        title="Change linked item"
+      >
+        <span style={{ fontSize: 18, flex: 'none' }}>{km.icon}</span>
+        <span className="col grow" style={{ minWidth: 0 }}>
+          <span className="strong" style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{block.label || 'Linked item'}</span>
+          <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{km.label}{block.meta && block.meta.sub ? ` · ${block.meta.sub}` : ''}</span>
         </span>
-        <span >↗</span>
+        <span className="faint">↗</span>
       </button>
     );
   }
@@ -64,17 +71,19 @@ export default function EmbedBlock({ block, onChange }) {
   const kl = km.label.toLowerCase();
   const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
   return (
-    <div  ref={ref}>
-      <div ><span >{km.icon}</span> Link {km.label.toLowerCase() === 'initiative' ? 'an' : 'a'} {kl}</div>
-      <input  autoFocus placeholder={`Search ${kl}s…`} value={q} onChange={(e) => setQ(e.target.value)} />
-      <div >
-        {items === null ? <div >Loading…</div>
-          : filtered.length === 0 ? <div >No {kl}s to link yet.</div>
+    <div className="card card--fill" style={{ margin: '6px 0', padding: 10 }} ref={ref}>
+      <div className="row gap2 strong" style={{ padding: '2px 4px 8px', fontSize: 'var(--t-sm)' }}>
+        <span>{km.icon}</span> Link {km.label.toLowerCase() === 'initiative' ? 'an' : 'a'} {kl}
+      </div>
+      <input className="input" style={{ width: '100%', marginBottom: 8 }} autoFocus placeholder={`Search ${kl}s…`} value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="col gap1" style={{ maxHeight: 220, overflowY: 'auto' }}>
+        {items === null ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>Loading…</div>
+          : filtered.length === 0 ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>No {kl}s to link yet.</div>
             : filtered.map((it) => (
-              <button type="button" key={it.id}  onClick={() => choose(it)}>
-                <span >{km.icon}</span>
-                <span >{it.label}</span>
-                {it.sub ? <span >{it.sub}</span> : null}
+              <button type="button" key={it.id} className="menu__item" onClick={() => choose(it)}>
+                <span>{km.icon}</span>
+                <span className="menu__item-t">{it.label}</span>
+                {it.sub ? <span className="menu__item-sub">{it.sub}</span> : null}
               </button>
             ))}
       </div>

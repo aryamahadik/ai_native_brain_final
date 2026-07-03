@@ -31,8 +31,32 @@ const KIND = {
   deleting: 'Removing workspace',
 };
 
+// Pixel-cat palette — kept as CSS custom properties so a future theme file can override them;
+// falls back to real design-system tokens when `--wst-*` isn't defined anywhere yet.
+const WST_VARS = {
+  '--wst-fur': 'var(--wst-fur, var(--text-2))',
+  '--wst-fur-2': 'var(--wst-fur-2, var(--text-3))',
+  '--wst-paw': 'var(--wst-paw, var(--text-strong))',
+  '--wst-ink': 'var(--wst-ink, var(--text-strong))',
+  '--wst-nose': 'var(--wst-nose, var(--accent))',
+};
+
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(mq.matches);
+    const onChange = () => setReduced(mq.matches);
+    mq.addEventListener ? mq.addEventListener('change', onChange) : mq.addListener(onChange);
+    return () => (mq.removeEventListener ? mq.removeEventListener('change', onChange) : mq.removeListener(onChange));
+  }, []);
+  return reduced;
+}
+
 export default function WorkspaceTransition({ name, logo, slug, kind = 'switch', phase = 'in' }) {
   const [qi, setQi] = useState(0);
+  const reducedMotion = usePrefersReducedMotion();
 
   // a stable shuffled order so quotes don't repeat back-to-back across a session
   const order = useMemo(() => {
@@ -51,43 +75,108 @@ export default function WorkspaceTransition({ name, logo, slug, kind = 'switch',
 
   const quote = QUOTES[order[qi % order.length]];
   const eyebrow = KIND[kind] || KIND.switch;
+  const animStyle = reducedMotion ? { animation: 'none', transition: 'none' } : undefined;
 
   return (
-    <div 
-         role="status" aria-live="polite" aria-label={`${eyebrow}: ${name || ''}`}>
+    <div
+      role="status" aria-live="polite" aria-label={`${eyebrow}: ${name || ''}`}
+      style={{
+        position: 'fixed', inset: 0, zIndex: 'var(--z-modal, 500)', overflow: 'hidden',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'var(--canvas)', opacity: phase === 'out' ? 0 : 1,
+        transition: reducedMotion ? 'none' : 'opacity .5s var(--ease, ease)',
+        ...WST_VARS,
+      }}
+    >
       {/* ── the illustrated scene ───────────────────────────────────────────── */}
-      <div  aria-hidden="true">
-        <div  />
-        <div  />
-        <div >{Array.from({ length: 26 }).map((_, i) => (
-          <span key={i}  />
-        ))}</div>
-        <div  />
-        <div  />
-        <div  />
-        <Walker />
-        <div >{Array.from({ length: 10 }).map((_, i) => (
-          <span key={i}  />
-        ))}</div>
-      </div>
-
-      {/* ── the message panel ───────────────────────────────────────────────── */}
-      <div >
-        <div >
-          <div  aria-hidden="true" />
-          <WorkspaceLogo id={logo} seed={slug || name || 'workspace'} size={64} rounded={false} />
+      <div aria-hidden="true" style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+        <div style={{
+          position: 'absolute', inset: 0,
+          background: 'linear-gradient(180deg, var(--bg-elev, var(--canvas)) 0%, var(--canvas) 62%)',
+        }} />
+        <div style={{
+          position: 'absolute', left: '50%', top: '28%', width: 420, height: 420,
+          transform: 'translate(-50%,-50%)', borderRadius: '50%',
+          background: 'radial-gradient(circle, var(--accent-weak, var(--accent-line)) 0%, transparent 70%)',
+          opacity: 0.5, filter: 'blur(2px)',
+        }} />
+        <div style={{ position: 'absolute', inset: 0 }}>
+          {Array.from({ length: 26 }).map((_, i) => {
+            const left = (i * 137.5) % 100;
+            const top = (i * 61.8) % 55;
+            const size = 1 + (i % 3);
+            return (
+              <span key={i} style={{
+                position: 'absolute', left: `${left}%`, top: `${top}%`,
+                width: size, height: size, borderRadius: '50%', background: 'var(--text-3)',
+                opacity: 0.35 + (i % 4) * 0.12,
+              }} />
+            );
+          })}
         </div>
-        <div >{eyebrow}</div>
-        <h1 >{name || 'your workspace'}</h1>
-        <div  key={qi}>{quote}</div>
-        {/* the single, pixel-art loading animation — a retro wave sweeping across pixel blocks */}
-        <div  aria-hidden="true">
-          {Array.from({ length: 16 }).map((_, i) => (
-            <i key={i}  />
+        <div style={{
+          position: 'absolute', left: 0, right: 0, bottom: '18%', height: 90,
+          background: 'var(--fill-2, var(--fill))', opacity: 0.5, clipPath: 'polygon(0 40%, 100% 10%, 100% 100%, 0 100%)',
+        }} />
+        <div style={{
+          position: 'absolute', left: 0, right: 0, bottom: '10%', height: 70,
+          background: 'var(--fill, var(--hover))', opacity: 0.7, clipPath: 'polygon(0 30%, 100% 0%, 100% 100%, 0 100%)',
+        }} />
+        <div style={{
+          position: 'absolute', left: 0, right: 0, bottom: 0, height: '10%',
+          borderTop: '1.5px solid var(--frame)', background: 'var(--bg-elev, var(--canvas))',
+        }} />
+        <Walker reducedMotion={reducedMotion} />
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: '9%', height: 14, display: 'flex', gap: 6, paddingLeft: '4%' }}>
+          {Array.from({ length: 10 }).map((_, i) => (
+            <span key={i} style={{
+              width: 2, height: 8 + (i % 3) * 3, background: 'var(--text-3)', opacity: 0.5,
+              borderRadius: 1, transform: `translateY(${(i % 2) * 2}px)`,
+            }} />
           ))}
         </div>
       </div>
+
+      {/* ── the message panel ───────────────────────────────────────────────── */}
+      <div style={{
+        position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center',
+        textAlign: 'center', gap: 4, padding: '32px 24px', maxWidth: 420,
+      }}>
+        <div style={{ position: 'relative', width: 84, height: 84, display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
+          <div aria-hidden="true" style={{
+            position: 'absolute', inset: 0, borderRadius: '50%', border: '1.5px solid var(--frame)',
+            boxShadow: '0 0 0 8px var(--accent-weak, var(--accent-line))',
+          }} />
+          <WorkspaceLogo id={logo} seed={slug || name || 'workspace'} size={64} rounded={false} />
+        </div>
+        <div className="eyebrow eyebrow--accent">{eyebrow}</div>
+        <h1 className="h1" style={{ marginTop: 4 }}>{name || 'your workspace'}</h1>
+        <div key={qi} className="muted" style={{ fontSize: 'var(--t-sm)', marginTop: 10, minHeight: 20, ...animStyle }}>
+          {quote}
+        </div>
+        {/* the single, pixel-art loading animation — a retro wave sweeping across pixel blocks */}
+        <div aria-hidden="true" style={{ display: 'flex', gap: 3, marginTop: 22 }}>
+          {Array.from({ length: 16 }).map((_, i) => (
+            <PxBar key={i} i={i} reducedMotion={reducedMotion} />
+          ))}
+        </div>
+      </div>
+
+      <style jsx>{`
+        @keyframes wst-wave { 0%, 100% { opacity: .22; transform: scaleY(.5); } 50% { opacity: 1; transform: scaleY(1); } }
+      `}</style>
     </div>
+  );
+}
+
+function PxBar({ i, reducedMotion }) {
+  return (
+    <i style={{
+      display: 'block', width: 6, height: 14, background: 'var(--accent)', borderRadius: 1,
+      transformOrigin: 'bottom',
+      animation: reducedMotion ? 'none' : `wst-wave 1.1s ease-in-out ${(i * 0.07).toFixed(2)}s infinite`,
+      opacity: reducedMotion ? 0.7 : undefined,
+    }} />
   );
 }
 
@@ -143,13 +232,34 @@ function renderGrid(rows, yOff = 0) {
   return out;
 }
 
-function Walker() {
+function Walker({ reducedMotion }) {
   const W = 21, H = 16;
   return (
-    <div >
-      <div  aria-hidden="true"><i /></div>
-      <></>
-      <div  aria-hidden="true" />
+    <div style={{
+      position: 'absolute', left: '50%', bottom: '18%', transform: 'translateX(-50%)',
+      display: 'flex', flexDirection: 'column', alignItems: 'center',
+      animation: reducedMotion ? 'none' : 'wst-bob 1.6s ease-in-out infinite',
+    }}>
+      <div aria-hidden="true" style={{
+        width: 10, height: 10, borderRadius: '50%', background: 'var(--accent)', marginBottom: 6,
+        boxShadow: '0 0 12px 3px var(--accent-weak, var(--accent-line))',
+        animation: reducedMotion ? 'none' : 'wst-orb 1.6s ease-in-out infinite',
+      }}><i /></div>
+      <svg width={W * PX} height={H * PX} viewBox={`0 0 ${W * PX} ${H * PX}`} shapeRendering="crispEdges" aria-hidden="true">
+        <g>{renderGrid(CAT_BODY, 0)}</g>
+        <g style={{ animation: reducedMotion ? 'none' : 'wst-legs-a 0.6s steps(1) infinite' }}>{renderGrid(CAT_LEGS_A, CAT_BODY.length)}</g>
+        <g style={{ animation: reducedMotion ? 'none' : 'wst-legs-b 0.6s steps(1) infinite' }}>{renderGrid(CAT_LEGS_B, CAT_BODY.length)}</g>
+      </svg>
+      <div aria-hidden="true" style={{
+        width: (W - 6) * PX, height: 6, marginTop: -2, borderRadius: '50%',
+        background: 'var(--text-3)', opacity: 0.25, filter: 'blur(1px)',
+      }} />
+      <style jsx>{`
+        @keyframes wst-bob { 0%, 100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-3px); } }
+        @keyframes wst-orb { 0%, 100% { opacity: .6; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.1); } }
+        @keyframes wst-legs-a { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+        @keyframes wst-legs-b { 0%, 49% { opacity: 0; } 50%, 100% { opacity: 1; } }
+      `}</style>
     </div>
   );
 }

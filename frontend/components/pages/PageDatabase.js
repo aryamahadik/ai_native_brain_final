@@ -18,6 +18,7 @@ import { toast } from '@/lib/notify';
 import { avatarSvgString } from '@/lib/avatars';
 import { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
+import { Icon, Button, IconButton, Chip } from '@/components/atmos-ui';
 
 // avatar as a background-image (no text node — the inline SVG carries license metadata text we don't want in the cell)
 const avatarBg = (id, seed) => `url("data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(id, seed))}")`;
@@ -54,7 +55,10 @@ function Floating({ anchorEl, onClose, children }) {
     return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
   }, [anchorEl, onClose]);
   if (typeof document === 'undefined') return null;
-  return createPortal(<div ref={ref}  >{children}</div>, document.body);
+  return createPortal(
+    <div ref={ref} className="menu" style={style}>{children}</div>,
+    document.body,
+  );
 }
 
 const uid = (p) => `${p}_${Math.random().toString(36).slice(2, 10)}`;
@@ -184,10 +188,8 @@ function aggregate(kind, prop, props, rows) {
   }
 }
 
-function Caret() { return <></>; }
-
 // ── select / status / multi-select editor cell (popover PORTALED so it never clips inside the table) ──
-function OptionCell({ prop, value, multi, onSet, onAddOption, compact }) {
+function OptionCell({ prop, value, multi, onSet, onAddOption }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const btnRef = useRef(null);
@@ -199,17 +201,25 @@ function OptionCell({ prop, value, multi, onSet, onAddOption, compact }) {
   const filtered = opts.filter((o) => o.name.toLowerCase().includes(q.toLowerCase()));
   const exact = opts.some((o) => o.name.toLowerCase() === q.trim().toLowerCase());
   return (
-    <div >
-      <button ref={btnRef} type="button"  onClick={() => setOpen((o) => !o)}>
-        {selected.length ? selected.map((id) => byId[id] ? <span key={id}  >{byId[id].name}</span> : null) : <span >Empty</span>}
+    <div style={{ width: '100%' }}>
+      <button ref={btnRef} type="button" className="row gap1 wrap" style={{ width: '100%', minHeight: 26, padding: '3px 4px', border: 0, background: 'none', cursor: 'pointer', textAlign: 'left' }} onClick={() => setOpen((o) => !o)}>
+        {selected.length ? selected.map((id) => (byId[id] ? (
+          <span key={id} className="chip" style={{ background: `${colorHex(byId[id].color)}22`, borderColor: `${colorHex(byId[id].color)}55`, color: 'var(--text)' }}>{byId[id].name}</span>
+        ) : null)) : <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>Empty</span>}
       </button>
       {open ? (
         <Floating anchorEl={btnRef.current} onClose={() => setOpen(false)}>
-          <div >
-            <input  autoFocus placeholder="Search or create…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && q.trim() && !exact) create(); }} />
-            <div >
-              {filtered.map((o) => (<button type="button" key={o.id}  onClick={() => toggle(o.id)}><span  >{o.name}</span>{selected.includes(o.id) ? <span >✓</span> : null}</button>))}
-              {q.trim() && !exact ? <button type="button"  onClick={create}>+ Create <span  >{q.trim()}</span></button> : null}
+          <div style={{ minWidth: 220, padding: 6 }}>
+            <input className="input" autoFocus placeholder="Search or create…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && q.trim() && !exact) create(); }} style={{ marginBottom: 6 }} />
+            <div className="col gap1" style={{ maxHeight: 220, overflowY: 'auto' }}>
+              {filtered.map((o) => (
+                <button type="button" key={o.id} className="menu__item" onClick={() => toggle(o.id)}>
+                  <span className="dot" style={{ background: colorHex(o.color) }} />
+                  <span className="menu__item-t">{o.name}</span>
+                  {selected.includes(o.id) ? <Icon name="check" size={13} /> : null}
+                </button>
+              ))}
+              {q.trim() && !exact ? <button type="button" className="menu__item" onClick={create}>+ Create <span className="strong">{q.trim()}</span></button> : null}
             </div>
           </div>
         </Floating>
@@ -224,17 +234,17 @@ function Cell({ prop, props, row, onSet, onAddOption, wrap }) {
   const raw = (row.cells || {})[prop.id];
   if (READONLY_TYPES.includes(t)) {
     const txt = cellText(prop, props, row);
-    return <div >{txt || <span ></span>}</div>;
+    return <div className="mono faint" style={{ fontSize: 'var(--t-xs)', padding: '3px 4px' }}>{txt || <span>—</span>}</div>;
   }
-  if (t === 'checkbox') return <div ><input type="checkbox" checked={!!raw} onChange={(e) => onSet(e.target.checked)} /></div>;
-  if (t === 'number') return <input  type="number" value={raw ?? ''} onChange={(e) => onSet(e.target.value === '' ? '' : Number(e.target.value))} />;
-  if (t === 'date') return <input  type="date" value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
-  if (t === 'url' || t === 'email' || t === 'phone') return <input  type={t === 'email' ? 'email' : t === 'phone' ? 'tel' : 'url'} placeholder={t === 'url' ? 'https://…' : t === 'email' ? 'name@…' : '+1…'} value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
+  if (t === 'checkbox') return <div style={{ padding: '3px 4px' }}><input type="checkbox" checked={!!raw} onChange={(e) => onSet(e.target.checked)} /></div>;
+  if (t === 'number') return <input className="input" style={{ border: 0, background: 'none', width: '100%' }} type="number" value={raw ?? ''} onChange={(e) => onSet(e.target.value === '' ? '' : Number(e.target.value))} />;
+  if (t === 'date') return <input className="input" style={{ border: 0, background: 'none', width: '100%' }} type="date" value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
+  if (t === 'url' || t === 'email' || t === 'phone') return <input className="input" style={{ border: 0, background: 'none', width: '100%' }} type={t === 'email' ? 'email' : t === 'phone' ? 'tel' : 'url'} placeholder={t === 'url' ? 'https://…' : t === 'email' ? 'name@…' : '+1…'} value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
   if (t === 'select' || t === 'status') return <OptionCell prop={prop} value={raw} onSet={onSet} onAddOption={onAddOption} />;
   if (t === 'multi_select') return <OptionCell prop={prop} value={raw} multi onSet={onSet} onAddOption={onAddOption} />;
   if (t === 'person') return <PersonCell value={raw} onSet={onSet} />;
   // text cell — @-mention enabled, renders mentions as avatar chips (type @ to tag a workspace member)
-  return <MentionCell  value={raw || ''} onChange={onSet} />;
+  return <MentionCell className="input" style={{ border: 0, background: 'none', width: '100%', whiteSpace: wrap ? 'pre-wrap' : 'nowrap' }} value={raw || ''} onChange={onSet} />;
 }
 
 // ── PERSON cell — tag workspace members (avatars + names), multi-select ──
@@ -249,22 +259,27 @@ function PersonCell({ value, onSet }) {
   const toggle = (m) => { onSet(has(m.id) ? selected.filter((s) => (s.id || s) !== m.id) : [...selected, { id: m.id, name: m.name, avatar: m.avatar }]); };
   const filtered = members.filter((m) => !q || (m.name || '').toLowerCase().includes(q.toLowerCase()) || (m.email || '').toLowerCase().includes(q.toLowerCase()));
   return (
-    <div >
-      <button ref={btnRef} type="button"  onClick={() => setOpen((o) => !o)}>
-        {selected.length ? selected.map((s, i) => (<span key={s.id || i} ><span   />{s.name || s}</span>)) : <span >Empty</span>}
+    <div style={{ width: '100%' }}>
+      <button ref={btnRef} type="button" className="row gap1 wrap" style={{ width: '100%', minHeight: 26, padding: '3px 4px', border: 0, background: 'none', cursor: 'pointer', textAlign: 'left' }} onClick={() => setOpen((o) => !o)}>
+        {selected.length ? selected.map((s, i) => (
+          <span key={s.id || i} className="chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 15, height: 15, borderRadius: '50%', backgroundImage: avatarBg(s.avatar, s.id || s.name), backgroundSize: 'cover', flex: 'none' }} />
+            {s.name || s}
+          </span>
+        )) : <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>Empty</span>}
       </button>
       {open ? (
         <Floating anchorEl={btnRef.current} onClose={() => setOpen(false)}>
-          <div >
-            <input  autoFocus placeholder="Search people…" value={q} onChange={(e) => setQ(e.target.value)} />
-            <div >
+          <div style={{ minWidth: 232, padding: 6 }}>
+            <input className="input" autoFocus placeholder="Search people…" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 6 }} />
+            <div className="col gap1" style={{ maxHeight: 240, overflowY: 'auto' }}>
               {filtered.length ? filtered.map((m) => (
-                <button type="button" key={m.id}  onClick={() => toggle(m)}>
-                  <span   />
-                  <span >{m.name}{m.is_me ? ' (you)' : ''}</span>
-                  {has(m.id) ? <span >✓</span> : null}
+                <button type="button" key={m.id} className="menu__item" onClick={() => toggle(m)}>
+                  <span style={{ width: 20, height: 20, borderRadius: '50%', backgroundImage: avatarBg(m.avatar, m.email || m.id), backgroundSize: 'cover', flex: 'none' }} />
+                  <span className="menu__item-t">{m.name}{m.is_me ? ' (you)' : ''}</span>
+                  {has(m.id) ? <Icon name="check" size={13} /> : null}
                 </button>
-              )) : <div  >No members</div>}
+              )) : <div className="faint" style={{ padding: '10px 8px', fontSize: 'var(--t-sm)' }}>No members</div>}
             </div>
           </div>
         </Floating>
@@ -274,101 +289,84 @@ function PersonCell({ value, onSet }) {
 }
 
 // ── column header menu ──
-// monochrome line icons matching Notion's property menu (rendered in the current text colour)
-const MENU_ICONS = {
-  chevron: <path d="M6 4l4 4-4 4" />,
-  info: <><circle cx="8" cy="8" r="6.4" /><path d="M8 7.3v4M8 5.1h.01" /></>,
-  edit: <><path d="M3 5h6M3 11h2.5M10.5 11H13" /><circle cx="11" cy="5" r="1.7" /><circle cx="7.5" cy="11" r="1.7" /></>,
-  type: <><path d="M3 5.5h8M9 3.5l2 2-2 2M13 10.5H5M7 8.5l-2 2 2 2" /></>,
-  ai: <path d="M8 2.4l1.25 3.3 3.3 1.25-3.3 1.25L8 11.6 6.75 8.2 3.45 6.95 6.75 5.7 8 2.4z" />,
-  filter: <path d="M2.5 4h11l-4.2 4.7V13l-2.6-1.3V8.7L2.5 4z" />,
-  sort: <><path d="M5 3.2v9.6M3.2 5l1.8-1.8L6.8 5M11 12.8V3.2M9.2 11l1.8 1.8 1.8-1.8" /></>,
-  group: <><rect x="2.6" y="3" width="4.2" height="4.2" rx="1" /><rect x="9.2" y="3" width="4.2" height="4.2" rx="1" /><rect x="2.6" y="9" width="4.2" height="4.2" rx="1" /><rect x="9.2" y="9" width="4.2" height="4.2" rx="1" /></>,
-  calc: <path d="M11.5 3H4l4 5-4 5h7.5" />,
-  freeze: <><path d="M8 2v12M2.6 5l5.4 3 5.4-3M2.6 11l5.4-3 5.4 3" /></>,
-  hide: <><path d="M2 2l12 12" /><path d="M6.3 6.4a2.3 2.3 0 003.2 3.2M3 8c1.2-1.7 3-3 5-3M13 8c-1 1.4-2.4 2.6-4 3" /></>,
-  wrap: <><path d="M2.5 4.5h11M2.5 8h7.5a2.6 2.6 0 010 5.2H8M9.5 11.5L8 13.2l1.5 1.7" /></>,
-  insLeft: <><path d="M4 3v10" /><path d="M13 8H7M9.5 5.5L7 8l2.5 2.5" /></>,
-  insRight: <><path d="M12 3v10" /><path d="M3 8h6M6.5 5.5L9 8l-2.5 2.5" /></>,
-  dup: <><rect x="5.2" y="5.2" width="7.5" height="7.5" rx="1.2" /><path d="M3.3 10.4V4.1a.8.8 0 01.8-.8h6.3" /></>,
-  trash: <><path d="M3.2 4.7h9.6M6 4.7V3.4a.8.8 0 01.8-.8h2.4a.8.8 0 01.8.8v1.3M5 4.7l.5 8.2a.8.8 0 00.8.7h3.4a.8.8 0 00.8-.7l.5-8.2" /></>,
-  search: <><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2L13.5 13.5" /></>,
-  settings: <><path d="M2.5 4.5h5M11 4.5h2.5M2.5 11.5h2.5M8.5 11.5h5" /><circle cx="9" cy="4.5" r="1.7" /><circle cx="6.5" cy="11.5" r="1.7" /></>,
-  bolt: <path d="M8.5 1.5L3.5 9h4l-.5 5.5L12.5 7h-4l.5-5.5z" />,
-  plus: <path d="M8 3.2v9.6M3.2 8h9.6" />,
-};
 function MI({ k }) {
-  return <></>;
+  return <Icon name={ICON_MAP[k] || 'dots'} size={13} />;
 }
+const ICON_MAP = {
+  chevron: 'chevRight', info: 'help', edit: 'edit', type: 'refresh', ai: 'spark', filter: 'filter', sort: 'arrowUp',
+  group: 'grid', calc: 'chart', freeze: 'flag', hide: 'eye', wrap: 'move', insLeft: 'arrowR', insRight: 'arrowR',
+  dup: 'copy', trash: 'trash', search: 'search', settings: 'settings', bolt: 'bolt', plus: 'plus',
+};
 
 function ColMenu({ prop, props, onClose, onPatch, onSort, onHide, onInsert, onDuplicate, onDelete, onFilter, onGroup, onCalc, onFreeze, onAutofill, calcKind, frozen }) {
   const [pane, setPane] = useState(null);   // 'edit' | 'type' | 'calc' | 'sort'
   const calcLabel = (AGGS.find((a) => a.id === calcKind) || {}).label;
   const Item = ({ ic, label, onClick, arrow, cur, badge, danger }) => (
-    <button type="button"  onClick={onClick}>
-      <span ><MI k={ic} /></span>
-      <span >{label}</span>
-      {badge ? <span >{badge}</span> : null}
-      {cur ? <span >{cur}</span> : null}
-      {arrow ? <span ><MI k="chevron" /></span> : null}
+    <button type="button" className={`menu__item${danger ? ' menu__item--danger' : ''}`} onClick={onClick}>
+      <MI k={ic} />
+      <span className="menu__item-t">{label}</span>
+      {badge ? <span className="chip chip--mono chip--accent" style={{ fontSize: 9 }}>{badge}</span> : null}
+      {cur ? <span className="menu__item-sub">{cur}</span> : null}
+      {arrow ? <MI k="chevron" /> : null}
     </button>
   );
   const optEditor = () => (
-    <div >
+    <div style={{ padding: '4px 9px 8px' }}>
       {prop.type === 'formula' ? (
         <>
-          <textarea  placeholder='e.g.  {Price} * {Qty}   ·   if({Done}, "✓", "")' value={prop.formula || ''} onChange={(e) => onPatch({ formula: e.target.value })} rows={2} />
-          <div >Refs: {props.filter((p) => p.id !== prop.id).slice(0, 5).map((p) => `{${p.name}}`).join('  ')} · {FORMULA_FUNCS.slice(0, 6).join(', ')}…</div>
+          <textarea className="input" style={{ width: '100%', fontFamily: 'var(--mono)', fontSize: 'var(--t-xs)' }} placeholder='e.g.  {Price} * {Qty}   ·   if({Done}, "✓", "")' value={prop.formula || ''} onChange={(e) => onPatch({ formula: e.target.value })} rows={2} />
+          <div className="faint" style={{ fontSize: 9, marginTop: 4 }}>Refs: {props.filter((p) => p.id !== prop.id).slice(0, 5).map((p) => `{${p.name}}`).join('  ')} · {FORMULA_FUNCS.slice(0, 6).join(', ')}…</div>
         </>
       ) : OPTION_TYPES.includes(prop.type) ? (
-        <div >
-          <div >Options</div>
+        <div className="col gap1">
+          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em' }}>Options</div>
           {(prop.options || []).map((o) => (
-            <div  key={o.id}>
-              <button type="button"   onClick={() => { const next = OPTION_COLORS[(OPTION_COLORS.findIndex((c) => c.id === o.color) + 1) % OPTION_COLORS.length].id; onPatch({ options: prop.options.map((x) => (x.id === o.id ? { ...x, color: next } : x)) }); }} title="Change colour" />
-              <input  value={o.name} onChange={(e) => onPatch({ options: prop.options.map((x) => (x.id === o.id ? { ...x, name: e.target.value } : x)) })} />
-              <button type="button"  onClick={() => onPatch({ options: prop.options.filter((x) => x.id !== o.id) })}>×</button>
+            <div className="row gap1" key={o.id}>
+              <button type="button" title="Change colour" style={{ width: 14, height: 14, borderRadius: '50%', border: 0, background: colorHex(o.color), cursor: 'pointer', flex: 'none' }}
+                onClick={() => { const next = OPTION_COLORS[(OPTION_COLORS.findIndex((c) => c.id === o.color) + 1) % OPTION_COLORS.length].id; onPatch({ options: prop.options.map((x) => (x.id === o.id ? { ...x, color: next } : x)) }); }} />
+              <input className="input" style={{ flex: 1, height: 26, fontSize: 'var(--t-sm)' }} value={o.name} onChange={(e) => onPatch({ options: prop.options.map((x) => (x.id === o.id ? { ...x, name: e.target.value } : x)) })} />
+              <button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer' }} onClick={() => onPatch({ options: prop.options.filter((x) => x.id !== o.id) })}>×</button>
             </div>
           ))}
-          <button type="button"  onClick={() => onPatch({ options: [...(prop.options || []), { id: uid('o'), name: 'Option', color: OPTION_COLORS[(prop.options || []).length % OPTION_COLORS.length].id }] })}>+ Add option</button>
+          <button type="button" className="menu__item" onClick={() => onPatch({ options: [...(prop.options || []), { id: uid('o'), name: 'Option', color: OPTION_COLORS[(prop.options || []).length % OPTION_COLORS.length].id }] })}>+ Add option</button>
         </div>
       ) : (
-        <div >No extra settings for this type.</div>
+        <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>No extra settings for this type.</div>
       )}
     </div>
   );
   return (
-    <div >
-      <div >
-        <span >{TYPE_ICON[prop.type]}</span>
-        <input  autoFocus value={prop.name} onChange={(e) => onPatch({ name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') onClose(); }} />
-        <span  title={`${TYPE_LABEL[prop.type]} property`}><MI k="info" /></span>
+    <div style={{ minWidth: 236, maxHeight: 420, overflowY: 'auto', padding: 5 }}>
+      <div className="row gap2" style={{ padding: '6px 9px' }}>
+        <span className="faint">{TYPE_ICON[prop.type]}</span>
+        <input className="input" style={{ flex: 1, border: 0, background: 'none', fontWeight: 600, padding: 0 }} autoFocus value={prop.name} onChange={(e) => onPatch({ name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') onClose(); }} />
+        <span className="faint" title={`${TYPE_LABEL[prop.type]} property`}><MI k="info" /></span>
       </div>
       <Item ic="edit" label="Edit property" arrow onClick={() => setPane(pane === 'edit' ? null : 'edit')} />
       {pane === 'edit' ? optEditor() : null}
       <Item ic="type" label="Change type" cur={TYPE_LABEL[prop.type]} arrow onClick={() => setPane(pane === 'type' ? null : 'type')} />
       {pane === 'type' ? (
-        <div >
-          {PROP_TYPES.map((t) => (<button type="button" key={t.value}  onClick={() => { onPatch({ type: t.value, ...(OPTION_TYPES.includes(t.value) && !prop.options ? { options: [] } : {}) }); setPane(null); }}><span >{t.icon}</span>{t.label}</button>))}
+        <div className="col gap1" style={{ padding: '4px 9px 8px', maxHeight: 200, overflowY: 'auto' }}>
+          {PROP_TYPES.map((t) => (<button type="button" key={t.value} className="menu__item" onClick={() => { onPatch({ type: t.value, ...(OPTION_TYPES.includes(t.value) && !prop.options ? { options: [] } : {}) }); setPane(null); }}><span className="faint">{t.icon}</span><span className="menu__item-t">{t.label}</span></button>))}
         </div>
       ) : null}
       <Item ic="ai" label="AI Autofill" badge="AI" arrow onClick={onAutofill} />
-      <div  />
+      <div className="menu__sep" />
       <Item ic="filter" label="Filter" onClick={onFilter} />
       <Item ic="sort" label="Sort" arrow onClick={() => setPane(pane === 'sort' ? null : 'sort')} />
       {pane === 'sort' ? (
-        <div >
-          <button type="button"  onClick={() => onSort('asc')}>↑ Ascending</button>
-          <button type="button"  onClick={() => onSort('desc')}>↓ Descending</button>
+        <div className="col gap1" style={{ padding: '4px 9px 8px' }}>
+          <button type="button" className="menu__item" onClick={() => onSort('asc')}>↑ Ascending</button>
+          <button type="button" className="menu__item" onClick={() => onSort('desc')}>↓ Descending</button>
         </div>
       ) : null}
       <Item ic="group" label="Group" onClick={onGroup} />
       <Item ic="calc" label="Calculate" cur={calcLabel && calcLabel !== 'None' ? calcLabel : ''} arrow onClick={() => setPane(pane === 'calc' ? null : 'calc')} />
-      {pane === 'calc' ? (<div >{AGGS.map((a) => (<button type="button" key={a.id}  onClick={() => { onCalc(a.id); setPane(null); }}>{a.label}</button>))}</div>) : null}
+      {pane === 'calc' ? (<div className="col gap1" style={{ padding: '4px 9px 8px', maxHeight: 200, overflowY: 'auto' }}>{AGGS.map((a) => (<button type="button" key={a.id} className="menu__item" onClick={() => { onCalc(a.id); setPane(null); }}>{a.label}</button>))}</div>) : null}
       <Item ic="freeze" label={frozen ? 'Unfreeze' : 'Freeze up to column'} onClick={onFreeze} />
       <Item ic="hide" label="Hide" onClick={onHide} />
       <Item ic="wrap" label={prop.wrap ? 'Unwrap content' : 'Wrap content'} onClick={() => onPatch({ wrap: !prop.wrap })} />
-      <div  />
+      <div className="menu__sep" />
       <Item ic="insLeft" label="Insert left" onClick={() => onInsert(-1)} />
       <Item ic="insRight" label="Insert right" onClick={() => onInsert(1)} />
       <Item ic="dup" label="Duplicate property" onClick={onDuplicate} />
@@ -442,7 +440,7 @@ export default function PageDatabase({ block, onChange }) {
       });
       if (newOpts.length) curProps = props.map((p) => (p.id === prop.id ? { ...p, options: [...(p.options || []), ...newOpts] } : p));
       onChange(block.id, { props: curProps, rows: nextRows });
-      toast(`AI filled “${prop.name}”`, { type: 'success' });
+      toast(`AI filled "${prop.name}"`, { type: 'success' });
     } catch (e) { toast(e.message || 'AI autofill failed', { type: 'error' }); }
     setBusyAI(null);
   };
@@ -476,34 +474,40 @@ export default function PageDatabase({ block, onChange }) {
   });
 
   return (
-    <div  onMouseDown={(e) => e.stopPropagation()}>
-      <input  placeholder="Untitled" value={block.dbtitle || ''} onChange={(e) => patch({ dbtitle: e.target.value })} />
-      <div >
-        <div >
-          {VIEWS.map((v) => (<button type="button" key={v.id}  onClick={() => patch({ view: v.id })} title={v.label}><span >{v.icon}</span>{v.label}</button>))}
+    <div className="card card--fill" style={{ margin: '14px 0', overflow: 'visible' }} onMouseDown={(e) => e.stopPropagation()}>
+      <input className="input" style={{ border: 0, background: 'none', fontSize: 'var(--t-lg)', fontWeight: 600, padding: '12px 14px 4px', width: '100%' }} placeholder="Untitled" value={block.dbtitle || ''} onChange={(e) => patch({ dbtitle: e.target.value })} />
+      <div className="row gap2 between wrap" style={{ padding: '6px 10px', borderBottom: '1px solid var(--hairline)' }}>
+        <div className="row gap1">
+          {VIEWS.map((v) => (
+            <button type="button" key={v.id} className={`chip${view === v.id ? ' chip--active' : ''}`} style={{ cursor: 'pointer', border: view === v.id ? undefined : '1px solid transparent' }} onClick={() => patch({ view: v.id })} title={v.label}>
+              <span>{v.icon}</span>{v.label}
+            </button>
+          ))}
         </div>
-        <div >
-          {group ? <button type="button"  onClick={() => patch({ group: null })}>◷ Grouped ✕</button> : null}
-          {searchOpen ? <input  autoFocus placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => { if (!search) setSearchOpen(false); }} /> : null}
-          <button type="button"  title="Search" onClick={() => setSearchOpen((v) => !v)}><MI k="search" /></button>
-          <div >
-            <button type="button"  title="Filter" onClick={(e) => { setFilterAnchor(e.currentTarget); setFilterOpen((v) => !v); }}><MI k="filter" />{filters.length ? <span >{filters.length}</span> : null}</button>
+        <div className="row gap1">
+          {group ? <button type="button" className="chip" style={{ cursor: 'pointer' }} onClick={() => patch({ group: null })}>◷ Grouped ✕</button> : null}
+          {searchOpen ? <input className="input" style={{ height: 28, width: 150 }} autoFocus placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => { if (!search) setSearchOpen(false); }} /> : null}
+          <IconButton size="sm" variant="ghost" title="Search" onClick={() => setSearchOpen((v) => !v)}><MI k="search" /></IconButton>
+          <div style={{ position: 'relative' }}>
+            <IconButton size="sm" variant="ghost" title="Filter" onClick={(e) => { setFilterAnchor(e.currentTarget); setFilterOpen((v) => !v); }}>
+              <MI k="filter" />{filters.length ? <span className="chip chip--mono" style={{ position: 'absolute', top: -4, right: -4, fontSize: 8, padding: '0 4px' }}>{filters.length}</span> : null}
+            </IconButton>
             {filterOpen ? <Floating anchorEl={filterAnchor} onClose={() => setFilterOpen(false)}><FilterBar filters={filters} props={props} onAdd={addFilter} onUpd={updFilter} onDel={delFilter} /></Floating> : null}
           </div>
-          <div >
-            <button type="button"  title="Sort" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'sort' ? null : 'sort'); }}><MI k="sort" /></button>
+          <div style={{ position: 'relative' }}>
+            <IconButton size="sm" variant="ghost" title="Sort" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'sort' ? null : 'sort'); }}><MI k="sort" /></IconButton>
             {tool === 'sort' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><SortMenu props={props} sorts={sorts} onSet={(s) => { patch({ sorts: s ? [s] : [] }); setTool(null); }} /></Floating> : null}
           </div>
-          <button type="button"  title="Automations" onClick={() => toast('Automations are coming soon ⚡', { type: 'info' })}><MI k="bolt" /></button>
-          <div >
-            <button type="button"  title="AI autofill a column" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'ai' ? null : 'ai'); }}><MI k="ai" /></button>
+          <IconButton size="sm" variant="ghost" title="Automations" onClick={() => toast('Automations are coming soon ⚡', { type: 'info' })}><MI k="bolt" /></IconButton>
+          <div style={{ position: 'relative' }}>
+            <IconButton size="sm" variant="ghost" title="AI autofill a column" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'ai' ? null : 'ai'); }}><MI k="ai" /></IconButton>
             {tool === 'ai' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><AiMenu props={props} onPick={(p) => { runAutofill(p); setTool(null); }} /></Floating> : null}
           </div>
-          <div >
-            <button type="button"  title="Properties" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'props' ? null : 'props'); }}><MI k="settings" /></button>
+          <div style={{ position: 'relative' }}>
+            <IconButton size="sm" variant="ghost" title="Properties" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'props' ? null : 'props'); }}><MI k="settings" /></IconButton>
             {tool === 'props' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><PropsMenu props={props} hidden={hidden} onToggle={(id) => setHidden((h) => { const n = new Set(h); if (n.has(id)) n.delete(id); else n.add(id); return n; })} /></Floating> : null}
           </div>
-          <button type="button"  onClick={() => addRow()}><MI k="plus" /> New</button>
+          <Button size="sm" variant="ghost" icon="plus" onClick={() => addRow()}>New</Button>
         </div>
       </div>
 
@@ -519,7 +523,11 @@ export default function PageDatabase({ block, onChange }) {
 
       {openRowId ? <RowModal row={rows.find((r) => r.id === openRowId)} props={props} titleProp={titleProp} onClose={() => setOpenRowId(null)} onSetCell={(pid, v) => setCell(openRowId, pid, v)} onAddOption={addOption} /> : null}
 
-      {showHidden && hidden.size ? (<div >{[...hidden].map((id) => { const p = props.find((x) => x.id === id); return p ? <button type="button" key={id}  onClick={() => setHidden((h) => { const n = new Set(h); n.delete(id); return n; })}>Show “{p.name}”</button> : null; })}</div>) : null}
+      {showHidden && hidden.size ? (
+        <div className="row gap1 wrap" style={{ padding: '6px 10px' }}>
+          {[...hidden].map((id) => { const p = props.find((x) => x.id === id); return p ? <button type="button" key={id} className="chip" style={{ cursor: 'pointer' }} onClick={() => setHidden((h) => { const n = new Set(h); n.delete(id); return n; })}>Show "{p.name}"</button> : null; })}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -530,17 +538,17 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
   if (!row) return null;
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <div  onMouseDown={onClose}>
-      <div  onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-        <div >
-          <input  value={(row.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => onSetCell(titleProp.id, e.target.value)} autoFocus />
-          <button  onClick={onClose} aria-label="Close">✕</button>
+    <div className="modal-scrim" style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 1200, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '6vh' }} onMouseDown={onClose}>
+      <div className="modal" style={{ width: 560, maxHeight: '86vh', overflowY: 'auto' }} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="row gap2 between" style={{ padding: '14px 18px', borderBottom: '1px solid var(--hairline)' }}>
+          <input className="input" style={{ flex: 1, border: 0, background: 'none', fontSize: 'var(--t-xl)', fontWeight: 600, padding: 0 }} value={(row.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => onSetCell(titleProp.id, e.target.value)} autoFocus />
+          <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></IconButton>
         </div>
-        <div >
+        <div className="col gap2" style={{ padding: '14px 18px' }}>
           {props.filter((p) => p.id !== titleProp.id).map((p) => (
-            <div  key={p.id}>
-              <span ><span >{TYPE_ICON[p.type]}</span>{p.name}</span>
-              <div ><Cell prop={p} props={props} row={row} wrap onSet={(v) => onSetCell(p.id, v)} onAddOption={(o) => onAddOption(p.id, o)} /></div>
+            <div className="row gap3" key={p.id} style={{ alignItems: 'flex-start' }}>
+              <span className="faint row gap1" style={{ width: 128, flex: 'none', fontSize: 'var(--t-xs)', marginTop: 6 }}><span>{TYPE_ICON[p.type]}</span>{p.name}</span>
+              <div className="grow"><Cell prop={p} props={props} row={row} wrap onSet={(v) => onSetCell(p.id, v)} onAddOption={(o) => onAddOption(p.id, o)} /></div>
             </div>
           ))}
         </div>
@@ -554,22 +562,27 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
 function FilterBar({ filters, props, onAdd, onUpd, onDel }) {
   const [pick, setPick] = useState(false);
   return (
-    <div >
-      <div >Filters</div>
-      {filters.length === 0 ? <div >No filters yet</div> : null}
-      {filters.map((f) => { const p = props.find((x) => x.id === f.propId); if (!p) return null; const ops = OPS_BY_KIND[kindOf(p.type)]; const needsVal = !['empty', 'not_empty', 'is_checked', 'is_unchecked'].includes(f.op); return (
-        <div  key={f.id}>
-          <span >{p.name}</span>
-          <select  value={f.op} onChange={(e) => onUpd(f.id, { op: e.target.value })}>{ops.map((o) => <option key={o} value={o}>{OP_LABEL[o]}</option>)}</select>
-          {needsVal ? (OPTION_TYPES.includes(p.type)
-            ? <select  value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })}><option value="">…</option>{(p.options || []).map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}</select>
-            : <input  type={p.type === 'number' ? 'number' : p.type === 'date' ? 'date' : 'text'} value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })} placeholder="value" />) : null}
-          <button type="button"  onClick={() => onDel(f.id)}>×</button>
-        </div>
-      ); })}
-      <div >
-        <button type="button"  onClick={() => setPick((v) => !v)}>+ Add filter</button>
-        {pick ? <div >{props.map((p) => <button type="button" key={p.id} onClick={() => { onAdd(p.id); setPick(false); }}><span >{TYPE_ICON[p.type]}</span>{p.name}</button>)}</div> : null}
+    <div style={{ minWidth: 280, padding: 10 }}>
+      <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 6 }}>Filters</div>
+      {filters.length === 0 ? <div className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 8 }}>No filters yet</div> : null}
+      {filters.map((f) => {
+        const p = props.find((x) => x.id === f.propId); if (!p) return null;
+        const ops = OPS_BY_KIND[kindOf(p.type)];
+        const needsVal = !['empty', 'not_empty', 'is_checked', 'is_unchecked'].includes(f.op);
+        return (
+          <div className="row gap2" key={f.id} style={{ marginBottom: 6 }}>
+            <span className="chip" style={{ flex: 'none' }}>{p.name}</span>
+            <select className="input" style={{ height: 28, fontSize: 'var(--t-xs)' }} value={f.op} onChange={(e) => onUpd(f.id, { op: e.target.value })}>{ops.map((o) => <option key={o} value={o}>{OP_LABEL[o]}</option>)}</select>
+            {needsVal ? (OPTION_TYPES.includes(p.type)
+              ? <select className="input" style={{ height: 28, fontSize: 'var(--t-xs)' }} value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })}><option value="">…</option>{(p.options || []).map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}</select>
+              : <input className="input" style={{ height: 28, fontSize: 'var(--t-xs)' }} type={p.type === 'number' ? 'number' : p.type === 'date' ? 'date' : 'text'} value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })} placeholder="value" />) : null}
+            <button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer' }} onClick={() => onDel(f.id)}>×</button>
+          </div>
+        );
+      })}
+      <div style={{ position: 'relative' }}>
+        <button type="button" className="menu__item" onClick={() => setPick((v) => !v)}>+ Add filter</button>
+        {pick ? <div className="col gap1" style={{ marginTop: 4, maxHeight: 200, overflowY: 'auto' }}>{props.map((p) => <button type="button" className="menu__item" key={p.id} onClick={() => { onAdd(p.id); setPick(false); }}><span className="faint">{TYPE_ICON[p.type]}</span>{p.name}</button>)}</div> : null}
       </div>
     </div>
   );
@@ -579,15 +592,15 @@ function FilterBar({ filters, props, onAdd, onUpd, onDel }) {
 function SortMenu({ props, sorts, onSet }) {
   const cur = sorts[0];
   return (
-    <div >
-      <div >Sort by</div>
+    <div style={{ minWidth: 200, padding: 5 }}>
+      <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 9px' }}>Sort by</div>
       {props.map((p) => {
         const active = cur && cur.propId === p.id;
         return (
-          <button type="button" key={p.id}  onClick={() => onSet(active && cur.dir === 'asc' ? { propId: p.id, dir: 'desc' } : active && cur.dir === 'desc' ? null : { propId: p.id, dir: 'asc' })}>
-            <span >{TYPE_ICON[p.type]}</span>
-            <span >{p.name}</span>
-            {active ? <span >{cur.dir === 'asc' ? '↑ Asc' : '↓ Desc'}</span> : null}
+          <button type="button" key={p.id} className="menu__item" onClick={() => onSet(active && cur.dir === 'asc' ? { propId: p.id, dir: 'desc' } : active && cur.dir === 'desc' ? null : { propId: p.id, dir: 'asc' })}>
+            <span className="faint">{TYPE_ICON[p.type]}</span>
+            <span className="menu__item-t">{p.name}</span>
+            {active ? <span className="menu__item-sub">{cur.dir === 'asc' ? '↑ Asc' : '↓ Desc'}</span> : null}
           </button>
         );
       })}
@@ -596,13 +609,13 @@ function SortMenu({ props, sorts, onSet }) {
 }
 function PropsMenu({ props, hidden, onToggle }) {
   return (
-    <div >
-      <div >Properties</div>
+    <div style={{ minWidth: 200, padding: 5 }}>
+      <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 9px' }}>Properties</div>
       {props.map((p) => (
-        <button type="button" key={p.id}  onClick={() => onToggle(p.id)}>
-          <span >{TYPE_ICON[p.type]}</span>
-          <span >{p.name}</span>
-          <span ><MI k="hide" /></span>
+        <button type="button" key={p.id} className="menu__item" onClick={() => onToggle(p.id)}>
+          <span className="faint">{TYPE_ICON[p.type]}</span>
+          <span className="menu__item-t">{p.name}</span>
+          <span className={hidden.has(p.id) ? 'faint' : ''}><Icon name="eye" size={13} /></span>
         </button>
       ))}
     </div>
@@ -611,13 +624,13 @@ function PropsMenu({ props, hidden, onToggle }) {
 function AiMenu({ props, onPick }) {
   const fillable = props.filter((p) => !READONLY_TYPES.includes(p.type));
   return (
-    <div >
-      <div >✦ AI — autofill a column</div>
+    <div style={{ minWidth: 200, padding: 5 }}>
+      <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 9px' }}>✦ AI — autofill a column</div>
       {fillable.length ? fillable.map((p) => (
-        <button type="button" key={p.id}  onClick={() => onPick(p)}>
-          <span >{TYPE_ICON[p.type]}</span><span >{p.name}</span>
+        <button type="button" key={p.id} className="menu__item" onClick={() => onPick(p)}>
+          <span className="faint">{TYPE_ICON[p.type]}</span><span className="menu__item-t">{p.name}</span>
         </button>
-      )) : <div  >No fillable columns</div>}
+      )) : <div className="faint" style={{ padding: '8px 9px', fontSize: 'var(--t-sm)' }}>No fillable columns</div>}
     </div>
   );
 }
@@ -626,67 +639,67 @@ function AiMenu({ props, onPick }) {
 function TableView({ visibleProps, props, viewRows, group, calc, freeze, sortDir, menuFor, setMenuFor, colMenuProps, setCell, addOption, addRow, delRow, dupRow, addProp, busyAI, onOpenRow }) {
   const [colAnchor, setColAnchor] = useState(null);
   const groupProp = group ? props.find((p) => p.id === group) : null;
-  const frozenLeft = (i) => { let l = 0; for (let k = 0; k < i && k < freeze; k += 1) l += (visibleProps[k].width || 168); return l; };
   const Header = () => (
     <thead><tr>
-      {visibleProps.map((p, i) => {
-        const isFroz = freeze > 0 && i < freeze;
-        return (<th key={p.id}  >
-          <button type="button"  onClick={(e) => { setColAnchor(e.currentTarget); setMenuFor(menuFor === p.id ? null : p.id); }}>
-            <span >{TYPE_ICON[p.type]}</span><span >{p.name}</span>
-            {busyAI === p.id ? <span  /> : null}
-            {sortDir(p.id) ? <span >{sortDir(p.id) === 'asc' ? '↑' : '↓'}</span> : null}
-            <span ><Caret /></span>
+      {visibleProps.map((p, i) => (
+        <th key={p.id} style={{ position: 'relative' }}>
+          <button type="button" className="row gap1" style={{ border: 0, background: 'none', cursor: 'pointer', width: '100%', textAlign: 'left', padding: '9px 10px' }} onClick={(e) => { setColAnchor(e.currentTarget); setMenuFor(menuFor === p.id ? null : p.id); }}>
+            <span className="faint">{TYPE_ICON[p.type]}</span><span className="grow">{p.name}</span>
+            {busyAI === p.id ? <span className="mono faint" style={{ fontSize: 9 }}>…</span> : null}
+            {sortDir(p.id) ? <span className="faint">{sortDir(p.id) === 'asc' ? '↑' : '↓'}</span> : null}
           </button>
           {menuFor === p.id ? <Floating anchorEl={colAnchor} onClose={() => setMenuFor(null)}><ColMenu {...colMenuProps(p, i)} /></Floating> : null}
-        </th>);
-      })}
-      <th ><button type="button"  onClick={addProp} title="Add property">+</button></th>
+        </th>
+      ))}
+      <th style={{ width: 36 }}><button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer' }} onClick={addProp} title="Add property">+</button></th>
     </tr></thead>
   );
   const Row = (r) => (
-    <tr key={r.id} >
-      {visibleProps.map((p, i) => { const isFroz = freeze > 0 && i < freeze; const isTitle = i === 0; return (
-        <td key={p.id}  >
-          <div >
-            <Cell prop={p} props={props} row={r} wrap={p.wrap} onSet={(v) => setCell(r.id, p.id, v)} onAddOption={(o) => addOption(p.id, o)} />
-            {isTitle ? <button type="button"  title="Open as page" onClick={() => onOpenRow(r.id)}><></></button> : null}
-          </div>
-        </td>
-      ); })}
-      <td >
-        <div >
-          <button type="button"  onClick={() => dupRow(r.id)} title="Duplicate row">⧉</button>
-          <button type="button"  onClick={() => delRow(r.id)} title="Delete row">×</button>
+    <tr key={r.id} className="group" style={{ position: 'relative' }}>
+      {visibleProps.map((p, i) => {
+        const isTitle = i === 0;
+        return (
+          <td key={p.id}>
+            <div className="row gap1" style={{ position: 'relative' }}>
+              <div className="grow"><Cell prop={p} props={props} row={r} wrap={p.wrap} onSet={(v) => setCell(r.id, p.id, v)} onAddOption={(o) => addOption(p.id, o)} /></div>
+              {isTitle ? <IconButton size="sm" variant="ghost" title="Open as page" onClick={() => onOpenRow(r.id)}><Icon name="arrowUp" size={12} style={{ transform: 'rotate(45deg)' }} /></IconButton> : null}
+            </div>
+          </td>
+        );
+      })}
+      <td style={{ width: 36 }}>
+        <div className="row gap1">
+          <button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer' }} onClick={() => dupRow(r.id)} title="Duplicate row">⧉</button>
+          <button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer' }} onClick={() => delRow(r.id)} title="Delete row">×</button>
         </div>
       </td>
     </tr>
   );
   const Footer = () => (Object.values(calc).some((v) => v && v !== 'none') ? (
-    <tfoot><tr>{visibleProps.map((p) => <td key={p.id} >{calc[p.id] && calc[p.id] !== 'none' ? <span >{aggregate(calc[p.id], p, props, viewRows)}<span > {(AGGS.find((a) => a.id === calc[p.id]) || {}).label}</span></span> : null}</td>)}<td /></tr></tfoot>
+    <tfoot><tr>{visibleProps.map((p) => <td key={p.id} className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{calc[p.id] && calc[p.id] !== 'none' ? <span>{aggregate(calc[p.id], p, props, viewRows)}<span style={{ marginLeft: 4 }}>{(AGGS.find((a) => a.id === calc[p.id]) || {}).label}</span></span> : null}</td>)}<td /></tr></tfoot>
   ) : null);
 
   const groups = group ? (() => { const m = new Map(); for (const r of viewRows) { const k = cellText(groupProp, props, r) || '∅'; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return [...m.entries()]; })() : null;
 
   return (
     <>
-      <div >
+      <div style={{ overflowX: 'auto' }}>
         {groups ? groups.map(([k, grows]) => (
-          <div  key={k}>
-            <div ><span >{k === '∅' ? 'No ' + groupProp.name : k}</span><span >{grows.length}</span></div>
-            <table >{Header()}<tbody>{grows.map(Row)}</tbody></table>
+          <div key={k} style={{ marginBottom: 10 }}>
+            <div className="row gap2" style={{ padding: '10px 12px' }}><span className="strong">{k === '∅' ? 'No ' + groupProp.name : k}</span><span className="mono faint">{grows.length}</span></div>
+            <table className="tbl">{Header()}<tbody>{grows.map(Row)}</tbody></table>
           </div>
         )) : (
-          <table >{Header()}<tbody>
+          <table className="tbl">{Header()}<tbody>
             {viewRows.length ? viewRows.map(Row) : (
-              <tr><td  colSpan={visibleProps.length + 1}>
-                <div ><span >▦</span><span>No records yet</span><button type="button" onClick={() => addRow()}>+ Add a row</button></div>
+              <tr><td style={{ textAlign: 'center', padding: '30px 12px' }} colSpan={visibleProps.length + 1}>
+                <div className="col gap2 center faint"><span style={{ fontSize: 22 }}>▦</span><span>No records yet</span><button type="button" className="menu__item" onClick={() => addRow()}>+ Add a row</button></div>
               </td></tr>
             )}
           </tbody>{Footer()}</table>
         )}
       </div>
-      <button type="button"  onClick={() => addRow()}>+ New row</button>
+      <button type="button" className="menu__item" style={{ margin: '4px 10px 8px' }} onClick={() => addRow()}>+ New row</button>
     </>
   );
 }
@@ -697,25 +710,33 @@ function BoardView({ block, props, viewRows, titleProp, patch, addRow, setCell }
   const gp = props.find((p) => p.id === groupId);
   const [drag, setDrag] = useState(null);
   if (!gp || !OPTION_TYPES.includes(gp.type)) {
-    return (<div >Board needs a <b>Select</b> or <b>Status</b> property. {props.length ? <button type="button"  onClick={() => { const np = { id: uid('c'), name: 'Status', type: 'status', options: [] }; patch({ props: [...props, np], boardGroup: np.id }); }}>+ Add Status</button> : null}</div>);
+    return (
+      <div className="faint" style={{ padding: '30px 16px', textAlign: 'center' }}>
+        Board needs a <b>Select</b> or <b>Status</b> property.{' '}
+        {props.length ? <button type="button" className="chip" style={{ cursor: 'pointer' }} onClick={() => { const np = { id: uid('c'), name: 'Status', type: 'status', options: [] }; patch({ props: [...props, np], boardGroup: np.id }); }}>+ Add Status</button> : null}
+      </div>
+    );
   }
   const cols = [...(gp.options || []).map((o) => ({ id: o.id, name: o.name, color: o.color })), { id: '', name: `No ${gp.name}`, color: 'gray' }];
   const cardOf = () => props.filter((p) => p.id !== titleProp.id && p.id !== groupId).slice(0, 4);
   return (
-    <div >
+    <div className="row gap3" style={{ padding: '12px', alignItems: 'flex-start', overflowX: 'auto' }}>
       {cols.map((c) => {
         const cr = viewRows.filter((r) => (gp.type === 'multi_select' ? (Array.isArray((r.cells || {})[groupId]) ? (r.cells || {})[groupId].includes(c.id) : !c.id) : ((r.cells || {})[groupId] || '') === c.id));
         return (
-          <div  key={c.id || 'none'} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) { setCell(drag, groupId, gp.type === 'multi_select' ? (c.id ? [c.id] : []) : c.id); setDrag(null); } }}>
-            <div ><span  >{c.name}</span><span >{cr.length}</span></div>
-            <div >
+          <div className="card card--fill" style={{ width: 240, flex: 'none', padding: 8 }} key={c.id || 'none'} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) { setCell(drag, groupId, gp.type === 'multi_select' ? (c.id ? [c.id] : []) : c.id); setDrag(null); } }}>
+            <div className="row gap2 between" style={{ padding: '4px 4px 8px' }}>
+              <span className="row gap1 strong"><span className="dot" style={{ background: colorHex(c.color) }} />{c.name}</span>
+              <span className="mono faint">{cr.length}</span>
+            </div>
+            <div className="col gap2">
               {cr.map((r) => (
-                <div  key={r.id} draggable onDragStart={() => setDrag(r.id)} onDragEnd={() => setDrag(null)}>
-                  <input  value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
-                  <div >{cardOf(r).map((p) => { const t = cellText(p, props, r); return t ? <span  key={p.id}>{t}</span> : null; })}</div>
+                <div className="card" style={{ padding: 10, cursor: 'grab' }} key={r.id} draggable onDragStart={() => setDrag(r.id)} onDragEnd={() => setDrag(null)}>
+                  <input className="input" style={{ border: 0, background: 'none', width: '100%', fontWeight: 500, padding: 0, marginBottom: 6 }} value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
+                  <div className="row gap1 wrap">{cardOf(r).map((p) => { const t = cellText(p, props, r); return t ? <span className="chip" key={p.id}>{t}</span> : null; })}</div>
                 </div>
               ))}
-              <button type="button"  onClick={() => addRow(c.id ? { [groupId]: gp.type === 'multi_select' ? [c.id] : c.id } : {})}>+ New</button>
+              <button type="button" className="menu__item" onClick={() => addRow(c.id ? { [groupId]: gp.type === 'multi_select' ? [c.id] : c.id } : {})}>+ New</button>
             </div>
           </div>
         );
@@ -729,18 +750,18 @@ function CardsView({ grid, props, viewRows, titleProp, setCell, addRow, onOpenRo
   const meta = (r) => props.filter((p) => p.id !== titleProp.id).slice(0, grid ? 5 : 6).map((p) => ({ p, t: cellText(p, props, r) })).filter((x) => x.t);
   return (
     <>
-      <div >
+      <div className={grid ? 'row gap3 wrap' : 'col gap2'} style={{ padding: 12 }}>
         {viewRows.map((r) => (
-          <div  key={r.id}>
-            <div >
-              <input  value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
-              {onOpenRow ? <button type="button"  title="Open as page" onClick={() => onOpenRow(r.id)}><></></button> : null}
+          <div className="card" style={grid ? { width: 220, padding: 12 } : { padding: 12 }} key={r.id}>
+            <div className="row gap1 between">
+              <input className="input" style={{ border: 0, background: 'none', fontWeight: 500, padding: 0, flex: 1 }} value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
+              {onOpenRow ? <IconButton size="sm" variant="ghost" title="Open as page" onClick={() => onOpenRow(r.id)}><Icon name="arrowUp" size={12} style={{ transform: 'rotate(45deg)' }} /></IconButton> : null}
             </div>
-            <div >{meta(r).map(({ p, t }) => <span  key={p.id}><span >{p.name}</span> {t}</span>)}</div>
+            <div className="col gap1" style={{ marginTop: 6 }}>{meta(r).map(({ p, t }) => <span className="faint" style={{ fontSize: 'var(--t-xs)' }} key={p.id}><span className="strong" style={{ color: 'var(--text-2)' }}>{p.name}</span> {t}</span>)}</div>
           </div>
         ))}
       </div>
-      <button type="button"  onClick={() => addRow()}>+ New row</button>
+      <button type="button" className="menu__item" style={{ margin: '0 12px 10px' }} onClick={() => addRow()}>+ New row</button>
     </>
   );
 }

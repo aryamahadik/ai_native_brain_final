@@ -2,14 +2,8 @@
 
 import { useState } from 'react';
 import { intColor, cleanLabel } from '@/components/viz/vizTheme';
-
-/* Icon helper — uses the app's shared sprite (#i-*). Falls back to nothing. */
-function Icon({ name, w = 14 }) {
-  if (!name) return null;
-  return (
-    <></>
-  );
-}
+import Icon from '@/components/atmos-ui/Icon';
+import { Button } from '@/components/atmos-ui';
 
 const CONF_LABEL = {
   high: 'High confidence',
@@ -18,28 +12,35 @@ const CONF_LABEL = {
   unverifiable: 'Unverifiable',
 };
 
-/* Map a ReportSpec action.kind → a button modifier class. */
-function actionClass(kind) {
-  if (kind === 'primary') return 'report-section-action--primary';
-  if (kind === 'danger') return 'report-section-action--danger';
-  return ''; // secondary / tertiary → neutral
+const CONF_DOT = {
+  high: 'var(--success)',
+  medium: 'var(--warning, var(--warn))',
+  low: 'var(--danger)',
+  unverifiable: 'var(--ink-4)',
+};
+
+/* Map a ReportSpec action.kind → a Button variant. */
+function actionVariant(kind) {
+  if (kind === 'primary') return 'primary';
+  if (kind === 'danger') return 'danger';
+  return 'default'; // secondary / tertiary → neutral
 }
 
 function SectionActions({ actions, onAction }) {
   if (!actions?.length) return null;
   return (
-    <div >
+    <div className="row gap2" style={{ flexWrap: 'wrap' }}>
       {actions.map((a) => (
-        <button
+        <Button
           key={a.id || a.label}
-          type="button"
-          
+          size="sm"
+          variant={actionVariant(a.kind)}
           onClick={() => onAction?.(a)}
           title={a.label}
         >
-          <Icon name={a.icon} />
-          <span>{cleanLabel(a.label)}</span>
-        </button>
+          {a.icon ? <Icon name={a.icon} size={13} /> : null}
+          {cleanLabel(a.label)}
+        </Button>
       ))}
     </div>
   );
@@ -48,10 +49,17 @@ function SectionActions({ actions, onAction }) {
 function Provenance({ tools }) {
   if (!tools?.length) return null;
   return (
-    <div >
+    <div className="row gap2" style={{ flexWrap: 'wrap', marginTop: 'var(--s-1)' }}>
       {tools.map((t) => (
-        <span key={t} >
-          <span   />
+        <span
+          key={t}
+          className="mono faint"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--t-2xs, 10px)' }}
+        >
+          <span
+            aria-hidden="true"
+            style={{ width: 6, height: 6, borderRadius: '50%', background: intColor(t), flex: 'none' }}
+          />
           {t}
         </span>
       ))}
@@ -64,9 +72,11 @@ function ConfidencePill({ confidence }) {
   if (!level) return null;
   return (
     <span
-      
+      className="status mono"
       title={confidence.why || CONF_LABEL[level] || level}
+      style={{ fontSize: 'var(--t-2xs, 10px)', gap: 5 }}
     >
+      <span className="dot" style={{ background: CONF_DOT[level] || 'var(--ink-4)' }} />
       {CONF_LABEL[level] || level}
     </span>
   );
@@ -151,13 +161,10 @@ export default function SectionBlock({
 
   if (!section) return null;
 
-  const collapsibleClass = isCollapsible ? ' report-section--collapsible' : '';
-  const openClass = isCollapsible && open ? ' report-section--open' : '';
-
   const blocks = Array.isArray(section.blocks) ? section.blocks : [];
 
   const renderBlocks = () => (
-    <div >
+    <div className="col gap4" style={{ marginTop: 'var(--s-3)' }}>
       {blocks.map((block, i) => {
         if (!block || !block.kind) return null;
         const Renderer = registry?.[block.kind];
@@ -165,9 +172,14 @@ export default function SectionBlock({
         if (!Renderer) {
           // Unknown kind → labeled placeholder, never crash.
           return (
-            <div key={key}  data-kind={block.kind}>
-              <span >{block.kind}</span>
-              <span >no renderer</span>
+            <div
+              key={key}
+              className="callout"
+              data-kind={block.kind}
+              style={{ fontSize: 'var(--t-xs)' }}
+            >
+              <span className="mono faint">{block.kind}</span>
+              <span className="muted">no renderer</span>
             </div>
           );
         }
@@ -193,30 +205,47 @@ export default function SectionBlock({
   const countLabel = isCollapsible ? blockCountLabel(blocks) : null;
 
   const head = (
-    <div >
-      <div >
-        <div >
+    <div className="between" style={{ alignItems: 'flex-start', gap: 'var(--s-3)' }}>
+      <div className="col gap1" style={{ minWidth: 0, flex: 1 }}>
+        <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
           {isCollapsible ? (
             <button
               type="button"
-              
+              className="row gap2"
               onClick={() => setOpen((o) => !o)}
               aria-expanded={open}
+              style={{
+                alignItems: 'center',
+                background: 'none',
+                border: 0,
+                padding: 0,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
             >
-              <></>
-              <span >{title}</span>
+              <Icon
+                name="chevRight"
+                size={13}
+                style={{
+                  transform: open ? 'rotate(90deg)' : 'none',
+                  transition: 'transform var(--dur-1, .12s) var(--ease-out, ease)',
+                  color: 'var(--ink-4)',
+                  flex: 'none',
+                }}
+              />
+              <span className="strong h3" style={{ fontSize: 'var(--t-lg)', fontWeight: 500 }}>{title}</span>
             </button>
           ) : (
-            <h2 >{title}</h2>
+            <h2 className="h3" style={{ fontSize: 'var(--t-lg)', fontWeight: 500, margin: 0 }}>{title}</h2>
           )}
           <ConfidencePill confidence={section.confidence} />
-          {section.when ? <span >{section.when}</span> : null}
-          {countLabel ? <span >{countLabel}</span> : null}
+          {section.when ? <span className="mono faint" style={{ fontSize: 'var(--t-2xs, 10px)' }}>{section.when}</span> : null}
+          {countLabel ? <span className="mono faint" style={{ fontSize: 'var(--t-2xs, 10px)' }}>{countLabel}</span> : null}
         </div>
         {/* When collapsed, keep the head compact: defer the reason + provenance
             to the expanded body so the collapsed row stays a single quiet line. */}
         {(!isCollapsible || open) && section.reason ? (
-          <p >{cleanLabel(section.reason)}</p>
+          <p className="muted" style={{ fontSize: 'var(--t-sm)', margin: 0, lineHeight: 1.6 }}>{cleanLabel(section.reason)}</p>
         ) : null}
         {(!isCollapsible || open) ? <Provenance tools={section.provenance} /> : null}
       </div>
@@ -231,15 +260,20 @@ export default function SectionBlock({
 
   return (
     <section
-      
+      className="fade-in"
       data-kind={section.kind}
       data-section-id={section.id}
       data-layer={layer || 1}
-      
+      style={{
+        borderTop: '1px solid var(--hairline)',
+        paddingTop: 'var(--s-4)',
+        marginTop: 'var(--s-4)',
+        ...style,
+      }}
     >
       {head}
       {isCollapsible
-        ? open && <div >{renderBlocks()}</div>
+        ? open && renderBlocks()
         : renderBlocks()}
     </section>
   );

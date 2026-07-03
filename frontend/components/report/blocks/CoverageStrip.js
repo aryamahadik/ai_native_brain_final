@@ -64,60 +64,59 @@ export default function CoverageStrip({ block, onOpenCitation }) {
   const trustLine = cleanLabel(cov.trust_line);
 
   return (
-    <div >
+    <div>
       {/* ONE calm caption. The backend trust_line already states the ratio in
           prose ("…16 of 18 connected sources."), so don't echo "16/18 lit" beside
           it — that's the same number twice. The compact tally appears only as a
           fallback when there's no trust sentence to carry it. */}
       {trustLine ? (
-        <p >{trustLine}</p>
+        <p className="muted" style={{ fontSize: 'var(--t-sm)', margin: '0 0 var(--s-3)', lineHeight: 1.6 }}>{trustLine}</p>
       ) : (
-        <p >
-          <span >{litCount}</span> of{' '}
-          <span >{cov.total_tools || tools.length}</span> sources returned data.
+        <p className="muted" style={{ fontSize: 'var(--t-sm)', margin: '0 0 var(--s-3)' }}>
+          <span className="strong mono">{litCount}</span> of{' '}
+          <span className="strong mono">{cov.total_tools || tools.length}</span> sources returned data.
         </p>
       )}
 
-      <div  role="list">
-        {tools.map((slug, i) => {
+      <div className="row gap2" role="list" style={{ flexWrap: 'wrap' }}>
+        {tools.map((slug) => {
           const info = byTool.get(slug);
           const lit = !!info;
           const name = toolName(slug);
-          const isEmpty = !lit && emptySet.has(slug);
           const title = lit
             ? contributedTitle(name, info)
             : `${name} — queried, no data`;
-          const delay = `${Math.min(i * 22, 360)}ms`;
           return (
             <span
               key={slug}
               role="listitem"
-              
-              data-empty={isEmpty ? '' : undefined}
+              className="chip mono"
               title={title}
-              
+              style={{
+                fontSize: 'var(--t-2xs)',
+                opacity: lit ? 1 : 0.45,
+                borderStyle: lit ? 'solid' : 'dashed',
+              }}
             >
               <span
-                
-                
                 aria-hidden="true"
+                className="dot"
+                style={{ background: lit ? intColor(slug) : 'var(--ink-4)' }}
               />
-              <span >{name}</span>
-              {lit ? <span >{info.count ?? 0}</span> : null}
+              <span>{name}</span>
+              {lit ? <span className="faint">&nbsp;{info.count ?? 0}</span> : null}
             </span>
           );
         })}
       </div>
 
       {citations.length ? (
-        <div >
+        <div className="row gap2" style={{ flexWrap: 'wrap', marginTop: 'var(--s-3)' }}>
           {citations.map((ref) => (
             <CiteChip key={ref} refId={ref} onOpen={onOpenCitation} />
           ))}
         </div>
       ) : null}
-
-      <></>
     </div>
   );
 }

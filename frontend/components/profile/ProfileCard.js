@@ -5,6 +5,8 @@ import { Avatar } from '@/lib/avatars';
 import { getMember, openDMWith, openOwnProfileSettings } from '@/lib/userProfile';
 import StatusDot, { usePresenceStatus } from '@/components/StatusDot';
 import { getUserCustom } from '@/lib/presence';
+import { Button, Chip, IconButton } from '@/components/atmos-ui';
+import Icon from '@/components/atmos-ui/Icon';
 
 const STATUS_LABEL = { online: 'Online', away: 'Away', dnd: 'Do Not Disturb', in_call: 'In a call', invisible: 'Invisible', offline: 'Offline' };
 
@@ -15,17 +17,6 @@ function fmtJoined(iso) {
   return d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
 }
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
-
-const I = {
-  x: <path d="M18 6 6 18M6 6l12 12" />,
-  mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m4 7 8 6 8-6" /></>,
-  cal: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 9h18M8 3v4M16 3v4" /></>,
-  send: <><path d="M4 12 20 4l-6 16-3-7z" /><path d="m11 13 9-9" /></>,
-  edit: <><path d="M14 4 20 10 9 21H3v-6z" /><path d="m13 5 6 6" /></>,
-};
-const Ic = ({ k, w = 16 }) => (
-  <></>
-);
 
 // The profile card itself (scrim + centered card, click-outside + Esc to close).
 export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
@@ -44,55 +35,77 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
   const liveStatus = usePresenceStatus(user.id) || 'offline';   // subscribes → re-renders on change
   const cs = getUserCustom(user.id) || {};
   return (
-    <div  onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div  role="dialog" aria-modal="true" aria-label={`${user.name || 'Member'} profile`}>
-        <button  onClick={onClose} aria-label="Close"><Ic k="x" w={15} /></button>
+    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div
+        className="pcard"
+        role="dialog" aria-modal="true" aria-label={`${user.name || 'Member'} profile`}
+        style={{
+          position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
+          width: 320,
+        }}
+      >
+        <IconButton
+          icon="x" variant="ghost" size="sm" onClick={onClose} aria-label="Close"
+          style={{ position: 'absolute', top: 10, right: 10, zIndex: 1 }}
+        />
 
-        <div >
-          <span >
+        {/* ── hero: avatar + name + presence + role badges ─────────────────── */}
+        <div style={{
+          display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
+          padding: '26px 18px 16px', borderBottom: '1px solid var(--hairline)',
+        }}>
+          <span style={{ position: 'relative', display: 'inline-flex', marginBottom: 12 }}>
             <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={78} />
             <StatusDot status={liveStatus} size={20} ring="var(--canvas)" />
           </span>
-          <h2 >{user.name || 'Member'}</h2>
-          {user.title ? <p >{user.title}</p> : null}
-          <div >
-            <span  aria-hidden="true" />
-            <span >{(cs.emoji || cs.text) ? <>{cs.emoji ? `${cs.emoji} ` : ''}{cs.text || STATUS_LABEL[liveStatus]}</> : STATUS_LABEL[liveStatus]}</span>
+          <h2 className="h3" style={{ marginBottom: user.title ? 2 : 0 }}>{user.name || 'Member'}</h2>
+          {user.title ? <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>{user.title}</p> : null}
+          <div className="status" style={{ marginTop: 8 }}>
+            <span className={`dot dot--${liveStatus === 'online' ? 'success' : liveStatus === 'dnd' ? 'danger' : liveStatus === 'away' || liveStatus === 'in_call' ? 'warn' : ''}`} />
+            <span>{(cs.emoji || cs.text) ? <>{cs.emoji ? `${cs.emoji} ` : ''}{cs.text || STATUS_LABEL[liveStatus]}</> : STATUS_LABEL[liveStatus]}</span>
           </div>
-          <div >
-            {role ? <span >{cap(role)}</span> : null}
-            {isMe ? <span >You</span> : null}
+          <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+            {role ? <Chip mono>{cap(role)}</Chip> : null}
+            {isMe ? <Chip mono accent>You</Chip> : null}
           </div>
         </div>
 
-        <div >
-          {user.bio ? <p >{user.bio}</p> : null}
-          <div >
+        {/* ── rows: bio, email, joined ───────────────────────────────────────── */}
+        <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {user.bio ? <p style={{ fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>{user.bio}</p> : null}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {user.email ? (
-              <button type="button"  onClick={copyEmail} title="Copy email address">
-                <span ><Ic k="mail" /></span>
-                <span >{user.email}</span>
-                <span >{copied ? 'Copied' : 'Copy'}</span>
+              <button
+                type="button" onClick={copyEmail} title="Copy email address"
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 9, width: '100%', background: 'none', border: 'none',
+                  padding: 0, textAlign: 'left', fontSize: 'var(--t-sm)', color: 'var(--text-2)', cursor: 'pointer',
+                }}
+              >
+                <span style={{ color: 'var(--text-3)', display: 'flex' }}><Icon name="mail" size={13} /></span>
+                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.email}</span>
+                <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{copied ? 'Copied' : 'Copy'}</span>
               </button>
             ) : null}
             {user.joined_at ? (
-              <div >
-                <span ><Ic k="cal" /></span>
-                <span >Joined {fmtJoined(user.joined_at)}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>
+                <span style={{ color: 'var(--text-3)', display: 'flex' }}><Icon name="calendar" size={13} /></span>
+                <span>Joined {fmtJoined(user.joined_at)}</span>
               </div>
             ) : null}
           </div>
         </div>
 
-        <div >
+        {/* ── foot: primary CTA ──────────────────────────────────────────────── */}
+        <div style={{ padding: '12px 18px 16px', borderTop: '1px solid var(--hairline)' }}>
           {isMe ? (
-            <button type="button"  onClick={onEdit}>
-              <Ic k="edit" w={15} /> Edit profile
-            </button>
+            <Button variant="primary" pill icon="edit" onClick={onEdit} style={{ width: '100%', justifyContent: 'center' }}>
+              Edit profile
+            </Button>
           ) : (
-            <button type="button"  onClick={onMessage}>
-              <Ic k="send" w={15} /> Send message
-            </button>
+            <Button variant="accent" pill icon="arrowR" onClick={onMessage} style={{ width: '100%', justifyContent: 'center' }}>
+              Send message
+            </Button>
           )}
         </div>
       </div>

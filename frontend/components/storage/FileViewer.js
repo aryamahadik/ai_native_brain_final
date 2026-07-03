@@ -49,38 +49,46 @@ export default function FileViewer({ item, onClose, onOpenInStorage }) {
   }, [item.id, kind]);
 
   let body;
-  if (kind === 'image') body = <></>;
-  else if (kind === 'pdf') body = <iframe  src={inlineUrl} title={item.name} />;
-  else if (kind === 'video') body = <video  src={inlineUrl} controls autoPlay />;
-  else if (kind === 'audio') body = <div ><audio src={inlineUrl} controls autoPlay /></div>;
-  else if (kind === 'text') {
-    body = textErr ? <div >Couldn’t load this file’s text.</div>
-      : text == null ? <div >Loading…</div>
-        : <pre >{text}</pre>;
+  if (kind === 'image') {
+    body = (
+      <div className="stg-fv__stage">
+        <img src={inlineUrl} alt={item.name} className="stg-fv__img" />
+      </div>
+    );
+  } else if (kind === 'pdf') {
+    body = <iframe className="stg-fv__frame" src={inlineUrl} title={item.name} />;
+  } else if (kind === 'video') {
+    body = <video className="stg-fv__frame" src={inlineUrl} controls autoPlay />;
+  } else if (kind === 'audio') {
+    body = <div className="stg-fv__audio"><audio src={inlineUrl} controls autoPlay /></div>;
+  } else if (kind === 'text') {
+    body = textErr ? <div className="stg-fv__msg faint">Couldn’t load this file’s text.</div>
+      : text == null ? <div className="stg-fv__msg faint">Loading…</div>
+        : <pre className="stg-fv__pre mono">{text}</pre>;
   } else {
     body = (
-      <div >
-        <div >{(item.ext || item.file_kind || 'file').toUpperCase().slice(0, 4)}</div>
-        <p>{item.has_content
+      <div className="stg-fv__fallback">
+        <div className="stg-fv__badge mono">{(item.ext || item.file_kind || 'file').toUpperCase().slice(0, 4)}</div>
+        <p className="faint">{item.has_content
           ? 'This file type can’t preview in the browser — download it to open.'
           : 'This file’s content lives in its source section. Open it there for the full document.'}</p>
-        {item.preview ? <div >{item.preview}</div> : null}
+        {item.preview ? <div className="stg-fv__preview faint mono">{item.preview}</div> : null}
       </div>
     );
   }
 
   return (
-    <div  onClick={onClose}>
-      <div  onClick={(e) => e.stopPropagation()}>
-        <header >
-          <div  title={item.name}>{item.name}</div>
-          <div >
+    <div className="scrim stg-fv-scrim" onClick={onClose}>
+      <div className="modal stg-fv" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <header className="modal__head stg-fv__head">
+          <div className="strong" style={{ fontSize: 'var(--t-md)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.name}>{item.name}</div>
+          <div className="row gap2">
             {onOpenInStorage ? <Button size="sm" variant="ghost" onClick={() => onOpenInStorage(item)} title="Open in Storage">Open in Storage</Button> : null}
-            <a href={dlUrl} download={item.name} ><Icon name="upload" size={14} /> Download</a>
-            <IconButton variant="ghost" size="sm" icon="x"  onClick={onClose} aria-label="Close" />
+            <a className="btn btn--sm" href={dlUrl} download={item.name}><Icon name="upload" size={14} /> Download</a>
+            <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
           </div>
         </header>
-        <div >{body}</div>
+        <div className="stg-fv__body">{body}</div>
       </div>
     </div>
   );

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { intColor, cleanLabel, withAlpha } from '@/components/viz/vizTheme';
+import { intColor, cleanLabel } from '@/components/viz/vizTheme';
+import Icon from '@/components/atmos-ui/Icon';
 import CiteChip from '../CiteChip';
 
 /* The three pivot roles → an UPPERCASE marker label. The KG never stores a
@@ -27,10 +28,6 @@ function truncLabel(s, max = 120) {
   const sp = cut.lastIndexOf(' ');
   return `${(sp > max * 0.6 ? cut.slice(0, sp) : cut).trim()}…`;
 }
-
-/* Per-row stagger, capped so the timeline still settles quickly. */
-const ROW_STAGGER_MS = 36;
-const ROW_STAGGER_CAP_MS = 540;
 
 function usePrefersReducedMotion() {
   const [reduced, setReduced] = useState(false);
@@ -105,9 +102,8 @@ export default function TimelineBlock({ block, onOpenCitation }) {
 
   if (!events.length) {
     return (
-      <div >
-        <span >No timed events.</span>
-        <></>
+      <div style={{ padding: 'var(--s-2) 0' }}>
+        <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>No timed events.</span>
       </div>
     );
   }
@@ -115,8 +111,8 @@ export default function TimelineBlock({ block, onOpenCitation }) {
   const isCapped = !showAll && events.length > DEFAULT_CAP;
 
   return (
-    <div >
-      <ol >
+    <div className="trace">
+      <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {shown.map(({ ev, gapBefore }, i) => {
           const key = ev.id || `${ev.ref || ev.source || 'ev'}-${i}`;
           const isPivot = !!ev.is_pivot;
@@ -124,38 +120,54 @@ export default function TimelineBlock({ block, onOpenCitation }) {
           const color = intColor(ev.integration);
           const dateLabel = ev.date_label || '';
           const label = truncLabel(ev.label);
-          const delay = reduced ? 0 : Math.min(i * ROW_STAGGER_MS, ROW_STAGGER_CAP_MS);
           const isLast = i === shown.length - 1;
 
           return (
             <li
               key={key}
-              
-              
+              className="row gap3"
+              style={{ paddingBottom: isLast ? 0 : 'var(--s-4)', alignItems: 'flex-start' }}
             >
               {/* The shared spine + the integration-colored node. The spine runs
                  the full row height behind the node so consecutive rows form one
                  continuous, perfectly-aligned line. */}
-              <div  aria-hidden="true">
-                <span  />
-                {gapBefore ? <span  title="events omitted">⋮</span> : null}
+              <div style={{ position: 'relative', width: 18, flex: 'none', alignSelf: 'stretch' }} aria-hidden="true">
                 <span
-                  
-                  
+                  style={{
+                    position: 'absolute', left: '50%', top: 0, bottom: isLast ? 'auto' : 0,
+                    height: isLast ? 9 : undefined, width: 1, transform: 'translateX(-50%)',
+                    background: 'var(--hairline)',
+                  }}
+                />
+                {gapBefore ? (
+                  <span style={{ position: 'absolute', left: '50%', top: -16, transform: 'translateX(-50%)', color: 'var(--ink-4)', fontSize: 'var(--t-xs)', lineHeight: 1, background: 'var(--canvas)', padding: '2px 0' }} title="events omitted">⋮</span>
+                ) : null}
+                <span
+                  style={{
+                    position: 'absolute', left: '50%', top: isPivot ? 3 : 4,
+                    width: isPivot ? 11 : 9, height: isPivot ? 11 : 9,
+                    transform: 'translateX(-50%)', borderRadius: 'var(--r-pill)',
+                    boxShadow: '0 0 0 2px var(--canvas)', background: color,
+                  }}
                   title={ev.integration || undefined}
                 />
               </div>
 
-              <div >
+              <div className="col gap1" style={{ minWidth: 0, flex: 1 }}>
                 {/* The meta line: DATE-first (the report's shared mono/tabular
                    timestamp face) + the pivot marker, so a reader scans the
                    spine by date and the pivots jump out at a glance. */}
-                <div >
-                  {dateLabel ? <time >{dateLabel}</time> : null}
+                <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                  {dateLabel ? <time className="mono strong" style={{ fontSize: 'var(--t-xs)' }}>{dateLabel}</time> : null}
                   {pivotLabel ? (
                     <span
-                      
-                      
+                      className="mono"
+                      style={{
+                        fontSize: 9.5, fontWeight: 700, letterSpacing: '.06em',
+                        padding: '.12em 5px', borderRadius: 'var(--r-xs, 3px)',
+                        textTransform: 'uppercase', whiteSpace: 'nowrap',
+                        color, background: 'var(--fill-2)',
+                      }}
                     >
                       {pivotLabel}
                     </span>
@@ -164,16 +176,16 @@ export default function TimelineBlock({ block, onOpenCitation }) {
 
                 {/* The event itself — label wraps cleanly; the cite chip rides
                    at the end of the same flow line and never clips at narrow. */}
-                <div >
-                  {label ? <span  title={cleanLabel(ev.label)}>{label}</span> : null}
-                  {ev.ref ? (
-                    <span >
-                      <CiteChip refId={ev.ref} onOpen={onOpenCitation} />
+                <div className="row gap2" style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+                  {label ? (
+                    <span style={{ fontSize: 'var(--t-sm)', color: isPivot ? 'var(--ink)' : 'var(--ink-2)', fontWeight: isPivot ? 500 : 400, lineHeight: 1.55 }} title={cleanLabel(ev.label)}>
+                      {label}
                     </span>
                   ) : null}
+                  {ev.ref ? <CiteChip refId={ev.ref} onOpen={onOpenCitation} /> : null}
                 </div>
 
-                {ev.source ? <span >{cleanLabel(ev.source)}</span> : null}
+                {ev.source ? <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{cleanLabel(ev.source)}</span> : null}
               </div>
             </li>
           );
@@ -185,192 +197,28 @@ export default function TimelineBlock({ block, onOpenCitation }) {
       {events.length > DEFAULT_CAP ? (
         <button
           type="button"
-          
+          className="row gap2"
           onClick={() => setShowAll((v) => !v)}
           aria-expanded={showAll}
+          style={{
+            alignItems: 'center', marginTop: 'var(--s-4)', padding: 0, background: 'none',
+            border: 0, cursor: 'pointer', fontSize: 'var(--t-xs)', fontWeight: 500,
+            color: 'var(--ink-3)',
+          }}
         >
-          <></>
+          <Icon name="chevRight" size={13} style={{ transform: showAll ? 'rotate(90deg)' : 'none', color: 'var(--ink-4)' }} />
           {isCapped ? `Show all ${events.length} events` : 'Show fewer'}
         </button>
       ) : null}
 
       {citations.length ? (
-        <div >
-          <span >Sources</span>
+        <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap', marginTop: 'var(--s-3)', paddingTop: 'var(--s-2)', borderTop: '1px solid var(--hairline)' }}>
+          <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>Sources</span>
           {citations.map((c) => (
             <CiteChip key={c} refId={c} onOpen={onOpenCitation} />
           ))}
         </div>
       ) : null}
-
-      <></>
     </div>
   );
 }
-
-const styles = `
-  .rb-tl { margin-top: var(--s-1); }
-
-  .rb-tl-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
-  .rb-tl-row {
-    display: grid;
-    grid-template-columns: 18px minmax(0, 1fr);
-    column-gap: var(--s-3);
-    padding-bottom: var(--s-5);
-    animation: rb-tl-in var(--dur-3) var(--ease-out) both;
-  }
-  .rb-tl-row:last-child { padding-bottom: 0; }
-  /* a row that follows a collapsed gap gets a touch more lead so the ⋮ breathes */
-  .rb-tl-row--gap { padding-top: var(--s-3); }
-
-  @keyframes rb-tl-in {
-    from { opacity: 0; transform: translateY(6px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .rb-tl-row { animation: none; }
-  }
-
-  .rb-tl-rail {
-    position: relative;
-    width: 18px;
-  }
-  /* The spine spans the FULL row (top:0 → bottom:0) so abutting rows join into
-     one unbroken line regardless of row height — no gaps at tall/wrapped rows. */
-  .rb-tl-spine {
-    position: absolute;
-    left: 50%;
-    top: 0;
-    bottom: 0;
-    width: 1px;
-    transform: translateX(-50%);
-    background: var(--hairline);
-  }
-  /* Last row: stop the line at the node so it doesn't trail into empty space. */
-  .rb-tl-spine--last { bottom: auto; height: 9px; }
-
-  .rb-tl-dot {
-    position: absolute;
-    left: 50%;
-    top: 4px;
-    width: 9px;
-    height: 9px;
-    transform: translateX(-50%);
-    border-radius: var(--r-pill);
-    box-shadow: 0 0 0 2px var(--canvas);
-  }
-  .rb-tl-dot--pivot {
-    width: 11px;
-    height: 11px;
-    top: 3px;
-  }
-  /* the "events omitted" mark sits on the spine just above the next node */
-  .rb-tl-skip {
-    position: absolute;
-    left: 50%;
-    top: -16px;
-    transform: translateX(-50%);
-    color: var(--ink-4);
-    font-size: var(--t-xs);
-    line-height: 1;
-    background: var(--canvas);
-    padding: 2px 0;
-  }
-
-  .rb-tl-body {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--s-1);
-    /* nudge the body down so its first text baseline sits level with the node */
-    padding-top: 0;
-  }
-
-  /* date + pivot on one quiet meta line above the event text */
-  .rb-tl-meta {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--s-2);
-    min-width: 0;
-  }
-  .rb-tl-date {
-    font-size: var(--t-xs);
-    font-weight: 600;
-    color: var(--ink);
-    line-height: 1.3;
-    white-space: nowrap;
-  }
-
-  /* A quiet labeled marker — color + faintest tint carry the pivot, no border box. */
-  .rb-tl-pivot {
-    flex: none;
-    font-size: 9.5px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    line-height: 1.5;
-    padding: 0.12em var(--s-1);
-    border-radius: var(--r-xs);
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-
-  .rb-tl-line {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--s-1) var(--s-2);
-    min-width: 0;
-  }
-
-  .rb-tl-label {
-    font-size: var(--t-sm);
-    color: var(--ink-2);
-    line-height: 1.55;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .rb-tl-row--pivot .rb-tl-label { color: var(--ink); font-weight: 500; }
-
-  .rb-tl-cite { flex: none; align-self: center; }
-
-  /* the source tool, e.g. "github/commits" — quiet provenance, legible but
-     subordinate to the label. */
-  .rb-tl-source {
-    font-size: var(--t-2xs);
-    color: var(--ink-3);
-    letter-spacing: 0.01em;
-    line-height: 1.4;
-  }
-
-  /* the cap toggle — the report's quiet interactive-row idiom (matches the
-     accordion/appendix toggles): chevron + muted label, no button chrome. */
-  .rb-tl-more {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-1);
-    margin-top: var(--s-4);
-    padding: 0;
-    background: none;
-    border: 0;
-    cursor: pointer;
-    font-size: var(--t-xs);
-    font-weight: 500;
-    letter-spacing: -0.003em;
-    color: var(--ink-3);
-    transition: color var(--dur-1) var(--ease-out);
-  }
-  .rb-tl-more:hover { color: var(--ink); }
-  .rb-tl-more:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-xs); }
-  .rb-tl-more-chev { width: 14px; height: 14px; flex: none; color: var(--ink-4); }
-
-  .rb-tl--empty {
-    padding: var(--s-2) 0;
-  }
-  .rb-tl-emptytxt { font-size: var(--t-sm); color: var(--ink-4); }
-`;

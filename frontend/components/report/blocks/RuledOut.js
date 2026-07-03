@@ -2,13 +2,20 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { cleanLabel } from '@/components/viz/vizTheme';
+import Icon from '@/components/atmos-ui/Icon';
+import { MergedList } from '@/components/atmos-ui';
 import CiteChip from '../CiteChip';
 
-
 const ASSESSMENT = {
-  ruled_out: { label: 'Ruled out', tone: 'neutral', strike: true },
+  ruled_out: { label: 'Ruled out', tone: 'muted', strike: true },
   possible: { label: 'Possible', tone: 'warning', strike: false },
-  likely: { label: 'Likely', tone: 'neutral', strike: false },
+  likely: { label: 'Likely', tone: 'default', strike: false },
+};
+
+const TONE_STYLE = {
+  muted: { color: 'var(--ink-3)', background: 'var(--fill-2)' },
+  warning: { color: 'var(--warning, var(--warn))', background: 'var(--fill-2)' },
+  default: { color: 'var(--ink)', background: 'var(--fill-2)' },
 };
 
 function usePrefersReducedMotion() {
@@ -27,11 +34,10 @@ function usePrefersReducedMotion() {
 function AssessmentBadge({ assessment }) {
   const a = ASSESSMENT[assessment];
   if (!a) return null;
-  // tone → shared pill colour; strike is data-driven (marks a discarded theory).
   return (
     <span
-      
-      
+      className="status-pill mono"
+      style={{ fontSize: 'var(--t-2xs)', ...(TONE_STYLE[a.tone] || {}) }}
     >
       {a.label}
     </span>
@@ -43,9 +49,9 @@ function EvidenceRow({ label, refs, tone, onOpenCitation }) {
   if (!list.length) return null;
   const dot = tone === 'against' ? 'var(--danger)' : 'var(--success)';
   return (
-    <div >
-      <span >
-        <span aria-hidden="true"   />
+    <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+      <span className="row gap1 mono faint" style={{ alignItems: 'center', fontSize: 'var(--t-2xs)' }}>
+        <span aria-hidden="true" className="dot" style={{ background: dot }} />
         {label}
       </span>
       {list.map((refId, i) => (
@@ -55,7 +61,7 @@ function EvidenceRow({ label, refs, tone, onOpenCitation }) {
   );
 }
 
-function Item({ item, index, reduced, onOpenCitation }) {
+function Item({ item, index, onOpenCitation }) {
   const [open, setOpen] = useState(false);
   if (!item) return null;
 
@@ -69,55 +75,48 @@ function Item({ item, index, reduced, onOpenCitation }) {
   const bodyId = `ruled-out-body-${index}`;
   const isRuledOut = item.assessment === 'ruled_out';
 
-  // A hairline-divided ROW, not a bordered card. The list container draws the
-  // separators between rows (top hairline), so this wrapper has no box chrome.
   return (
-    <div >
+    <div>
       <button
         type="button"
-        
+        className="between"
         onClick={hasBody ? () => setOpen((o) => !o) : undefined}
         aria-expanded={hasBody ? open : undefined}
         aria-controls={hasBody ? bodyId : undefined}
         disabled={!hasBody}
         data-static={hasBody ? undefined : 'true'}
+        style={{
+          width: '100%', alignItems: 'center', gap: 'var(--s-2)', padding: 'var(--s-3) var(--s-4)',
+          background: 'none', border: 0, cursor: hasBody ? 'pointer' : 'default', textAlign: 'left',
+        }}
       >
-        {hasBody ? (
-          <></>
-        ) : (
-          <span aria-hidden="true"  />
-        )}
-        <span  data-muted={isRuledOut ? 'true' : undefined}>
-          {hypothesis}
+        <span className="row gap2" style={{ alignItems: 'center', minWidth: 0, flex: 1 }}>
+          {hasBody ? (
+            <Icon name="chevRight" size={13} style={{ transform: open ? 'rotate(90deg)' : 'none', color: 'var(--ink-4)', flex: 'none' }} />
+          ) : (
+            <span aria-hidden="true" style={{ width: 13, flex: 'none' }} />
+          )}
+          <span
+            style={{
+              fontSize: 'var(--t-sm)',
+              color: isRuledOut ? 'var(--ink-3)' : 'var(--ink)',
+              textDecoration: isRuledOut ? 'line-through' : 'none',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            {hypothesis}
+          </span>
         </span>
         <AssessmentBadge assessment={item.assessment} />
       </button>
 
-      <div
-        id={bodyId}
-        role="region"
-        
-        // the 1fr/0fr height reveal is the live open-state — data-driven.
-        
-      >
-        <div >
-          <div >
-            {why ? <p >{why}</p> : null}
-            <EvidenceRow
-              label="Supports"
-              refs={item.evidence_for}
-              tone="for"
-              onOpenCitation={onOpenCitation}
-            />
-            <EvidenceRow
-              label="Counters"
-              refs={item.evidence_against}
-              tone="against"
-              onOpenCitation={onOpenCitation}
-            />
-          </div>
+      {hasBody && open ? (
+        <div id={bodyId} role="region" className="col gap2" style={{ padding: '0 var(--s-4) var(--s-3) calc(13px + var(--s-2) + var(--s-2))' }}>
+          {why ? <p className="muted" style={{ margin: 0, fontSize: 'var(--t-sm)', lineHeight: 1.6 }}>{why}</p> : null}
+          <EvidenceRow label="Supports" refs={item.evidence_for} tone="for" onOpenCitation={onOpenCitation} />
+          <EvidenceRow label="Counters" refs={item.evidence_against} tone="against" onOpenCitation={onOpenCitation} />
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }
@@ -132,18 +131,16 @@ export default function RuledOut({ block, onOpenCitation }) {
 
   if (!items.length) {
     return (
-      <div  data-kind="ruled_out">
-        <span >ruled_out</span>
-        <span >no theories</span>
+      <div className="callout" data-kind="ruled_out">
+        <span className="mono faint">ruled_out</span>
+        <span className="muted">no theories</span>
       </div>
     );
   }
 
   return (
-    <div >
-      <RuledOutStyles />
-
-      <div >
+    <div>
+      <MergedList>
         {items.map((item, i) => (
           <Item
             key={i}
@@ -153,29 +150,18 @@ export default function RuledOut({ block, onOpenCitation }) {
             onOpenCitation={onOpenCitation}
           />
         ))}
-      </div>
+      </MergedList>
 
       {/* The one sanctioned in-block hairline: the end-of-block footer that
-          closes the list with its citation chips, via the shared .rb-foot. */}
+          closes the list with its citation chips. */}
       {citations.length ? (
-        <div >
-          <span >Sources</span>
+        <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap', marginTop: 'var(--s-3)', paddingTop: 'var(--s-2)', borderTop: '1px solid var(--hairline)' }}>
+          <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>Sources</span>
           {citations.map((refId, i) => (
             <CiteChip key={`${refId}-${i}`} refId={refId} onOpen={onOpenCitation} />
           ))}
         </div>
       ) : null}
     </div>
-  );
-}
-
-function RuledOutStyles() {
-  return (
-    <style
-      // eslint-disable-next-line react/no-danger
-      dangerouslySetInnerHTML={{
-        __html: ``,
-      }}
-    />
   );
 }

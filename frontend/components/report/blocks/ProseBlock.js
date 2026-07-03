@@ -7,7 +7,6 @@ import remarkGfm from 'remark-gfm';
 import { cleanLabel } from '@/components/viz/vizTheme';
 import CiteChip from '../CiteChip';
 
-
 const CONF_LABEL = {
   high: 'High confidence',
   medium: 'Medium confidence',
@@ -23,7 +22,7 @@ const MD_PLUGINS = [remarkGfm];
 const MD_COMPONENTS = {
   // Keep links safe + on-brand; never let markdown inject its own colors.
   a: ({ node, ...props }) => (
-    <a {...props} target="_blank" rel="noopener noreferrer"  />
+    <a {...props} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }} />
   ),
 };
 
@@ -48,12 +47,9 @@ function ConfidencePill({ confidence }) {
   const label = CONF_LABEL[level] || level;
   const score = typeof confidence.score === 'number' ? confidence.score : null;
   return (
-    <span
-      
-      title={confidence.why || label}
-    >
+    <span className="status mono" title={confidence.why || label} style={{ fontSize: 'var(--t-2xs)' }}>
       {label}
-      {score != null ? <span > {Math.round(score * 100)}%</span> : null}
+      {score != null ? <span className="faint"> {Math.round(score * 100)}%</span> : null}
     </span>
   );
 }
@@ -85,29 +81,28 @@ export default function ProseBlock({ block, section, onOpenCitation }) {
   const hasFoot = citations.length > 0 || hasConf;
 
   return (
-    <div  data-role={block.role || undefined}>
-      {/* Scoped styles: only this block's bespoke rhythm — the heading→body→list
-          stack and the markdown body's internal spacing. The shared .rb-* layer
-          (report.css) owns all type, the footer hairline, and the chips. */}
-      <></>
-
+    <div className="doc" data-role={block.role || undefined} style={{ maxWidth: 'none', margin: 0 }}>
       {isVerdict && headline ? (
-        // The lede headline — hero weight, the answer at a glance (class, not inline).
-        <p >{headline}</p>
+        // The lede headline — hero weight, the answer at a glance.
+        <p className="display" style={{ fontSize: 'var(--t-lg)', fontWeight: 500, letterSpacing: '-.014em', margin: '0 0 var(--s-2)' }}>
+          {headline}
+        </p>
       ) : title && !isVerdict && !dupTitle ? (
         // Non-verdict prose may carry a quiet title (e.g. "No reliable time-series").
-        <p >{title}</p>
+        <p className="strong" style={{ fontSize: 'var(--t-sm)', margin: '0 0 var(--s-1)' }}>{title}</p>
       ) : null}
 
-      {!isVerdict && reason && !dupReason ? <p >{reason}</p> : null}
+      {!isVerdict && reason && !dupReason ? (
+        <p className="muted" style={{ fontSize: 'var(--t-sm)', margin: '0 0 var(--s-2)', lineHeight: 1.6 }}>{reason}</p>
+      ) : null}
 
       {hasBody ? (
-        <div >
+        <div style={{ fontSize: 'var(--t-body)', lineHeight: 1.7, color: 'var(--ink-2)' }}>
           {hasText ? <Markdown text={block.text} /> : null}
           {list.length ? (
-            <ul  data-after-text={hasText ? 'true' : undefined}>
+            <ul style={{ margin: hasText ? 'var(--s-2) 0 0' : 0, paddingLeft: '1.15em' }}>
               {list.map((entry, i) => (
-                <li key={i}>{cleanLabel(entry)}</li>
+                <li key={i} style={{ marginBottom: 'var(--s-1)' }}>{cleanLabel(entry)}</li>
               ))}
             </ul>
           ) : null}
@@ -117,13 +112,22 @@ export default function ProseBlock({ block, section, onOpenCitation }) {
       {/* The single consistent end-of-block moment: citations + confidence,
           on the one sanctioned in-block hairline. No footer ⇒ no hairline. */}
       {hasFoot ? (
-        <div >
+        <div
+          className="row gap2"
+          style={{
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            marginTop: 'var(--s-3)',
+            paddingTop: 'var(--s-2)',
+            borderTop: '1px solid var(--hairline)',
+          }}
+        >
           {citations.map((ref, i) => (
             <CiteChip key={`${ref}-${i}`} refId={ref} onOpen={onOpenCitation} />
           ))}
           {/* push the confidence pill to the right edge ONLY when chips sit on its
               left; a lone pill stays left-aligned (no orphan floating chip). */}
-          {hasConf && citations.length > 0 ? <span  /> : null}
+          {hasConf && citations.length > 0 ? <span style={{ flex: 1 }} /> : null}
           {hasConf ? <ConfidencePill confidence={block.confidence} /> : null}
         </div>
       ) : null}

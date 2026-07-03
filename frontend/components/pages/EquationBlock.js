@@ -18,20 +18,33 @@ export default function EquationBlock({ block, onChange, inline }) {
   if (editing) {
     const commit = () => { onChange(block.id, { latex: val }); setEditing(false); };
     return (
-      <div >
-        <textarea ref={taRef}  value={val} placeholder="E = mc^2  ·  \frac{a}{b}  ·  \sum_{i=1}^n i"
+      <div className="card card--fill" style={{ margin: '6px 0', padding: 12 }}>
+        <textarea
+          ref={taRef}
+          className="input mono"
+          style={{ width: '100%', border: 0, background: 'none', fontSize: 'var(--t-sm)', resize: 'vertical' }}
+          value={val}
+          placeholder="E = mc^2  ·  \frac{a}{b}  ·  \sum_{i=1}^n i"
           onChange={(e) => setVal(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); commit(); } if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commit(); } }}
-          onBlur={commit} rows={2} />
-        {val ? <div  dangerouslySetInnerHTML={{ __html: html }} /> : null}
-        <div >LaTeX · Esc or ⌘↵ to render</div>
+          onBlur={commit}
+          rows={2}
+        />
+        {val ? <div style={{ marginTop: 8, textAlign: 'center', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: html }} /> : null}
+        <div className="faint mono" style={{ fontSize: 9, marginTop: 6 }}>LaTeX · Esc or ⌘↵ to render</div>
       </div>
     );
   }
   return (
-    <div  role="button" tabIndex={0}
-      onClick={() => setEditing(true)} onKeyDown={(e) => { if (e.key === 'Enter') setEditing(true); }}>
-      {block.latex ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <span >Empty equation — click to edit</span>}
+    <div
+      className="card card--fill"
+      style={{ margin: '6px 0', padding: 14, textAlign: 'center', cursor: 'pointer', overflowX: 'auto' }}
+      role="button"
+      tabIndex={0}
+      onClick={() => setEditing(true)}
+      onKeyDown={(e) => { if (e.key === 'Enter') setEditing(true); }}
+    >
+      {block.latex ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>Empty equation — click to edit</span>}
     </div>
   );
 }

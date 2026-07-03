@@ -13,6 +13,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { listInitiatives, getInitiativeSummary } from '@/lib/initiativesApi';
+import { Icon, Chip } from '@/components/atmos-ui';
 
 const STAGE_LABEL = {
   discovered: 'Discovered', measured: 'Measured', validated: 'Validated',
@@ -33,9 +34,9 @@ function hueOf(s) {
 const dotColor = (s) => `hsl(${hueOf(s)} 62% 52%)`;
 
 function confTone(pct) {
-  if (pct >= 67) return 'high';
-  if (pct >= 34) return 'mid';
-  return 'low';
+  if (pct >= 67) return 'var(--success)';
+  if (pct >= 34) return 'var(--warn)';
+  return 'var(--danger)';
 }
 
 export default function InitiativeView({ block, onChange }) {
@@ -86,18 +87,18 @@ export default function InitiativeView({ block, onChange }) {
   if (picking) {
     const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
     return (
-      <div  ref={pickRef}>
-        <div ><span >🎯</span> Map an initiative</div>
-        <input  autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div >
-          {items === null ? <div >Loading…</div>
-            : filtered.length === 0 ? <div >No initiatives yet. Create one from a completed investigation.</div>
+      <div className="card card--fill" style={{ margin: '6px 0', padding: 10 }} ref={pickRef}>
+        <div className="row gap2 strong" style={{ padding: '2px 4px 8px', fontSize: 'var(--t-sm)' }}><span>🎯</span> Map an initiative</div>
+        <input className="input" style={{ width: '100%', marginBottom: 8 }} autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="col gap1" style={{ maxHeight: 240, overflowY: 'auto' }}>
+          {items === null ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>Loading…</div>
+            : filtered.length === 0 ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>No initiatives yet. Create one from a completed investigation.</div>
               : filtered.map((it) => (
-                <button type="button" key={it.id}  onClick={() => choose(it)}>
-                  <span >🎯</span>
-                  <span >
-                    <span >{it.label}</span>
-                    {it.sub ? <span >{it.sub}{it.signals ? ` · ${fmt(it.signals)} signals` : ''}</span> : null}
+                <button type="button" key={it.id} className="menu__item" onClick={() => choose(it)}>
+                  <span>🎯</span>
+                  <span className="col" style={{ minWidth: 0 }}>
+                    <span className="menu__item-t" style={{ fontWeight: 500 }}>{it.label}</span>
+                    {it.sub ? <span className="menu__item-sub" style={{ fontFamily: 'var(--font)' }}>{it.sub}{it.signals ? ` · ${fmt(it.signals)} signals` : ''}</span> : null}
                   </span>
                 </button>
               ))}
@@ -107,28 +108,38 @@ export default function InitiativeView({ block, onChange }) {
   }
 
   // ── LOADING / ERROR / GONE ──
-  if (state === 'loading' && !data) return <div ><div  /><div  /><div  /></div>;
+  if (state === 'loading' && !data) {
+    return (
+      <div className="card card--fill" style={{ margin: '6px 0', padding: 16 }}>
+        <div className="col gap2">
+          <div style={{ height: 14, width: '40%', borderRadius: 4, background: 'var(--fill-2)' }} />
+          <div style={{ height: 40, borderRadius: 4, background: 'var(--fill-2)' }} />
+          <div style={{ height: 14, width: '70%', borderRadius: 4, background: 'var(--fill-2)' }} />
+        </div>
+      </div>
+    );
+  }
   if (state === 'gone') {
     return (
-      <div >
-        <span >🎯</span>
-        <div >
-          <div >{block.label || 'This initiative'} is no longer available</div>
-          <div >It may have been deleted.</div>
+      <div className="card card--fill row gap2" style={{ margin: '6px 0', padding: 14 }}>
+        <span style={{ fontSize: 18 }}>🎯</span>
+        <div className="grow">
+          <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{block.label || 'This initiative'} is no longer available</div>
+          <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>It may have been deleted.</div>
         </div>
-        {onChange ? <button type="button"  onClick={() => setPicking(true)}>Pick another</button> : null}
+        {onChange ? <button type="button" className="chip" style={{ cursor: 'pointer' }} onClick={() => setPicking(true)}>Pick another</button> : null}
       </div>
     );
   }
   if (state === 'error' && !data) {
     return (
-      <div >
-        <span >⚠️</span>
-        <div >
-          <div >Couldn’t load {block.label || 'this initiative'}</div>
-          <div >The server may be starting up.</div>
+      <div className="card card--fill row gap2" style={{ margin: '6px 0', padding: 14 }}>
+        <span style={{ fontSize: 18 }}>⚠️</span>
+        <div className="grow">
+          <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>Couldn't load {block.label || 'this initiative'}</div>
+          <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>The server may be starting up.</div>
         </div>
-        <button type="button"  onClick={load}>Retry</button>
+        <button type="button" className="chip" style={{ cursor: 'pointer' }} onClick={load}>Retry</button>
       </div>
     );
   }
@@ -146,69 +157,72 @@ export default function InitiativeView({ block, onChange }) {
   const hasProblem = ps.who || ps.what || ps.when || ps.impact;
   // only show the outcome breakdown when there's a real success/failure split — an all-"Other" bar is noise
   const showOutcome = (ev.succeeded || 0) > 0 || (ev.failed || 0) > 0;
+  const evTotal = Math.max(1, ev.total || 0);
 
   return (
-    <div >
+    <div className="card card--fill" style={{ margin: '10px 0', padding: 16 }}>
       {/* header */}
-      <div >
-        <span >🎯</span>
-        <div >
-          <div >{data.name}</div>
-          <div >
-            {data.stage ? <span >{STAGE_LABEL[data.stage] || data.stage}</span> : null}
-            {data.category ? <span >{CAT_LABEL[data.category] || data.category}</span> : null}
-            {data.impact ? <span >{data.impact} impact</span> : null}
+      <div className="row gap2" style={{ marginBottom: 14 }}>
+        <span style={{ fontSize: 22 }}>🎯</span>
+        <div className="grow">
+          <div className="strong" style={{ fontSize: 'var(--t-lg)' }}>{data.name}</div>
+          <div className="row gap1 wrap" style={{ marginTop: 4 }}>
+            {data.stage ? <span className="chip chip--mono">{STAGE_LABEL[data.stage] || data.stage}</span> : null}
+            {data.category ? <span className="chip chip--mono">{CAT_LABEL[data.category] || data.category}</span> : null}
+            {data.impact ? <span className="chip chip--mono">{data.impact} impact</span> : null}
           </div>
         </div>
-        {onChange ? <button type="button"  title="Map a different initiative" onClick={() => setPicking(true)}>Change</button> : null}
+        {onChange ? <button type="button" className="chip" style={{ cursor: 'pointer', flex: 'none' }} title="Map a different initiative" onClick={() => setPicking(true)}>Change</button> : null}
       </div>
 
       {/* key metrics */}
-      <div >
-        <div >
-          <div >{fmt(data.signals_total)}</div>
-          <div >Signals</div>
+      <div className="row gap3 wrap" style={{ marginBottom: 14 }}>
+        <div className="col" style={{ minWidth: 90 }}>
+          <div className="mono strong" style={{ fontSize: 'var(--t-xl)' }}>{fmt(data.signals_total)}</div>
+          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.06em' }}>Signals</div>
         </div>
-        <div >
-          <div >{fmt(ev.total)}</div>
-          <div >Events</div>
+        <div className="col" style={{ minWidth: 90 }}>
+          <div className="mono strong" style={{ fontSize: 'var(--t-xl)' }}>{fmt(ev.total)}</div>
+          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.06em' }}>Events</div>
         </div>
-        <div >
-          <div >{fmt((data.integrations || []).length || byInteg.length)}</div>
-          <div >Integrations</div>
+        <div className="col" style={{ minWidth: 90 }}>
+          <div className="mono strong" style={{ fontSize: 'var(--t-xl)' }}>{fmt((data.integrations || []).length || byInteg.length)}</div>
+          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.06em' }}>Integrations</div>
         </div>
-        <div >
-          <div >{pct}%</div>
-          <div >Confidence</div>
-          <div ><span   /></div>
+        <div className="col" style={{ minWidth: 90 }}>
+          <div className="mono strong" style={{ fontSize: 'var(--t-xl)', color: tone }}>{pct}%</div>
+          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.06em' }}>Confidence</div>
+          <div style={{ height: 3, width: 60, borderRadius: 2, background: 'var(--fill-2)', marginTop: 4, overflow: 'hidden' }}>
+            <span style={{ display: 'block', height: '100%', width: `${pct}%`, background: tone }} />
+          </div>
         </div>
       </div>
 
       {/* problem statement — who / what / when / impact (the stored schema) */}
       {hasProblem ? (
-        <div >
+        <div className="col gap1" style={{ marginBottom: 14, fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>
           {[['Who', ps.who], ['What', ps.what], ['When', ps.when], ['Impact', ps.impact]]
-            .filter(([, v]) => v).map(([k, v]) => <p key={k}><b>{k}</b> {v}</p>)}
+            .filter(([, v]) => v).map(([k, v]) => <p key={k} style={{ margin: 0 }}><b style={{ color: 'var(--text)' }}>{k}</b> {v}</p>)}
         </div>
       ) : null}
 
       {/* signals by integration — the core "counts by category" */}
       {byInteg.length ? (
-        <div >
-          <div >Signals by integration</div>
-          <div >
+        <div style={{ marginBottom: 14 }}>
+          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>Signals by integration</div>
+          <div className="col gap2">
             {byInteg.map((m) => {
               const total = m.total || 0;
               const ok = m.success || 0, bad = m.failure || 0;
               return (
-                <div  key={m.integration}>
-                  <span ><span   />{m.integration}</span>
-                  <span >
-                    <span   />
+                <div className="row gap2" key={m.integration}>
+                  <span className="row gap1" style={{ width: 100, flex: 'none', fontSize: 'var(--t-xs)' }}><span className="dot" style={{ background: dotColor(m.integration) }} />{m.integration}</span>
+                  <span className="grow" style={{ height: 6, borderRadius: 3, background: 'var(--fill-2)', overflow: 'hidden' }}>
+                    <span style={{ display: 'block', height: '100%', width: `${Math.round((total / maxInteg) * 100)}%`, background: dotColor(m.integration) }} />
                   </span>
-                  <span >
+                  <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none', minWidth: 60, textAlign: 'right' }}>
                     {fmt(total)}
-                    {(ok || bad) ? <span >{ok ? <span >{fmt(ok)}✓</span> : null}{bad ? <span >{fmt(bad)}✗</span> : null}</span> : null}
+                    {(ok || bad) ? <span style={{ marginLeft: 6 }}>{ok ? <span style={{ color: 'var(--success)' }}>{fmt(ok)}✓</span> : null}{bad ? <span style={{ color: 'var(--danger)', marginLeft: 4 }}>{fmt(bad)}✗</span> : null}</span> : null}
                   </span>
                 </div>
               );
@@ -219,18 +233,18 @@ export default function InitiativeView({ block, onChange }) {
 
       {/* outcome breakdown — only when there's a real success/failure split */}
       {showOutcome ? (
-        <div >
-          <div >Events by outcome</div>
-          <div >
-            <div >
-              {ev.succeeded ? <span   title={`Succeeded ${fmt(ev.succeeded)}`} /> : null}
-              {ev.failed ? <span   title={`Failed ${fmt(ev.failed)}`} /> : null}
-              {neutral ? <span   title={`Other ${fmt(neutral)}`} /> : null}
+        <div style={{ marginBottom: 14 }}>
+          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>Events by outcome</div>
+          <div>
+            <div className="row" style={{ height: 8, borderRadius: 4, overflow: 'hidden' }}>
+              {ev.succeeded ? <span style={{ display: 'block', height: '100%', width: `${Math.round((ev.succeeded / evTotal) * 100)}%`, background: 'var(--success)' }} title={`Succeeded ${fmt(ev.succeeded)}`} /> : null}
+              {ev.failed ? <span style={{ display: 'block', height: '100%', width: `${Math.round((ev.failed / evTotal) * 100)}%`, background: 'var(--danger)' }} title={`Failed ${fmt(ev.failed)}`} /> : null}
+              {neutral ? <span style={{ display: 'block', height: '100%', width: `${Math.round((neutral / evTotal) * 100)}%`, background: 'var(--fill-2)' }} title={`Other ${fmt(neutral)}`} /> : null}
             </div>
-            <div >
-              {ev.succeeded ? <span><i  />Succeeded {fmt(ev.succeeded)}</span> : null}
-              {ev.failed ? <span><i  />Failed {fmt(ev.failed)}</span> : null}
-              {neutral ? <span><i  />Other {fmt(neutral)}</span> : null}
+            <div className="row gap3" style={{ marginTop: 6, fontSize: 'var(--t-xs)' }}>
+              {ev.succeeded ? <span className="row gap1"><i className="dot" style={{ background: 'var(--success)' }} />Succeeded {fmt(ev.succeeded)}</span> : null}
+              {ev.failed ? <span className="row gap1"><i className="dot" style={{ background: 'var(--danger)' }} />Failed {fmt(ev.failed)}</span> : null}
+              {neutral ? <span className="row gap1"><i className="dot" style={{ background: 'var(--text-3)' }} />Other {fmt(neutral)}</span> : null}
             </div>
           </div>
         </div>
@@ -238,18 +252,18 @@ export default function InitiativeView({ block, onChange }) {
 
       {/* themes / clusters */}
       {clusters.length ? (
-        <div >
-          <div >Themes <span >{clusters.length}</span></div>
-          <div >
+        <div style={{ marginBottom: 14 }}>
+          <div className="row gap2 faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>Themes <span className="mono">{clusters.length}</span></div>
+          <div className="col gap2">
             {clusters.map((c, i) => (
-              <div  key={i}>
-                <span >{fmt(c.count)}</span>
-                <span >
-                  <span >{c.title}</span>
+              <div className="row gap2" key={i}>
+                <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none', width: 32, textAlign: 'right' }}>{fmt(c.count)}</span>
+                <span className="col grow" style={{ minWidth: 0 }}>
+                  <span style={{ fontSize: 'var(--t-sm)' }}>{c.title}</span>
                   {(c.source_mix || []).length ? (
-                    <span >
+                    <span className="row gap2 wrap" style={{ marginTop: 3 }}>
                       {(c.source_mix || []).slice(0, 6).map((s) => (
-                        <span  key={s.integration}><span   />{s.integration} {fmt(s.total)}</span>
+                        <span className="faint row gap1" style={{ fontSize: 9 }} key={s.integration}><span className="dot" style={{ background: dotColor(s.integration) }} />{s.integration} {fmt(s.total)}</span>
                       ))}
                     </span>
                   ) : null}
@@ -262,12 +276,12 @@ export default function InitiativeView({ block, onChange }) {
 
       {/* primary hypothesis */}
       {data.primary_hypothesis ? (
-        <div ><span >🧠</span><span >{data.primary_hypothesis}</span></div>
+        <div className="callout"><span className="callout__i">🧠</span><span>{data.primary_hypothesis}</span></div>
       ) : null}
 
-      <div >
+      <div className="faint mono" style={{ fontSize: 9, marginTop: 12 }}>
         Live counts from the Initiatives engine · no raw signals stored on this page
-        {tc && (tc.i || tc.e) ? <span > · internal {fmt(tc.i)} · events {fmt(tc.e)}</span> : null}
+        {tc && (tc.i || tc.e) ? <span> · internal {fmt(tc.i)} · events {fmt(tc.e)}</span> : null}
       </div>
     </div>
   );

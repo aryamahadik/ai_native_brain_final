@@ -28,14 +28,14 @@ export default function MentionMenu({ state, onPick, onClose }) {
   const top = Math.min((r.bottom || 80) + 4, (typeof window !== 'undefined' ? window.innerHeight : 800) - 60 - filtered.length * 42);
   const left = Math.min(r.left || 40, (typeof window !== 'undefined' ? window.innerWidth : 800) - 268);
   return (
-    <div  >
-      <div >Mention a teammate</div>
+    <div className="menu" style={{ position: 'fixed', top, left, minWidth: 236, zIndex: 1100 }}>
+      <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 9px 6px' }}>Mention a teammate</div>
       {filtered.map((m) => (
-        <button type="button" key={m.id}  onMouseDown={(e) => { e.preventDefault(); onPick(m); }}>
-          <Avatar id={m.avatar} seed={m.email || m.id} size={28}  />
-          <span >
-            <span >{m.name}{m.is_me ? ' (you)' : ''}</span>
-            {m.email ? <span >{m.email}</span> : null}
+        <button type="button" key={m.id} className="menu__item" onMouseDown={(e) => { e.preventDefault(); onPick(m); }}>
+          <Avatar id={m.avatar} seed={m.email || m.id} size={28} />
+          <span className="col" style={{ minWidth: 0 }}>
+            <span className="menu__item-t" style={{ fontWeight: 500 }}>{m.name}{m.is_me ? ' (you)' : ''}</span>
+            {m.email ? <span className="menu__item-sub" style={{ fontFamily: 'var(--font)' }}>{m.email}</span> : null}
           </span>
         </button>
       ))}

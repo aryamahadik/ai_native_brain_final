@@ -6,9 +6,8 @@ import { useState, useEffect, useRef } from 'react';
 import { listComments, addComment, updateComment, deleteComment, listBacklinks } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import MentionMenu from './MentionMenu';
-import { Avatar } from '@/lib/avatars';
 import UserAvatar from '@/components/UserAvatar';
-import { IconButton, Button } from '@/components/atmos-ui';
+import { IconButton, Button, Icon } from '@/components/atmos-ui';
 
 function initials(name) { return (name || '?').trim().slice(0, 2).toUpperCase(); }
 function rel(ts) {
@@ -82,52 +81,75 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
   const resolvedCount = all.filter((c) => c.resolved).length;
 
   return (
-    <aside  role="complementary" aria-label="Comments">
-      <div >
-        <span >Comments</span>
-        <IconButton icon="x" variant="ghost" size="sm" onClick={onClose} aria-label="Close" />
+    <aside
+      role="complementary"
+      aria-label="Comments"
+      className="card"
+      style={{
+        position: 'fixed', top: 0, right: 0, bottom: 0, width: 340, zIndex: 60,
+        display: 'flex', flexDirection: 'column', borderRadius: 0, borderTop: 0, borderRight: 0, borderBottom: 0,
+        background: 'var(--canvas)', boxShadow: '-8px 0 24px rgba(0,0,0,.08)',
+      }}
+    >
+      <div className="row gap2 between" style={{ padding: '14px 16px', borderBottom: '1px solid var(--hairline)', flex: 'none' }}>
+        <span className="strong">Comments</span>
+        <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></IconButton>
       </div>
-      <div >
+
+      <div className="col gap3" style={{ flex: 1, overflowY: 'auto', padding: '14px 16px' }}>
         {comments === null ? (
-          <div >Loading…</div>
+          <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>Loading…</div>
         ) : visible.length === 0 ? (
-          <div >No comments yet. Start the discussion below.</div>
+          <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>No comments yet. Start the discussion below.</div>
         ) : (
           visible.map((c) => (
-            <div key={c.id} >
-              <div >
-                <UserAvatar user={{ id: c.author?.id, name: c.author?.name, email: c.author?.email, avatar: c.author?.avatar }} size={26}   />
-                <span >{c.author?.name || 'Someone'}</span>
-                <span >{rel(c.created_at)}</span>
+            <div key={c.id} className="card card--fill" style={{ padding: 12 }}>
+              <div className="row gap2" style={{ marginBottom: 6 }}>
+                <UserAvatar user={{ id: c.author?.id, name: c.author?.name, email: c.author?.email, avatar: c.author?.avatar }} size={26} />
+                <span className="strong grow" style={{ fontSize: 'var(--t-sm)' }}>{c.author?.name || 'Someone'}</span>
+                <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{rel(c.created_at)}</span>
               </div>
-              <div >{c.text}</div>
-              <div >
+              <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text)', lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{c.text}</div>
+              <div className="row gap2" style={{ marginTop: 8 }}>
                 <Button variant="ghost" size="sm" onClick={() => toggleResolve(c)}>{c.resolved ? 'Reopen' : 'Resolve'}</Button>
-                <Button variant="danger" size="sm"  onClick={() => remove(c)}>Delete</Button>
+                <Button variant="danger" size="sm" onClick={() => remove(c)}>Delete</Button>
               </div>
             </div>
           ))
         )}
         {resolvedCount > 0 ? (
-          <button  onClick={() => setShowResolved((v) => !v)}>{showResolved ? 'Hide' : 'Show'} {resolvedCount} resolved</button>
+          <button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer', fontSize: 'var(--t-xs)', textAlign: 'left' }} onClick={() => setShowResolved((v) => !v)}>
+            {showResolved ? 'Hide' : 'Show'} {resolvedCount} resolved
+          </button>
         ) : null}
 
         {backlinks.length > 0 ? (
-          <div >
-            <div >Linked from</div>
-            {backlinks.map((b) => (
-              <button key={b.id}  onClick={() => onOpenPage && onOpenPage(b.id)}>
-                <span >{b.icon || '📄'}</span>{b.title || 'Untitled'}
-              </button>
-            ))}
+          <div style={{ marginTop: 6, paddingTop: 12, borderTop: '1px solid var(--hairline)' }}>
+            <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 6 }}>Linked from</div>
+            <div className="col gap1">
+              {backlinks.map((b) => (
+                <button type="button" key={b.id} className="menu__item" onClick={() => onOpenPage && onOpenPage(b.id)}>
+                  <span>{b.icon || '📄'}</span>
+                  <span className="menu__item-t">{b.title || 'Untitled'}</span>
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
       </div>
-      <div >
-        <textarea ref={taRef}  value={draft} placeholder="Add a comment… (@ to mention)" rows={1}
+
+      <div className="row gap2" style={{ padding: '12px 16px', borderTop: '1px solid var(--hairline)', flex: 'none', alignItems: 'flex-end', position: 'relative' }}>
+        <textarea
+          ref={taRef}
+          className="input grow"
+          style={{ resize: 'none', fontSize: 'var(--t-sm)', minHeight: 36 }}
+          value={draft}
+          placeholder="Add a comment… (@ to mention)"
+          rows={1}
           onChange={onDraftChange}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }} />
-        <Button variant="accent"  onClick={add} disabled={!draft.trim() || busy}>{busy ? '…' : 'Comment'}</Button>
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }}
+        />
+        <Button variant="accent" size="sm" onClick={add} disabled={!draft.trim() || busy}>{busy ? '…' : 'Comment'}</Button>
       </div>
       {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
     </aside>

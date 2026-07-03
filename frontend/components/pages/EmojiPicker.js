@@ -37,26 +37,39 @@ export default function EmojiPicker({ onPick, onRemove, onClose }) {
   };
 
   return (
-    <div  ref={ref} onMouseDown={(e) => e.stopPropagation()}>
-      <div >
-        <span ><Icon name="search" size={13} /><input  autoFocus placeholder="Search all emoji…" value={q} onChange={(e) => setQ(e.target.value)} /></span>
-        {onRemove ? <button type="button"  onClick={onRemove} title="Remove icon">Remove</button> : null}
+    <div className="menu" style={{ width: 300, padding: 0 }} ref={ref} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="row gap2 between" style={{ padding: '8px 10px', borderBottom: '1px solid var(--hairline)' }}>
+        <span className="row gap1 grow" style={{ minWidth: 0 }}>
+          <Icon name="search" size={13} />
+          <input className="input" style={{ border: 0, background: 'none', width: '100%', padding: '2px 0' }} autoFocus placeholder="Search all emoji…" value={q} onChange={(e) => setQ(e.target.value)} />
+        </span>
+        {onRemove ? <button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer', fontSize: 'var(--t-xs)', flex: 'none' }} onClick={onRemove} title="Remove icon">Remove</button> : null}
       </div>
-      <div >
+      <div style={{ padding: '8px 10px', maxHeight: 260, overflowY: 'auto' }}>
         {!q && recent.length ? (
           <>
-            <div >Recent</div>
-            <div >{recent.map((e, i) => <button type="button" key={`r${i}`}  onClick={() => pick(e)}>{e}</button>)}</div>
+            <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 6 }}>Recent</div>
+            <div className="row gap1 wrap" style={{ marginBottom: 10 }}>
+              {recent.map((e, i) => (
+                <button type="button" key={`r${i}`} style={{ border: 0, background: 'none', cursor: 'pointer', fontSize: 19, padding: 4, borderRadius: 'var(--r-sm)' }} onClick={() => pick(e)}>{e}</button>
+              ))}
+            </div>
           </>
         ) : null}
-        <div >{q ? 'Results' : cat}</div>
+        <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 6 }}>{q ? 'Results' : cat}</div>
         {results.length ? (
-          <div >{results.map((e, i) => <button type="button" key={i}  title={e.name} onClick={() => pick(e.emoji)}>{e.emoji}</button>)}</div>
-        ) : <div >No emoji found</div>}
+          <div className="row gap1 wrap">
+            {results.map((e, i) => (
+              <button type="button" key={i} style={{ border: 0, background: 'none', cursor: 'pointer', fontSize: 19, padding: 4, borderRadius: 'var(--r-sm)' }} title={e.name} onClick={() => pick(e.emoji)}>{e.emoji}</button>
+            ))}
+          </div>
+        ) : <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 0' }}>No emoji found</div>}
       </div>
       {!q ? (
-        <div >
-          {GROUPS.map((g) => <button type="button" key={g.name}  title={g.name} onClick={() => { setCat(g.name); }}>{CAT_ICON[g.name]}</button>)}
+        <div className="row gap1" style={{ padding: '6px 8px', borderTop: '1px solid var(--hairline)', overflowX: 'auto' }}>
+          {GROUPS.map((g) => (
+            <button type="button" key={g.name} style={{ border: 0, background: g.name === cat ? 'var(--fill)' : 'none', cursor: 'pointer', fontSize: 16, padding: 5, borderRadius: 'var(--r-sm)', flex: 'none' }} title={g.name} onClick={() => { setCat(g.name); }}>{CAT_ICON[g.name]}</button>
+          ))}
         </div>
       ) : null}
     </div>

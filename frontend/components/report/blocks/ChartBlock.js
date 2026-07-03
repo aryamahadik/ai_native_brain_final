@@ -55,11 +55,11 @@ const RENDERERS = {
 function FallbackTable({ data, encoding }) {
   const { columns, rows } = useMemo(() => flattenChartData(data, encoding), [data, encoding]);
   if (!rows.length) {
-    return <div >No data to display.</div>;
+    return <div className="muted" style={{ fontSize: 'var(--t-sm)', padding: 'var(--s-3) 0' }}>No data to display.</div>;
   }
   return (
-    <div >
-      <table >
+    <div style={{ overflowX: 'auto' }}>
+      <table className="tbl">
         <thead>
           <tr>
             {columns.map((col) => (
@@ -164,9 +164,9 @@ export default function ChartBlock({ block, onOpenCitation }) {
 
   if (!chart || !chart.data) {
     return (
-      <div >
-{block?.title ? <h4 >{cleanLabel(block.title)}</h4> : null}
-        <div >No chart data.</div>
+      <div>
+        {block?.title ? <h4 className="strong" style={{ fontSize: 'var(--t-sm)', margin: '0 0 var(--s-2)' }}>{cleanLabel(block.title)}</h4> : null}
+        <div className="muted" style={{ fontSize: 'var(--t-sm)' }}>No chart data.</div>
       </div>
     );
   }
@@ -175,19 +175,18 @@ export default function ChartBlock({ block, onOpenCitation }) {
   const Renderer = RENDERERS[active];
   const data = chart.data;
   const encoding = chart.encoding || {};
-  const citations = Array.isArray(block?.citations) ? block.citations : [];
   const hasTitle = !!block?.title;
   const hasReason = !!block?.reason;
 
   return (
-    <div >
-<div >
+    <div>
+      <div className="between" style={{ alignItems: 'flex-start', marginBottom: 'var(--s-3)', gap: 'var(--s-3)' }}>
         {(hasTitle || hasReason) ? (
-          <div >
-            {hasTitle ? <h4 >{cleanLabel(block.title)}</h4> : null}
-            {hasReason ? <p >{cleanLabel(block.reason)}</p> : null}
+          <div style={{ minWidth: 0 }}>
+            {hasTitle ? <h4 className="strong" style={{ fontSize: 'var(--t-sm)', margin: 0 }}>{cleanLabel(block.title)}</h4> : null}
+            {hasReason ? <p className="muted" style={{ fontSize: 'var(--t-xs)', margin: 'var(--s-1) 0 0' }}>{cleanLabel(block.reason)}</p> : null}
           </div>
-        ) : null}
+        ) : <span />}
         {/* The switcher is pinned top-right and travels WITH its popover (the menu
             anchors to the trigger, opening directly beneath it). The head never
             wraps it to a separate line, so the "button left / menu right" split is
@@ -195,7 +194,7 @@ export default function ChartBlock({ block, onOpenCitation }) {
         <ChartSwitcher types={types} active={active} onPick={setActive} />
       </div>
 
-      <div  key={active}>
+      <div key={active}>
         {Renderer ? (
           <Renderer data={data} encoding={encoding} />
         ) : (
@@ -209,4 +208,3 @@ export default function ChartBlock({ block, onOpenCitation }) {
     </div>
   );
 }
-

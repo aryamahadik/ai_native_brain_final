@@ -2,23 +2,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { cleanLabel } from '@/components/viz/vizTheme';
+import { KPIs, KPI, Bars } from '@/components/atmos-ui';
 import CiteChip from '../CiteChip';
 
-const INTENT_VAR = {
+const INTENT_COLOR = {
   bad: 'var(--danger)',
   good: 'var(--success)',
-  warn: 'var(--warning)',
-  warning: 'var(--warning)',
+  warn: 'var(--warning, var(--warn))',
+  warning: 'var(--warning, var(--warn))',
   neutral: 'var(--ink-3)',
 };
 
 function intentColor(intent) {
-  return INTENT_VAR[intent] || 'var(--ink-3)';
-}
-
-function sparkColor(intent) {
-  if (intent && intent !== 'neutral' && INTENT_VAR[intent]) return INTENT_VAR[intent];
-  return 'var(--hairline-strong)';
+  return INTENT_COLOR[intent] || 'var(--ink-3)';
 }
 
 const COUNT_MS = 600;
@@ -80,70 +76,54 @@ function fmtNumber(n) {
   return `${neg}${grouped}${decPart ? `.${decPart}` : ''}`;
 }
 
-/* Minimal SVG sparkline — only drawn when spark is a real number array. */
-function Sparkline({ values, color }) {
-  const nums = Array.isArray(values) ? values.filter((v) => typeof v === 'number' && !Number.isNaN(v)) : [];
-  if (nums.length < 2) return null;
-  const w = 88;
-  const h = 22;
-  const min = Math.min(...nums);
-  const max = Math.max(...nums);
-  const span = max - min || 1;
-  const pts = nums
-    .map((v, i) => {
-      const x = (i / (nums.length - 1)) * w;
-      const y = h - ((v - min) / span) * h;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-  return (
-    <></>
-  );
-}
-
-function KpiTile({ kpi }) {
+function KpiTile({ kpi, accent }) {
   const numeric = typeof kpi?.value === 'number' && !Number.isNaN(kpi.value);
   const inlineUnit = isInlineUnit(kpi?.unit);
   const captionUnit = !inlineUnit && kpi?.unit ? String(kpi.unit).trim() : '';
   const display = useCountUp(numeric ? kpi.value : 0, numeric);
   const color = intentColor(kpi?.intent);
-  const spark = sparkColor(kpi?.intent);
 
   const valueText = numeric ? fmtNumber(display) : (kpi?.value ?? '');
   const hasDelta = kpi?.delta !== null && kpi?.delta !== undefined && kpi?.delta !== '';
   const deltaNum = typeof kpi?.delta === 'number' ? kpi.delta : null;
   const deltaSign = deltaNum !== null && deltaNum > 0 ? '+' : '';
+  const deltaText = deltaNum !== null ? `${deltaSign}${fmtNumber(deltaNum)}%` : (hasDelta ? cleanLabel(String(kpi.delta)) : null);
 
-  const valueClass = numeric ? 'rb-metric rb-kpi-num' : 'rb-kpi-num rb-kpi-num--text';
+  const sparkValues = Array.isArray(kpi?.spark)
+    ? kpi.spark.filter((v) => typeof v === 'number' && !Number.isNaN(v))
+    : [];
 
-  return (
-    <div >
-      <div >
-        <span >{valueText}</span>
-        {inlineUnit ? <span >{String(kpi.unit).trim()}</span> : null}
-        {/* delta rides INSIDE the value row (a small chip), so every tile is
-            exactly [value][label] and labels align across the row. Numeric deltas
-            are percentages here, so always suffix % (never the value's own unit).
-            On a tight tile the row may wrap → the delta drops to the next line
-            rather than jamming into the number. */}
-        {hasDelta ? (
-          <span  >
-            {deltaNum !== null ? `${deltaSign}${fmtNumber(deltaNum)}%` : cleanLabel(String(kpi.delta))}
-          </span>
-        ) : null}
-      </div>
-      {/* A word unit (e.g. "github" / "slack") is a SOURCE caption, not a math
-          suffix — render it on the label line under the value so the value row
-          stays clean and labels line up across tiles. */}
-      {(kpi?.label || captionUnit) ? (
-        <div >
-          {kpi?.label ? <span >{cleanLabel(kpi.label)}</span> : null}
-          {captionUnit ? <span >{cleanLabel(captionUnit)}</span> : null}
+  const valueNode = (
+    <span className="row gap2" style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+      <span>{valueText}</span>
+      {inlineUnit ? <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{String(kpi.unit).trim()}</span> : null}
+      {hasDelta ? (
+        <span
+          className="mono"
+          style={{ fontSize: 'var(--t-2xs)', color, fontWeight: 500 }}
+        >
+          {deltaText}
+        </span>
+      ) : null}
+    </span>
+  );
+
+  const sub = (
+    <>
+      {captionUnit ? (
+        <span className="faint mono" style={{ fontSize: 'var(--t-2xs)', display: 'block', marginTop: 2 }}>
+          {cleanLabel(captionUnit)}
+        </span>
+      ) : null}
+      {sparkValues.length >= 2 ? (
+        <div style={{ marginTop: 'var(--s-2)' }}>
+          <Bars values={sparkValues} w={3} gap={2} h={18} highlight={kpi?.intent && kpi.intent !== 'neutral' ? 1 : 0} />
         </div>
       ) : null}
-      <Sparkline values={kpi?.spark} color={spark} />
-    </div>
+    </>
   );
+
+  return <KPI label={cleanLabel(kpi?.label)} value={valueNode} accent={accent} sub={sub} />;
 }
 
 export default function KpiRow({ block, onOpenCitation }) {
@@ -151,25 +131,26 @@ export default function KpiRow({ block, onOpenCitation }) {
   const citations = Array.isArray(block?.citations) ? block.citations : [];
   if (!kpis.length) return null;
 
+  // Exactly ONE hero number gets --accent (DESIGN-RULES §Orange discipline):
+  // the first kpi carrying a "bad"/non-neutral intent, else the first kpi.
+  const heroIdx = kpis.findIndex((k) => k?.intent && k.intent !== 'neutral');
+  const accentIdx = heroIdx >= 0 ? heroIdx : 0;
+
   return (
-    <div  data-kind="kpi_row">
-      <div >
+    <div data-kind="kpi_row">
+      <KPIs>
         {kpis.map((kpi, i) => (
-          <KpiTile key={kpi?.label ? `${kpi.label}-${i}` : i} kpi={kpi} />
+          <KpiTile key={kpi?.label ? `${kpi.label}-${i}` : i} kpi={kpi} accent={i === accentIdx} />
         ))}
-      </div>{/* number row — no bordered tiles, no dividers; grid whitespace separates the metrics */}
+      </KPIs>
+
       {citations.length ? (
-        <div >
+        <div className="row gap2" style={{ flexWrap: 'wrap', marginTop: 'var(--s-2)' }}>
           {citations.map((ref) => (
             <CiteChip key={ref} refId={ref} onOpen={onOpenCitation} />
           ))}
         </div>
       ) : null}
-
-      {/* GLOBAL: the styled elements live in the KpiTile sub-component, so a
-          scoped <style jsx> never attaches its hash to them. The rb-kpi-* names
-          are unique to this block, so global is safe and reliable. */}
-      <></>
     </div>
   );
 }

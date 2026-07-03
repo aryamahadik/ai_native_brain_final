@@ -3,16 +3,11 @@
 // Renders in-app toasts + the confirm dialog (driven by lib/notify.js events). Mount ONCE in the shell.
 
 import { useState, useEffect, useCallback } from 'react';
+import Icon from '@/components/atmos-ui/Icon';
+import { Button } from '@/components/atmos-ui';
 
-function Ic({ d }) {
-  return <></>;
-}
-const ICON = {
-  info: <path d="M12 16v-4M12 8h.01M12 21a9 9 0 100-18 9 9 0 000 18z" />,
-  success: <path d="M20 6L9 17l-5-5" />,
-  error: <g><circle cx="12" cy="12" r="9" /><path d="M12 8v4M12 16h.01" /></g>,
-  warn: <path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L14.7 3.9a2 2 0 00-3.4 0z" />,
-};
+const ICON = { info: 'help', success: 'check', error: 'x', warn: 'bolt' };
+const DOT = { info: 'dot--info', success: 'dot--success', error: 'dot--danger', warn: 'dot--warn' };
 
 export default function NotifyHost() {
   const [toasts, setToasts] = useState([]);
@@ -46,29 +41,49 @@ export default function NotifyHost() {
 
   return (
     <>
-      <div  role="status" aria-live="polite">
+      <div className="toast-wrap" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} >
-            <span ><Ic d={ICON[t.type] || ICON.info} /></span>
-            <span >{t.message}</span>
-            <button  onClick={() => remove(t.id)} aria-label="Dismiss">
-              <></>
+          <div key={t.id} className="toast">
+            <span className={`dot ${DOT[t.type] || DOT.info}`} />
+            <Icon name={ICON[t.type] || ICON.info} size={14} />
+            <span style={{ maxWidth: 320 }}>{t.message}</span>
+            <button
+              type="button"
+              onClick={() => remove(t.id)}
+              aria-label="Dismiss"
+              style={{
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                width: 20, height: 20, marginLeft: 2, background: 'transparent', border: 'none',
+                color: 'inherit', opacity: 0.65, cursor: 'pointer', flex: 'none',
+              }}
+            >
+              <Icon name="x" size={13} />
             </button>
           </div>
         ))}
       </div>
 
       {confirmState && (
-        <div  onMouseDown={(e) => { if (e.target === e.currentTarget) resolveConfirm(false); }}>
-          <div  role="alertdialog" aria-modal="true">
-            <div >{confirmState.title}</div>
-            <div >{confirmState.message}</div>
-            <div >
-              <button  onClick={() => resolveConfirm(false)}>{confirmState.cancelLabel}</button>
-              <button  onClick={() => resolveConfirm(true)} autoFocus>{confirmState.confirmLabel}</button>
+        <>
+          <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) resolveConfirm(false); }} />
+          <div className="modal" role="alertdialog" aria-modal="true" style={{ width: 'min(420px,calc(100vw - 48px))' }}>
+            <div className="modal__head">
+              <div>
+                <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>CONFIRM</div>
+                <h2 style={{ fontSize: 19 }}>{confirmState.title}</h2>
+              </div>
+            </div>
+            <div className="modal__body">
+              <p className="muted" style={{ fontSize: 'var(--t-sm)' }}>{confirmState.message}</p>
+            </div>
+            <div className="modal__foot">
+              <Button variant="default" pill onClick={() => resolveConfirm(false)}>{confirmState.cancelLabel}</Button>
+              <Button variant={confirmState.danger ? 'danger' : 'accent'} pill onClick={() => resolveConfirm(true)} autoFocus>
+                {confirmState.confirmLabel}
+              </Button>
             </div>
           </div>
-        </div>
+        </>
       )}
     </>
   );

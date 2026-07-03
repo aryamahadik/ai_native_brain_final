@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import authApi from '@/lib/authApi';
+import { Modal, Tabs, Field, Input, Button } from '@/components/atmos-ui';
 
 // Account settings — change email (two-step, confirmed via a link to the new address) and change
 // password (revokes other sessions, keeps this one). Reached from the sidebar account button.
@@ -43,61 +44,93 @@ export default function AccountModal({ user, onClose, onLogout }) {
   }
 
   return (
-    <div  onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div  role="dialog" aria-modal="true" aria-label="Account settings">
-        <div >
-          <div>
-            <h2 >Account</h2>
-            <p >{user?.email}</p>
-          </div>
-          <button  onClick={onClose} aria-label="Close">×</button>
+    <Modal
+      open
+      onClose={onClose}
+      eyebrow="ACCOUNT"
+      title="Account settings"
+      width={420}
+      footer={
+        <div className="row between" style={{ width: '100%' }}>
+          <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>{user?.email}</span>
+          <Button variant="ghost" onClick={onLogout}>Sign out</Button>
         </div>
+      }
+    >
+      <Tabs
+        tabs={[{ value: 'email', label: 'Change email' }, { value: 'password', label: 'Change password' }]}
+        value={tab}
+        onChange={(v) => { setTab(v); reset(); }}
+      />
 
-        <div  role="tablist">
-          <button role="tab" aria-selected={tab === 'email'}
-                  
-                  onClick={() => { setTab('email'); reset(); }}>Change email</button>
-          <button role="tab" aria-selected={tab === 'password'}
-                  
-                  onClick={() => { setTab('password'); reset(); }}>Change password</button>
-        </div>
-
-        {tab === 'email' ? (
-          <form  onSubmit={submitEmail}>
-            <label ><span>New email</span>
-              <input type="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)}
-                     placeholder="new@company.com" autoFocus /></label>
-            <label ><span>Current password</span>
-              <input type="password" required value={emailPw} onChange={(e) => setEmailPw(e.target.value)}
-                     placeholder="Confirm it's you" autoComplete="current-password" /></label>
-            {error && <div >{error}</div>}
-            {info && <div >{info}</div>}
-            {devLink && <div >Dev: <a href={devLink}>open confirm link</a></div>}
-            <button type="submit"  disabled={busy}>
-              {busy ? 'Sending…' : 'Send confirmation link'}</button>
-          </form>
-        ) : (
-          <form  onSubmit={submitPassword}>
-            <label ><span>Current password</span>
-              <input type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)}
-                     autoComplete="current-password" autoFocus /></label>
-            <label ><span>New password</span>
-              <input type="password" required minLength={8} value={newPw} onChange={(e) => setNewPw(e.target.value)}
-                     placeholder="At least 8 characters" autoComplete="new-password" /></label>
-            <label ><span>Confirm new password</span>
-              <input type="password" required minLength={8} value={confirmPw}
-                     onChange={(e) => setConfirmPw(e.target.value)} autoComplete="new-password" /></label>
-            {error && <div >{error}</div>}
-            {info && <div >{info}</div>}
-            <button type="submit"  disabled={busy}>
-              {busy ? 'Saving…' : 'Update password'}</button>
-          </form>
-        )}
-
-        <div >
-          <button  onClick={onLogout}>Sign out</button>
-        </div>
-      </div>
-    </div>
+      {tab === 'email' ? (
+        <form onSubmit={submitEmail} className="col gap3" style={{ marginTop: 16 }}>
+          <Field label="New email">
+            <Input
+              type="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="new@company.com" autoFocus
+            />
+          </Field>
+          <Field label="Current password">
+            <Input
+              type="password" required value={emailPw} onChange={(e) => setEmailPw(e.target.value)}
+              placeholder="Confirm it's you" autoComplete="current-password"
+            />
+          </Field>
+          {error && (
+            <div style={{ padding: '10px 12px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>
+              {error}
+            </div>
+          )}
+          {info && (
+            <div style={{ padding: '10px 12px', borderRadius: 'var(--r)', background: 'var(--success-weak)', color: 'var(--success)', fontSize: 'var(--t-sm)' }}>
+              {info}
+            </div>
+          )}
+          {devLink && (
+            <div className="mono faint" style={{ fontSize: 'var(--t-2xs)' }}>
+              Dev: <a href={devLink} style={{ color: 'var(--accent)' }}>open confirm link</a>
+            </div>
+          )}
+          <Button type="submit" variant="accent" pill style={{ width: '100%', justifyContent: 'center' }} disabled={busy}>
+            {busy ? 'Sending…' : 'Send confirmation link'}
+          </Button>
+        </form>
+      ) : (
+        <form onSubmit={submitPassword} className="col gap3" style={{ marginTop: 16 }}>
+          <Field label="Current password">
+            <Input
+              type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)}
+              autoComplete="current-password" autoFocus
+            />
+          </Field>
+          <Field label="New password">
+            <Input
+              type="password" required minLength={8} value={newPw} onChange={(e) => setNewPw(e.target.value)}
+              placeholder="At least 8 characters" autoComplete="new-password"
+            />
+          </Field>
+          <Field label="Confirm new password">
+            <Input
+              type="password" required minLength={8} value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)} autoComplete="new-password"
+            />
+          </Field>
+          {error && (
+            <div style={{ padding: '10px 12px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>
+              {error}
+            </div>
+          )}
+          {info && (
+            <div style={{ padding: '10px 12px', borderRadius: 'var(--r)', background: 'var(--success-weak)', color: 'var(--success)', fontSize: 'var(--t-sm)' }}>
+              {info}
+            </div>
+          )}
+          <Button type="submit" variant="accent" pill style={{ width: '100%', justifyContent: 'center' }} disabled={busy}>
+            {busy ? 'Saving…' : 'Update password'}
+          </Button>
+        </form>
+      )}
+    </Modal>
   );
 }

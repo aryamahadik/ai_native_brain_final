@@ -2,29 +2,31 @@
 
 import { useCallback, useState } from 'react';
 import { cleanLabel } from '@/components/viz/vizTheme';
+import { Button } from '@/components/atmos-ui';
+import Icon from '@/components/atmos-ui/Icon';
 import CiteChip from '../CiteChip';
 
-
-// action.icon → sprite symbol id (#i-*). Falls back to a neutral bolt so an
-// unknown/absent icon still reads as a button, never a broken glyph.
+// action.icon → sprite symbol name (Icon.js ATMOS_ICONS). Falls back to a
+// neutral bolt so an unknown/absent icon still reads as a button, never a
+// broken glyph.
 const ICON_MAP = {
-  ticket: 'message',
-  message: 'message',
-  download: 'download',
-  export: 'download',
+  ticket: 'mail',
+  message: 'mail',
+  download: 'upload',
+  export: 'upload',
   share: 'share',
   link: 'link',
   refresh: 'refresh',
   rerun: 'refresh',
-  rollback: 'warn',
-  revert: 'warn',
-  warn: 'warn',
+  rollback: 'flag',
+  revert: 'flag',
+  warn: 'flag',
   delete: 'trash',
   trash: 'trash',
-  send: 'send',
+  send: 'arrowR',
   mail: 'mail',
-  open: 'external',
-  external: 'external',
+  open: 'link',
+  external: 'link',
   view: 'eye',
   copy: 'copy',
   edit: 'edit',
@@ -38,22 +40,14 @@ function iconFor(name) {
   return ICON_MAP[key] || (key.startsWith('i-') ? key.slice(2) : 'bolt');
 }
 
-function tierClass(kind) {
-  if (kind === 'primary') return 'rb-act--primary';
-  if (kind === 'danger') return 'rb-act--danger';
-  if (kind === 'tertiary') return 'rb-act--tertiary';
-  return 'rb-act--secondary'; // secondary + any unknown kind
+function actionVariant(kind) {
+  if (kind === 'primary') return 'primary';
+  if (kind === 'danger') return 'danger';
+  return 'default'; // secondary + tertiary + any unknown kind → neutral
 }
 
 // Render order so tiers read left→right by weight, regardless of spec order.
 const TIER_ORDER = { primary: 0, secondary: 1, tertiary: 2, danger: 3 };
-
-function Icon({ name }) {
-  const sym = iconFor(name);
-  return (
-    <></>
-  );
-}
 
 function ActionButton({ action }) {
   // notified = the brief "Not wired in this build" note has been shown.
@@ -96,20 +90,20 @@ function ActionButton({ action }) {
   const displayLabel = danger && armed ? 'Confirm?' : label;
 
   return (
-    <span >
-      <button
-        type="button"
-        
+    <span className="col gap1" style={{ alignItems: 'flex-start' }}>
+      <Button
+        variant={actionVariant(kind)}
+        size="sm"
         onClick={onClick}
         title={action?.target ? `${label} · ${action.target}` : label}
         aria-pressed={danger ? armed : undefined}
       >
-        <Icon name={action?.icon} />
-        <span >{displayLabel}</span>
-        {action?.target ? <span >{cleanLabel(action.target)}</span> : null}
-      </button>
+        {iconFor(action?.icon) ? <Icon name={iconFor(action?.icon)} size={13} /> : null}
+        {displayLabel}
+        {action?.target ? <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{cleanLabel(action.target)}</span> : null}
+      </Button>
       {notified ? (
-        <span  role="status">
+        <span className="faint" style={{ fontSize: 'var(--t-2xs)' }} role="status">
           Not wired in this build
         </span>
       ) : null}
@@ -137,40 +131,27 @@ export default function ActionBar({ block, onOpenCitation }) {
   const reason = cleanLabel(block?.reason);
 
   return (
-    <div >
+    <div>
       {title || reason ? (
-        <div >
-          {title ? <p >{title}</p> : null}
-          {reason ? <p >{reason}</p> : null}
+        <div style={{ marginBottom: 'var(--s-3)' }}>
+          {title ? <p className="strong" style={{ margin: 0, fontSize: 'var(--t-sm)' }}>{title}</p> : null}
+          {reason ? <p className="muted" style={{ margin: 'var(--s-1) 0 0', fontSize: 'var(--t-xs)' }}>{reason}</p> : null}
         </div>
       ) : null}
 
-      <div >
+      <div className="row gap2" style={{ flexWrap: 'wrap' }}>
         {ordered.map((a, i) => (
           <ActionButton key={a?.id || `${a?.kind || 'act'}-${i}`} action={a} />
         ))}
       </div>
 
       {citations.length ? (
-        <div >
+        <div className="row gap2" style={{ flexWrap: 'wrap', marginTop: 'var(--s-3)' }}>
           {citations.map((ref) => (
             <CiteChip key={ref} refId={ref} onOpen={onOpenCitation} />
           ))}
         </div>
       ) : null}
-
-      <ActionBarStyles />
     </div>
-  );
-}
-
-function ActionBarStyles() {
-  return (
-    <style
-      // eslint-disable-next-line react/no-danger
-      dangerouslySetInnerHTML={{
-        __html: ``,
-      }}
-    />
   );
 }

@@ -24,15 +24,15 @@ export default function FilterBar({ tasks, members, value, onChange }) {
   const statusOpts = [{ value: '', label: 'Any status' }].concat(
     Object.entries(STATUS_LABEL).map(([k, v2]) => ({ value: k, label: v2, dot: STATUS_DOT[k] })));
   return (
-    <div >
-      <Icon name="filter" size={13}   />
+    <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+      <Icon name="filter" size={13} className="faint" />
       <Select value={f.assignee || ''} onChange={(v) => set({ assignee: v })} options={assigneeOpts} placeholder="Anyone" width={120} sm />
       <Select value={f.flow || ''} onChange={(v) => set({ flow: v })} options={flowOpts} placeholder="Any flow" width={104} sm />
       <Select value={f.status || ''} onChange={(v) => set({ status: v })} options={statusOpts} placeholder="Any status" width={116} sm />
-      <Chip mono active={!!f.openBug} onClick={() => set({ openBug: !f.openBug })} >
+      <Chip mono active={!!f.openBug} onClick={() => set({ openBug: !f.openBug })}>
         <Icon name="flag" size={12} /> Open bugs
       </Chip>
-      <Chip mono active={!!f.blocked} onClick={() => set({ blocked: !f.blocked })} >
+      <Chip mono active={!!f.blocked} onClick={() => set({ blocked: !f.blocked })}>
         <Icon name="link" size={12} /> Blocked
       </Chip>
       {active && <Button variant="ghost" size="sm" onClick={() => onChange({})}>Clear</Button>}

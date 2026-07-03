@@ -15,12 +15,16 @@ import Caveats from './blocks/Caveats';
 import ActionBar from './blocks/ActionBar';
 import CoverageStrip from './blocks/CoverageStrip';
 
+import Icon from '@/components/atmos-ui/Icon';
+
 /* Charts pull in recharts + bespoke SVG — lazy-load them so the report shell
    (prose, timeline) paints first and the chart bundle is deferred.
    ssr:false keeps recharts out of the server render. */
 const ChartBlock = dynamic(() => import('./blocks/ChartBlock'), {
   ssr: false,
-  loading: () => <div  data-kind="chart"><span >chart</span></div>,
+  loading: () => (
+    <div className="skel" style={{ height: 160, width: '100%' }} data-kind="chart" />
+  ),
 });
 
 /* ────────────────────────────────────────────────────────────────
@@ -97,7 +101,7 @@ export default function ReportView({ report, result, onOpenCitation, leadWithPro
   }, [allSections, leadWithProse]);
 
   if (!lead.length && !breakdown.length) {
-    return <div >No report sections to display.</div>;
+    return <div className="muted" style={{ fontSize: 'var(--t-sm)', padding: 'var(--s-4) 0' }}>No report sections to display.</div>;
   }
 
   // forceOpen = render the section open with no accordion chrome (the lead always
@@ -114,30 +118,50 @@ export default function ReportView({ report, result, onOpenCitation, leadWithPro
         onAction={handleAction}
         index={i}
         forceOpen={forceOpen}
-        
+        style={{ animationDelay: `${delay}ms` }}
       />
     );
   };
 
   return (
-    <div  data-archetype={report?.archetype || undefined}>
+    <div className="rv" data-archetype={report?.archetype || undefined}>
       {lead.map((section, i) => renderSection(section, i, true))}
 
       {breakdown.length > 0 && (
-        <div >
+        <div className="rv-breakdown" style={{ marginTop: 'var(--s-5)' }}>
           <button
             type="button"
-            
+            className="rv-breakdown__toggle"
             onClick={() => setShowBreakdown((v) => !v)}
             aria-expanded={showBreakdown}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 'var(--s-2)',
+              background: 'none',
+              border: 0,
+              padding: 0,
+              cursor: 'pointer',
+              fontSize: 'var(--t-xs)',
+              fontWeight: 500,
+              color: 'var(--ink-3)',
+            }}
           >
-            <></>
+            <Icon
+              name="chevRight"
+              size={13}
+              style={{
+                transform: showBreakdown ? 'rotate(90deg)' : 'none',
+                transition: 'transform var(--dur-1, .12s) var(--ease-out, ease)',
+                color: 'var(--ink-4)',
+              }}
+            />
             <span>
               {showBreakdown ? 'Hide the full breakdown' : 'Show the full breakdown'}
             </span>
           </button>
           {showBreakdown && (
-            <div >
+            <div className="rv-breakdown__body" style={{ marginTop: 'var(--s-4)' }}>
               {breakdown.map((section, i) => renderSection(section, lead.length + i))}
             </div>
           )}

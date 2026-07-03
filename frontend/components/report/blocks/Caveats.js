@@ -1,15 +1,8 @@
 'use client';
 
 import CiteChip from '../CiteChip';
+import Icon from '@/components/atmos-ui/Icon';
 import { cleanLabel } from '@/components/viz/vizTheme';
-
-
-function Icon({ name }) {
-  if (!name) return null;
-  return (
-    <></>
-  );
-}
 
 /* Pretty label for a known detail key; unknown keys fall back to a
    de-snaked version so nothing is ever invented. */
@@ -50,14 +43,14 @@ function CardDetail({ detail }) {
   );
   if (!entries.length) return null;
   return (
-    <div >
+    <div className="row gap3" style={{ flexWrap: 'wrap', marginTop: 'var(--s-2)' }}>
       {entries.map(([key, value]) => {
         const v = detailValue(key, value);
         if (v === null) return null;
         return (
-          <span key={key} >
-            <span >{detailLabel(key)}</span>
-            <span >{v}</span>
+          <span key={key} className="mono" style={{ fontSize: 'var(--t-2xs)', color: 'var(--ink-3)' }}>
+            <span className="faint">{detailLabel(key)} </span>
+            <span className="strong">{v}</span>
           </span>
         );
       })}
@@ -65,10 +58,12 @@ function CardDetail({ detail }) {
   );
 }
 
-function CaveatCard({ card, index, onOpenCitation }) {
+const SEVERITY_COLOR = { warn: 'var(--warning, var(--warn))', info: 'var(--ink-3)' };
+
+function CaveatCard({ card, onOpenCitation }) {
   const severity = card?.severity === 'info' ? 'info' : 'warn';
   const isCausal = card?.kind === 'causal';
-  const iconName = severity === 'warn' ? 'warn' : 'info';
+  const iconName = severity === 'warn' ? 'flag' : 'help';
 
   const title = cleanLabel(card?.title);
   const body = cleanLabel(card?.body);
@@ -76,23 +71,25 @@ function CaveatCard({ card, index, onOpenCitation }) {
 
   return (
     <div
-      
+      className="callout"
       data-severity={severity}
       data-causal={isCausal ? 'true' : undefined}
-      
+      style={isCausal ? { borderColor: 'var(--hairline-strong)' } : undefined}
     >
-      <Icon name={iconName} />
-      <div >
+      <span style={{ color: SEVERITY_COLOR[severity], flex: 'none' }}>
+        <Icon name={iconName} size={16} />
+      </span>
+      <div className="col gap1" style={{ minWidth: 0 }}>
         {isCausal ? (
-          <span >Causality note</span>
+          <span className="mono faint" style={{ fontSize: 'var(--t-2xs)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Causality note</span>
         ) : null}
-        {title ? <p >{title}</p> : null}
-        {body ? <p >{body}</p> : null}
+        {title ? <p className="strong" style={{ margin: 0, fontSize: 'var(--t-sm)' }}>{title}</p> : null}
+        {body ? <p style={{ margin: 0, fontSize: 'var(--t-sm)', color: 'var(--ink-2)', lineHeight: 1.6 }}>{body}</p> : null}
 
         <CardDetail detail={card?.detail} />
 
         {citations.length ? (
-          <div >
+          <div className="row gap2" style={{ flexWrap: 'wrap', marginTop: 'var(--s-1)' }}>
             {citations.map((ref, i) => (
               <CiteChip key={`${ref}-${i}`} refId={ref} onOpen={onOpenCitation} />
             ))}
@@ -117,29 +114,23 @@ export default function Caveats({ block, onOpenCitation }) {
   });
 
   return (
-    <div >
-      {/* Scoped styles: only this block's bespoke needs — the LEFT-accent
-          note frame (the ONE sanctioned accent, by severity), the icon,
-          the detail-chip rhythm. ALL type/footer/chip vocabulary comes
-          from the shared .rb-* layer (report.css); nothing here redefines
-          it. Mirrors ProseBlock's co-located <style jsx>. */}
-      <></>
-
-      {ordered.map((card, i) => (
-        <CaveatCard
-          key={card?.id || `caveat-${i}`}
-          card={card}
-          index={i}
-          onOpenCitation={onOpenCitation}
-        />
-      ))}
+    <div>
+      <div className="col gap3">
+        {ordered.map((card, i) => (
+          <CaveatCard
+            key={card?.id || `caveat-${i}`}
+            card={card}
+            onOpenCitation={onOpenCitation}
+          />
+        ))}
+      </div>
 
       {/* block-level citations (distinct from any per-card ones) — closed
-          with the shared .rb-foot hairline + .rb-foot-label so this honesty
-          block ends exactly like the report's other "end of block" moments. */}
+          with the shared footer hairline so this honesty block ends exactly
+          like the report's other "end of block" moments. */}
       {citations.length ? (
-        <div >
-          <span >Sources</span>
+        <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap', marginTop: 'var(--s-3)', paddingTop: 'var(--s-2)', borderTop: '1px solid var(--hairline)' }}>
+          <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>Sources</span>
           {citations.map((ref, i) => (
             <CiteChip key={`block-${ref}-${i}`} refId={ref} onOpen={onOpenCitation} />
           ))}

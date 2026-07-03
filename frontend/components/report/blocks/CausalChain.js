@@ -1,6 +1,5 @@
 'use client';
 
-
 import { useId, useMemo } from 'react';
 import { intColor, cleanLabel } from '@/components/viz/vizTheme';
 import CiteChip from '../CiteChip';
@@ -35,126 +34,6 @@ const MS = (iso) => {
   const t = new Date(iso).getTime();
   return Number.isNaN(t) ? null : t;
 };
-
-/* Locale-independent "Mon D" so the SSR HTML matches the client byte-for-byte
-   (toLocaleDateString varies by the runtime's locale → hydration mismatch). */
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const fmtAxis = (ms) => {
-  if (ms == null) return '';
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
-};
-
-/* ────────────────────────────────────────────────────────────────
-   SWIMLANE — every source's events on the same vertical spine.
-
-   The brief's #1 narrow-column bug: with events positioned absolutely on a
-   horizontal time axis (left: %), two timestamps that cluster in time — e.g.
-   two datadog events five days apart inside an 88-day span — land on top of
-   each other and CLIP. The fix is to stop placing cards by horizontal time
-   coordinate altogether: each lane stacks its events as a clean vertical list
-   on a shared spine (time · dot · wrapping label · cite). Nothing can overlap;
-   text wraps instead of truncating; every column aligns at any width.
-
-   Order is deterministic: events within a lane are sorted by timestamp (dated
-   first, then undated in source order) — same input → same output, always.
-   The shared lo→hi window still rides in the header as the time CONTEXT.
-   ──────────────────────────────────────────────────────────────── */
-function Swimlane({ lanes, onOpenCitation }) {
-  const rows = Array.isArray(lanes) ? lanes.filter((l) => l && Array.isArray(l.events)) : [];
-
-  // Shared time domain across every event that has a timestamp (header context).
-  const { lo, hi, hasTime } = useMemo(() => {
-    let mn = Infinity;
-    let mx = -Infinity;
-    for (const lane of rows) {
-      for (const ev of lane.events || []) {
-        const t = MS(ev?.time);
-        if (t == null) continue;
-        if (t < mn) mn = t;
-        if (t > mx) mx = t;
-      }
-    }
-    const ok = mn !== Infinity && mx !== -Infinity;
-    return { lo: mn, hi: mx, hasTime: ok };
-  }, [rows]);
-
-  if (!rows.length) return null;
-
-  const loLabel = hasTime ? fmtAxis(lo) : '';
-  const hiLabel = hasTime ? fmtAxis(hi) : '';
-
-  return (
-    <div >
-      <div >
-        <h4 >By source, over time</h4>
-        {hasTime && loLabel !== hiLabel ? (
-          <span >
-            <span>{loLabel}</span>
-            <span  aria-hidden="true" />
-            <span>{hiLabel}</span>
-          </span>
-        ) : null}
-      </div>
-
-      <div >
-        {rows.map((lane, li) => {
-          const color = intColor(lane.integration);
-          // deterministic chronological order; undated sink to the bottom in
-          // their original source order (stable since we never re-key on time).
-          const events = (lane.events || [])
-            .filter(Boolean)
-            .map((ev, i) => ({ ev, i }))
-            .sort((a, b) => {
-              const ta = MS(a.ev.time);
-              const tb = MS(b.ev.time);
-              if (ta != null && tb != null && ta !== tb) return ta - tb;
-              if (ta != null && tb == null) return -1;
-              if (ta == null && tb != null) return 1;
-              return a.i - b.i;
-            })
-            .map((x) => x.ev);
-          return (
-            <div  key={`${lane.integration || 'lane'}-${li}`}>
-              <div  title={lane.integration || ''}>
-                <span   />
-                <span >{cleanLabel(lane.integration) || ''}</span>
-                {events.length > 1 ? (
-                  <span >{events.length}</span>
-                ) : null}
-              </div>
-              <ol >
-                {events.map((ev, ei) => (
-                  <li
-                    
-                    key={ev.id || `${li}-${ei}`}
-                    
-                  >
-                    <span   aria-hidden="true" />
-                    <div >
-                      <div >
-                        {ev.time_label ? (
-                          <span >{cleanLabel(ev.time_label)}</span>
-                        ) : null}
-                        {ev.ref ? (
-                          <span >
-                            <CiteChip refId={ev.ref} onOpen={onOpenCitation} />
-                          </span>
-                        ) : null}
-                      </div>
-                      <span >{cleanLabel(ev.label)}</span>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 /* ────────────────────────────────────────────────────────────────
    DAG — deterministic layered layout, SVG node-link.
@@ -237,6 +116,12 @@ function layoutDag(nodes, edges) {
   return { pos, safeEdges, width: Math.max(width, NODE_W + PAD_X * 2), height, NODE_W, NODE_H };
 }
 
+function edgeColor(edge, style) {
+  if (style === 'dashed') return 'var(--ink-4)';
+  if (style === 'dotted') return 'var(--ink-4)';
+  return 'var(--ink-3)';
+}
+
 function CausalDag({ dag, onOpenCitation }) {
   const nodes = Array.isArray(dag?.nodes) ? dag.nodes.filter((n) => n && n.id) : [];
   const edges = Array.isArray(dag?.edges) ? dag.edges.filter((e) => e && e.from && e.to) : [];
@@ -265,81 +150,72 @@ function CausalDag({ dag, onOpenCitation }) {
   if (!nodes.length) return null;
 
   return (
-    <div >
-      <div >
-        <h4 >Evidence graph</h4>
-        <span >
-          <span ><i  />hard edge</span>
-          <span ><i  />similar</span>
-          <span ><i  />temporal</span>
+    <div>
+      <div className="between" style={{ alignItems: 'center', marginBottom: 'var(--s-2)' }}>
+        <h4 className="strong" style={{ fontSize: 'var(--t-sm)', margin: 0 }}>Evidence graph</h4>
+        <span className="row gap3 faint mono" style={{ fontSize: 'var(--t-2xs)', alignItems: 'center' }}>
+          <span className="row gap1" style={{ alignItems: 'center' }}><i style={{ width: 12, height: 1, background: 'var(--ink-3)', display: 'inline-block' }} />hard edge</span>
+          <span className="row gap1" style={{ alignItems: 'center' }}><i style={{ width: 12, height: 0, borderTop: '1px dashed var(--ink-4)', display: 'inline-block' }} />similar</span>
+          <span className="row gap1" style={{ alignItems: 'center' }}><i style={{ width: 12, height: 0, borderTop: '1px dotted var(--ink-4)', display: 'inline-block' }} />temporal</span>
         </span>
       </div>
 
-      <div >
-        <></>
-      </div>
-    </div>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────
-   STEPS — ordered "from → [edge: span] → to" reveal cards.
-   ──────────────────────────────────────────────────────────────── */
-function StepCards({ steps, onOpenCitation }) {
-  const rows = Array.isArray(steps) ? steps.filter(Boolean) : [];
-
-  // group hops into chains so multiple causal threads read as separate stacks.
-  // Kept above the early-return so the hook order stays stable when a report has
-  // no steps (Rules of Hooks).
-  const chains = useMemo(() => {
-    const m = new Map();
-    rows.forEach((s, i) => {
-      const c = s.chain ?? 0;
-      if (!m.has(c)) m.set(c, []);
-      m.get(c).push({ s, i });
-    });
-    return [...m.entries()].sort((a, b) => a[0] - b[0]);
-  }, [rows]);
-
-  if (!rows.length) return null;
-
-  let globalI = -1;
-  return (
-    <div >
-      <h4 >Step by step</h4>
-      <div >
-        {chains.map(([cid, hops], ci) => (
-          <ol  key={`chain-${cid}`}>
-            {chains.length > 1 ? <li >Thread {ci + 1}</li> : null}
-            {hops.map(({ s }) => {
-              globalI += 1;
-              const span = cleanLabel(s.evidence_span);
-              const isUuidSpan = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(span); // resolved-entity id, not prose
-              const showSpan = span && !isUuidSpan;
-              return (
-                <li
-                  
-                  key={`${cid}-${s.hop}-${globalI}`}
-                  
-                >
-                  {/* A vertical hop: from → [edge] → to, stacked top-to-bottom so
-                      nothing clips in a narrow column and every line wraps freely.
-                      The connector rail down the left binds the three rows into
-                      one hop without a bordered card. */}
-                  <span  aria-hidden="true" />
-                  <span >{cleanLabel(s.from_label) || ''}</span>
-                  <span >
-                    <span >{humanizeEdge(s.edge)}</span>
-                    {showSpan ? (
-                      <span  title={span}>“{span}”</span>
-                    ) : null}
-                  </span>
-                  <span >{cleanLabel(s.to_label) || ''}</span>
-                </li>
-              );
-            })}
-          </ol>
-        ))}
+      <div style={{ overflowX: 'auto', border: '1px solid var(--hairline)', borderRadius: 'var(--r)' }}>
+        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: 'block' }}>
+          <defs>
+            <marker id={`${uid}-arrow`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" fill="var(--ink-3)" />
+            </marker>
+          </defs>
+          {drawnEdges.map((e, i) => {
+            const a = pos.get(e.from);
+            const b = pos.get(e.to);
+            if (!a || !b) return null;
+            const dash = dashFor(e.style);
+            const opacity = typeof e.opacity === 'number' ? e.opacity : (typeof e.confidence === 'number' ? Math.max(0.35, e.confidence) : 0.8);
+            const midX = (a.x + b.x) / 2;
+            const midY = (a.y + b.y) / 2;
+            return (
+              <g key={`${e.from}-${e.to}-${i}`}>
+                <line
+                  x1={a.x + NODE_W / 2} y1={a.y}
+                  x2={b.x - NODE_W / 2} y2={b.y}
+                  stroke={edgeColor(e.edge, e.style)}
+                  strokeWidth={1.4}
+                  strokeDasharray={dash}
+                  opacity={opacity}
+                  markerEnd={`url(#${uid}-arrow)`}
+                />
+                <text x={midX} y={midY - 6} textAnchor="middle" fontSize="9.5" fill="var(--ink-4)" fontFamily="var(--mono)">
+                  {humanizeEdge(e.edge)}
+                </text>
+              </g>
+            );
+          })}
+          {nodes.map((n) => {
+            const p = pos.get(n.id);
+            if (!p) return null;
+            const color = intColor(n.integration);
+            return (
+              <g key={n.id} style={{ cursor: n.ref && onOpenCitation ? 'pointer' : 'default' }} onClick={n.ref && onOpenCitation ? () => onOpenCitation(n.id, n.ref) : undefined}>
+                <rect
+                  x={p.x - NODE_W / 2} y={p.y - NODE_H / 2}
+                  width={NODE_W} height={NODE_H}
+                  rx="3"
+                  fill="var(--canvas)"
+                  stroke="var(--hairline-strong)"
+                  strokeWidth="1"
+                />
+                <rect x={p.x - NODE_W / 2} y={p.y - NODE_H / 2} width="3" height={NODE_H} fill={color} />
+                <foreignObject x={p.x - NODE_W / 2 + 9} y={p.y - NODE_H / 2 + 6} width={NODE_W - 16} height={NODE_H - 12}>
+                  <div style={{ fontSize: 11, lineHeight: 1.35, color: 'var(--ink-2)', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical' }}>
+                    {cleanLabel(n.label)}
+                  </div>
+                </foreignObject>
+              </g>
+            );
+          })}
+        </svg>
       </div>
     </div>
   );
@@ -361,11 +237,11 @@ export default function CausalChain({ block, onOpenCitation }) {
   const hasFoot = !!confLabel || citations.length > 0;
 
   return (
-    <div >
-{title || reason ? (
-        <div >
-          {title ? <h3 >{title}</h3> : null}
-          {reason ? <p >{reason}</p> : null}
+    <div>
+      {title || reason ? (
+        <div style={{ marginBottom: 'var(--s-3)' }}>
+          {title ? <h3 className="strong" style={{ fontSize: 'var(--t-sm)', margin: 0 }}>{title}</h3> : null}
+          {reason ? <p className="muted" style={{ fontSize: 'var(--t-xs)', margin: 'var(--s-1) 0 0' }}>{reason}</p> : null}
         </div>
       ) : null}
 
@@ -378,20 +254,15 @@ export default function CausalChain({ block, onOpenCitation }) {
       {/* The consistent "end of block" moment: confidence + provenance, the one
           sanctioned in-block hairline. Mirrors how every other block closes. */}
       {hasFoot ? (
-        <div >
+        <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap', marginTop: 'var(--s-3)', paddingTop: 'var(--s-2)', borderTop: '1px solid var(--hairline)' }}>
           {confLabel ? (
-            <span
-              
-              title={conf?.why || confLabel}
-            >
+            <span className="status mono" title={conf?.why || confLabel} style={{ fontSize: 'var(--t-2xs)' }}>
               {confLabel}
-              {confScore != null ? (
-                <span > {Math.round(confScore * 100)}%</span>
-              ) : null}
+              {confScore != null ? <span className="faint"> {Math.round(confScore * 100)}%</span> : null}
             </span>
           ) : null}
           {citations.length ? (
-            <div >
+            <div className="row gap2" style={{ flexWrap: 'wrap' }}>
               {citations.map((ref) => (
                 <CiteChip key={ref} refId={ref} onOpen={onOpenCitation} />
               ))}
@@ -402,4 +273,3 @@ export default function CausalChain({ block, onOpenCitation }) {
     </div>
   );
 }
-
