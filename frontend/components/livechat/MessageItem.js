@@ -15,7 +15,7 @@ function highlightNodes(text, q) {
   let pos = 0; let idx;
   while ((idx = low.indexOf(ql, pos)) > -1) {
     if (idx > pos) out.push(text.slice(pos, idx));
-    out.push(<mark  key={idx}>{text.slice(idx, idx + q.length)}</mark>);
+    out.push(<mark className="lc__hit" key={idx}>{text.slice(idx, idx + q.length)}</mark>);
     pos = idx + q.length;
   }
   out.push(text.slice(pos));
@@ -50,27 +50,27 @@ export default function MessageItem({
   };
 
   if (msg.kind === 'system') {
-    return <div  >{msg.content}</div>;
+    return <div className="faint mono" style={{ fontSize: 11, textAlign: 'center', padding: '6px 0' }}>{msg.content}</div>;
   }
 
   return (
-    <div >
+    <div className={`lc__msg${grouped ? ' lc__msg--grouped' : ''}${mentionsMe ? ' lc__msg--mention' : ''}`} data-i={msg.id}>
       {/* reply reference */}
       {msg.reply_to && !grouped && (
         <ReplyRef preview={replyPreview} onJump={() => onJumpTo && onJumpTo(msg.reply_to)} />
       )}
 
       {/* hover toolbar */}
-      <div >
+      <div className="lc__actions">
         {QUICK_REACTIONS.slice(0, 3).map((e) => (
-          <button key={e}  title={`React ${e}`} onClick={() => reactToggle(e)}>{e}</button>
+          <button key={e} className="btn btn--icon btn--ghost btn--sm" title={`React ${e}`} onClick={() => reactToggle(e)}>{e}</button>
         ))}
-        <button  title="Add reaction" onClick={() => setShowReact((s) => !s)}><Icon name="reactadd" size={18} /></button>
-        <button  title="Reply" onClick={() => onReply(msg)}><Icon name="reply" size={18} /></button>
-        {mine && !msg.e2ee && <button  title="Edit" onClick={startEdit}><Icon name="edit" size={17} /></button>}
-        <button  title={msg.pinned ? 'Unpin' : 'Pin'} onClick={() => onPin(msg.id, !msg.pinned)}><Icon name="pin" size={17} /></button>
-        <button  title="Forward" onClick={() => onForward(msg)}><Icon name="forward" size={18} /></button>
-        {(mine || isAdmin) && <button  title="Delete" onClick={() => onDelete(msg.id)}><Icon name="trash" size={17} /></button>}
+        <button className="btn btn--icon btn--ghost btn--sm" title="Add reaction" onClick={() => setShowReact((s) => !s)}><Icon name="reactadd" size={18} /></button>
+        <button className="btn btn--icon btn--ghost btn--sm" title="Reply" onClick={() => onReply(msg)}><Icon name="reply" size={18} /></button>
+        {mine && !msg.e2ee && <button className="btn btn--icon btn--ghost btn--sm" title="Edit" onClick={startEdit}><Icon name="edit" size={17} /></button>}
+        <button className="btn btn--icon btn--ghost btn--sm" title={msg.pinned ? 'Unpin' : 'Pin'} onClick={() => onPin(msg.id, !msg.pinned)}><Icon name="pin" size={17} /></button>
+        <button className="btn btn--icon btn--ghost btn--sm" title="Forward" onClick={() => onForward(msg)}><Icon name="forward" size={18} /></button>
+        {(mine || isAdmin) && <button className="btn btn--icon btn--ghost btn--sm" title="Delete" onClick={() => onDelete(msg.id)}><Icon name="trash" size={17} /></button>}
       </div>
 
       {showReact && (
@@ -80,79 +80,83 @@ export default function MessageItem({
 
       {/* gutter: avatar (first) or hover-time (grouped) */}
       {grouped ? (
-        <div ><span >{fmtTime(msg.created_at)}</span></div>
+        <div className="lc__gutter"><span className="lc__gtime">{fmtTime(msg.created_at)}</span></div>
       ) : (
-        <div  onClick={() => onOpenProfile && onOpenProfile(msg.author_id)} >
+        <div className="lc__gutter person-row" onClick={() => onOpenProfile && onOpenProfile(msg.author_id)} style={{ cursor: 'pointer' }}>
           <Avatar name={msg.author_name} id={msg.author_id}
             avatar={(rosterMap[msg.author_id] || {}).avatar || msg.author_avatar}
             seed={(rosterMap[msg.author_id] || {}).email || msg.author_name} size={40} />
         </div>
       )}
 
-      <div >
+      <div className="grow" style={{ minWidth: 0 }}>
         {!grouped && (
-          <div >
-            <span  
+          <div className="lc__mwho">
+            <span className="lc__mname person-row" style={{ color: colorFor(msg.author_id || msg.author_name), cursor: 'pointer' }}
               onClick={() => onOpenProfile && onOpenProfile(msg.author_id)}>{msg.author_name || 'Someone'}</span>
-            <span  title={fmtFull(msg.created_at)}>{fmtTime(msg.created_at)}</span>
-            {msg.e2ee && <span  title="End-to-end encrypted"><Icon name="lock" size={12} /></span>}
+            <span className="lc__mtime" title={fmtFull(msg.created_at)}>{fmtTime(msg.created_at)}</span>
+            {msg.e2ee && <span className="faint" title="End-to-end encrypted"><Icon name="lock" size={12} /></span>}
           </div>
         )}
 
         {editing ? (
           <div>
-            <textarea  autoFocus value={editVal} onChange={(e) => setEditVal(e.target.value)}
+            <textarea className="lc__composer" style={{ padding: '6px 8px', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', width: '100%', resize: 'none', background: 'var(--fill)', color: 'var(--text)', font: 'inherit' }}
+              autoFocus value={editVal} onChange={(e) => setEditVal(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(); }
                 if (e.key === 'Escape') setEditing(false);
               }} />
-            <div >
-              escape to <a  onClick={() => setEditing(false)}>cancel</a> · enter to <a  onClick={saveEdit}>save</a>
+            <div className="faint mono" style={{ fontSize: 9, marginTop: 3 }}>
+              escape to <a style={{ color: 'var(--accent)', cursor: 'pointer' }} onClick={() => setEditing(false)}>cancel</a> · enter to <a style={{ color: 'var(--accent)', cursor: 'pointer' }} onClick={saveEdit}>save</a>
             </div>
           </div>
         ) : msg.deleted ? (
-          <div >This message was deleted.</div>
+          <div className="faint" style={{ fontSize: 'var(--t-sm)', fontStyle: 'italic' }}>This message was deleted.</div>
         ) : (
           <>
             {(msg.kind === 'text' || msg.content) && body != null && (
-              <div >
+              <div className="lc__mtext">
                 {highlight ? highlightNodes(body, highlight) : renderMarkdown(body, { userMap, emojiByName })}
-                {msg.edited && <span  title={fmtFull(msg.updated_at)}>(edited)</span>}
+                {msg.edited && <span className="faint mono" style={{ fontSize: 9, marginLeft: 5 }} title={fmtFull(msg.updated_at)}>(edited)</span>}
               </div>
             )}
             {msg.e2ee && body == null && (
-              <div >🔒 Encrypted message — your device can’t read it.</div>
+              <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>🔒 Encrypted message — your device can't read it.</div>
             )}
 
             {/* gif */}
             {msg.gif && msg.gif.url && (
-              <></>
+              <div style={{ marginTop: 6 }}>
+                <img src={msg.gif.url} alt="" style={{ maxWidth: 280, borderRadius: 'var(--r-sm)', display: 'block' }} />
+              </div>
             )}
 
             {/* sticker */}
             {msg.sticker && (msg.sticker.url || msg.sticker.char || msg.sticker.id) && (
-              <div >
-                {msg.sticker.url ? <></>
-                  : <span >{msg.sticker.char || stickerChar(msg.sticker.id)}</span>}
+              <div style={{ marginTop: 6 }}>
+                {msg.sticker.url
+                  ? <img src={msg.sticker.url} alt="" style={{ width: 96, height: 96 }} />
+                  : <span style={{ fontSize: 64, lineHeight: 1 }}>{msg.sticker.char || stickerChar(msg.sticker.id)}</span>}
               </div>
             )}
 
             {/* attachments */}
             {(msg.attachments || []).length > 0 && (
-              <div >
+              <div className="col gap2" style={{ marginTop: 6 }}>
                 {msg.attachments.map((a) => <Attachment key={a.id} att={a} onOpenImage={onOpenImage} />)}
               </div>
             )}
 
             {/* tagged initiatives — this message was attached to these initiatives as AI-organized signals */}
             {(msg.tagged_initiatives || []).length > 0 && (
-              <div >
+              <div className="row gap1 wrap" style={{ marginTop: 6 }}>
                 {msg.tagged_initiatives.map((t, i) => {
                   const name = (t && typeof t === 'object') ? (t.name || 'Initiative') : 'Initiative';
                   return (
-                    <span  key={(t && typeof t === 'object' ? t.id : t) || i} title={`Captured as a signal · ${name}`}>
-                      <span  aria-hidden="true"><Icon name="target" size={11} /></span>
-                      <span >{name}</span>
+                    <span key={(t && typeof t === 'object' ? t.id : t) || i} className="chip chip--mono chip--accent" title={`Captured as a signal · ${name}`}>
+                      <span aria-hidden="true"><Icon name="target" size={11} /></span>
+                      <span>{name}</span>
                     </span>
                   );
                 })}
@@ -164,19 +168,19 @@ export default function MessageItem({
 
             {/* reactions */}
             {(msg.reactions || []).length > 0 && (
-              <div >
+              <div className="reacts">
                 {msg.reactions.map((r) => {
                   const meReacted = (r.users || []).includes(me);
                   const who = (r.users || []).map((u) => (rosterMap[u] || {}).name || 'Someone').join(', ');
                   return (
-                    <button key={r.emoji}  title={who}
+                    <button key={r.emoji} className={`react${meReacted ? ' react--me' : ''}`} title={who}
                       onClick={() => reactToggle(r.emoji)}>
-                      <span >{r.emoji}</span>
-                      <span >{r.count}</span>
+                      <span>{r.emoji}</span>
+                      <b>{r.count}</b>
                     </button>
                   );
                 })}
-                <button  title="Add reaction" onClick={() => setShowReact((s) => !s)}><Icon name="reactadd" size={16} /></button>
+                <button className="react react--add" title="Add reaction" onClick={() => setShowReact((s) => !s)}><Icon name="reactadd" size={16} /></button>
               </div>
             )}
           </>
@@ -193,15 +197,15 @@ function stickerChar(id) {
 function ReplyRef({ preview, onJump }) {
   const p = preview || {};
   return (
-    <div  onClick={onJump} title="Jump to the replied message" role="button" tabIndex={0}
-         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump && onJump(); } }}>
-      <span  aria-hidden="true" />
-      <Icon name="reply" size={13}  />
+    <div className="row gap1" style={{ paddingLeft: 38, marginBottom: 2, fontSize: 'var(--t-xs)', color: 'var(--text-3)', cursor: 'pointer' }}
+      onClick={onJump} title="Jump to the replied message" role="button" tabIndex={0}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump && onJump(); } }}>
+      <Icon name="reply" size={13} style={{ transform: 'scaleX(-1)' }} />
       {p.author ? (
-        <span ><Avatar name={p.author} id={p.authorId} avatar={p.avatar} seed={p.author} size={16} /></span>
+        <span><Avatar name={p.author} id={p.authorId} avatar={p.avatar} seed={p.author} size={16} /></span>
       ) : null}
-      {p.author ? <span >{p.author}</span> : null}
-      <span >{p.text || (p.missing ? 'Original message' : 'Replying to a message')}</span>
+      {p.author ? <span className="strong" style={{ fontSize: 'var(--t-xs)' }}>{p.author}</span> : null}
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.text || (p.missing ? 'Original message' : 'Replying to a message')}</span>
     </div>
   );
 }
@@ -216,28 +220,35 @@ function Attachment({ att, onOpenImage }) {
   const [revealed, setRevealed] = useState(!att.is_spoiler);
   if (!url) {
     return (
-      <span  >
-        <span ><Icon name="file" size={22} /></span>
-        <span  >{att.filename || 'file'}</span>
+      <span className="lc-file" style={{ maxWidth: 280 }}>
+        <span><Icon name="file" size={22} /></span>
+        <span className="lc-file__name">{att.filename || 'file'}</span>
       </span>
     );
   }
   if (isImg) {
     return (
-      <></>
+      <div style={{ position: 'relative', display: 'inline-block' }}>
+        <img src={url} alt={att.filename || ''} onClick={() => revealed && onOpenImage && onOpenImage(url)}
+          style={{ maxWidth: 320, maxHeight: 260, borderRadius: 'var(--r-sm)', cursor: revealed ? 'pointer' : 'default', filter: revealed ? 'none' : 'blur(24px)', display: 'block' }} />
+        {!revealed && (
+          <button className="btn btn--sm" style={{ position: 'absolute', inset: 0, margin: 'auto', width: 120, height: 32 }}
+            onClick={() => setRevealed(true)}>Show spoiler</button>
+        )}
+      </div>
     );
   }
   if (isVid) {
-    return <video  src={url} controls />;
+    return <video style={{ maxWidth: 320, borderRadius: 'var(--r-sm)' }} src={url} controls />;
   }
   return (
-    <a  href={url} target="_blank" rel="noopener noreferrer" download>
-      <span ><Icon name="file" size={22} /></span>
-      <div >
-        <div >{att.filename}</div>
-        <div >{prettySize(att.size)}</div>
+    <a className="lc-file" style={{ maxWidth: 280 }} href={url} target="_blank" rel="noopener noreferrer" download>
+      <span><Icon name="file" size={22} /></span>
+      <div className="lc-file__main">
+        <div className="lc-file__name">{att.filename}</div>
+        <div className="lc-file__meta">{prettySize(att.size)}</div>
       </div>
-      <Icon name="download" size={18}  />
+      <Icon name="download" size={18} />
     </a>
   );
 }
@@ -245,11 +256,11 @@ function Attachment({ att, onOpenImage }) {
 function Embed({ embed }) {
   if (!embed) return null;
   return (
-    <div >
-      {embed.site && <a  href={embed.url} target="_blank" rel="noopener noreferrer">{embed.site}</a>}
-      {embed.title && <a  href={embed.url} target="_blank" rel="noopener noreferrer">{embed.title}</a>}
-      {embed.description && <div >{embed.description}</div>}
-      {embed.image && <></>}
+    <div className="card card--pad" style={{ maxWidth: 380, marginTop: 6, borderLeft: '3px solid var(--accent-line)' }}>
+      {embed.site && <a style={{ color: 'var(--text-3)', fontSize: 9, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '.06em' }} href={embed.url} target="_blank" rel="noopener noreferrer">{embed.site}</a>}
+      {embed.title && <a style={{ display: 'block', color: 'var(--accent)', fontSize: 'var(--t-sm)', fontWeight: 500, marginTop: 2 }} href={embed.url} target="_blank" rel="noopener noreferrer">{embed.title}</a>}
+      {embed.description && <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>{embed.description}</div>}
+      {embed.image && <img src={embed.image} alt="" style={{ marginTop: 6, maxWidth: '100%', borderRadius: 'var(--r-sm)' }} />}
     </div>
   );
 }

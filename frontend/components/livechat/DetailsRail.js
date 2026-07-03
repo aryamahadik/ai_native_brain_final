@@ -26,15 +26,15 @@ function extOf(name) { const m = /\.([a-z0-9]+)$/i.exec(name || ''); return m ? 
 
 function Section({ title, count, open, children }) {
   return (
-    <details  open={open}>
-      <summary >
-        <span >{title}</span>
-        <span >
-          {count != null && <Badge >{count}</Badge>}
-          <span ><Icon name="chevron" size={13} /></span>
+    <details className="rail-sec lc-acc" open={open}>
+      <summary className="rail-sec__h lc-acc__h">
+        <span className="eyebrow">{title}</span>
+        <span className="row gap2">
+          {count != null && <Badge>{count}</Badge>}
+          <span className="lc-acc__chev"><Icon name="chevron" size={13} /></span>
         </span>
       </summary>
-      <div >{children}</div>
+      <div className="lc-acc__body">{children}</div>
     </details>
   );
 }
@@ -46,22 +46,22 @@ function FilesSection({ files, onOpenImage }) {
     const c = catOf(ext);
     (groups[c] = groups[c] || []).push({ ...f, _ext: ext });
   });
-  if (!files.length) return <div >Nothing shared here yet.</div>;
+  if (!files.length) return <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '6px 0' }}>Nothing shared here yet.</div>;
   return (
     <>
       {CAT_ORDER.filter((c) => groups[c]).map((c) => (
         <React.Fragment key={c}>
-          <div ><span >{c}</span><span >{groups[c].length}</span></div>
+          <div className="lc-fcat"><span className="lc-fcat__t">{c}</span><span className="lc-fcat__n">{groups[c].length}</span></div>
           {groups[c].map((f) => {
             const url = fileUrl(f.url);
             const isImg = (f.content_type || '').startsWith('image/');
             return (
-              <div key={f.id + f.message_id}  title={f.filename}
+              <div key={f.id + f.message_id} className="lc-file" title={f.filename}
                 onClick={() => { if (isImg && onOpenImage) onOpenImage(url); else window.open(url, '_blank', 'noopener'); }}>
                 <FileBadge ext={f._ext} size={26} />
-                <div >
-                  <div >{f.filename}</div>
-                  <div >{(f.author_name || '').split(' ')[0] || 'Someone'} · {fmtShort(f.created_at)}</div>
+                <div className="lc-file__main">
+                  <div className="lc-file__name">{f.filename}</div>
+                  <div className="lc-file__meta">{(f.author_name || '').split(' ')[0] || 'Someone'} · {fmtShort(f.created_at)}</div>
                 </div>
                 <Icon name="arrowr" size={12} />
               </div>
@@ -74,15 +74,15 @@ function FilesSection({ files, onOpenImage }) {
 }
 
 function PinsSection({ pins, onJumpTo }) {
-  if (!pins.length) return <div >Nothing pinned yet — hover a message and pick “Pin”.</div>;
+  if (!pins.length) return <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '6px 0' }}>Nothing pinned yet — hover a message and pick "Pin".</div>;
   return (
     <>
       {pins.map((p) => (
-        <div key={p.id}  onClick={() => onJumpTo && onJumpTo(p.id)} title="Jump to message">
-          <span >“</span>
-          <div >
-            <div >{p.e2ee ? 'Encrypted message' : (p.content || (p.gif ? 'GIF' : p.sticker ? 'Sticker' : 'Attachment'))}</div>
-            <div >{p.author_name} · {fmtShort(p.created_at)}</div>
+        <div key={p.id} className="lc-pin" onClick={() => onJumpTo && onJumpTo(p.id)} title="Jump to message" style={{ cursor: 'pointer' }}>
+          <span className="lc-pin__q">"</span>
+          <div style={{ minWidth: 0 }}>
+            <div className="lc-pin__t">{p.e2ee ? 'Encrypted message' : (p.content || (p.gif ? 'GIF' : p.sticker ? 'Sticker' : 'Attachment'))}</div>
+            <div className="lc-file__meta">{p.author_name} · {fmtShort(p.created_at)}</div>
           </div>
         </div>
       ))}
@@ -96,19 +96,19 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
   const toggle = (id) => setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   if (!candidates.length) return null;
   return (
-    <div>
-      <Button size="sm" icon={<Icon name="plus" size={14} />}  
+    <div style={{ marginBottom: 11 }}>
+      <Button size="sm" icon={<Icon name="plus" size={14} />} variant="ghost"
         onClick={() => { setOpen((o) => !o); setPicked(new Set()); }}>{label}</Button>
       {open && (
-        <div >
+        <div className="card card--pad" style={{ marginTop: 6 }}>
           {candidates.map((u) => (
-            <div key={u.id}   onClick={() => toggle(u.id)}>
+            <div key={u.id} className="row gap2" style={{ padding: '6px 0', cursor: 'pointer' }} onClick={() => toggle(u.id)}>
               <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={26} />
-              <div ><div >{u.name}</div></div>
-              <span >{picked.has(u.id) ? <Icon name="check" size={12} /> : ''}</span>
+              <div className="grow"><div style={{ fontSize: 'var(--t-xs)' }}>{u.name}</div></div>
+              <span className="faint">{picked.has(u.id) ? <Icon name="check" size={12} /> : ''}</span>
             </div>
           ))}
-          <Button variant="accent" pill size="sm" disabled={!picked.size} 
+          <Button variant="accent" pill size="sm" disabled={!picked.size} style={{ marginTop: 6, width: '100%', justifyContent: 'center' }}
             onClick={() => { onAdd(Array.from(picked)); setOpen(false); }}>
             Add {picked.size || ''}
           </Button>
@@ -184,16 +184,16 @@ export default function DetailsRail({
     const isOwnerRole = u.role === 'owner';
     const isCreator = channel && channel.created_by === u.id;
     return (
-      <div key={u.id}  onClick={() => onOpenProfile && onOpenProfile(u.id)} >
+      <div key={u.id} className="lc-mem person-row" onClick={() => onOpenProfile && onOpenProfile(u.id)} style={{ cursor: 'pointer' }}>
         <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
-        <div >
-          <div >
+        <div className="lc-mem__main">
+          <div className="lc-mem__name">
             {u.name}{u.id === me ? ' (you)' : ''}
-            {(isOwnerRole || isCreator) && <span >{isOwnerRole ? 'owner' : 'creator'}</span>}
+            {(isOwnerRole || isCreator) && <span className="lc-mem__admin">{isOwnerRole ? 'owner' : 'creator'}</span>}
           </div>
-          {u.email && <div >{u.email}</div>}
+          {u.email && <div className="lc-file__meta">{u.email}</div>}
         </div>
-        <span  />
+        <span className={`pres pres--${st}`} />
       </div>
     );
   };
@@ -204,22 +204,22 @@ export default function DetailsRail({
     const pu = rosterMap[peer] || {};
     const st = presence[peer] || 'offline';
     return (
-      <aside >
-        <div >
-          <div >Profile</div>
-          <IconButton variant="ghost" size="sm"  title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
+      <aside className="split__rail lc-rail">
+        <div className="lc-rail__head">
+          <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>Profile</div>
+          <IconButton variant="ghost" size="sm" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
         </div>
-        <div >
-          <div >
+        <div style={{ padding: '14px 16px' }}>
+          <div className="rail-sec lc-prof">
             <Avatar name={pu.name || view.title} id={peer} avatar={pu.avatar} seed={pu.email || pu.name} size={64} />
-            <div >{pu.name || view.title}</div>
-            <div ><span  />{st === 'dnd' ? 'do not disturb' : st}</div>
-            <div >
-              {pu.email && <div ><span >Email</span><span>{pu.email}</span></div>}
-              {view.room.e2ee && <div ><span >Encryption</span><span>End-to-end</span></div>}
-              <div ><span >Conversation since</span><span>{fmtShort(createdAt) || '—'}</span></div>
+            <div className="lc-prof__name">{pu.name || view.title}</div>
+            <div className="status center" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}><span className={`pres pres--${st}`} />{st === 'dnd' ? 'do not disturb' : st}</div>
+            <div className="lc-prof__meta">
+              {pu.email && <div className="lc-about__row"><span className="faint">Email</span><span>{pu.email}</span></div>}
+              {view.room.e2ee && <div className="lc-about__row"><span className="faint">Encryption</span><span>End-to-end</span></div>}
+              <div className="lc-about__row"><span className="faint">Conversation since</span><span>{fmtShort(createdAt) || '—'}</span></div>
             </div>
-            <Button pill  onClick={() => onOpenProfile && onOpenProfile(peer)}>
+            <Button size="sm" pill style={{ marginTop: 12, width: '100%', justifyContent: 'center' }} onClick={() => onOpenProfile && onOpenProfile(peer)}>
               View full profile
             </Button>
           </div>
@@ -234,20 +234,20 @@ export default function DetailsRail({
   if (isGroup) {
     const candidates = roster.filter((u) => u.id !== me && !memberIds.includes(u.id));
     return (
-      <aside >
-        <div >
-          <div >
-            <div >{view.title}</div>
-            <div  >{members.length} people</div>
+      <aside className="split__rail lc-rail">
+        <div className="lc-rail__head">
+          <div className="lc-rail__title">
+            <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{view.title}</div>
+            <div className="faint" style={{ fontSize: 9 }}>{members.length} people</div>
           </div>
-          <IconButton variant="ghost" size="sm"  title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
+          <IconButton variant="ghost" size="sm" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
         </div>
-        <div >
+        <div style={{ padding: '14px 16px' }}>
           <Section title="MEMBERS" count={members.length} open>
-            <div ><Icon name="members" size={12} /><span>Group chats — <b>anyone</b> in the group can add people.</span></div>
+            <div className="lc-rule"><Icon name="members" size={12} /><span>Group chats — <b className="strong">anyone</b> in the group can add people.</span></div>
             <AddPeople candidates={candidates} onAdd={addGroupMembers} label="Add people" />
             {members.map(MemberRow)}
-            <Button variant="danger" 
+            <Button variant="danger" style={{ marginTop: 10, width: '100%', justifyContent: 'center' }}
               onClick={async () => {
                 if (await confirmDialog('Leave this group? You will stop receiving its messages.', { title: 'Leave group', confirmLabel: 'Leave', danger: true })) onLeaveRoom && onLeaveRoom(view.id);
               }}>
@@ -264,50 +264,50 @@ export default function DetailsRail({
   // ── channel rail ──
   const candidates = channel && channel.is_private ? roster.filter((u) => u.id !== me && !memberIds.includes(u.id)) : [];
   return (
-    <aside >
-      <div >
-        <div >
-          <div >#{view.title}</div>
-          <div  >{members.length} members</div>
+    <aside className="split__rail lc-rail">
+      <div className="lc-rail__head">
+        <div className="lc-rail__title">
+          <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>#{view.title}</div>
+          <div className="faint" style={{ fontSize: 9 }}>{members.length} members</div>
         </div>
-        <IconButton variant="ghost" size="sm"  title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
+        <IconButton variant="ghost" size="sm" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
       </div>
-      <div >
+      <div style={{ padding: '14px 16px' }}>
         {channel && channel.photo && (
-          <div ><></></div>
+          <div className="lc-rail__banner"><img src={channel.photo} alt="" loading="lazy" /></div>
         )}
         <Section title="ABOUT" open>
           {topicDraft == null ? (
-            <p >
-              {channel && channel.topic ? channel.topic : <span >No topic yet.</span>}
+            <p className="lc-about">
+              {channel && channel.topic ? channel.topic : <span className="faint">No topic yet.</span>}
               {isAdmin && (
-                <button  onClick={() => setTopicDraft((channel && channel.topic) || '')}>
+                <button className="btn btn--ghost btn--sm" style={{ marginLeft: 6 }} onClick={() => setTopicDraft((channel && channel.topic) || '')}>
                   <Icon name="edit" size={12} /> edit
                 </button>
               )}
             </p>
           ) : (
-            <div >
-              <input  autoFocus value={topicDraft} placeholder="What is this channel about?"
+            <div className="row gap2" style={{ marginBottom: 8 }}>
+              <input className="field" style={{ flex: 1 }} autoFocus value={topicDraft} placeholder="What is this channel about?"
                 onChange={(e) => setTopicDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') saveTopic(); if (e.key === 'Escape') setTopicDraft(null); }} />
               <Button variant="accent" size="sm" onClick={saveTopic}>Save</Button>
             </div>
           )}
-          <div ><span >Created</span><span>{fmtShort(createdAt) || '—'}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
-          <div ><span >Visibility</span><span>{channel && channel.is_private ? 'Private' : 'Public'}</span></div>
-          {channel && channel.slowmode > 0 && <div ><span >Slowmode</span><span>{channel.slowmode}s</span></div>}
+          <div className="lc-about__row"><span className="faint">Created</span><span>{fmtShort(createdAt) || '—'}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
+          <div className="lc-about__row"><span className="faint">Visibility</span><span>{channel && channel.is_private ? 'Private' : 'Public'}</span></div>
+          {channel && channel.slowmode > 0 && <div className="lc-about__row"><span className="faint">Slowmode</span><span>{channel.slowmode}s</span></div>}
           {isAdmin && (
             photoDraft == null ? (
-              <div >
-                <span >Photo</span>
-                <button  onClick={() => setPhotoDraft((channel && channel.photo) || '')}>
+              <div className="lc-about__row">
+                <span className="faint">Photo</span>
+                <button className="btn btn--ghost btn--sm" onClick={() => setPhotoDraft((channel && channel.photo) || '')}>
                   {channel && channel.photo ? 'change' : 'add'}
                 </button>
               </div>
             ) : (
-              <div  >
-                <input  autoFocus value={photoDraft} placeholder="Image URL…"
+              <div className="row gap2" style={{ padding: '6px 0' }}>
+                <input className="field" style={{ flex: 1 }} autoFocus value={photoDraft} placeholder="Image URL…"
                   onChange={(e) => setPhotoDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') savePhoto(); if (e.key === 'Escape') setPhotoDraft(null); }} />
                 <Button variant="accent" size="sm" onClick={savePhoto}>Save</Button>
@@ -316,13 +316,13 @@ export default function DetailsRail({
           )}
         </Section>
         <Section title="MEMBERS" count={members.length} open>
-          <div >
+          <div className="lc-rule">
             <Icon name="members" size={12} />
-            <span>Who can add — <b>channels:</b> admins only · <b>group chats:</b> anyone.</span>
+            <span>Who can add — <b className="strong">channels:</b> admins only · <b className="strong">group chats:</b> anyone.</span>
           </div>
           {channel && channel.is_private
             ? (isAdmin && <AddPeople candidates={candidates} onAdd={addChannelMembers} />)
-            : <div  >Everyone in the workspace is a member.</div>}
+            : <div className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 8 }}>Everyone in the workspace is a member.</div>}
           {members.map(MemberRow)}
         </Section>
         <Section title="PINNED" count={pins.length}><PinsSection pins={pins} onJumpTo={onJumpTo} /></Section>

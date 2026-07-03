@@ -27,12 +27,18 @@ export default function ExpressionPicker({ mode = 'full', onPick, onClose, ancho
   }, [onClose]);
 
   return (
-    <div className="lc-picker" ref={ref}  onClick={(e) => e.stopPropagation()}>
+    <div className="lc-picker card" ref={ref}
+      style={{
+        position: 'absolute', top: 'calc(100% + 6px)', right: 0, width: 320, height: 380,
+        display: 'flex', flexDirection: 'column', boxShadow: 'var(--shadow-pop)', zIndex: 40, overflow: 'hidden',
+        ...anchorStyle,
+      }}
+      onClick={(e) => e.stopPropagation()}>
       {mode === 'full' && (
-        <div >
-          <div  onClick={() => setTab('emoji')}><Icon name="smiley" size={17} /> Emoji</div>
-          <div  onClick={() => setTab('gif')}>GIF</div>
-          <div  onClick={() => setTab('sticker')}>Stickers</div>
+        <div className="row" style={{ flex: 'none', borderBottom: '1px solid var(--hairline)' }}>
+          <div className={`tab${tab === 'emoji' ? ' tab--active' : ''}`} style={{ flex: 1, textAlign: 'center', padding: '8px 0', cursor: 'pointer', fontSize: 'var(--t-xs)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }} onClick={() => setTab('emoji')}><Icon name="smiley" size={17} /> Emoji</div>
+          <div className={`tab${tab === 'gif' ? ' tab--active' : ''}`} style={{ flex: 1, textAlign: 'center', padding: '8px 0', cursor: 'pointer', fontSize: 'var(--t-xs)' }} onClick={() => setTab('gif')}>GIF</div>
+          <div className={`tab${tab === 'sticker' ? ' tab--active' : ''}`} style={{ flex: 1, textAlign: 'center', padding: '8px 0', cursor: 'pointer', fontSize: 'var(--t-xs)' }} onClick={() => setTab('sticker')}>Stickers</div>
         </div>
       )}
       {tab === 'emoji' && <EmojiTab onPick={(char) => onPick({ kind: 'emoji', char })} />}
@@ -56,33 +62,36 @@ function EmojiTab({ onPick }) {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const gridStyle = { display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 2 };
+  const btnStyle = { fontSize: 19, background: 'transparent', border: 0, borderRadius: 'var(--r-sm)', cursor: 'pointer', padding: 4, lineHeight: 1 };
+
   return (
     <>
-      <div >
-        <input autoFocus placeholder="Search emoji" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div style={{ flex: 'none', padding: 8, borderBottom: '1px solid var(--hairline)' }}>
+        <input className="field" style={{ width: '100%' }} autoFocus placeholder="Search emoji" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div  ref={bodyRef}>
+      <div style={{ flex: 1, overflowY: 'auto', padding: 8 }} ref={bodyRef}>
         {results ? (
-          <div >
+          <div style={gridStyle}>
             {results.map((e, i) => (
-              <button key={e.char + i}  title={e.name} onClick={() => onPick(applySkin(e.char, mod))}>{applySkin(e.char, mod)}</button>
+              <button key={e.char + i} style={btnStyle} title={e.name} onClick={() => onPick(applySkin(e.char, mod))}>{applySkin(e.char, mod)}</button>
             ))}
-            {!results.length && <div >No emoji found</div>}
+            {!results.length && <div className="faint" style={{ fontSize: 'var(--t-xs)', gridColumn: '1 / -1', padding: 8 }}>No emoji found</div>}
           </div>
         ) : (
           <>
-            <div >Frequently used</div>
-            <div >
+            <div className="eyebrow" style={{ margin: '4px 0' }}>Frequently used</div>
+            <div style={gridStyle}>
               {FREQUENT_DEFAULT.map((c, i) => (
-                <button key={`f${i}`}  onClick={() => onPick(applySkin(c, mod))}>{applySkin(c, mod)}</button>
+                <button key={`f${i}`} style={btnStyle} onClick={() => onPick(applySkin(c, mod))}>{applySkin(c, mod)}</button>
               ))}
             </div>
             {EMOJI_CATEGORIES.map((c) => (
               <div key={c.id} data-cat={c.id}>
-                <div >{c.label}</div>
-                <div >
+                <div className="eyebrow" style={{ margin: '10px 0 4px' }}>{c.label}</div>
+                <div style={gridStyle}>
                   {c.emojis.map((e, i) => (
-                    <button key={e.char + i}  title={e.name} onClick={() => onPick(applySkin(e.char, mod))}>{applySkin(e.char, mod)}</button>
+                    <button key={e.char + i} style={btnStyle} title={e.name} onClick={() => onPick(applySkin(e.char, mod))}>{applySkin(e.char, mod)}</button>
                   ))}
                 </div>
               </div>
@@ -90,17 +99,17 @@ function EmojiTab({ onPick }) {
           </>
         )}
       </div>
-      <div >
+      <div className="row gap1" style={{ flex: 'none', padding: '4px 8px', borderTop: '1px solid var(--hairline)' }}>
         {SKIN_TONES.map((s) => (
-          <button key={s.id}  title={s.label}
-            onClick={() => setSkin(s.id)} >
+          <button key={s.id} style={{ ...btnStyle, fontSize: 15, opacity: skin === s.id ? 1 : 0.55 }} title={s.label}
+            onClick={() => setSkin(s.id)}>
             {s.mod ? `👋${s.mod}` : '👋'}
           </button>
         ))}
       </div>
-      <div >
+      <div className="row gap1" style={{ flex: 'none', padding: '4px 8px', borderTop: '1px solid var(--hairline)', overflowX: 'auto' }}>
         {EMOJI_CATEGORIES.map((c) => (
-          <button key={c.id}  title={c.label} onClick={() => jump(c.id)}>{c.icon}</button>
+          <button key={c.id} style={{ ...btnStyle, fontSize: 15, opacity: cat === c.id ? 1 : 0.55 }} title={c.label} onClick={() => jump(c.id)}>{c.icon}</button>
         ))}
       </div>
     </>
@@ -133,18 +142,20 @@ function GifTab({ onPick }) {
 
   return (
     <>
-      <div >
-        <input autoFocus placeholder="Search Tenor / Giphy" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div style={{ flex: 'none', padding: 8, borderBottom: '1px solid var(--hairline)' }}>
+        <input className="field" style={{ width: '100%' }} autoFocus placeholder="Search Tenor / Giphy" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div >
-        {note && <div >{note}</div>}
-        {loading && !items.length && <div ><div  /></div>}
-        <div >
+      <div style={{ flex: 1, overflowY: 'auto', padding: 8 }}>
+        {note && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: 8 }}>{note}</div>}
+        {loading && !items.length && <div className="row center" style={{ padding: 20 }}><div className="thinking"><i /><i /><i /></div></div>}
+        <div style={{ columnCount: 2, columnGap: 6 }}>
           {items.map((g, i) => (
-            <></>
+            <img key={g.id || i} src={g.preview || g.url} alt="" loading="lazy"
+              style={{ width: '100%', display: 'block', marginBottom: 6, borderRadius: 'var(--r-sm)', cursor: 'pointer', breakInside: 'avoid' }}
+              onClick={() => onPick(g)} />
           ))}
         </div>
-        {!loading && !items.length && !note && <div >No GIFs found</div>}
+        {!loading && !items.length && !note && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: 8 }}>No GIFs found</div>}
       </div>
     </>
   );
@@ -152,13 +163,13 @@ function GifTab({ onPick }) {
 
 function StickerTab({ onPick }) {
   return (
-    <div  >
+    <div style={{ flex: 1, overflowY: 'auto', padding: 8 }}>
       {STICKER_PACKS.map((p) => (
         <div key={p.id}>
-          <div >{p.name}</div>
-          <div >
+          <div className="eyebrow" style={{ margin: '6px 0 4px' }}>{p.name}</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4 }}>
             {p.stickers.map((s) => (
-              <button key={s.id}  title={s.name} onClick={() => onPick(s)}>{s.char}</button>
+              <button key={s.id} style={{ fontSize: 30, background: 'transparent', border: 0, borderRadius: 'var(--r-sm)', cursor: 'pointer', padding: 4 }} title={s.name} onClick={() => onPick(s)}>{s.char}</button>
             ))}
           </div>
         </div>

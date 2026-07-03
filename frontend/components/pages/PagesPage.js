@@ -16,31 +16,14 @@ import { confirmDialog } from '@/lib/notify';
 import PageEditor from './PageEditor';
 import EmojiPicker from './EmojiPicker';
 import Dropdown from '@/components/ui/Dropdown';
-import { Button, Icon, IconButton, Search, Spinner, EmptyState } from '@/components/atmos-ui';
+import { Button, IconButton, Icon, Search, Spinner, EmptyState } from '@/components/atmos-ui';
 import { PAGE_TEMPLATES } from './pageTemplates';
-
-// tree-row glyphs kept local (the rail uses tiny custom carets/twist that the atmos
-// Icon set doesn't cover 1:1). Chrome + overlays route through atmos-ui.
-function Ic({ d, size = 16 }) {
-  return <></>;
-}
-const I = {
-  plus: <path d="M12 5v14M5 12h14" />,
-  doc: <path d="M7 3h7l5 5v13H7zM14 3v5h5" />,
-  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
-  folderPlus: <g><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 11v5M9.5 13.5h5" /></g>,
-  trash: <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" />,
-  caret: <path d="M9 6l6 6-6 6" />,
-  more: <g><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></g>,
-  pencil: <path d="M4 20h4L18 10l-4-4L4 16zM14 6l4 4" />,
-  smile: <g><circle cx="12" cy="12" r="9" /><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01" /></g>,
-};
 
 // A portaled popover that positions itself against an anchor rect and ALWAYS stays in the viewport:
 // it opens below the anchor by default, but FLIPS above when there's no room below (e.g. the
 // bottom-pinned Transcript folder, whose menu/emoji-picker would otherwise render off-screen), and
 // clamps horizontally. Renders hidden until measured so there's no flash at the origin.
-function Floating({ anchor, className, role, zIndex = 250, gap = 4, onDismiss, children }) {
+function Floating({ anchor, className = '', role, zIndex = 250, gap = 4, onDismiss, children }) {
   const ref = useRef(null);
   const [pos, setPos] = useState(null);
   const dismissRef = useRef(onDismiss);
@@ -76,8 +59,13 @@ function Floating({ anchor, className, role, zIndex = 250, gap = 4, onDismiss, c
   }, [anchor, gap]);
   // portal lands OUTSIDE the .atmos-ui root, so re-scope the atmos styles here
   return createPortal(
-    <div  >
-      <div ref={ref}  role={role} >
+    <div className="atmos-ui" style={{ position: 'fixed', inset: 0, zIndex, pointerEvents: 'none' }}>
+      <div
+        ref={ref}
+        className={className}
+        role={role}
+        style={{ position: 'fixed', top: pos ? pos.top : -9999, left: pos ? pos.left : -9999, visibility: pos ? 'visible' : 'hidden', pointerEvents: 'auto' }}
+      >
         {children}
       </div>
     </div>,
@@ -98,22 +86,21 @@ function InitRailPicker({ onPick, busyId }) {
   }, []);
   const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
   return (
-    <div className="menu menu--search" >
-      <div >
+    <div className="menu menu--search">
+      <div className="menu__search">
         <Icon name="target" size={13} />
-        <input  autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="menu__sinput" autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <div >
-        {items === null ? <div  >Loading…</div>
-          : filtered.length === 0 ? <div  >No initiatives yet. Create one from a completed investigation in the Initiatives section.</div>
+      <div className="menu__list">
+        {items === null ? <div className="menu__item muted">Loading…</div>
+          : filtered.length === 0 ? <div className="menu__item muted" style={{ cursor: 'default' }}>No initiatives yet. Create one from a completed investigation in the Initiatives section.</div>
             : filtered.map((it) => (
-              <div key={it.id}  role="button" aria-disabled={!!busyId}
-                
+              <div key={it.id} className="menu__item" role="button" aria-disabled={!!busyId}
                 onClick={() => !busyId && onPick(it)}>
                 <Icon name="target" size={14} />
-                <span  >
+                <span className="menu__item-t">
                   <span>{it.label}</span>
-                  <span  >{it.sub || 'initiative'}{it.signals ? ` · ${(it.signals).toLocaleString()} signals` : ''}</span>
+                  <span className="menu__item-sub" style={{ display: 'block' }}>{it.sub || 'initiative'}{it.signals ? ` · ${(it.signals).toLocaleString()} signals` : ''}</span>
                 </span>
                 {busyId === it.id ? <Spinner size={13} /> : null}
               </div>
@@ -197,7 +184,7 @@ export default function PagesPage({ onNavigate }) {
   // open the "add initiative" chooser anchored to a row/button
   const openInitPick = useCallback((e) => {
     e.preventDefault(); e.stopPropagation(); setMenu(null);
-    const r = (e.currentTarget.closest('.pg-rail-item') || e.currentTarget).getBoundingClientRect();
+    const r = (e.currentTarget.closest('.doctree__item') || e.currentTarget).getBoundingClientRect();
     setInitPick({ x: r.left, top: r.top, bottom: r.bottom });
   }, []);
 
@@ -329,7 +316,7 @@ export default function PagesPage({ onNavigate }) {
     try { await movePage(srcId, realDst); } catch (e) { setErr(e.message || 'Could not move'); load(); }
   }, [updateLocal, load]);
 
-  const openMenu = (id, e) => { e.preventDefault(); e.stopPropagation(); const r = (e.currentTarget.closest('.pg-rail-item') || e.currentTarget).getBoundingClientRect(); setMenu({ id, x: r.right - 4, top: r.top, bottom: r.bottom }); };
+  const openMenu = (id, e) => { e.preventDefault(); e.stopPropagation(); const r = (e.currentTarget.closest('.doctree__item') || e.currentTarget).getBoundingClientRect(); setMenu({ id, x: r.right - 4, top: r.top, bottom: r.bottom }); };
 
   const renderNode = (p, depth, flat = false) => {
     const kids = flat ? [] : childrenOf(p.id);
@@ -340,8 +327,8 @@ export default function PagesPage({ onNavigate }) {
     return (
       <div key={p.id}>
         <div
-          className={`pg-rail-item${active === p.id ? ' on' : ''}${isFolder ? ' pg-rail-item--folder' : ''}${dragId === p.id ? ' pg-rail-item--dragging' : ''}${dropping ? ' pg-rail-item--drop' : ''}`}
-          
+          className={`doctree__item${active === p.id ? ' doctree__item--active' : ''}${dragId === p.id ? ' doctree__item--dragging' : ''}${dropping ? ' doctree__item--drop' : ''}`}
+          style={{ marginLeft: `${depth * 14}px`, opacity: dragId === p.id ? 0.4 : 1, outline: dropping ? '1.5px dashed var(--accent)' : 'none' }}
           role="button" tabIndex={0}
           draggable={p.id !== transcriptId && p.id !== initiativesId}
           onDragStart={(e) => { e.stopPropagation(); dragRef.current = p.id; setDragId(p.id); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); } catch { /* ignore */ } }}
@@ -352,29 +339,37 @@ export default function PagesPage({ onNavigate }) {
           onClick={() => { if (isFolder) { setExpanded((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); } else setActive(p.id); }}
           onContextMenu={(e) => openMenu(p.id, e)}
         >
-          <button  title={hasTwist ? (open ? 'Collapse' : 'Expand') : ''}
+          <span
+            role="button" tabIndex={-1} title={hasTwist ? (open ? 'Collapse' : 'Expand') : ''}
+            style={{ width: 14, height: 14, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform var(--d1)' }}
             onClick={(e) => { e.stopPropagation(); if (hasTwist) setExpanded((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); }}>
-            {hasTwist ? <Ic d={I.caret} size={12} /> : <span  />}
-          </button>
-          <button  title={isFolder ? 'Change folder icon' : ''}
+            {hasTwist ? <Icon name="chevRight" size={12} /> : null}
+          </span>
+          <span
+            role="button" tabIndex={-1} title={isFolder ? 'Change folder icon' : ''}
+            style={{ flex: 'none', cursor: isFolder ? 'pointer' : 'default', fontSize: 14, lineHeight: 1 }}
             onClick={(e) => { if (isFolder) { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: p.id, x: r.left, top: r.top, bottom: r.bottom }); } }}>
             {p.icon || (isFolder ? (open ? '📂' : '📁') : '📄')}
-          </button>
+          </span>
           {renaming === p.id ? (
-            <input  autoFocus defaultValue={p.title || ''}
+            <input className="input" style={{ height: 24, padding: '0 6px', fontSize: 'var(--t-sm)' }} autoFocus defaultValue={p.title || ''}
               onClick={(e) => e.stopPropagation()}
               onFocus={(e) => e.target.select()}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitRename(p.id, e.currentTarget.value); } if (e.key === 'Escape') setRenaming(null); }}
               onBlur={(e) => commitRename(p.id, e.currentTarget.value)} />
           ) : (
-            <span >{p.title || (isFolder ? 'Untitled folder' : 'Untitled')}</span>
+            <span className="subitem__t">{p.title || (isFolder ? 'Untitled folder' : 'Untitled')}</span>
           )}
-          {p.visibility === 'private' ? <span  title={isFolder ? 'Private folder — only you' : 'Private — only you'}>🔒</span> : null}
-          <span  role="button" tabIndex={-1} title={p.id === initiativesId ? 'Add an initiative' : (isFolder ? 'Add inside' : 'Add a sub-page')} onClick={(e) => { e.stopPropagation(); if (p.id === initiativesId) openInitPick(e); else createWith({ parent_id: p.id }); }}><Ic d={I.plus} size={13} /></span>
-          <span  role="button" tabIndex={-1} title="More" onClick={(e) => openMenu(p.id, e)}><Ic d={I.more} size={14} /></span>
+          {p.visibility === 'private' ? <span style={{ flex: 'none', fontSize: 11, opacity: 0.7 }} title={isFolder ? 'Private folder — only you' : 'Private — only you'}>🔒</span> : null}
+          <span role="button" tabIndex={-1} title={p.id === initiativesId ? 'Add an initiative' : (isFolder ? 'Add inside' : 'Add a sub-page')}
+            style={{ flex: 'none', display: 'flex', color: 'var(--text-3)' }}
+            onClick={(e) => { e.stopPropagation(); if (p.id === initiativesId) openInitPick(e); else createWith({ parent_id: p.id }); }}><Icon name="plus" size={13} /></span>
+          <span role="button" tabIndex={-1} title="More"
+            style={{ flex: 'none', display: 'flex', color: 'var(--text-3)' }}
+            onClick={(e) => openMenu(p.id, e)}><Icon name="dots" size={14} /></span>
         </div>
         {open && kids.length ? kids.map((k) => renderNode(k, depth + 1)) : null}
-        {open && isFolder && !kids.length && !flat ? <div  >Empty</div> : null}
+        {open && isFolder && !kids.length && !flat ? <div className="muted" style={{ marginLeft: `${(depth + 1) * 14 + 22}px`, fontSize: 'var(--t-xs)', padding: '4px 0' }}>Empty</div> : null}
       </div>
     );
   };
@@ -388,72 +383,76 @@ export default function PagesPage({ onNavigate }) {
   const rootItems = childrenOf(null).filter((p) => p.id !== transcriptId && p.id !== initiativesId);   // tree minus the pinned folders
 
   return (
-    <div >
-      <aside >
-        <div >
-          <span >WORKSPACE · PAGES</span>
-          <div  ref={newMenuRef}>
+    <>
+      <aside className="subnav">
+        <div className="subnav__head">
+          <div className="subnav__title">
+            <span className="subnav__sub">WORKSPACE</span>
+            <span className="subnav__t">Pages</span>
+          </div>
+          <div style={{ position: 'relative' }} ref={newMenuRef}>
             <IconButton variant="ghost" size="sm" icon="plus" title="New page or folder" disabled={creating} onClick={() => setNewMenu((v) => !v)} />
             {newMenu ? (
-              <div className="menu pg-new-menu" >
-                <div  role="button" onClick={() => createWith({ is_folder: true })}>
-                  <span >📁</span><span >New folder</span>
+              <div className="menu pg-new-menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 200, zIndex: 60 }}>
+                <div className="menu__item" role="button" onClick={() => createWith({ is_folder: true })}>
+                  <span>📁</span><span className="menu__item-t">New folder</span>
                 </div>
-                <div  />
-                <div  >Start from a template</div>
+                <div className="menu__sep" />
+                <div className="menu__group" style={{ fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.1em', color: 'var(--text-3)', padding: '6px 9px 2px' }}>Start from a template</div>
                 {PAGE_TEMPLATES.map((t) => (
-                  <div key={t.id}  role="button" onClick={() => createWith({ template: t })}>
-                    <span >{t.icon}</span><span >{t.name}</span>
+                  <div key={t.id} className="menu__item" role="button" onClick={() => createWith({ template: t })}>
+                    <span>{t.icon}</span><span className="menu__item-t">{t.name}</span>
                   </div>
                 ))}
               </div>
             ) : null}
           </div>
         </div>
-        <div >
+        <div style={{ padding: '8px 8px 0' }}>
           <Search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search pages" />
         </div>
-        <div >
+        <div className="row gap2" style={{ padding: '8px 8px 0' }}>
           {/* atmos Select needs AtmosProvider (added with the shell later); the legacy
               Dropdown is provider-free and already NOT a native <select> */}
-          <Dropdown value={filter} onChange={setFilter} options={PAGE_FILTERS} ariaLabel="Filter pages"  />
-          {filtering ? <span >{flatMatches.length}</span> : null}
+          <Dropdown value={filter} onChange={setFilter} options={PAGE_FILTERS} ariaLabel="Filter pages" className="grow" />
+          {filtering ? <span className="chip chip--mono">{flatMatches.length}</span> : null}
         </div>
-        <div 
+        <div
+          className="subnav__body"
           onDragOver={(e) => { if (dragRef.current && canDrop(dragRef.current, '__root__')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropId !== '__root__') setDropId('__root__'); } }}
           onDragLeave={(e) => { if (dropId === '__root__' && !e.currentTarget.contains(e.relatedTarget)) setDropId(null); }}
           onDrop={(e) => { if (dragRef.current && canDrop(dragRef.current, '__root__')) { e.preventDefault(); doMove(dragRef.current, '__root__'); } }}>
           {pages === null ? (
-            [...Array(4)].map((_, i) => <div key={i}  />)
+            [...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 30, marginBottom: 6 }} />)
           ) : filtering ? (
-            flatMatches.length ? flatMatches.map((p) => renderNode(p, 0, true)) : <div >{filter !== 'all' ? `No ${(PAGE_FILTERS.find((f) => f.value === filter) || {}).label.replace(/^[^ ]+ /, '').toLowerCase()} pages` : 'No matching pages'}</div>
+            flatMatches.length ? flatMatches.map((p) => renderNode(p, 0, true)) : <div className="muted" style={{ fontSize: 'var(--t-xs)', padding: '10px 8px' }}>{filter !== 'all' ? `No ${(PAGE_FILTERS.find((f) => f.value === filter) || {}).label.replace(/^[^ ]+ /, '').toLowerCase()} pages` : 'No matching pages'}</div>
           ) : rootItems.length === 0 ? (
-            <div >No pages yet</div>
+            <div className="muted" style={{ fontSize: 'var(--t-xs)', padding: '10px 8px' }}>No pages yet</div>
           ) : (
             rootItems.map((p) => renderNode(p, 0))
           )}
         </div>
         {(transcript || initiatives) && !filtering ? (
-          <div >
+          <div className="subnav__foot">
             {initiatives ? renderNode(initiatives, 0) : null}
             {transcript ? renderNode(transcript, 0) : null}
           </div>
         ) : null}
       </aside>
 
-      <main >
-        {err && <div  role="alert">{err}</div>}
+      <main className="main">
+        {err && <div role="alert" style={{ margin: '14px 28px 0', padding: '10px 14px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>{err}</div>}
         {active && byId[active] && !byId[active].is_folder ? (
           <PageEditor key={active} pid={active} onMeta={onMeta} onDeleted={() => onDelete(active)}
             crumbs={crumbs} onOpenCrumb={(id) => { const t = byId[id]; if (t && !t.is_folder) setActive(id); }}
             onAddSubpage={() => createWith({ parent_id: active })}
             onCreateChild={(title) => onCreateChild(active, title)} onNavigate={onNavigate} />
         ) : (
-          <div >
+          <div className="view__pad" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '70vh' }}>
             <EmptyState icon="file" title="Your pages live here">
               Create pages and folders, drag items between folders, and write like in Notion — headings, lists,
               to-dos, tables, databases, equations and more. Everything is stored as structured blocks, not files.
-              <div >
+              <div style={{ marginTop: 16 }}>
                 <Button variant="accent" pill icon="plus" onClick={() => createWith({})}>New page</Button>
               </div>
             </EmptyState>
@@ -464,25 +463,25 @@ export default function PagesPage({ onNavigate }) {
       {menu && menuItem ? (
         <Floating anchor={menu} className="menu pg-ctx" role="menu" zIndex={240} gap={2} onDismiss={() => setMenu(null)}>
           {menu.id === initiativesId ? (
-            <><div  role="button" onClick={(e) => { openInitPick(e); }}><Icon name="target" size={14} /><span >Add initiative</span></div><div  /></>
+            <><div className="menu__item" role="button" onClick={(e) => { openInitPick(e); }}><Icon name="target" size={14} /><span className="menu__item-t">Add initiative</span></div><div className="menu__sep" /></>
           ) : null}
-          <div  role="button" onClick={() => createWith({ parent_id: menu.id })}><Ic d={I.doc} size={14} /><span >New page inside</span></div>
-          <div  role="button" onClick={() => createWith({ parent_id: menu.id, is_folder: true })}><Ic d={I.folderPlus} size={14} /><span >New folder inside</span></div>
-          <div  />
-          <div  role="button" onClick={(e) => { const it = menuItem; setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: it.id, x: r.left, top: r.top, bottom: r.bottom }); }}><Ic d={I.smile} size={14} /><span >Change icon</span></div>
-          <div  role="button" onClick={() => { setRenaming(menu.id); setMenu(null); }}><Ic d={I.pencil} size={14} /><span >Rename</span></div>
+          <div className="menu__item" role="button" onClick={() => createWith({ parent_id: menu.id })}><Icon name="file" size={14} /><span className="menu__item-t">New page inside</span></div>
+          <div className="menu__item" role="button" onClick={() => createWith({ parent_id: menu.id, is_folder: true })}><Icon name="layers" size={14} /><span className="menu__item-t">New folder inside</span></div>
+          <div className="menu__sep" />
+          <div className="menu__item" role="button" onClick={(e) => { const it = menuItem; setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: it.id, x: r.left, top: r.top, bottom: r.bottom }); }}><Icon name="edit" size={14} /><span className="menu__item-t">Change icon</span></div>
+          <div className="menu__item" role="button" onClick={() => { setRenaming(menu.id); setMenu(null); }}><Icon name="edit" size={14} /><span className="menu__item-t">Rename</span></div>
           {(menuItem.is_folder && menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (
-            <div  role="button" onClick={() => onSetVisibility(menu.id, menuItem.visibility === 'private' ? 'public' : 'private')}>
+            <div className="menu__item" role="button" onClick={() => onSetVisibility(menu.id, menuItem.visibility === 'private' ? 'public' : 'private')}>
               <Icon name={menuItem.visibility === 'private' ? 'globe' : 'eye'} size={14} />
-              <span >{menuItem.visibility === 'private' ? 'Make folder public' : 'Make folder private'}</span>
+              <span className="menu__item-t">{menuItem.visibility === 'private' ? 'Make folder public' : 'Make folder private'}</span>
             </div>
           ) : null}
-          {(menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (<><div  /><div  role="button" onClick={() => onDelete(menu.id)}><Ic d={I.trash} size={14} /><span >Delete</span></div></>) : null}
+          {(menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (<><div className="menu__sep" /><div className="menu__item menu__item--danger" role="button" onClick={() => onDelete(menu.id)}><Icon name="trash" size={14} /><span className="menu__item-t">Delete</span></div></>) : null}
         </Floating>
       ) : null}
 
       {iconPick ? (
-        <Floating anchor={iconPick}  zIndex={250} gap={4} onDismiss={() => setIconPick(null)}>
+        <Floating anchor={iconPick} zIndex={250} gap={4} onDismiss={() => setIconPick(null)}>
           <EmojiPicker onPick={(emoji) => changeIcon(iconPick.id, emoji)} onRemove={() => changeIcon(iconPick.id, '')} onClose={() => setIconPick(null)} />
         </Floating>
       ) : null}
@@ -492,6 +491,6 @@ export default function PagesPage({ onNavigate }) {
           <InitRailPicker onPick={addInitiativePage} busyId={initBusy} />
         </Floating>
       ) : null}
-    </div>
+    </>
   );
 }

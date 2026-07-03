@@ -18,6 +18,13 @@
    field), stats + the table from the product's real initiatives
    (listInitiatives), members from /api/team, sources from the product's
    integrations coverage map.
+
+   ATMOSPHOR PORT: static surfaces use real atmosphor classes
+   (.view/.phead/.ptile-grid/.ptile/.kpis/.tbl/.ladder/.pset-x/.set-x); the
+   catalog rail is atmos-ui SubnavShell/SubnavGroup/SubItem, the New-product
+   flow is an atmos-ui Modal-style dialog with Field/Input/Textarea/Select, and
+   Button/IconButton/Chip/EmptyState/Skeleton/Tabs come from '@/components/atmos-ui'.
+   All data-fetching / state / handlers below are UNCHANGED.
    ========================================================================== */
 
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -86,25 +93,35 @@ function Logo({ slug, name, size = 22 }) {
   const [bad, setBad] = useState(false);
   const icon = BRAND_ICON[slug];
   if (!icon || bad) {
-    return <span  >{(name || slug || '?')[0]?.toUpperCase()}</span>;
+    return (
+      <span className="brand-fallback" style={{ width: size, height: size, fontSize: size * 0.55 }}>
+        {(name || slug || '?')[0]?.toUpperCase()}
+      </span>
+    );
   }
   return (
-    <span  >
-      <></>
+    <span className="brand-ico" style={{ width: size, height: size }}>
+      <img
+        src={`https://api.iconify.design/logos:${icon}.svg`}
+        alt={name || slug}
+        width={size}
+        height={size}
+        onError={() => setBad(true)}
+      />
     </span>
   );
 }
 
 function Avatar({ name, avatar, size = 24 }) {
-  return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name}  />;
+  return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name} style={{ borderRadius: '50%' }} />;
 }
 
 // Health = a neutral status marker with a state dot (success = healthy, warn = at-risk).
 function HealthChip({ product }) {
   const isHealthy = (product.health || 'healthy') === 'healthy';
   return (
-    <span  >
-      <span  />{healthOf(product).label}
+    <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
+      <span className={`dot dot--${isHealthy ? 'success' : 'warn'}`} />{healthOf(product).label}
     </span>
   );
 }
@@ -199,8 +216,13 @@ function ProductArt({ product, kind, banner = false }) {
   }
 
   return (
-    <div  aria-hidden="true">
-      <></>
+    <div className={`ptile__art${banner ? ' ptile__art--banner' : ''}`} aria-hidden="true">
+      <svg viewBox="0 0 300 200" width="100%" height="100%" preserveAspectRatio="xMidYMid slice">
+        {els.map((e) => {
+          const Tag = e.tag;
+          return <Tag key={e.key} {...e.props} />;
+        })}
+      </svg>
     </div>
   );
 }
@@ -315,17 +337,17 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
       <SubnavGroup>Health</SubnavGroup>
       <SubItem
         icon="grid" label="All products" badge={(products || []).length}
-        active={isActive('all')} 
+        active={isActive('all')}
         onClick={() => { setFilter({ type: 'all' }); setSel(null); }}
       />
       <SubItem
         icon="check" label="Healthy" badge={healthyCount}
-        active={isActive('health', 'healthy')} 
+        active={isActive('health', 'healthy')}
         onClick={() => { setFilter({ type: 'health', value: 'healthy' }); setSel(null); }}
       />
       <SubItem
         icon="flag" label="At risk" badge={atRiskCount}
-        active={isActive('health', 'at_risk')} 
+        active={isActive('health', 'at_risk')}
         onClick={() => { setFilter({ type: 'health', value: 'at_risk' }); setSel(null); }}
       />
       {owners.length > 0 && (
@@ -334,7 +356,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
           {owners.map((o) => (
             <SubItem
               key={o.name} avatar={o.name} label={o.name} badge={o.count}
-              active={isActive('owner', o.name)} 
+              active={isActive('owner', o.name)}
               onClick={() => { setFilter({ type: 'owner', value: o.name }); setSel(null); }}
             />
           ))}
@@ -343,111 +365,93 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
     </SubnavShell>
   );
 
-  // ── Command bar (breadcrumb + search + quick-add + bell + theme) — atmos topbar ──
-  const backToGrid = () => { setSel(null); setTab('overview'); };
-  const crumbItems = selected
-    ? [
-        { label: workspaceName || 'Workspace', onClick: (e) => { e.preventDefault(); backToGrid(); } },
-        { label: 'Products', onClick: (e) => { e.preventDefault(); backToGrid(); } },
-        { label: selected.name },
-      ]
-    : [{ label: workspaceName || 'Workspace' }, { label: 'Products' }];
-  const topbar = (
-    <header className="topbar">
-      <Breadcrumb items={crumbItems} />
-      <span  />
-      <Search placeholder="Search or jump to…" aria-label="Search or jump to"  />
-      <IconButton variant="ghost" size="sm" icon="plus" title="Quick add" onClick={() => setModal(true)} />
-      <IconButton variant="ghost" size="sm" icon="bell" title="Notifications" />
-      <IconButton variant="ghost" size="sm" icon={theme === 'dark' ? 'sun' : 'moon'} title="Toggle theme" onClick={onToggleTheme} />
-    </header>
-  );
-
   return (
-    <div >
+    <div className="main">
       {rail}
-      <div >
-        {topbar}
-        <div >
-          <div >
-            {!products ? (
-              <div >{[0, 1, 2, 3, 4].map((i) => (
-                <div key={i} ><div ><Skeleton height="100%"  /></div><div ><Skeleton width="60%" /><Skeleton width="40%" /></div></div>
-              ))}</div>
-            ) : selected ? (
-              <ProductDetail
-                product={selected}
-                code={codeById[selected.id]}
-                artKind={artKindById[selected.id]}
-                stats={statsById[selected.id] || { items: [], sig: 0, avg: 0, ready: 0 }}
-                team={team}
-                tab={tab}
-                onTab={setTab}
-                onBack={() => { setSel(null); setTab('overview'); }}
-                onNavigate={onNavigate}
-                onOpenInitiative={onOpenInitiative}
-                onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
-                onDelete={() => removeProduct(selected)}
-              />
-            ) : (
-              <>
-                <div >
-                  <div >
-                    <div >CATALOG</div>
-                    <h1>Products</h1>
-                    <div >
-                      <span >{products.length}</span><span>product{products.length === 1 ? '' : 's'}</span>
-                      <span>·</span><span>{(inits || []).length} active initiative{(inits || []).length === 1 ? '' : 's'}</span>
-                    </div>
-                  </div>
-                  <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>New product</Button>
+      <div className="view">
+        <div className="view__pad view__pad--wide">
+          {!products ? (
+            <div className="ptile-grid">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="ptile">
+                  <div style={{ height: 128 }}><Skeleton height="100%" /></div>
+                  <div className="ptile__body"><Skeleton width="60%" /><Skeleton width="40%" /></div>
                 </div>
-                {error && <div  role="alert">{error}</div>}
-                {products.length === 0 ? (
-                  <EmptyState icon="grid" title="No products yet">
-                    <p >Add your first product — everything you investigate and ship orbits it.</p>
-                    <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>Add product</Button>
-                  </EmptyState>
-                ) : shown.length === 0 ? (
-                  <EmptyState icon="filter" title="Nothing here">
-                    <p >No products match this filter.</p>
-                    <Button onClick={() => setFilter({ type: 'all' })}>Clear filter</Button>
-                  </EmptyState>
-                ) : (
-                  <div >
-                    {shown.map((p) => {
-                      const st = statsById[p.id] || { items: [], sig: 0, avg: 0 };
-                      return (
-                        <div key={p.id}  role="button" tabIndex={0}
-                          onClick={() => { setSel(p.id); setTab('overview'); }}
-                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSel(p.id); setTab('overview'); } }}>
-                          <div ><ProductArt product={p} kind={artKindById[p.id]} /></div>
-                          <div >
-                            <div >
-                              <div  >
-                                <span >{p.name}</span>
-                                <span ><span >{codeById[p.id]}</span> · {p.area || 'Product area'}</span>
-                              </div>
-                              <HealthChip product={p} />
+              ))}
+            </div>
+          ) : selected ? (
+            <ProductDetail
+              product={selected}
+              code={codeById[selected.id]}
+              artKind={artKindById[selected.id]}
+              stats={statsById[selected.id] || { items: [], sig: 0, avg: 0, ready: 0 }}
+              team={team}
+              tab={tab}
+              onTab={setTab}
+              onBack={() => { setSel(null); setTab('overview'); }}
+              onNavigate={onNavigate}
+              onOpenInitiative={onOpenInitiative}
+              onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
+              onDelete={() => removeProduct(selected)}
+            />
+          ) : (
+            <>
+              <div className="phead">
+                <div className="phead__title">
+                  <div className="eyebrow">CATALOG</div>
+                  <h1>Products</h1>
+                  <div className="phead__sub">
+                    <span className="num">{products.length}</span><span>product{products.length === 1 ? '' : 's'}</span>
+                    <span>·</span><span>{(inits || []).length} active initiative{(inits || []).length === 1 ? '' : 's'}</span>
+                  </div>
+                </div>
+                <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>New product</Button>
+              </div>
+              {error && <div className="banner banner--danger" role="alert">{error}</div>}
+              {products.length === 0 ? (
+                <EmptyState icon="grid" title="No products yet">
+                  <p className="faint">Add your first product — everything you investigate and ship orbits it.</p>
+                  <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>Add product</Button>
+                </EmptyState>
+              ) : shown.length === 0 ? (
+                <EmptyState icon="filter" title="Nothing here">
+                  <p className="faint">No products match this filter.</p>
+                  <Button onClick={() => setFilter({ type: 'all' })}>Clear filter</Button>
+                </EmptyState>
+              ) : (
+                <div className="ptile-grid">
+                  {shown.map((p) => {
+                    const st = statsById[p.id] || { items: [], sig: 0, avg: 0 };
+                    return (
+                      <div key={p.id} className="ptile" role="button" tabIndex={0}
+                        onClick={() => { setSel(p.id); setTab('overview'); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSel(p.id); setTab('overview'); } }}>
+                        <ProductArt product={p} kind={artKindById[p.id]} />
+                        <div className="ptile__body">
+                          <div className="ptile__top">
+                            <div className="col gap1" style={{ minWidth: 0 }}>
+                              <span className="ptile__name">{p.name}</span>
+                              <span className="ptile__tag"><span className="ent-code">{codeById[p.id]}</span> · {p.area || 'Product area'}</span>
                             </div>
-                            <div >
-                              <span >
-                                <Avatar name={p.owner || 'Unassigned'} avatar={(owners.find((o) => o.name === (p.owner || '').trim()) || {}).avatar} size={20} />
-                                <span  >{(p.owner || 'Unassigned').split(' ')[0]}</span>
-                              </span>
-                              <span >
-                                <b >{st.items.length}</b> init · <b >{fmtSig(st.sig)}</b> sig · <b >{st.avg.toFixed(2)}</b>
-                              </span>
-                            </div>
+                            <HealthChip product={p} />
+                          </div>
+                          <div className="ptile__foot">
+                            <span className="row gap2">
+                              <Avatar name={p.owner || 'Unassigned'} avatar={(owners.find((o) => o.name === (p.owner || '').trim()) || {}).avatar} size={20} />
+                              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{(p.owner || 'Unassigned').split(' ')[0]}</span>
+                            </span>
+                            <span className="ptile__stats">
+                              <b className="strong">{st.items.length}</b> init · <b className="strong">{fmtSig(st.sig)}</b> sig · <b className="strong">{st.avg.toFixed(2)}</b>
+                            </span>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -462,23 +466,26 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
 function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack, onNavigate, onOpenInitiative, onProductUpdated, onDelete }) {
   return (
     <>
-      <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} >All products</Button>
-      <div >
-        <div >
-          <div >PRODUCT · {code || 'PRD'}</div>
+      <button className="btn btn--sm btn--ghost" style={{ marginBottom: 14, paddingLeft: 6 }} onClick={onBack}>
+        <Icon name="chevLeft" size={14} />All products
+      </button>
+      <div className="phead">
+        <div className="phead__title">
+          <div className="eyebrow">PRODUCT · {code || 'PRD'}</div>
           <h1>{product.name}</h1>
-          <div >
+          <div className="phead__sub">
             <HealthChip product={product} />
             <span>·</span>
-            <span ><Avatar name={product.owner || 'Unassigned'} size={20} /> owner {product.owner || 'Unassigned'}</span>
+            <span className="row gap2"><Avatar name={product.owner || 'Unassigned'} size={20} /> owner {product.owner || 'Unassigned'}</span>
           </div>
-          {product.description ? <p  >{product.description}</p> : null}
+          {product.description ? (
+            <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 8, maxWidth: 560 }}>{product.description}</p>
+          ) : null}
         </div>
         <Button variant="accent" pill icon="plus" onClick={() => onNavigate && onNavigate('initiatives')}>New initiative</Button>
       </div>
 
       <Tabs
-        
         value={tab}
         onChange={onTab}
         tabs={[{ value: 'overview', label: 'Overview' }, { value: 'settings', label: 'Settings' }]}
@@ -495,10 +502,10 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack
 // atmos `.ladder` — segmented step ladder. Done segments filled ink, the current step accent.
 function Ladder({ idx }) {
   return (
-    <span  aria-hidden="true">
+    <span className="ladder ladder--sm" aria-hidden="true">
       {STAGE_ORDER.map((s, i) => {
         const cls = i < idx ? 'ladder__seg ladder__seg--done' : i === idx ? 'ladder__seg ladder__seg--current' : 'ladder__seg';
-        return <span key={s}  />;
+        return <span key={s} className={cls} />;
       })}
     </span>
   );
@@ -508,28 +515,28 @@ function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
   const list = stats.items;
   return (
     <div>
-      <div >
-        <div ><ProductArt product={product} kind={artKind} banner /></div>
+      <div className="pdetail-hero">
+        <ProductArt product={product} kind={artKind} banner />
       </div>
-      <div  >
-        <div ><span >Active initiatives</span><span >{pad2(list.length)}</span></div>
-        <div ><span >Captured signals</span><span >{fmtSig(stats.sig)}</span></div>
-        <div ><span >Avg confidence</span><span >{stats.avg.toFixed(2)}</span></div>
-        <div ><span >Decision-ready</span><span >{pad2(stats.ready)}</span></div>
+      <div className="kpis" style={{ margin: '18px 0' }}>
+        <div className="kpi"><span className="kpi__l">Active initiatives</span><span className="kpi__v">{pad2(list.length)}</span></div>
+        <div className="kpi"><span className="kpi__l">Captured signals</span><span className="kpi__v kpi__v--accent">{fmtSig(stats.sig)}</span></div>
+        <div className="kpi"><span className="kpi__l">Avg confidence</span><span className="kpi__v">{stats.avg.toFixed(2)}</span></div>
+        <div className="kpi"><span className="kpi__l">Decision-ready</span><span className="kpi__v">{pad2(stats.ready)}</span></div>
       </div>
 
-      <section >
-        <div >
-          <h3 >Initiatives</h3>
-          <span >{list.length}</span>
+      <section className="block">
+        <div className="block__head">
+          <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Initiatives</h3>
+          <span className="tab__count">{list.length}</span>
         </div>
         {list.length === 0 ? (
           <EmptyState icon="rocket" title="No active initiatives for this product yet">
             Run an investigation for this product in chat, then “Generate initiative” — it will appear here.
           </EmptyState>
         ) : (
-          <div >
-            <table >
+          <div className="ini-box">
+            <table className="ini-tbl">
               <tbody>
                 {list.map((it) => {
                   const stageIdx = Math.max(0, STAGE_ORDER.indexOf(it.stage));
@@ -537,19 +544,21 @@ function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
                   const c = confPct(it);
                   const isProblem = String(it.type || '').toLowerCase() === 'problem';
                   return (
-                    <tr key={it.id}  onClick={() => onOpenInitiative && onOpenInitiative(it.id)}>
+                    <tr key={it.id} style={{ cursor: 'pointer' }} onClick={() => onOpenInitiative && onOpenInitiative(it.id)}>
                       <td>
-                        <div >
-                          <span >{it.name}</span>
-                          <span >
-                            <span  />
+                        <div className="ini-name">
+                          <span className="ini-name__t">{it.name}</span>
+                          <span className="ini-name__m">
+                            <span className={`dot dot--${isProblem ? 'danger' : 'info'}`} />
                             {it.type || 'Initiative'} · {stg.label}
                           </span>
                         </div>
                       </td>
-                      <td ><Ladder idx={stageIdx} /></td>
-                      <td  >
-                        <span >{(c / 100).toFixed(2)}</span>
+                      <td style={{ width: 110 }}><Ladder idx={stageIdx} /></td>
+                      <td className="td-right" style={{ width: 84 }}>
+                        <span className={`ini-conf__n ${c >= 70 ? 'ini-conf__n--ready' : c < 50 ? 'ini-conf__n--low' : ''}`}>
+                          {(c / 100).toFixed(2)}
+                        </span>
                       </td>
                     </tr>
                   );
@@ -565,7 +574,12 @@ function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
 
 /* ── Settings — feature nav (General · Signal sources · Members · Danger) + panes ── */
 function PaneHead({ title, sub }) {
-  return <div ><h2>{title}</h2>{sub && <p  >{sub}</p>}</div>;
+  return (
+    <div className="pset-head">
+      <h2>{title}</h2>
+      {sub && <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 4, maxWidth: 580, lineHeight: 1.5 }}>{sub}</p>}
+    </div>
+  );
 }
 
 function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdated }) {
@@ -578,22 +592,22 @@ function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdat
     { value: 'danger',  label: 'Danger zone',    icon: 'flag',     danger: true },
   ];
   return (
-    <div >
-      <nav >
-        <div >Product settings</div>
+    <div className="psettings">
+      <nav className="pset-nav">
+        <div className="pset-nav__group">Product settings</div>
         {PANES.map((p) => (
           <button
             key={p.value}
-            
+            className={`pset-item${pane === p.value ? ' pset-item--active' : ''}${p.danger ? ' pset-item--danger' : ''}`}
             onClick={() => setPane(p.value)}
           >
             <Icon name={p.icon} size={16} />
-            <span >{p.label}</span>
-            {p.badge != null ? <span >{p.badge}</span> : null}
+            <span className="pset-item__t">{p.label}</span>
+            {p.badge != null ? <span className="pset-item__badge">{p.badge}</span> : null}
           </button>
         ))}
       </nav>
-      <div >
+      <div className="pset-main">
         {pane === 'general'   && <GeneralPane product={product} code={code} team={team} onProductUpdated={onProductUpdated} />}
         {pane === 'sources'   && <SourcesPane product={product} onNavigate={onNavigate} />}
         {pane === 'members'   && <MembersPane product={product} team={team} onNavigate={onNavigate} />}
@@ -638,49 +652,49 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
   };
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHead title="General" sub="Identity and ownership for this product. Renaming it updates everywhere it’s referenced." />
-      <div >
-        <div ><h3 >Details</h3></div>
+      <div className="set-sec">
+        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Details</h3></div>
         <Field label="Product name">
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <div  >
-          <Field label="Owner" >
+        <div className="row gap3" style={{ marginTop: 12 }}>
+          <Field label="Owner" className="grow">
             {ownerOpts.length
-              ? <Select value={owner} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner"  />
+              ? <Select value={owner} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner" />
               : <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Alberto Ruiz" />}
           </Field>
-          <Field label="Health" >
-            <Select value={health} onChange={setHealth} aria-label="Health" 
+          <Field label="Health" className="grow">
+            <Select value={health} onChange={setHealth} aria-label="Health"
               options={[{ value: 'healthy', label: 'Healthy', dot: 'var(--success)' }, { value: 'at_risk', label: 'At risk', dot: 'var(--warn)' }]} />
           </Field>
         </div>
-        <div  >
-          <Field label="Area" >
+        <div className="row gap3" style={{ marginTop: 12 }}>
+          <Field label="Area" className="grow">
             <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
           </Field>
-          <Field label="Status" >
-            <Select value={status} onChange={setStatus} aria-label="Status" 
+          <Field label="Status" className="grow">
+            <Select value={status} onChange={setStatus} aria-label="Status"
               options={Object.entries(PRODUCT_STATUS).map(([k, v]) => ({ value: k, label: v.label }))} />
           </Field>
         </div>
-        <Field label="Color" >
-          <div >
+        <Field label="Color">
+          <div className="row gap2" style={{ marginTop: 2 }}>
             {SWATCHES.map((c) => (
-              <button type="button" key={c} 
-                 onClick={() => setColor(c)} aria-label={`Color ${c}`}>
-                {color === c && <Icon name="check" size={14}  />}
+              <button type="button" key={c} className="swatch" style={{ background: c }}
+                onClick={() => setColor(c)} aria-label={`Color ${c}`}>
+                {color === c && <Icon name="check" size={14} style={{ color: '#fff' }} />}
               </button>
             ))}
           </div>
         </Field>
-        <Field label="Description" >
+        <Field label="Description">
           <Textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" />
         </Field>
-        {err && <div  role="alert">{err}</div>}
-        <div  >
-          <span  >{code}</span>
+        {err && <div className="banner banner--danger" role="alert">{err}</div>}
+        <div className="row between" style={{ marginTop: 16, alignItems: 'center' }}>
+          <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{code}</span>
           <Button variant="accent" pill icon={saved ? 'check' : undefined} onClick={save} disabled={busy || !name.trim()}>
             {busy ? 'Saving…' : saved ? 'Saved' : 'Save changes'}
           </Button>
@@ -693,25 +707,25 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
 function SourcesPane({ product, onNavigate }) {
   const entries = Object.entries(product.integrations || {}); // [slug, 'enabled'|'disabled']
   return (
-    <div >
+    <div className="col gap4">
       <PaneHead title="Signal sources" sub="Connected integrations feeding signals into this product. Coverage is managed on each integration." />
-      <div >
-        <div ><h3 >Connected</h3></div>
+      <div className="set-sec">
+        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Connected</h3></div>
         {entries.length === 0 ? (
-          <div  >No integrations cover this product yet.</div>
+          <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '10px 0' }}>No integrations cover this product yet.</div>
         ) : entries.map(([slug, stv]) => (
-          <div key={slug} >
-            <div  >
-              <span ><Logo slug={slug} name={INT_NAME[slug]} size={20} /></span>
-              <div  >
-                <span  >{INT_NAME[slug] || slug}</span>
-                <span  >{stv === 'enabled' ? 'Feeding signals' : 'Paused'}</span>
+          <div className="set-row" key={slug}>
+            <div className="row gap3" style={{ minWidth: 0 }}>
+              <span style={{ flex: 'none' }}><Logo slug={slug} name={INT_NAME[slug]} size={20} /></span>
+              <div className="col gap1" style={{ minWidth: 0 }}>
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{INT_NAME[slug] || slug}</span>
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{stv === 'enabled' ? 'Feeding signals' : 'Paused'}</span>
               </div>
             </div>
-            <span >{stv === 'enabled' ? 'Enabled' : 'Disabled'}</span>
+            <span className="chip">{stv === 'enabled' ? 'Enabled' : 'Disabled'}</span>
           </div>
         ))}
-        <div >
+        <div style={{ marginTop: 14 }}>
           <Button pill icon="plus" onClick={() => onNavigate && onNavigate('integrations')}>Connect source</Button>
         </div>
       </div>
@@ -723,37 +737,37 @@ function MembersPane({ product, team, onNavigate }) {
   const ownerName = (product.owner || '').trim().toLowerCase();
   const rest = (team || []).filter((m) => (m.name || '').trim().toLowerCase() !== ownerName);
   return (
-    <div >
+    <div className="col gap4">
       <PaneHead title="Members" sub="People with access to this product — its owner and the workspace team." />
-      <div >
-        <div ><h3 >Team</h3></div>
+      <div className="set-sec">
+        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Team</h3></div>
         {product.owner ? (
-          <div >
-            <div  >
+          <div className="set-row">
+            <div className="row gap3" style={{ minWidth: 0 }}>
               <Avatar name={product.owner} size={30} />
-              <div  >
-                <span  >{product.owner}</span>
-                <span  >Product owner</span>
+              <div className="col gap1" style={{ minWidth: 0 }}>
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{product.owner}</span>
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Product owner</span>
               </div>
             </div>
-            <span >Owner</span>
+            <span className="chip">Owner</span>
           </div>
         ) : null}
         {team === null ? (
-          <div  >Loading team…</div>
+          <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '10px 0' }}>Loading team…</div>
         ) : rest.map((m) => (
-          <div key={m.user_id} >
-            <div  >
+          <div key={m.user_id} className="set-row">
+            <div className="row gap3" style={{ minWidth: 0 }}>
               <Avatar name={m.name} avatar={m.avatar} size={30} />
-              <div  >
-                <span  >{m.name}{m.is_me ? ' (you)' : ''}</span>
-                <span  >{m.email}</span>
+              <div className="col gap1" style={{ minWidth: 0 }}>
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{m.name}{m.is_me ? ' (you)' : ''}</span>
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{m.email}</span>
               </div>
             </div>
-            <span >{roleLabel(m.role)}</span>
+            <span className="chip">{roleLabel(m.role)}</span>
           </div>
         ))}
-        <div >
+        <div style={{ marginTop: 14 }}>
           <Button pill icon="users" onClick={() => onNavigate && onNavigate('team')}>Add member</Button>
         </div>
       </div>
@@ -763,15 +777,17 @@ function MembersPane({ product, team, onNavigate }) {
 
 function DangerPane({ product, onDelete }) {
   return (
-    <div >
+    <div className="col gap4">
       <PaneHead title="Danger zone" sub="Irreversible actions for this product." />
-      <div >
-        <div  >
-          <div  >
-            <span  >Delete product</span>
-            <span  >Removes {product.name} from the catalog. Linked initiatives are unlinked. This can’t be undone.</span>
+      <div className="card card--danger card--pad">
+        <div className="row between" style={{ alignItems: 'center', gap: 16 }}>
+          <div className="col gap1" style={{ minWidth: 0 }}>
+            <span className="strong" style={{ color: 'var(--danger)' }}>Delete product</span>
+            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
+              Removes {product.name} from the catalog. Linked initiatives are unlinked. This can’t be undone.
+            </span>
           </div>
-          <Button variant="danger" pill icon="trash" onClick={onDelete} >Delete product</Button>
+          <Button variant="danger" pill icon="trash" style={{ flex: 'none' }} onClick={onDelete}>Delete product</Button>
         </div>
       </div>
     </div>
@@ -803,54 +819,52 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
   };
 
   // Self-contained atmos modal (`.scrim` + `.modal`, both position:fixed, sharp corners).
-  // Rendered inline inside the `.atmos-ui` scope so the design-system styles apply without
-  // requiring an AtmosProvider host (this section mounts outside one in production).
   return (
     <>
-      <div  onClick={onClose} role="presentation" />
-      <div  role="dialog" aria-modal="true" aria-label="Add a product">
-        <div >
+      <div className="scrim" onClick={onClose} role="presentation" />
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Add a product">
+        <div className="modal__head">
           <div>
-            <div  >NEW PRODUCT</div>
-            <h2 >Add a product</h2>
+            <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>NEW PRODUCT</div>
+            <h2 style={{ fontSize: 21 }}>Add a product</h2>
           </div>
           <IconButton icon="x" variant="ghost" onClick={onClose} aria-label="Close" />
         </div>
-        <form  onSubmit={submit}>
+        <form className="modal__body col gap4" onSubmit={submit}>
           <Field label="Product name">
             <Input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Subscriptions" />
           </Field>
-          <div  >
-            <Field label="Owner" >
+          <div className="row gap3">
+            <Field label="Owner" className="grow">
               {ownerOpts.length
-                ? <Select value={owner || ownerOpts[0]?.value} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner"  />
+                ? <Select value={owner || ownerOpts[0]?.value} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner" />
                 : <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Alberto Ruiz" />}
             </Field>
-            <Field label="Health" >
-              <Select value={health} onChange={setHealth} aria-label="Health" 
+            <Field label="Health" className="grow">
+              <Select value={health} onChange={setHealth} aria-label="Health"
                 options={[{ value: 'healthy', label: 'Healthy', dot: 'var(--success)' }, { value: 'at_risk', label: 'At risk', dot: 'var(--warn)' }]} />
             </Field>
           </div>
-          <div  >
-            <Field label="Area" >
+          <div className="row gap3">
+            <Field label="Area" className="grow">
               <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
             </Field>
-            <Field label="Color" >
-              <div >
+            <Field label="Color" className="grow">
+              <div className="row gap2" style={{ marginTop: 2 }}>
                 {SWATCHES.map((c) => (
-                  <button type="button" key={c} 
-                     onClick={() => setColor(c)} aria-label={`Color ${c}`}>
-                    {color === c && <Icon name="check" size={14}  />}
+                  <button type="button" key={c} className="swatch" style={{ background: c }}
+                    onClick={() => setColor(c)} aria-label={`Color ${c}`}>
+                    {color === c && <Icon name="check" size={14} style={{ color: '#fff' }} />}
                   </button>
                 ))}
               </div>
             </Field>
           </div>
-          <Field label="Description" >
+          <Field label="Description">
             <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" />
           </Field>
-          {error && <div  role="alert" >{error}</div>}
-          <div >
+          {error && <div className="banner banner--danger" role="alert" style={{ marginTop: -4 }}>{error}</div>}
+          <div className="modal__foot" style={{ padding: 0, border: 'none' }}>
             <Button type="button" onClick={onClose} disabled={busy}>Cancel</Button>
             <Button type="submit" variant="accent" pill disabled={!name.trim() || busy}>
               {busy ? 'Saving…' : 'Add product'}

@@ -29,20 +29,20 @@ export default function ChatNav({
     const hasUnread = (u.unread || 0) > 0 && !isActive;
     const p = previews[key];
     return (
-      <div key={c.id} 
+      <div key={c.id} className={`lc-row${isActive ? ' lc-row--active' : ''}${hasUnread ? ' lc-row--unread' : ''}`}
         onClick={() => onSelectChannel(c)}>
-        <span ><ChannelTile channel={c} /></span>
-        <span >
-          <span >
-            <span >{c.name}</span>
-            <span >{fmtShort(p ? p.created_at : c.last_message_at)}</span>
+        <span className="lc-row__av"><ChannelTile channel={c} /></span>
+        <span className="lc-row__main">
+          <span className="lc-row__top">
+            <span className="lc-row__name">{c.name}</span>
+            <span className="lc-row__time">{fmtShort(p ? p.created_at : c.last_message_at)}</span>
           </span>
-          <span >{previewLine(p, rosterMap, true)}</span>
+          <span className="lc-row__last">{previewLine(p, rosterMap, true)}</span>
         </span>
-        {hasUnread && <Badge accent >{u.unread > 99 ? '99+' : u.unread}</Badge>}
+        {hasUnread && <Badge accent>{u.unread > 99 ? '99+' : u.unread}</Badge>}
         {isAdmin && (
-          <span  onClick={(e) => e.stopPropagation()}>
-            <IconButton variant="ghost" size="sm"  title="Delete channel"
+          <span onClick={(e) => e.stopPropagation()}>
+            <IconButton variant="ghost" size="sm" title="Delete channel"
               icon={<Icon name="trash" size={14} />}
               onClick={async () => {
                 if (await confirmDialog(`Delete #${c.name}? All its messages are removed.`, { title: 'Delete channel', confirmLabel: 'Delete', danger: true })) onDeleteChannel(c.id);
@@ -64,20 +64,20 @@ export default function ChatNav({
     const status = peer ? (presence[peer] || 'offline') : null;
     const p = previews[key];
     return (
-      <div key={r.id} 
+      <div key={r.id} className={`lc-row${isActive ? ' lc-row--active' : ''}${hasUnread ? ' lc-row--unread' : ''}`}
         onClick={() => onSelectRoom(r)}>
-        <span >
+        <span className="lc-row__av">
           <Avatar name={title} id={r.id} avatar={peerU.avatar} seed={peerU.email || title} size={30}
             status={r.kind === 'dm' ? status : undefined} group={r.kind === 'group'} />
         </span>
-        <span >
-          <span >
-            <span >{title}</span>
-            <span >{fmtShort(p ? p.created_at : r.last_message_at)}</span>
+        <span className="lc-row__main">
+          <span className="lc-row__top">
+            <span className="lc-row__name">{title}</span>
+            <span className="lc-row__time">{fmtShort(p ? p.created_at : r.last_message_at)}</span>
           </span>
-          <span >{previewLine(p, rosterMap, r.kind === 'group')}</span>
+          <span className="lc-row__last">{previewLine(p, rosterMap, r.kind === 'group')}</span>
         </span>
-        {hasUnread && <Badge accent >{u.unread > 99 ? '99+' : u.unread}</Badge>}
+        {hasUnread && <Badge accent>{u.unread > 99 ? '99+' : u.unread}</Badge>}
       </div>
     );
   };
@@ -91,19 +91,19 @@ export default function ChatNav({
   const fresh = Object.values(rosterMap).filter((x) => x.id && x.id !== me && !roomPeerIds.has(x.id));
 
   return (
-    <div >
-      <div >
-        <div >
-          <span >{workspaceName || 'Team'}</span>
-          <span >Live chat</span>
+    <div className="subnav subnav--lc" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div className="subnav__head">
+        <div className="subnav__title">
+          <span className="subnav__sub">{(workspaceName || 'Team').toUpperCase()}</span>
+          <span className="subnav__t">Live chat</span>
         </div>
-        <div >
-          {isAdmin && <IconButton variant="ghost" size="sm"  title="New channel" icon={<Icon name="hashplus" size={16} />} onClick={() => onCreateChannel()} />}
-          <IconButton variant="ghost" size="sm"  title="New message" icon={<Icon name="compose" size={16} />} onClick={onNewConversation} />
+        <div className="row gap1">
+          {isAdmin && <IconButton variant="ghost" size="sm" title="New channel" icon={<Icon name="hashplus" size={16} />} onClick={() => onCreateChannel()} />}
+          <IconButton variant="ghost" size="sm" title="New message" icon={<Icon name="compose" size={16} />} onClick={onNewConversation} />
         </div>
       </div>
-      <div >
-        <div >Channels</div>
+      <div className="subnav__body">
+        <div className="subnav__group">Channels</div>
         {uncategorized.map(ChannelRow)}
         {categories.map((cat) => {
           const list = byCat(cat.id);
@@ -111,31 +111,31 @@ export default function ChatNav({
           const isCol = collapsed.has(cat.id);
           return (
             <div key={cat.id}>
-              <div  onClick={() => toggle(cat.id)}>
-                <Icon name="chevron" size={11}  />
+              <div className="subnav__group" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }} onClick={() => toggle(cat.id)}>
+                <Icon name="chevron" size={11} style={{ transform: isCol ? 'rotate(-90deg)' : 'none' }} />
                 {cat.name}
               </div>
               {(isCol ? list.filter((c) => (unread[`channel:${c.id}`] || {}).unread > 0 || activeKey === `channel:${c.id}`) : list).map(ChannelRow)}
             </div>
           );
         })}
-        {!channels.length && <div >No channels yet{isAdmin ? ' — create one with the # button above.' : '.'}</div>}
+        {!channels.length && <div className="faint" style={{ padding: '4px 16px', fontSize: 'var(--t-xs)' }}>No channels yet{isAdmin ? ' — create one with the # button above.' : '.'}</div>}
 
-        <div  >Direct messages</div>
+        <div className="subnav__group">Direct messages</div>
         {(rooms || []).map(RoomRow)}
-        {!rooms.length && <div >No conversations yet — message a teammate below.</div>}
+        {!rooms.length && <div className="faint" style={{ padding: '4px 16px', fontSize: 'var(--t-xs)' }}>No conversations yet — message a teammate below.</div>}
 
         {fresh.length > 0 && (
           <>
-            <div  >Teammates</div>
+            <div className="subnav__group">Teammates</div>
             {fresh.map((u) => (
-              <div key={u.id}  onClick={() => onSelectRoom({ _peer: u.id })}>
-                <span >
+              <div key={u.id} className="lc-row" onClick={() => onSelectRoom({ _peer: u.id })}>
+                <span className="lc-row__av">
                   <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} status={presence[u.id] || 'offline'} />
                 </span>
-                <span >
-                  <span ><span >{u.name}</span></span>
-                  <span >Start a conversation</span>
+                <span className="lc-row__main">
+                  <span className="lc-row__top"><span className="lc-row__name">{u.name}</span></span>
+                  <span className="lc-row__last">Start a conversation</span>
                 </span>
               </div>
             ))}

@@ -51,33 +51,33 @@ function itemStr(x) {
 function Field({ label, value }) {
   let body;
   if (value == null || value === '') {
-    body = <span ></span>;
+    body = <span className="faint">—</span>;
   } else if (Array.isArray(value)) {
     body = value.length
-      ? <div >{value.map((x, i) => <span  key={i}>{itemStr(x)}</span>)}</div>
-      : <span >none</span>;
+      ? <div className="row wrap gap1">{value.map((x, i) => <span className="chip chip--mono" key={i}>{itemStr(x)}</span>)}</div>
+      : <span className="faint">none</span>;
   } else if (typeof value === 'object') {
     const entries = Object.entries(value);
     const deep = entries.some(([, v]) => v && typeof v === 'object' && !Array.isArray(v));
     body = deep
-      ? <pre >{JSON.stringify(value, null, 2)}</pre>
-      : <div >{entries.map(([k, v]) => <Field key={k} label={k} value={v} />)}</div>;
+      ? <pre className="ig-trace__pre">{JSON.stringify(value, null, 2)}</pre>
+      : <div className="col gap1">{entries.map(([k, v]) => <Field key={k} label={k} value={v} />)}</div>;
   } else {
-    body = <div >{String(value)}</div>;
+    body = <div className="mono" style={{ fontSize: 'var(--t-sm)' }}>{String(value)}</div>;
   }
-  return <div ><span >{label}</span><div >{body}</div></div>;
+  return <div className="ig-trace__field"><span className="faint mono" style={{ fontSize: 'var(--t-micro)' }}>{label}</span><div>{body}</div></div>;
 }
 
 function StageCard({ stage, last }) {
   return (
-    <div >
-      <div >
-        <div >{stage.title}</div>
+    <div className="ig-trace__stage">
+      <div className="card card--pad">
+        <div className="strong" style={{ marginBottom: 8 }}>{stage.title}</div>
         <Field label="in" value={stage.input} />
         <Field label="out" value={stage.output} />
-        {stage.note && <div >{stage.note}</div>}
+        {stage.note && <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 6 }}>{stage.note}</div>}
       </div>
-      {!last && <div >feeds the next stage ↓</div>}
+      {!last && <div className="faint mono" style={{ fontSize: 'var(--t-micro)', textAlign: 'center', margin: '4px 0' }}>feeds the next stage ↓</div>}
     </div>
   );
 }
@@ -144,10 +144,10 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
   ];
 
   return (
-    <div >
-      <div >
-        <span >{tab === 'brain' ? 'RUN AI BRAIN' : 'INTEGRATIONS'}</span>
-        <div >
+    <div className="view">
+      <div className="phead" style={{ padding: '18px 24px', borderBottom: '1px solid var(--hairline)', marginBottom: 0 }}>
+        <span className="eyebrow">{tab === 'brain' ? 'RUN AI BRAIN' : 'INTEGRATIONS'}</span>
+        <div className="phead__actions row gap2">
           {tab === 'connect' ? (
             <Button variant="accent" pill size="sm" icon="bolt" onClick={() => setTab('brain')}>Run AI Brain</Button>
           ) : (
@@ -159,87 +159,87 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
         </div>
       </div>
 
-      <div >
+      <div>
         {tab === 'connect' && (
-          <div >
+          <div>
             <IntegrationConnect />
           </div>
         )}
         {tab === 'brain' && (
-        <div >
-          <div >
-            <div >
-              <span >WRITE PATH · KNOWLEDGE GRAPH</span>
+        <div className="view__pad view__pad--wide fade-in" style={{ maxWidth: 1100 }}>
+          <div className="phead">
+            <div className="phead__title">
+              <span className="eyebrow">WRITE PATH · KNOWLEDGE GRAPH</span>
               <h1>Run the AI Brain</h1>
-              <p  >
-                The complete write path over <strong >{fmt(data?.total_raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
+              <p className="faint" style={{ maxWidth: 640, lineHeight: 1.6, marginTop: 6 }}>
+                The complete write path over <strong className="strong">{fmt(data?.total_raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
               </p>
             </div>
-            <div  >
+            <div className="col gap1" style={{ alignItems: 'flex-end' }}>
               <Button variant="accent" pill onClick={onRun} disabled={running} icon={running ? <Spinner size={14} /> : 'bolt'}>
                 {running ? 'Running…' : 'Run AI Brain'}
               </Button>
-              <span  >15 stages · a few minutes</span>
+              <span className="faint mono" style={{ fontSize: 'var(--t-micro)' }}>15 stages · a few minutes</span>
             </div>
           </div>
 
-          <div >
+          <div className="kpis" style={{ marginBottom: 18 }}>
             {stats.map((s) => (
-              <div key={s.label} >
-                <span >{s.label}</span>
-                <span >{fmt(s.value)}</span>
+              <div className="kpi" key={s.label}>
+                <span className="kpi__l">{s.label}</span>
+                <span className={`kpi__v${s.accent ? ' kpi__v--accent' : ''}`}>{fmt(s.value)}</span>
               </div>
             ))}
           </div>
 
           {error && (
-            <div ><span >⚠️</span>{error}</div>
+            <div className="callout callout--danger" style={{ marginBottom: 16 }}><span>⚠️</span>{error}</div>
           )}
 
           {status?.stages?.length > 0 && (
-            <div  >
-              <div  >
+            <div className="block">
+              <div className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 10 }}>
                 {status.running ? 'Pipeline running…' : status.error ? 'Pipeline failed' : 'Pipeline complete'}
                 {counts.raw != null && (
-                  <> {' · '}raw <strong >{fmt(counts.raw)}</strong> → dedup index <strong >{fmt(counts.dedup_index)}</strong> → clean <strong >{fmt(counts.signal_clean)}</strong> ({fmt(counts.duplicates)} dups)</>
+                  <> {' · '}raw <strong className="strong">{fmt(counts.raw)}</strong> → dedup index <strong className="strong">{fmt(counts.dedup_index)}</strong> → clean <strong className="strong">{fmt(counts.signal_clean)}</strong> ({fmt(counts.duplicates)} dups)</>
                 )}
               </div>
-              <div >
+              <div className="col gap1">
                 {status.stages.map((s, i) => (
-                  <div key={s.id}  >
-                    <span  >
+                  <div key={s.id} className="row gap2" style={{ padding: '7px 0', borderBottom: '1px solid var(--hairline)' }}>
+                    <span className="row center" style={{ width: 20 }}>
                       {s.status === 'running' ? <Spinner size={13} />
-                        : s.status === 'done' ? <Icon name="check" size={14}  />
-                        : s.status === 'failed' ? <Icon name="x" size={14} />
-                        : <span  >{i + 1}</span>}
+                        : s.status === 'done' ? <Icon name="check" size={14} style={{ color: 'var(--success)' }} />
+                        : s.status === 'failed' ? <Icon name="x" size={14} style={{ color: 'var(--danger)' }} />
+                        : <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{i + 1}</span>}
                     </span>
-                    <span  >{s.label}</span>
-                    <span  >{summarize(s)}</span>
+                    <span className="strong" style={{ fontSize: 'var(--t-sm)', minWidth: 160 }}>{s.label}</span>
+                    <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{summarize(s)}</span>
                   </div>
                 ))}
               </div>
-              {status.error && <div  ><span >⚠️</span>{status.error}</div>}
+              {status.error && <div className="callout callout--danger" style={{ marginTop: 10 }}><span>⚠️</span>{status.error}</div>}
             </div>
           )}
 
           {trace?.stages?.length > 0 && (
-            <div >
-              <div >
+            <div className="block">
+              <div className="row between" style={{ marginBottom: 10, alignItems: 'flex-start' }}>
                 <div>
-                  <div  >DATA-FLOW WALKTHROUGH</div>
-                  <div  >Watch one record flow through the brain</div>
-                  <div  >A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
+                  <div className="eyebrow">DATA-FLOW WALKTHROUGH</div>
+                  <div className="strong" style={{ margin: '4px 0 2px' }}>Watch one record flow through the brain</div>
+                  <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
                 </div>
                 <Button size="sm" icon={traceLoading ? <Spinner size={13} /> : 'refresh'} onClick={rollTrace} disabled={traceLoading}>
                   {traceLoading ? 'Picking…' : 'Another example'}
                 </Button>
               </div>
-              <div  >
-                <span ><BrandLogo name={trace.integration} size={18} /><span >{trace.integration}</span></span>
+              <div className="row gap2" style={{ marginBottom: 12, alignItems: 'center' }}>
+                <span className="row gap1" style={{ alignItems: 'center' }}><BrandLogo name={trace.integration} size={18} /><span className="strong">{trace.integration}</span></span>
                 <Chip mono>route {trace.route}</Chip>
-                <span  >{trace.label}</span>
+                <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{trace.label}</span>
               </div>
-              <div >
+              <div className="col gap1">
                 {trace.stages.map((s, i) => (
                   <StageCard key={s.key} stage={s} last={i === trace.stages.length - 1} />
                 ))}
@@ -247,21 +247,21 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
             </div>
           )}
 
-          <div  >
-            <span >SOURCES</span>
-            <span  >{(data?.integrations?.length ?? 18)} integrations · raw payloads</span>
+          <div className="block__head row between" style={{ marginTop: 20, marginBottom: 12 }}>
+            <span className="eyebrow">SOURCES</span>
+            <span className="faint mono" style={{ fontSize: 'var(--t-micro)' }}>{(data?.integrations?.length ?? 18)} integrations · raw payloads</span>
           </div>
-          <div >
+          <div className="ig-grid">
             {(data?.integrations || []).map((i) => (
-              <div key={i.slug}  >
-                <span >
+              <div key={i.slug} className="card card--pad row between" style={{ alignItems: 'center' }}>
+                <span className="row gap2" style={{ alignItems: 'center' }}>
                   <BrandLogo name={i.slug} size={34} />
-                  <span >
-                    <span  >{i.slug}</span>
-                    <span  >{fmt(i.raw_count)} records</span>
+                  <span className="col gap1">
+                    <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{i.slug}</span>
+                    <span className="faint mono" style={{ fontSize: 'var(--t-micro)' }}>{fmt(i.raw_count)} records</span>
                   </span>
                 </span>
-                <span  title="Synced" />
+                <span className="dot dot--success" title="Synced" />
               </div>
             ))}
           </div>

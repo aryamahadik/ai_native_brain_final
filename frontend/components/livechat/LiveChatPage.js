@@ -496,11 +496,11 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   }, [typing, view]);
   const activeKey = view ? `${view.kind === 'room' ? 'room' : 'channel'}:${view.id}` : null;
 
-  if (error) return <div ><div ><EmptyState icon="bell" title="Chat unavailable">{error}</EmptyState></div></div>;
-  if (!boot) return <div ><div ><Spinner size={22} /></div></div>;
+  if (error) return <div className="lc"><div className="lc__main"><EmptyState icon="bell" title="Chat unavailable">{error}</EmptyState></div></div>;
+  if (!boot) return <div className="lc"><div className="lc__main" style={{ alignItems: 'center', justifyContent: 'center' }}><Spinner size={22} /></div></div>;
 
   return (
-    <div >
+    <div className="lc">
       <ChatNav workspaceName={wsName} categories={categories} channels={channels} rooms={rooms}
         previews={previews} unread={unread} presence={presence} rosterMap={rosterMap} me={me}
         activeKey={activeKey} isAdmin={isAdmin}
@@ -511,29 +511,29 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         onDeleteChannel={onDeleteChannel} />
 
       {/* main */}
-      <div >
-        {view ? (
-          <div >
-            <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
-              isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
-              channels={channels} initiatives={initiatives} hasMore={hasMore} loadingMore={loadingMore}
-              newFromSeq={view.newFromSeq || 0}
-              onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}
-              onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
-              onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={onOpenProfile}
-              onToggleRail={() => setRailOpen((o) => !o)} railOpen={railOpen} onJumpTo={onJumpTo} />
-            {railOpen && (
-              <DetailsRail view={view} rosterMap={rosterMap} presence={presence} me={me} isAdmin={isAdmin}
-                roster={boot.roster} tick={railTick}
-                onClose={() => setRailOpen(false)} onJumpTo={onJumpTo} onOpenProfile={onOpenProfile}
-                onOpenImage={setLightbox} onChannelUpdated={onChannelUpdated} onRoomUpdated={onRoomUpdated}
-                onLeaveRoom={onLeaveRoom} />
-            )}
-          </div>
-        ) : (
-          <div ><EmptyState icon="inbox" title="No conversation open">Pick a channel or start a DM.</EmptyState></div>
-        )}
-      </div>
+      {view ? (
+        <>
+          <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
+            isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
+            channels={channels} initiatives={initiatives} hasMore={hasMore} loadingMore={loadingMore}
+            newFromSeq={view.newFromSeq || 0}
+            onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}
+            onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
+            onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={onOpenProfile}
+            onToggleRail={() => setRailOpen((o) => !o)} railOpen={railOpen} onJumpTo={onJumpTo} />
+          {railOpen && (
+            <DetailsRail view={view} rosterMap={rosterMap} presence={presence} me={me} isAdmin={isAdmin}
+              roster={boot.roster} tick={railTick}
+              onClose={() => setRailOpen(false)} onJumpTo={onJumpTo} onOpenProfile={onOpenProfile}
+              onOpenImage={setLightbox} onChannelUpdated={onChannelUpdated} onRoomUpdated={onRoomUpdated}
+              onLeaveRoom={onLeaveRoom} />
+          )}
+        </>
+      ) : (
+        <div className="lc__main" style={{ alignItems: 'center', justifyContent: 'center' }}>
+          <EmptyState icon="inbox" title="No conversation open">Pick a channel or start a DM.</EmptyState>
+        </div>
+      )}
 
       {/* modals */}
       {modal?.kind === 'channel' && (
@@ -549,8 +549,8 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
 
       {/* lightbox */}
       {lightbox && (
-        <div   onClick={() => setLightbox(null)}>
-          <></>
+        <div className="scrim" style={{ zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="" style={{ maxWidth: '90vw', maxHeight: '90vh', objectFit: 'contain', borderRadius: 'var(--r)' }} onClick={(e) => e.stopPropagation()} />
         </div>
       )}
     </div>

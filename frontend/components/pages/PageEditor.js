@@ -181,8 +181,9 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
   };
   const color = block.color && COLOR_HEX[block.color];
   return (
-    <div ref={ref}  contentEditable={!locked} suppressContentEditableWarning spellCheck
-      data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} role="textbox" 
+    <div ref={ref} className="doc-editable" contentEditable={!locked} suppressContentEditableWarning spellCheck
+      data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} role="textbox"
+      style={{ outline: 'none', color: color || undefined }}
       onInput={locked ? undefined : onInput} onKeyDown={locked ? undefined : onKeyDown} onMouseUp={locked ? undefined : () => onSelToolbar(block.id, ref.current)}
       onBlur={() => { onSlash(null); if (onMention) setTimeout(() => onMention(null), 120); }} />
   );
@@ -206,19 +207,19 @@ function EditableTable({ block, onChange }) {
     onChange(block.id, { type: 'database', dbtitle: block.dbtitle || '', view: 'table', props, rows: drows, header: undefined });
   };
   return (
-    <div >
-      <table >
+    <div className="col gap2" style={{ margin: '6px 0' }}>
+      <table className="tbl tbl--card">
         <thead><tr>
-          {header.map((h, ci) => (<th key={ci}><input value={h} placeholder={`Col ${ci + 1}`} onChange={(e) => setHeader(ci, e.target.value)} />{cols > 1 && <button  title="Delete column" onClick={() => delCol(ci)}>×</button>}</th>))}
-          <th ><button title="Add column" onClick={addCol}>+</button></th>
+          {header.map((h, ci) => (<th key={ci} style={{ position: 'relative' }}><input className="input" style={{ height: 28, fontSize: 'var(--t-sm)' }} value={h} placeholder={`Col ${ci + 1}`} onChange={(e) => setHeader(ci, e.target.value)} />{cols > 1 && <button type="button" className="muted" style={{ marginLeft: 6, border: 0, background: 'none', cursor: 'pointer' }} title="Delete column" onClick={() => delCol(ci)}>×</button>}</th>))}
+          <th style={{ width: 32 }}><button type="button" className="muted" style={{ border: 0, background: 'none', cursor: 'pointer' }} title="Add column" onClick={addCol}>+</button></th>
         </tr></thead>
         <tbody>
-          {rows.map((r, ri) => (<tr key={ri}>{fix(r).map((c, ci) => (<td key={ci}><MentionCell  value={c} onChange={(v) => setCell(ri, ci, v)} /></td>))}<td ><button title="Delete row" onClick={() => delRow(ri)}>×</button></td></tr>))}
+          {rows.map((r, ri) => (<tr key={ri}>{fix(r).map((c, ci) => (<td key={ci}><MentionCell className="input" style={{ height: 28, fontSize: 'var(--t-sm)' }} value={c} onChange={(v) => setCell(ri, ci, v)} /></td>))}<td style={{ width: 32 }}><button type="button" className="muted" style={{ border: 0, background: 'none', cursor: 'pointer' }} title="Delete row" onClick={() => delRow(ri)}>×</button></td></tr>))}
         </tbody>
       </table>
-      <div >
-        <button  onClick={addRow}>+ Add row</button>
-        <button  onClick={convert} title="Upgrade to a database — typed properties, views, filters, formulas">⇗ Convert to database</button>
+      <div className="row gap2">
+        <Button variant="ghost" size="sm" onClick={addRow}>+ Add row</Button>
+        <Button variant="ghost" size="sm" onClick={convert} title="Upgrade to a database — typed properties, views, filters, formulas">⇗ Convert to database</Button>
       </div>
     </div>
   );
@@ -229,38 +230,38 @@ function MediaBlock({ block, onChange }) {
   const [val, setVal] = useState(block.url || '');
   if (editing) {
     return (
-      <div >
-        <input  autoFocus value={val} placeholder={block.type === 'image' ? 'Paste an image URL…' : 'Paste a link…'}
+      <div className="row gap2" style={{ margin: '6px 0' }}>
+        <input className="input grow" autoFocus value={val} placeholder={block.type === 'image' ? 'Paste an image URL…' : 'Paste a link…'}
           onChange={(e) => setVal(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); } if (e.key === 'Escape') setEditing(false); }} />
-        <button  onClick={() => { onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); }}>Embed</button>
+        <Button size="sm" variant="accent" onClick={() => { onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); }}>Embed</Button>
       </div>
     );
   }
   if (block.type === 'image') {
     return (
-      <figure >
+      <figure style={{ margin: '10px 0' }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <></>
-        <figcaption><input value={block.caption || ''} placeholder="Add a caption…" onChange={(e) => onChange(block.id, { caption: e.target.value })} /></figcaption>
+        <img src={block.url} alt={block.caption || ''} style={{ maxWidth: '100%', borderRadius: 'var(--r)', border: '1px solid var(--hairline)' }} />
+        <figcaption><input className="input" style={{ marginTop: 6, border: 0, background: 'none', fontSize: 'var(--t-xs)', color: 'var(--text-3)' }} value={block.caption || ''} placeholder="Add a caption…" onChange={(e) => onChange(block.id, { caption: e.target.value })} /></figcaption>
       </figure>
     );
   }
   let host = block.url; try { host = new URL(block.url).hostname.replace('www.', ''); } catch { /* keep */ }
   return (
-    <a  href={block.url} target="_blank" rel="noreferrer" onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); setEditing(true); }}>
-      <span >{block.title || block.url}</span>
-      <span >{host}</span>
+    <a className="row gap2 between" style={{ margin: '6px 0', padding: '11px 14px', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', textDecoration: 'none', color: 'var(--text)' }} href={block.url} target="_blank" rel="noreferrer" onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); setEditing(true); }}>
+      <span style={{ fontSize: 'var(--t-sm)' }}>{block.title || block.url}</span>
+      <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{host}</span>
     </a>
   );
 }
 
 function SubpageBlock({ block, onOpenPage }) {
   return (
-    <button type="button"  onClick={() => block.page_id && onOpenPage && onOpenPage(block.page_id)}>
-      <span >{block.icon || '📄'}</span>
-      <span >{block.label || 'Untitled'}</span>
-      <span >›</span>
+    <button type="button" className="row gap2" style={{ margin: '6px 0', padding: '9px 10px', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', background: 'var(--fill)', width: '100%', textAlign: 'left', cursor: 'pointer' }} onClick={() => block.page_id && onOpenPage && onOpenPage(block.page_id)}>
+      <span style={{ fontSize: 16 }}>{block.icon || '📄'}</span>
+      <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{block.label || 'Untitled'}</span>
+      <span className="faint">›</span>
     </button>
   );
 }
@@ -269,7 +270,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
   let body;
-  if (block.type === 'divider') body = <div  />;
+  if (block.type === 'divider') body = <hr className="doc__divider" />;
   else if (block.type === 'database') body = <PageDatabase block={block} onChange={onChange} />;
   else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={onChange} />;
   else if (block.type === 'initiative_view') body = <InitiativeView block={block} onChange={onChange} />;
@@ -279,49 +280,49 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else if (block.type === 'table_of_contents') body = <TocBlock headings={headings} onJump={onJump} />;
   else if (block.type === 'table') body = <EditableTable block={block} onChange={onChange} />;
   else if (block.type === 'image' || block.type === 'bookmark') body = <MediaBlock block={block} onChange={onChange} />;
-  else if (block.type === 'to_do') body = <div ><input type="checkbox" checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div >{text}</div></div>;
-  else if (block.type === 'toggle') body = <div ><button  onClick={() => onToggleCollapse(block.id)} aria-label="Toggle">▸</button><div >{text}</div></div>;
-  else if (block.type === 'callout') body = <div  ><button  onClick={() => onChange(block.id, { icon: nextIcon(block.icon) })} title="Change icon">{block.icon || '💡'}</button><div >{text}</div></div>;
-  else if (block.type === 'bulleted_list_item') body = <div ><span >•</span>{text}</div>;
-  else if (block.type === 'numbered_list_item') body = <div ><span >{n}.</span>{text}</div>;
-  else if (block.type === 'quote') body = <div >{text}</div>;
-  else if (block.type === 'code') body = <div >{text}</div>;
+  else if (block.type === 'to_do') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><input type="checkbox" style={{ marginTop: 6 }} checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div className="grow" style={block.checked ? { color: 'var(--text-3)', textDecoration: 'line-through' } : undefined}>{text}</div></div>;
+  else if (block.type === 'toggle') body = <details className="doc__toggle" open={!block.collapsed}><summary onClick={(e) => { e.preventDefault(); onToggleCollapse(block.id); }}><Icon name="chevRight" size={14} />{text}</summary><div className="doc__inner">{block.body}</div></details>;
+  else if (block.type === 'callout') body = <div className={`callout${block.color === 'blue' || block.color === 'accent' ? ' callout--accent' : ''}`}><button type="button" className="callout__i" style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0 }} onClick={() => onChange(block.id, { icon: nextIcon(block.icon) })} title="Change icon">{block.icon || '💡'}</button><div className="grow">{text}</div></div>;
+  else if (block.type === 'bulleted_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="faint" style={{ marginTop: 2 }}>•</span><div className="grow">{text}</div></div>;
+  else if (block.type === 'numbered_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="mono faint" style={{ marginTop: 2, fontSize: 'var(--t-sm)' }}>{n}.</span><div className="grow">{text}</div></div>;
+  else if (block.type === 'quote') body = <div className="doc__quote">{text}</div>;
+  else if (block.type === 'code') body = <div className="mono" style={{ background: 'var(--fill)', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', padding: '10px 13px', fontSize: 'var(--t-sm)', whiteSpace: 'pre-wrap' }}>{text}</div>;
   else body = text;
 
   const pad = (block.depth || 0) * 24;
   return (
-    <div  >
-      <div >
-        <button  title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}>+</button>
-        <button  title="Drag beside a block to make columns, or above/below to move · click for actions"
+    <div className="doc__row" style={{ paddingLeft: pad }}>
+      <span className="doc__handle" style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+        <button type="button" style={{ border: 0, background: 'none', cursor: 'pointer', color: 'var(--text-3)', display: 'flex' }} title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}><Icon name="plus" size={13} /></button>
+        <button type="button" style={{ border: 0, background: 'none', cursor: 'grab', color: 'var(--text-3)', display: 'flex' }} title="Drag beside a block to make columns, or above/below to move · click for actions"
           onPointerDown={(e) => { if (onMoveStart) onMoveStart(e); }}
           onClick={() => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } setMenu((m) => (m ? null : 'main')); }}
-          onBlur={() => setTimeout(() => setMenu(null), 160)}>⠿</button>
+          onBlur={() => setTimeout(() => setMenu(null), 160)}><Icon name="dots" size={13} /></button>
         {menu && (
-          <div >
+          <div className="menu" style={{ position: 'absolute', top: '100%', left: 0, zIndex: 80, minWidth: 208 }}>
             {menu === 'main' && (<>
-              {!NON_TEXT_TYPES.includes(block.type) ? <button  onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span >✦</span> Ask AI <span >›</span></button> : null}
-              <button  onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span >⇄</span> Turn into <span >›</span></button>
-              <button  onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span >A</span> Color <span >›</span></button>
-              <div  />
-              <button  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span >⧉</span> Duplicate</button>
-              <button  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span >↑</span> Move up</button>
-              <button  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span >↓</span> Move down</button>
-              {block.row ? <button  onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined, col: undefined }); setMenu(null); }}><span >⤺</span> Full width</button> : null}
-              <div  />
-              <button  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span >🗑</span> Delete</button>
+              {!NON_TEXT_TYPES.includes(block.type) ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span>✦</span><span className="menu__item-t">Ask AI</span><span className="faint">›</span></div> : null}
+              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span>⇄</span><span className="menu__item-t">Turn into</span><span className="faint">›</span></div>
+              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span>A</span><span className="menu__item-t">Color</span><span className="faint">›</span></div>
+              <div className="menu__sep" />
+              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span>⧉</span><span className="menu__item-t">Duplicate</span></div>
+              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span>↑</span><span className="menu__item-t">Move up</span></div>
+              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span>↓</span><span className="menu__item-t">Move down</span></div>
+              {block.row ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined, col: undefined }); setMenu(null); }}><span>⤺</span><span className="menu__item-t">Full width</span></div> : null}
+              <div className="menu__sep" />
+              <div className="menu__item menu__item--danger" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span>🗑</span><span className="menu__item-t">Delete</span></div>
             </>)}
             {menu === 'ai' && (<>
-              <div >✦ AI assistant</div>
-              {AI_ACTIONS.map((a) => (<button key={a.id}  disabled={aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span >{a.icon}</span> {a.label}</button>))}
+              <div className="menu__group" style={{ fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.1em', color: 'var(--text-3)', padding: '6px 9px 2px' }}>✦ AI assistant</div>
+              {AI_ACTIONS.map((a) => (<div key={a.id} className="menu__item" role="button" aria-disabled={aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span>{a.icon}</span><span className="menu__item-t">{a.label}</span></div>))}
             </>)}
-            {menu === 'turn' && TYPES.map((t) => (<button key={t.type}  onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span >{t.icon}</span> {t.label}</button>))}
-            {menu === 'color' && COLORS.map((c) => (<button key={c.key}  onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span   /> {c.label}</button>))}
+            {menu === 'turn' && TYPES.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span>{t.icon}</span><span className="menu__item-t">{t.label}</span></div>))}
+            {menu === 'color' && COLORS.map((c) => (<div key={c.key} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: c.sw, display: 'inline-block' }} /><span className="menu__item-t">{c.label}</span></div>))}
           </div>
         )}
-        {aiBusy ? <span  title="AI is writing…" /> : null}
-      </div>
-      <div >{body}</div>
+        {aiBusy ? <span className="thinking" title="AI is writing…"><i /><i /><i /></span> : null}
+      </span>
+      <div style={{ minWidth: 0 }}>{body}</div>
     </div>
   );
 }
@@ -337,8 +338,8 @@ function SlashMenu({ state, onPick, onClose }) {
   if (!items.length) return null;
   const r = state.el.getBoundingClientRect();
   return (
-    <div  >
-      {items.map((t) => (<button key={t.type}  onMouseDown={(e) => { e.preventDefault(); onPick(state.id, t.type); }}><span >{t.icon}</span><span ><span >{t.label}</span><span >{t.hint}</span></span></button>))}
+    <div className="menu" style={{ position: 'fixed', top: r.bottom + 6, left: r.left, zIndex: 300, minWidth: 260, maxHeight: 320, overflowY: 'auto' }}>
+      {items.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onPick(state.id, t.type); }}><span style={{ width: 20, textAlign: 'center', flex: 'none' }}>{t.icon}</span><span className="menu__item-t"><span style={{ display: 'block' }}>{t.label}</span><span className="faint" style={{ display: 'block', fontSize: 'var(--t-xs)' }}>{t.hint}</span></span></div>))}
     </div>
   );
 }
@@ -346,15 +347,13 @@ function SlashMenu({ state, onPick, onClose }) {
 function SelToolbar({ tb, onMark }) {
   if (!tb) return null;
   return (
-    <div  >
-      <button onMouseDown={(e) => { e.preventDefault(); onMark('**'); }}><b>B</b></button>
-      <button onMouseDown={(e) => { e.preventDefault(); onMark('*'); }}><i>i</i></button>
-      <button onMouseDown={(e) => { e.preventDefault(); onMark('`'); }} >{'<>'}</button>
+    <div className="row gap1" style={{ position: 'fixed', top: tb.top, left: tb.left, zIndex: 300, background: 'var(--ink-panel)', borderRadius: 'var(--r-sm)', padding: 4, boxShadow: 'var(--shadow)' }}>
+      <button type="button" style={{ border: 0, background: 'none', color: '#fff', width: 26, height: 26, cursor: 'pointer' }} onMouseDown={(e) => { e.preventDefault(); onMark('**'); }}><b>B</b></button>
+      <button type="button" style={{ border: 0, background: 'none', color: '#fff', width: 26, height: 26, cursor: 'pointer' }} onMouseDown={(e) => { e.preventDefault(); onMark('*'); }}><i>i</i></button>
+      <button type="button" style={{ border: 0, background: 'none', color: '#fff', width: 26, height: 26, cursor: 'pointer', fontFamily: 'var(--mono)' }} onMouseDown={(e) => { e.preventDefault(); onMark('`'); }}>{'<>'}</button>
     </div>
   );
 }
-
-const EMOJIS = ['📄', '📝', '📌', '⭐', '🚀', '💡', '🔥', '📊', '🎯', '🧠', '📁', '✅', '⚙️', '🔍', '📈', '🗂️'];
 
 export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubpage, onCreateChild, onNavigate }) {
   const [page, setPage] = useState(null);
@@ -805,8 +804,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setImporting(false);
   }, [pid]);
 
-  if (err) return <div ><div  role="alert">{err}</div></div>;
-  if (!page) return <div ><div  />{[...Array(4)].map((_, i) => <div key={i}  />)}</div>;
+  if (err) return <div className="view__pad"><div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>{err}</div></div>;
+  if (!page) return <div className="view__pad" style={{ paddingTop: 18 }}><span className="skel" style={{ height: 40, width: 240, marginBottom: 20 }} />{[...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 22, marginBottom: 10 }} />)}</div>;
 
   // compute toggle-collapsed hidden blocks
   const hidden = new Set(); let hideUnder = null;
@@ -841,100 +840,103 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     row.cols = cols;
   }
   return (
-    <div >
-      <div >
-        {verified ? <Chip mono  title="This page is marked verified">✔ Verified</Chip> : null}
+    <div className="view__pad" style={{ paddingTop: 18 }}>
+      <div className="row gap2" style={{ marginBottom: 8 }}>
+        {verified ? <Chip mono title="This page is marked verified">✔ Verified</Chip> : null}
         {locked ? <Chip mono title="This page is locked (read-only)">🔒 Locked</Chip> : null}
-        {wordCount > 0 ? <span >{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}
-        {saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}
+        {wordCount > 0 ? <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}
+        <span className="grow" />
+        <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}</span>
       </div>
       {crumbs && crumbs.length > 1 ? (
-        <nav  aria-label="Breadcrumb">
+        <nav className="row gap1" style={{ marginBottom: 10, flexWrap: 'wrap' }} aria-label="Breadcrumb">
           {crumbs.map((c, i) => (
-            <span key={c.id} >
-              {i > 0 ? <span >/</span> : null}
-              <button type="button"  onClick={() => i !== crumbs.length - 1 && onOpenCrumb && onOpenCrumb(c.id)}>
-                <span >{c.icon || '📄'}</span>{c.title || 'Untitled'}
+            <span key={c.id} className="row gap1">
+              {i > 0 ? <span className="faint">/</span> : null}
+              <button type="button" className="row gap1" style={{ border: 0, background: 'none', cursor: i !== crumbs.length - 1 ? 'pointer' : 'default', fontSize: 'var(--t-xs)', color: i === crumbs.length - 1 ? 'var(--text-strong)' : 'var(--text-2)', padding: '2px 4px' }} onClick={() => i !== crumbs.length - 1 && onOpenCrumb && onOpenCrumb(c.id)}>
+                <span>{c.icon || '📄'}</span>{c.title || 'Untitled'}
               </button>
             </span>
           ))}
         </nav>
       ) : null}
-      {cover ? (
-        <div  >
-          <div >
-            <button onClick={() => setCoverEdit((v) => !v)}>Change cover</button>
-            <button onClick={() => { setCover(''); saveMeta({ cover: '' }); }}>Remove</button>
+      <div className="doc fade-in">
+        {cover ? (
+          <div style={{ position: 'relative', height: 160, borderRadius: 'var(--r)', overflow: 'hidden', margin: '0 0 18px', backgroundImage: `url(${cover})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
+            <div className="row gap2" style={{ position: 'absolute', right: 10, bottom: 10 }}>
+              <Button size="sm" onClick={() => setCoverEdit((v) => !v)}>Change cover</Button>
+              <Button size="sm" onClick={() => { setCover(''); saveMeta({ cover: '' }); }}>Remove</Button>
+            </div>
           </div>
-        </div>
-      ) : null}
-      <div >
-        <div >
+        ) : null}
+
+        <div className="row gap2" style={{ marginBottom: 6, flexWrap: 'wrap' }}>
           {!cover ? (
-            <Button variant="ghost" size="sm" icon={<span >🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
+            <Button variant="ghost" size="sm" icon={<span>🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
           ) : <span aria-hidden="true" />}
-          <div >
-            <div >
-              <Button size="sm" icon={<span >✦</span>}  onClick={() => setPageAiMenu((v) => !v)} disabled={pageAiBusy} title="AI tools for this page">
+          <div className="row gap2" style={{ marginLeft: 'auto', position: 'relative', flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative' }}>
+              <Button size="sm" icon={<span>✦</span>} onClick={() => setPageAiMenu((v) => !v)} disabled={pageAiBusy} title="AI tools for this page">
                 {pageAiBusy ? 'Thinking…' : 'AI'}
               </Button>
               {pageAiMenu ? (
-                <div className="menu pg-pageai-menu"  onMouseLeave={() => setPageAiMenu(false)}>
-                  <div  role="button" onClick={() => runPageAi('summarize')}><span >📝</span><span >Summarize page</span></div>
-                  <div  role="button" onClick={() => runPageAi('actions')}><span >✅</span><span >Extract action items</span></div>
+                <div className="menu pg-pageai-menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 210, zIndex: 60 }} onMouseLeave={() => setPageAiMenu(false)}>
+                  <div className="menu__item" role="button" onClick={() => runPageAi('summarize')}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
+                  <div className="menu__item" role="button" onClick={() => runPageAi('actions')}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
                 </div>
               ) : null}
             </div>
-            <Button size="sm" icon={<span >🎯</span>} onClick={openTagPicker} title="Send this page to an initiative as a signal (it'll be analyzed for relevance, like a chat tag)">Tag</Button>
-            <Button size="sm" variant={showComments ? 'primary' : 'default'} icon={<span >💬</span>} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">{commentCount > 0 ? commentCount : ''}</Button>
-            <Button size="sm" variant={verified ? 'primary' : 'default'} icon={<span >✔</span>} onClick={toggleVerified} title={verified ? 'Verified — click to unverify' : 'Mark this page as verified/trusted'}>{verified ? 'Verified' : 'Verify'}</Button>
-            <Button size="sm" variant={locked ? 'primary' : 'default'} icon={<span >{locked ? '🔒' : '🔓'}</span>} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>{locked ? 'Locked' : 'Lock'}</Button>
-            <Button size="sm" variant={visibility === 'private' ? 'primary' : 'default'} icon={<span >{visibility === 'private' ? '🔒' : '🌐'}</span>} onClick={toggleVisibility} disabled={!canManage}
+            <Button size="sm" icon={<span>🎯</span>} onClick={openTagPicker} title="Send this page to an initiative as a signal (it'll be analyzed for relevance, like a chat tag)">Tag</Button>
+            <Button size="sm" variant={showComments ? 'primary' : 'default'} icon={<span>💬</span>} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">{commentCount > 0 ? commentCount : ''}</Button>
+            <Button size="sm" variant={verified ? 'primary' : 'default'} icon={<span>✔</span>} onClick={toggleVerified} title={verified ? 'Verified — click to unverify' : 'Mark this page as verified/trusted'}>{verified ? 'Verified' : 'Verify'}</Button>
+            <Button size="sm" variant={locked ? 'primary' : 'default'} icon={<span>{locked ? '🔒' : '🔓'}</span>} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>{locked ? 'Locked' : 'Lock'}</Button>
+            <Button size="sm" variant={visibility === 'private' ? 'primary' : 'default'} icon={<span>{visibility === 'private' ? '🔒' : '🌐'}</span>} onClick={toggleVisibility} disabled={!canManage}
               title={!canManage ? 'Only the page’s creator can change its visibility.'
                 : visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>{visibility === 'private' ? 'Private' : 'Public'}</Button>
-            <Button size="sm" icon={<span >⬆</span>} onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">{importing ? 'Importing…' : 'Import'}</Button>
+            <Button size="sm" icon={<span>⬆</span>} onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">{importing ? 'Importing…' : 'Import'}</Button>
             <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
           </div>
-          {coverEdit && (<div ><input autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
+          {coverEdit && (<div style={{ width: '100%' }}><input className="input" autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
         </div>
 
         {tagOpen && (
-          <div  onClick={() => !tagBusy && setTagOpen(false)}>
-            <div  role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-              <div >
+          <div className="scrim" onClick={() => !tagBusy && setTagOpen(false)}>
+            <div className="modal" role="dialog" aria-modal="true" style={{ width: 460 }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal__head">
                 <div>
-                  <div  >SEND TO INITIATIVE</div>
-                  <h2 >🎯 Send this page to initiative(s)</h2>
+                  <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>SEND TO INITIATIVE</div>
+                  <h2 style={{ fontSize: 19 }}>🎯 Send this page to initiative(s)</h2>
                 </div>
                 <IconButton icon="x" variant="ghost" onClick={() => setTagOpen(false)} aria-label="Close" />
               </div>
-              <div >
-                <p >The whole page is sent as a signal — analyzed for relevance and routed into the initiative (correlations, hypotheses, Decide), just like a live-chat tag.</p>
-                <span ><Icon name="search" size={14} /><input  autoFocus placeholder="Search initiatives…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} /></span>
-                <div >
+              <div className="modal__body">
+                <p className="muted" style={{ fontSize: 'var(--t-sm)', marginBottom: 14 }}>The whole page is sent as a signal — analyzed for relevance and routed into the initiative (correlations, hypotheses, Decide), just like a live-chat tag.</p>
+                <span className="search" style={{ marginBottom: 10 }}><Icon name="search" size={14} /><input className="input" autoFocus placeholder="Search initiatives…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} /></span>
+                <div className="col gap1" style={{ maxHeight: 260, overflowY: 'auto' }}>
                   {tagInits === null ? (
-                    <div >Loading initiatives…</div>
+                    <div className="muted" style={{ fontSize: 'var(--t-sm)', padding: '8px 0' }}>Loading initiatives…</div>
                   ) : (() => {
-                    const q = tagQ.trim().toLowerCase();
-                    const opts = (tagInits || []).filter((i) => !q || (i.name || '').toLowerCase().includes(q)).slice(0, 60);
-                    if (!opts.length) return <div >{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
+                    const qq = tagQ.trim().toLowerCase();
+                    const opts = (tagInits || []).filter((i) => !qq || (i.name || '').toLowerCase().includes(qq)).slice(0, 60);
+                    if (!opts.length) return <div className="muted" style={{ fontSize: 'var(--t-sm)', padding: '8px 0' }}>{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
                     return opts.map((i) => {
                       const on = tagSel.includes(i.id);
                       return (
-                        <button key={i.id} type="button" 
+                        <button key={i.id} type="button" className="row gap2 between"
+                          style={{ width: '100%', textAlign: 'left', border: '1px solid var(--hairline)', borderRadius: 'var(--r-sm)', padding: '8px 10px', background: on ? 'var(--fill-2)' : 'var(--over)', cursor: 'pointer' }}
                           onClick={() => setTagSel((s) => on ? s.filter((x) => x !== i.id) : [...s, i.id])}>
-                          <span >{on ? <Icon name="check" size={11} /> : ''}</span>
-                          <span >{i.name || 'Untitled initiative'}</span>
-                          {i.stage && <span >{i.stage}</span>}
+                          <span style={{ width: 14, flex: 'none', color: 'var(--accent)' }}>{on ? <Icon name="check" size={11} /> : ''}</span>
+                          <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{i.name || 'Untitled initiative'}</span>
+                          {i.stage && <span className="chip chip--mono">{i.stage}</span>}
                         </button>
                       );
                     });
                   })()}
                 </div>
               </div>
-              <div >
-                <span >{tagSel.length} selected</span>
-                <div >
+              <div className="modal__foot" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="muted" style={{ fontSize: 'var(--t-xs)' }}>{tagSel.length} selected</span>
+                <div className="row gap2">
                   <Button variant="ghost" onClick={() => setTagOpen(false)} disabled={tagBusy}>Cancel</Button>
                   <Button variant="accent" pill onClick={sendPageToInitiatives} disabled={tagBusy || !tagSel.length}>
                     {tagBusy ? 'Sending…' : `Send to ${tagSel.length || ''} initiative${tagSel.length === 1 ? '' : 's'}`}
@@ -945,29 +947,35 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           </div>
         )}
 
-        <div >
-          <button  onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
+        <div className="row gap2" style={{ alignItems: 'center', marginBottom: 4 }}>
+          <button type="button" className="doc__icon" style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0 }} onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
           {emojiOpen && (
             <EmojiPicker
               onPick={(e) => { setIcon(e); setEmojiOpen(false); saveMeta({ icon: e }); }}
               onRemove={() => { setIcon(''); setEmojiOpen(false); saveMeta({ icon: '' }); }}
               onClose={() => setEmojiOpen(false)} />
           )}
-          <input  value={title} placeholder="Untitled"
-            onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
         </div>
+        <input className="h1" style={{ border: 0, background: 'none', width: '100%', padding: 0, outline: 'none', fontFamily: 'inherit' }} value={title} placeholder="Untitled"
+          onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
 
-        <div  ref={blocksRef}>
+        <div style={{ marginTop: 10 }} ref={blocksRef}>
           {rows.map((row) => (
-            <div className={`pg-row${row.cols.length > 1 ? ' pg-row--cols' : ''}`} key={row.rid}>
+            <div className={`pg-row row${row.cols.length > 1 ? ' pg-row--cols wrap' : ''}`} key={row.rid} style={row.cols.length > 1 ? { gap: 18, alignItems: 'flex-start' } : undefined}>
               {row.cols.map((col) => (
-                <div className="pg-col" data-colkey={col.key}  key={col.key}>
+                <div className="pg-col" data-colkey={col.key} style={row.cols.length > 1 ? { flex: 1, minWidth: 0 } : { width: '100%' }} key={col.key}>
                   {col.items.map(({ b, n }) => {
                     const dz = drop && drop.id === b.id ? drop.zone : null;
                     return (
-                      <div className="pg-colitem" data-bid={b.id} key={b.id}>
-                        {dz ? <span  aria-hidden="true" /> : null}
+                      <div className="pg-colitem" data-bid={b.id} key={b.id} style={{ position: 'relative' }}>
+                        {dz ? <span aria-hidden="true" style={{
+                          position: 'absolute', background: 'var(--accent)', zIndex: 5,
+                          ...(dz === 'left' ? { left: -10, top: 0, bottom: 0, width: 3 }
+                            : dz === 'right' ? { right: -10, top: 0, bottom: 0, width: 3 }
+                            : dz === 'top' ? { left: 0, right: 0, top: -3, height: 3 }
+                            : { left: 0, right: 0, bottom: -3, height: 3 }),
+                        }} /> : null}
                         <BlockRow block={b} n={n} drag={dragApi} dragging={dragId === b.id}
                           onMoveStart={(e) => startColMove(e, b)} dragMovedRef={dragMovedRef}
                           onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
@@ -982,7 +990,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             </div>
           ))}
         </div>
-        {!locked ? <div  onClick={addAtEnd}>+ Add a block</div> : null}
+        {!locked ? (
+          <div className="doc__row row gap2 faint" style={{ marginTop: 10, fontSize: 'var(--t-sm)', cursor: 'text' }} onClick={addAtEnd}>
+            <span style={{ opacity: 0.6, display: 'flex' }}><Icon name="plus" size={14} /></span>
+            Type / for blocks, or just write…
+          </div>
+        ) : null}
       </div>
       {slash && <SlashMenu state={slash} onPick={onSlashPick} onClose={() => setSlash(null)} />}
       {mention && <MentionMenu state={mention} onPick={onMentionPick} onClose={() => setMention(null)} />}

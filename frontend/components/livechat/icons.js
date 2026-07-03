@@ -39,6 +39,20 @@ export default function Icon({ name, size = 18, className = '', style }) {
   const body = P[name];
   if (!body) return null;
   return (
-    <></>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      {body}
+    </svg>
   );
 }

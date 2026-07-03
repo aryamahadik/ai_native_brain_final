@@ -12,7 +12,7 @@ import { Button, Switch, Chip, Select } from '@/components/atmos-ui';
 
 function Scrim({ children, onClose }) {
   return (
-    <div  onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       {children}
     </div>
   );
@@ -33,47 +33,47 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
   };
   return (
     <Scrim onClose={onClose}>
-      <div  onMouseDown={(e) => e.stopPropagation()}>
-        <div ><h3>Create channel</h3><p>Channels are where your team talks.</p></div>
-        <div >
-          <div ><label>Channel name</label>
-            <div >
-              <span  >{priv ? <Icon name="lock" size={17} /> : <Icon name="hash" size={17} />}</span>
-              <input  autoFocus placeholder="new-channel" value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="modal" style={{ width: 'min(480px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal__head"><div><h2 style={{ fontSize: 19 }}>Create channel</h2><p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>Channels are where your team talks.</p></div></div>
+        <div className="modal__body col gap4">
+          <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Channel name</label>
+            <div className="field row gap1" style={{ alignItems: 'center' }}>
+              <span className="faint">{priv ? <Icon name="lock" size={17} /> : <Icon name="hash" size={17} />}</span>
+              <input style={{ flex: 1, border: 0, background: 'transparent' }} autoFocus placeholder="new-channel" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
           </div>
-          <div ><label>Topic (optional)</label>
-            <input  placeholder="What's this channel about?" value={topic} onChange={(e) => setTopic(e.target.value)} />
+          <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Topic (optional)</label>
+            <input className="field" placeholder="What's this channel about?" value={topic} onChange={(e) => setTopic(e.target.value)} />
           </div>
-          <div ><label>Photo URL (optional)</label>
-            <input  placeholder="https://… shown on the channel row and details" value={photo} onChange={(e) => setPhoto(e.target.value)} />
+          <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Photo URL (optional)</label>
+            <input className="field" placeholder="https://… shown on the channel row and details" value={photo} onChange={(e) => setPhoto(e.target.value)} />
           </div>
           {categories.length > 0 && (
-            <div ><label>Category</label>
+            <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Category</label>
               <Select value={categoryId} onChange={setCategoryId} placeholder="No category"
                 options={[{ value: '', label: 'No category' }].concat(categories.map((c) => ({ value: c.id, label: c.name })))} />
             </div>
           )}
-          <div >
-            <div><div ><Icon name="lock" size={13}  /> Private channel</div>
-              <div >Only selected members and admins can see this channel.</div></div>
+          <div className="row between" style={{ padding: '8px 0', borderTop: '1px solid var(--hairline)' }}>
+            <div><div className="row gap1" style={{ fontSize: 'var(--t-sm)' }}><Icon name="lock" size={13} /> Private channel</div>
+              <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 2 }}>Only selected members and admins can see this channel.</div></div>
             <Switch checked={priv} onChange={setPriv} />
           </div>
           {priv && (
-            <div ><label>Who can access</label>
-              <div >
+            <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Who can access</label>
+              <div className="col" style={{ maxHeight: 200, overflowY: 'auto' }}>
                 {roster.filter((u) => u.id !== me).map((u) => (
-                  <div  key={u.id} onClick={() => toggle(u.id)}>
+                  <div className="row gap2" style={{ padding: '6px 0', cursor: 'pointer' }} key={u.id} onClick={() => toggle(u.id)}>
                     <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
-                    <span >{u.name}</span>
-                    <span >{members.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
+                    <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{u.name}</span>
+                    <span className="faint">{members.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
                   </div>
                 ))}
               </div>
             </div>
           )}
         </div>
-        <div >
+        <div className="modal__foot row gap2" style={{ justifyContent: 'flex-end' }}>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="accent" pill disabled={!name.trim()} onClick={submit}>Create channel</Button>
         </div>
@@ -96,33 +96,33 @@ export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCre
   };
   return (
     <Scrim onClose={onClose}>
-      <div  onMouseDown={(e) => e.stopPropagation()}>
-        <div ><h3>{ids.length >= 2 ? 'New group' : 'New message'}</h3>
-          <p>{ids.length >= 2 ? `Start a group with ${ids.length} people` : 'Pick someone to message — add more to make a group.'}</p></div>
-        <div >
+      <div className="modal" style={{ width: 'min(440px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal__head"><div><h2 style={{ fontSize: 19 }}>{ids.length >= 2 ? 'New group' : 'New message'}</h2>
+          <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>{ids.length >= 2 ? `Start a group with ${ids.length} people` : 'Pick someone to message — add more to make a group.'}</p></div></div>
+        <div className="modal__body col gap3">
           {ids.length > 0 && (
-            <div >
+            <div className="row gap1 wrap">
               {ids.map((id) => { const u = roster.find((x) => x.id === id) || {}; return (
                 <Chip key={id} onClose={() => toggle(id)}>{u.name}</Chip>); })}
             </div>
           )}
           {ids.length >= 2 && (
-            <div ><label>Group name (optional)</label>
-              <input  placeholder="e.g. Launch crew" value={name} onChange={(e) => setName(e.target.value)} /></div>
+            <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Group name (optional)</label>
+              <input className="field" placeholder="e.g. Launch crew" value={name} onChange={(e) => setName(e.target.value)} /></div>
           )}
-          <input  placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)}  />
-          <div >
+          <input className="field" placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="col" style={{ maxHeight: 260, overflowY: 'auto' }}>
             {list.map((u) => (
-              <div  key={u.id} onClick={() => toggle(u.id)}>
+              <div className="row gap2" style={{ padding: '6px 0', cursor: 'pointer' }} key={u.id} onClick={() => toggle(u.id)}>
                 <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} />
-                <span >{u.name}</span>
-                <span >{picked.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
+                <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{u.name}</span>
+                <span className="faint">{picked.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
               </div>
             ))}
-            {!list.length && <div >No other members in this workspace yet.</div>}
+            {!list.length && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '8px 0' }}>No other members in this workspace yet.</div>}
           </div>
         </div>
-        <div >
+        <div className="modal__foot row gap2" style={{ justifyContent: 'flex-end' }}>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="accent" pill disabled={!ids.length} onClick={submit}>
             {ids.length >= 2 ? 'Create group' : 'Open DM'}
@@ -143,37 +143,37 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
   const submit = () => { if (!total) return; onForward({ people: Array.from(people), channels: Array.from(chans) }, message); };
   return (
     <Scrim onClose={onClose}>
-      <div  onMouseDown={(e) => e.stopPropagation()}>
-        <div ><h3>Forward message</h3>
-          <p>Forwarding to 2+ people creates a group chat.</p></div>
-        <div >
-          <div >
-            {message?.gif ? <span><Icon name="file" size={13}  /> GIF</span>
-              : message?.sticker ? <span><Icon name="smiley" size={13}  /> Sticker</span>
+      <div className="modal" style={{ width: 'min(460px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal__head"><div><h2 style={{ fontSize: 19 }}>Forward message</h2>
+          <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>Forwarding to 2+ people creates a group chat.</p></div></div>
+        <div className="modal__body col gap3">
+          <div className="card card--pad" style={{ fontSize: 'var(--t-sm)' }}>
+            {message?.gif ? <span><Icon name="file" size={13} /> GIF</span>
+              : message?.sticker ? <span><Icon name="smiley" size={13} /> Sticker</span>
               : renderMarkdown(message?.content || '(no text)', { emojiByName })}
           </div>
-          {channels.length > 0 && <div >Channels</div>}
-          <div  >
+          {channels.length > 0 && <div className="eyebrow">Channels</div>}
+          <div className="col" style={{ maxHeight: 140, overflowY: 'auto' }}>
             {channels.map((c) => (
-              <div  key={c.id} onClick={() => tgC(c.id)}>
-                <span  >{c.is_private ? <Icon name="lock" size={16} /> : <Icon name="hash" size={16} />}</span>
-                <span >{c.name}</span>
-                <span >{chans.has(c.id) ? <Icon name="check" size={13} /> : ''}</span>
+              <div className="row gap2" style={{ padding: '5px 0', cursor: 'pointer' }} key={c.id} onClick={() => tgC(c.id)}>
+                <span className="faint">{c.is_private ? <Icon name="lock" size={16} /> : <Icon name="hash" size={16} />}</span>
+                <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{c.name}</span>
+                <span className="faint">{chans.has(c.id) ? <Icon name="check" size={13} /> : ''}</span>
               </div>
             ))}
           </div>
-          <div >People</div>
-          <div  >
+          <div className="eyebrow">People</div>
+          <div className="col" style={{ maxHeight: 200, overflowY: 'auto' }}>
             {roster.filter((u) => u.id !== me).map((u) => (
-              <div  key={u.id} onClick={() => tgP(u.id)}>
+              <div className="row gap2" style={{ padding: '5px 0', cursor: 'pointer' }} key={u.id} onClick={() => tgP(u.id)}>
                 <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
-                <span >{u.name}</span>
-                <span >{people.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
+                <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{u.name}</span>
+                <span className="faint">{people.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
               </div>
             ))}
           </div>
         </div>
-        <div >
+        <div className="modal__foot row gap2" style={{ justifyContent: 'flex-end' }}>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="accent" pill disabled={!total} onClick={submit}>
             Forward{total ? ` (${total})` : ''}{people.size >= 2 ? ' → group' : ''}
