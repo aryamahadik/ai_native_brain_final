@@ -1,0 +1,349 @@
+'use client';
+/* ============================================================================
+   CREATE TASK / BUG — the shared "New task / New bug" flow.
+
+   JS port of the atmos-react reference `CreateTaskModal.tsx`, wired to OUR real
+   backend (lib/actApi `createTasks`) instead of the reference's mock store. Same
+   JSX structure + same className names (act.css already styles every `.ntm*`),
+   so it matches the reference 1:1. TypeScript types/generics stripped; the mock
+   data reads (TYPE/PRIO/LADDERS/TEAM) are replaced with our flow atoms + the
+   `members` list the caller passes in.
+
+   FIELD MAPPING (reference Ticket → our task row):
+     • mode task|bug  → kind:'task' | kind:'subbug'
+     • type/workflow  → flow ('tech'|'design'|'nontech')  (a bug files on 'tech')
+     • pri P1..P4     → priority critical|high|medium|low
+     • est            → dev_hours
+     • assignee (id)  → assignee (the member object, or {} for unassigned)
+     • parent (bug)   → parent_id
+     • blockedBy      → blocked_by
+   On submit → createTasks(iid, [row]). NOTE: our backend cascades priority from
+   the initiative (read-only on the task), so the Priority control is faithful UI
+   but the server owns the final value.
+
+   Every interactive control is atmos-ui (Modal / Select / Menu / Button / Icon)
+   — NO native <select>. All setX runs inside handlers; the draft is reset from
+   props inside an `open`-keyed effect, never in the render body.
+   ============================================================================ */
+import React, { useEffect, useState } from 'react';
+import {
+  Button, Icon, Modal, Select, useToast, useMenu,
+} from '@/components/atmos-ui';
+import { createTasks } from '@/lib/actApi';
+
+/* ---- flow (task type) atoms — our three flows + the bug pseudo-type --------- */
+const TYPE = {
+  tech: { label: 'Engineering', short: 'Tech', color: '#3b6ea5' },
+  design: { label: 'Design', short: 'Design', color: '#7c5cc4' },
+  nontech: { label: 'Non-tech', short: 'Non-tech', color: '#2f8e7a' },
+  bug: { label: 'Bug', short: 'Bug', color: '#c0432f' },
+};
+
+/* ---- priority atoms (reference P1..P4) + our value mapping ------------------ */
+const PRIO = {
+  P1: { label: 'Urgent', color: 'var(--danger)' },
+  P2: { label: 'High', color: 'var(--warn)' },
+  P3: { label: 'Medium', color: '#3b6ea5' },
+  P4: { label: 'Low', color: 'var(--text-3)' },
+};
+// P1..P4 ↔ our priority strings
+const PRI_TO_OURS = { P1: 'critical', P2: 'high', P3: 'medium', P4: 'low' };
+
+/* ---- severity atoms (bug) — mapped onto a priority for the color dot -------- */
+const SEV_LABEL = { S1: 'Critical', S2: 'Major', S3: 'Minor', S4: 'Trivial' };
+const SEV_PRI = { S1: 'P1', S2: 'P2', S3: 'P3', S4: 'P4' };
+
+/* ---- per-flow start-stage names (label only; the board owns the real ladder) */
+const LADDER_START = {
+  tech: 'Backlog',
+  design: 'Backlog',
+  nontech: 'To Do',
+  bug: 'Triage',
+};
+
+/* techy drafts (a bug, or an Engineering task) get the Technical details field. */
+const isTechyDraft = (mode, type) => mode === 'bug' || type === 'tech';
+
+/* fresh draft — assignee/owner seed to the signed-in account (first member). */
+function freshDraft(mode, parent = null) {
+  return {
+    mode, title: '', type: 'tech',
+    assignee: '', owner: '', pri: 'P3', severity: 'S2',
+    est: 8, blockedBy: [], parent,
+    overview: '', desc: '', acceptance: '', tech: '',
+  };
+}
+
+export default function CreateTaskModal({
+  iid, open, onClose, kind = 'task', lockMode = false,
+  parentId = null, members = [], tasks = [], onCreated,
+}) {
+  const toast = useToast();
+  const openMenu = useMenu();
+
+  const defaultMode = kind === 'bug' ? 'bug' : 'task';
+
+  const [d, setD] = useState(() => freshDraft(defaultMode, parentId));
+  const [busy, setBusy] = useState(false);
+
+  /* reset the draft each time the modal opens (never during render). */
+  useEffect(() => {
+    if (open) {
+      const seed = (members[0] && members[0].id) || '';
+      setD({ ...freshDraft(defaultMode, parentId), assignee: seed, owner: seed });
+      setBusy(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const patch = (p) => setD((prev) => ({ ...prev, ...p }));
+
+  const techy = isTechyDraft(d.mode, d.type);
+  /* start stage + workflow name follow the draft's type. */
+  const startStage = d.mode === 'bug' ? LADDER_START.bug : LADDER_START[d.type];
+  const wfName = d.mode === 'bug' ? TYPE.bug.label : TYPE[d.type].label;
+
+  /* ---- option sets for the Selects ------------------------------------------ */
+  const typeOpts = ['tech', 'design', 'nontech'].map((k) => ({
+    value: k, label: TYPE[k].label, sub: TYPE[k].short, dot: TYPE[k].color,
+  }));
+  const sevOpts = ['S1', 'S2', 'S3', 'S4'].map((s) => ({
+    value: s, label: `${s} · ${SEV_LABEL[s]}`, dot: PRIO[SEV_PRI[s]].color,
+  }));
+  const priOpts = ['P1', 'P2', 'P3', 'P4'].map((p) => ({
+    value: p, label: `${p} · ${PRIO[p].label}`, dot: PRIO[p].color,
+  }));
+  const memberOpts = members.map((m) => ({
+    value: m.id, label: m.name || m.email || m.id, avatar: m.name || m.email || m.id,
+  }));
+
+  /* parent (bug only) + blocked-by menus, scoped to this initiative's tasks. */
+  const parentMenu = (el) => {
+    const pool = tasks.filter((t) => t.kind !== 'subbug');
+    openMenu(el, [
+      { label: 'None', selected: !d.parent, onClick: () => patch({ parent: null }) },
+      { sep: true, label: '' },
+      ...pool.map((o) => ({
+        label: o.title, sub: o.human_id || o.id, selected: d.parent === o.id,
+        onClick: () => patch({ parent: o.id }),
+      })),
+    ], { search: true, placeholder: 'Under task…' });
+  };
+  const blockMenu = (el) => {
+    const pool = tasks.filter((t) => t.id !== d.parent);
+    openMenu(el, [
+      { label: 'Nothing — not blocked', selected: !d.blockedBy.length, onClick: () => patch({ blockedBy: [] }) },
+      { sep: true, label: '' },
+      ...pool.map((o) => ({
+        label: o.title, sub: o.human_id || o.id, icon: 'flag', selected: d.blockedBy.includes(o.id),
+        onClick: () => setD((prev) => ({
+          ...prev,
+          blockedBy: prev.blockedBy.includes(o.id)
+            ? prev.blockedBy.filter((x) => x !== o.id)
+            : [...prev.blockedBy, o.id],
+        })),
+      })),
+    ], { search: true, placeholder: 'Block on…' });
+  };
+
+  const create = async () => {
+    const title = (d.title || '').trim();
+    if (!title) { toast('Add a title first', { kind: 'warn' }); return; }
+    if (busy) return;
+    setBusy(true);
+    // map the draft → our create row
+    const isBug = d.mode === 'bug';
+    const flow = isBug ? 'tech' : d.type;
+    const priority = isBug ? PRI_TO_OURS[SEV_PRI[d.severity]] : PRI_TO_OURS[d.pri];
+    const assigneeObj = members.find((m) => m.id === d.assignee) || null;
+    const row = {
+      title,
+      flow,
+      kind: isBug ? 'subbug' : 'task',
+      priority,
+      dev_hours: Math.max(1, Number(d.est) || 1),
+      assignee: assigneeObj
+        ? { id: assigneeObj.id, name: assigneeObj.name, email: assigneeObj.email, avatar: assigneeObj.avatar }
+        : {},
+      blocked_by: d.blockedBy,
+      description: d.desc || d.overview || '',
+    };
+    if (isBug && d.parent) row.parent_id = d.parent;
+    if (parentId) row.parent_id = parentId;
+    try {
+      const r = await createTasks(iid, [row]);
+      const created = (r && r.tasks) ? r.tasks.slice(-1)[0] : null;
+      toast(`${(created && (created.human_id || created.id)) || 'Task'} created`, { kind: 'success' });
+      onCreated && onCreated(created, r);
+      onClose && onClose();
+    } catch (e) {
+      toast(e.message || 'Could not create', { kind: 'error' });
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      eyebrow={`ACT · NEW ${d.mode === 'bug' ? 'BUG' : 'TASK'}`}
+      title={d.mode === 'bug' ? 'File a bug' : 'Create a task'}
+      width={560}
+      footer={(
+        <>
+          <Button pill onClick={onClose}>Cancel</Button>
+          <Button variant="accent" pill disabled={busy} onClick={create}>
+            <Icon name="check" size={13} />{busy ? 'Creating…' : 'Create'}
+          </Button>
+        </>
+      )}
+    >
+      <div className="ntm">
+        {/* Task / Bug toggle — hidden when the mode is locked. */}
+        {!lockMode && (
+          <div className="ntm-seg">
+            <button type="button" className={d.mode === 'task' ? 'is-on' : ''} onClick={() => patch({ mode: 'task' })}>
+              <Icon name="check" size={12} />Task
+            </button>
+            <button type="button" className={d.mode === 'bug' ? 'is-on' : ''} onClick={() => patch({ mode: 'bug' })}>
+              <Icon name="flag" size={12} />Bug
+            </button>
+          </div>
+        )}
+
+        {/* Title */}
+        <div className="ntm-f">
+          <span className="ntm-k">Title</span>
+          <input
+            className="input"
+            placeholder={d.mode === 'bug' ? 'What broke?' : 'What needs doing?'}
+            value={d.title}
+            onChange={(e) => patch({ title: e.target.value })}
+          />
+        </div>
+
+        {/* field grid */}
+        <div className="ntm-grid">
+          {/* Severity [bug] / Type · workflow [task] */}
+          {d.mode === 'bug' ? (
+            <div className="ntm-f">
+              <span className="ntm-k">Severity</span>
+              <Select value={d.severity} onChange={(v) => patch({ severity: v })} options={sevOpts} />
+            </div>
+          ) : (
+            <div className="ntm-f">
+              <span className="ntm-k">Type · workflow</span>
+              <Select value={d.type} onChange={(v) => patch({ type: v })} options={typeOpts} />
+            </div>
+          )}
+
+          {/* Assignee */}
+          <div className="ntm-f">
+            <span className="ntm-k">Assignee</span>
+            <Select value={d.assignee} onChange={(v) => patch({ assignee: v })} options={memberOpts} search placeholder="Unassigned" />
+          </div>
+
+          {/* Priority [task] / Under task [bug] */}
+          {d.mode === 'bug' ? (
+            <div className="ntm-f">
+              <span className="ntm-k">Under task <span className="ntm-opt">optional</span></span>
+              <button type="button" className="ntm-pick" onClick={(e) => parentMenu(e.currentTarget)}>
+                <span>{d.parent ? (tasks.find((t) => t.id === d.parent)?.human_id || d.parent) : 'None'}</span>
+                <Icon name="chevDown" size={12} />
+              </button>
+            </div>
+          ) : (
+            <div className="ntm-f">
+              <span className="ntm-k">Priority</span>
+              <Select value={d.pri} onChange={(v) => patch({ pri: v })} options={priOpts} />
+            </div>
+          )}
+
+          {/* Owner */}
+          <div className="ntm-f">
+            <span className="ntm-k">Owner <span className="ntm-opt">optional</span></span>
+            <Select value={d.owner} onChange={(v) => patch({ owner: v })} options={memberOpts} search placeholder="Unassigned" />
+          </div>
+
+          {/* Estimate */}
+          <div className="ntm-f">
+            <span className="ntm-k">Estimate</span>
+            <span className="row gap1">
+              <input
+                className="input"
+                style={{ width: 74 }}
+                value={String(d.est)}
+                onChange={(e) => patch({ est: Math.max(1, parseInt(e.target.value.replace(/[^0-9]/g, ''), 10) || 1) })}
+              />h
+            </span>
+          </div>
+        </div>
+
+        {/* Blocked by (full width) */}
+        <div className="ntm-f">
+          <span className="ntm-k">Blocked by <span className="ntm-opt">optional</span></span>
+          <button type="button" className="ntm-pick ntm-pick--full" onClick={(e) => blockMenu(e.currentTarget)}>
+            <Icon name="link" size={13} />
+            <span className={d.blockedBy.length ? '' : 'faint'}>
+              {d.blockedBy.length
+                ? d.blockedBy.map((b) => { const bt = tasks.find((x) => x.id === b); return bt ? `${bt.human_id || bt.id} · ${bt.title}` : b; }).join(', ')
+                : 'Nothing — not blocked'}
+            </span>
+            <Icon name="chevDown" size={12} />
+          </button>
+        </div>
+
+        {/* Overview · AI */}
+        <div className="ntm-f">
+          <span className="ntm-k">Overview</span>
+          <textarea
+            className="input ntm-ta"
+            placeholder="Short summary or your own…"
+            value={d.overview}
+            onChange={(e) => patch({ overview: e.target.value })}
+          />
+        </div>
+
+        {/* Description */}
+        <div className="ntm-f">
+          <span className="ntm-k">Description</span>
+          <textarea
+            className="input ntm-ta"
+            placeholder="Context, problem, goal…"
+            value={d.desc}
+            onChange={(e) => patch({ desc: e.target.value })}
+          />
+        </div>
+
+        {/* Acceptance criteria */}
+        <div className="ntm-f">
+          <span className="ntm-k">Acceptance criteria</span>
+          <textarea
+            className="input ntm-ta"
+            placeholder="When is this done?"
+            value={d.acceptance}
+            onChange={(e) => patch({ acceptance: e.target.value })}
+          />
+        </div>
+
+        {/* Technical details (techy only) */}
+        {techy && (
+          <div className="ntm-f">
+            <span className="ntm-k">Technical details</span>
+            <textarea
+              className="input ntm-ta"
+              placeholder="Approach, design, risks…"
+              value={d.tech}
+              onChange={(e) => patch({ tech: e.target.value })}
+            />
+          </div>
+        )}
+
+        {/* start note */}
+        <p className="faint" style={{ fontSize: 'var(--t-xs)', lineHeight: 1.5 }}>
+          Starts in <b className="strong">{startStage}</b> on the {wfName} workflow.
+        </p>
+      </div>
+    </Modal>
+  );
+}

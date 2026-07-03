@@ -220,6 +220,10 @@ input,select,textarea{font-family:inherit;}
 /* search bars = clean Jira-style box: soft fill, subtle border, accent focus ring */
 .search .input{ border:1px solid var(--border); border-radius:var(--r-sm); background:var(--fill); box-shadow:none; }
 .search .input:focus{ border-color:var(--accent); background:var(--over); box-shadow:0 0 0 3px var(--accent-weak); }
+/* inside a modal (command palette), search fills the width and reads as the hero input */
+.modal .search{ display:flex; width:100%; }
+.modal .search .input{ height:44px; font-size:15px; padding-left:38px; border-radius:var(--r); }
+.modal .search svg{ left:13px; width:16px; height:16px; }
 
 /* ---------------------------------------------------------- dropdown -------- */
 .dd{ display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 9px 0 11px; border:1px solid var(--border); border-radius:var(--r); background:var(--field); color:var(--text-2); font-size:var(--t-sm); font-weight:500; white-space:nowrap; transition:border-color var(--d1), background var(--d1); }

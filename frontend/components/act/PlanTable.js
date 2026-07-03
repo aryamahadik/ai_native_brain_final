@@ -1,19 +1,169 @@
-// Act Plan table — the build sequence steps 3-7 in one grid: set dev-hours (with the AI confidence chip),
-// assign people (skill-ranked picker popover), set blocked-by, then Compute the schedule. Once computed the
-// cockpit lands on the Gantt with the bars resolved.
-// Re-skinned onto atmos-ui (Path A: state/handlers/api calls/PeoplePicker wiring UNCHANGED, only presentation
-// swapped) — the grid is the atmos Table (.tbl, hairline rows, mono ids), the flow tag is a TaskChip (colored
-// via the categorical flow hue = allowed data color), the blocked-by picker is the atmos Select (native
-// <select>/Dropdown banned) with removable Chips, hours use the atmos .input, and Compute is the ONE accent
-// CTA. People go through ActAvatar (util). Scoped under `.atmos-ui`.
+// Act → PlanTable renders THREE surfaces, chosen by the `view` prop (ActTab switches):
+//   • view="list"  → ActListView  — tasks grouped by phase (reference ActListView, .lst)
+//   • view="table" → ActTableView — a flat ID/TASK/TYPE/ASSIGNEE/PRIORITY/STAGE/EST grid (.atbl)
+//   • view="plan"  → the original build-plan editor (set hours / blocked-by / assignee, then Compute)
+// List/Table rows click through to the existing TaskDrawer via onOpen(id). The plan editor keeps its
+// live wiring (updateTask / setBlockedBy / schedule) unchanged.
 import React, { useState } from 'react';
 import { toast } from '@/lib/notify';
 import { Table, Select, Chip, TaskChip, Button, Icon } from '@/components/atmos-ui';
 import api from '@/lib/actApi';
 import PeoplePicker from './PeoplePicker';
-import { FLOW_META, ActAvatar } from './util';
+import {
+  FLOW_META, PRIORITY_META, PHASE_META, PHASE_OF, PHASE_ORDER, priToTag,
+  STATUS_LABEL, ActAvatar, isClosed,
+} from './util';
+import { ActEmpty } from './BoardView';
 
-export default function PlanTable({ iid, tasks, members, onChanged, onComputed }) {
+// ---- shared Act atoms (reference ActTypeChip / ActPrioTag / ActStagePill) ------------------------
+function ActTypeChip({ flow, bug }) {
+  const meta = bug ? { short: 'Bug', color: '#c0432f' } : (FLOW_META[flow] || FLOW_META.tech);
+  return <span className="tchip" style={{ '--tc': meta.color }}>{meta.short}</span>;
+}
+function ActPrioTag({ priority }) {
+  const pr = PRIORITY_META[priority] || PRIORITY_META.medium;
+  return (
+    <span className="prio" title={`Priority · ${pr.label}`}>
+      <span className="prio__dot" style={{ background: pr.color }} />{priToTag(priority)}
+    </span>
+  );
+}
+function ActStagePill({ t }) {
+  const ph = PHASE_OF(t.status);
+  return (
+    <span className="spill">
+      <span className="spill__dot" style={{ background: PHASE_META[ph].color }} />{STATUS_LABEL[t.status] || t.status}
+    </span>
+  );
+}
+const ActLabels = ({ labels }) => (labels && labels.length
+  ? labels.map((l) => <span key={l} className="lbl">{l}</span>) : null);
+
+const isBug = (t) => t.kind === 'subbug';
+const isBlocked = (t) => (t.blocked_by || []).length > 0
+  || (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress');
+
+const PRI_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
+function compareTasks(a, b) {
+  return (
+    PHASE_ORDER.indexOf(PHASE_OF(a.status)) - PHASE_ORDER.indexOf(PHASE_OF(b.status))
+    || (PRI_RANK[a.priority] ?? 2) - (PRI_RANK[b.priority] ?? 2)
+    || ((a.human_id || a.id) > (b.human_id || b.id) ? 1 : -1)
+  );
+}
+
+export default function PlanTable({ iid, view = 'plan', tasks, allTasks, members, onChanged, onComputed, onOpen }) {
+  if (view === 'list') return <ActListView tasks={tasks} onOpen={onOpen} />;
+  if (view === 'table') return <ActTableView tasks={tasks} onOpen={onOpen} />;
+  return <PlanEditor iid={iid} tasks={allTasks || tasks} members={members} onChanged={onChanged} onComputed={onComputed} />;
+}
+
+// ---- LIST — grouped by phase (reference ActListView) --------------------------------------------
+function ActListView({ tasks, onOpen }) {
+  const top = tasks.filter((t) => !t.parent_id);
+  if (!top.length) return <ActEmpty />;
+  const groups = PHASE_ORDER
+    .map((k) => [PHASE_META[k].label, top.filter((t) => PHASE_OF(t.status) === k), PHASE_META[k].color])
+    .filter((g) => g[1].length);
+  return (
+    <div className="lst">
+      <div className="lst-head">
+        <span className="lst-c-title">Task</span>
+        <span className="lst-c-as">Assignee</span>
+        <span className="lst-c-pri">Priority</span>
+        <span className="lst-c-st">Stage</span>
+        <span className="lst-c-est">Est</span>
+        <span className="lst-c-due">Hours</span>
+      </div>
+      {groups.map((g, gi) => {
+        const rows = g[1].slice().sort(compareTasks);
+        const doneN = rows.filter(isClosed).length;
+        return (
+          <div key={gi} className="lst-group">
+            <div className="lst-group__h">
+              <span className="lst-group__dot" style={{ background: g[2] }} />
+              <span className="lst-group__t">{g[0]}</span>
+              <span className="lst-group__n">{rows.length}</span>
+              <span className="lst-group__pct faint mono">{doneN}/{rows.length} done</span>
+            </div>
+            {rows.map((t) => <ActListRow key={t.id} t={t} onOpen={onOpen} />)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+function ActListRow({ t, onOpen }) {
+  const bug = isBug(t);
+  return (
+    <div className="lst-row" data-open={t.id} onClick={() => onOpen && onOpen(t.id)}>
+      <span className="lst-c-title">
+        <span className="lst-id">{t.human_id || t.task_ref || t.id}</span>
+        <ActTypeChip flow={t.flow} bug={bug} />
+        <span className={`lst-title ${isClosed(t) ? 'lst-title--done' : ''}`}>
+          {bug && <><span className="kb-flag"><Icon name="flag" size={10} /></span>{' '}</>}
+          {t.title}
+        </span>
+        {isBlocked(t) && <span className="lst-blk" title="Blocked"><Icon name="link" size={11} /></span>}
+        <ActLabels labels={t.labels} />
+      </span>
+      <span className="lst-c-as">
+        {t.assignee?.id
+          ? <><ActAvatar person={t.assignee} size={18} /><span className="lst-as__n">{t.assignee.name}</span></>
+          : <span className="faint" style={{ fontSize: 11 }}>Unassigned</span>}
+      </span>
+      <span className="lst-c-pri"><ActPrioTag priority={t.priority} /></span>
+      <span className="lst-c-st"><ActStagePill t={t} /></span>
+      <span className="lst-c-est mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</span>
+      <span className="lst-c-due mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</span>
+    </div>
+  );
+}
+
+// ---- TABLE — flat grid (reference ActTableView) -------------------------------------------------
+function ActTableView({ tasks, onOpen }) {
+  const top = tasks.filter((t) => !t.parent_id);
+  if (!top.length) return <ActEmpty />;
+  const rows = top.slice().sort(compareTasks);
+  return (
+    <div className="atbl">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th><th>Task</th><th>Type</th><th>Assignee</th>
+            <th>Priority</th><th>Stage</th><th className="ar">Est</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((t) => {
+            const bug = isBug(t);
+            return (
+              <tr key={t.id} data-open={t.id} onClick={() => onOpen && onOpen(t.id)} style={{ cursor: 'pointer' }}>
+                <td className="mono atbl-id">{t.human_id || t.task_ref || t.id}</td>
+                <td className="atbl-t">
+                  {bug && <><span className="kb-flag"><Icon name="flag" size={10} /></span>{' '}</>}
+                  <span className={isClosed(t) ? 'lst-title--done' : ''}>{t.title}</span>
+                </td>
+                <td><ActTypeChip flow={t.flow} bug={bug} /></td>
+                <td>
+                  {t.assignee?.id
+                    ? <span className="row gap1" style={{ alignItems: 'center' }}><ActAvatar person={t.assignee} size={18} /><span style={{ fontSize: 12 }}>{t.assignee.name}</span></span>
+                    : <span className="faint" style={{ fontSize: 11 }}>Unassigned</span>}
+                </td>
+                <td><ActPrioTag priority={t.priority} /></td>
+                <td><ActStagePill t={t} /></td>
+                <td className="ar mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ---- PLAN EDITOR — the original build-plan grid (unchanged wiring) ------------------------------
+function PlanEditor({ iid, tasks, members, onChanged, onComputed }) {
   const [pickFor, setPickFor] = useState(null);
   const [busy, setBusy] = useState(false);
   const top = tasks.filter((t) => !t.parent_id);
@@ -24,7 +174,7 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
 
   const compute = async () => {
     setBusy(true);
-    try { const r = await api.schedule(iid); onComputed(r); toast('Schedule computed.'); }
+    try { const r = await api.schedule(iid); onComputed && onComputed(r); toast('Schedule computed.'); }
     catch (e) { toast(e.message); } finally { setBusy(false); }
   };
 
@@ -82,7 +232,7 @@ export default function PlanTable({ iid, tasks, members, onChanged, onComputed }
                   {pickFor === t.id && (
                     <div className="card" style={{ position: 'absolute', right: 0, top: '100%', marginTop: 6, zIndex: 20, width: 260, padding: 10 }}>
                       <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id}
-                        onPick={(c) => { setAssignee(t.id, c); setPickFor(null); }} />
+                        onPick={(cnd) => { setAssignee(t.id, cnd); setPickFor(null); }} />
                       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
                         <button type="button" className="faint" style={{ background: 'none', border: 0, font: 'inherit', fontSize: 'var(--t-xs)', cursor: 'pointer' }}
                           onClick={() => { setAssignee(t.id, null); setPickFor(null); }}>Clear</button>

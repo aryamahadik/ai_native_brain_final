@@ -26,6 +26,9 @@ const P = {
   calendar: 'M4 6h16v15H4zM4 10h16M8 3v4M16 3v4',
   rocket: 'M5 19c1-3 3-5 6-6M14 5c4 0 5 4 5 5-3 1-5 3-6 6-2-1-4-3-5-5 3-1 5-3 6-6zM9 15l-3 3',
   edit: 'M4 20h4l11-11-4-4L4 16zM14 5l4 4',
+  file: 'M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v4h4M9 13h6M9 16h6',
+  layers: 'M12 4l8 4-8 4-8-4 8-4zM4 12l8 4 8-4M4 16l8 4 8-4',
+  star: 'M12 4.5 14.2 9l5 .6-3.6 3.4.9 4.9L12 15.6 7.5 17.9l.9-4.9L4.8 9.6l5-.6z',
 };
 
 export function Ic({ k, size = 16, fill = false, style, className }) {

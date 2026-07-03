@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMyTasks } from '@/lib/actApi';
 import { teamApi } from '@/lib/teamApi';
 import { FLOW_META, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate } from '@/components/act/util';
+import { ActBoardCard } from '@/components/act/BoardView';
 import CreateTaskModal from '@/components/tasks/CreateTaskModal';
 import {
   SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Avatar, Icon,
@@ -182,7 +183,10 @@ export default function MyTasksPage({ onOpenTask }) {
                 <div className="kb-col" key={col.id}>
                   <div className="kb-col__h">{headWrapped}<span className="kb-col__n">{items.length}</span></div>
                   <div className="kb-col__body">
-                    {items.length ? items.map((t) => <Card key={t.id} t={t} />) : <div className="kb-empty faint">None</div>}
+                    {items.length ? items.map((t) => (
+                      <ActBoardCard key={t.id} t={t} tree={pool} onOpen={() => openTask(t)}
+                        draggable={false} onMoveMenu={() => openTask(t)} />
+                    )) : <div className="kb-empty faint">None</div>}
                   </div>
                 </div>
               );

@@ -7,36 +7,44 @@ import BuildWizard from './BuildWizard';
 import PlanTable from './PlanTable';
 import BoardView from './BoardView';
 import TaskDrawer from './TaskDrawer';
-import FilterBar from './FilterBar';
-import { FLOW_META, childrenOf, isClosed } from './util';
-import { Button, KPIs, KPI, Ring, EmptyState, SegmentedControl, Skeleton } from '@/components/atmos-ui';
+import CreateTaskModal from './CreateTaskModal';
+import { FLOW_META, PRIORITY_META, PHASE_OF, priToTag, isClosed } from './util';
+import { Button, Icon, Menu, EmptyState, Skeleton } from '@/components/atmos-ui';
 
-// Simplified Act: a task board (kanban) + a list — no Gantt/scheduler. Tasks are created,
-// assigned, and moved through stages live; there is no auto-scheduling.
-const VIEWS = [
-  { k: 'board', label: 'Board', ic: 'board' },
-  { k: 'plan', label: 'List', ic: 'rings' },
-];
+// Ported to the atmos-react reference Act board (Board · List · Table) — pixel-perfect against
+// app/styles/act.css (.actx / .actx-head / .actx-kpis / .kb / .lst / .atbl). Wired to the live Act
+// backend: getCockpit for tasks, transitionTask for card moves, createTasks for New task / New bug,
+// updateTask for edits, and clicking a card/row opens the existing TaskDrawer.
 
-function matchTop(t, tasks, f) {
-  if (f.assignee && (t.assignee?.id || '__un') !== f.assignee) return false;
-  if (f.flow && t.flow !== f.flow) return false;
-  if (f.status && t.status !== f.status) return false;
-  if (f.blocked && !((t.blocked_by || []).length > 0 || (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress'))) return false;
-  if (f.openBug && !childrenOf(t.id, tasks).some((k) => k.kind === 'subbug' && !isClosed(k))) return false;
-  return true;
-}
+// the workflow whose stages become the board columns (reference ACT.board) — our flows.
+const BOARD_TYPES = ['tech', 'design', 'nontech'];
+
+// KPI accent colors (reference ACT_KPI_COLOR).
+const ACT_KPI_COLOR = {
+  total: 'var(--accent)', progress: 'var(--accent)', review: 'var(--info)',
+  bugs: 'var(--danger)', done: 'var(--success)',
+};
+const ACT_METRIC_LABEL = {
+  progress: 'In progress', review: 'In review', bugs: 'Open bugs', done: 'Done',
+};
+
+// a top-level (board) task, excluding sub-tasks/bugs that live only under a parent.
+const isTop = (t) => !t.parent_id;
+const isBug = (t) => t.kind === 'subbug';
 
 export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null }) {
   const iid = data.id;
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
   const [view, setView] = useState('board');
-  const [flow, setFlow] = useState('tech');
+  const [board, setBoard] = useState('tech');   // board mode is scoped to ONE workflow — its stages are the columns
+  const [q, setQ] = useState('');
+  const [localF, setLocalF] = useState({ type: '', pri: '', metric: '' });
   const [open, setOpen] = useState(null);
-  const [filter, setFilter] = useState({});
+  const [create, setCreate] = useState(null);    // null | 'task' | 'bug' — the CreateTaskModal
+  const [menu, setMenu] = useState(null);        // { rect, items } — the head filter dropdowns
   const mounted = useRef(true);
-  const openedTaskRef = useRef(null);   // deep-link: open a specific task's drawer once (My tasks → Act)
+  const openedTaskRef = useRef(null);            // deep-link: open a specific task's drawer once (My tasks → Act)
 
   const load = useCallback(async () => {
     try { const c = await api.getCockpit(iid); if (mounted.current) setCock(c); }
@@ -70,13 +78,53 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     }
   }, [selectedTaskId, cock]);   // eslint-disable-line
 
+  // FIX — fill the pane: act.css collapses the vacant space when the ancestor <main class="main"> has
+  // `act-fill` (the board owns its own scroll). Removed on unmount so other panes scroll normally.
+  useEffect(() => {
+    if (!cock || !cock.started || (cock.tasks || []).length === 0) return undefined;
+    const m = document.querySelector('.main');
+    m && m.classList.add('act-fill');
+    return () => m && m.classList.remove('act-fill');
+  }, [cock?.started, cock?.tasks?.length]);
+
   const tasks = cock?.tasks || [];
-  const filtered = useMemo(() => {
-    const active = filter.assignee || filter.flow || filter.status || filter.openBug || filter.blocked;
-    if (!active) return tasks;
-    const topOk = new Set(tasks.filter((t) => !t.parent_id && matchTop(t, tasks, filter)).map((t) => t.id));
-    return tasks.filter((t) => (!t.parent_id ? topOk.has(t.id) : topOk.has(t.root_id) || topOk.has(t.parent_id)));
-  }, [tasks, filter]);
+
+  // KPI counts — over BOARD tickets (top-level only), not sub-tasks (reference `c`).
+  const c = useMemo(() => {
+    const list = tasks.filter(isTop);
+    const total = list.length;
+    const done = list.filter(isClosed).length;
+    const progress = list.filter((t) => PHASE_OF(t.status) === 'progress').length;
+    const review = list.filter((t) => PHASE_OF(t.status) === 'review').length;
+    // open bugs = child bugs not yet closed (reference counts open bug tickets)
+    const bugs = tasks.filter((t) => isBug(t) && !isClosed(t)).length;
+    return { total, done, progress, review, bugs, pct: total ? Math.round((done / total) * 100) : 0 };
+  }, [tasks]);
+
+  // metric predicates (reference ACT_METRICS).
+  const metricTest = {
+    progress: (t) => PHASE_OF(t.status) === 'progress',
+    review: (t) => PHASE_OF(t.status) === 'review',
+    bugs: (t) => isBug(t) && !isClosed(t),
+    done: (t) => isClosed(t),
+  };
+
+  const visible = useMemo(() => {
+    const needle = q.toLowerCase();
+    const met = localF.metric ? metricTest[localF.metric] : null;
+    return tasks.filter((t) => {
+      if (!isTop(t)) return false;   // sub-tasks live only under their parent, never on the board
+      if (localF.type && t.flow !== localF.type) return false;
+      if (localF.pri && priToTag(t.priority) !== localF.pri) return false;
+      if (met && !met(t)) return false;
+      if (needle && !(t.title || '').toLowerCase().includes(needle)
+        && !((t.human_id || t.task_ref || '')).toLowerCase().includes(needle)) return false;
+      return true;
+    });
+  }, [tasks, localF.type, localF.pri, localF.metric, q]);   // eslint-disable-line
+
+  const anyFilter = !!(localF.type || localF.pri || localF.metric || q);
+  const clearFilters = () => { setLocalF({ type: '', pri: '', metric: '' }); setQ(''); };
 
   if (err) return (
     <div className="card card--pad" role="alert">
@@ -100,6 +148,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     );
   }
 
+  // ── handlers ────────────────────────────────────────────────────────────────
   const launch = async () => {
     try {
       const r = await api.launchAct(iid);
@@ -113,89 +162,163 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     try { const r = await api.transitionTask(tid, to); if (!r.ok) toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'Move not allowed'); load(); }
     catch (e) { toast(e.message); }
   };
-  const addTask = async () => {
-    try { const r = await api.createTasks(iid, [{ title: 'New task', flow: flow || 'tech', dev_hours: 4 }]); load(); const nt = (r.tasks || []).slice(-1)[0]; if (nt) setOpen(nt.id); } catch (e) { toast(e.message); }
+  // "New task" / "New bug" open the reference CreateTaskModal (Task/Bug picker + full form).
+  const newTask = (kind) => setCreate(kind === 'bug' ? 'bug' : 'task');
+
+  const canShip = c.bugs === 0 && c.done === c.total && c.total > 0;
+
+  const openMenu = (el, items) => setMenu({ rect: el.getBoundingClientRect(), items });
+  const closeMenu = () => setMenu(null);
+
+  // board mode → pick the WORKFLOW whose stages become the columns.
+  const boardMenu = (el) => openMenu(el, BOARD_TYPES.map((k) => ({
+    label: FLOW_META[k].label,
+    sub: `${(FLOW_META[k].columns || []).length} stages · ${tasks.filter((t) => t.flow === k && isTop(t)).length} tasks`,
+    dot: FLOW_META[k].color, selected: board === k, onClick: () => setBoard(k),
+  })));
+  const typeMenu = (el) => openMenu(el, [
+    { label: 'All types', selected: !localF.type, onClick: () => setLocalF((s) => ({ ...s, type: '' })) },
+    { sep: true, label: '' },
+    ...Object.keys(FLOW_META).map((k) => ({
+      label: FLOW_META[k].label, sub: String(tasks.filter((t) => t.flow === k).length),
+      dot: FLOW_META[k].color, selected: localF.type === k,
+      onClick: () => setLocalF((s) => ({ ...s, type: k })),
+    })),
+  ]);
+  const priMenu = (el) => openMenu(el, [
+    { label: 'All priorities', selected: !localF.pri, onClick: () => setLocalF((s) => ({ ...s, pri: '' })) },
+    { sep: true, label: '' },
+    ...['critical', 'high', 'medium', 'low'].map((p) => ({
+      label: `${priToTag(p)} · ${PRIORITY_META[p].label}`, dot: PRIORITY_META[p].color,
+      selected: localF.pri === priToTag(p), onClick: () => setLocalF((s) => ({ ...s, pri: priToTag(p) })),
+    })),
+  ]);
+  const metricMenu = (el) => openMenu(el, [
+    { label: 'All tasks', selected: !localF.metric, onClick: () => setLocalF((s) => ({ ...s, metric: '' })) },
+    { sep: true, label: '' },
+    ...['progress', 'review', 'bugs', 'done'].map((mk) => ({
+      label: ACT_METRIC_LABEL[mk], selected: localF.metric === mk,
+      onClick: () => setLocalF((s) => ({ ...s, metric: mk })),
+    })),
+  ]);
+
+  const setViewX = (v) => { setView(v); if (v === 'board') setLocalF((s) => ({ ...s, type: '' })); };
+  const kpiClick = (key) => {
+    if (key === 'total') { setLocalF((s) => ({ ...s, metric: '' })); setViewX('list'); return; }
+    setLocalF((s) => ({ ...s, metric: s.metric === key ? '' : key }));
+    setViewX('list');
+  };
+  const kpiCell = (key, label, value) => {
+    const on = key !== 'total' && localF.metric === key;
+    return (
+      <button type="button" className={`actx-kpi actx-kpi--btn ${on ? 'is-on' : ''}`}
+        data-kpi={key} style={{ '--kc': ACT_KPI_COLOR[key] || 'var(--text-strong)' }}
+        title={`Show ${label.toLowerCase()} in a list`} onClick={() => kpiClick(key)}>
+        <div className="actx-kpi__l">{label}</div>
+        <div className="actx-kpi__v">{value}</div>
+      </button>
+    );
   };
 
-  const rl = cock.rollup || {};
+  // ── expanded task drawer (full-pane ticket page, .tkt — reference opens it in place) ─────────
+  if (sel) return (
+    <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} onClose={() => setOpen(null)}
+      onChanged={(closed) => { if (closed) setOpen(null); load(); }} />
+  );
+
   return (
-    <div className="col gap3">
-      <CockpitStrip rl={rl} onShip={launch} />
-
-      {sel ? (
-        <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} onClose={() => setOpen(null)}
-          onChanged={(closed) => { if (closed) setOpen(null); load(); }} />
-      ) : (
-      <div className="card card--pad">
-        <div className="col gap3">
-          <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
-            <div className="seg seg--box" role="tablist">
-              {VIEWS.map((v) => (
-                <button key={v.k} type="button" role="tab" aria-selected={view === v.k}
-                  className={`seg__item${view === v.k ? ' seg__item--active' : ''}`}
-                  onClick={() => setView(v.k)}>
-                  <Ic k={v.ic} size={13} /> {v.label}</button>
-              ))}
-            </div>
-            <span className="grow" />
-            <Button size="sm" variant="accent" icon="plus" onClick={addTask}>Add task</Button>
+    <div className="actx fade-in">
+      <CreateTaskModal iid={iid} open={!!create} kind={create || 'task'} members={members} tasks={tasks}
+        onClose={() => setCreate(null)}
+        onCreated={(nt) => { setCreate(null); load(); if (nt && nt.id) setOpen(nt.id); }} />
+      <div className="actx-head">
+        <div className="actx-top">
+          <div className="actx-views">
+            {[
+              { value: 'board', label: <><Icon name="grid" size={13} />Board</> },
+              { value: 'list', label: <><Icon name="card" size={13} />List</> },
+              { value: 'table', label: <><Icon name="db" size={13} />Table</> },
+            ].map((it) => (
+              <button key={it.value} type="button" className={`actx-seg ${view === it.value ? 'is-on' : ''}`}
+                onClick={() => setViewX(it.value)}>{it.label}</button>
+            ))}
           </div>
-          {view === 'board' && (
-            <div className="col gap2">
-              {view === 'board' && (
-                <div className="seg" role="tablist">
-                  {Object.keys(FLOW_META).map((ff) => (
-                    <button key={ff} type="button" role="tab" aria-selected={flow === ff}
-                      className={`seg__item${flow === ff ? ' seg__item--active' : ''}`}
-                      onClick={() => setFlow(ff)}>
-                      <span style={{ width: 7, height: 7, borderRadius: '50%', background: FLOW_META[ff].color, display: 'inline-block', marginRight: 5 }} /> {FLOW_META[ff].label}</button>
-                  ))}
-                </div>
-              )}
-              <FilterBar tasks={tasks} members={members} value={filter} onChange={setFilter} />
-            </div>
-          )}
+          <div className="actx-filters">
+            {view === 'board' ? (
+              <button className="actx-fbtn is-sel" data-filter="wf" title="Workflow — its stages are the board columns"
+                onClick={(e) => boardMenu(e.currentTarget)}>
+                <span className="tchip" style={{ '--tc': FLOW_META[board].color }}>{FLOW_META[board].short}</span>
+                {FLOW_META[board].label}<Icon name="chevDown" size={10} />
+              </button>
+            ) : (
+              <button className={`actx-fbtn ${localF.type ? 'is-on' : ''}`} data-filter="type" onClick={(e) => typeMenu(e.currentTarget)}>
+                {localF.type ? FLOW_META[localF.type].label : 'Type'}<Icon name="chevDown" size={10} />
+              </button>
+            )}
+            <button className={`actx-fbtn ${localF.pri ? 'is-on' : ''}`} data-filter="pri" onClick={(e) => priMenu(e.currentTarget)}>
+              {localF.pri ? tagLabel(localF.pri) : 'Priority'}<Icon name="chevDown" size={10} />
+            </button>
+            {localF.metric && (
+              <button className="actx-fbtn is-on" data-filter="metric" onClick={(e) => metricMenu(e.currentTarget)}>
+                <Icon name="filter" size={11} />{ACT_METRIC_LABEL[localF.metric]}<Icon name="chevDown" size={10} />
+              </button>
+            )}
+            {anyFilter && (
+              <button className="actx-fbtn actx-fbtn--clear" data-fclear onClick={clearFilters}>
+                <Icon name="x" size={11} />Clear
+              </button>
+            )}
+          </div>
+          <div className="actx-search">
+            <Icon name="search" size={13} />
+            <input placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="actx-actions">
+            <Button size="sm" variant="ghost" onClick={() => newTask('bug')}>
+              <Icon name="flag" size={13} />New bug
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => newTask('task')}>
+              <Icon name="plus" size={13} />New task
+            </Button>
+            <Button size="sm" variant={canShip ? 'accent' : 'primary'} disabled={!canShip} onClick={launch}
+              title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>
+              <Icon name="rocket" size={13} />Ship it
+            </Button>
+          </div>
+        </div>
 
-          <div>
-            {view === 'plan' && <PlanTable iid={iid} tasks={tasks} members={members} onChanged={load} onComputed={() => { setView('board'); load(); }} />}
-            {view === 'board' && <BoardView tasks={filtered} allTasks={tasks} flow={flow} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
+        <div className="actx-kpis">
+          {kpiCell('total', 'Tasks', c.total)}
+          {kpiCell('progress', 'In progress', c.progress)}
+          {kpiCell('review', 'In review', c.review)}
+          {kpiCell('bugs', 'Open bugs', c.bugs)}
+          {kpiCell('done', 'Done', `${c.done} / ${c.total}`)}
+          <div className="actx-kpi actx-kpi--prog" style={{ flex: 'none', maxWidth: 240 }}>
+            <div className="actx-kpi__l">Completion</div>
+            <div className="actx-progwrap">
+              <div className="actx-prog"><span style={{ width: `${c.pct}%` }} /></div>
+              <span className="actx-kpi__pct">{c.pct}%</span>
+            </div>
           </div>
         </div>
       </div>
 
-      )}
+      <div className="actx-body">
+        {view === 'plan'
+          ? <PlanTable iid={iid} view="plan" tasks={visible} allTasks={tasks} members={members} onChanged={load} onOpen={(id) => setOpen(id)} />
+          : view === 'list'
+            ? <PlanTable iid={iid} view="list" tasks={visible} allTasks={tasks} members={members} onChanged={load} onOpen={(id) => setOpen(id)} />
+            : view === 'table'
+              ? <PlanTable iid={iid} view="table" tasks={visible} allTasks={tasks} members={members} onChanged={load} onOpen={(id) => setOpen(id)} />
+              : <BoardView tasks={visible} allTasks={tasks} flow={board} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
+      </div>
+
+      {menu && <Menu anchorRect={menu.rect} items={menu.items} close={closeMenu} />}
     </div>
   );
 }
 
-// v7 cockpit stat strip — KPIs (DONE · AT-RISK · OPEN-BUGS · TARGET-SHIP · COMPLETION%) + a progress Ring
-// and the Ship-it CTA. The completion % is the ONE accent number (KPI hero); Ship goes accent only when ready.
-function CockpitStrip({ rl, onShip }) {
-  const total = rl.total || 0;
-  const counts = rl.counts || {};
-  const done = counts.done || 0;
-  const inProgress = counts.in_progress || counts.progress || 0;
-  const blocked = counts.blocked || 0;
-  const bugs = rl.open_bugs || 0;
-  const pct = total ? Math.round((done / total) * 100) : 0;
-  const canShip = bugs === 0 && done === total && total > 0;
-  return (
-    <div className="card card--pad row between" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
-      <KPIs items={[
-        { label: 'Completion', value: `${pct}%`, accent: true, sub: <span className="row gap2" style={{ alignItems: 'center' }}><Ring value={pct / 100} size={22} stroke={3} /> {done}/{total} done</span> },
-        { label: 'Tasks', value: total },
-        { label: 'In progress', value: inProgress },
-        { label: 'Blocked', value: blocked, sub: blocked > 0 ? <span style={{ color: 'var(--warn)', fontSize: 'var(--t-xs)' }}>blocked</span> : null },
-        { label: 'Open bugs', value: bugs, sub: bugs > 0 ? <span style={{ color: 'var(--danger)', fontSize: 'var(--t-xs)' }}>open</span> : null },
-      ]} />
-      <div className="row gap2" style={{ alignItems: 'center' }}>
-        <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{canShip ? 'ready to ship' : `ship gate: ${bugs ? `${bugs} open bug${bugs === 1 ? '' : 's'}` : 'no open children'}`}</span>
-        <Button variant={canShip ? 'accent' : 'primary'} pill icon="rocket" disabled={!canShip} onClick={onShip}
-          title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>Ship it</Button>
-      </div>
-    </div>
-  );
-}
+const tagLabel = (tag) => ({ P1: 'Urgent', P2: 'High', P3: 'Medium', P4: 'Low' }[tag] || tag);
 
 function Launcher({ iid, cock, onStarted }) {
   const [busy, setBusy] = useState(false);

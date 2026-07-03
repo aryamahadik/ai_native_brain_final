@@ -826,6 +826,7 @@ class ProductIn(BaseModel):
     status: str = ""
     health: str = ""      # healthy | at_risk (the product-level health chip)
     owner: str = ""
+    banner: str = ""      # selectable product banner id (pb…)
     description: str = ""
 
 
@@ -850,7 +851,12 @@ def list_products_ep():
 @app.post("/api/products")
 def create_product_ep(req: ProductIn):
     try:
-        p = products.create_product(req.dict())
+        data = req.dict()
+        # default the owner to the person creating the product (the signed-in user)
+        if not (data.get("owner") or "").strip():
+            u = _auth_ctx.active_user() or {}
+            data["owner"] = (u.get("name") or u.get("email") or "").strip()
+        p = products.create_product(data)
     except Exception as e:
         print("create_product failed:", e)
         return {"ok": False, "error": str(e)}

@@ -316,6 +316,11 @@
 .cal-meeting-init > .muted{ font-family:var(--mono); font-size:10px; text-transform:uppercase;
   letter-spacing:.06em; }
 .cal-meeting-hint{ font-size:11px; line-height:1.45; }
+/* the initiative row inside the reference .cal-meet-panel — a labeled select, aligned in the panel */
+.cal-meet-row{ display:flex; flex-direction:column; gap:5px; }
+.cal-meet-label{ font-family:var(--mono); font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-3); }
+.cal-meet-panel .cal-meet-join{ align-self:flex-start; }
+.cal-meet-panel .cal-grow-dd, .cal-meet-row .dd, .cal-meet-row .cal-select, .cal-meet-row .input{ width:100%; }
 
 /* native 'All day' + 'Video meeting' checkboxes tint orange (not OS blue/green) */
 .cal-check input[type=checkbox]{ accent-color:var(--accent); }

@@ -31,13 +31,16 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { listProducts, createProduct, updateProduct, deleteProduct as apiDeleteProduct } from '@/lib/productsApi';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { teamApi } from '@/lib/teamApi';
+import { authApi } from '@/lib/authApi';
 import { confirmDialog } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import { PRODUCT_BANNERS, ProductBanner, isProductBannerId } from '@/lib/productBanners';
 import {
   Button, IconButton, Select, Field, Input, Textarea, Search,
   SubnavShell, SubnavGroup, SubItem, Tabs,
   EmptyState, Skeleton, Icon, BrandLogo, Ladder,
 } from '@/components/atmos-ui';
+import './products.css';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — order = the ladder.
 const INITIATIVE_STAGE = {
@@ -119,6 +122,16 @@ function isoBox(px, py, w, d, h) {
 }
 
 function ProductArt({ product, kind, banner = false }) {
+  // A product with a chosen banner image renders it (filling the art area);
+  // otherwise fall back to the generated art below.
+  if (product && isProductBannerId(product.banner)) {
+    return (
+      <div className={`ptile__art${banner ? ' ptile__art--banner' : ''}`} aria-hidden="true">
+        <ProductBanner id={product.banner} title={product.name}
+          style={{ width: '100%', height: '100%', display: 'block' }} />
+      </div>
+    );
+  }
   const k = (kind == null ? hashOf(product.id || product.name) % 6 : kind);
   const els = [];
   const push = (i, tag, props) => els.push({ tag, key: i, props });
@@ -193,6 +206,39 @@ function ProductArt({ product, kind, banner = false }) {
           return <Tag key={e.key} {...e.props} />;
         })}
       </svg>
+    </div>
+  );
+}
+
+/* ── Banner picker — scrollable grid of ProductBanner thumbnails + a
+   "Default (generated art)" option (id ''). Used in create + Settings. ── */
+function BannerPicker({ value, onChange }) {
+  return (
+    <div className="pban-grid" role="listbox" aria-label="Product banner">
+      <button
+        type="button"
+        className={`pban-cell pban-cell--default${!isProductBannerId(value) ? ' pban-cell--on' : ''}`}
+        role="option" aria-selected={!isProductBannerId(value)}
+        onClick={() => onChange('')}
+      >
+        {!isProductBannerId(value) && <span className="pban-cell__check"><Icon name="check" size={11} /></span>}
+        <Icon name="grid" size={16} />
+        <span className="pban-cell__lbl">Default art</span>
+      </button>
+      {PRODUCT_BANNERS.map((id) => {
+        const on = value === id;
+        return (
+          <button
+            key={id} type="button"
+            className={`pban-cell${on ? ' pban-cell--on' : ''}`}
+            role="option" aria-selected={on}
+            title={id} onClick={() => onChange(id)}
+          >
+            <ProductBanner id={id} />
+            {on && <span className="pban-cell__check"><Icon name="check" size={11} /></span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -581,7 +627,7 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
   const [owner, setOwner] = useState(product.owner || '');
   const [health, setHealth] = useState(product.health || 'healthy');
   const [status, setStatus] = useState(product.status || 'planning');
-  const [color, setColor] = useState(product.color || SWATCHES[0]);
+  const [banner, setBanner] = useState(product.banner || '');
   const [description, setDescription] = useState(product.description || '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -589,7 +635,7 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
   useEffect(() => {
     setName(product.name || ''); setArea(product.area || ''); setOwner(product.owner || '');
     setHealth(product.health || 'healthy'); setStatus(product.status || 'planning');
-    setColor(product.color || SWATCHES[0]); setDescription(product.description || '');
+    setBanner(product.banner || ''); setDescription(product.description || '');
   }, [product.id]); // eslint-disable-line
 
   const ownerOpts = useMemo(() => {
@@ -602,7 +648,7 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
     if (!name.trim()) return;
     setBusy(true); setErr('');
     try {
-      const u = await updateProduct(product.id, { name: name.trim(), area: area.trim(), owner: owner.trim(), health, status, color, description: description.trim() });
+      const u = await updateProduct(product.id, { name: name.trim(), area: area.trim(), owner: owner.trim(), health, status, banner, description: description.trim() });
       onProductUpdated && onProductUpdated(u);
       setSaved(true); setTimeout(() => setSaved(false), 1800);
     } catch (e) { setErr(e.message || 'Could not save changes'); }
@@ -637,15 +683,8 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
               options={Object.entries(PRODUCT_STATUS).map(([k, v]) => ({ value: k, label: v.label }))} />
           </Field>
         </div>
-        <Field label="Color">
-          <div className="row gap2" style={{ marginTop: 2 }}>
-            {SWATCHES.map((c) => (
-              <button type="button" key={c} className="swatch" style={{ background: c }}
-                onClick={() => setColor(c)} aria-label={`Color ${c}`}>
-                {color === c && <Icon name="check" size={14} style={{ color: '#fff' }} />}
-              </button>
-            ))}
-          </div>
+        <Field label="Product banner">
+          <BannerPicker value={banner} onChange={setBanner} />
         </Field>
         <Field label="Description">
           <Textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" />
@@ -758,6 +797,7 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
   const [area, setArea] = useState('');
   const [owner, setOwner] = useState('');
   const [health, setHealth] = useState('healthy');
+  const [banner, setBanner] = useState('');
   const [description, setDescription] = useState('');
   const nameRef = useRef(null);
   useEffect(() => { nameRef.current?.focus(); }, []);
@@ -767,12 +807,26 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const ownerOpts = (team || []).map((m) => ({ value: m.name, label: m.name }));
+  // Pre-fill the owner with the current signed-in user's name so the creator
+  // is the default owner shown (backend also defaults owner→creator when blank).
+  useEffect(() => {
+    let alive = true;
+    authApi.me()
+      .then((s) => { const nm = s?.user?.name; if (alive && nm) setOwner((o) => (o.trim() ? o : nm)); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const ownerOpts = useMemo(() => {
+    const names = (team || []).map((m) => m.name).filter(Boolean);
+    if (owner && !names.includes(owner)) names.unshift(owner); // keep the prefilled creator selectable
+    return names.map((n) => ({ value: n, label: n }));
+  }, [team, owner]);
 
   const submit = (e) => {
     e.preventDefault();
     if (!name.trim()) return;
-    onSave({ name: name.trim(), area: area.trim(), owner: owner.trim(), health, status: 'active', description: description.trim() });
+    onSave({ name: name.trim(), area: area.trim(), owner: owner.trim(), health, status: 'active', banner, description: description.trim() });
   };
 
   // Self-contained atmos modal (`.scrim` + `.modal`, both position:fixed, sharp corners).
@@ -796,7 +850,7 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
           <div className="row gap3">
             <Field label="Owner" className="grow">
               {ownerOpts.length
-                ? <Select value={owner || ownerOpts[0]?.value} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner" />
+                ? <Select value={owner} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner" />
                 : <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Alberto Ruiz" />}
             </Field>
             <Field label="Health" className="grow">
@@ -806,6 +860,9 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
           </div>
           <Field label="Area">
             <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
+          </Field>
+          <Field label="Banner">
+            <BannerPicker value={banner} onChange={setBanner} />
           </Field>
           <Field label="Description">
             <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" />

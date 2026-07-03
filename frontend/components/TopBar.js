@@ -165,9 +165,9 @@ export default function TopBar({
       />
 
       {/* Command palette — search every entity (initiatives · tasks · products · events · pages · team · data · reports) or jump to a section */}
-      <Modal open={palette} onClose={closePalette} eyebrow="SEARCH" title="Search or jump to…">
+      <Modal open={palette} onClose={closePalette} width={660} eyebrow="SEARCH" title="Search or jump to…">
         <Search autoFocus placeholder="Search initiatives, tasks, pages, events, data…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 380, overflow: 'auto' }}>
+        <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 'min(56vh, 520px)', overflow: 'auto' }}>
           {allGroups.map((group) => (
             <div key={group.entity + (group.section || '')}>
               <div className="eyebrow" style={{ padding: '4px 4px 2px', color: 'var(--text-3)' }}>{group.label}</div>

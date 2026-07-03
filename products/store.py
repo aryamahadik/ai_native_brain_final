@@ -246,6 +246,7 @@ def _shape(r):
         "status": r.get("status") or "planning",
         "health": _clean_health(r.get("health")),
         "owner": r.get("owner") or "",
+        "banner": r.get("banner") or "",
         "description": r.get("description") or "",
         "integrations": integrations,
         # a product with no stored workflows gets the starter set (also migrates older rows)
@@ -288,6 +289,7 @@ def create_product(data, target=None):
         "status": _clean_status(data.get("status")),
         "health": _clean_health(data.get("health")),
         "owner": (data.get("owner") or "").strip()[:160],
+        "banner": (data.get("banner") or "").strip()[:512],
         "description": (data.get("description") or "").strip()[:2000],
         "integrations": _norm_integrations(data.get("integrations")),
         "workflows": _norm_workflows(data.get("workflows")) or default_workflows(),
@@ -313,6 +315,7 @@ def update_product(pid, data, target=None):
         "pstatus": _clean_status(data.get("status")),
         "phealth": _clean_health(data.get("health") or existing.get("health")),
         "powner": (data.get("owner") or "").strip()[:160],
+        "pbanner": (data.get("banner") if data.get("banner") is not None else existing.get("banner", "")).strip()[:512],
         "pdesc": (data.get("description") or "").strip()[:2000],
         "pup": _now(),
         "id": pid,
@@ -320,7 +323,7 @@ def update_product(pid, data, target=None):
     try:
         _arcade(
             f"UPDATE {_TYPE} SET name=:pname, area=:parea, color=:pcolor, status=:pstatus, "
-            f"health=:phealth, owner=:powner, description=:pdesc, updated_at=:pup WHERE id=:id",
+            f"health=:phealth, owner=:powner, banner=:pbanner, description=:pdesc, updated_at=:pup WHERE id=:id",
             params, target, kind="command",
         )
     except Exception as e:

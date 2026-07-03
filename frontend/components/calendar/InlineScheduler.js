@@ -278,22 +278,22 @@ export default function InlineScheduler({
         <>
           <div className="cal-sched-div" />
 
-          {/* video meeting */}
-          <div className="cal-sched-field">
+          {/* video meeting — reference VideoRow structure (.cal-meet-block / .cal-meet-panel) so it aligns to the icon column */}
+          <div className="cal-sched-field cal-field--top">
             <Icon name="video" size={16} className="cal-sched-ico" />
-            <div className="cal-sched-field-body">
-              <label className="cal-check"><input type="checkbox" checked={isMeeting} onChange={(e) => setIsMeeting(e.target.checked)} /><span>Video meeting</span></label>
+            <div className="cal-meet-block">
+              <label className="cal-check cal-meet-toggle"><input type="checkbox" checked={isMeeting} onChange={(e) => setIsMeeting(e.target.checked)} /><span>Video meeting</span></label>
               {isMeeting ? (
-                <div className="cal-meeting-sub">
+                <div className="cal-meet-panel">
                   {!isNew ? (
-                    <Button size="sm" variant="accent" icon="video" onClick={() => openMeeting(ev.id)}>Join meeting now</Button>
+                    <button type="button" className="cal-meet-join" onClick={() => openMeeting(ev.id)}><Icon name="video" size={14} />Join meeting now</button>
                   ) : null}
-                  <div className="cal-meeting-init">
-                    <span className="muted faint">Initiative</span>
+                  <div className="cal-meet-row">
+                    <span className="cal-meet-label">Initiative</span>
                     <Select sm value={initiativeId || ''} onChange={setInitiativeId}
                       options={[{ value: '', label: 'None — anyone in workspace can join' }, ...(initiativeOpts || [])]} aria-label="Link an initiative" />
                   </div>
-                  {initiativeId ? <div className="muted faint cal-meeting-hint">The initiative's owner/assignee is added as a <b>required</b> guest; the transcript stays private to attendees.</div> : null}
+                  {initiativeId ? <div className="cal-meet-note">The initiative's owner/assignee is added as a <b>required</b> guest; the transcript stays private to attendees.</div> : null}
                 </div>
               ) : null}
             </div>

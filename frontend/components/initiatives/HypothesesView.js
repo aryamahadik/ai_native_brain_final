@@ -954,14 +954,16 @@ function HypList({ hyps, corsById, onOpen }) {
                     confidence
                   </span>
                   <div className="bar">
-                    <div className="bar__fill" style={{ width: `${conf * 100}%`, background: band }} />
+                    <div className="bar__fill" style={{ width: `${conf * 100}%`, background: i === 0 ? "var(--accent)" : band }} />
                   </div>
                 </div>
                 <div className="hyprow__score">
-                  <span className={`ini-conf__n ${confCls(conf)}`} style={{ fontSize: 20 }}>
+                  {/* the top (highest-confidence) hypothesis: highlight its score in the system accent */}
+                  <span className={`ini-conf__n ${confCls(conf)}`}
+                    style={{ fontSize: 20, ...(i === 0 ? { color: "var(--accent)", fontWeight: 700 } : null) }}>
                     {conf.toFixed(2)}
                   </span>
-                  <span className="metric__label">R {rScore.toFixed(1)}</span>
+                  <span className="metric__label" style={i === 0 ? { color: "var(--accent)" } : null}>R {rScore.toFixed(1)}</span>
                 </div>
                 <span className="hyprow__chev" aria-hidden="true">
                   <Icon name="chevRight" size={16} />

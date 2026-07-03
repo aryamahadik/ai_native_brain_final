@@ -1,16 +1,18 @@
 import React from 'react';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 
-export const FLOW_META = {
-  tech: { label: 'Tech', color: 'var(--accent)' },
-  nontech: { label: 'Non-tech', color: '#7a5bd8' },
-  design: { label: 'Design', color: '#0e8a9b' },
-};
-
 export const FLOW_COLUMNS = {
   tech: ['todo', 'in_progress', 'in_review', 'merged', 'verifying', 'done'],
   nontech: ['todo', 'in_progress', 'done'],
   design: ['todo', 'in_progress', 'in_review', 'approved', 'done'],
+};
+
+// FLOW_META — the workflow display atoms (reference lib/data/tasks TYPE). `short` drives the .tchip,
+// `columns` are the board's stage columns (its FLOW_COLUMNS), reused by the board + the workflow menu.
+export const FLOW_META = {
+  tech: { label: 'Engineering', short: 'Tech', color: '#3b6ea5', columns: FLOW_COLUMNS.tech },
+  design: { label: 'Design', short: 'Design', color: '#7c5cc4', columns: FLOW_COLUMNS.design },
+  nontech: { label: 'Non-tech', short: 'Non-tech', color: '#2f8e7a', columns: FLOW_COLUMNS.nontech },
 };
 
 // columns that advance automatically off incoming git/Sentry signals (read-only on the board)
@@ -22,11 +24,31 @@ export const STATUS_LABEL = {
 };
 
 export const PRIORITY_META = {
-  critical: { label: 'Critical', color: '#b30000' },
-  high: { label: 'High', color: '#c0492b' },
-  medium: { label: 'Medium', color: '#b5781d' },
-  low: { label: 'Low', color: '#6b7280' },
+  critical: { label: 'Urgent', color: 'var(--danger)' },
+  high: { label: 'High', color: 'var(--warn)' },
+  medium: { label: 'Medium', color: '#3b6ea5' },
+  low: { label: 'Low', color: 'var(--text-3)' },
 };
+
+// our priority strings ↔ the reference's P1..P4 tags (critical→P1 … low→P4).
+export const PRI_TAG = { critical: 'P1', high: 'P2', medium: 'P3', low: 'P4' };
+export const TAG_PRI = { P1: 'critical', P2: 'high', P3: 'medium', P4: 'low' };
+export const priToTag = (p) => PRI_TAG[p] || 'P3';
+
+// universal PHASE (the reference's board grouping colors + list groups). A stage/status maps to a phase.
+export const PHASE_META = {
+  todo: { key: 'todo', label: 'To Do', color: '#9a948c' },
+  progress: { key: 'progress', label: 'In Progress', color: 'var(--accent)' },
+  review: { key: 'review', label: 'In Review', color: 'var(--info)' },
+  done: { key: 'done', label: 'Done', color: 'var(--success)' },
+};
+export const PHASE_ORDER = ['todo', 'progress', 'review', 'done'];
+// our status strings → a universal phase (drives column dot colors + list grouping).
+const STATUS_PHASE = {
+  todo: 'todo', in_progress: 'progress', in_review: 'review',
+  merged: 'progress', verifying: 'review', approved: 'review', done: 'done',
+};
+export const PHASE_OF = (status) => STATUS_PHASE[status] || 'todo';
 
 // the Gantt color-state machine → swatch + label + pattern (pattern differentiates the three reds for a11y)
 export const COLOR_META = {
