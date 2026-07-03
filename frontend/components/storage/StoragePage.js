@@ -65,23 +65,28 @@ function midTrunc(name, max = 34) {
 // a dog-eared file-type glyph (rounded sheet + folded corner), tinted per kind —
 // a semantic file-type instrument (FileBadge covers extensions; this shows the kind
 // family with a colored dog-ear). Categorical color per DESIGN-RULES §Logos/files.
+// Premium file-type logo — a light-tinted sheet with a folded corner and a solid
+// colour band showing the extension (PDF/DOCX/XLSX/…) in white. Reads like a real
+// storage app (Dropbox/Linear) instead of a flat glyph.
 function FileGlyph({ kind, ext, size = 40 }) {
-  const tint = kindTint(kind);
-  const label = (ext || kind || '').slice(0, 4).toUpperCase();
+  const c = kindTint(kind);
+  const label = (ext || (kind && kind !== 'file' ? kind : '') || '').slice(0, 4).toUpperCase();
+  const bw = Math.max(15, 6 + label.length * 5.4); // band width fits the label
   return (
-    <span
-      className="stg-glyph"
-      style={{
-        width: size, height: size, background: `color-mix(in oklab, ${tint}, transparent 86%)`,
-        border: `1.5px solid color-mix(in oklab, ${tint}, transparent 55%)`,
-      }}
-    >
-      <svg width={Math.round(size * 0.5)} height={Math.round(size * 0.58)} viewBox="0 0 24 28" fill="none" aria-hidden="true">
-        <path d="M2 2h13l7 7v17a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" fill={`color-mix(in oklab, ${tint}, transparent 18%)`} />
-        <path d="M15 2v6a1 1 0 0 0 1 1h6" fill={`color-mix(in oklab, ${tint}, black 12%)`} />
-      </svg>
-      {label ? <span className="stg-glyph__ext" style={{ color: tint }}>{label}</span> : null}
-    </span>
+    <svg className="stg-fglyph" style={{ width: size, height: size, flex: 'none' }}
+         viewBox="0 0 40 40" fill="none" aria-hidden="true" role="img">
+      <path d="M9 3.2h13.6L31 11.6v23.2a2.4 2.4 0 0 1-2.4 2.4H9a2.4 2.4 0 0 1-2.4-2.4V5.6A2.4 2.4 0 0 1 9 3.2z"
+            fill={`color-mix(in oklab, ${c}, white 85%)`}
+            stroke={`color-mix(in oklab, ${c}, transparent 52%)`} strokeWidth="1.3" />
+      <path d="M22.6 3.2V9.6a2.4 2.4 0 0 0 2.4 2.4H31"
+            fill="none" stroke={`color-mix(in oklab, ${c}, transparent 52%)`} strokeWidth="1.3" />
+      {label ? <>
+        <rect x={19 - bw / 2} y="21.2" width={bw} height="9.6" rx="2.2" fill={c} />
+        <text x="19" y="28.4" textAnchor="middle" fontSize="6.3" fontWeight="700"
+              fill="#fff" letterSpacing="0.15"
+              fontFamily="var(--mono, ui-monospace, monospace)">{label}</text>
+      </> : null}
+    </svg>
   );
 }
 
@@ -313,7 +318,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
       {/* ── MAIN ── */}
       <main className="stg-main">
         <header className="phead stg-head">
-          <div className="stg-head__top">
+          {/* single compact row: breadcrumb · count · search · sort · layout · Folder */}
+          <div className="stg-head__bar">
             <div className="stg-crumbs">
               <button className="stg-crumbs__home" onClick={() => setView('all')}><Icon name="home" size={15} /></button>
               {crumbs.map((c) => (
@@ -324,20 +330,15 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
               ))}
               {!isFolderView && <span className="stg-crumbs__cur">{SMART_VIEWS.find((v) => v.id === view)?.label}</span>}
             </div>
+            <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{total} item{total === 1 ? '' : 's'}</span>
+            <span style={{ flex: 1 }} />
             <Search className="stg-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files…" />
-          </div>
-          <div className="stg-head__bar">
-            <div className="row gap2">
-              <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{total} item{total === 1 ? '' : 's'}</span>
+            <Select value={sort} options={SORT_OPTS} onChange={setSort} sm search={false} />
+            <div className="seg seg--box" role="tablist">
+              <button className={`seg__item${layout === 'list' ? ' seg__item--active' : ''}`} onClick={() => setLayout('list')} title="List"><Icon name="layers" size={15} /></button>
+              <button className={`seg__item${layout === 'grid' ? ' seg__item--active' : ''}`} onClick={() => setLayout('grid')} title="Grid"><Icon name="grid" size={15} /></button>
             </div>
-            <div className="row gap2">
-              <Select value={sort} options={SORT_OPTS} onChange={setSort} sm search={false} />
-              <div className="seg seg--box" role="tablist">
-                <button className={`seg__item${layout === 'list' ? ' seg__item--active' : ''}`} onClick={() => setLayout('list')} title="List"><Icon name="layers" size={15} /></button>
-                <button className={`seg__item${layout === 'grid' ? ' seg__item--active' : ''}`} onClick={() => setLayout('grid')} title="Grid"><Icon name="grid" size={15} /></button>
-              </div>
-              <Button size="sm" icon="plus" onClick={onNewFolder}>Folder</Button>
-            </div>
+            <Button size="sm" icon="plus" onClick={onNewFolder}>Folder</Button>
           </div>
         </header>
 
@@ -508,7 +509,7 @@ function FolderTile({ f, onOpen, onDelete, renaming, onStartRename, onRename }) 
   return (
     <div className="ptile stg-ptile" onDoubleClick={renaming ? undefined : onOpen}
          onClick={(e) => { if (!renaming && e.detail === 0) onOpen(); }}
-         role="button" tabIndex={0} title="Double-click to open"
+         role="button" tabIndex={0} aria-label={f.name}
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
       <div className="stg-ptile__acts">
         <button title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(); }}><Icon name="edit" size={13} /></button>
@@ -534,7 +535,7 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
   const sm = srcMeta(it.source);
   return (
     <div className={`ptile stg-ptile${active ? ' stg-ptile--active' : ''}`} onClick={onOpen} onDoubleClick={onView} tabIndex={0}
-         title="Double-click to open" onKeyDown={(e) => { if (e.key === 'Enter') onView(); }}>
+         onKeyDown={(e) => { if (e.key === 'Enter') onView(); }}>
       <div className="stg-ptile__top">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={46} />
         <span className="chip" style={{ '--chip-fg': sm.color, borderColor: `color-mix(in oklab, ${sm.color}, transparent 55%)` }}>
@@ -558,7 +559,7 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
 function FileRow({ it, active, onOpen, onView, onStar, onDelete }) {
   const sm = srcMeta(it.source);
   return (
-    <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}`} onClick={onOpen} onDoubleClick={onView} title="Double-click to open">
+    <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}`} onClick={onOpen} onDoubleClick={onView}>
       <div className="stg-tbl__name">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={26} />
         <div className="col" style={{ minWidth: 0 }}>

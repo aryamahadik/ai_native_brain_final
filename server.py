@@ -11022,6 +11022,119 @@ def _node_label(r):
     return s or (r.get("entity_type") or r.get("node_type"))
 
 
+@app.get("/api/search")
+def global_search(q: str = "", limit: int = 6):
+    """Unified command-palette search across every workspace entity that carries an id.
+    Workspace-scoped (reads the same auth contextvar every list endpoint uses). Each
+    entity is matched in Python (small per-workspace lists) or via the existing KG SQL
+    LIKE path; every source is best-effort (a failure never breaks the whole search)."""
+    term = (q or "").strip().lower()
+    if len(term) < 2:
+        return {"ok": True, "q": q, "groups": []}
+    lim = max(1, min(int(limit or 6), 12))
+    groups = []
+
+    def _match(text):
+        return text and term in str(text).lower()
+
+    # Initiatives — name + human_id (IN-N) + stage/category
+    try:
+        items = (initiatives.list_with_counts() or {}).get("items", [])
+        hits = [it for it in items if _match(it.get("name")) or _match(it.get("human_id"))
+                or _match(it.get("category")) or _match(it.get("stage"))][:lim]
+        if hits:
+            groups.append({"entity": "initiative", "label": "Initiatives", "section": "initiatives",
+                           "items": [{"id": it.get("id"), "title": it.get("name") or "Untitled",
+                                      "subtitle": " · ".join(x for x in [it.get("human_id"), (it.get("stage") or "").title()] if x),
+                                      "deep_link": {"id": it.get("id")}} for it in hits]})
+    except Exception as e:
+        print("[search] initiatives:", e)
+
+    # Products — name + area
+    try:
+        prods = products.list_products() or []
+        hits = [p for p in prods if _match(p.get("name")) or _match(p.get("area"))][:lim]
+        if hits:
+            groups.append({"entity": "product", "label": "Products", "section": "products",
+                           "items": [{"id": p.get("id"), "title": p.get("name") or "Untitled",
+                                      "subtitle": "Product" + (f" · {p.get('area')}" if p.get("area") else ""),
+                                      "deep_link": {"id": p.get("id")}} for p in hits]})
+    except Exception as e:
+        print("[search] products:", e)
+
+    # My tasks (Act) — task title + initiative
+    try:
+        from act import store as _act_store
+        tasks = _act_store.list_workspace_tasks() or []
+        hits = [t for t in tasks if _match(t.get("title")) or _match(t.get("human_id"))][:lim]
+        if hits:
+            groups.append({"entity": "task", "label": "My tasks", "section": "tasks",
+                           "items": [{"id": t.get("id"), "title": t.get("title") or "Untitled task",
+                                      "subtitle": " · ".join(x for x in [t.get("human_id"), (t.get("status") or "").replace("_", " ")] if x) or "Task",
+                                      "deep_link": {"id": t.get("id"), "iid": t.get("iid") or t.get("initiative_id")}} for t in hits]})
+    except Exception as e:
+        print("[search] tasks:", e)
+
+    # Calendar events — title
+    try:
+        evs = calevents.list_events() or []
+        hits = [e for e in evs if _match(e.get("title")) or _match(e.get("location"))][:lim]
+        if hits:
+            groups.append({"entity": "event", "label": "Calendar", "section": "calendar",
+                           "items": [{"id": e.get("id"), "title": e.get("title") or "Untitled event",
+                                      "subtitle": "Event" + (f" · {e.get('start') or e.get('starts_at') or ''}" if (e.get('start') or e.get('starts_at')) else ""),
+                                      "deep_link": {"eid": e.get("id")}} for e in hits]})
+    except Exception as e:
+        print("[search] calendar:", e)
+
+    # Pages — title
+    try:
+        pgs = pages_store.list_pages() or []
+        hits = [p for p in pgs if _match(p.get("title"))][:lim]
+        if hits:
+            groups.append({"entity": "page", "label": "Pages", "section": "pages",
+                           "items": [{"id": p.get("id"), "title": p.get("title") or "Untitled",
+                                      "subtitle": "Folder" if p.get("is_folder") else "Page",
+                                      "deep_link": {"id": p.get("id")}} for p in hits]})
+    except Exception as e:
+        print("[search] pages:", e)
+
+    # Team members — name + email + title
+    try:
+        wid = _auth_ctx.active_workspace_id()
+        if wid:
+            from auth import store as _astore
+            mus = _astore.list_members_with_users(wid) or []
+            hits = []
+            for mu in mus:
+                u = mu if isinstance(mu, dict) else {}
+                nm = u.get("name") or u.get("user_name")
+                em = u.get("email")
+                if _match(nm) or _match(em) or _match(u.get("title")):
+                    hits.append({"id": u.get("user_id") or u.get("id"), "title": nm or em or "Member",
+                                 "subtitle": (u.get("title") or u.get("role") or "Member"),
+                                 "deep_link": {"user_id": u.get("user_id") or u.get("id")}})
+                if len(hits) >= lim:
+                    break
+            if hits:
+                groups.append({"entity": "member", "label": "Team", "section": "team", "items": hits})
+    except Exception as e:
+        print("[search] team:", e)
+
+    # KG data nodes — reuse the existing /api/data label-LIKE path
+    try:
+        rows = (data_rows(q=q, page=1, page_size=lim, sort="label") or {}).get("rows", [])
+        if rows:
+            groups.append({"entity": "data", "label": "Data", "section": "data",
+                           "items": [{"id": r.get("id"), "title": r.get("label") or "node",
+                                      "subtitle": "Data · " + " · ".join(x for x in [(r.get("node_type") or ""), (r.get("integration") or "")] if x),
+                                      "deep_link": {"node_id": r.get("id")}} for r in rows[:lim]]})
+    except Exception as e:
+        print("[search] data:", e)
+
+    return {"ok": True, "q": q, "groups": groups}
+
+
 @app.get("/api/graph")
 def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
           edge_types: str = "", search: str = "", node_ids: str = "", limit: int = 350):

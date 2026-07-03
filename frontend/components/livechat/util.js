@@ -1,6 +1,7 @@
 'use client';
 import React from 'react';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import Icon from './icons';
 
 // deterministic avatar color from a string id/name
@@ -38,11 +39,19 @@ export function Avatar({ name, id, avatar, src, seed, size = 40, status, group }
   );
 }
 
-// channel profile tile — photo cover-cropped into a rounded square, # / lock / megaphone fallback
+// channel profile tile — a picked ChannelImage (ci…), or a cover-cropped photo URL
+// (legacy), into a rounded square; # / lock / megaphone fallback when neither.
 export function ChannelTile({ channel, size = 30 }) {
   const [broken, setBroken] = React.useState(false);
   const photo = channel && channel.photo;
   React.useEffect(() => { setBroken(false); }, [photo]);
+  if (photo && isChannelImageId(photo)) {
+    return (
+      <span className="lc-chphoto" style={{ width: size, height: size }}>
+        <ChannelImage id={photo} size={size} />
+      </span>
+    );
+  }
   if (photo && !broken) {
     return (
       <span className="lc-chphoto" style={{ width: size, height: size }}>

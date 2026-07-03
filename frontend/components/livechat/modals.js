@@ -8,7 +8,28 @@ import { Avatar } from './util';
 import renderMarkdown from './markdown';
 import { emojiByName } from './emojiData';
 import Icon from './icons';
+import { CHANNEL_IMAGES, ChannelImage } from '@/lib/channelImages';
 import { Button, Switch, Chip, Select } from '@/components/atmos-ui';
+
+// Scrollable grid of channel picture tiles + a "No image" option. Stores the
+// selected id ('' = none) into the channel `photo` field.
+export function ChannelImagePicker({ value, onChange }) {
+  return (
+    <div className="lc-chimg-grid">
+      <button type="button" className={`lc-chimg-cell lc-chimg-none${!value ? ' lc-chimg-cell--sel' : ''}`}
+        title="No image" onClick={() => onChange('')}>
+        <Icon name="hash" size={16} />
+      </button>
+      {CHANNEL_IMAGES.map((id) => (
+        <button type="button" key={id} title={id}
+          className={`lc-chimg-cell${value === id ? ' lc-chimg-cell--sel' : ''}`}
+          onClick={() => onChange(id)}>
+          <ChannelImage id={id} size={30} />
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function Scrim({ children, onClose }) {
   return (
@@ -28,7 +49,7 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
   const toggle = (id) => setMembers((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const submit = () => {
     if (!name.trim()) return;
-    onCreate({ name: name.trim(), topic: topic.trim(), photo: photo.trim(), is_private: priv, category_id: categoryId,
+    onCreate({ name: name.trim(), topic: topic.trim(), photo: (photo || '').trim(), is_private: priv, category_id: categoryId,
       member_ids: priv ? Array.from(members) : [] });
   };
   return (
@@ -45,8 +66,8 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
           <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Topic (optional)</label>
             <input className="field" placeholder="What's this channel about?" value={topic} onChange={(e) => setTopic(e.target.value)} />
           </div>
-          <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Photo URL (optional)</label>
-            <input className="field" placeholder="https://… shown on the channel row and details" value={photo} onChange={(e) => setPhoto(e.target.value)} />
+          <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Channel image (optional)</label>
+            <ChannelImagePicker value={photo} onChange={setPhoto} />
           </div>
           {categories.length > 0 && (
             <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Category</label>

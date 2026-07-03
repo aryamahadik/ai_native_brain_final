@@ -265,14 +265,25 @@ function blockHtml(b) {
   if (t === 'p') return '<p>' + inline(b[1]) + '</p>';
   if (t === 'quote') return '<div class="doc__quote">' + inline(b[1]) + '</div>';
   if (t === 'list') return '<ul class="dx-list">' + b[1].map((i) => '<li>' + inline(i) + '</li>').join('') + '</ul>';
-  if (t === 'cols') return '<div class="doc__cols">' + b[1].map((c) => '<div><div class="strong">' + esc(c[0]) + '</div><p>' + inline(c[1]) + '</p></div>').join('') + '</div>';
+  if (t === 'cols') return '<div class="doc__cols">' + b[1].map((c) =>
+    '<div><div class="strong" style="font-size:var(--t-sm);margin-bottom:4px">' + esc(c[0]) + '</div>' +
+    '<p style="font-size:var(--t-body);margin:0;color:var(--text-2);line-height:1.6">' + inline(c[1]) + '</p></div>'
+  ).join('') + '</div>';
   if (t === 'callout') {
-    const kinds = { info: ['ℹ️', ''], tip: ['💡', ''], warn: ['⚠️', ' callout--warn'], accent: ['◆', ' callout--accent'] };
+    // kind -> [glyph, extra class, inline style] — mirrors the reference's CALLOUT map
+    // exactly (warn has no dedicated CSS rule, so it carries an inline style override
+    // just like atmos-react does).
+    const kinds = {
+      info: ['ℹ️', '', ''],
+      tip: ['💡', '', ''],
+      warn: ['⚠️', '', 'background:var(--warn-weak);border-color:color-mix(in srgb,var(--warn) 30%,transparent)'],
+      accent: ['◆', ' callout--accent', ''],
+    };
     const k = kinds[b[1]] || kinds.info;
-    return '<div class="callout' + k[1] + '"><span class="callout__i">' + k[0] + '</span><span>' + inline(b[2]) + '</span></div>';
+    return '<div class="callout' + k[1] + '"' + (k[2] ? ' style="' + k[2] + '"' : '') + '><span class="callout__i">' + k[0] + '</span><span>' + inline(b[2]) + '</span></div>';
   }
   if (t === 'steps') return '<div class="dx-steps">' + b[1].map((s) => '<div class="dx-step"><div class="dx-step__t">' + inline(s[0]) + '</div><div class="dx-step__d">' + inline(s[1]) + '</div></div>').join('') + '</div>';
-  if (t === 'params') return '<table class="dx-params"><thead><tr><th>Field</th><th>Description</th></tr></thead><tbody>' +
+  if (t === 'params') return '<table class="dx-params"><thead><tr><th style="width:36%">Field</th><th>Description</th></tr></thead><tbody>' +
     b[1].map((p) => '<tr><td><span class="dx-pname">' + esc(p[0]) + '</span>' + (p[2] ? '<span class="dx-req">required</span>' : '') + '<span class="dx-ptype">' + esc(p[1]) + '</span></td><td>' + inline(p[3]) + '</td></tr>').join('') + '</tbody></table>';
   if (t === 'code') return '<div class="dx-code"><div class="dx-code__bar"><span class="dx-code__lang">' + esc(b[1]) + '</span><button class="dx-code__copy" data-copy>' + iconHtml('copy', 12) + 'Copy</button></div><pre><code>' + highlight(b[2]) + '</code></pre></div>';
   return '';

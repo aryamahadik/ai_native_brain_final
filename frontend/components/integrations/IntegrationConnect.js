@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import './integrations.css';
 import FieldSelector from './FieldSelector';
 import ConnectModal from './ConnectModal';
 import IntegrationsSubnav from './IntegrationsSubnav';
@@ -113,14 +114,14 @@ function scopeItems(items, cat) {
 
 // ── landing: ALL integrations (connecting is the primary flow), grouped by
 //    category, scoped by the subnav's category filter — with an "Add" button ──
-function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll }) {
+function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll, onRunBrain }) {
   const connected = items.filter(isConnected);
   const visible = scopeItems(items, cat);
   const groups = groupByCategory(visible,
     (a, b) => (isConnected(b) - isConnected(a)) || a.name.localeCompare(b.name));
 
   return (
-    <div className="view__pad view__pad--wide fade-in grow" style={{ maxWidth: 1100 }}>
+    <div className="view__pad view__pad--wide fade-in grow">
       <div className="phead">
         <div className="phead__title">
           <div className="eyebrow">SETUP</div>
@@ -140,6 +141,9 @@ function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll }) {
                     title="Sync every connected integration">
               {syncingAll ? 'Syncing…' : 'Sync all'}
             </Button>
+          )}
+          {onRunBrain && (
+            <Button icon="bolt" onClick={onRunBrain} title="Run the write-path pipeline">Run AI Brain</Button>
           )}
           <Button variant="accent" pill icon="plus" onClick={onAdd}>Add integration</Button>
         </div>
@@ -578,7 +582,7 @@ function Detail({ slug, onBack, toast, connectedCount }) {
   }, [slug, toast, reload]);
 
   if (!detail) return (
-    <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
+    <div className="row ig-work">
       <IntegrationsSubnav mode="detail" detailName="…" detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} onBack={onBack} />
       <div className="view__pad view__pad--wide grow">
         <div className="ig-back" onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}><Icon name="chevLeft" size={13} /> All integrations</div>
@@ -614,7 +618,7 @@ function Detail({ slug, onBack, toast, connectedCount }) {
     : <button key={label} className="ig-rail" onClick={() => toast('No documentation link for this source', 'err')}><Icon name="file" size={14} /><span>{label}</span><Icon name="arrowR" size={12} /></button>);
 
   return (
-    <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
+    <div className="row ig-work">
       <IntegrationsSubnav mode="detail" detailName={detail.name} detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} onBack={onBack} />
       <div className="detail fade-in grow">
       {/* ── header banner (`.dhead`) ────────────────────────────────────────── */}
@@ -673,6 +677,7 @@ function Detail({ slug, onBack, toast, connectedCount }) {
 
       {/* ── OVERVIEW ──────────────────────────────────────────────────────── */}
       {tab === 'Overview' && (
+        <div className="dbody ig-dbody">
         <div className="detail-grid">
           <div className="col ig-pagecard" style={{ gap: 0, minWidth: 0 }}>
             <div className="kpis" style={{ marginBottom: 4 }}>
@@ -737,10 +742,12 @@ function Detail({ slug, onBack, toast, connectedCount }) {
             </div>
           </div>
         </div>
+        </div>
       )}
 
       {/* ── FIELD MAPPING (`.ig-fm`) ──────────────────────────────────────── */}
       {tab === 'Field mapping' && (
+        <div className="dbody ig-dbody ig-dbody--fm">
         <div className="ig-fm">
           <aside className="ig-fm__rail">
             <div className="ig-fm__head"><span className="eyebrow">STREAMS</span><Chip mono>{detail.streams.length}</Chip></div>
@@ -779,19 +786,24 @@ function Detail({ slug, onBack, toast, connectedCount }) {
             </div>
           </section>
         </div>
+        </div>
       )}
 
       {/* ── PRODUCTS — which workspace products this integration feeds ─────── */}
       {tab === 'Products' && (
-        <ProductAccessTab slug={slug} integrationName={detail.name} toast={toast} />
+        <div className="dbody ig-dbody">
+          <ProductAccessTab slug={slug} integrationName={detail.name} toast={toast} />
+        </div>
       )}
 
       {/* ── other tabs: scaffolded placeholders ───────────────────────────── */}
       {tab !== 'Overview' && tab !== 'Field mapping' && tab !== 'Products' && (
+        <div className="dbody ig-dbody">
         <EmptyState icon="file" title={tab}>
           <p className="faint" style={{ maxWidth: 340, margin: '6px auto 0', fontSize: 'var(--t-sm)' }}>{tabBlurb[tab]}</p>
           <Chip mono className="au-chip" style={{ marginTop: 12 }}>Coming soon</Chip>
         </EmptyState>
+        </div>
       )}
 
       {showConnect && (
@@ -826,7 +838,7 @@ function Detail({ slug, onBack, toast, connectedCount }) {
 const TOAST_KIND = { ok: 'success', err: 'danger', warn: 'warn' };
 
 // ── root ────────────────────────────────────────────────────────────────────
-export default function IntegrationConnect() {
+export default function IntegrationConnect({ onRunBrain }) {
   const [catalog, setCatalog] = useState(null);
   const [openSlug, setOpenSlug] = useState(null);
   const [cat, setCat] = useState('all');           // subnav category filter
@@ -872,19 +884,19 @@ export default function IntegrationConnect() {
   ] : [];
 
   return (
-    <div>
+    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
       {!catalog ? (
-        <div className="view__pad view__pad--wide">
+        <div className="view__pad view__pad--wide" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
           <Skeleton height={96} style={{ marginBottom: 20 }} />
           <div className="ig-grid">{[...Array(9)].map((_, i) => <Skeleton key={i} height={158} />)}</div>
         </div>
       ) : openSlug ? (
         <Detail slug={openSlug} onBack={() => { setOpenSlug(null); getCatalog().then(setCatalog); }} toast={toast} connectedCount={stats.connected} />
       ) : (
-        <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
+        <div className="row ig-work">
           <IntegrationsSubnav mode="catalog" cats={cats} cat={cat} onCat={setCat} />
           <Catalog items={catalog.integrations} cat={cat} onOpen={setOpenSlug} onAdd={() => setPickerOpen(true)} stats={stats}
-                   onSyncAll={onSyncAll} syncingAll={syncingAll} />
+                   onSyncAll={onSyncAll} syncingAll={syncingAll} onRunBrain={onRunBrain} />
         </div>
       )}
       {pickerOpen && (

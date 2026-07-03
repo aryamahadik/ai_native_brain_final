@@ -35,8 +35,8 @@ import { confirmDialog } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import {
   Button, IconButton, Select, Field, Input, Textarea, Search,
-  SubnavShell, SubnavGroup, SubItem, Tabs, Breadcrumb,
-  EmptyState, Skeleton, Icon, BrandLogo,
+  SubnavShell, SubnavGroup, SubItem, Tabs,
+  EmptyState, Skeleton, Icon, BrandLogo, Ladder,
 } from '@/components/atmos-ui';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — order = the ladder.
@@ -469,18 +469,6 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack
 }
 
 /* ── Overview — banner art · 4 KPIs · initiatives table (stage ladder + confidence) ── */
-// atmos `.ladder` — segmented step ladder. Done segments filled ink, the current step accent.
-function Ladder({ idx }) {
-  return (
-    <span className="ladder ladder--sm" aria-hidden="true">
-      {STAGE_ORDER.map((s, i) => {
-        const cls = i < idx ? 'ladder__seg ladder__seg--done' : i === idx ? 'ladder__seg ladder__seg--current' : 'ladder__seg';
-        return <span key={s} className={cls} />;
-      })}
-    </span>
-  );
-}
-
 function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
   const list = stats.items;
   return (
@@ -524,7 +512,7 @@ function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
                           </span>
                         </div>
                       </td>
-                      <td style={{ width: 110 }}><Ladder idx={stageIdx} /></td>
+                      <td style={{ width: 110 }}><Ladder done={stageIdx} total={STAGE_ORDER.length} current sm /></td>
                       <td className="td-right" style={{ width: 84 }}>
                         <span className={`ini-conf__n ${c >= 70 ? 'ini-conf__n--ready' : c < 50 ? 'ini-conf__n--low' : ''}`}>
                           {(c / 100).toFixed(2)}
@@ -764,13 +752,12 @@ function DangerPane({ product, onDelete }) {
   );
 }
 
-/* ── New-product modal (name · owner · health · color · description) ── */
+/* ── New-product modal (name · owner · health · description) ── */
 function ProductModal({ busy, error, team, onSave, onClose }) {
   const [name, setName] = useState('');
   const [area, setArea] = useState('');
   const [owner, setOwner] = useState('');
   const [health, setHealth] = useState('healthy');
-  const [color, setColor] = useState(SWATCHES[0]);
   const [description, setDescription] = useState('');
   const nameRef = useRef(null);
   useEffect(() => { nameRef.current?.focus(); }, []);
@@ -785,14 +772,15 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
   const submit = (e) => {
     e.preventDefault();
     if (!name.trim()) return;
-    onSave({ name: name.trim(), area: area.trim(), owner: owner.trim(), health, color, status: 'active', description: description.trim() });
+    onSave({ name: name.trim(), area: area.trim(), owner: owner.trim(), health, status: 'active', description: description.trim() });
   };
 
   // Self-contained atmos modal (`.scrim` + `.modal`, both position:fixed, sharp corners).
   return (
     <>
       <div className="scrim" onClick={onClose} role="presentation" />
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Add a product">
+      <div className="modal modal--product" role="dialog" aria-modal="true" aria-label="Add a product"
+        style={{ width: 'min(600px, calc(100vw - 48px))', display: 'flex', flexDirection: 'column', maxHeight: 'calc(100vh - 48px)', minHeight: 'min(560px, calc(100vh - 48px))' }}>
         <div className="modal__head">
           <div>
             <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>NEW PRODUCT</div>
@@ -800,7 +788,8 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
           </div>
           <IconButton icon="x" variant="ghost" onClick={onClose} aria-label="Close" />
         </div>
-        <form className="modal__body col gap4" onSubmit={submit}>
+        <form className="modal__body col gap4" onSubmit={submit}
+          style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', gap: 18 }}>
           <Field label="Product name">
             <Input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Subscriptions" />
           </Field>
@@ -815,21 +804,9 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
                 options={[{ value: 'healthy', label: 'Healthy', dot: 'var(--success)' }, { value: 'at_risk', label: 'At risk', dot: 'var(--warn)' }]} />
             </Field>
           </div>
-          <div className="row gap3">
-            <Field label="Area" className="grow">
-              <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
-            </Field>
-            <Field label="Color" className="grow">
-              <div className="row gap2" style={{ marginTop: 2 }}>
-                {SWATCHES.map((c) => (
-                  <button type="button" key={c} className="swatch" style={{ background: c }}
-                    onClick={() => setColor(c)} aria-label={`Color ${c}`}>
-                    {color === c && <Icon name="check" size={14} style={{ color: '#fff' }} />}
-                  </button>
-                ))}
-              </div>
-            </Field>
-          </div>
+          <Field label="Area">
+            <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
+          </Field>
           <Field label="Description">
             <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this product covers" />
           </Field>

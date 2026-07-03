@@ -1,35 +1,220 @@
 'use client';
-// Top navbar for the content/section pages — re-skinned onto atmos-ui (Path A:
-// UI-only component, presentation swapped to atmos tokens/components; no handlers
-// existed to preserve). A global command Search on the left (atmos `.cmd` pill)
-// led by a NEUTRAL mono eyebrow + a ⌘K hint; a Quick add (atmos accent
-// Button — the one accent action) and a ghost notifications IconButton on the right.
-import { Button, IconButton, Icon } from '@/components/atmos-ui';
+// Top navbar for content/section pages — faithful port of atmos-react's shell Topbar,
+// wired to the REAL single-page shell state (props from app/page.js). Left: workspace →
+// section breadcrumb. Center/right: a ⌘K command palette (jump to any section), a quick-add
+// menu (New initiative / page / report, with the reference's "With AI / Without AI" choice
+// modals), a notifications bell (→ inbox, accent dot when unread), and the theme toggle.
+// Composes atmos-ui (Modal/Search/IconButton/useMenu/useToast) + the real .topbar/.crumb/
+// .cmd/.subitem atmosphor classes. Density is intentionally omitted (the shell doesn't expose
+// a zoom control here).
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { IconButton, Icon, Modal, Search, useMenu, useToast } from '@/components/atmos-ui';
+import { NAV_GROUPS, NAV_LABELS } from '@/components/MasterPanel';
+import { searchAll } from '@/lib/searchApi';
+import { REPORTS } from '@/lib/reportsData';
 
-export default function TopBar() {
+// section id → its nav icon (reuses the real, valid icon names)
+const NAV_ICON = Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.icon])));
+
+function cap(s) { return (s || '').charAt(0).toUpperCase() + (s || '').slice(1); }
+
+// Reference ChoiceRow — a bordered option card used inside the new-initiative / new-report modals.
+function ChoiceRow({ icon, title, desc, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left', padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 'var(--r)', background: 'var(--over)', cursor: 'pointer' }}
+    >
+      <span style={{ display: 'inline-flex', color: 'var(--accent)' }}><Icon name={icon} size={18} /></span>
+      <span style={{ flex: 1 }}>
+        <span style={{ display: 'block', fontWeight: 500, color: 'var(--text-strong)', fontSize: 'var(--t-sm)' }}>{title}</span>
+        <span style={{ display: 'block', color: 'var(--text-2)', fontSize: 'var(--t-xs)' }}>{desc}</span>
+      </span>
+      <Icon name="arrowR" size={15} />
+    </button>
+  );
+}
+
+export default function TopBar({
+  section = 'dashboard',
+  workspaceName = 'Workspace',
+  onNavigate,
+  onOpenEntity,
+  theme = 'dark',
+  onToggleTheme,
+  notifications = 0,
+}) {
+  const openMenu = useMenu();
+  const toast = useToast();
+  const addRef = useRef(null);
+  const [palette, setPalette] = useState(false);
+  const [flow, setFlow] = useState(null); // 'newini' | 'newreport' | null
+  const [q, setQ] = useState('');
+  const [entityGroups, setEntityGroups] = useState([]); // live cross-entity hits from /api/search
+  const [searching, setSearching] = useState(false);
+
+  // ⌘K opens the command palette
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(true); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  const items = useMemo(
+    () => NAV_GROUPS.flatMap((g) => g.items.map((it) => ({ id: it.id, label: it.label, icon: it.icon }))),
+    []
+  );
+
+  // Debounced cross-entity backend search (initiatives/tasks/products/events/pages/team/data)
+  useEffect(() => {
+    const s = q.trim();
+    if (s.length < 2) { setEntityGroups([]); setSearching(false); return; }
+    setSearching(true);
+    const ctrl = new AbortController();
+    const t = setTimeout(async () => {
+      const { groups } = await searchAll(s, { signal: ctrl.signal });
+      setEntityGroups(groups || []);
+      setSearching(false);
+    }, 220);
+    return () => { clearTimeout(t); ctrl.abort(); };
+  }, [q]);
+
+  // Client-only groups: nav sections + the (mock) Reports list
+  const clientGroups = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    const out = [];
+    const secHits = (s ? items.filter((i) => i.label.toLowerCase().includes(s)) : items)
+      .map((i) => ({ id: i.id, title: i.label, subtitle: 'Section', icon: i.icon, _section: i.id }));
+    if (secHits.length) out.push({ entity: 'section', label: 'Go to', items: secHits.slice(0, s ? 6 : 100) });
+    if (s) {
+      const rep = REPORTS.filter((r) => (r.title || '').toLowerCase().includes(s) || (r.cat || '').toLowerCase().includes(s))
+        .slice(0, 6).map((r) => ({ id: r.id, title: r.title, subtitle: 'Report · ' + (r.cat || ''), _section: 'reports' }));
+      if (rep.length) out.push({ entity: 'report', label: 'Reports', section: 'reports', items: rep });
+    }
+    return out;
+  }, [q, items]);
+
+  // sections first, then reports, then all live entity groups
+  const allGroups = useMemo(() => {
+    const cg = clientGroups.slice();
+    const sec = cg.filter((g) => g.entity === 'section');
+    const rep = cg.filter((g) => g.entity === 'report');
+    return [...sec, ...entityGroups, ...rep];
+  }, [clientGroups, entityGroups]);
+
+  const closePalette = () => { setPalette(false); setFlow(null); setQ(''); setEntityGroups([]); };
+  const go = (id) => { closePalette(); onNavigate?.(id); };
+  const openEntity = (group, item) => {
+    closePalette();
+    const sec = group.section || item._section;
+    if (group.entity === 'section') { onNavigate?.(item.id); return; }
+    if (onOpenEntity) onOpenEntity(sec, item.deep_link || { id: item.id }, item);
+    else onNavigate?.(sec);
+  };
+
+  const openAdd = () => openMenu(addRef.current, [
+    { label: 'New initiative', icon: 'star', onClick: () => setFlow('newini') },
+    { label: 'New page', icon: 'file', onClick: () => go('pages') },
+    { label: 'New report', icon: 'chart', onClick: () => setFlow('newreport') },
+  ]);
+
   return (
     <header className="topbar">
       <div className="crumb">
-        <span className="crumb__link">Command</span>
-      </div>
-
-      <div className="cmd">
-        <Icon name="search" size={14} />
-        <input
-          type="text"
-          style={{ flex: 1, border: 0, background: 'transparent', outline: 'none', color: 'inherit', font: 'inherit' }}
-          placeholder="Search initiatives, signals, internal data…"
-          aria-label="Search"
-        />
-        <kbd>⌘K</kbd>
+        <button
+          className="crumb__link"
+          style={{ background: 'transparent', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', color: 'inherit' }}
+          onClick={() => go('dashboard')}
+        >
+          {workspaceName}
+        </button>
+        <Icon name="chevRight" size={14} />
+        <b>{NAV_LABELS[section] || cap(section)}</b>
       </div>
 
       <div className="topbar__spacer" />
 
-      <div className="row gap2">
-        <Button variant="accent" icon="plus">Quick add</Button>
-        <IconButton variant="ghost" icon="bell" title="Notifications" aria-label="Notifications" />
-      </div>
+      <button className="cmd" onClick={() => setPalette(true)}>
+        <Icon name="search" size={14} />
+        <span>Search or jump to…</span>
+        <kbd>⌘K</kbd>
+      </button>
+
+      <IconButton ref={addRef} variant="ghost" icon="plus" title="Quick add" aria-label="Quick add" onClick={openAdd} />
+
+      <IconButton
+        variant="ghost"
+        icon="bell"
+        title="Notifications"
+        aria-label="Notifications"
+        onClick={() => go('inbox')}
+        style={{ position: 'relative' }}
+      >
+        {notifications > 0 && <span className="dot dot--accent" style={{ position: 'absolute', top: 5, right: 5 }} />}
+      </IconButton>
+
+      <IconButton
+        variant="ghost"
+        icon={theme === 'dark' ? 'sun' : 'moon'}
+        title="Theme"
+        aria-label="Toggle theme"
+        onClick={() => onToggleTheme?.()}
+      />
+
+      {/* Command palette — search every entity (initiatives · tasks · products · events · pages · team · data · reports) or jump to a section */}
+      <Modal open={palette} onClose={closePalette} eyebrow="SEARCH" title="Search or jump to…">
+        <Search autoFocus placeholder="Search initiatives, tasks, pages, events, data…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 380, overflow: 'auto' }}>
+          {allGroups.map((group) => (
+            <div key={group.entity + (group.section || '')}>
+              <div className="eyebrow" style={{ padding: '4px 4px 2px', color: 'var(--text-3)' }}>{group.label}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                {group.items.map((item) => (
+                  <button
+                    key={group.entity + ':' + item.id}
+                    className="subitem"
+                    style={{ width: '100%', textAlign: 'left' }}
+                    onClick={() => openEntity(group, item)}
+                  >
+                    <span className="subitem__icon"><Icon name={item.icon || NAV_ICON[group.section || item._section] || 'search'} size={16} /></span>
+                    <span className="subitem__main" style={{ minWidth: 0 }}>
+                      <span className="subitem__t">{item.title}</span>
+                      {item.subtitle ? <span className="subitem__sub" style={{ display: 'block', fontSize: 'var(--t-xs)', color: 'var(--text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.subtitle}</span> : null}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          {q.trim().length >= 2 && !searching && allGroups.every((g) => !g.items.length) && (
+            <div className="faint" style={{ padding: '10px 4px', fontSize: 'var(--t-sm)' }}>No matches</div>
+          )}
+          {searching && <div className="faint" style={{ padding: '8px 4px', fontSize: 'var(--t-xs)' }}>Searching…</div>}
+        </div>
+      </Modal>
+
+      {/* New initiative — choice modal */}
+      <Modal open={flow === 'newini'} onClose={() => setFlow(null)} eyebrow="NEW INITIATIVE" title="How do you want to start?">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <ChoiceRow icon="spark" title="With AI" desc="Atmos frames the problem with you in Chat"
+                     onClick={() => { toast?.('Frame your initiative with Atmos', { kind: 'accent' }); go('chat'); }} />
+          <ChoiceRow icon="edit" title="Without AI" desc="Fill in the initiative yourself"
+                     onClick={() => go('initiatives')} />
+        </div>
+      </Modal>
+
+      {/* New report — choice modal */}
+      <Modal open={flow === 'newreport'} onClose={() => setFlow(null)} eyebrow="NEW REPORT" title="What is this report about?">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <ChoiceRow icon="star" title="From an existing initiative" desc="Overview, tracking, or both"
+                     onClick={() => { toast?.('Generating report…', { kind: 'accent' }); go('reports'); }} />
+          <ChoiceRow icon="spark" title="A new question" desc="Ask Atmos in Chat — no initiative needed"
+                     onClick={() => { toast?.('Ask your question — Atmos will synthesize a cited report', { kind: 'accent' }); go('chat'); }} />
+        </div>
+      </Modal>
     </header>
   );
 }

@@ -18,7 +18,7 @@ import { PRESENCE_OPTIONS } from '@/lib/presence';
 import { ACCENT_COLORS, DEFAULT_ACCENT, applyAccent, getStoredAccent } from '@/components/settings/accent';
 import {
   Button, IconButton, Chip, SegmentedControl, Switch, Select, Modal,
-  Field, KPIs, KPI, EmptyState, Skeleton, Spinner, Icon,
+  Field, EmptyState, Skeleton, Spinner, Icon,
 } from '@/components/atmos-ui';
 
 // Render the generated art inside an existing avatar box: drop the color fallback + clip to its radius.
@@ -898,6 +898,36 @@ function _pct(used, limit) {
   return Math.min(100, Math.round((Number(used || 0) / limit) * 100));
 }
 
+/* One usage meter — app3 `.bill__cap` (state-colored bar + tag + overage/pct copy). */
+function UsageCap({ label, used, limit, unit }) {
+  const unlimited = limit == null;
+  const u = Number(used || 0);
+  const pct = unlimited ? 0 : _pct(u, limit);
+  const over = !unlimited && u > limit;
+  const state = over ? 'over' : pct >= 90 ? 'warn' : 'ok';
+  const col = over ? 'var(--danger)' : pct >= 90 ? 'var(--warn)' : 'var(--text-strong)';
+  const val = unit === 'GB' ? u.toFixed(u < 10 ? 2 : 0) : fmtNum(u);
+  const right = unlimited ? `${val} used` : `${val} / ${_limitLabel(limit)}${unit ? ` ${unit}` : ''}`;
+  let foot;
+  if (unlimited) foot = <span>No limit on your plan</span>;
+  else if (over) foot = <span className="bill__over-tag">{fmtNum(u - limit)}{unit ? ` ${unit}` : ''} over your plan limit</span>;
+  else foot = <span>{pct}% of {_limitLabel(limit)}{unit ? ` ${unit}` : ''} included</span>;
+  return (
+    <div className={`bill__cap bill__cap--${state}`}>
+      <div className="bill__cap-head">
+        <span className="bill__cap-lead"><span className="bill__cap-label">{label}</span></span>
+        <span className="num bill__cap-num" style={{ color: col }}>{right}</span>
+      </div>
+      <div className={`usage-bar${over ? ' usage-bar--over' : ''}`}>
+        <div className="usage-bar__fill" style={{ width: `${unlimited ? 6 : pct}%`, background: col }} />
+      </div>
+      <div className="bill__cap-foot">
+        <span className="bill__cap-cap mono">{foot}</span>
+      </div>
+    </div>
+  );
+}
+
 /* Hero plan card — app3 `.bill__plan` (flush-boxed plan header). */
 function PlanCard({ badge, name, desc, price, cycle = '/ month', children }) {
   return (
@@ -996,25 +1026,11 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
         )}
       </PlanCard>
 
-      {/* Usage — through KPIs (one hairline frame, per DESIGN-RULES §Don't invent components) */}
+      {/* Usage — app3 `.bill__cap` meters (over/warn/ok state, tag pill, action). */}
       <Section title="Usage & capacity" desc="Where you stand against your plan's included limits.">
-        <KPIs>
-          {rows.map((u) => {
-            const pct = u.limit != null ? _pct(u.used, u.limit) : 0;
-            const near = pct >= 90;
-            const val = u.used == null ? '' : (u.unit === 'GB' ? Number(u.used || 0).toFixed(Number(u.used) < 10 ? 2 : 0) : fmtNum(u.used));
-            return (
-              <KPI key={u.label} label={u.label}
-                value={<span>{val}<span className="faint" style={{ fontSize: 'var(--t-xs)', fontWeight: 400 }}> / {_limitLabel(u.limit)}{u.unit ? ` ${u.unit}` : ''}</span></span>}
-                sub={u.limit != null ? (
-                  <span className="bar" style={{ marginTop: 8 }}>
-                    <span className="bar__fill" style={{ width: `${pct}%`, background: near ? 'var(--warn)' : 'var(--accent)' }} />
-                  </span>
-                ) : null}
-              />
-            );
-          })}
-        </KPIs>
+        <div className="bill__caps">
+          {rows.map((u) => <UsageCap key={u.label} {...u} />)}
+        </div>
       </Section>
 
       {plan && !bypass && (
@@ -1038,7 +1054,7 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
           <div className="scrim" onClick={() => setShowPicker(false)} />
           <div style={{
             position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
-            zIndex: 'var(--z-modal)', width: 'min(920px,calc(100vw - 48px))',
+            zIndex: 'var(--z-modal)', width: 'min(1200px,calc(100vw - 48px))',
             maxHeight: 'calc(100vh - 48px)', overflow: 'auto',
             background: 'var(--over)', border: '1.5px solid var(--frame)',
             borderRadius: 'var(--r-lg)', boxShadow: 'var(--shadow-modal)', padding: '32px',

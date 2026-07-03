@@ -4,10 +4,15 @@
 import React from 'react';
 
 const DOMAINS = {
-  slack: 'slack.com', jira: 'atlassian.com', github: 'github.com', linear: 'linear.app',
+  slack: 'slack.com', jira: 'atlassian.com', github: 'github.com', gitlab: 'gitlab.com', linear: 'linear.app',
   figma: 'figma.com', pagerduty: 'pagerduty.com', snowflake: 'snowflake.com', stripe: 'stripe.com',
   sentry: 'sentry.io', zendesk: 'zendesk.com', notion: 'notion.so', datadog: 'datadoghq.com',
-  mixpanel: 'mixpanel.com', 'google calendar': 'calendar.google.com', gcal: 'calendar.google.com',
+  mixpanel: 'mixpanel.com', amplitude: 'amplitude.com', posthog: 'posthog.com',
+  confluence: 'atlassian.com', hubspot: 'hubspot.com', salesforce: 'salesforce.com', intercom: 'intercom.com',
+  // Google Workspace + Microsoft — the `slug + '.com'` guess is wrong for these
+  gdrive: 'drive.google.com', 'google drive': 'drive.google.com', gdocs: 'docs.google.com', gsheets: 'sheets.google.com',
+  teams: 'microsoft.com', 'microsoft teams': 'microsoft.com', outlook: 'outlook.com',
+  'google calendar': 'calendar.google.com', gcal: 'calendar.google.com',
   airbyte: 'airbyte.com',
 };
 export function domainFor(k) {

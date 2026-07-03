@@ -1,0 +1,153 @@
+/* ==========================================================================
+   MY TASKS — scoped overrides for the per-person cross-initiative queue.
+   All rules are scoped under .mt-actx so they win over app/styles/act.css
+   (which is globally owned and NOT edited here). This file upgrades:
+     • the stat tiles into clear clickable filters,
+     • the divider below the stats to sit flush,
+     • the board into a proper JIRA-style lane layout.
+   Uses only existing design-system vars (one accent colour, boxy corners).
+   ========================================================================== */
+
+/* ---- MT3: toolbar sits flush above the board (no stat strip anymore) ---- */
+.mt-actx .mt-head { margin-bottom: 0; }
+.mt-actx .actx-body { padding-top: 16px; }
+
+/* ==========================================================================
+   MT2: COMPACT STATUS FILTER — a slim segmented control in the toolbar that
+   replaces the big number tiles. One accent colour, boxy corners; premium.
+   ========================================================================== */
+.mt-statusfilter {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm, 8px);
+  background: var(--fill, var(--over));
+}
+.mt-statusfilter__btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 5px 11px;
+  border-radius: var(--r-xs, 5px);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-2);
+  transition: background .12s, color .12s;
+}
+.mt-statusfilter__btn:hover { color: var(--text); background: var(--over); }
+.mt-statusfilter__btn.is-on {
+  color: var(--on-accent, #fff);
+  background: var(--accent);
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   MT4: JIRA-STYLE BOARD — a horizontal row of status lanes, each a rounded
+   card-like column with a header (name + count) and stacked task cards.
+   ========================================================================== */
+.mt-actx .kb {
+  border: 0;
+  border-radius: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: transparent;
+}
+.mt-actx .kb-cols {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  min-height: 340px;
+  height: 100%;
+  padding-bottom: 4px;
+}
+.mt-actx .kb-col {
+  flex: 1 1 260px;
+  min-width: 260px;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
+  border-radius: var(--r-sm, 8px);
+  background: var(--fill, var(--over));
+  overflow: hidden;
+}
+.mt-actx .kb-col:last-child { border-right: 1px solid var(--hairline); }
+
+/* lane header — sticky, with a phase-coloured accent bar + count pill */
+.mt-actx .kb-col__h {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--bg-elev, var(--over));
+}
+.mt-actx .kb-col__t {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text-strong, var(--text));
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.mt-actx .kb-col__n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--fill-2, var(--over));
+  border: 1px solid var(--hairline);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+
+/* lane body — its own independent scroll so long columns don't push the row */
+.mt-actx .kb-col__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  flex: 1;
+  min-height: 80px;
+  max-height: calc(var(--vh100, 100vh) - 320px);
+  overflow-y: auto;
+}
+
+/* cards — slightly rounded, subtle lift on hover */
+.mt-actx .kb-card {
+  background: var(--over);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm, 6px);
+  padding: 10px 11px;
+  cursor: pointer;
+  transition: border-color .12s, box-shadow .12s, transform .12s;
+}
+.mt-actx .kb-card:hover {
+  border-color: var(--text-3);
+  box-shadow: 0 3px 10px rgba(20, 14, 4, .10);
+  transform: translateY(-1px);
+}
+
+.mt-actx .kb-empty {
+  padding: 14px 2px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--text-3);
+}

@@ -2,6 +2,8 @@
 import React, { useState, useEffect } from 'react';
 import { Avatar, fmtShort, roomPeerId } from './util';
 import Icon from './icons';
+import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
+import { ChannelImagePicker } from './modals';
 import { listPins, listConversationFiles, fileUrl, updateChannel, updateRoom } from '@/lib/livechatApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { FileBadge, IconButton, Button, Badge } from '@/components/atmos-ui';
@@ -96,8 +98,9 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
   const toggle = (id) => setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   if (!candidates.length) return null;
   return (
-    <div style={{ marginBottom: 11 }}>
-      <Button size="sm" icon={<Icon name="plus" size={14} />} variant="ghost"
+    <div className="lc-addppl" style={{ marginBottom: 11 }}>
+      <Button size="sm" pill icon={<Icon name="plus" size={14} />} variant="accent"
+        style={{ width: '100%', justifyContent: 'center' }}
         onClick={() => { setOpen((o) => !o); setPicked(new Set()); }}>{label}</Button>
       {open && (
         <div className="card card--pad" style={{ marginTop: 6 }}>
@@ -155,13 +158,14 @@ export default function DetailsRail({
       toast('Topic updated', { type: 'success' });
     } catch (e) { toast(e.message || 'Could not update topic', { type: 'error' }); }
   };
-  const savePhoto = async () => {
+  const savePhoto = async (val) => {
+    const next = val != null ? val : (photoDraft || '');
     try {
-      const ch = await updateChannel(channel.id, { photo: photoDraft || '' });
+      const ch = await updateChannel(channel.id, { photo: next });
       onChannelUpdated && onChannelUpdated(ch);
       setPhotoDraft(null);
-      toast('Channel photo updated', { type: 'success' });
-    } catch (e) { toast(e.message || 'Could not update photo', { type: 'error' }); }
+      toast('Channel image updated', { type: 'success' });
+    } catch (e) { toast(e.message || 'Could not update image', { type: 'error' }); }
   };
 
   const addChannelMembers = async (ids) => {
@@ -209,7 +213,7 @@ export default function DetailsRail({
           <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>Profile</div>
           <IconButton variant="ghost" size="sm" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
         </div>
-        <div style={{ padding: '14px 16px' }}>
+        <div style={{ padding: '10px 14px' }}>
           <div className="rail-sec lc-prof">
             <Avatar name={pu.name || view.title} id={peer} avatar={pu.avatar} seed={pu.email || pu.name} size={64} />
             <div className="lc-prof__name">{pu.name || view.title}</div>
@@ -242,7 +246,7 @@ export default function DetailsRail({
           </div>
           <IconButton variant="ghost" size="sm" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
         </div>
-        <div style={{ padding: '14px 16px' }}>
+        <div style={{ padding: '10px 14px' }}>
           <Section title="MEMBERS" count={members.length} open>
             <div className="lc-rule"><Icon name="members" size={12} /><span>Group chats — <b className="strong">anyone</b> in the group can add people.</span></div>
             <AddPeople candidates={candidates} onAdd={addGroupMembers} label="Add people" />
@@ -263,6 +267,8 @@ export default function DetailsRail({
 
   // ── channel rail ──
   const candidates = channel && channel.is_private ? roster.filter((u) => u.id !== me && !memberIds.includes(u.id)) : [];
+  // admins AND the channel owner (creator) can manage members + the channel image
+  const canManageChannel = !!channel && (isAdmin || channel.created_by === me);
   return (
     <aside className="split__rail lc-rail">
       <div className="lc-rail__head">
@@ -272,15 +278,19 @@ export default function DetailsRail({
         </div>
         <IconButton variant="ghost" size="sm" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
       </div>
-      <div style={{ padding: '14px 16px' }}>
+      <div style={{ padding: '10px 14px' }}>
         {channel && channel.photo && (
-          <div className="lc-rail__banner"><img src={channel.photo} alt="" loading="lazy" /></div>
+          <div className="lc-rail__banner">
+            {isChannelImageId(channel.photo)
+              ? <ChannelImage id={channel.photo} className="lc-rail__banner-img" />
+              : <img src={channel.photo} alt="" loading="lazy" />}
+          </div>
         )}
         <Section title="ABOUT" open>
           {topicDraft == null ? (
             <p className="lc-about">
               {channel && channel.topic ? channel.topic : <span className="faint">No topic yet.</span>}
-              {isAdmin && (
+              {canManageChannel && (
                 <button className="btn btn--ghost btn--sm" style={{ marginLeft: 6 }} onClick={() => setTopicDraft((channel && channel.topic) || '')}>
                   <Icon name="edit" size={12} /> edit
                 </button>
@@ -297,31 +307,33 @@ export default function DetailsRail({
           <div className="lc-about__row"><span className="faint">Created</span><span>{fmtShort(createdAt) || '—'}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
           <div className="lc-about__row"><span className="faint">Visibility</span><span>{channel && channel.is_private ? 'Private' : 'Public'}</span></div>
           {channel && channel.slowmode > 0 && <div className="lc-about__row"><span className="faint">Slowmode</span><span>{channel.slowmode}s</span></div>}
-          {isAdmin && (
+          {canManageChannel && (
             photoDraft == null ? (
               <div className="lc-about__row">
-                <span className="faint">Photo</span>
+                <span className="faint">Image</span>
                 <button className="btn btn--ghost btn--sm" onClick={() => setPhotoDraft((channel && channel.photo) || '')}>
                   {channel && channel.photo ? 'change' : 'add'}
                 </button>
               </div>
             ) : (
-              <div className="row gap2" style={{ padding: '6px 0' }}>
-                <input className="field" style={{ flex: 1 }} autoFocus value={photoDraft} placeholder="Image URL…"
-                  onChange={(e) => setPhotoDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') savePhoto(); if (e.key === 'Escape') setPhotoDraft(null); }} />
-                <Button variant="accent" size="sm" onClick={savePhoto}>Save</Button>
+              <div className="lc-chimg-edit">
+                <div className="lc-chimg-edit__head">
+                  <span className="eyebrow">Pick a channel image</span>
+                  <button className="btn btn--ghost btn--sm" onClick={() => setPhotoDraft(null)}>done</button>
+                </div>
+                <ChannelImagePicker value={isChannelImageId(photoDraft) ? photoDraft : ''}
+                  onChange={(id) => { setPhotoDraft(id); savePhoto(id); }} />
               </div>
             )
           )}
         </Section>
         <Section title="MEMBERS" count={members.length} open>
-          <div className="lc-rule">
-            <Icon name="members" size={12} />
-            <span>Who can add — <b className="strong">channels:</b> admins only · <b className="strong">group chats:</b> anyone.</span>
-          </div>
           {channel && channel.is_private
-            ? (isAdmin && <AddPeople candidates={candidates} onAdd={addChannelMembers} />)
+            ? (canManageChannel
+                ? (candidates.length
+                    ? <AddPeople candidates={candidates} onAdd={addChannelMembers} />
+                    : <div className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 8 }}>Everyone in the workspace is already a member.</div>)
+                : null)
             : <div className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 8 }}>Everyone in the workspace is a member.</div>}
           {members.map(MemberRow)}
         </Section>

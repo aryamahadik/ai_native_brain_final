@@ -6,9 +6,11 @@
 // table [medallion / Actor / Action / Type / When], and a right-slide Drawer detail.
 //
 // CONSISTENCY: the type FILTER is rendered the sibling way — a clean atmos-ui `Select`
-// dropdown beside the `Search` (TeamPage uses Search + Select), NOT a cluttered inline
-// Chip-pill row. All real backend data wiring is preserved (paged getActivity, debounced
-// search, live auto-refresh, real BrandLogo/UserAvatar, meta chips, full drawer detail).
+// dropdown beside the search box (TeamPage pairs Search + Select), NOT a cluttered inline
+// Chip-pill row. The search box is hand-rolled as the dummy's `.search`/`.input` so it can
+// carry a clear affordance (the Search primitive has none). All real backend data wiring is
+// preserved (paged getActivity, debounced search, live auto-refresh, real BrandLogo/
+// UserAvatar, meta chips, full drawer detail).
 //
 // Static markup → real atmosphor classes (phead, tbl/tbl--card, mono, faint, role-pill…).
 // Interactive → atmos-ui. All inline color/spacing/type via var(--token).
@@ -16,7 +18,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { getActivity } from '@/lib/activityApi';
 import UserAvatar from '@/components/UserAvatar';
 import {
-  Button, IconButton, Chip, Icon, BrandLogo, Search, Select, Spinner, EmptyState, Drawer,
+  Button, IconButton, Chip, Icon, BrandLogo, Select, Spinner, EmptyState, Drawer,
 } from '@/components/atmos-ui';
 
 // ── category & action presentation ───────────────────────────────────────────
@@ -422,7 +424,7 @@ export default function ActivityLog() {
                         <span className="row gap2" style={{ alignItems: 'center' }}>
                           <UserAvatar
                             user={{ id: actor.id, name: actor.name, email: actor.email, avatar: actor.avatar }}
-                            size={24} title={actor.name}
+                            size={24} title={actor.name} avatarStyle={{ borderRadius: '50%' }}
                           />
                           <span style={{ fontSize: 'var(--t-sm)', color: 'var(--text)' }}>
                             {actor.name || 'Someone'}
@@ -510,7 +512,7 @@ function EventDetail({ e }) {
       </div>
       {field('Actor', (
         <span className="row gap2" style={{ alignItems: 'center' }}>
-          <UserAvatar user={{ id: actor.id, name: actor.name, email: actor.email, avatar: actor.avatar }} size={28} title={actor.name} />
+          <UserAvatar user={{ id: actor.id, name: actor.name, email: actor.email, avatar: actor.avatar }} size={28} title={actor.name} avatarStyle={{ borderRadius: '50%' }} />
           <span style={{ color: 'var(--text)' }}>{actor.name || 'Someone'}</span>
         </span>
       ))}

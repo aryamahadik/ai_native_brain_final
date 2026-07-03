@@ -9,12 +9,16 @@ import MeetWith from './MeetWith';
 import InlineScheduler from './InlineScheduler';
 import ProposalPanel from './ProposalPanel';
 import { Button, IconButton } from '@/components/atmos-ui';
+import { EVENT_COLORS } from './calUtils';
 
+// swatch colors are the intentional categorical event palette (kept), sourced from EVENT_COLORS so
+// they stay in sync with the rest of the calendar — NOT chrome accents, do not convert to var(--accent).
+const paletteHex = (name) => EVENT_COLORS.find((c) => c.name === name).hex;
 const CREATE_OPTS = [
-  ['event', '#3b6390', 'Event'],
-  ['meeting', '#2f6f86', 'Video meeting'],
-  ['focus', '#6f5388', 'Focus time'],
-  ['ooo', '#a8443a', 'Out of office'],
+  ['event', paletteHex('Steel'), 'Event'],
+  ['meeting', paletteHex('Teal'), 'Video meeting'],
+  ['focus', paletteHex('Plum'), 'Focus time'],
+  ['ooo', paletteHex('Brick'), 'Out of office'],
 ];
 
 function CreateMenu({ onCreate }) {
@@ -27,10 +31,10 @@ function CreateMenu({ onCreate }) {
   }, [open]);
   return (
     <div className="cal-create-wrap" ref={ref}>
-      <Button variant="primary" pill icon="plus" onClick={() => onCreate('event')} className="cal-create-btn">Create</Button>
-      <IconButton variant="primary" size="md" icon="chevDown" onClick={() => setOpen((o) => !o)} aria-label="Create options" />
+      <Button variant="accent" icon="plus" onClick={() => onCreate('event')} className="cal-create-btn">Create</Button>
+      <IconButton variant="accent" size="md" icon="chevDown" onClick={() => setOpen((o) => !o)} aria-label="Create options" className="cal-create-caret" />
       {open ? (
-        <div className="cal-create-menu" role="menu">
+        <div className="cal-pop cal-create-menu" role="menu">
           {CREATE_OPTS.map(([k, c, l]) => (
             <button type="button" key={k} onClick={() => { onCreate(k); setOpen(false); }}>
               <span className="cal-create-swatch" style={{ background: c }} />{l}
@@ -57,7 +61,7 @@ export default function CalendarSidebar({
     <aside className="cal-side">
       <div className="cal-side-section"><CreateMenu onCreate={onCreate} /></div>
       <div className="cal-side-section"><MiniMonth value={cursor} onPick={onPickDate} rangeStart={rangeStart} rangeEnd={rangeEnd} /></div>
-      <div className="cal-side-section cal-side-grow">
+      <div className={'cal-side-section' + (scheduling || reviewing ? '' : ' cal-side-grow')}>
         <MeetWith members={members} me={me} people={people} onAdd={onAddPerson} onRemove={onRemovePerson} onToggleVisible={onTogglePerson} requiredIds={requiredIds} readOnly={reviewing} />
       </div>
       {/* a proposed time being composed (attendee) or reviewed (organizer) → its controls live HERE, in the

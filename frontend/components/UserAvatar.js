@@ -10,11 +10,11 @@ import StatusDot from '@/components/StatusDot';
 // ({id,name,email,avatar,...}); with no id it renders a plain, non-clickable, dot-less avatar (so it's
 // safe for free-text owners too). Uses a role="button" span (not <button>) so it nests safely inside
 // other clickable rows; the click is stopped so it opens the profile, not the row action.
-export default function UserAvatar({ user, size = 40, rounded = true, className, style, title, showStatus = true, dotRing }) {
+export default function UserAvatar({ user, size = 40, rounded = true, className, style, title, showStatus = true, dotRing, avatarStyle }) {
   const u = user || {};
   const inner = (
     <Avatar id={u.avatar} seed={u.email || u.name || u.id} size={size} rounded={rounded}
-              title={title || u.name} />
+              title={title || u.name} style={avatarStyle} />
   );
   if (!u.id) return inner;
   const open = (e) => { e.preventDefault(); e.stopPropagation(); openUserProfile(u); };

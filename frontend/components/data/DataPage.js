@@ -266,8 +266,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   });
 
   return (
-    <div className="split" style={{ minHeight: 'calc(var(--vh100) - 52px)' }}>
-      <div className="split__rail">
+    <div className="split" style={{ height: 'calc(var(--vh100) - 52px)' }}>
         <DataSubnav
           sectionTab={sectionTab}
           onSectionTab={(t) => { setSectionTab(t); setPage(1); if (t === 'scrapes') setView('table'); }}
@@ -284,7 +283,6 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
           scrapeTarget={scrapeTarget}
           onScrapeTarget={(t) => { setScrapeTarget(t); setPage(1); }}
         />
-      </div>
 
       <div className="split__main">
         <div className="view__pad view__pad--wide" style={{ paddingBottom: 0 }}>
@@ -518,7 +516,7 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
               return (
                 <tr
                   key={n.id}
-                  className={selected === n.id ? 'row--active' : ''}
+                  className={selected === n.id ? 'is-active' : ''}
                   style={{ cursor: 'pointer' }}
                   onClick={() => onOpen(n.id)}
                 >
@@ -587,13 +585,12 @@ function ScrapedTable({ rows, loading, selected, onOpen, empty, hasFilters, hasA
     );
   }
   return (
-    <div className="col" style={{ marginTop: 2 }}>
+    <div className="data-scrows" style={{ marginTop: 2 }}>
       {rows.map((it, i) => (
         <button
           key={i}
           type="button"
-          className="au-row"
-          style={{ textAlign: 'left', width: '100%', cursor: 'pointer' }}
+          className="data-scrow"
           onClick={() => onOpen(it)}
         >
           <div className="row gap2" style={{ alignItems: 'center', marginBottom: 4 }}>

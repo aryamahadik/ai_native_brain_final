@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import '@/lib/apiFetch';   // patch fetch to send the session cookie to the API (side-effect import)
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
+import { useAtmos } from '@/components/atmos-ui';
 import DashboardPage from '@/components/dashboard/DashboardPage';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import ChatWorkspace from '@/components/chat/ChatWorkspace';
@@ -47,6 +48,10 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 // Every section's data is scoped to the ACTIVE workspace server-side; switching workspaces
 // remounts the section (keyed by workspace id) so it re-fetches that workspace's (blank) data.
 export default function App() {
+  // Adaptive app zoom — follows the viewport width (AtmosProvider computes it) so the shell fits
+  // and reads well on any laptop/desktop. Applied to `.app` via the `--zoom` CSS var (which the
+  // `.app{ zoom:var(--zoom,.8) }` + `--vh100` rules already consume).
+  const { zoom } = useAtmos();
   // ── Theme ──
   const [theme, setTheme] = useState('dark');
   useEffect(() => {
@@ -308,6 +313,21 @@ export default function App() {
     return () => window.removeEventListener('atmos-open-livechat', h);
   }, []);
 
+  // Command-palette (⌘K) entity open — routes each search hit to its section's deep-link.
+  const openEntity = (sec, deep = {}, item) => {
+    if (sec === 'initiatives') { setInitiativeDeepLink({ id: deep.id }); setActiveSection('initiatives'); return; }
+    if (sec === 'tasks') {
+      if (deep.iid) { setInitiativeDeepLink({ id: deep.iid, tab: 'Act', taskId: deep.id }); setActiveSection('initiatives'); }
+      else setActiveSection('tasks');
+      return;
+    }
+    if (sec === 'calendar') { setPendingCalEvent(deep.eid || null); setActiveSection('calendar'); return; }
+    if (sec === 'data') { setPendingDataFilter(deep.node_id ? { node_ids: [deep.node_id] } : null); setActiveSection('data'); return; }
+    if (sec === 'livechat') { setPendingLiveChat(deep || null); setActiveSection('livechat'); return; }
+    // products · pages · team · storage · integrations · reports — jump to the section
+    setActiveSection(sec || 'dashboard');
+  };
+
   // A profile card's "Edit profile" (your own avatar) jumps to Settings → Profile.
   useEffect(() => {
     const h = (e) => openSettings((e && e.detail && e.detail.category) || 'profile');
@@ -347,7 +367,7 @@ export default function App() {
     const self = SELF_LAYOUT.has(activeSection);
     const onChat = activeSection === 'chat' && canChat;
     return (
-      <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'}>
+      <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'} style={{ '--zoom': String(zoom) }}>
         <MasterPanel
           activeSection={activeSection}
           onSectionChange={setActiveSection}
@@ -368,7 +388,17 @@ export default function App() {
             "bare" section. When a self-layout section owns the column it is display:none'd — which KEEPS
             the chat keep-alive mounted (display:none does not unmount) without taking a flex slot. */}
         <main className="main" style={self ? { display: 'none' } : undefined}>
-          {!self && <TopBar />}
+          {!self && (
+            <TopBar
+              section={activeSection}
+              workspaceName={activeWorkspace?.name || 'Workspace'}
+              onNavigate={setActiveSection}
+              onOpenEntity={openEntity}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              notifications={inboxCount}
+            />
+          )}
           <div className="view" key={activeWorkspaceId || 'none'}>
             {entered && canChat && (
               <div style={{ display: onChat ? 'contents' : 'none' }}>
@@ -378,10 +408,23 @@ export default function App() {
             {!self && !onChat && content}
           </div>
         </main>
-        {/* Self-layout sections render their own `.main` as a direct child of `.app` (their own header
-            takes the place of the global TopBar). Keyed by workspace so a switch remounts + refetches. */}
+        {/* Self-layout sections render their own full-height layout — but now inside a `.main` with the
+            global TopBar on top, so the breadcrumb + ⌘K search is CONSISTENT across every section. Their
+            own layout root (`.split`/`.view`, all `flex:1;min-height:0`) fills the space below the TopBar.
+            Keyed by workspace so a switch remounts + refetches. */}
         {self && (
-          <div key={activeWorkspaceId || 'none'} style={{ display: 'contents' }}>{content}</div>
+          <main className="main" key={activeWorkspaceId || 'none'} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <TopBar
+              section={activeSection}
+              workspaceName={activeWorkspace?.name || 'Workspace'}
+              onNavigate={setActiveSection}
+              onOpenEntity={openEntity}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              notifications={inboxCount}
+            />
+            {content}
+          </main>
         )}
       </div>
     );

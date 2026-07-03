@@ -122,7 +122,7 @@ export default function ReportsPage() {
       </div>
 
       <div className="row gap4" style={{ alignItems: 'flex-start' }}>
-        <div className="grow" style={{ minWidth: 0 }}>
+        <div className="grow" style={{ minWidth: 0, display: selected ? 'none' : undefined }}>
               {list.length === 0 ? (
                 <EmptyState icon="chart" title="No reports found">
                   {q ? <>No reports match “{q}”.</> : 'Nothing in this topic yet — generate a new one from an investigation.'}
@@ -207,7 +207,7 @@ export default function ReportsPage() {
             </div>
 
             {selected && (
-              <div className="drail" style={{ width: 420, flex: '0 0 420px' }}>
+              <div className="drail" style={{ flex: 1, minWidth: 0, position: 'static' }}>
                 <div className="drail__card">
                   <div className="row between gap2" style={{ marginBottom: 12 }}>
                     <Button variant="ghost" size="sm" icon="chevLeft" onClick={() => setSelectedId(null)}>All reports</Button>

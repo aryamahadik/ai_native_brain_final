@@ -9,6 +9,36 @@ import StewardAvatar from './StewardAvatar';
 import { SubnavShell, SubnavGroup, SubItem, Icon } from '@/components/atmos-ui';
 import { buildFilterDefs, facetCountFor, pmTypeMeta, pmStatusMeta, sourceSlugByName } from './dataPmMeta';
 
+// Leading icon per filter GROUP — keeps the whole rail visually consistent so a group
+// like "Confidence" reads with a glyph instead of a bare header. Groups that carry their
+// own per-option identity (source logo · steward avatar · categorical dot) still get a
+// header glyph too, so every group title leads with an icon.
+const GROUP_ICON = {
+  type: 'node',
+  status: 'flag',
+  source: 'plug',
+  conf: 'target',
+  conns: 'share',
+  fresh: 'clock',
+  domain: 'grid',
+  steward: 'users',
+  tags: 'star',
+  lang: 'globe',
+  flags: 'flag',
+};
+
+// Fallback per-OPTION icon for groups whose options don't carry a brand logo, avatar,
+// or categorical dot — every option row leads with a consistent glyph.
+const OPTION_ICON = {
+  conf: 'target',
+  conns: 'share',
+  fresh: 'clock',
+  domain: 'grid',
+  tags: 'star',
+  lang: 'globe',
+  flags: 'flag',
+};
+
 function FilterVisual({ def, value, slugByName }) {
   // pass the SLUG so the source logo uses the reliable iconify brand mark (like the table does)
   if (def.key === 'source') return <DataBrandLogo name={value} slug={slugByName?.[value]} size={16} />;
@@ -21,7 +51,9 @@ function FilterVisual({ def, value, slugByName }) {
     const m = pmStatusMeta(value);
     return <span className="dot" style={{ background: m[2] }} />;
   }
-  return null;
+  // options without a distinct visual (brand logo / avatar / colored status dot) lead with a
+  // uniform neutral dot — NOT the group's icon repeated on every row (that read as noisy/repetitive).
+  return <span className="dot" style={{ background: 'var(--text-3)', opacity: 0.5 }} />;
 }
 
 /* one multi-select filter row — leading identity visual · label · check when on · live count */
@@ -65,7 +97,12 @@ export default function DataSubnav({
 
   return (
     <SubnavShell sub="KNOWLEDGE" title="Data">
-      <SubnavGroup>Section</SubnavGroup>
+      <SubnavGroup>
+        <span className="row gap1" style={{ alignItems: 'center' }}>
+          <Icon name="grid" size={13} style={{ color: 'var(--text-3)', flex: 'none' }} />
+          <span>Section</span>
+        </span>
+      </SubnavGroup>
       <SubItem
         icon="db"
         label="Nodes"
@@ -86,7 +123,10 @@ export default function DataSubnav({
       {sectionTab === 'nodes' && (
         <>
           <div className="subnav__group row between" style={{ alignItems: 'center' }}>
-            <span>Filters{activePmCount > 0 ? ` · ${activePmCount} on` : ''}</span>
+            <span className="row gap1" style={{ alignItems: 'center' }}>
+              <Icon name="filter" size={13} style={{ color: 'var(--text-3)', flex: 'none' }} />
+              <span>Filters{activePmCount > 0 ? ` · ${activePmCount} on` : ''}</span>
+            </span>
             {activePmCount > 0 && (
               <button type="button" className="link" style={{ fontSize: 'var(--t-xs)', fontWeight: 600 }} onClick={onClearPmFilters}>Clear all</button>
             )}
@@ -99,7 +139,12 @@ export default function DataSubnav({
             if (!opts.length) return null;
             return (
               <div key={def.key}>
-                <SubnavGroup>{def.title}{sel.length ? ` · ${sel.length}` : ''}</SubnavGroup>
+                <SubnavGroup>
+                  <span className="row gap1" style={{ alignItems: 'center' }}>
+                    <Icon name={GROUP_ICON[def.key] || 'filter'} size={13} style={{ color: 'var(--text-3)', flex: 'none' }} />
+                    <span>{def.title}{sel.length ? ` · ${sel.length}` : ''}</span>
+                  </span>
+                </SubnavGroup>
                 {opts.map((o) => (
                   <FilterRow
                     key={o.value}
@@ -120,7 +165,12 @@ export default function DataSubnav({
 
       {sectionTab === 'scrapes' && (
         <>
-          <SubnavGroup>Targets <span className="faint" style={{ fontWeight: 400 }}>· filter</span></SubnavGroup>
+          <SubnavGroup>
+            <span className="row gap1" style={{ alignItems: 'center' }}>
+              <Icon name="globe" size={13} style={{ color: 'var(--text-3)', flex: 'none' }} />
+              <span>Targets <span className="faint" style={{ fontWeight: 400 }}>· filter</span></span>
+            </span>
+          </SubnavGroup>
           <SubItem
             icon="grid"
             label="All targets"

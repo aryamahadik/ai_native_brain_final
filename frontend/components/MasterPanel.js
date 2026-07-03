@@ -180,7 +180,7 @@ export default function MasterPanel({
           <span className="ws__chev"><Icon name="chevDown" size={14} /></span>
         </button>
         {wsOpen && (
-          <div className="menu" role="menu" style={{ position: 'absolute', left: 10, marginTop: 6, width: 260, zIndex: 'var(--z-modal)' }}>
+          <div className="menu" role="menu" style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, width: 'auto', zIndex: 'var(--z-modal)' }}>
             <div className="eyebrow" style={{ padding: '9px 11px 5px' }}>Switch workspace</div>
             <div className="menu__list" style={{ maxHeight: 260 }}>
               {workspaces.length === 0 && (
@@ -378,14 +378,14 @@ export default function MasterPanel({
 
         <button
           className="nav-item"
-          style={{ width: '100%', background: 'transparent', border: 0, borderTop: '1px solid var(--hairline)', borderRadius: 0, cursor: 'pointer', height: 34, ...(collapsed ? { justifyContent: 'center', padding: 0 } : null) }}
+          style={{ width: '100%', background: 'transparent', border: 0, borderTop: '1px solid var(--hairline)', borderRadius: 0, cursor: 'pointer', height: 42, display: 'flex', alignItems: 'center', ...(collapsed ? { justifyContent: 'center', padding: 0 } : { padding: '0 14px', gap: 10 }) }}
           onClick={toggle}
           aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
           aria-expanded={!collapsed}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          <span className="nav-item__icon" style={collapsed ? { transform: 'rotate(180deg)' } : undefined}>
-            <Icon name="collapse" size={16} />
+          <span className="nav-item__icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, flex: 'none', ...(collapsed ? { transform: 'rotate(180deg)' } : null) }}>
+            <Icon name="collapse" size={17} />
           </span>
           {!collapsed && <span className="nav-item__label">Collapse</span>}
         </button>

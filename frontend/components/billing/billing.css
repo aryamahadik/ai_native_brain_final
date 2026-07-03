@@ -1,0 +1,112 @@
+/* Billing / plan-selection — horizontal plan cards (side by side). Scoped under .bill-plans. */
+
+.bill-plans {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+}
+
+/* All plan cards in ONE horizontal row, side by side. Even columns, stretch to equal height. */
+.bill-plans__row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 14px;
+  align-items: stretch;
+  width: 100%;
+}
+
+/* Narrow screens: let the horizontal row scroll rather than crush the cards. */
+@media (max-width: 1080px) {
+  .bill-plans__row {
+    grid-auto-columns: minmax(240px, 1fr);
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+}
+
+.bill-plans__card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 18px;
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--hairline);
+  background: var(--over);
+  border-radius: var(--r);
+}
+
+.bill-plans__card--current {
+  border-color: var(--accent-line);
+}
+
+.bill-plans__name {
+  font-size: var(--t-lg);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bill-plans__price {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.bill-plans__price .num {
+  font-size: 30px;
+  line-height: 1;
+}
+
+.bill-plans__price .unit {
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}
+
+.bill-plans__specs {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex: 1 1 auto;
+}
+
+.bill-plans__spec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bill-plans__spec-k {
+  font-size: var(--t-2xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  font-family: var(--mono);
+}
+
+.bill-plans__spec-v {
+  font-size: var(--t-sm);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.bill-plans__cta {
+  margin-top: auto;
+}
+
+.bill-plans__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bill-plans__disclaimer {
+  font-size: var(--t-2xs);
+  color: var(--text-3);
+  font-family: var(--mono);
+  margin: 0;
+}

@@ -12,6 +12,7 @@ import {
   Button, Avatar, BrandLogo, Gauge, Spark,
   EmptyState, Skeleton, Icon, Textarea,
 } from '@/components/atmos-ui';
+import { Avatar as RealAvatar } from '@/lib/avatars';
 import './inbox.css';
 
 // ── taxonomy (keep in sync with backend `kind` values) ───────────────────────
@@ -78,7 +79,8 @@ function relTime(ts) {
 function PersonAvatar({ person, size = 32 }) {
   const p = person || {};
   const seed = p.name || p.id || p.email || '?';
-  return <Avatar name={seed} size={size <= 20 ? 'xs' : size <= 26 ? 'sm' : 'md'} />;
+  // Real per-user avatar (the DiceBear character they picked), not a name-seeded generic.
+  return <RealAvatar id={p.avatar} seed={seed} size={size} rounded title={p.name || p.email} />;
 }
 
 function SystemAvatar({ size = 32 }) {
@@ -101,25 +103,68 @@ function Medal({ type, size = 'md' }) {
   return <span className={cls}><Icon name={type.icon} size={size === 'lg' ? 20 : 15} /></span>;
 }
 
-// ── list row ──────────────────────────────────────────────────────────────────
-function InboxItemRow({ n, active, onClick }) {
+// ── list row (swipe LEFT = archive, RIGHT = delete — ported from the reference
+//    ItemRow's pointer-drag gesture; a plain click/tap still selects) ──────────
+function InboxItemRow({ n, active, onClick, onSwipe }) {
   const t = resolveType(n.kind);
+  const itemRef = useRef(null);
+  const bgARef = useRef(null);
+  const bgDRef = useRef(null);
+  const drag = useRef({ startX: 0, dx: 0, dragging: false });
+  const TH = 92;
+
+  const zoom = () => {
+    if (typeof document === 'undefined') return 1;
+    const el = document.querySelector('.app');
+    const z = el ? parseFloat(getComputedStyle(el).zoom) : 1;
+    return z && !Number.isNaN(z) ? z : 1;
+  };
+
+  const onDown = (e) => {
+    const item = itemRef.current;
+    drag.current = { startX: e.clientX, dx: 0, dragging: true };
+    item.style.transition = 'none';
+    try { item.setPointerCapture(e.pointerId); } catch { /* noop */ }
+  };
+  const onMove = (e) => {
+    const d = drag.current; if (!d.dragging) return;
+    const item = itemRef.current, bgA = bgARef.current, bgD = bgDRef.current;
+    d.dx = (e.clientX - d.startX) / zoom();
+    item.style.transform = `translateX(${d.dx}px)`;
+    const a = Math.min(1, Math.abs(d.dx) / TH);
+    if (d.dx < 0) { bgA.style.opacity = String(a); bgD.style.opacity = '0'; }
+    else { bgD.style.opacity = String(a); bgA.style.opacity = '0'; }
+  };
+  const onEnd = () => {
+    const d = drag.current; if (!d.dragging) return;
+    d.dragging = false;
+    const item = itemRef.current, bgA = bgARef.current, bgD = bgDRef.current;
+    item.style.transition = '';
+    if (Math.abs(d.dx) < 6) { onClick(); return; }
+    if (d.dx < -TH) { item.style.transform = 'translateX(-110%)'; setTimeout(() => onSwipe('archive'), 130); }
+    else if (d.dx > TH) { item.style.transform = 'translateX(110%)'; setTimeout(() => onSwipe('delete'), 130); }
+    else { item.style.transform = 'translateX(0)'; bgA.style.opacity = '0'; bgD.style.opacity = '0'; }
+  };
+
   return (
-    <div
-      className={`inbox-item ${!n.read ? 'inbox-item--unread' : ''} ${active ? 'inbox-item--active' : ''}`}
-      onClick={onClick}
-      role="button"
-      tabIndex={0}
-    >
-      <span className={`inbox-item__icon nmedal nmedal--${t.tint}`}><Icon name={t.icon} size={15} /></span>
-      <div className="inbox-item__body">
-        <div className="inbox-item__top">
-          {!n.read ? <span className="dot dot--accent" /> : null}
-          <span className={`ntag ntag--${t.tint}`}>{t.label}</span>
-          <span className="inbox-item__when">{relTime(n.created_at)}</span>
+    <div className="swipe" data-swipe={n.id}>
+      <div ref={bgARef} className="swipe__bg swipe__bg--archive"><Icon name="archive" size={16} /><span>Archive</span></div>
+      <div ref={bgDRef} className="swipe__bg swipe__bg--delete"><span>Delete</span><Icon name="trash" size={16} /></div>
+      <div
+        ref={itemRef}
+        className={`inbox-item ${!n.read ? 'inbox-item--unread' : ''} ${active ? 'inbox-item--active' : ''}`}
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd} onPointerCancel={onEnd}
+      >
+        <span className={`inbox-item__icon nmedal nmedal--${t.tint}`}><Icon name={t.icon} size={15} /></span>
+        <div className="inbox-item__body">
+          <div className="inbox-item__top">
+            {!n.read ? <span className="dot dot--accent" /> : null}
+            <span className={`ntag ntag--${t.tint}`}>{t.label}</span>
+            <span className="inbox-item__when">{relTime(n.created_at)}</span>
+          </div>
+          <div className="inbox-item__t" style={{ marginTop: 3 }}>{n.title || t.label}</div>
+          {n.body ? <div className="inbox-item__sub">{n.body}</div> : null}
         </div>
-        <div className="inbox-item__t" style={{ marginTop: 3 }}>{n.title || t.label}</div>
-        {n.body ? <div className="inbox-item__sub">{n.body}</div> : null}
       </div>
     </div>
   );
@@ -579,6 +624,21 @@ export default function InboxPage({
     toast('Deleted', { kind: 'danger' });
   };
 
+  // swipe-to-archive/delete on a list row (LEFT = archive, RIGHT = delete) —
+  // ported from the reference's doSwipe; works for any row, selected or not.
+  const doSwipe = useCallback((n, action) => {
+    const id = n.id;
+    setItems((prev) => (prev || []).filter((x) => x.id !== id));
+    if (selId === id) setSelId(null);
+    if (action === 'archive') {
+      archiveInbox([id]);
+      toast(`Archived · ${n.title || resolveType(n.kind).label}`, { kind: 'success' });
+    } else {
+      deleteInbox([id]);
+      toast(`Deleted · ${n.title || resolveType(n.kind).label}`, { kind: 'danger' });
+    }
+  }, [selId]);
+
   const handleReplySend = async () => {
     if (!selected || categoryOf(selected.kind) !== 'mention') return;
     const m = selected.meta || {};
@@ -666,7 +726,7 @@ export default function InboxPage({
             <EmptyState icon="inbox" style={{ padding: '48px 24px' }}>Nothing in {folderLabel.toLowerCase()}.</EmptyState>
           ) : (
             filtered.map((n) => (
-              <InboxItemRow key={n.id} n={n} active={n.id === selId} onClick={() => select(n)} />
+              <InboxItemRow key={n.id} n={n} active={n.id === selId} onClick={() => select(n)} onSwipe={(a) => doSwipe(n, a)} />
             ))
           )}
         </div>

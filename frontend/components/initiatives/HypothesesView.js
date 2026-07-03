@@ -250,6 +250,7 @@ function ConfGauge({ value, color, base, boost, threshold }) {
         label="R / 10"
         display={(value || 0).toFixed(1)}
         color={color}
+        gradient
       />
       {(base != null || threshold != null) && (
         <div className="faint" style={{ ...xs, marginTop: 4 }}>
@@ -408,7 +409,7 @@ function EvidenceRowSection({ label, sub, forItems, againstItems, RowList, rowLi
       <div className="ev-sec">
         <div className="ev-sec__head">
           <span className="eyebrow">{label}</span>
-          <span className="ev-sec__sub">{sub}</span>
+          {sub && <span className="ev-sec__sub">{sub}</span>}
         </div>
         <p className="ev-note" style={{ marginTop: 9 }}>No {emptyWord} signals map to this hypothesis yet.</p>
       </div>
@@ -419,7 +420,7 @@ function EvidenceRowSection({ label, sub, forItems, againstItems, RowList, rowLi
     <div className="ev-sec">
       <div className="ev-sec__head">
         <span className="eyebrow">{label}</span>
-        <span className="ev-sec__sub">{sub}</span>
+        {sub && <span className="ev-sec__sub">{sub}</span>}
         <span className="grow" />
         <span className="seg seg--box ev-seg">
           <button
@@ -472,7 +473,6 @@ function EvidenceBlock({ h, iid }) {
         <div className="ev-block__body">
           <EvidenceRowSection
             label="PRE-INITIATIVE EVIDENCE"
-            sub="captured before the initiative existed"
             forItems={invFor}
             againstItems={invAgainst}
             RowList={InvEvidenceRowList}
@@ -480,17 +480,12 @@ function EvidenceBlock({ h, iid }) {
           />
           <EvidenceRowSection
             label="POST-INITIATIVE EVIDENCE"
-            sub="captured after the initiative was created"
             forItems={postFor}
             againstItems={postAgainst}
             RowList={PostEvidenceRowList}
             rowListProps={{ iid }}
             emptyWord="post-initiative"
           />
-          <p className="ev-note">
-            A signal can back more than one hypothesis — those are tagged{" "}
-            <b className="strong">SHARED</b>. Unlinking recomputes confidence.
-          </p>
         </div>
       )}
     </div>
@@ -499,27 +494,36 @@ function EvidenceBlock({ h, iid }) {
 
 function CausalChainSection({ steps, fallback }) {
   if (!steps?.length && !fallback) return null;
-  const chain = steps?.length ? steps : [fallback].filter(Boolean);
+  // A genuine multi-step chain renders as arrow-linked pills; a single prose
+  // rationale (e.g. "F4 and F6 describe material problems…") reads far better as
+  // flowing text than crammed into one squished mono pill.
+  const isMultiStep = (steps?.length || 0) > 1;
   return (
     <div className="block block--box">
       <div className="block__head">
         <span className="eyebrow">CAUSAL CHAIN</span>
       </div>
       <p className="faint" style={{ ...xs, margin: "-4px 0 10px" }}>
-        Because this happened → we believe this follows → this is what we think is going on.
+        From cause, through mechanism, to the conclusion we believe follows.
       </p>
-      <div className="chain">
-        {chain.map((step, i) => (
-          <span key={i} style={{ display: "contents" }}>
-            {i > 0 && (
-              <span className="chain__arrow" aria-hidden="true">
-                <Icon name="arrowR" size={13} />
-              </span>
-            )}
-            <span className="chain__node">{step}</span>
-          </span>
-        ))}
-      </div>
+      {isMultiStep ? (
+        <div className="chain">
+          {steps.map((step, i) => (
+            <span key={i} style={{ display: "contents" }}>
+              {i > 0 && (
+                <span className="chain__arrow" aria-hidden="true">
+                  <Icon name="arrowR" size={13} />
+                </span>
+              )}
+              <span className="chain__node">{step}</span>
+            </span>
+          ))}
+        </div>
+      ) : (
+        <p style={{ fontSize: "var(--t-sm)", margin: 0, lineHeight: 1.55 }}>
+          {steps?.length ? steps[0] : fallback}
+        </p>
+      )}
     </div>
   );
 }
@@ -697,8 +701,6 @@ function CorCard({
   sig,
   open,
   onToggle,
-  onUnlink,
-  unlinking,
   iid,
   sharedCount = 0,
 }) {
@@ -753,8 +755,8 @@ function CorCard({
               </span>
             )}
           </span>
-          <span className="faint" style={{ ...xs, display: "block", marginTop: 3 }}>
-            <span style={{ color: "var(--accent)" }}>LIVE</span>
+          <span style={{ ...xs, display: "block", marginTop: 3, color: "var(--text-2)" }}>
+            <span className="strong" style={{ color: "var(--accent)" }}>LIVE</span>
             {recordCount > 0 && <> · {recordCount} records</>}
             {attached.length > 0 && <> · {attached.length} attached</>}
             {sig.by?.name && (
@@ -772,19 +774,6 @@ function CorCard({
               R <span className="strong">{score.toFixed(1)}</span>
             </span>
           )}
-          <Button
-            variant="ghost"
-            size="sm"
-            icon="link"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUnlink();
-            }}
-            disabled={unlinking}
-            title="Unlink from this hypothesis"
-          >
-            {unlinking ? "…" : "Unlink"}
-          </Button>
         </span>
       </div>
 
@@ -862,6 +851,10 @@ function CorCard({
 // ── HypList — the list of hypotheses (default landing) ────────────────────────
 function HypList({ hyps, corsById, onOpen }) {
   const anchored = hyps.filter((h) => h.anchored).length;
+  // Highest-confidence hypothesis first (don't mutate the prop — spread then sort).
+  const sortedHyps = [...hyps].sort(
+    (a, b) => (b.confidence_pct || 0) - (a.confidence_pct || 0),
+  );
   // confidence band → app3 confidence class (ready ≥.7 = accent, low <.5 = muted)
   const confCls = (c) => (c >= 0.7 ? "ini-conf__n--ready" : c < 0.5 ? "ini-conf__n--low" : "");
   return (
@@ -875,9 +868,6 @@ function HypList({ hyps, corsById, onOpen }) {
             {anchored} anchored
           </span>
         )}
-        <Button size="sm" icon="share" onClick={() => toast("Signal graph coming soon")}>
-          Signal graph
-        </Button>
         <Button size="sm" icon="plus" onClick={() => toast("Add a hypothesis")}>
           Add
         </Button>
@@ -894,7 +884,7 @@ function HypList({ hyps, corsById, onOpen }) {
         </EmptyState>
       ) : (
         <div className="hyplist">
-          {hyps.map((h, i) => {
+          {sortedHyps.map((h, i) => {
             const band = BAND[h.band] || BAND.low;
             const rScore = (h.confidence_pct || 0) / 10;
             const pct = h.confidence_pct || 0;
@@ -933,7 +923,7 @@ function HypList({ hyps, corsById, onOpen }) {
                 onClick={() => onOpen(h)}
               >
                 <span className="hyprow__rank">
-                  {h.anchored ? <Icon name="target" size={15} /> : `H${i + 1}`}
+                  {h.anchored ? <Icon name="target" size={15} /> : `H${(String(h.human_id || "").match(/-H(\d+)$/) || [])[1] || i + 1}`}
                 </span>
                 <div className="hyprow__main">
                   <div className="hyprow__t">{h.statement}</div>
@@ -998,7 +988,6 @@ function HypDetail({
   onHypsUpdate,
 }) {
   const [openCorId, setOpenCorId] = useState(null);
-  const [unlinking, setUnlinking] = useState(null);
   const [anchorBusy, setAnchorBusy] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -1051,21 +1040,6 @@ function HypDetail({
     }
   };
 
-  // unlink a correlation from this hypothesis
-  const unlink = async (sig) => {
-    if (unlinking) return;
-    setUnlinking(sig.id);
-    try {
-      await markEvidence(iid, sig.id, false);
-      toast("Signal unlinked from this hypothesis.");
-    } catch (e) {
-      if (mounted.current)
-        toast(e.message || "Could not unlink", { tone: "error" });
-    } finally {
-      if (mounted.current) setUnlinking(null);
-    }
-  };
-
   // mechanism chain (from h.mechanism field if set, else try to derive from statement)
   const mechanismSteps = h.mechanism
     ? h.mechanism
@@ -1074,8 +1048,6 @@ function HypDetail({
         .filter(Boolean)
     : null;
 
-  // one accent: an anchored hypothesis (the PM's committed cause) is the primary CTA.
-  const anchorReady = h.anchored;
   return (
     <div className="fade-in">
       {/* back nav */}
@@ -1142,8 +1114,8 @@ function HypDetail({
                 Supporting/Counter toggle over a flat row list. */}
             <EvidenceBlock h={h} iid={iid} />
 
-            {/* LIVE CORRELATIONS — post-create signals */}
-            <div className="block block--box">
+            {/* LIVE CORRELATIONS — post-create signals + aligned solution clusters */}
+            <div className="block block--box iv-live-cor">
               <div className="block__head">
                 <span className="eyebrow">LIVE CORRELATIONS</span>
               </div>
@@ -1170,25 +1142,49 @@ function HypDetail({
                       onToggle={() =>
                         setOpenCorId(openCorId === item.id ? null : item.id)
                       }
-                      onUnlink={() => unlink(item)}
-                      unlinking={unlinking === item.id}
                       iid={iid}
                       sharedCount={sharedHypCount(item.id, hyps, corsById)}
                     />
                   ))}
                 </div>
               )}
-              {cors.length > 0 && (
-                <p className="ev-note">
-                  A live signal can back more than one hypothesis — those are tagged{" "}
-                  <b className="strong">SHARED</b>. Unlinking recomputes confidence.
-                </p>
+
+              {/* SOLUTION CLUSTERS (LIVE) — solution/task clusters aligned to this
+                  hypothesis, nested inside the live-correlation box. */}
+              {(h.solution_clusters || []).length > 0 && (
+                <div className="iv-sol-clusters">
+                  <div className="row between" style={{ marginBottom: 8 }}>
+                    <span className="eyebrow">SOLUTION CLUSTERS (LIVE)</span>
+                    <span className="iv-sol-clusters__count">
+                      {h.solution_clusters.length} cluster
+                      {h.solution_clusters.length !== 1 ? "s" : ""} from live signals
+                    </span>
+                  </div>
+                  <div className="col gap2">
+                    {h.solution_clusters.map((sc) => (
+                      <div key={sc.cluster_id} className="iv-sol-card">
+                        <div className="row between" style={{ gap: 8, alignItems: "flex-start" }}>
+                          <span className="iv-sol-card__t">{sc.statement}</span>
+                          <span className={`iv-sol-card__tag ${sc.is_new ? "iv-sol-card__tag--new" : ""}`}>
+                            <span className="dot" />
+                            {sc.is_new ? "Creates new" : "Aligns"}
+                          </span>
+                        </div>
+                        {sc.count > 0 && (
+                          <div className="iv-sol-card__m">
+                            EFFORT M · {sc.count} SIGNAL{sc.count !== 1 ? "S" : ""}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
 
             {/* LIVE COUNTER-SIGNALS */}
             {counter.length > 0 && (
-              <div className="block block--box">
+              <div className="block block--box iv-live-cor">
                 <div className="block__head">
                   <span className="eyebrow">LIVE COUNTER-SIGNALS</span>
                 </div>
@@ -1204,44 +1200,9 @@ function HypDetail({
                       onToggle={() =>
                         setOpenCorId(openCorId === item.id ? null : item.id)
                       }
-                      onUnlink={() => unlink(item)}
-                      unlinking={unlinking === item.id}
                       iid={iid}
                       sharedCount={sharedHypCount(item.id, hyps, corsById)}
                     />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* SOLUTION ALIGNMENT — solution/task clusters aligned to this hypothesis */}
-            {(h.solution_clusters || []).length > 0 && (
-              <div className="block block--box">
-                <div className="block__head">
-                  <span className="eyebrow">SOLUTION CLUSTERS (LIVE)</span>
-                </div>
-                <div className="faint" style={{ ...xs, marginBottom: 8 }}>
-                  {h.solution_clusters.length} cluster
-                  {h.solution_clusters.length !== 1 ? "s" : ""} from live signals
-                </div>
-                <div className="col gap2">
-                  {h.solution_clusters.map((sc) => (
-                    <div key={sc.cluster_id} className="hcard">
-                      <div className="row between">
-                        <span className="hcard__t" style={{ fontSize: "var(--t-sm)" }}>
-                          {sc.statement}
-                        </span>
-                        <span className="status none" style={xs}>
-                          <span className="dot dot--success" />
-                          {sc.is_new ? "creates new" : "aligns"}
-                        </span>
-                      </div>
-                      {sc.count > 0 && (
-                        <div className="ini-name__m">
-                          EFFORT M · {sc.count} SIGNAL{sc.count !== 1 ? "S" : ""}
-                        </div>
-                      )}
-                    </div>
                   ))}
                 </div>
               </div>
@@ -1301,7 +1262,7 @@ function HypDetail({
 
           {/* anchor button — accent when anchored (the one committed CTA) */}
           <button
-            className={`btn btn--pill btn--lg ${anchorReady ? "btn--accent" : "btn--primary"}`}
+            className="btn btn--pill btn--lg btn--accent"
             style={{ width: "100%", justifyContent: "center" }}
             onClick={toggleAnchor}
             disabled={anchorBusy}

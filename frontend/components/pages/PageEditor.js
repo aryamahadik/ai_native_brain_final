@@ -9,6 +9,7 @@
 */
 
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, memo } from 'react';
+import { createPortal } from 'react-dom';
 import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, pageAi, listComments, tagPageToInitiatives } from '@/lib/pagesApi';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
@@ -268,6 +269,7 @@ function SubpageBlock({ block, onOpenPage }) {
 
 function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, aiBusy, locked, onOpenPage, onNavigate }) {
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
+  const [menuRect, setMenuRect] = useState(null);   // fixed-position anchor for the block menu (escapes column/gutter clipping)
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
   let body;
   if (block.type === 'divider') body = <hr className="doc__divider" />;
@@ -290,36 +292,43 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else body = text;
 
   const pad = (block.depth || 0) * 24;
+  // The block menu is position:fixed (computed from the ⋮ rect). It is PORTALED to
+  // <body> so it escapes the .doc__handle's hover-opacity (which used to make the
+  // menu translucent → content bled through) and any gutter clipping. All the
+  // onMouseDown/onAction/setMenu handlers are unchanged, so every item still fires.
+  const blockMenu = menu && menuRect ? createPortal(
+    <div className="menu pg-block-menu" style={{ position: 'fixed', top: menuRect.top, left: menuRect.left, zIndex: 320, minWidth: 208, maxHeight: 340, overflowY: 'auto' }}
+      onMouseDown={(e) => e.preventDefault()}>
+      {menu === 'main' && (<>
+        {!NON_TEXT_TYPES.includes(block.type) ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span>✦</span><span className="menu__item-t">Ask AI</span><span className="faint">›</span></div> : null}
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span>⇄</span><span className="menu__item-t">Turn into</span><span className="faint">›</span></div>
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span>A</span><span className="menu__item-t">Color</span><span className="faint">›</span></div>
+        <div className="menu__sep" />
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span>⧉</span><span className="menu__item-t">Duplicate</span></div>
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span>↑</span><span className="menu__item-t">Move up</span></div>
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span>↓</span><span className="menu__item-t">Move down</span></div>
+        {block.row ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined, col: undefined }); setMenu(null); }}><span>⤺</span><span className="menu__item-t">Full width</span></div> : null}
+        <div className="menu__sep" />
+        <div className="menu__item menu__item--danger" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span>🗑</span><span className="menu__item-t">Delete</span></div>
+      </>)}
+      {menu === 'ai' && (<>
+        <div className="menu__group" style={{ fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.1em', color: 'var(--text-3)', padding: '6px 9px 2px' }}>✦ AI assistant</div>
+        {AI_ACTIONS.map((a) => (<div key={a.id} className="menu__item" role="button" aria-disabled={aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span>{a.icon}</span><span className="menu__item-t">{a.label}</span></div>))}
+      </>)}
+      {menu === 'turn' && TYPES.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span>{t.icon}</span><span className="menu__item-t">{t.label}</span></div>))}
+      {menu === 'color' && COLORS.map((c) => (<div key={c.key} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: c.sw, display: 'inline-block' }} /><span className="menu__item-t">{c.label}</span></div>))}
+    </div>,
+    document.body,
+  ) : null;
   return (
     <div className="doc__row" style={{ paddingLeft: pad }}>
-      <span className="doc__handle" style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-        <button type="button" style={{ border: 0, background: 'none', cursor: 'pointer', color: 'var(--text-3)', display: 'flex' }} title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}><Icon name="plus" size={13} /></button>
-        <button type="button" style={{ border: 0, background: 'none', cursor: 'grab', color: 'var(--text-3)', display: 'flex' }} title="Drag beside a block to make columns, or above/below to move · click for actions"
+      <span className="doc__handle pg-gutter">
+        <button type="button" className="pg-gutter-btn" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}><Icon name="plus" size={14} /></button>
+        <button type="button" className="pg-gutter-btn pg-gutter-btn--grab" title="Drag beside a block to make columns, or above/below to move · click for actions"
           onPointerDown={(e) => { if (onMoveStart) onMoveStart(e); }}
-          onClick={() => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } setMenu((m) => (m ? null : 'main')); }}
-          onBlur={() => setTimeout(() => setMenu(null), 160)}><Icon name="dots" size={13} /></button>
-        {menu && (
-          <div className="menu" style={{ position: 'absolute', top: '100%', left: 0, zIndex: 80, minWidth: 208 }}>
-            {menu === 'main' && (<>
-              {!NON_TEXT_TYPES.includes(block.type) ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span>✦</span><span className="menu__item-t">Ask AI</span><span className="faint">›</span></div> : null}
-              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span>⇄</span><span className="menu__item-t">Turn into</span><span className="faint">›</span></div>
-              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span>A</span><span className="menu__item-t">Color</span><span className="faint">›</span></div>
-              <div className="menu__sep" />
-              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span>⧉</span><span className="menu__item-t">Duplicate</span></div>
-              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span>↑</span><span className="menu__item-t">Move up</span></div>
-              <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span>↓</span><span className="menu__item-t">Move down</span></div>
-              {block.row ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined, col: undefined }); setMenu(null); }}><span>⤺</span><span className="menu__item-t">Full width</span></div> : null}
-              <div className="menu__sep" />
-              <div className="menu__item menu__item--danger" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span>🗑</span><span className="menu__item-t">Delete</span></div>
-            </>)}
-            {menu === 'ai' && (<>
-              <div className="menu__group" style={{ fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.1em', color: 'var(--text-3)', padding: '6px 9px 2px' }}>✦ AI assistant</div>
-              {AI_ACTIONS.map((a) => (<div key={a.id} className="menu__item" role="button" aria-disabled={aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span>{a.icon}</span><span className="menu__item-t">{a.label}</span></div>))}
-            </>)}
-            {menu === 'turn' && TYPES.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span>{t.icon}</span><span className="menu__item-t">{t.label}</span></div>))}
-            {menu === 'color' && COLORS.map((c) => (<div key={c.key} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: c.sw, display: 'inline-block' }} /><span className="menu__item-t">{c.label}</span></div>))}
-          </div>
-        )}
+          onClick={(e) => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } const r = e.currentTarget.getBoundingClientRect(); setMenuRect({ top: r.bottom + 6, left: r.left }); setMenu((m) => (m ? null : 'main')); }}
+          onBlur={() => setTimeout(() => setMenu(null), 160)}><Icon name="dots" size={14} /></button>
+        {blockMenu}
         {aiBusy ? <span className="thinking" title="AI is writing…"><i /><i /><i /></span> : null}
       </span>
       <div style={{ minWidth: 0 }}>{body}</div>
@@ -804,8 +813,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setImporting(false);
   }, [pid]);
 
-  if (err) return <div className="view__pad"><div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>{err}</div></div>;
-  if (!page) return <div className="view__pad" style={{ paddingTop: 18 }}><span className="skel" style={{ height: 40, width: 240, marginBottom: 20 }} />{[...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 22, marginBottom: 10 }} />)}</div>;
+  if (err) return <div className="view__pad" style={{ marginInline: 'auto' }}><div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>{err}</div></div>;
+  if (!page) return <div className="view__pad" style={{ paddingTop: 18, marginInline: 'auto' }}><span className="skel" style={{ height: 40, width: 240, marginBottom: 20 }} />{[...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 22, marginBottom: 10 }} />)}</div>;
 
   // compute toggle-collapsed hidden blocks
   const hidden = new Set(); let hideUnder = null;
@@ -840,7 +849,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     row.cols = cols;
   }
   return (
-    <div className="view__pad" style={{ paddingTop: 18 }}>
+    <div className="view__pad view__pad--wide" style={{ paddingTop: 18, paddingLeft: 52 }}>
       <div className="row gap2" style={{ marginBottom: 8 }}>
         {verified ? <Chip mono title="This page is marked verified">✔ Verified</Chip> : null}
         {locked ? <Chip mono title="This page is locked (read-only)">🔒 Locked</Chip> : null}
@@ -860,7 +869,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           ))}
         </nav>
       ) : null}
-      <div className="doc fade-in">
+      <div className="doc fade-in" style={{ maxWidth: 'none' }}>
         {cover ? (
           <div style={{ position: 'relative', height: 160, borderRadius: 'var(--r)', overflow: 'hidden', margin: '0 0 18px', backgroundImage: `url(${cover})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
             <div className="row gap2" style={{ position: 'absolute', right: 10, bottom: 10 }}>

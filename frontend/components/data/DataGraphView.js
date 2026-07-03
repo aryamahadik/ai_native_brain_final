@@ -8,6 +8,7 @@ import { preloadLogo } from '@/lib/kgGraphLogos';
 import { drawKgNode, kgNodeRadius, shouldDrawKgLabel, resetLabelFrame } from '@/lib/kgGraphDraw';
 import { glyphSlugFor, glyphUrl, preloadGlyph, glyphTint, TYPE_GLYPH, SIGNAL_GLYPH } from '@/lib/kgGraphIcons';
 import DataBrandLogo from './DataBrandLogo';
+import { Icon, Select } from '@/components/atmos-ui';
 import './DataGraphView.css';
 
 // react-force-graph-2d touches window → loaded via forceGraphDynamic (client-only)
@@ -317,19 +318,22 @@ export default function DataGraphView({
             {data.truncated ? <span className="gcb-trunc">Top by connectivity</span> : null}
           </div>
           <div className="gcb-actions">
-            <label className="data-graph-limit" title="Max nodes to render">
+            <div className="data-graph-limit" title="Max nodes to render">
               <span>Max</span>
-              <select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-                {limitOptions.map((n) => (
-                  <option key={n} value={n}>
-                    {n >= 100000 ? 'All' : n.toLocaleString()}
-                    {corpusTotal > 0 && n === corpusTotal ? ' (full)' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit to view">
-              <svg className="ic"><use href="#i-target" /></svg>
+              <Select
+                sm
+                value={String(limit)}
+                onChange={(v) => setLimit(Number(v))}
+                width={92}
+                options={limitOptions.map((n) => ({
+                  value: String(n),
+                  label: `${n >= 100000 ? 'All' : n.toLocaleString()}${corpusTotal > 0 && n === corpusTotal ? ' (full)' : ''}`,
+                }))}
+                aria-label="Max nodes to render"
+              />
+            </div>
+            <button type="button" onClick={() => fgRef.current?.zoomToFit(500, 60)} title="Fit to view">
+              <Icon name="target" size={14} />
               <span>Fit</span>
             </button>
           </div>
@@ -463,7 +467,7 @@ function NodeDetail({ node, detail, onClose, onOpen, themeName = 'dark' }) {
       <div className="nd-head">
         <div className="nd-head-top">
           <span className="eyebrow">Node detail</span>
-          <button className="nd-close" onClick={onClose} aria-label="Close panel"><svg className="ic"><use href="#i-x" /></svg></button>
+          <button type="button" className="nd-close" onClick={onClose} aria-label="Close panel"><Icon name="x" size={16} /></button>
         </div>
         <div className="nd-type" style={{ color: nodeColor(node) }}>
           {isEntity ? node.entity_type : (node.integration || 'signal')} · {node.node_type}
@@ -545,7 +549,7 @@ function NodeDetail({ node, detail, onClose, onOpen, themeName = 'dark' }) {
               {(detail.outbound || []).slice(0, 60).map((e, i) => (
                 <button key={i} className="nd-edge" onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
                   <span className="nd-edge-pred">{e.predicate || e.edge_type}</span>
-                  <svg className="ic nd-edge-arrow"><use href="#i-arrow-right" /></svg>
+                  <Icon name="arrowR" size={13} className="nd-edge-arrow" />
                   <span className="nd-edge-target">{e.label}</span>
                 </button>
               ))}
@@ -559,7 +563,7 @@ function NodeDetail({ node, detail, onClose, onOpen, themeName = 'dark' }) {
               {(detail.inbound || []).slice(0, 60).map((e, i) => (
                 <button key={i} className="nd-edge" onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
                   <span className="nd-edge-target">{e.label}</span>
-                  <svg className="ic nd-edge-arrow"><use href="#i-arrow-right" /></svg>
+                  <Icon name="arrowR" size={13} className="nd-edge-arrow" />
                   <span className="nd-edge-pred">{e.predicate || e.edge_type}</span>
                 </button>
               ))}

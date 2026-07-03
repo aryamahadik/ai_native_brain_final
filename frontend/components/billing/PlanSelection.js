@@ -4,20 +4,11 @@ import { useEffect, useState } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import { Button, Chip } from '@/components/atmos-ui';
 import billingApi from '@/lib/billingApi';
+import './billing.css';
 
 // Post-login plan picker (the gate shown when an account hasn't chosen a plan). MOCK checkout — no
 // Stripe yet: selecting a plan just assigns it and returns the refreshed session payload, which the
 // app root applies to move on to workspace onboarding.
-function fmtCount(n, unit) {
-  if (n === null || n === undefined) return 'Unlimited';
-  if (n >= 1_000_000) return `${n / 1_000_000}M${unit ? ` ${unit}` : ''}`;
-  if (n >= 1_000) return `${n / 1_000}K${unit ? ` ${unit}` : ''}`;
-  return `${n}${unit ? ` ${unit}` : ''}`;
-}
-function plural(n, word) {
-  if (n === null || n === undefined) return `Unlimited ${word}s`;
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
 
 export default function PlanSelection({ user, onSelected, onLogout, currentPlan, title, subtitle, onClose, onJoinInstead }) {
   const [plans, setPlans] = useState(null);
@@ -93,53 +84,74 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
       {!plans ? (
         <div className="faint mono" style={{ textAlign: 'center', marginTop: 40, fontSize: 'var(--t-sm)' }}>Loading plans…</div>
       ) : (
-        <div
-          className="row wrap gap3"
-          style={{ maxWidth: 1040, width: '100%', margin: '32px auto 0', alignItems: 'stretch', justifyContent: 'center' }}
-        >
-          {plans.map((p) => {
-            const isCurrent = currentPlan && currentPlan === p.key;
-            return (
-              <div
-                key={p.key}
-                className="col bill__box"
-                style={{
-                  flex: '1 1 260px', maxWidth: 300, padding: 22, gap: 12, position: 'relative',
-                  border: p.highlight ? '1.5px solid var(--accent-line)' : '1px solid var(--hairline)',
-                  background: 'var(--over)', borderRadius: 'var(--r)',
-                }}
-              >
-                {p.highlight && (
-                  <Chip mono accent style={{ position: 'absolute', top: -11, left: 20 }}>Most popular</Chip>
-                )}
-                <div className="strong" style={{ fontSize: 'var(--t-lg)', marginTop: p.highlight ? 6 : 0 }}>{p.name}</div>
-                <div className="faint" style={{ fontSize: 'var(--t-xs)', minHeight: 32 }}>{p.blurb}</div>
-                <div className="row" style={{ alignItems: 'baseline', gap: 4 }}>
-                  <span className="num display" style={{ fontSize: 32 }}>${(p.platform_fee || 0).toLocaleString()}</span>
-                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>/mo</span>
-                </div>
-                <ul className="col gap2" style={{ listStyle: 'none', padding: 0, margin: '6px 0 4px', fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>
-                  <li><b className="strong">{plural(p.max_workspaces, 'workspace')}</b></li>
-                  <li>{plural(p.max_seats, 'seat')}</li>
-                  <li>{fmtCount(p.signals_per_day)} signals / day</li>
-                  <li>{p.signal_overage_per_m ? `$${p.signal_overage_per_m}/M overage` : 'Custom overage'}</li>
-                  <li>{p.scraping === 'unlimited' ? 'Unlimited scraping' : 'Pay-as-you-go scraping'}</li>
-                  <li className="faint">Custom integrations</li>
-                  <li className="faint">SSO / SCIM</li>
-                  <li className="faint">{p.support}</li>
-                </ul>
-                <Button
-                  variant={p.highlight ? 'accent' : 'default'}
-                  pill
-                  disabled={!!busy || isCurrent}
-                  onClick={() => choose(p.key)}
-                  style={{ width: '100%', justifyContent: 'center', marginTop: 'auto' }}
+        <div className="bill-plans" style={{ maxWidth: 1160, width: '100%', margin: '28px auto 0' }}>
+          <div className="bill-plans__row">
+            {plans.map((p) => {
+              const isCurrent = currentPlan && currentPlan === p.key;
+              const overage = p.signal_overage_per_m ? `$${p.signal_overage_per_m} / million` : 'Custom';
+              const storeIncl = p.storage_included_gb == null ? 'Unlimited' : `${p.storage_included_gb.toLocaleString()} GB`;
+              const storeOver = p.storage_overage_per_gb ? `$${p.storage_overage_per_gb} / GB` : 'No overage charge';
+              const supportLine = [p.support, p.sla ? `SLA ${p.sla}` : null].filter(Boolean).join(' · ') || '—';
+              return (
+                <div
+                  key={p.key}
+                  className={`bill-plans__card${p.highlight || isCurrent ? ' bill-plans__card--current' : ''}`}
                 >
-                  {isCurrent ? 'Current plan' : busy === p.key ? 'Selecting…' : `Choose ${p.name}`}
-                </Button>
+                  {p.highlight && (
+                    <Chip mono accent style={{ position: 'absolute', top: -11, left: 18 }}>Most popular</Chip>
+                  )}
+                  <div className="bill-plans__name" style={{ marginTop: p.highlight ? 6 : 0 }}>{p.name}</div>
+
+                  <div className="bill-plans__price">
+                    <span className="num display">${(p.platform_fee || 0).toLocaleString()}</span>
+                    <span className="unit mono">/ mo</span>
+                  </div>
+
+                  <ul className="bill-plans__specs">
+                    <li className="bill-plans__spec">
+                      <span className="bill-plans__spec-k">Signal overage</span>
+                      <span className="bill-plans__spec-v mono">{overage}</span>
+                    </li>
+                    <li className="bill-plans__spec">
+                      <span className="bill-plans__spec-k">Storage included</span>
+                      <span className="bill-plans__spec-v mono">{storeIncl}</span>
+                    </li>
+                    <li className="bill-plans__spec">
+                      <span className="bill-plans__spec-k">Storage overage</span>
+                      <span className="bill-plans__spec-v mono">{storeOver}</span>
+                    </li>
+                    <li className="bill-plans__spec">
+                      <span className="bill-plans__spec-k">Support</span>
+                      <span className="bill-plans__spec-v">{supportLine}</span>
+                    </li>
+                  </ul>
+
+                  <div className="bill-plans__cta">
+                    <Button
+                      variant={p.highlight ? 'accent' : 'default'}
+                      pill
+                      disabled={!!busy || isCurrent}
+                      onClick={() => choose(p.key)}
+                      style={{ width: '100%', justifyContent: 'center' }}
+                    >
+                      {isCurrent ? 'Current plan' : busy === p.key ? 'Selecting…' : `Choose ${p.name}`}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="bill-plans__foot">
+            <p className="bill-plans__disclaimer">
+              Payments aren&apos;t wired yet — selecting a plan applies it immediately for testing. Stripe checkout drops in here later.
+            </p>
+            {onClose && (
+              <div className="row center">
+                <Button variant="ghost" size="sm" pill onClick={onClose}>Cancel</Button>
               </div>
-            );
-          })}
+            )}
+          </div>
         </div>
       )}
     </div>

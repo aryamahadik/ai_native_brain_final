@@ -98,6 +98,32 @@
   color: var(--text-3);
 }
 
+/* ---- scraped-corpus row list (Data · Scrapes table view) ----
+   A homogeneous merged list — one hairline box, internal dividers, no floating
+   cards (mirrors the app's `.au-list` pattern; scoped locally since this table
+   lives outside the `.atmos-ui`-prefixed surfaces). */
+.data-scrows {
+  border: 1px solid var(--hairline);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+.data-scrow {
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  padding: 12px 16px;
+  background: var(--canvas);
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  font: inherit;
+  color: inherit;
+  transition: background var(--d1) var(--ease);
+}
+.data-scrows > .data-scrow:first-child { border-top: 0; }
+.data-scrow:hover { background: var(--hover); }
+.data-scrow:focus-visible { outline: none; box-shadow: var(--ring); }
+
 /* ---- empty state ---- */
 .data-valgraph-empty {
   display: flex;

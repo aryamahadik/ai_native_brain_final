@@ -110,7 +110,7 @@ function NotionPage({ iid, file, onBack, onDelete }) {
   const fr = (full || file).freshness || {};
   const ext = (full?.name || file.name || '').split('.').pop();
   return (
-    <div className="fade-in">
+    <div className="fade-in" style={{ width: '100%', maxWidth: 'none' }}>
       <div className="row between" style={{ marginBottom: 14 }}>
         <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack}>All files</Button>
         <Button variant="danger" size="sm" icon="trash" onClick={() => onDelete(file)}>
@@ -242,7 +242,7 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
     catch (e) { toast(e?.message || 'Could not delete the file', { type: 'error' }); load(); }
   };
 
-  if (open) return <div className="fade-in"><NotionPage iid={iid} file={open} onBack={() => setOpen(null)} onDelete={onDelete} /></div>;
+  if (open) return <div className="fade-in" style={{ width: '100%', maxWidth: 'none' }}><NotionPage iid={iid} file={open} onBack={() => setOpen(null)} onDelete={onDelete} /></div>;
 
   const fileCount = files?.length || 0;
   const totalBytes = (files || []).reduce((sum, f) => sum + (Number(f.size_bytes) || 0), 0);

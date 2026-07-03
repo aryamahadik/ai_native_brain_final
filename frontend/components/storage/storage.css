@@ -114,12 +114,14 @@
 
 .stg-head{
   display:block; align-items:stretch; margin:0;
-  padding:16px 28px 12px; position:sticky; top:0; z-index:2;
+  padding:9px 28px; position:sticky; top:0; z-index:2;
   background:var(--bg); border-bottom:1px solid var(--hairline);
 }
 .stg-head__top{ display:flex; align-items:center; justify-content:space-between; gap:16px; }
-.stg-head__bar{ display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; }
-.stg-search{ flex:none; width:min(300px,42%); }
+/* one compact row — breadcrumb · count · search · sort · layout · Folder */
+.stg-head__bar{ display:flex; align-items:center; gap:10px; margin-top:0; }
+.stg-search{ flex:none; width:min(240px,30%); }
+.stg-search .input{ height:30px; }
 
 /* breadcrumbs */
 .stg-crumbs{ display:flex; align-items:center; gap:2px; min-width:0; flex:1 1 auto; font-size:var(--t-body); }

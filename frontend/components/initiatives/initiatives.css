@@ -132,24 +132,12 @@ html[data-theme="dark"] .iv-page {
 /* ── the ONE Atmosphor orange accent, scoped to the whole Initiatives section
    (shared names so nested shared components — act.css, Dropdown — follow) ── */
 .iv-page {
-    --accent: #ff6300;
-    --accent-2: #ff7d29;
-    --accent-bright: #ff7d29;
-    --accent-weak: rgba(255, 99, 0, 0.12);
-    --accent-line: rgba(255, 99, 0, 0.28);
-    --accent-weak-line: rgba(255, 99, 0, 0.28);
-    --on-accent: #ffffff;
-    --ring: 0 0 0 3px rgba(255, 99, 0, 0.28);
-}
-html[data-theme="dark"] .iv-page {
-    --accent: #ff7a33;
-    --accent-2: #ff9152;
-    --accent-bright: #ff9152;
-    --accent-weak: rgba(255, 122, 51, 0.16);
-    --accent-line: rgba(255, 122, 51, 0.34);
-    --accent-weak-line: rgba(255, 122, 51, 0.34);
-    --on-accent: #1a0f06;
-    --ring: 0 0 0 3px rgba(255, 122, 51, 0.32);
+    /* Inherit the GLOBAL settings-selectable accent (no hardcoded orange) — the
+       initiatives section now follows whatever accent the user picks in Settings.
+       Only the initiatives-local derived names are (re)mapped onto the global accent. */
+    --accent-bright: var(--accent-2);
+    --accent-weak-line: var(--accent-line);
+    --ring: 0 0 0 3px var(--accent-line);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -10085,7 +10073,7 @@ html[data-theme="dark"] .iv-pill--rose {
 /* current solution card */
 .iv-ov-solution {
     border: 1px solid var(--hairline);
-    border-radius: var(--r-lg);
+    border-radius: 0;
     padding: 14px 16px;
     background: var(--parchment);
 }
@@ -10160,6 +10148,38 @@ html[data-theme="dark"] .iv-pill--rose {
 }
 .iv-ov-rail-card--center {
     text-align: center;
+}
+/* combined FLOW · CONFIDENCE · TEAM card with thin internal dividers */
+.iv-ov-rail-combined {
+    padding: 14px 16px;
+}
+.iv-ov-rail-group {
+    padding: 14px 0;
+}
+.iv-ov-rail-group:first-child {
+    padding-top: 0;
+}
+.iv-ov-rail-group:last-child {
+    padding-bottom: 0;
+}
+.iv-ov-rail-group + .iv-ov-rail-group {
+    border-top: 1px solid var(--hairline);
+}
+.iv-ov-rail-group--center {
+    text-align: center;
+}
+/* Kanban stage-column colorful icon chip (replaces the plain dot) */
+.kanban .kcol__head .kcol__ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--r-sm, 6px);
+    flex: 0 0 auto;
+}
+.kanban .kcol__head .kcol__ico svg {
+    display: block;
 }
 .iv-ov-rail-sub {
     font-size: var(--t-xs, 12px);
@@ -10741,4 +10761,121 @@ html[data-theme="dark"] .iv-pill--rose {
 @keyframes iv-skel-pulse {
     0%, 100% { opacity: 0.6; }
     50% { opacity: 1; }
+}
+
+/* ── Hypotheses · Validate — live-correlation legibility (V5b) + nested solution
+   clusters (V5a). Scoped under .iv-page so it only affects this section. ─────── */
+.iv-page .iv-live-cor .corr-item {
+    background: var(--bg-elev);
+    border-color: var(--border);
+}
+.iv-page .iv-live-cor .corr-item:hover {
+    background: var(--hover);
+}
+.iv-page .iv-live-cor .corr-item.open {
+    background: var(--bg-elev);
+    border-color: var(--accent-line);
+}
+/* raise the washed-out metadata sublines to readable secondary ink */
+.iv-page .iv-live-cor .corr-item .metric__label {
+    color: var(--text-2);
+}
+.iv-page .iv-live-cor .corr-item .faint {
+    color: var(--text-2);
+}
+
+/* SOLUTION CLUSTERS (LIVE) — nested subsection inside the live-correlation box */
+.iv-page .iv-sol-clusters {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--hairline);
+}
+.iv-page .iv-sol-clusters__count {
+    font-family: var(--mono);
+    font-size: var(--t-xs);
+    color: var(--text-2);
+    letter-spacing: 0.02em;
+}
+.iv-page .iv-sol-card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 11px 12px;
+}
+.iv-page .iv-sol-card + .iv-sol-card {
+    margin-top: 8px;
+}
+.iv-page .iv-sol-card__t {
+    font-size: var(--t-sm);
+    font-weight: 550;
+    color: var(--text);
+    line-height: 1.45;
+    min-width: 0;
+}
+.iv-page .iv-sol-card__tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    font-family: var(--mono);
+    font-size: var(--t-xs);
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--text-2);
+    white-space: nowrap;
+}
+.iv-page .iv-sol-card__tag .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-3);
+}
+.iv-page .iv-sol-card__tag--new {
+    color: var(--accent);
+}
+.iv-page .iv-sol-card__tag--new .dot {
+    background: var(--accent);
+}
+.iv-page .iv-sol-card__m {
+    margin-top: 8px;
+    font-family: var(--mono);
+    font-size: var(--t-xs);
+    letter-spacing: 0.04em;
+    color: var(--text-3);
+    text-transform: uppercase;
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
+   LIST / BOARD VIEW — de-clutter the dividers (scoped to .iv-list-root only, so
+   the initiative DETAIL views are untouched). Goal: fewer horizontal rules, more
+   breathing room. The shared .filterbar / .ini-tbl chrome lives in the global
+   app.css; these are surgical, scoped overrides — hairlines used sparingly.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* the search/toolbar row no longer draws its own grey rule underneath — spacing
+   separates it from the table instead of a redundant line (that line + the table
+   header line read as a doubled divider). */
+.iv-list-root .filterbar {
+    border-bottom: 0;
+    margin-bottom: 0;
+    padding: 12px 0 14px;
+}
+
+/* the page head sub-line already sits on air; keep the header block clean */
+.iv-list-root .phead {
+    margin-bottom: 14px;
+}
+
+/* table header: one quiet underline is the single deliberate line here (kept).
+   Row separators are softened to a barely-there hairline so rows read as calm
+   bands of space, not each wrapped in its own rule — and the last row draws no
+   line at all. No wrapping / box borders around the list. */
+.iv-list-root .ini-tbl thead th {
+    border-bottom: 1px solid var(--hairline);
+}
+.iv-list-root .ini-tbl tbody td {
+    border-bottom: 1px solid color-mix(in srgb, var(--hairline) 55%, transparent);
+}
+.iv-list-root .ini-tbl tbody tr:last-child td {
+    border-bottom: 0;
 }

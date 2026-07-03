@@ -15,7 +15,7 @@ import CalendarSidebar from './CalendarSidebar';
 import CalendarBell from './CalendarBell';
 import EventPopover from './EventPopover';
 import Avatar from '@/lib/avatars';
-import { IconButton, SegmentedControl, Button } from '@/components/atmos-ui';
+import { Icon, IconButton } from '@/components/atmos-ui';
 import { listEvents, createEvent, updateEvent, deleteEvent } from '@/lib/calendarApi';
 import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, declineProposal } from '@/lib/meetingsApi';
 import { listInitiatives } from '@/lib/initiativesApi';
@@ -416,6 +416,18 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
       const color = (EVENT_COLORS.find((c) => !used.has(c.hex)) || EVENT_COLORS[(ps.length + 1) % EVENT_COLORS.length]).hex;
       return [...ps, { id: String(m.id), name: m.name, email: m.email, avatar: m.avatar, role: 'guest', visible: true, color }];
     });
+    // Picking someone to "Meet with" means you're scheduling a MEETING — auto-open the video-meeting
+    // settings (same as clicking the manual "Video meeting" toggle):
+    //  • already composing a plain event → flip it to a meeting + remount the scheduler (re-inits is_meeting on).
+    //  • just browsing (no draft) → START a meeting composition so the video-meeting settings appear.
+    if (scheduling) {
+      if (!scheduling.is_meeting) {
+        setScheduling((sc) => (sc && !sc.is_meeting ? { ...sc, is_meeting: true } : sc));
+        setSchedSeq((n) => n + 1);
+      }
+    } else {
+      openScheduler('meeting');
+    }
   };
   const removePerson = (id) => setOverlayPeople((ps) => ps.filter((p) => String(p.id) !== String(id)));
   const togglePerson = (id) => setOverlayPeople((ps) => ps.map((p) => (String(p.id) === String(id) ? { ...p, visible: p.visible === false } : p)));
@@ -475,31 +487,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   };
 
   return (
-    <div className="view cal-view">
-      <header className="phead cal-phead">
-        <div className="row gap3 center">
-          <div>
-            <div className="eyebrow">SCHEDULE</div>
-            <h1 className="phead__title">Calendar</h1>
-          </div>
-          <Button size="sm" onClick={goToday}>Today</Button>
-          <div className="row gap1">
-            <IconButton variant="ghost" size="sm" icon="chevLeft" onClick={() => nav(-1)} aria-label="Previous" />
-            <IconButton variant="ghost" size="sm" icon="chevRight" onClick={() => nav(1)} aria-label="Next" />
-          </div>
-          <span className="h3 cal-range">{headerLabel}</span>
-          {loading ? <span className="cal-loading-dot" /> : null}
-        </div>
-        <div className="row gap2 center">
-          <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
-          <SegmentedControl
-            options={VIEWS.map((v) => ({ value: v.id, label: v.label }))}
-            value={view}
-            onChange={(v) => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setView(v); }}
-          />
-        </div>
-      </header>
-
+    <div className="calx calx-cal">
       <div className="cal-body">
         <CalendarSidebar
           scheduling={!!scheduling} cursor={cursor} onPickDate={(d) => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setCursor(d); }} rangeStart={range.start} rangeEnd={range.end}
@@ -517,6 +505,25 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
         />
 
         <div className="cal-main">
+          <div className="cal-toolbar">
+            <button type="button" className="cal-today" onClick={goToday}>Today</button>
+            <div className="cal-nav">
+              <button type="button" className="cal-iconbtn" aria-label="Previous" onClick={() => nav(-1)}><Icon name="chevLeft" size={15} /></button>
+              <button type="button" className="cal-iconbtn" aria-label="Next" onClick={() => nav(1)}><Icon name="chevRight" size={15} /></button>
+            </div>
+            <span className="cal-range">{headerLabel}</span>
+            {loading ? <span className="cal-loading-dot" /> : null}
+            <span className="cal-toolbar-sp" />
+            <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
+            <div className="cal-viewseg">
+              {VIEWS.map((v) => (
+                <button key={v.id} type="button" className={`cal-viewseg-btn${view === v.id ? ' on' : ''}`}
+                  onClick={() => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setView(v.id); }}>
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </div>
           {/* the proposal controls (Accept/Decline · Send) live in the LEFT PANEL (ProposalPanel); the grid
               keeps the blinking band + everyone's overlaid calendars so conflicts are visible. */}
           {visiblePeople.length ? <CompareLegend me={me} people={visiblePeople} /> : null}
@@ -566,7 +573,7 @@ function OwnerChip({ o, comparing, onOpen }) {
   return (
     <button type="button"
       className={`cal-chip${o.allDay ? ' cal-chip--allday' : ''}${rsvpCls}`}
-      style={{ '--evc': o._color || '#3b6390' }}
+      style={{ '--evc': o._color || EVENT_COLORS[0].hex }}
       onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title || '(no title)'}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
       {!o.allDay ? <span className="cal-chip-dot" /> : null}
       {comparing && o._owner ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={14} />
@@ -636,7 +643,7 @@ function DayPopover({ date, items, comparing, onOpen, onClose }) {
         </div>
         <div className="cal-daypop-list">
           {items.map((o) => (
-            <button type="button" key={o._tkey} className="cal-daypop-row" style={{ '--evc': o._color || '#3b6390' }} onClick={() => onOpen(o)}>
+            <button type="button" key={o._tkey} className="cal-daypop-row" style={{ '--evc': o._color || EVENT_COLORS[0].hex }} onClick={() => onOpen(o)}>
               <span className="cal-daypop-dot" />
               <span className="cal-daypop-time mono">{o.allDay ? 'all-day' : fmtTime(o._start)}</span>
               <span className="cal-daypop-title">{o.title || '(no title)'}</span>
@@ -779,7 +786,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
   useEffect(() => teardownDrag, [teardownDrag]);                    // drop listeners on unmount
 
   return (
-    <div className="cal-timegrid">
+    <div className="cal-timegrid" style={{ '--cal-cols': colCount, '--cal-gutter': `${GUTTER}px` }}>
       <div className="cal-timegrid-hd">
         <div className="cal-timegrid-gutter" />
         {columns.map((col, i) => (
@@ -809,7 +816,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
           return (
             <div key={col.id || ci} className="cal-allday-cell" onClick={() => onSlot(cd, 0, { allDay: true })}>
               {items.map((o) => (
-                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`} className="cal-allday-chip" style={{ '--evc': o._color || '#3b6390' }} onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
+                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`} className="cal-allday-chip" style={{ '--evc': o._color || EVENT_COLORS[0].hex }} onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
                   {comparing && !teamsMode && o._owner ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={13} />
                     : (o._inviter ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={13} /> : null)}
                   <span className="cal-allday-chip-title">{o.title || '(no title)'}</span>
@@ -852,7 +859,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                     <button type="button" key={o._tkey || o._key}
                       className={`cal-block${rsvpCls}`}
                       title={`${o.title} · ${fmtTimeRange(o._start, o._end)}${otherOwner ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}
-                      style={{ '--evc': o._color || '#3b6390', top: g.top, height: g.height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)` }}
+                      style={{ '--evc': o._color || EVENT_COLORS[0].hex, top: g.top, height: g.height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)` }}
                       onPointerDown={(e) => startDrag(e, 'event', o, ci)}
                       onClick={(e) => { e.stopPropagation(); if (!dragged.current) onOpen(o); }}>
                       <span className="cal-block-lead">

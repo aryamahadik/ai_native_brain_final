@@ -35,7 +35,8 @@
 
 .actx-search{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 9px; border:1px solid var(--border); border-radius:7px; min-width:180px; color:var(--text-3); }
 .actx-search svg{ flex:none; }
-.actx-search input{ border:0; background:transparent; outline:0; font:inherit; font-size:12px; color:var(--text); width:100%; }
+/* the box lives on the .actx-search wrapper — keep the inner input flat (beat the global .search .input box) */
+.search.actx-search input, .search.actx-search .input, .actx-search input{ border:0; background:transparent; box-shadow:none; outline:0; font:inherit; font-size:12px; color:var(--text); width:100%; padding:0; }
 .actx-actions{ margin-left:auto; display:inline-flex; gap:8px; }
 
 .actx-kpis{ display:flex; align-items:stretch; gap:0; padding:14px 0 13px; }

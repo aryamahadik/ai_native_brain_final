@@ -27,8 +27,29 @@ export function useAtmos() {
 let _oid = 0;
 let _tid = 0;
 
+// Adaptive app zoom — fit the whole app to the viewport so it reads well on any laptop/desktop.
+// Small laptops stay compact (~0.8 → more fits); larger monitors scale up toward 1.0 (readable,
+// fills the screen). Clamped to [0.8, 1]. Mirrors the reference's "Auto — adapts to screen size".
+// Driven through the same density the overlays use, so anchored popovers stay pixel-consistent.
+export function computeAutoZoom(w) {
+  if (!w || w <= 1200) return 0.8;
+  if (w >= 2000) return 1;
+  return Math.round((0.8 + (w - 1200) * (0.2 / 800)) * 1000) / 1000; // 0.8@1200 → 1.0@2000
+}
+
 export function AtmosProvider({ children, density: densityProp = 0.8 }) {
-  const [density, setDensity] = useState(densityProp);
+  const [density, setDensityState] = useState(densityProp);
+  const manualRef = useRef(false);
+  // Density follows the viewport width (auto) until a manual density is explicitly chosen.
+  const setDensity = useCallback((d) => { manualRef.current = true; setDensityState(d); }, []);
+  useEffect(() => {
+    const apply = () => { if (!manualRef.current) setDensityState(computeAutoZoom(window.innerWidth)); };
+    apply();
+    let t;
+    const onResize = () => { clearTimeout(t); t = setTimeout(apply, 120); };
+    window.addEventListener('resize', onResize);
+    return () => { window.removeEventListener('resize', onResize); clearTimeout(t); };
+  }, []);
   const [overlays, setOverlays] = useState([]); // {id, render}
   const [toasts, setToasts] = useState([]); // {id, msg, kind}
   const [host, setHost] = useState(null);

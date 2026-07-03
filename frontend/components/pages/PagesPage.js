@@ -385,7 +385,7 @@ export default function PagesPage({ onNavigate }) {
 
   return (
     <div className="split" style={{ flex: 1, minHeight: 0 }}>
-      <aside className="subnav">
+      <aside className="subnav subnav--pages">
         <div className="subnav__head">
           <div className="subnav__title">
             <span className="subnav__sub">WORKSPACE</span>
@@ -409,10 +409,10 @@ export default function PagesPage({ onNavigate }) {
             ) : null}
           </div>
         </div>
-        <div style={{ padding: '8px 8px 0' }}>
-          <Search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search pages" />
+        <div className="pg-rail-search">
+          <Search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search pages" className="grow" />
         </div>
-        <div className="row gap2" style={{ padding: '8px 8px 0' }}>
+        <div className="pg-rail-filter row gap2">
           {/* atmos Select needs AtmosProvider (added with the shell later); the legacy
               Dropdown is provider-free and already NOT a native <select> */}
           <Dropdown value={filter} onChange={setFilter} options={PAGE_FILTERS} ariaLabel="Filter pages" className="grow" />

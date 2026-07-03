@@ -10,6 +10,7 @@ import {
   SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Avatar, Icon,
   Spinner, Button, EmptyState, useMenu,
 } from '@/components/atmos-ui';
+import './mytasks.css';
 
 /* status (7 real Act states) → the 4 board phases. */
 const PHASE = {
@@ -96,6 +97,7 @@ export default function MyTasksPage({ onOpenTask }) {
   const iniInfo = useCallback((id) => iniList.find((x) => x.id === id) || { id, name: id, code: 'INI', color: 'var(--text-3)' }, [iniList]);
 
   const METRICS = {
+    todo:     { label: 'To do',       test: (t) => phaseOf(t) === 'todo' },
     progress: { label: 'In progress', test: (t) => phaseOf(t) === 'progress' },
     review:   { label: 'In review',   test: (t) => phaseOf(t) === 'review' },
     bugs:     { label: 'Open bugs',   test: (t) => isBug(t) && !isDone(t) },
@@ -132,7 +134,6 @@ export default function MyTasksPage({ onOpenTask }) {
   const iniBtn = useRef(null);
   const typeBtn = useRef(null);
   const priBtn = useRef(null);
-  const metricBtn = useRef(null);
   const groupBtn = useRef(null);
 
   const openIniMenu = (e) => openMenu(e.currentTarget, [
@@ -146,10 +147,6 @@ export default function MyTasksPage({ onOpenTask }) {
   const openPriMenu = (e) => openMenu(e.currentTarget, [
     { label: 'All priorities', selected: !f.pri, onClick: () => setFilter({ pri: '' }) }, { sep: true },
     ...PRIO_ORDER.map((p) => ({ label: PRIORITY_META[p].label, dot: PRIORITY_META[p].color, selected: f.pri === p, onClick: () => setFilter({ pri: p }) })),
-  ]);
-  const openMetricMenu = (e) => openMenu(e.currentTarget, [
-    { label: 'All tasks', selected: !f.metric, onClick: () => setFilter({ metric: '' }) }, { sep: true },
-    ...['progress', 'review', 'bugs', 'done'].map((mk) => ({ label: METRICS[mk].label, selected: f.metric === mk, onClick: () => setFilter({ metric: mk }) })),
   ]);
   const openGroupMenu = (e) => openMenu(e.currentTarget, Object.keys(GROUPS).map((k) => ({ label: GROUPS[k], selected: group === k, onClick: () => setGroup(k) })));
 
@@ -195,7 +192,9 @@ export default function MyTasksPage({ onOpenTask }) {
       </>
     );
   };
-  const Card = ({ t }) => (
+  const Card = ({ t }) => {
+    const byPhase = group === 'phase';
+    return (
     <div className="kb-card" role="button" tabIndex={0} onClick={() => openTask(t)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t); } }}>
       <div className="kb-card__top">
@@ -211,10 +210,13 @@ export default function MyTasksPage({ onOpenTask }) {
         <PrioTag t={t} />
         {estOf(t) ? <span className="kb-card__est"><Icon name="clock" size={10} />{estOf(t)}h</span> : null}
         <span className="grow" />
-        {dueOf(t) ? <span className="kb-card__due mono">{dueOf(t)}</span> : (t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : null)}
+        {byPhase
+          ? (dueOf(t) ? <span className="kb-card__due mono">{dueOf(t)}</span> : (t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : null))
+          : <StagePill t={t} />}
       </div>
     </div>
-  );
+    );
+  };
 
   /* ---------- list ---------- */
   const List = () => {
@@ -295,7 +297,7 @@ export default function MyTasksPage({ onOpenTask }) {
   const iniFilterActive = f.ini;
 
   return (
-    <div className="split" style={{ flexDirection: 'row', minHeight: 0, flex: 1 }}>
+    <div className="split" style={{ height: 'calc(var(--vh100) - 52px)' }}>
       {/* left rail — contextual subnav, by initiative */}
       <SubnavShell sub="MINE" title={`${(me.name || 'My').split(' ')[0]}’s tasks`}>
         <SubnavGroup>By initiative</SubnavGroup>
@@ -322,8 +324,9 @@ export default function MyTasksPage({ onOpenTask }) {
         ))}
       </SubnavShell>
 
-      {/* main */}
-      <div className="dbody" style={{ flex: 1, minHeight: 0 }}>
+      {/* main — override .dbody's max-width:1320 so the board (view__pad--wide) fills the screen
+          instead of leaving a right-side void on wide displays. */}
+      <div className="dbody" style={{ flex: 1, minHeight: 0, maxWidth: 'none' }}>
         <div className="view__pad view__pad--wide" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1, paddingBottom: 0 }}>
           <div className="phead" style={{ flex: 'none' }}>
             <div className="phead__title">
@@ -354,32 +357,30 @@ export default function MyTasksPage({ onOpenTask }) {
                   />
                 </div>
                 <div className="actx-filters">
+                  <div className="mt-statusfilter" role="tablist" aria-label="Filter by status">
+                    {[['', 'All'], ['todo', 'To do'], ['progress', 'In progress'], ['review', 'In review'], ['done', 'Done']].map(([k, l]) => (
+                      <button
+                        key={k || 'all'}
+                        type="button"
+                        role="tab"
+                        aria-selected={(f.metric || '') === k}
+                        className={`mt-statusfilter__btn ${(f.metric || '') === k ? 'is-on' : ''}`}
+                        onClick={() => setFilter({ metric: k })}
+                      >{l}</button>
+                    ))}
+                  </div>
                   <button ref={iniBtn} type="button" className={`actx-fbtn ${f.ini ? 'is-on' : ''}`} onClick={openIniMenu}>{f.ini ? iniInfo(f.ini).code : 'Initiative'}<Icon name="chevDown" size={10} /></button>
                   <button ref={typeBtn} type="button" className={`actx-fbtn ${f.type ? 'is-on' : ''}`} onClick={openTypeMenu}>{f.type ? (f.type === 'bug' ? 'Bug' : FLOW_META[f.type].label) : 'Type'}<Icon name="chevDown" size={10} /></button>
                   <button ref={priBtn} type="button" className={`actx-fbtn ${f.pri ? 'is-on' : ''}`} onClick={openPriMenu}>{f.pri ? PRIORITY_META[f.pri].label : 'Priority'}<Icon name="chevDown" size={10} /></button>
-                  {METRICS[f.metric] ? <button ref={metricBtn} type="button" className="actx-fbtn is-on" onClick={openMetricMenu}><Icon name="filter" size={11} />{METRICS[f.metric].label}<Icon name="chevDown" size={10} /></button> : null}
                   <button ref={groupBtn} type="button" className="actx-fbtn" onClick={openGroupMenu}><Icon name="layers" size={12} />Group: {GROUPS[group]}<Icon name="chevDown" size={10} /></button>
                   {anyFilter ? <button type="button" className="actx-fbtn actx-fbtn--clear" onClick={() => { setF({ ini: '', type: '', pri: '', metric: '' }); setQ(''); }}><Icon name="x" size={11} />Clear</button> : null}
                 </div>
                 <Search className="actx-search" placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
                 <Button size="sm" variant="accent" icon="plus" onClick={() => setCreateOpen(true)}>New task</Button>
               </div>
-
-              <div className="actx-kpis">
-                {[['total', 'Tasks', counts.total, 'var(--accent)'], ['progress', 'In progress', counts.progress, 'var(--accent)'], ['review', 'In review', counts.review, 'var(--info)'], ['bugs', 'Open bugs', counts.bugs, 'var(--danger)'], ['done', 'Done', `${counts.done} / ${counts.total}`, 'var(--success)']].map(([k, l, v, c]) => (
-                  <button key={k} type="button" className={`actx-kpi actx-kpi--btn ${k !== 'total' && f.metric === k ? 'is-on' : ''}`} style={{ '--kc': c }} title={`Show ${l.toLowerCase()} in a list`} onClick={() => { if (k === 'total') return; setF((s) => ({ ...s, metric: s.metric === k ? '' : k })); setView('list'); }}>
-                    <div className="actx-kpi__l">{l}</div><div className="actx-kpi__v">{v}</div>
-                  </button>
-                ))}
-                <div className="actx-kpi actx-kpi--prog" style={{ flex: 'none', maxWidth: 240 }}>
-                  <div className="actx-kpi__l">Completion</div>
-                  <div className="actx-progwrap"><div className="actx-prog"><span style={{ width: `${counts.pct}%` }} /></div><span className="actx-kpi__pct">{counts.pct}%</span></div>
-                </div>
-              </div>
             </div>
 
             <div className="actx-body">{body}</div>
-            <p className="mt-foot">This is {(me.name || 'your').split(' ')[0]}’s live queue across every initiative — the same tasks as each initiative’s Act board. Open any task to act on it in its initiative’s board.</p>
           </div>
         </div>
       </div>

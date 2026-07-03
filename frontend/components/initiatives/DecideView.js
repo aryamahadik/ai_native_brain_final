@@ -60,6 +60,9 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
   const isLive = a.source === 'chat' || a.source === 'transcript';
   const memberCount = a.member_count || (a.members ? a.members.length : 0);
   const worthScore = a.worth_score != null ? `R ${Number(a.worth_score).toFixed(1)}` : null;
+  // one shared left gutter for the expanded rows + action row — equals the lead-icon box (20px emoji)
+  // plus the flex gap (10px) plus a hair, so everything lines up under the main text, not a magic number.
+  const IND = 34;
   return (
     <div className="att-row-wrap">
       <div className="att-row" onClick={() => setOpen(!open)} role="button" tabIndex={0}
@@ -67,7 +70,7 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
         <span className="att-row__lead" aria-hidden="true">{src.icon}</span>
         <div className="att-row__main">
           <div className="att-row__t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
-          <div className="att-row__by" style={xs}>
+          <div className="att-row__by" style={{ ...xs, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 6px' }}>
             <span style={{ color: rel.color }}>{rel.label}</span>
             <span>·</span>
             <span style={{ color: w.color }}>{w.label}</span>
@@ -105,9 +108,9 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
         </div>
         <span className="att-row__go"><Icon name="chevDown" size={14} /></span>
       </div>
-      {open && a.how && <div className="ev-note" style={{ margin: '0 0 10px 34px' }}>{a.how}</div>}
+      {open && a.how && <div className="ev-note" style={{ margin: '0 0 10px', marginLeft: IND }}>{a.how}</div>}
       {open && a.members && a.members.length > 0 && (
-        <div className="col gap1" style={{ margin: '0 0 10px 34px' }}>
+        <div className="col gap1" style={{ margin: '0 0 10px', marginLeft: IND }}>
           {a.members.map((m, mi) => (
             <div className="row gap2 faint" style={xs} key={mi}>
               <span aria-hidden="true">{src.icon}</span>
@@ -117,7 +120,7 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
           ))}
         </div>
       )}
-      <div className="row gap2" style={{ padding: '0 0 12px 34px' }}>
+      <div className="row gap2" style={{ padding: '0 0 12px', paddingLeft: IND, alignItems: 'center', flexWrap: 'wrap' }}>
         <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
           onClick={() => onAccept && onAccept(a)}>
           {acceptBusy ? 'Adding…' : 'Accept · create task'}
@@ -133,7 +136,8 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
 // ── Alignment panel — every hypothesis this solution is scored against (server-computed embedding-cosine
 // fit, sol.hyp_fit), the best fit highlighted, sorted anchored-first so the PM can see at a glance whether
 // a solution actually addresses the ANCHORED hypothesis (not just whichever one it fits best). ──────────
-function HypAlignPanel({ sol, hyps, filter, onSetFilter }) {
+function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId }) {
+  const isAnchored = (h) => !!h.anchored || (anchoredId != null && h.id === anchoredId);
   const fitById = {};
   for (const f of (sol.hyp_fit || [])) fitById[f.id] = f.score;
   let topConfId = null, topConf = -1;
@@ -142,20 +146,17 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter }) {
     if (pct > topConf) { topConf = pct; topConfId = h.id; }
   }
   let list = hyps.filter((h) => fitById[h.id] != null);
-  if (filter === 'anchored') list = list.filter((h) => h.anchored);
+  if (filter === 'anchored') list = list.filter((h) => isAnchored(h));
   list = [...list].sort((a, b) => {
-    if (!!b.anchored !== !!a.anchored) return (b.anchored ? 1 : 0) - (a.anchored ? 1 : 0);
+    if (isAnchored(b) !== isAnchored(a)) return (isAnchored(b) ? 1 : 0) - (isAnchored(a) ? 1 : 0);
     return (fitById[b.id] || 0) - (fitById[a.id] || 0);
   });
-  const anchoredCount = hyps.filter((h) => h.anchored).length;
+  const anchoredCount = hyps.filter((h) => isAnchored(h)).length;
 
   return (
     <div className="block block--box" style={{ marginTop: 10 }}>
       <div className="block__head">
-        <div className="col gap1">
-          <span className="eyebrow">Hypothesis alignment</span>
-          <span className="faint" style={xs}>Every hypothesis this solution is scored against — the best fit is highlighted.</span>
-        </div>
+        <span className="eyebrow">Hypothesis alignment</span>
         <span className="grow" />
         <span className="seg" role="tablist" aria-label="Alignment filter">
           <button type="button" role="tab" aria-selected={filter === 'all'}
@@ -180,8 +181,8 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter }) {
             return (
               <div key={h.id} className="hcard">
                 <div className="row gap2" style={{ marginBottom: 6 }}>
-                  <Chip mono accent={!!h.anchored}>
-                    {h.anchored ? `ANCHORED · ${h.human_id || h.id}` : (h.human_id || h.id)}
+                  <Chip mono accent={isAnchored(h)}>
+                    {isAnchored(h) ? `ANCHORED · ${h.human_id || h.id}` : (h.human_id || h.id)}
                   </Chip>
                   {h.id === topConfId && <Chip mono active>TOP CONFIDENCE</Chip>}
                   {aligned && <Chip mono accent>BEST FIT</Chip>}
@@ -223,7 +224,7 @@ function AlignChip({ sol, hyps }) {
   );
 }
 
-function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter }) {
+function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId }) {
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   const effort = deriveEffort(sol);
@@ -304,7 +305,7 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
         </div>
       )}
       {alignOpen && hyps.length > 0 && (
-        <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} />
+        <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} anchoredId={anchoredId} />
       )}
     </div>
   );
@@ -377,8 +378,6 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
   const ps = initiative?.problem_statement || {};
   const snap = initiative?.snapshot || {};
   const hyp = anchoredHypothesis(initiative);
-  const hypConf = hyp?.confidence_pct != null ? hyp.confidence_pct / 100
-    : (typeof hyp?.confidence === 'number' ? hyp.confidence : null);
 
   return (
     <div className="fade-in">
@@ -501,20 +500,30 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
                 </div>
               </div>
             </div>
-            {hyp?.statement && (
-              <div className="drail__card">
-                <span className="eyebrow">ADDRESSES HYPOTHESIS</span>
-                <div className="hcard" style={{ marginTop: 8 }}>
-                  <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{hyp.statement}</div>
-                  {(hyp.confidence_pct || hyp.confidence) && (
-                    <Chip mono accent={hypConf == null || hypConf >= 0.7} style={{ marginTop: 8 }}>
-                      {hyp.anchored ? 'ANCHORED · ' : ''}
-                      {hyp.confidence_pct != null ? `${hyp.confidence_pct}%` : hyp.confidence}
-                    </Chip>
-                  )}
+            {hyp?.statement && (() => {
+              const pct = hyp.confidence_pct != null
+                ? hyp.confidence_pct
+                : (typeof hyp.confidence === 'number' ? Math.round(hyp.confidence * 100) : null);
+              return (
+                <div className="drail__card">
+                  <span className="eyebrow">ADDRESSES HYPOTHESIS</span>
+                  <div className="hcard" style={{ marginTop: 8, borderRadius: 0 }}>
+                    <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{hyp.statement}</div>
+                    {pct != null && (
+                      <div style={{ marginTop: 10 }}>
+                        <div className="row between" style={xs}>
+                          <span className="mono faint">{hyp.anchored ? 'ANCHORED' : 'CONFIDENCE'}</span>
+                          <span className="mono strong">{pct}%</span>
+                        </div>
+                        <div className="bar" style={{ marginTop: 5 }}>
+                          <span className="bar__fill" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
           <div className="drail__card">
             <span className="eyebrow">ACTIONS</span>
@@ -713,7 +722,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
     );
   }
 
-  const hyp = anchoredHypothesis(initiative);
+  const anchoredId = initiative?.primary_hyp_id || anchoredHypothesis(initiative)?.id || null;
   const candidates = sols.filter((s) => s.origin !== 'signal');
   const proposed = sols.filter((s) => s.origin === 'signal');
 
@@ -734,13 +743,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
           <div className="block__head">
             <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Solution candidates</h3>
             <span className="tab__count">{candidates.length}</span>
-            <span className="grow" />
-            <Button size="sm" icon="plus" onClick={() => toast('Add a candidate solution')}>Add candidate</Button>
           </div>
-          <p className="faint" style={{ ...xs, margin: '-4px 0 14px' }}>
-            Ways to solve the anchored hypothesis — &ldquo;{hyp?.statement || initiative?.problem_statement?.what || initiative?.name || 'this initiative'}&rdquo;.
-            Signals from validation are routed here — expand <b className="strong">&ldquo;to review&rdquo;</b> to accept (creates a task) or reject. Click a solution for detail.
-          </p>
 
           {candidates.length > 0 ? (
             <div className="hyplist" style={{ marginBottom: 22 }}>
@@ -759,7 +762,8 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
                   alignOpen={!!openAlign[s.id]}
                   onToggleAlign={() => setOpenAlign((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
                   alignFilter={alignFilter}
-                  onSetAlignFilter={setAlignFilter} />
+                  onSetAlignFilter={setAlignFilter}
+                  anchoredId={anchoredId} />
               ))}
             </div>
           ) : (

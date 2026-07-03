@@ -32,7 +32,8 @@
 .app[data-collapsed="1"] .acct{ justify-content:center; }
 
 /* workspace switcher */
-.ws{ margin:0 10px 8px; padding:7px 9px; border-radius:var(--r); display:flex; align-items:center; gap:9px; cursor:pointer; transition:background var(--d1); }
+.ws{ position:relative; margin:0 10px 8px; padding:7px 9px; border-radius:var(--r); border:1px solid var(--hairline); display:flex; align-items:center; gap:9px; cursor:pointer; transition:background var(--d1), border-color var(--d1); }
+.ws:hover{ background:var(--hover-2); border-color:var(--border); }
 .ws:hover{ background:var(--hover); }
 .ws__tile{ width:22px; height:22px; border-radius:5px; flex:none; display:flex; align-items:center; justify-content:center; font-family:var(--mono); font-size:10px; font-weight:600; color:#fff; }
 .ws__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); line-height:1.1; }
@@ -61,9 +62,9 @@
 .acct:hover{ background:var(--hover); }
 .acct__av{ position:relative; }
 .acct__pres{ position:absolute; right:-1px; bottom:-1px; width:9px; height:9px; border-radius:50%; border:2px solid var(--bg-elev); background:var(--success); }
-.acct__meta{ line-height:1.15; min-width:0; }
+.acct__meta{ display:flex; flex-direction:column; line-height:1.15; min-width:0; }
 .acct__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.acct__status{ font-size:var(--t-xs); color:var(--text-3); }
+.acct__status{ font-size:var(--t-xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 /* ----------------------------------------------- secondary contextual rail -- */
 .subnav{
@@ -88,8 +89,8 @@
 .subitem--back .subitem__t{ font-size:var(--t-xs); }
 .subitem__icon{ width:16px; height:16px; flex:none; display:flex; color:var(--text-3); }
 .subitem--active .subitem__icon{ color:var(--text-strong); }
-.subitem__main{ flex:1; min-width:0; }
-.subitem__t{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.subitem__main{ flex:1; min-width:0; overflow:hidden; }
+.subitem__t{ flex:1; display:block; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .subitem__meta{ font-family:var(--mono); font-size:9px; color:var(--text-3); }
 .subitem__badge{ font-family:var(--mono); font-size:9px; min-width:16px; height:15px; padding:0 4px; border-radius:999px; background:var(--fill-2); color:var(--text-2); display:inline-flex; align-items:center; justify-content:center; flex:none; }
 .subitem__badge--accent{ background:var(--accent); color:var(--on-accent); }
@@ -113,6 +114,10 @@
 
 /* ----------------------------------------------------------------- main ----- */
 .main{ flex:1; min-width:0; height:100%; overflow-y:auto; display:flex; flex-direction:column; background:var(--ground); }
+/* Pages surface = clean white (not the off-white --ground canvas) + Notion-quiet buttons */
+.app[data-route="pages"] .main{ background:var(--over); }
+.app[data-route="pages"] .btn--ghost, .app[data-route="pages"] .btn--icon{ background:transparent; border-color:transparent; color:var(--text-2); }
+.app[data-route="pages"] .btn--ghost:hover, .app[data-route="pages"] .btn--icon:hover{ background:var(--fill); color:var(--text); }
 
 .topbar{
   position:sticky; top:0; z-index:var(--z-sticky); height:52px; flex:none;

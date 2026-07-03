@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Avatar, roomTitle, roomPeerId, fmtShort, ChannelTile } from './util';
 import { confirmDialog } from '@/lib/notify';
 import Icon from './icons';
@@ -21,6 +21,13 @@ export default function ChatNav({
 }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
   const toggle = (id) => setCollapsed((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const [menuFor, setMenuFor] = useState(null); // channel id whose ⋯ menu is open
+  useEffect(() => {
+    if (menuFor == null) return;
+    const away = () => setMenuFor(null);
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [menuFor]);
 
   const ChannelRow = (c) => {
     const key = `channel:${c.id}`;
@@ -41,12 +48,22 @@ export default function ChatNav({
         </span>
         {hasUnread && <Badge accent>{u.unread > 99 ? '99+' : u.unread}</Badge>}
         {isAdmin && (
-          <span onClick={(e) => e.stopPropagation()}>
-            <IconButton variant="ghost" size="sm" title="Delete channel"
-              icon={<Icon name="trash" size={14} />}
-              onClick={async () => {
-                if (await confirmDialog(`Delete #${c.name}? All its messages are removed.`, { title: 'Delete channel', confirmLabel: 'Delete', danger: true })) onDeleteChannel(c.id);
-              }} />
+          <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
+            <IconButton variant="ghost" size="sm" title="Channel options"
+              icon={<Icon name="more" size={14} />}
+              onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === c.id ? null : c.id); }} />
+            {menuFor === c.id && (
+              <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
+                <div className="menu__item menu__item--danger" role="button" tabIndex={0}
+                  onClick={async () => {
+                    setMenuFor(null);
+                    if (await confirmDialog(`Delete #${c.name}? All its messages are removed.`, { title: 'Delete channel', confirmLabel: 'Delete', danger: true })) onDeleteChannel(c.id);
+                  }}>
+                  <Icon name="trash" size={14} />
+                  <span className="menu__item-t">Delete channel</span>
+                </div>
+              </div>
+            )}
           </span>
         )}
       </div>

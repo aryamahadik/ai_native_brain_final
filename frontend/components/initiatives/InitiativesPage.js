@@ -264,6 +264,14 @@ const STAGE_META = {
   act: { label: "Act", color: "#b8862f" },
   measure: { label: "Measure", color: "#2f9e6b" },
 };
+// small colorful icon per stage (mirrors InitiativeSidebar workflow icons)
+const STAGE_ICON = {
+  identify: "target",
+  validate: "share",
+  decide: "spark",
+  act: "rocket",
+  measure: "chart",
+};
 // map any legacy stage id onto the new flow (the backend normalizes too; this is a safety net).
 const STAGE_ALIAS = {
   discovered: "identify",
@@ -702,8 +710,11 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       setOpenTab(deepLink.tab || null);
       setOpenTaskId(deepLink.taskId || null);
       onDeepLinkConsumed?.();
+    } else if (deepLink?.create) {
+      setModal(true);
+      onDeepLinkConsumed?.();
     }
-  }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, onDeepLinkConsumed]);
+  }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, deepLink?.create, onDeepLinkConsumed]);
 
   // workspace members → who an initiative can be assigned to (best-effort; empty = self-only)
   useEffect(() => {
@@ -1002,7 +1013,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   ];
 
   return (
-    <div className="split" style={{ flex: 1, minHeight: 0 }}>
+    <div className="split iv-list-root" style={{ flex: 1, minHeight: 0 }}>
       {/* ── LEFT SIDEBAR ── */}
       <SubnavShell sub="PRODUCT OPS" title="Initiatives">
         <SubnavGroup>Views</SubnavGroup>
@@ -1064,7 +1075,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
                 {[
                   ["table", "Table"],
                   ["kanban", "Kanban"],
-                  ["graph", "Graph"],
                 ].map(([k, l]) => (
                   <button
                     key={k}
@@ -1188,14 +1198,8 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
           {view === "kanban" && (
             <KanbanView rows={filtered} onOpen={setOpenId} members={memberOpts} />
           )}
-          {view === "graph" && (
-            <EmptyState icon="node" title="Graph view">
-              A relationship graph of initiatives, products and shared signals is
-              coming next. Use Table or Kanban for now.
-            </EmptyState>
-          )}
 
-          {view !== "graph" && filtered.length === 0 && !showArchived && (
+          {filtered.length === 0 && !showArchived && (
             <EmptyState
               icon="flag"
               title={
@@ -1914,7 +1918,15 @@ function KanbanView({ rows, onOpen, members }) {
         return (
           <div className="kcol" key={st}>
             <div className="kcol__head">
-              <span className="kcol__dot" style={{ background: sm.color }} />
+              <span
+                className="kcol__ico"
+                style={{
+                  color: sm.color,
+                  background: `color-mix(in srgb, ${sm.color} 14%, transparent)`,
+                }}
+              >
+                <AtmosIcon name={STAGE_ICON[st]} size={14} />
+              </span>
               <span className="kcol__name">{sm.label}</span>
               <span className="kcol__n">{col.length}</span>
             </div>
@@ -1959,7 +1971,7 @@ function KanbanView({ rows, onOpen, members }) {
                     </div>
                     <div className="kcard__foot">
                       <span className="ini-name__m">
-                        {it.product_name || "—"}
+                        {it.product_name || ""}
                       </span>
                       <AvatarStack>
                         {it.owner?.name && (
@@ -2670,59 +2682,6 @@ function IdentifyTab({ data, onOpenCluster }) {
           </div>
         </section>
 
-        {/* Source mix */}
-        {sourceMix.length > 0 && (
-          <section className="iv-idrail-card">
-            <span className="iv-id-eyebrow2">SOURCE MIX</span>
-            <div className="iv-idmix">
-              {sourceMix.map((m, i) => {
-                const pct = total
-                  ? Math.round(((m.total || m.count || 0) / total) * 100)
-                  : 0;
-                return (
-                  <div className="iv-idmix-row" key={i}>
-                    <div className="iv-idmix-top">
-                      <span className="iv-idmix-name">
-                        <Logo
-                          slug={m.integration}
-                          name={m.integration}
-                          size={14}
-                        />{" "}
-                        {INT_LABEL(m.integration)}
-                      </span>
-                      <span className="iv-idmix-pct">{pct}%</span>
-                    </div>
-                    <div className="iv-bar">
-                      <span
-                        className="iv-bar-fill"
-                        style={{
-                          width: `${pct}%`,
-                          background:
-                            i === 0
-                              ? "var(--accent)"
-                              : "color-mix(in srgb, var(--ink) 22%, transparent)",
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        <div className="iv-idrail-note">
-          <span className="iv-thinking" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          <span>
-            Atmos clusters every new signal into a <b>solution/task</b> or a{" "}
-            <b>statement</b>. Only solution/task clusters flow to{" "}
-            <b>Validate</b> as correlations you score against hypotheses.
-          </span>
-        </div>
       </aside>
     </div>
   );
@@ -3022,10 +2981,6 @@ function ClusterCard({ cluster, onOpen }) {
   const mix = cluster.source_mix || [];
   const count = cluster.ids_total || cluster.count || 0;
   const canOpen = !!onOpen && count > 0;
-  const srcLine = mix
-    .slice(0, 4)
-    .map((m) => INT_LABEL(m.integration))
-    .join(" · ");
 
   const impact = cluster.impact;
   const impactMeta = impact ? IMPACT_META[impact] : null;
@@ -3053,7 +3008,6 @@ function ClusterCard({ cluster, onOpen }) {
             />
             {cluster.title}
           </span>
-          {srcLine && <span className="iv-idcl-src">{srcLine}</span>}
         </div>
         <div className="iv-idcl-badges">
           <span className="iv-idcl-tag" title="Moves to Validate">
@@ -3069,6 +3023,20 @@ function ClusterCard({ cluster, onOpen }) {
           )}
         </div>
       </div>
+
+      {/* sources grouped as compact chips (logo + label + count) so many sources wrap */}
+      {mix.length > 0 && (
+        <div className="iv-srcmix iv-idcl-mix">
+          <div className="iv-srcmix-leg">
+            {mix.map((m, i) => (
+              <span className="iv-srcmix-item" key={i}>
+                <Logo slug={m.integration} name={m.integration} size={14} />{" "}
+                {INT_LABEL(m.integration)} <b>{m.total || m.count || 0}</b>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* footer: metrics group (left) + sparkline + view btn (right) — all one horizontal row */}
       <div className="iv-idcl-foot-row">
@@ -3344,82 +3312,61 @@ function OverviewTab({ data, members, onGoToTab }) {
 
         {/* ── Right rail ── */}
         <div className="iv-ov-rail">
-          {/* THE FLOW SO FAR */}
-          <div className="iv-ov-rail-card">
-            <span className="iv-eyebrow">THE FLOW SO FAR</span>
-            <div className="iv-ov-stats">
-              <div className="iv-ov-stat">
-                <span className="iv-ov-stat-l">Signals <Ic k="arrowR" size={10} /></span>
-                <span className="iv-ov-stat-v">{totalSignals.toLocaleString()}</span>
-              </div>
-              <div className="iv-ov-stat">
-                <span className="iv-ov-stat-l">Hypotheses <Ic k="arrowR" size={10} /></span>
-                <span className="iv-ov-stat-v">{hypotheses.length}</span>
-              </div>
-              <div className="iv-ov-stat">
-                <span className="iv-ov-stat-l">Correlations <Ic k="arrowR" size={10} /></span>
-                <span className="iv-ov-stat-v">{correlations.length}</span>
-              </div>
-              <div className="iv-ov-stat">
-                <span className="iv-ov-stat-l">Solutions <Ic k="arrowR" size={10} /></span>
-                <span className="iv-ov-stat-v">{solutions.length}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* CONFIDENCE */}
-          <div className="iv-ov-rail-card iv-ov-rail-card--center">
-            <span className="iv-eyebrow">CONFIDENCE</span>
-            <Gauge pct={data.confidence_pct} />
-            <div className="iv-ov-rail-sub">{anchored} of {hypotheses.length} hypotheses anchored</div>
-          </div>
-
-          {/* TEAM */}
-          <div className="iv-ov-rail-card">
-            <span className="iv-eyebrow">TEAM</span>
-            {data.owner?.name && (
-              <div className="iv-ov-person">
-                <span className="iv-ov-person-lbl">Owner</span>
-                <span className="iv-ov-person-row">
-                  <Avatar name={data.owner.name} person={data.owner} members={members} size={24} />
-                  <span>{data.owner.name}</span>
-                </span>
-              </div>
-            )}
-            {data.assignee?.name && (
-              <div className="iv-ov-person">
-                <span className="iv-ov-person-lbl">Assignee</span>
-                <span className="iv-ov-person-row">
-                  <Avatar name={data.assignee.name} person={data.assignee} members={members} size={24} />
-                  <span>{data.assignee.name}</span>
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* SIGNALS BY INTEGRATION */}
-          {sourceMix.length > 0 && (
-            <div className="iv-ov-rail-card">
-              <span className="iv-eyebrow">SIGNALS BY SOURCE</span>
-              <div className="iv-ov-bars">
-                {sourceMix.map((m) => (
-                  <div className="iv-ov-bar-row" key={m.integration}>
-                    <span className="iv-ov-bar-name">
-                      <span className="iv-dot" style={{ background: colorFor(m.integration || m.integration) }} />
-                      {INT_LABEL(m.integration)}
-                    </span>
-                    <span className="iv-ov-bar-track">
-                      <span
-                        className="iv-ov-bar-fill"
-                        style={{ width: `${(m.total / maxInteg) * 100}%`, background: colorFor(m.integration) }}
-                      />
-                    </span>
-                    <span className="iv-ov-bar-val">{m.total}</span>
-                  </div>
-                ))}
+          {/* THE FLOW SO FAR · CONFIDENCE · TEAM — one card, thin internal dividers */}
+          <div className="iv-ov-rail-card iv-ov-rail-combined">
+            {/* THE FLOW SO FAR */}
+            <div className="iv-ov-rail-group">
+              <span className="iv-eyebrow">THE FLOW SO FAR</span>
+              <div className="iv-ov-stats">
+                <div className="iv-ov-stat">
+                  <span className="iv-ov-stat-l">Signals <Ic k="arrowR" size={10} /></span>
+                  <span className="iv-ov-stat-v">{totalSignals.toLocaleString()}</span>
+                </div>
+                <div className="iv-ov-stat">
+                  <span className="iv-ov-stat-l">Hypotheses <Ic k="arrowR" size={10} /></span>
+                  <span className="iv-ov-stat-v">{hypotheses.length}</span>
+                </div>
+                <div className="iv-ov-stat">
+                  <span className="iv-ov-stat-l">Correlations <Ic k="arrowR" size={10} /></span>
+                  <span className="iv-ov-stat-v">{correlations.length}</span>
+                </div>
+                <div className="iv-ov-stat">
+                  <span className="iv-ov-stat-l">Solutions <Ic k="arrowR" size={10} /></span>
+                  <span className="iv-ov-stat-v">{solutions.length}</span>
+                </div>
               </div>
             </div>
-          )}
+
+            {/* CONFIDENCE */}
+            <div className="iv-ov-rail-group iv-ov-rail-group--center">
+              <span className="iv-eyebrow">CONFIDENCE</span>
+              <Gauge pct={data.confidence_pct} />
+              <div className="iv-ov-rail-sub">{anchored} of {hypotheses.length} hypotheses anchored</div>
+            </div>
+
+            {/* TEAM */}
+            <div className="iv-ov-rail-group">
+              <span className="iv-eyebrow">TEAM</span>
+              {data.owner?.name && (
+                <div className="iv-ov-person">
+                  <span className="iv-ov-person-lbl">Owner</span>
+                  <span className="iv-ov-person-row">
+                    <Avatar name={data.owner.name} person={data.owner} members={members} size={24} />
+                    <span>{data.owner.name}</span>
+                  </span>
+                </div>
+              )}
+              {data.assignee?.name && (
+                <div className="iv-ov-person">
+                  <span className="iv-ov-person-lbl">Assignee</span>
+                  <span className="iv-ov-person-row">
+                    <Avatar name={data.assignee.name} person={data.assignee} members={members} size={24} />
+                    <span>{data.assignee.name}</span>
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -3671,7 +3618,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
                         ? `R ${r.relation_score}/10`
                         : r.correlation_done === false
                           ? "scoring…"
-                          : "—"}
+                          : ""}
                     </div>
                     <div className="iv-rec-td iv-rc-sol">
                       <SolutionCell r={r} />

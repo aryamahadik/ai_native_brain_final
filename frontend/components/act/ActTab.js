@@ -6,18 +6,16 @@ import api from '@/lib/actApi';
 import BuildWizard from './BuildWizard';
 import PlanTable from './PlanTable';
 import BoardView from './BoardView';
-import GanttView from './GanttView';
-import TriageView from './TriageView';
 import TaskDrawer from './TaskDrawer';
 import FilterBar from './FilterBar';
 import { FLOW_META, childrenOf, isClosed } from './util';
 import { Button, KPIs, KPI, Ring, EmptyState, SegmentedControl, Skeleton } from '@/components/atmos-ui';
 
+// Simplified Act: a task board (kanban) + a list — no Gantt/scheduler. Tasks are created,
+// assigned, and moved through stages live; there is no auto-scheduling.
 const VIEWS = [
-  { k: 'gantt', label: 'Gantt', ic: 'gantt' },
-  { k: 'plan', label: 'Queue', ic: 'rings' },
   { k: 'board', label: 'Board', ic: 'board' },
-  { k: 'triage', label: 'Triage', ic: 'bug' },
+  { k: 'plan', label: 'List', ic: 'rings' },
 ];
 
 function matchTop(t, tasks, f) {
@@ -33,11 +31,10 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const iid = data.id;
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
-  const [view, setView] = useState('gantt');
+  const [view, setView] = useState('board');
   const [flow, setFlow] = useState('tech');
   const [open, setOpen] = useState(null);
   const [filter, setFilter] = useState({});
-  const [computing, setComputing] = useState(false);
   const mounted = useRef(true);
   const openedTaskRef = useRef(null);   // deep-link: open a specific task's drawer once (My tasks → Act)
 
@@ -47,6 +44,12 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   }, [iid]);
 
   useEffect(() => { mounted.current = true; load(); return () => { mounted.current = false; }; }, [load]);
+  // LIVE: poll the cockpit so a teammate assigning a task or moving it to the next stage shows up
+  // (unless a task drawer is open — don't yank it out from under an edit).
+  useEffect(() => {
+    const id = setInterval(() => { if (mounted.current && !open) load(); }, 8000);
+    return () => clearInterval(id);
+  }, [load, open]);
   useEffect(() => {
     if (!cock || !cock.started) return;
     if ((cock.tasks || []).length && cock.meta?.plan_status === 'building') setView('plan');
@@ -110,34 +113,14 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     try { const r = await api.transitionTask(tid, to); if (!r.ok) toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'Move not allowed'); load(); }
     catch (e) { toast(e.message); }
   };
-  const compute = async () => {
-    setComputing(true);
-    try { await api.schedule(iid); toast('Schedule recomputed.'); load(); } catch (e) { toast(e.message); } finally { setComputing(false); }
-  };
   const addTask = async () => {
     try { const r = await api.createTasks(iid, [{ title: 'New task', flow: flow || 'tech', dev_hours: 4 }]); load(); const nt = (r.tasks || []).slice(-1)[0]; if (nt) setOpen(nt.id); } catch (e) { toast(e.message); }
   };
 
   const rl = cock.rollup || {};
-  const g = cock.gantt || {};
   return (
     <div className="col gap3">
-      {(rl.state === 'red' || (rl.critical_chain || []).length > 0) && (
-        <div className="row gap2" style={{
-          alignItems: 'flex-start', padding: '10px 14px', borderRadius: 'var(--r)',
-          background: 'var(--danger-weak)', color: 'var(--danger)',
-        }}>
-          <Ic k="flag" size={15} fill />
-          <div className="col gap1" style={{ fontSize: 'var(--t-sm)' }}>
-            <b>Initiative ships ~{rl.overrun_days || 0} day{rl.overrun_days === 1 ? '' : 's'} late.</b>
-            {(rl.critical_chain || []).length > 0 && (
-              <span style={{ fontSize: 'var(--t-xs)' }}> Critical chain: {rl.critical_chain.map((c) => `${c.ref} ${c.cause || ''}`.trim()).join(' → ')}</span>
-            )}
-          </div>
-        </div>
-      )}
-
-      <CockpitStrip rl={rl} g={g} computing={computing} onShip={launch} />
+      <CockpitStrip rl={rl} onShip={launch} />
 
       {sel ? (
         <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} onClose={() => setOpen(null)}
@@ -155,10 +138,9 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
               ))}
             </div>
             <span className="grow" />
-            <Button size="sm" icon="spark" onClick={compute} disabled={computing}>{computing ? 'Computing…' : 'Compute'}</Button>
             <Button size="sm" variant="accent" icon="plus" onClick={addTask}>Add task</Button>
           </div>
-          {(view === 'board' || view === 'gantt') && (
+          {view === 'board' && (
             <div className="col gap2">
               {view === 'board' && (
                 <div className="seg" role="tablist">
@@ -175,10 +157,8 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
           )}
 
           <div>
-            {view === 'plan' && <PlanTable iid={iid} tasks={tasks} members={members} onChanged={load} onComputed={() => { setView('gantt'); load(); }} />}
+            {view === 'plan' && <PlanTable iid={iid} tasks={tasks} members={members} onChanged={load} onComputed={() => { setView('board'); load(); }} />}
             {view === 'board' && <BoardView tasks={filtered} allTasks={tasks} flow={flow} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
-            {view === 'gantt' && <GanttView gantt={cock.gantt} tasks={filtered} allTasks={tasks} rollup={rl} regionWarning={cock.region_warning} onOpen={(t) => setOpen(t.id)} />}
-            {view === 'triage' && <TriageView />}
           </div>
         </div>
       </div>
@@ -190,22 +170,23 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
 // v7 cockpit stat strip — KPIs (DONE · AT-RISK · OPEN-BUGS · TARGET-SHIP · COMPLETION%) + a progress Ring
 // and the Ship-it CTA. The completion % is the ONE accent number (KPI hero); Ship goes accent only when ready.
-function CockpitStrip({ rl, g, onShip }) {
-  const total = rl.total || (g.rows || []).length || 0;
-  const done = (rl.counts || {}).done || 0;
-  const atRisk = g.at_risk_count != null ? g.at_risk_count : (rl.at_risk || 0);
+function CockpitStrip({ rl, onShip }) {
+  const total = rl.total || 0;
+  const counts = rl.counts || {};
+  const done = counts.done || 0;
+  const inProgress = counts.in_progress || counts.progress || 0;
+  const blocked = counts.blocked || 0;
   const bugs = rl.open_bugs || 0;
-  const target = g.target_day != null ? `D${g.target_day}` : '—';
   const pct = total ? Math.round((done / total) * 100) : 0;
   const canShip = bugs === 0 && done === total && total > 0;
   return (
     <div className="card card--pad row between" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
       <KPIs items={[
         { label: 'Completion', value: `${pct}%`, accent: true, sub: <span className="row gap2" style={{ alignItems: 'center' }}><Ring value={pct / 100} size={22} stroke={3} /> {done}/{total} done</span> },
-        { label: 'Done', value: `${done}/${total}` },
-        { label: 'At risk', value: atRisk, sub: atRisk > 0 ? <span style={{ color: 'var(--warn)', fontSize: 'var(--t-xs)' }}>at risk</span> : null },
+        { label: 'Tasks', value: total },
+        { label: 'In progress', value: inProgress },
+        { label: 'Blocked', value: blocked, sub: blocked > 0 ? <span style={{ color: 'var(--warn)', fontSize: 'var(--t-xs)' }}>blocked</span> : null },
         { label: 'Open bugs', value: bugs, sub: bugs > 0 ? <span style={{ color: 'var(--danger)', fontSize: 'var(--t-xs)' }}>open</span> : null },
-        { label: 'Target ship', value: target },
       ]} />
       <div className="row gap2" style={{ alignItems: 'center' }}>
         <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{canShip ? 'ready to ship' : `ship gate: ${bugs ? `${bugs} open bug${bugs === 1 ? '' : 's'}` : 'no open children'}`}</span>
@@ -235,7 +216,7 @@ function Launcher({ iid, cock, onStarted }) {
               {sol.detail && <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>{sol.detail}</p>}
             </div>
             <div className="col gap1" style={{ width: '100%', textAlign: 'left' }}>
-              {['AI drafts the tasks', 'You set hours & owners', 'The Gantt schedules itself', 'Auto-bug loop watches every Tech task'].map((s, i) => (
+              {['AI drafts the tasks', 'You set owners & priorities', 'Move tasks through stages on the board', 'Everyone sees updates live'].map((s, i) => (
                 <span key={i} className="row gap2 faint" style={{ alignItems: 'center', fontSize: 'var(--t-sm)' }}>
                   <span className="mono" style={{
                     width: 18, height: 18, borderRadius: '50%', background: 'var(--fill)', display: 'inline-flex',

@@ -1,0 +1,62 @@
+/* ── Integration DETAIL page — alignment + premium polish ──────────────────────
+   Scoped under .detail so it only affects the integration connection workspace.
+   The header (.dhead) is inset 28px horizontally; the tab bodies were rendering
+   flush to the container edge. Wrapping each tab body in .ig-dbody and matching
+   the header's horizontal inset (28px) makes every body left-align with the
+   header. Also boxes the Overview cards into consistent hairline surfaces. */
+
+.detail .ig-dbody{
+  padding: 24px 28px 40px;   /* horizontal 28px matches .dhead's inset */
+  max-width: none;           /* fill the full width — no right-side void */
+  width: 100%;
+}
+
+/* the field-mapping split view has its own internal rail padding — give it a
+   touch less bottom room so its sync bar reads tight against the fold */
+.detail .ig-dbody--fm{
+  padding-bottom: 28px;
+}
+
+/* Overview 2-col grid: keep the right rail from crowding the main column, and
+   let the main column shrink cleanly (min-width:0 already set inline). */
+.detail .ig-dbody .detail-grid{
+  gap: 24px;
+}
+
+/* premium hairline surfaces for the Overview blocks inside the main page card */
+.detail .ig-dbody .ig-pagecard{
+  padding: 18px 22px 6px;
+}
+.detail .ig-dbody .ig-pagecard > .block{
+  border-top: 1px solid var(--hairline);
+  padding-top: 16px;
+  margin-top: 16px;
+}
+.detail .ig-dbody .ig-pagecard > .block:first-child,
+.detail .ig-dbody .ig-pagecard > .kpis:first-child{
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0;
+}
+
+/* KPI cards — consistent boxed tiles, accent for the highlighted value */
+.detail .ig-dbody .kpis{
+  gap: 12px;
+}
+
+/* right rail cards sit on the --over card bg with hairline separation */
+.detail .ig-dbody .drail--boxed .drail__card{
+  background: var(--over);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r);
+}
+
+/* keep the detail header actions and stats from wrapping awkwardly on narrower
+   viewports; the stats align to the right of the title cleanly */
+.detail .dhead__stats{
+  flex: none;
+}
+
+@media (max-width: 980px){
+  .detail .ig-dbody{ padding: 20px 20px 32px; }
+}

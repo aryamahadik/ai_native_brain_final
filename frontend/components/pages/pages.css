@@ -104,6 +104,51 @@
   .pg-row--cols { flex-direction: column; gap: 8px; }
 }
 
+/* ── per-block gutter controls (the + add-block button and the ⋮ drag/menu
+   button that live in the block's left gutter, .doc__handle) ──
+   The gutter span already carries .doc__handle (position:absolute; left:-40px),
+   so we only lay its two buttons out here — real square hit-boxes with clear
+   spacing so they never overlap each other or the block text, right-aligned in
+   the 40px gutter (⋮ just left of the block content, + just left of that). */
+.pg-gutter {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  justify-content: flex-end;
+  width: 40px;
+}
+.pg-gutter-btn {
+  width: 20px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background var(--d1), color var(--d1);
+}
+.pg-gutter-btn--grab { cursor: grab; }
+.pg-gutter-btn--grab:active { cursor: grabbing; }
+.pg-gutter-btn:hover {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+/* ── the block action menu (opened from the ⋮), portaled to <body> so it escapes
+   the gutter's hover-opacity and clipping. Solid, opaque, bordered, elevated —
+   it must never let the content behind it bleed through. ── */
+.pg-block-menu {
+  background: var(--over);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  padding: 5px;
+}
+
 /* ── floating menus: reuse the design-system .menu look; add only a sensible
    width so the context / new-page / page-AI popovers don't collapse ── */
 .pg-new-menu,
@@ -113,6 +158,123 @@
 /* ── the "add an initiative" rail-picker popover (wraps .menu.menu--search) ── */
 .piv-railpick { width: 284px; max-height: 344px; }
 .piv-railpick .menu__list { max-height: 280px; }
+
+/* ============================================================================
+   PAGES LEFT PANEL — premium Notion-style tree (scoped to .subnav--pages)
+   Redesign only: structure / spacing / hover / reveal-on-hover affordances.
+   All handlers, data, drag & drop are untouched — this is CSS-only polish.
+   ============================================================================ */
+
+/* the rail itself: a touch wider so nested titles breathe like Notion's sidebar.
+   ONE shared horizontal padding drives the whole rail (head · search · filter ·
+   body · foot) so the title, search box and filter align to a single clean edge. */
+.subnav--pages { width: 248px; --pg-rail-pad: 12px; }
+
+/* minimal top area — quieter head; the trailing "+" button is inset so its icon
+   optically lines up with the row edge, while the title keeps the shared left pad */
+.subnav--pages .subnav__head { padding: 0 8px 0 var(--pg-rail-pad); height: 50px; }
+.subnav--pages .subnav__title { gap: 2px; }
+.subnav--pages .subnav__sub { font-size: 8.5px; letter-spacing: .16em; opacity: .85; }
+.subnav--pages .subnav__t { font-size: var(--t-body); font-weight: 600; line-height: 1.15; }
+
+/* search + filter share the head's left edge and a consistent vertical rhythm */
+.subnav--pages .pg-rail-search { padding: 10px var(--pg-rail-pad) 0; }
+.subnav--pages .pg-rail-filter { padding: 8px var(--pg-rail-pad) 2px; align-items: center; }
+/* the atmos Search is inline-flex by default — make it (and its input) fill the
+   rail width so it lines up flush with the filter dropdown below it */
+.subnav--pages .pg-rail-search .search { display: flex; width: 100%; }
+.subnav--pages .pg-rail-search .search .input { flex: 1; min-width: 0; width: 100%; }
+.subnav--pages .pg-rail-filter .dd-wrap { flex: 1; min-width: 0; }
+.subnav--pages .pg-rail-filter .dd-wrap .dd { width: 100%; }
+
+/* body: aligned to the shared edge; tighter row padding for Notion density */
+.subnav--pages .subnav__body { padding: 8px calc(var(--pg-rail-pad) - 4px) 12px; }
+
+/* quiet section label (the "Empty" / no-pages hints already use .muted) */
+.subnav--pages .subnav__group {
+  font-size: 8.5px;
+  letter-spacing: .16em;
+  color: var(--text-3);
+  padding: 12px 8px 4px;
+}
+
+/* hairline foot for the pinned Initiatives / Transcript folders — aligned to the
+   body's tree edge so the pinned rows sit under the rest of the tree */
+.subnav--pages .subnav__foot {
+  padding: 6px calc(var(--pg-rail-pad) - 4px) 8px;
+  background: transparent;
+}
+
+/* ── tree rows: clean Notion row (chevron · icon · title · reveal actions) ── */
+.subnav--pages .doctree__item {
+  position: relative;
+  gap: 6px;
+  padding: 3px 6px;
+  min-height: 27px;
+  border-radius: var(--r-lg);
+  color: var(--text-2);
+  font-size: var(--t-sm);
+  transition: background var(--d1), color var(--d1);
+}
+.subnav--pages .doctree__item:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+.subnav--pages .doctree__item--active {
+  background: var(--fill-2);
+  color: var(--text-strong);
+}
+.subnav--pages .doctree__item--active .subitem__t { font-weight: 550; }
+
+/* the active row gets a subtle left accent marker (Notion/Linear feel) */
+.subnav--pages .doctree__item--active::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* drop-target row */
+.subnav--pages .doctree__item--drop {
+  background: var(--accent-weak);
+  color: var(--text-strong);
+}
+
+/* title: crisp, single-line, slightly stronger ink than the muted default */
+.subnav--pages .doctree__item .subitem__t {
+  font-size: var(--t-sm);
+  letter-spacing: -.005em;
+}
+
+/* ── reveal the trailing +/⋯ affordances only on row hover / focus ──
+   The two trailing spans are role="button"; the lock glyph is a plain span,
+   so the action buttons are always the last two span[role=button] children. */
+.subnav--pages .doctree__item > span[role="button"]:nth-last-of-type(-n+2) {
+  opacity: 0;
+  border-radius: var(--r-sm);
+  transition: opacity var(--d1), background var(--d1), color var(--d1);
+}
+.subnav--pages .doctree__item:hover > span[role="button"]:nth-last-of-type(-n+2),
+.subnav--pages .doctree__item:focus-within > span[role="button"]:nth-last-of-type(-n+2),
+.subnav--pages .doctree__item--active > span[role="button"]:nth-last-of-type(-n+2) {
+  opacity: 1;
+}
+/* the chevron (first role=button span) must stay visible — twist affordance */
+.subnav--pages .doctree__item > span[role="button"]:first-of-type {
+  opacity: 1;
+}
+/* a soft square target on the action glyphs when hovered */
+.subnav--pages .doctree__item > span[role="button"]:nth-last-of-type(-n+2):hover {
+  background: var(--fill-2);
+  color: var(--text) !important;
+}
+.subnav--pages .doctree__item--active > span[role="button"]:nth-last-of-type(-n+2):hover {
+  background: var(--over);
+}
 
 /* ── database modal backdrop — the block already inline-styles this; declared
    here too so it survives even if the inline style is ever dropped ── */

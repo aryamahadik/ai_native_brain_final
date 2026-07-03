@@ -4,8 +4,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { getDashboard } from '@/lib/dashboardApi';
 import { toast } from '@/lib/notify';
 import {
-  Button, IconButton, Search, Chip, BrandLogo, EmptyState, Skeleton,
-  KPIs, KPI, Delta, Icon,
+  Button, IconButton, Search, BrandLogo, Skeleton,
+  KPIs, KPI, Icon,
 } from '@/components/atmos-ui';
 
 // ── Stage-mix bar tint: ONE accent (the top / most-important stage) + neutral for the rest,
@@ -89,7 +89,7 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
       {/* ── Header ── */}
       <div className="phead">
         <div className="phead__title">
-          <div className="eyebrow"><span className="dot dot--accent" style={{ marginRight: 6 }} />{dateLabel} · {pipelines} {pipelines === 1 ? 'pipeline' : 'pipelines'} live</div>
+          <div className="eyebrow">{dateLabel} · {pipelines} {pipelines === 1 ? 'pipeline' : 'pipelines'} live</div>
           <h1>Good {greeting}, {firstName}</h1>
         </div>
         <div className="row gap2">
@@ -114,8 +114,8 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
           >
             {refreshing ? <Spinner /> : <Icon name="refresh" size={15} />}
           </IconButton>
-          <Button variant="accent" pill onClick={() => nav('integrations')}>
-            <Icon name="plus" size={14} />New run
+          <Button variant="accent" pill onClick={() => nav('initiatives')}>
+            <Icon name="plus" size={14} />New initiative
           </Button>
         </div>
       </div>

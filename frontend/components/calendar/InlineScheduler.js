@@ -249,7 +249,7 @@ export default function InlineScheduler({
         onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onSave(buildPayload()); }} />
 
       <div className="cal-sched-field">
-        <span className="cal-sched-accent" style={{ background: color }} />
+        <Icon name="clock" size={16} className="cal-sched-ico" />
         <div className="cal-sched-when">
           <DateField value={start} onChange={changeStartDate} />
           {!allDay ? (
