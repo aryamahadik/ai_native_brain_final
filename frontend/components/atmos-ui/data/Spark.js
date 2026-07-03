@@ -1,4 +1,7 @@
 'use client';
+// Spark — `UI.spark(values,{interactive,labels,format})` + `.spark` (app.css).
+// Line sparkline; interactive adds a hover crosshair + dot + tooltip tracking the
+// line (the value at each "section" of the graph). Hover handled locally in React.
 import React, { useMemo, useRef, useState } from 'react';
 
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -26,7 +29,9 @@ export default function Spark({ values = [], w = 90, h = 26, color = 'var(--acce
   }, [values, w, h, labels, format]);
 
   const svg = (
-    <></>
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} fill="none">
+      <polyline points={pts} stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
   if (!interactive) return svg;
 
@@ -42,11 +47,11 @@ export default function Spark({ values = [], w = 90, h = 26, color = 'var(--acce
   const left = p ? p.x * 100 + '%' : 0;
 
   return (
-    <div ref={ref}  onMouseMove={onMove} onMouseLeave={() => setIdx(-1)}>
+    <div ref={ref} className={`spark${p ? ' spark--on' : ''}`} onMouseMove={onMove} onMouseLeave={() => setIdx(-1)}>
       {svg}
-      <span   />
-      <span   />
-      <span  >
+      <span className="spark__cross" style={{ left }} />
+      <span className="spark__dot" style={{ left, top: p ? p.y * 100 + '%' : 0, background: color }} />
+      <span className="spark__tip" style={{ left, top: p ? p.y * 100 + '%' : 0 }}>
         {p && <><b>{p.v}</b><span>{p.l}</span></>}
       </span>
     </div>

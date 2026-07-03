@@ -1,4 +1,7 @@
 'use client';
+// ExpandableRow — `.route-card` (app.css). A row with a chevron that rotates 180°
+// on `.open`, revealing a nested detail region (--bg-elev). Head = src glyph +
+// title + meta; children = the revealed body. Controlled or uncontrolled.
 import React, { useState } from 'react';
 import Icon from '../Icon';
 
@@ -7,16 +10,16 @@ export default function ExpandableRow({ title, src, meta, defaultOpen = false, o
   const open = openProp != null ? openProp : openState;
   const toggle = () => { onToggle ? onToggle(!open) : setOpenState((v) => !v); };
   return (
-    <div  {...rest}>
-      <div  onClick={toggle}>
-        {src && <span >{src}</span>}
-        <div >
-          <div >{title}</div>
-          {meta && <div >{meta}</div>}
+    <div className={['route-card', open && 'open', className].filter(Boolean).join(' ')} {...rest}>
+      <div className="route-card__head" onClick={toggle}>
+        {src && <span className="route-card__src">{src}</span>}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="route-card__t">{title}</div>
+          {meta && <div className="route-card__meta">{meta}</div>}
         </div>
-        <span ><Icon name="chevDown" size={15} /></span>
+        <span className="route-card__exp"><Icon name="chevDown" size={15} /></span>
       </div>
-      {open && <div >{children}</div>}
+      {open && <div className="route-card__why">{children}</div>}
     </div>
   );
 }

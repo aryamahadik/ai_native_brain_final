@@ -1,0 +1,48 @@
+/* atmos-ui — the ONLY hand-written atmos CSS (everything else is generated,
+   verbatim, into styles/atmos.generated.css).
+
+   Density zoom for a STANDALONE atmos scope: in app3 the density zoom lives on
+   the `.app` shell. When an atmos scope is used WITHOUT the full shell (the lab,
+   or a Path-A re-skinned pane inside the legacy chrome), it opts into the same
+   80% density via `data-zoom` — so it never double-zooms a nested `.app` shell
+   (which carries its own `.app{zoom}` and gets NO data-zoom on its scope root). */
+.atmos-ui[data-zoom] {
+  zoom: var(--zoom, 0.8);
+  --vh100: calc(100vh / var(--zoom, 0.8));
+}
+
+/* ── V7 alignment for the atmos scope ──────────────────────────────────────────
+   The generated atmos tokens are already warm + orange (#ff6300) + boxy, matching
+   V7. Two additions complete the alignment platform-wide:
+   • expose the V7 editorial serif display face (Fraunces) as --serif / --display so
+     nav brand + section titles rendered in the atmos scope can read editorial;
+   • unify mono to Geist Mono (the V7 spec face) with IBM Plex as fallback. */
+.atmos-ui {
+  --serif: "Fraunces", "Martina Plantijn", Georgia, "Times New Roman", serif;
+  --display: "Fraunces", "Martina Plantijn", Georgia, serif;
+  --mono: "Geist Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* MergedList — the DESIGN-RULES "merge homogeneous stacks" rule as a reusable
+   primitive (the reference realizes it per-context as .hyplist/.sol-list/.cluster-list;
+   this is the same pattern generically): ONE box with internal hairline dividers,
+   NOT separate floating cards. Any direct children become divided rows. */
+.atmos-ui .au-list { border: 1px solid var(--hairline); border-radius: var(--r); overflow: hidden; }
+.atmos-ui .au-list > * { border-top: 1px solid var(--hairline); }
+.atmos-ui .au-list > :first-child { border-top: 0; }
+
+/* Tooltip — the catalog's Tooltip is "the `.spark__tip` style"; that class is
+   chart-internal (absolute, opacity-gated), so this mirrors its LOOK for a reusable
+   standalone tooltip: dark ink surface, sharp corners, mono-ish micro text. */
+.atmos-ui .au-tooltip {
+  position: fixed;
+  z-index: calc(var(--z-modal) + 2);
+  background: var(--text-strong);
+  color: var(--bg);
+  padding: var(--s1) var(--s2);
+  border-radius: 0;
+  white-space: nowrap;
+  font-size: var(--t-xs);
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+}

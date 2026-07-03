@@ -1,4 +1,18 @@
 'use client';
+// AtmosProvider + OverlayHost — the foundation every atmos-ui overlay rides on.
+//
+// • Density: exposes {density,setDensity} (0.8 default, toggle .8/.9/1). The
+//   density is applied by <AtmosRoot> to in-flow content and by the OverlayHost
+//   to portaled overlays, so both render at the same zoom (the app 3/js/ui.js
+//   trick: overlays live on <body> and carry their OWN zoom, so position:fixed
+//   resolves against the true viewport — not the zoomed content box).
+// • OverlayHost: a single portal node (`#atmos-overlay-root.atmos-ui`) appended
+//   to <body>, OUTSIDE the zoomed app content. It carries the atmos scope class
+//   (so overlays get tokens + verbatim styles) and mirrors density. Theme needs
+//   no JS here — it is a child of <html data-theme>, and the scoped CSS keys off
+//   `[data-theme="dark"] .atmos-ui`.
+// • Generic overlay stack: pushOverlay(render) → {id, close}. Toast/Modal/Menu/
+//   DatePicker/PersonCard (later units) each render through this one host.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -19,6 +33,8 @@ export function AtmosProvider({ children, density: densityProp = 0.8 }) {
   const [toasts, setToasts] = useState([]); // {id, msg, kind}
   const [host, setHost] = useState(null);
 
+  // theme is CSS-driven off <html data-theme>; we mirror it for consumers that
+  // want to read/toggle it (e.g. a future theme switch).
   const [theme, setThemeState] = useState('dark');
   useEffect(() => {
     const read = () => setThemeState(document.documentElement.getAttribute('data-theme') || 'light');
@@ -94,10 +110,10 @@ export function AtmosProvider({ children, density: densityProp = 0.8 }) {
               </React.Fragment>
             ))}
             {toasts.length > 0 && (
-              <div  >
+              <div className="toast-wrap" style={{ zoom: density }}>
                 {toasts.map((t) => (
-                  <div key={t.id} >
-                    <span  />
+                  <div key={t.id} className="toast">
+                    <span className={`dot dot--${t.kind}`} />
                     <span>{t.msg}</span>
                   </div>
                 ))}

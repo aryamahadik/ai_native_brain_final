@@ -127,15 +127,17 @@ export function avatarSvgString(id, seed) {
 /** A character avatar. `id` = a1…a100; falls back to a seed-derived default.
  *  Renders a DiceBear SVG inside a sized box; the box clips to its radius. */
 export function Avatar({ id, seed, size = 40, rounded = true, className, style, title }) {
-  return null;
   const real = resolveAvatarId(id, seed);
   const svg = svgFor(real);
   return (
     <span
-      
+      className={className}
       role="img"
       aria-label={title || 'Avatar'}
-      
+      style={{
+        display: 'inline-block', width: size, height: size, flex: 'none', lineHeight: 0,
+        borderRadius: rounded ? Math.round(size * 0.26) : 0, overflow: 'hidden', ...style,
+      }}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );

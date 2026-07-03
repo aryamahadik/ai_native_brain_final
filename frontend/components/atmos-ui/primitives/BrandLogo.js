@@ -21,13 +21,20 @@ export default function BrandLogo({ name, size = 18, className = '', style, ...r
   const d = domainFor(name);
   return (
     <span
-      
-      
+      className={['brandlogo', className].filter(Boolean).join(' ')}
+      style={{ width: size, height: size, ...style }}
       title={name}
       {...rest}
     >
-      <></>
-      <span >{((name || '?').trim()[0] || '?').toUpperCase()}</span>
+      <img
+        src={`https://www.google.com/s2/favicons?domain=${d}&sz=64`}
+        width={size}
+        height={size}
+        alt=""
+        loading="lazy"
+        onError={(e) => { e.currentTarget.style.display = 'none'; }}
+      />
+      <span className="brandlogo__f">{((name || '?').trim()[0] || '?').toUpperCase()}</span>
     </span>
   );
 }

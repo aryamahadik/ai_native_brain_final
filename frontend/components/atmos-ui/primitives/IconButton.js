@@ -13,7 +13,7 @@ const IconButton = React.forwardRef(function IconButton(
 ) {
   const cls = ['btn', 'btn--icon', VARIANT[variant] || '', SIZE[size] || '', className].filter(Boolean).join(' ');
   return (
-    <button ref={ref} type={type}  {...rest}>
+    <button ref={ref} type={type} className={cls} {...rest}>
       {typeof icon === 'string' ? <Icon name={icon} size={15} /> : icon}
       {children}
     </button>

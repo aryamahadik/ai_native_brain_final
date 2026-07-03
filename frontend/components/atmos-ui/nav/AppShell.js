@@ -1,4 +1,12 @@
 'use client';
+// AppShell — `.app` (density zoom) + `.side` (248px, collapses to 64px) + `.subnav`
+// (236px contextual rail) + `.main` (the ONLY scrolling region) + `.topbar` (52px
+// sticky). Fixed-height shell; sidebars/topbar never scroll. Active nav = --fill-2
+// bg + ink text, NO left-marker line, NOT orange (DESIGN-RULES).
+//
+// Wrapped in <AtmosRoot shell> so `.atmos-ui .app{zoom:var(--zoom)}` owns density
+// (no double-zoom). Compose: <AppShell sidebar={<Sidebar/>} subnav={<SubnavShell/>}
+// topbar={<Topbar/>}>{page}</AppShell>.
 import React from 'react';
 import Icon from '../Icon';
 import Avatar from '../primitives/Avatar';
@@ -7,17 +15,17 @@ import AtmosRoot from '../AtmosRoot';
 
 export function Brand({ name = 'Atmos', mark = true }) {
   return (
-    <div >
-      {mark && <div ><i /></div>}
-      <span >{name}</span>
+    <div className="brand">
+      {mark && <div className="brand__mark"><i /></div>}
+      <span className="brand__name">{name}</span>
     </div>
   );
 }
 
 export function NavGroup({ title, children }) {
   return (
-    <div >
-      {title && <div >{title}</div>}
+    <div className="nav-group">
+      {title && <div className="nav-group__title">{title}</div>}
       {children}
     </div>
   );
@@ -25,24 +33,24 @@ export function NavGroup({ title, children }) {
 
 export function NavItem({ icon, label, badge, active = false, className = '', ...rest }) {
   return (
-    <div  {...rest}>
-      {icon && <span ><Icon name={icon} size={16} /></span>}
-      <span >{label}</span>
-      {badge != null && <span >{badge}</span>}
+    <div className={['nav-item', active && 'nav-item--active', className].filter(Boolean).join(' ')} {...rest}>
+      {icon && <span className="nav-item__icon"><Icon name={icon} size={16} /></span>}
+      <span className="nav-item__label">{label}</span>
+      {badge != null && <span className="nav-item__badge">{badge}</span>}
     </div>
   );
 }
 
 export function Account({ name, status = 'Active', avatar, presence = 'online', ...rest }) {
   return (
-    <div  data-acct {...rest}>
-      <span >
+    <div className="acct" data-acct {...rest}>
+      <span className="acct__av">
         <Avatar name={avatar || name} size="lg" />
-        <Presence status={presence}  />
+        <Presence status={presence} className="acct__pres" />
       </span>
-      <div >
-        <div >{name}</div>
-        <div >{status}</div>
+      <div className="acct__meta">
+        <div className="acct__name">{name}</div>
+        <div className="acct__status">{status}</div>
       </div>
     </div>
   );
@@ -50,10 +58,10 @@ export function Account({ name, status = 'Active', avatar, presence = 'online', 
 
 export function Sidebar({ brand, workspace, account, className = '', children, ...rest }) {
   return (
-    <aside  {...rest}>
+    <aside className={['side', className].filter(Boolean).join(' ')} {...rest}>
       {brand}
       {workspace}
-      <div >{children}</div>
+      <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>{children}</div>
       {account}
     </aside>
   );
@@ -67,7 +75,7 @@ export default function AppShell({ collapsed = false, subnav, route, sidebar, to
   return (
     <AtmosRoot shell>
       <div
-        
+        className={['app', className].filter(Boolean).join(' ')}
         data-collapsed={collapsed ? '1' : undefined}
         data-subnav={subnav ? undefined : '0'}
         data-route={route}
@@ -75,7 +83,7 @@ export default function AppShell({ collapsed = false, subnav, route, sidebar, to
       >
         {sidebar}
         {subnav}
-        <div >
+        <div className="main">
           {topbar && <Topbar>{topbar}</Topbar>}
           {children}
         </div>

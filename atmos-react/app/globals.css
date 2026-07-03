@@ -1,0 +1,29 @@
+/* Global stylesheet for the Atmos React frontend.
+   The design system CSS is REUSED VERBATIM from frontend_map/app/css/* — never
+   rewrite it (that reintroduces drift). Tokens (:root) live inside atmosphor.css.
+   styles/tokens.css is the standalone token reference (identical values). */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+@import "./styles/atmosphor.css";
+@import "./styles/app.css";
+@import "./styles/views.css";
+@import "./styles/act.css";
+
+html, body { height: 100%; }
+
+/* ---- App overrides (intentional deviations from the reference) ---- */
+/* Integrations action bar: separate buttons (no joined outer boundary), spaced. */
+.ig-actions{ border:none !important; border-radius:0 !important; overflow:visible !important; gap:8px !important; }
+.ig-actions .au-btn{ border:1px solid var(--border); border-radius:var(--r); }
+
+/* Backfill the calendar/legacy alias vars onto :root so <body>-portaled overlays
+   (FileViewer, menus, etc.) resolve them too. views.css scopes these to .app/#popoverHost;
+   :root is lower-specificity so those still win inside the app — this only covers portals. */
+:root{
+  --canvas:var(--bg); --parchment:var(--bg-elev); --pearl:var(--hover); --sunken:var(--fill-2);
+  --hairline-strong:var(--frame);
+  --ink:var(--text-strong); --ink-2:var(--text); --ink-3:var(--text-2); --ink-4:var(--text-3); --ink-disabled:var(--text-3);
+  --accent-weak-line:var(--accent-line); --coral:var(--accent); --warning:var(--warn);
+  --primary:var(--ink-panel); --on-primary:var(--on-panel);
+  --r-md:var(--r); --font-mono:var(--mono); --font-display:var(--sans);
+  --z-dropdown:var(--z-drop); --ease-out:var(--ease);
+}

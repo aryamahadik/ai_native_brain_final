@@ -1,3 +1,4 @@
+import './globals.css';
 import IconSprite from './IconSprite';
 // App-root design-system provider: supplies the atmos-ui overlay host + density +
 // theme context to the WHOLE app, so every atmos component that uses an overlay

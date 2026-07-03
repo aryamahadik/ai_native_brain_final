@@ -208,6 +208,7 @@ function bAurora(g, pal, rng) {
   ridgeFill(g, ridgeTops(rng, 22, 5, 2.0), pal.mtn[2]);
 }
 
+// ── curated scene × palette pairings (all look good) ─────────────────────────
 const SCENES = [];
 const add = (fn, keys) => keys.forEach((k) => SCENES.push([fn, P[k]]));
 add(bMountains, ['dawn', 'golden', 'sunset', 'dusk', 'ember', 'lavender', 'autumn']);
@@ -273,7 +274,19 @@ export function WorkspaceLogo({ id, seed, size = 40, rounded = true, className, 
   const radius = rounded ? 6 : 0;
   const clipId = `wls-${real}`;
   return (
-    <></>
+    <svg className={className} style={style} width={size} height={size} viewBox="0 0 24 24"
+         xmlns="http://www.w3.org/2000/svg" role="img" aria-label={title || 'Workspace logo'}
+         shapeRendering="crispEdges">
+      {title ? <title>{title}</title> : null}
+      <defs>
+        <clipPath id={clipId}><rect x="0" y="0" width="24" height="24" rx={radius} ry={radius} /></clipPath>
+      </defs>
+      <g clipPath={`url(#${clipId})`}>{rects}</g>
+      {rounded && (
+        <rect x="0.25" y="0.25" width="23.5" height="23.5" rx={radius} ry={radius}
+              fill="none" stroke="#000" strokeOpacity="0.12" strokeWidth="0.5" />
+      )}
+    </svg>
   );
 }
 

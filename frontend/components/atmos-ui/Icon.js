@@ -1,4 +1,8 @@
 'use client';
+// Atmosphor iconography — geometric line glyphs, 1.6px stroke, currentColor.
+// Verbatim port of app 3/js/icons.js: `icon(name,size)` → <Icon name size/>.
+// Paths are trusted static SVG (dangerouslySetInnerHTML is the sanctioned use
+// per react-conversion-plan.md rule #2).
 import React from 'react';
 
 export const ATMOS_ICONS = {
@@ -62,6 +66,20 @@ export const ATMOS_ICONS = {
 export default function Icon({ name, size = 24, className, style, ...rest }) {
   const path = ATMOS_ICONS[name] || ATMOS_ICONS.dots;
   return (
-    <></>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      style={style}
+      {...rest}
+      dangerouslySetInnerHTML={{ __html: path }}
+    />
   );
 }
