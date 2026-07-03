@@ -10,6 +10,8 @@ import { useState, useEffect, useRef } from 'react';
 import { authApi } from '@/lib/authApi';
 import { Avatar, Button, Input, EmptyState } from '@/components/atmos-ui';
 
+const xs = { fontSize: 'var(--t-xs)' };
+
 export default function DiscussionTab({ iid, initiative }) {
   const [me, setMe] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -72,20 +74,20 @@ export default function DiscussionTab({ iid, initiative }) {
 
   if (loading) {
     return (
-      <div >
-        <div >Loading discussion…</div>
+      <div className="fade-in">
+        <div className="faint" style={xs}>Loading discussion…</div>
       </div>
     );
   }
 
   return (
-    <div >
-      <div >
-        <h3 >Discussion</h3>
-        <span >{messages.length}</span>
+    <div className="fade-in col" style={{ gap: 0, height: '100%' }}>
+      <div className="block__head">
+        <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Discussion</h3>
+        <span className="tab__count">{messages.length}</span>
       </div>
 
-      <div >
+      <div className="col gap3" style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}>
         {messages.length === 0 ? (
           <EmptyState icon="inbox" title="No messages yet">
             Ask a question, note a concern, or discuss trade-offs.
@@ -95,14 +97,19 @@ export default function DiscussionTab({ iid, initiative }) {
             const mine = me && m.user_id === me.id;
             const who = m.user_name || 'Anonymous';
             return (
-              <div key={m.id || i} >
-                {!mine && <Avatar name={who} size="sm"  />}
-                <div >
-                  {!mine && <div >{who}</div>}
-                  <div >{m.text}</div>
-                  <div >{formatTime(m.created_at)}</div>
+              <div key={m.id || i} className="row gap2" style={{ justifyContent: mine ? 'flex-end' : 'flex-start', alignItems: 'flex-end' }}>
+                {!mine && <Avatar name={who} size="sm" />}
+                <div style={{ maxWidth: '72%' }}>
+                  {!mine && <div className="faint" style={{ ...xs, marginBottom: 2 }}>{who}</div>}
+                  <div style={{
+                    fontSize: 'var(--t-sm)', padding: '8px 12px', borderRadius: 10,
+                    background: mine ? 'var(--accent)' : 'var(--bg-elev)',
+                    color: mine ? 'var(--on-accent, #fff)' : 'var(--text)',
+                    border: mine ? 'none' : '1px solid var(--hairline)',
+                  }}>{m.text}</div>
+                  <div className="mono faint" style={{ ...xs, marginTop: 2, textAlign: mine ? 'right' : 'left' }}>{formatTime(m.created_at)}</div>
                 </div>
-                {mine && <Avatar name={who} size="sm"  />}
+                {mine && <Avatar name={who} size="sm" />}
               </div>
             );
           })
@@ -110,14 +117,14 @@ export default function DiscussionTab({ iid, initiative }) {
         <div ref={bottomRef} />
       </div>
 
-      <form  onSubmit={send}>
+      <form className="row gap2" style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--hairline)' }} onSubmit={send}>
         <Input
           type="text"
           placeholder="Type a message…"
           value={text}
           onChange={(e) => setText(e.target.value)}
           disabled={sending}
-          
+          style={{ flex: 1 }}
         />
         <Button type="submit" variant="accent" disabled={!text.trim() || sending}>
           {sending ? '…' : 'Send'}

@@ -38,38 +38,38 @@ export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition 
   };
 
   return (
-    <div >
-      <div >
-        <span >FLOW</span>
+    <div className="kb-wrap">
+      <div className="kb-cap">
+        <span className="kb-cap__l">FLOW</span>
         <TaskChip color={fm.color}>{fm.label}</TaskChip>
-        <span >{top.length} task{top.length === 1 ? '' : 's'}</span>
+        <span className="kb-cap__n">{top.length} task{top.length === 1 ? '' : 's'}</span>
         {flow === 'tech' && (
-          <span  >
+          <span className="faint" style={{ fontSize: 10, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <Ic k="branch" size={12} /> git-driven — drag only To&nbsp;Do / Cancel</span>
         )}
       </div>
-      <div >
-        <div >
+      <div className="kb" style={{ flex: 1, minHeight: 0 }}>
+        <div className="kb-cols" style={{ height: '100%' }}>
           {cols.map((c) => (
-            <div key={c} 
+            <div key={c} className="kb-col"
               onDragOver={(e) => e.preventDefault()} onDrop={() => drop(c)}>
-              <div >
-                <span >
-                  {auto.has(c) && <span   />}
+              <div className="kb-col__h">
+                <span className="kb-col__t">
+                  {auto.has(c) && <span className="spill__dot" style={{ background: 'var(--text-3)' }} />}
                   {STATUS_LABEL[c]}
                 </span>
-                <span  >
+                <span className="row gap1" style={{ alignItems: 'center' }}>
                   {auto.has(c) && <Label title="Set automatically from git">AUTO</Label>}
-                  <span >{(byCol[c] || []).length}</span>
+                  <span className="kb-col__n">{(byCol[c] || []).length}</span>
                 </span>
               </div>
-              <div >
+              <div className="kb-col__body">
                 {(byCol[c] || []).map((t) => (
                   <Card key={t.id} t={t} tasks={tree} onOpen={onOpen}
                     draggable={!auto.has(t.status) || c === 'todo'}
                     onDragStart={() => setDrag(t)} />
                 ))}
-                {(byCol[c] || []).length === 0 && <div  >Empty</div>}
+                {(byCol[c] || []).length === 0 && <div className="kb-empty faint">Empty</div>}
               </div>
             </div>
           ))}
@@ -87,23 +87,22 @@ function Card({ t, tasks, onOpen, draggable, onDragStart }) {
   const blocked = (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress') || (t.blocked_by || []).length > 0;
   const regression = (t.sched?.cause || {}).kind === 'regression';
   return (
-    <div  draggable={draggable}
-      onDragStart={onDragStart} onClick={() => onOpen(t)} role="button" tabIndex={0}
-      >
-      <div >
-        <span >{t.human_id || t.task_ref}</span>
+    <div className={`kb-card${regression ? ' kb-card--regression' : ''}`} draggable={draggable}
+      onDragStart={onDragStart} onClick={() => onOpen(t)} role="button" tabIndex={0}>
+      <div className="kb-card__top">
+        <span className="kb-card__id">{t.human_id || t.task_ref}</span>
         <TaskChip color={fm.color}>{fm.label}</TaskChip>
-        <span  />
-        <span  title={`${pm.label} priority`}>
+        <span className="grow" />
+        <span className="kb-flag" style={{ color: pm.color }} title={`${pm.label} priority`}>
           <Ic k="flag" size={11} fill /></span>
-        {blocked && <span  title="Blocked"><Ic k="link" size={11} /></span>}
+        {blocked && <span className="kb-block" title="Blocked"><Ic k="link" size={11} /></span>}
       </div>
-      <div >{t.title}</div>
-      <div >
-        {t.dev_hours ? <span ><Ic k="clock" size={10} /> {t.dev_hours}h</span> : null}
-        {openBugs > 0 && <Label ><Ic k="bug" size={10} /> {openBugs}</Label>}
-        <span  />
-        {t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : <span   />}
+      <div className="kb-card__t">{t.title}</div>
+      <div className="kb-card__foot">
+        {t.dev_hours ? <span className="kb-card__est"><Ic k="clock" size={10} /> {t.dev_hours}h</span> : null}
+        {openBugs > 0 && <Label><Ic k="bug" size={10} /> {openBugs}</Label>}
+        <span className="grow" />
+        {t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : <span className="kb-card__unassigned" />}
       </div>
     </div>
   );

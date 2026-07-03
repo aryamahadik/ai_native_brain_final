@@ -5,7 +5,7 @@
    count of both. Computed from the workspace events + the current user. */
 import { useState, useRef, useEffect, useMemo } from 'react';
 import UserAvatar from '@/components/UserAvatar';
-import { Button } from '@/components/atmos-ui';
+import { Button, IconButton, Icon } from '@/components/atmos-ui';
 import { openMeeting } from '@/lib/meetingsApi';
 import { WEEKDAYS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
 
@@ -60,33 +60,32 @@ export default function CalendarBell({ events, myId, members, onOpen, onRsvp }) 
     accepted: { label: 'Going', cls: 'ok' }, declined: { label: 'Not going', cls: 'no' },
     maybe: { label: 'Maybe', cls: 'maybe' }, pending: { label: 'Awaiting your reply', cls: 'pending' },
   };
-  const Cam = () => <></>;
 
   return (
-    <div  ref={ref}>
-      <button type="button"  onClick={() => setOpen((o) => !o)} aria-label="Notifications">
-        <></>
-        {count ? <span >{count > 9 ? '9+' : count}</span> : null}
+    <div className="cal-bell-wrap" ref={ref}>
+      <button type="button" className="cal-bell" onClick={() => setOpen((o) => !o)} aria-label="Notifications">
+        <Icon name="bell" size={17} />
+        {count ? <span className="cal-bell-badge">{count > 9 ? '9+' : count}</span> : null}
       </button>
       {open ? (
-        <div  role="dialog" aria-label="Notifications">
-          <div >
-            <span >Notifications</span>
-            {count ? <span >{count}</span> : null}
+        <div className="cal-bell-pop" role="dialog" aria-label="Notifications">
+          <div className="cal-bell-hd">
+            <span className="strong">Notifications</span>
+            {count ? <span className="muted mono">{count}</span> : null}
           </div>
-          <div >
+          <div className="cal-bell-list">
             {now.length ? (
-              <div >
-                <div >Happening now</div>
+              <div className="cal-bell-section">
+                <div className="cal-bell-section-lbl muted">Happening now</div>
                 {now.map(({ ev, s, en }) => (
-                  <div  key={`now_${ev.id}`}>
-                    <span ><Cam /></span>
-                    <div >
-                      <div ><span  />{ev.meeting_state === 'live' ? 'Live now' : 'Starting now'}</div>
-                      <button type="button"  onClick={() => { setOpen(false); onOpen(ev); }}>{ev.title || '(no title)'}</button>
-                      <div >{when(s, en)}</div>
-                      <div >
-                        <Button size="sm" variant="accent" icon={<Cam />} onClick={() => { setOpen(false); openMeeting(ev.id); }}>Join now</Button>
+                  <div className="cal-bell-row" key={`now_${ev.id}`}>
+                    <span className="cal-bell-row-ico cal-bell-row-ico--live"><Icon name="video" size={15} /></span>
+                    <div className="col">
+                      <div className="cal-bell-live-lbl"><span className="cal-bell-live-dot" />{ev.meeting_state === 'live' ? 'Live now' : 'Starting now'}</div>
+                      <button type="button" className="cal-bell-title" onClick={() => { setOpen(false); onOpen(ev); }}>{ev.title || '(no title)'}</button>
+                      <div className="muted faint">{when(s, en)}</div>
+                      <div className="row gap2">
+                        <Button size="sm" variant="accent" icon="video" onClick={() => { setOpen(false); openMeeting(ev.id); }}>Join now</Button>
                       </div>
                     </div>
                   </div>
@@ -95,21 +94,21 @@ export default function CalendarBell({ events, myId, members, onOpen, onRsvp }) 
             ) : null}
 
             {invites.length ? (
-              <div >
-                <div >Invitations</div>
+              <div className="cal-bell-section">
+                <div className="cal-bell-section-lbl muted">Invitations</div>
                 {invites.map(({ ev, s, en, status }) => {
                   const sm = STATUS[status] || STATUS.pending;
                   return (
-                    <div  key={`inv_${ev.id}`}>
-                      <span ><UserAvatar user={{ id: (ev.organizer || {}).id, name: (ev.organizer || {}).name, email: (ev.organizer || {}).email || ev.id, avatar: (byId.get(String((ev.organizer || {}).id)) || {}).avatar }} size={30} /></span>
-                      <div >
-                        <div >{ev.is_meeting ? 'Meeting invitation' : 'Invitation'}<span >{sm.label}</span></div>
-                        <button type="button"  onClick={() => { setOpen(false); onOpen(ev); }}>{ev.title || '(no title)'}</button>
-                        <div >{orgName(ev)} invited you · {when(s, en)}</div>
-                        <div >
-                          <button type="button"  onClick={() => onRsvp(ev.id, 'accepted')}>Yes</button>
-                          <button type="button"  onClick={() => onRsvp(ev.id, 'declined')}>No</button>
-                          <button type="button"  onClick={() => onRsvp(ev.id, 'maybe')}>Maybe</button>
+                    <div className="cal-bell-row" key={`inv_${ev.id}`}>
+                      <span className="cal-bell-row-ico"><UserAvatar user={{ id: (ev.organizer || {}).id, name: (ev.organizer || {}).name, email: (ev.organizer || {}).email || ev.id, avatar: (byId.get(String((ev.organizer || {}).id)) || {}).avatar }} size={30} /></span>
+                      <div className="col">
+                        <div className="cal-bell-inv-lbl muted faint">{ev.is_meeting ? 'Meeting invitation' : 'Invitation'}<span className={`cal-bell-status cal-bell-status--${sm.cls}`}>{sm.label}</span></div>
+                        <button type="button" className="cal-bell-title" onClick={() => { setOpen(false); onOpen(ev); }}>{ev.title || '(no title)'}</button>
+                        <div className="muted faint">{orgName(ev)} invited you · {when(s, en)}</div>
+                        <div className="row gap1">
+                          <button type="button" className="cal-rsvp-btn cal-rsvp-btn--sm" onClick={() => onRsvp(ev.id, 'accepted')}>Yes</button>
+                          <button type="button" className="cal-rsvp-btn cal-rsvp-btn--sm" onClick={() => onRsvp(ev.id, 'declined')}>No</button>
+                          <button type="button" className="cal-rsvp-btn cal-rsvp-btn--sm" onClick={() => onRsvp(ev.id, 'maybe')}>Maybe</button>
                         </div>
                       </div>
                     </div>
@@ -119,10 +118,10 @@ export default function CalendarBell({ events, myId, members, onOpen, onRsvp }) 
             ) : null}
 
             {!count ? (
-              <div >
-                <span ><></></span>
-                <span >You’re all caught up</span>
-                <span >New invitations and meetings starting soon show up here.</span>
+              <div className="cal-bell-empty">
+                <span className="cal-bell-empty-ico"><Icon name="check" size={20} /></span>
+                <span className="strong">You’re all caught up</span>
+                <span className="muted faint">New invitations and meetings starting soon show up here.</span>
               </div>
             ) : null}
           </div>

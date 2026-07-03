@@ -10,6 +10,13 @@ import InlineScheduler from './InlineScheduler';
 import ProposalPanel from './ProposalPanel';
 import { Button, IconButton } from '@/components/atmos-ui';
 
+const CREATE_OPTS = [
+  ['event', '#3b6390', 'Event'],
+  ['meeting', '#2f6f86', 'Video meeting'],
+  ['focus', '#6f5388', 'Focus time'],
+  ['ooo', '#a8443a', 'Out of office'],
+];
+
 function CreateMenu({ onCreate }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -19,15 +26,16 @@ function CreateMenu({ onCreate }) {
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, [open]);
   return (
-    <div  ref={ref} >
-      <Button variant="primary" pill icon="plus" onClick={() => onCreate('event')} >Create</Button>
+    <div className="cal-create-wrap" ref={ref}>
+      <Button variant="primary" pill icon="plus" onClick={() => onCreate('event')} className="cal-create-btn">Create</Button>
       <IconButton variant="primary" size="md" icon="chevDown" onClick={() => setOpen((o) => !o)} aria-label="Create options" />
       {open ? (
-        <div  role="menu">
-          <button type="button" onClick={() => { onCreate('event'); setOpen(false); }}><span   />Event</button>
-          <button type="button" onClick={() => { onCreate('meeting'); setOpen(false); }}><span   />Video meeting</button>
-          <button type="button" onClick={() => { onCreate('focus'); setOpen(false); }}><span   />Focus time</button>
-          <button type="button" onClick={() => { onCreate('ooo'); setOpen(false); }}><span   />Out of office</button>
+        <div className="cal-create-menu" role="menu">
+          {CREATE_OPTS.map(([k, c, l]) => (
+            <button type="button" key={k} onClick={() => { onCreate(k); setOpen(false); }}>
+              <span className="cal-create-swatch" style={{ background: c }} />{l}
+            </button>
+          ))}
         </div>
       ) : null}
     </div>
@@ -46,22 +54,22 @@ export default function CalendarSidebar({
   // ONE panel, normal width: Create · mini-month · Meet with · (the form opens BELOW, in-place — the panel
   // never widens or opens a separate pane).
   return (
-    <aside >
-      <div ><CreateMenu onCreate={onCreate} /></div>
-      <div ><MiniMonth value={cursor} onPick={onPickDate} rangeStart={rangeStart} rangeEnd={rangeEnd} /></div>
-      <div >
+    <aside className="cal-side">
+      <div className="cal-side-section"><CreateMenu onCreate={onCreate} /></div>
+      <div className="cal-side-section"><MiniMonth value={cursor} onPick={onPickDate} rangeStart={rangeStart} rangeEnd={rangeEnd} /></div>
+      <div className="cal-side-section cal-side-grow">
         <MeetWith members={members} me={me} people={people} onAdd={onAddPerson} onRemove={onRemovePerson} onToggleVisible={onTogglePerson} requiredIds={requiredIds} readOnly={reviewing} />
       </div>
       {/* a proposed time being composed (attendee) or reviewed (organizer) → its controls live HERE, in the
           left panel, while the blinking band + everyone's calendar stay on the grid. */}
       {reviewing ? (
-        <div >
+        <div className="cal-side-section cal-side-form">
           <ProposalPanel compose={proposeReview} review={proposalReview} members={members}
             onMoveDay={onProposeMoveDay} onSetTime={onProposeSetTime} onSend={onProposeSend}
             onPrev={onReviewPrev} onNext={onReviewNext} onAccept={onReviewAccept} onDecline={onReviewDecline} onClose={onReviewClose} />
         </div>
       ) : scheduling ? (
-        <div >
+        <div className="cal-side-section cal-side-form">
           <InlineScheduler key={schedKey} draft={draft} start={start} end={end} onTime={onTime} people={people} me={me}
             allEvents={allEvents} initiativeOpts={initiativeOpts} members={members} myId={myId} onRsvp={onRsvp}
             onSave={onSave} onCancel={onCancel} onDelete={onDelete} saving={saving} />

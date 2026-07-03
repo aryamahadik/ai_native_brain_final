@@ -15,11 +15,11 @@ function FilterVisual({ def, value, slugByName }) {
   if (def.key === 'steward') return <StewardAvatar name={value} size={20} />;
   if (def.key === 'type') {
     const m = pmTypeMeta(value);
-    return <span   />;
+    return <span className="dot" style={{ background: m[2] }} />;
   }
   if (def.key === 'status') {
     const m = pmStatusMeta(value);
-    return <span   />;
+    return <span className="dot" style={{ background: m[2] }} />;
   }
   return null;
 }
@@ -28,15 +28,16 @@ function FilterVisual({ def, value, slugByName }) {
 function FilterRow({ def, value, label, count, on, slugByName, onToggle }) {
   return (
     <div
-      
+      className={`subitem ${on ? 'subitem--active' : ''}`}
+      style={{ cursor: 'pointer' }}
       onClick={() => onToggle(def.key, value)}
     >
-      <span  >
+      <span style={{ width: 22, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', marginRight: 8 }}>
         <FilterVisual def={def} value={value} slugByName={slugByName} />
       </span>
-      <span ><span >{label}</span></span>
-      {on && <span ><Icon name="check" size={13} /></span>}
-      <span >{count}</span>
+      <span className="subitem__main"><span className="subitem__t">{label}</span></span>
+      {on && <span className="subitem__icon" style={{ color: 'var(--accent)' }}><Icon name="check" size={13} /></span>}
+      <span className={`subitem__badge ${on ? 'subitem__badge--accent' : ''}`}>{count}</span>
     </div>
   );
 }
@@ -84,10 +85,10 @@ export default function DataSubnav({
 
       {sectionTab === 'nodes' && (
         <>
-          <div  >
+          <div className="subnav__group row between" style={{ alignItems: 'center' }}>
             <span>Filters{activePmCount > 0 ? ` · ${activePmCount} on` : ''}</span>
             {activePmCount > 0 && (
-              <button type="button"   onClick={onClearPmFilters}>Clear all</button>
+              <button type="button" className="link" style={{ fontSize: 'var(--t-xs)', fontWeight: 600 }} onClick={onClearPmFilters}>Clear all</button>
             )}
           </div>
           {filterDefs.map((def) => {
@@ -97,7 +98,7 @@ export default function DataSubnav({
               .filter((o) => o.count > 0 || sel.includes(o.value));
             if (!opts.length) return null;
             return (
-              <div key={def.key} >
+              <div key={def.key}>
                 <SubnavGroup>{def.title}{sel.length ? ` · ${sel.length}` : ''}</SubnavGroup>
                 {opts.map((o) => (
                   <FilterRow
@@ -117,9 +118,9 @@ export default function DataSubnav({
         </>
       )}
 
-      {sectionTab === 'scrapes' && scrapeTargets?.length > 0 && (
+      {sectionTab === 'scrapes' && (
         <>
-          <SubnavGroup>Targets</SubnavGroup>
+          <SubnavGroup>Targets <span className="faint" style={{ fontWeight: 400 }}>· filter</span></SubnavGroup>
           <SubItem
             icon="grid"
             label="All targets"
@@ -128,19 +129,20 @@ export default function DataSubnav({
             active={!scrapeTarget}
             onClick={() => onScrapeTarget('')}
           />
-          {scrapeTargets.map((t) => {
+          {(scrapeTargets || []).map((t) => {
             const on = scrapeTarget === t.host;
             return (
               <div
                 key={t.host}
-                
+                className={`subitem ${on ? 'subitem--active' : ''}`}
+                style={{ cursor: 'pointer' }}
                 onClick={() => onScrapeTarget(t.host)}
               >
-                <span  >
+                <span style={{ width: 22, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', marginRight: 8 }}>
                   <DataBrandLogo name={t.host} size={16} />
                 </span>
-                <span ><span >{t.host}</span></span>
-                <span >{t.count}</span>
+                <span className="subitem__main"><span className="subitem__t">{t.host}</span></span>
+                <span className={`subitem__badge ${on ? 'subitem__badge--accent' : ''}`}>{t.count}</span>
               </div>
             );
           })}

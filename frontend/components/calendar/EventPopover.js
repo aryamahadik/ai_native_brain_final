@@ -12,6 +12,8 @@ import { openMeeting } from '@/lib/meetingsApi';
 import { confirmDialog } from '@/lib/notify';
 import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
 
+const BADGE_ICON = { accepted: 'check', declined: 'x', maybe: 'help' };
+
 export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDelete, onClose, onViewProposal, onProposeOnCalendar }) {
   useEffect(() => {
     const h = (e) => { if (e.key === 'Escape') onClose(); };
@@ -51,11 +53,6 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
   }, [occ.organizer, occ.guests, org, byId]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusOf = (a) => (a.role === 'organizer' ? 'accepted' : (rsvps[a.id] || 'pending'));
   const counts = attendees.reduce((c, a) => { const st = statusOf(a); c[st] = (c[st] || 0) + 1; return c; }, {});
-  const BADGE = {
-    accepted: { d: 'M4 8.5l2.5 2.5L12 5', bg: '#0b8043' },
-    declined: { d: 'M5 5l6 6M11 5l-6 6', bg: '#d93025' },
-    maybe: { d: 'M6 6a2 2 0 1 1 2.6 1.9c-.6.2-.6.6-.6 1.1M8 12h.01', bg: '#f4b400' },
-  };
 
   // ── propose-a-new-time ──
   const allProps = Array.isArray(occ.proposals) ? occ.proposals : [];
@@ -72,42 +69,42 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
   const doDelete = async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(occ); };
 
   return (
-    <div  onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
-      <div  role="dialog" aria-label="Event">
-        <div >
+    <div className="cal-overlay-scrim" onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
+      <div className="cal-evpop" role="dialog" aria-label="Event">
+        <div className="cal-evpop-top">
           {amOrg ? (
-            <div >
+            <div className="row gap1">
               <IconButton variant="ghost" size="sm" icon="edit" onClick={() => onEdit(occ)} aria-label="Edit" />
               <IconButton variant="ghost" size="sm" icon="trash" onClick={doDelete} aria-label="Delete" />
             </div>
-          ) : <span >{amGuest ? 'Invitation' : 'Event'}</span>}
+          ) : <span className="muted">{amGuest ? 'Invitation' : 'Event'}</span>}
           <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
         </div>
 
-        <div >
-          <div ><span   /><h3>{occ.title || '(no title)'}</h3></div>
-          <div >{dateLabel}<br />{timeLabel}</div>
+        <div className="cal-evpop-body">
+          <div className="cal-evpop-title-row"><span className="cal-evpop-dot" style={{ background: occ.color || '#3b6390' }} /><h3>{occ.title || '(no title)'}</h3></div>
+          <div className="cal-evpop-when muted">{dateLabel}<br />{timeLabel}</div>
 
           {canJoin ? (
-            <Button size="sm" variant="accent" icon="video"  onClick={() => { openMeeting(occ.id); onClose(); }}>{occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
+            <Button size="sm" variant="accent" icon="video" onClick={() => { openMeeting(occ.id); onClose(); }}>{occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
           ) : ended ? (
-            <div >{occ.ended_reason === 'not_started'
+            <div className="cal-evpop-note muted">{occ.ended_reason === 'not_started'
               ? 'This meeting wasn’t held in time.'
               : 'This meeting has ended.'}</div>
           ) : mustRespond ? (
-            <div >Respond <b>Yes</b> below to get the join link when it’s time.</div>
+            <div className="cal-evpop-note muted">Respond <b>Yes</b> below to get the join link when it’s time.</div>
           ) : null}
 
           {/* ORGANIZER: pending proposed times → accept (reschedules for everyone) / decline */}
           {amOrg && pendingProps.length ? (
-            <div >
-              <div >Proposed times</div>
-              <div >Open one in the calendar to see it against everyone’s schedule — then accept or decline there.</div>
+            <div className="cal-evpop-block">
+              <div className="strong">Proposed times</div>
+              <div className="muted faint">Open one in the calendar to see it against everyone’s schedule — then accept or decline there.</div>
               {pendingProps.map((p) => (
-                <div  key={p.id}>
-                  <div >
-                    <span >{p.by_name || 'A guest'} proposed</span>
-                    <span >{fmtProp(p)}</span>
+                <div className="cal-evpop-prop-row" key={p.id}>
+                  <div className="col">
+                    <span className="strong">{p.by_name || 'A guest'} proposed</span>
+                    <span className="muted mono">{fmtProp(p)}</span>
                   </div>
                   <Button size="sm" icon="calendar" onClick={() => onViewProposal(occ, p)}>View in calendar</Button>
                 </div>
@@ -117,11 +114,11 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
 
           {/* Going? — only an invited guest responds */}
           {amGuest && !amOrg ? (
-            <div >
-              <span >Going?</span>
-              <div >
+            <div className="cal-evpop-block">
+              <span className="strong">Going?</span>
+              <div className="row gap2 cal-evpop-rsvp">
                 {[['accepted', 'Yes'], ['declined', 'No'], ['maybe', 'Maybe']].map(([st, lbl]) => (
-                  <button type="button" key={st}  onClick={() => onRsvp(occ.id, st)}>{lbl}</button>
+                  <button type="button" key={st} className={`cal-rsvp-btn${myStatus === st ? ' active' : ''}`} onClick={() => onRsvp(occ.id, st)}>{lbl}</button>
                 ))}
               </div>
             </div>
@@ -130,28 +127,28 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
           {/* GUEST: propose a new time → opens the calendar compose directly (pick time + see everyone's
               conflicts in the left panel). No intermediate form. */}
           {canPropose ? (
-            <div >
-              {myPending ? <div >You proposed <b>{fmtProp(myPending)}</b> — waiting for the organizer.</div> : null}
-              <Button size="sm" icon="clock"  onClick={() => onProposeOnCalendar(occ)}>{myPending ? 'Propose a different time' : 'Propose a new time'}</Button>
+            <div className="cal-evpop-block">
+              {myPending ? <div className="muted faint">You proposed <b>{fmtProp(myPending)}</b> — waiting for the organizer.</div> : null}
+              <Button size="sm" icon="clock" onClick={() => onProposeOnCalendar(occ)}>{myPending ? 'Propose a different time' : 'Propose a new time'}</Button>
             </div>
           ) : null}
 
-          {occ.location ? <div ><span >Location</span><span>{occ.location}</span></div> : null}
+          {occ.location ? <div className="cal-evpop-field"><span className="muted faint">Location</span><span>{occ.location}</span></div> : null}
 
           {attendees.length ? (
-            <div >
-              <div >{attendees.length} guest{attendees.length > 1 ? 's' : ''}{(counts.accepted || counts.declined || counts.maybe) ? ` · ${counts.accepted || 0} yes${counts.declined ? ` · ${counts.declined} no` : ''}${counts.maybe ? ` · ${counts.maybe} maybe` : ''}` : ''}</div>
+            <div className="cal-evpop-block">
+              <div className="muted faint">{attendees.length} guest{attendees.length > 1 ? 's' : ''}{(counts.accepted || counts.declined || counts.maybe) ? ` · ${counts.accepted || 0} yes${counts.declined ? ` · ${counts.declined} no` : ''}${counts.maybe ? ` · ${counts.maybe} maybe` : ''}` : ''}</div>
               {attendees.map((a) => {
-                const b = BADGE[statusOf(a)];
+                const ico = BADGE_ICON[statusOf(a)];
                 return (
-                  <div  key={a.id}>
-                    <span >
+                  <div className="cal-evpop-guest" key={a.id}>
+                    <span className="cal-evpop-guest-av">
                       <UserAvatar user={{ id: a.id, name: a.name, email: a.email, avatar: (byId.get(a.id) || {}).avatar }} size={24} />
-                      {b ? <span  ><></></span> : null}
+                      {ico ? <span className={`cal-evpop-guest-badge cal-evpop-guest-badge--${statusOf(a)}`} /> : null}
                     </span>
-                    <span >
-                      <span >{a.name || a.email || 'Member'}{a.id === me ? ' (you)' : ''}</span>
-                      <span >{a.role === 'organizer' ? 'Organizer' : (a.role === 'required' ? 'Required' : 'Optional')}</span>
+                    <span className="col">
+                      <span className="cal-evpop-guest-name">{a.name || a.email || 'Member'}{a.id === me ? ' (you)' : ''}</span>
+                      <span className="muted faint">{a.role === 'organizer' ? 'Organizer' : (a.role === 'required' ? 'Required' : 'Optional')}</span>
                     </span>
                   </div>
                 );
@@ -159,11 +156,11 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
             </div>
           ) : null}
 
-          {occ.description ? <div ><span >Notes</span><span >{occ.description}</span></div> : null}
+          {occ.description ? <div className="cal-evpop-field"><span className="muted faint">Notes</span><span className="cal-evpop-desc">{occ.description}</span></div> : null}
           {Array.isArray(occ.notifications) && occ.notifications.length ? (
-            <div ><span >Reminder</span><span>{occ.notifications.map((n) => `${n.minutes} min before`).join(' · ')}</span></div>
+            <div className="cal-evpop-field"><span className="muted faint">Reminder</span><span>{occ.notifications.map((n) => `${n.minutes} min before`).join(' · ')}</span></div>
           ) : null}
-          {(occ.organizer || {}).name ? <div ><span >Calendar</span><span>{occ.organizer.name}</span></div> : null}
+          {(occ.organizer || {}).name ? <div className="cal-evpop-field"><span className="muted faint">Calendar</span><span>{occ.organizer.name}</span></div> : null}
         </div>
       </div>
     </div>

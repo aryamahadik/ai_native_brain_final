@@ -1,5 +1,6 @@
 'use client';
 
+import { Icon } from '@/components/atmos-ui';
 
 const ROUTE_META = {
   chit_chat: { label: 'Chit-chat', kind: 'thought', tagKind: 'muted' },
@@ -13,32 +14,21 @@ const TOOL_LABEL = {
   web_search: 'web search',
 };
 
-// Sprite icon per lane where the meaning matches a sprite id; the KG/atmos mark
-// has no clean sprite equivalent, so it keeps a refined bespoke orbit glyph.
+// Sprite icon per lane where the meaning maps cleanly onto the shared atmos-ui sprite set.
 const KIND_SPRITE = {
-  thought: 'i-spark',
-  web: 'i-globe',
-  records: 'i-db',
-  check: 'i-check',
+  thought: 'spark',
+  web: 'globe',
+  records: 'db',
+  check: 'check',
+  atmos: 'target',
 };
 
-function Icon({ kind, status }) {
-  const cls = `tl-icon tl-icon--${kind} tl-icon--${status || 'idle'}`;
-  if (status === 'running') return <span  />;
-
-  if (kind === 'atmos') {
-    return (
-      <span >
-        <></>
-      </span>
-    );
-  }
-
-  const spriteId = KIND_SPRITE[kind];
-  if (!spriteId) return <span  />;
+function RouteIcon({ kind, status }) {
+  if (status === 'running') return <span className="tspin" style={{ width: 13, height: 13 }} aria-hidden="true" />;
+  const spriteId = KIND_SPRITE[kind] || 'dots';
   return (
-    <span >
-      <></>
+    <span className="tstep__dot" style={{ position: 'static' }}>
+      <Icon name={spriteId} size={14} />
     </span>
   );
 }
@@ -46,17 +36,17 @@ function Icon({ kind, status }) {
 function ConnectBanner({ prompts, onSkip, isPaused }) {
   if (!prompts || prompts.length === 0) return null;
   return (
-    <div >
-      <div >
-        <div >{isPaused ? 'Investigation paused — integrations required' : 'Some integrations not connected'}</div>
-        <div >Connect to search these, or skip to continue with available data.</div>
-        <div >
+    <div className="ro ro-filters" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
+      <div>
+        <div className="tstep__name">{isPaused ? 'Investigation paused — integrations required' : 'Some integrations not connected'}</div>
+        <div className="tstep__detail">Connect to search these, or skip to continue with available data.</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
           {prompts.map((p, i) => (
-            <span key={i} >{p.name}{p.reason && <span >{p.reason}</span>}</span>
+            <span key={i} className="tcode">{p.name}{p.reason && <span className="tstep__tool" style={{ marginLeft: 4 }}>{p.reason}</span>}</span>
           ))}
         </div>
       </div>
-      {onSkip && <button  onClick={onSkip}>Skip &amp; continue</button>}
+      {onSkip && <button type="button" className="cite" onClick={onSkip}>Skip &amp; continue</button>}
     </div>
   );
 }
@@ -72,27 +62,27 @@ export default function Timeline({ cotText = '', cotStreaming = false, routeInfo
   const hasAnything = cotText || routeInfo;
 
   return (
-    <div >
+    <div className="trace__body" data-tracebody>
       <ConnectBanner prompts={connectPrompts} onSkip={onSkipConnects} isPaused={isPaused} />
 
       {!hasAnything ? (
-        <div >
-          <div ><Icon kind="thought" status="running" /></div>
-          <div ><div ><span >Thinking…</span></div></div>
+        <div className="tstep tstep--run tstep--reason" data-step>
+          <div className="tstep__rail"><span className="tstep__dot"><RouteIcon kind="thought" status="running" /></span></div>
+          <div className="tstep__body"><div className="tstep__top"><span className="tstep__name">Thinking…</span></div></div>
         </div>
       ) : (
         <>
           {cotText && (
-            <div >
-              <div >
-                <Icon kind="thought" status={cotStreaming ? 'running' : 'done'} />
-                {routeInfo && <span  />}
+            <div className="tstep tstep--reason" data-step>
+              <div className="tstep__rail">
+                <span className="tstep__dot"><RouteIcon kind="thought" status={cotStreaming ? 'running' : 'done'} /></span>
+                {routeInfo && <span className="tstep__line" />}
               </div>
-              <div >
-                <div ><span >Chain of thought</span></div>
+              <div className="tstep__body">
+                <div className="tstep__top"><span className="tstep__name">Chain of thought</span></div>
                 {lines.length > 0 && (
-                  <div >
-                    {lines.map((l, i) => <p key={i} >{l}</p>)}
+                  <div className="tstep__detail">
+                    {lines.map((l, i) => <p key={i} style={{ margin: '2px 0' }}>{l}</p>)}
                   </div>
                 )}
               </div>
@@ -102,22 +92,22 @@ export default function Timeline({ cotText = '', cotStreaming = false, routeInfo
           {routeInfo && (() => {
             const meta = ROUTE_META[routeInfo.route] || { label: routeInfo.route, kind: 'thought', tagKind: 'muted' };
             return (
-              <div >
-                <div ><Icon kind={meta.kind} status="done" /></div>
-                <div >
-                  <div >
-                    <span >Route — {meta.label}</span>
+              <div className="tstep tstep--done" data-step>
+                <div className="tstep__rail"><span className="tstep__dot"><RouteIcon kind={meta.kind} status="done" /></span></div>
+                <div className="tstep__body">
+                  <div className="tstep__top">
+                    <span className="tstep__name">Route — {meta.label}</span>
                     {(routeInfo.tools || []).map((t) => (
-                      <span key={t} >{TOOL_LABEL[t] || t}</span>
+                      <span key={t} className="tbadge tbadge--muted">{TOOL_LABEL[t] || t}</span>
                     ))}
-                    {(routeInfo.tools || []).length === 0 && <span >no tools</span>}
+                    {(routeInfo.tools || []).length === 0 && <span className="tbadge tbadge--muted">no tools</span>}
                   </div>
                   {(routeInfo.integrations || []).length > 0 && (
-                    <div >
-                      {routeInfo.integrations.map((s) => <span key={s} >{s}</span>)}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                      {routeInfo.integrations.map((s) => <span key={s} className="tcode">{s}</span>)}
                     </div>
                   )}
-                  {routeInfo.reason && <div >{routeInfo.reason}</div>}
+                  {routeInfo.reason && <div className="tstep__detail">{routeInfo.reason}</div>}
                 </div>
               </div>
             );

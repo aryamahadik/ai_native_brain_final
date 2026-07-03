@@ -6,7 +6,7 @@
    people (passed in), so adding someone shows their calendar AND invites them. start/end are CONTROLLED
    by CalendarPage so the main grid can draw + drive the proposed slot. */
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Select, Button, IconButton } from '@/components/atmos-ui';
+import { Select, Button, IconButton, Icon } from '@/components/atmos-ui';
 import Avatar from '@/lib/avatars';
 import { confirmDialog } from '@/lib/notify';
 import { openMeeting } from '@/lib/meetingsApi';
@@ -32,22 +32,29 @@ function DateField({ value, onChange }) {
   const cells = Array.from({ length: 42 }, (_, i) => new Date(y, m, 1 - first + i));
   const today = new Date();
   return (
-    <div  ref={ref}>
-      <button type="button"  onClick={() => setOpen((o) => !o)}>{label}</button>
+    <div className="cal-datefield" ref={ref}>
+      <button type="button" className="cal-pillbtn cal-sched-date" onClick={() => setOpen((o) => !o)}>
+        {label}<Icon name="chevDown" size={12} />
+      </button>
       {open ? (
-        <div  role="dialog">
-          <div >
-            <button type="button"  onClick={() => setView(addMonths(view, -1))} aria-label="Previous month"><></></button>
-            <span >{MONTHS[m]} {y}</span>
-            <button type="button"  onClick={() => setView(addMonths(view, 1))} aria-label="Next month"><></></button>
+        <div className="cal-pop cal-datefield-pop" role="dialog">
+          <div className="row between center cal-mini-hd">
+            <button type="button" className="cal-iconbtn cal-mini-arrow" onClick={() => setView(addMonths(view, -1))} aria-label="Previous month"><Icon name="chevLeft" size={13} /></button>
+            <span className="cal-mini-title">{MONTHS[m]} {y}</span>
+            <button type="button" className="cal-iconbtn cal-mini-arrow" onClick={() => setView(addMonths(view, 1))} aria-label="Next month"><Icon name="chevRight" size={13} /></button>
           </div>
-          <div >{WEEKDAYS.map((d) => <span key={d}>{d[0]}</span>)}</div>
-          <div >
-            {cells.map((d, i) => (
-              <button type="button" key={i}
-                
-                onClick={() => { onChange(d); setOpen(false); }}>{d.getDate()}</button>
-            ))}
+          <div className="cal-mini-dow">{WEEKDAYS.map((d) => <span key={d}>{d[0]}</span>)}</div>
+          <div className="cal-mini-grid">
+            {cells.map((d, i) => {
+              const cls = ['cal-mini-cell'];
+              if (d.getMonth() !== m) cls.push('out');
+              if (value && sameDay(d, value)) cls.push('sel');
+              if (sameDay(d, today)) cls.push('today');
+              return (
+                <button type="button" key={i} className={cls.join(' ')}
+                  onClick={() => { onChange(d); setOpen(false); }}>{d.getDate()}</button>
+              );
+            })}
           </div>
         </div>
       ) : null}
@@ -72,18 +79,6 @@ function minutesToUnit(min) {
 }
 const timeVal = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 function setTimeOn(d, hhmm) { const [h, mn] = hhmm.split(':').map(Number); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, mn); }
-
-const I = {
-  clock: <><circle cx="10" cy="10" r="7.2" /><path d="M10 5.8V10l3 2" /></>,
-  pin: <><path d="M10 18s6-5.3 6-10A6 6 0 0 0 4 8c0 4.7 6 10 6 10Z" /><circle cx="10" cy="8" r="2.2" /></>,
-  bell: <><path d="M5.5 8a4.5 4.5 0 0 1 9 0c0 4 1.7 5.2 1.7 5.2H3.8S5.5 12 5.5 8Z" /><path d="M8.4 16a1.8 1.8 0 0 0 3.2 0" /></>,
-  align: <><path d="M3.5 6h13M3.5 10h13M3.5 14h9" /></>,
-  cam: <><rect x="3" y="6" width="9.5" height="8" rx="1.6" /><path d="M12.5 9l4-2.2v6.4l-4-2.2Z" /></>,
-  palette: <><circle cx="10" cy="10" r="7" /><circle cx="7" cy="8" r="0.9" fill="currentColor" stroke="none" /><circle cx="10.5" cy="6.6" r="0.9" fill="currentColor" stroke="none" /><circle cx="13.3" cy="9" r="0.9" fill="currentColor" stroke="none" /></>,
-};
-function Ico({ k }) {
-  return <></>;
-}
 
 export default function InlineScheduler({
   draft, start, end, onTime, people, me, allEvents, initiativeOpts, members, myId, onRsvp, onSave, onCancel, onDelete, saving,
@@ -167,67 +162,70 @@ export default function InlineScheduler({
     // build the attendee list: organizer first, then guests (deduped), with avatar + RSVP badge
     const org = ev.organizer && ev.organizer.id ? ev.organizer : null;
     const seen = new Set();
-    const attendees = [];
-    if (org) { attendees.push({ id: String(org.id), name: org.name || org.email, email: org.email, role: 'organizer' }); seen.add(String(org.id)); }
+    const evAttendees = [];
+    if (org) { evAttendees.push({ id: String(org.id), name: org.name || org.email, email: org.email, role: 'organizer' }); seen.add(String(org.id)); }
     (Array.isArray(ev.guests) ? ev.guests : []).forEach((g) => {
       const uid = String(g.user_id || '');
       if (!uid || seen.has(uid)) return;
       seen.add(uid);
-      attendees.push({ id: uid, name: g.name || (byId.get(uid) || {}).name || g.email, email: g.email || (byId.get(uid) || {}).email, role: g.role === 'required' ? 'required' : 'guest' });
+      evAttendees.push({ id: uid, name: g.name || (byId.get(uid) || {}).name || g.email, email: g.email || (byId.get(uid) || {}).email, role: g.role === 'required' ? 'required' : 'guest' });
     });
     const statusOf = (a) => (a.role === 'organizer' ? 'accepted' : (rsvps[a.id] || 'pending'));
-    const yes = attendees.filter((a) => statusOf(a) === 'accepted').length;
-    const no = attendees.filter((a) => statusOf(a) === 'declined').length;
-    const maybe = attendees.filter((a) => statusOf(a) === 'maybe').length;
-    const badge = (st) => ({
-      accepted: { d: 'M4 8.5l2.5 2.5L12 5', bg: '#0b8043' },
-      declined: { d: 'M5 5l6 6M11 5l-6 6', bg: '#d93025' },
-      maybe: { d: 'M6 6a2 2 0 1 1 2.6 1.9c-.6.2-.6.6-.6 1.1M8 12h.01', bg: '#f4b400' },
+    const yes = evAttendees.filter((a) => statusOf(a) === 'accepted').length;
+    const no = evAttendees.filter((a) => statusOf(a) === 'declined').length;
+    const maybe = evAttendees.filter((a) => statusOf(a) === 'maybe').length;
+    const badgeCls = (st) => ({
+      accepted: 'cal-rsvp-badge--yes',
+      declined: 'cal-rsvp-badge--no',
+      maybe: 'cal-rsvp-badge--maybe',
     }[st]);
+    const badgeIcon = (st) => ({ accepted: 'check', declined: 'x', maybe: 'clock' }[st]);
 
     return (
-      <div >
-        <div >
-          <span >{rsvpMode ? 'Invitation' : 'Event details'}</span>
+      <div className="cal-sched cal-sched--detail">
+        <div className="cal-sched-top">
+          <span className="cal-sched-kind">{rsvpMode ? 'Invitation' : 'Event details'}</span>
           <Button variant="ghost" size="sm" onClick={onCancel}>Close</Button>
         </div>
-        <div ><span   />{ev.title || '(no title)'}</div>
-        <div >{dateLabel}<br />{timeLabel}</div>
+        <div className="cal-detail-title"><span className="cal-detail-dot" style={{ background: ev.color || EVENT_COLORS[0].hex }} />{ev.title || '(no title)'}</div>
+        <div className="cal-detail-when muted">{dateLabel}<br />{timeLabel}</div>
 
         {ev.is_meeting ? (
-          <Button size="sm" variant="accent" icon="video"  onClick={() => openMeeting(ev.id)}>{ev.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
+          <Button size="sm" variant="accent" icon="video" onClick={() => openMeeting(ev.id)}>{ev.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
         ) : null}
 
         {/* Going? — only when YOU are an invited guest */}
         {rsvpMode ? (
-          <div >
-            <span >Going?</span>
-            <div >
+          <div className="cal-rsvp-row">
+            <span className="muted faint">Going?</span>
+            <div className="row gap1">
               {[['accepted', 'Yes'], ['declined', 'No'], ['maybe', 'Maybe']].map(([st, lbl]) => (
-                <button type="button" key={st} 
+                <button type="button" key={st}
+                  className={`chip cal-rsvp-opt${myStatus === st ? ' cal-rsvp-opt--active' : ''}`}
                   onClick={() => onRsvp && onRsvp(ev.id, st)}>{lbl}</button>
               ))}
             </div>
           </div>
         ) : null}
 
-        {ev.location ? <div ><span >Location</span><span>{ev.location}</span></div> : null}
+        {ev.location ? <div className="cal-detail-field"><span className="muted faint">Location</span><span>{ev.location}</span></div> : null}
 
-        {attendees.length ? (
-          <div >
-            <div >{attendees.length} guest{attendees.length > 1 ? 's' : ''}{(yes || no || maybe) ? ` · ${yes} yes${no ? ` · ${no} no` : ''}${maybe ? ` · ${maybe} maybe` : ''}` : ''}</div>
-            {attendees.map((a) => {
+        {evAttendees.length ? (
+          <div className="cal-detail-guests">
+            <div className="muted faint cal-detail-guests-hd">
+              {evAttendees.length} guest{evAttendees.length > 1 ? 's' : ''}{(yes || no || maybe) ? ` · ${yes} yes${no ? ` · ${no} no` : ''}${maybe ? ` · ${maybe} maybe` : ''}` : ''}
+            </div>
+            {evAttendees.map((a) => {
               const st = statusOf(a);
-              const b = badge(st);
               return (
-                <div  key={a.id}>
-                  <span >
+                <div className="cal-detail-guest-row" key={a.id}>
+                  <span className="cal-detail-guest-av">
                     <Avatar id={(byId.get(a.id) || {}).avatar} seed={a.email || a.id} size={24} />
-                    {b ? <span  ><></></span> : null}
+                    {st !== 'pending' ? <span className={`cal-rsvp-badge ${badgeCls(st)}`}><Icon name={badgeIcon(st)} size={9} /></span> : null}
                   </span>
-                  <span >
-                    <span >{a.name || a.email || 'Member'}{a.id === String(myId) ? ' (you)' : ''}</span>
-                    <span >{a.role === 'organizer' ? 'Organizer' : (a.role === 'required' ? 'Required' : 'Optional')}</span>
+                  <span className="cal-detail-guest-info">
+                    <span className="cal-detail-guest-nm">{a.name || a.email || 'Member'}{a.id === String(myId) ? ' (you)' : ''}</span>
+                    <span className="muted faint">{a.role === 'organizer' ? 'Organizer' : (a.role === 'required' ? 'Required' : 'Optional')}</span>
                   </span>
                 </div>
               );
@@ -235,128 +233,131 @@ export default function InlineScheduler({
           </div>
         ) : null}
 
-        {ev.description ? <div ><span >Notes</span><span >{ev.description}</span></div> : null}
-        {!rsvpMode ? <div >This is <b>{ownerName}</b>’s event — view only.</div> : null}
+        {ev.description ? <div className="cal-detail-field"><span className="muted faint">Notes</span><span className="cal-detail-desc">{ev.description}</span></div> : null}
+        {!rsvpMode ? <div className="muted faint cal-detail-owner">This is <b>{ownerName}</b>'s event — view only.</div> : null}
       </div>
     );
   }
 
   return (
-    <div >
-      <div >
-        <span >{isNew ? (isMeeting ? 'New meeting' : 'New event') : 'Edit event'}</span>
+    <div className="cal-sched">
+      <div className="cal-sched-top">
+        <span className="cal-sched-kind">{isNew ? (isMeeting ? 'New meeting' : 'New event') : 'Edit event'}</span>
       </div>
 
-      <input ref={titleRef}  placeholder="Add title" value={title}
+      <input ref={titleRef} className="cal-sched-title" placeholder="Add title" value={title}
         onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onSave(buildPayload()); }} />
 
-      <div >
-        <span   />
-        <div >
+      <div className="cal-sched-field">
+        <span className="cal-sched-accent" style={{ background: color }} />
+        <div className="cal-sched-when">
           <DateField value={start} onChange={changeStartDate} />
           {!allDay ? (
-            <div >
-              <Select sm  value={timeVal(start)} onChange={changeStartTime} options={TIME_OPTS} aria-label="Start time" />
-              <span >to</span>
-              <Select sm  value={timeVal(end)} onChange={changeEndTime} options={TIME_OPTS} aria-label="End time" />
+            <div className="cal-sched-times">
+              <Select sm value={timeVal(start)} onChange={changeStartTime} options={TIME_OPTS} aria-label="Start time" />
+              <span className="cal-when-to">to</span>
+              <Select sm value={timeVal(end)} onChange={changeEndTime} options={TIME_OPTS} aria-label="End time" />
             </div>
           ) : null}
         </div>
       </div>
-      <div >
-        <label ><input type="checkbox" checked={allDay} onChange={(e) => setAllDayFlag(e.target.checked)} /><span>All day</span></label>
-        <Select sm  value={recurrence} onChange={setRecurrence} options={REPEAT_OPTS} aria-label="Repeat" />
+      <div className="cal-sched-opts">
+        <label className="cal-check"><input type="checkbox" checked={allDay} onChange={(e) => setAllDayFlag(e.target.checked)} /><span>All day</span></label>
+        <Select sm className="cal-grow-dd" value={recurrence} onChange={setRecurrence} options={REPEAT_OPTS} aria-label="Repeat" />
       </div>
 
       {/* AI SUGGESTED TIMES — right after the "Meet with" people (only once you've added someone) */}
       {(people || []).length > 0 ? (
-        <div >
+        <div className="cal-sched-avail">
           <AvailabilityPanel attendees={attendees} allEvents={allEvents} excludeEventId={ev.id}
             start={start} end={end} onPickSlot={(s, e) => onTime(s, e)} compact />
         </div>
       ) : null}
 
       {moreShown ? (
-      <>
-      <div  />
+        <>
+          <div className="cal-sched-div" />
 
-      {/* video meeting */}
-      <div >
-        <Ico k="cam" />
-        <div >
-          <label ><input type="checkbox" checked={isMeeting} onChange={(e) => setIsMeeting(e.target.checked)} /><span>Video meeting</span></label>
-          {isMeeting ? (
-            <div >
-              {!isNew ? (
-                <Button size="sm" variant="accent" icon="video"  onClick={() => openMeeting(ev.id)}>Join meeting now</Button>
+          {/* video meeting */}
+          <div className="cal-sched-field">
+            <Icon name="video" size={16} className="cal-sched-ico" />
+            <div className="cal-sched-field-body">
+              <label className="cal-check"><input type="checkbox" checked={isMeeting} onChange={(e) => setIsMeeting(e.target.checked)} /><span>Video meeting</span></label>
+              {isMeeting ? (
+                <div className="cal-meeting-sub">
+                  {!isNew ? (
+                    <Button size="sm" variant="accent" icon="video" onClick={() => openMeeting(ev.id)}>Join meeting now</Button>
+                  ) : null}
+                  <div className="cal-meeting-init">
+                    <span className="muted faint">Initiative</span>
+                    <Select sm value={initiativeId || ''} onChange={setInitiativeId}
+                      options={[{ value: '', label: 'None — anyone in workspace can join' }, ...(initiativeOpts || [])]} aria-label="Link an initiative" />
+                  </div>
+                  {initiativeId ? <div className="muted faint cal-meeting-hint">The initiative's owner/assignee is added as a <b>required</b> guest; the transcript stays private to attendees.</div> : null}
+                </div>
               ) : null}
-              <div >
-                <span >Initiative</span>
-                <Select sm  value={initiativeId || ''} onChange={setInitiativeId}
-                  options={[{ value: '', label: 'None — anyone in workspace can join' }, ...(initiativeOpts || [])]} aria-label="Link an initiative" />
-              </div>
-              {initiativeId ? <div >The initiative’s owner/assignee is added as a <b>required</b> guest; the transcript stays private to attendees.</div> : null}
             </div>
-          ) : null}
-        </div>
-      </div>
-
-      <div  />
-
-      <div >
-        <Ico k="pin" />
-        <input  placeholder="Add location" value={location} onChange={(e) => setLocation(e.target.value)} />
-      </div>
-
-      <div >
-        <Ico k="palette" />
-        <div >
-          <div  ref={colorRef}>
-            <button type="button"  onClick={() => setColorOpen((o) => !o)}><span   />{colorName}</button>
-            {colorOpen ? (
-              <div  role="menu">
-                {EVENT_COLORS.map((c) => (
-                  <button type="button" key={c.hex}  title={c.name}  onClick={() => { setColor(c.hex); setColorOpen(false); }} aria-label={c.name}>
-                    {c.hex === color ? <></> : null}
-                  </button>
-                ))}
-              </div>
-            ) : null}
           </div>
-          <Select sm  value={busy} onChange={setBusy} options={BUSY_OPTS} aria-label="Busy or free" />
-        </div>
-      </div>
 
-      <div >
-        <Ico k="bell" />
-        <div >
-          {notifs.map((n, i) => (
-            <div  key={i}>
-              <input  type="number" min="0" value={n.n} onChange={(e) => patchNotif(i, { n: Math.max(0, Number(e.target.value) || 0) })} />
-              <Select sm  value={n.unit} onChange={(v) => patchNotif(i, { unit: v })} options={NOTIF_UNIT} aria-label="Notification unit" />
-              <span >before</span>
-              <button type="button"  onClick={() => setNotifs(notifs.filter((_, j) => j !== i))} aria-label="Remove">×</button>
+          <div className="cal-sched-div" />
+
+          <div className="cal-sched-field">
+            <Icon name="link" size={16} className="cal-sched-ico" />
+            <input className="cal-loc-input" placeholder="Add location" value={location} onChange={(e) => setLocation(e.target.value)} />
+          </div>
+
+          <div className="cal-sched-field">
+            <Icon name="grid" size={16} className="cal-sched-ico" />
+            <div className="cal-sched-field-body row gap2">
+              <div className="cal-colordd" ref={colorRef}>
+                <button type="button" className="cal-pillbtn" onClick={() => setColorOpen((o) => !o)}>
+                  <span className="cal-color-sw" style={{ background: color }} />{colorName}
+                </button>
+                {colorOpen ? (
+                  <div className="cal-pop cal-color-pop" role="menu">
+                    {EVENT_COLORS.map((c) => (
+                      <button type="button" key={c.hex} className="cal-color-opt" title={c.name} style={{ background: c.hex }}
+                        onClick={() => { setColor(c.hex); setColorOpen(false); }} aria-label={c.name}>
+                        {c.hex === color ? <Icon name="check" size={12} /> : null}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              <Select sm value={busy} onChange={setBusy} options={BUSY_OPTS} aria-label="Busy or free" />
             </div>
-          ))}
-          <Button variant="ghost" size="sm" icon="plus"  onClick={addNotif}>Add notification</Button>
-        </div>
-      </div>
+          </div>
 
-      <div >
-        <Ico k="align" />
-        <textarea  placeholder="Add description" value={description} onChange={(e) => setDescription(e.target.value)} />
-      </div>
-      </>
+          <div className="cal-sched-field">
+            <Icon name="bell" size={16} className="cal-sched-ico" />
+            <div className="cal-sched-field-body">
+              {notifs.map((n, i) => (
+                <div className="row gap1 center cal-notif-row" key={i}>
+                  <input className="cal-notif-n" type="number" min="0" value={n.n} onChange={(e) => patchNotif(i, { n: Math.max(0, Number(e.target.value) || 0) })} />
+                  <Select sm value={n.unit} onChange={(v) => patchNotif(i, { unit: v })} options={NOTIF_UNIT} aria-label="Notification unit" />
+                  <span className="muted faint">before</span>
+                  <button type="button" className="cal-mw-x" onClick={() => setNotifs(notifs.filter((_, j) => j !== i))} aria-label="Remove"><Icon name="x" size={12} /></button>
+                </div>
+              ))}
+              <Button variant="ghost" size="sm" icon="plus" onClick={addNotif}>Add notification</Button>
+            </div>
+          </div>
+
+          <div className="cal-sched-field cal-field--top">
+            <Icon name="file" size={16} className="cal-sched-ico" />
+            <textarea className="cal-desc" placeholder="Add description" value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+        </>
       ) : (
-        <Button variant="ghost" size="sm" iconRight="chevDown"  onClick={() => setShowMore(true)}>More options</Button>
+        <Button variant="ghost" size="sm" iconRight="chevDown" className="cal-morebtn" onClick={() => setShowMore(true)}>More options</Button>
       )}
 
       {/* actions at the BOTTOM of the panel (sticky so Save is always reachable) */}
-      <div >
+      <div className="cal-sched-footer">
         {!isNew && onDelete ? (
           <Button variant="danger" size="sm" onClick={async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(); }}>Delete</Button>
         ) : null}
-        <span  />
+        <span className="cal-sched-footer-sp" />
         <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
         <Button variant="primary" size="sm" onClick={() => onSave(buildPayload())} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
       </div>

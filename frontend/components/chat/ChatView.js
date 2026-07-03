@@ -11,9 +11,9 @@ import { RjrTimeline, RjrDetails } from '@/components/Investigation';
 import { VizPanel } from '@/components/InvestigationViz';
 // atmos-ui — re-skin presentation onto the shared design system (Path A: data/logic UNCHANGED,
 // only markup + which components render). The whole view is scoped under `.atmos-ui` (see the root
-// <main> below), and discrete presentational surfaces (avatar, file badges, icon buttons, primary
-// CTA, empty-state, eyebrows, mono instruments) compose from atmos-ui.
-import { Avatar, FileBadge, Icon, EmptyState, BrandLogo } from '@/components/atmos-ui';
+// <div> in ChatWorkspace), and discrete presentational surfaces (avatar, file badges, icon buttons,
+// primary CTA, empty-state, eyebrows, mono instruments) compose from atmos-ui.
+import { IconButton, Icon } from '@/components/atmos-ui';
 
 function fmtThought(ms) {
   const s = Math.max(1, Math.round((ms || 0) / 1000));
@@ -30,33 +30,26 @@ function inlineBold(text) {
   });
 }
 
+const favicon = (dom) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dom || '')}&sz=64`;
+
 // A website logo (favicon) with a graceful globe fallback if the favicon 404s.
 function Favicon({ src, domain }) {
   const [bad, setBad] = useState(false);
-  if (!src || bad) {
+  const url = src || (domain ? favicon(domain) : null);
+  if (!url || bad) {
     return (
-      <span  aria-hidden="true">
-        <></>
+      <span className="ro-fav ro-fav--fallback" aria-hidden="true">
+        <Icon name="globe" size={12} />
       </span>
     );
   }
-  return <></>;
+  return <img className="ro-fav" src={url} alt="" loading="lazy" onError={() => setBad(true)} />;
 }
 
 // ── Message action toolbar (copy · like · dislike · regenerate · sources) ─────
-const ACT_ICONS = {
-  copy: <><rect x="5.3" y="5.3" width="8" height="8" rx="1.6" /><path d="M3.2 10.7V3.4A.8.8 0 0 1 4 2.6h7.3" /></>,
-  check: <path d="m3.4 8.3 3 3 6.2-6.4" />,
-  up: <><path d="M4.6 7.2h-1A1.1 1.1 0 0 0 2.5 8.3v4.1a1.1 1.1 0 0 0 1.1 1.1h1z" /><path d="M4.6 7.2 8 2.4c1 0 1.8.8 1.6 1.9L9.2 6.6h3.2c.9 0 1.6.8 1.4 1.7l-.9 4.1a1.4 1.4 0 0 1-1.4 1.1H4.6z" /></>,
-  down: <><path d="M4.6 8.8h-1A1.1 1.1 0 0 1 2.5 7.7V3.6a1.1 1.1 0 0 1 1.1-1.1h1z" /><path d="M4.6 8.8 8 13.6c1 0 1.8-.8 1.6-1.9L9.2 9.4h3.2c.9 0 1.6-.8 1.4-1.7l-.9-4.1A1.4 1.4 0 0 0 11.5 2.5H4.6z" /></>,
-  regen: <><path d="M13.2 7.6a5.2 5.2 0 1 1-1.4-3.5" /><path d="M13.4 1.8v3h-3" /></>,
-  edit: <><path d="M9.4 2.9 13 6.5l-7 7H2.5V10z" /><path d="M8.4 3.9 12 7.5" /></>,
-  initiative: <><path d="M4 14V2.4" /><path d="M4 3.4h8l-2 2.3 2 2.3H4" /></>,
-};
+const ACT_ICON_NAME = { copy: 'copy', check: 'check', up: 'arrowUp', down: 'arrowDn', regen: 'refresh', edit: 'edit', initiative: 'star' };
 function ActIcon({ k }) {
-  return (
-    <></>
-  );
+  return <Icon name={ACT_ICON_NAME[k] || 'dots'} size={14} />;
 }
 
 // Aggregate the web sources a turn surfaced (dedup by url), for the "N sources" pill.
@@ -84,10 +77,10 @@ function SourcesPill({ sources, onToggle, active }) {
   const favs = []; const seen = new Set();
   for (const s of sources) { const d = s.domain || s.url; if (d && !seen.has(d)) { seen.add(d); favs.push(s); } if (favs.length >= 3) break; }
   return (
-    <button type="button"  aria-pressed={active}
+    <button type="button" className={`btn btn--ghost btn--sm chip${active ? ' chip--active' : ''}`} aria-pressed={active}
       onClick={() => onToggle && onToggle()} title={active ? 'Hide sources' : 'View sources'}>
-      <span >{favs.map((s, i) => <Favicon key={i} src={s.favicon} domain={s.domain} />)}</span>
-      <span >{sources.length} sources</span>
+      <span className="row gap1" style={{ display: 'inline-flex' }}>{favs.map((s, i) => <Favicon key={i} src={s.favicon} domain={s.domain} />)}</span>
+      <span>{sources.length} sources</span>
     </button>
   );
 }
@@ -139,32 +132,31 @@ function SourcesPanel({ sources, onClose }) {
   // against THAT ancestor (not the viewport), which pushed the panel's header — and its ✕ — off-screen.
   // Rendering into <body> makes the panel truly viewport-fixed, so the header + ✕ are always visible.
   return createPortal(
-    <aside ref={ref}  role="dialog" aria-label="Sources"
-      >
-      <div 
-        >
-          <span  >Sources</span>
-          <span  >{sources.length}</span>
-          <button type="button"  onClick={close} aria-label="Close sources" title="Close"
-            >
-            <></>
-          </button>
-        </div>
-        <div 
-          >
-          {sources.map((s, i) => (
-            <a key={`${s.url || s.domain}-${i}`} href={s.url} target="_blank" rel="noopener noreferrer" 
-              >
-              <div  >
-                <Favicon src={s.favicon} domain={s.domain} />
-                <span  >{pretty(s.domain) || 'source'}</span>
-                {s.read ? <span  >read</span> : null}
-              </div>
-              <div  >{s.title || pretty(s.domain)}</div>
-              {s.snippet ? <div  >{s.snippet}</div> : null}
-            </a>
-          ))}
-        </div>
+    <aside ref={ref} className="split__rail split__rail--wide" role="dialog" aria-label="Sources"
+      style={{ position: 'fixed', top: topOffset, right: 0, bottom: 0, zIndex: 80, background: 'var(--ground)' }}>
+      <div className="rail-top">
+        <span className="row gap2">
+          <span className="eyebrow">Sources</span>
+          <span className="chip chip--mono">{sources.length}</span>
+        </span>
+        <IconButton size="sm" variant="ghost" onClick={close} aria-label="Close sources" title="Close">
+          <Icon name="x" size={15} />
+        </IconButton>
+      </div>
+      <div className="col gap2" style={{ padding: '10px 14px 24px', overflowY: 'auto' }}>
+        {sources.map((s, i) => (
+          <a key={`${s.url || s.domain}-${i}`} href={s.url} target="_blank" rel="noopener noreferrer" className="tres"
+            style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+            <div className="row gap2" style={{ alignItems: 'center' }}>
+              <Favicon src={s.favicon} domain={s.domain} />
+              <span className="mono faint" style={{ fontSize: 'var(--t-2xs)' }}>{pretty(s.domain) || 'source'}</span>
+              {s.read ? <span className="chip chip--mono">read</span> : null}
+            </div>
+            <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{s.title || pretty(s.domain)}</div>
+            {s.snippet ? <div className="muted" style={{ fontSize: 'var(--t-xs)' }}>{s.snippet}</div> : null}
+          </a>
+        ))}
+      </div>
     </aside>,
     document.body,
   );
@@ -179,12 +171,16 @@ function MessageActions({ copyText, sources, onRegenerate, feedback, onFeedback,
     setCopied(true); setTimeout(() => setCopied(false), 1400);
   };
   return (
-    <div >
-      <button type="button"  title={copied ? 'Copied!' : 'Copy'} onClick={doCopy}><ActIcon k={copied ? 'check' : 'copy'} /></button>
-      <button type="button"  title="Good response" onClick={() => onFeedback(feedback === 'up' ? null : 'up')}><ActIcon k="up" /></button>
-      <button type="button"  title="Bad response" onClick={() => onFeedback(feedback === 'down' ? null : 'down')}><ActIcon k="down" /></button>
-      {onRegenerate ? <button type="button"  title="Regenerate response" onClick={onRegenerate}><ActIcon k="regen" /></button> : null}
-      {onGenerateInitiative ? <button type="button"  title="Generate initiative" onClick={onGenerateInitiative}><ActIcon k="initiative" /><span >Generate initiative</span></button> : null}
+    <div className="msg__actions">
+      <IconButton size="sm" variant="ghost" title={copied ? 'Copied!' : 'Copy'} onClick={doCopy}><ActIcon k={copied ? 'check' : 'copy'} /></IconButton>
+      <IconButton size="sm" variant="ghost" title="Good response" onClick={() => onFeedback(feedback === 'up' ? null : 'up')} className={feedback === 'up' ? 'btn--primary' : ''}><ActIcon k="up" /></IconButton>
+      <IconButton size="sm" variant="ghost" title="Bad response" onClick={() => onFeedback(feedback === 'down' ? null : 'down')} className={feedback === 'down' ? 'btn--danger' : ''}><ActIcon k="down" /></IconButton>
+      {onRegenerate ? <IconButton size="sm" variant="ghost" title="Regenerate response" onClick={onRegenerate}><ActIcon k="regen" /></IconButton> : null}
+      {onGenerateInitiative ? (
+        <button type="button" className="btn btn--ghost btn--sm" title="Generate an initiative from this conversation" onClick={onGenerateInitiative}>
+          <ActIcon k="initiative" /><span>Generate initiative</span>
+        </button>
+      ) : null}
       {sources && sources.length ? <SourcesPill sources={sources} onToggle={() => onToggleSources(sources)} active={sourcesActive} /> : null}
     </div>
   );
@@ -204,14 +200,14 @@ function UserBubble({ m, onEdit, canEdit }) {
   const cancel = () => { setEditing(false); setVal(m.text || ''); };
   if (editing) {
     return (
-      <div >
-        <div >
-          <textarea ref={taRef}  value={val}
+      <div className="msg msg--user">
+        <div className="composer__box" style={{ maxWidth: '90%', marginLeft: 'auto' }}>
+          <textarea ref={taRef} rows={2} value={val}
             onChange={(e) => { setVal(e.target.value); grow(e.target); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') cancel(); }} />
-          <div >
-            <button type="button"  onClick={cancel}>Cancel</button>
-            <button type="button"  onClick={save} disabled={!val.trim()}>Send</button>
+          <div className="row gap2" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={cancel}>Cancel</button>
+            <button type="button" className="btn btn--primary btn--sm" onClick={save} disabled={!val.trim()}>Send</button>
           </div>
         </div>
       </div>
@@ -219,18 +215,18 @@ function UserBubble({ m, onEdit, canEdit }) {
   }
   const atts = Array.isArray(m.attachments) ? m.attachments : [];
   return (
-    <div >
+    <div className="msg msg--user">
       {atts.length ? (
-        <div >
+        <div className="row gap2 wrap" style={{ justifyContent: 'flex-end', marginBottom: 6 }}>
           {atts.map((a, i) => (
             <FileCard key={i} f={{ name: a.name, status: 'ready', tokens: a.tokens, mime: a.mime }} />
           ))}
         </div>
       ) : null}
-      {m.text ? <div >{m.text}</div> : null}
+      {m.text ? <div className="msg__bubble">{m.text}</div> : null}
       {canEdit && m.text ? (
-        <div >
-          <button type="button"  title="Edit message" onClick={() => { setVal(m.text || ''); setEditing(true); }}><ActIcon k="edit" /></button>
+        <div className="msg__actions" style={{ justifyContent: 'flex-end' }}>
+          <IconButton size="sm" variant="ghost" title="Edit message" onClick={() => { setVal(m.text || ''); setEditing(true); }}><ActIcon k="edit" /></IconButton>
         </div>
       ) : null}
     </div>
@@ -244,22 +240,21 @@ function UserBubble({ m, onEdit, canEdit }) {
 function WebSources({ s, running }) {
   const sources = s.sources || [];
   return (
-    <div >
-      <div >
-        {running ? <span  aria-hidden="true" />
-          : <></>}
-        <span >{s.query || s.title}</span>
-        {sources.length ? <span >{sources.length}</span> : null}
+    <div className="ro ro-results">
+      <div className="ro__h">
+        {running ? <span className="tspin" aria-hidden="true" /> : <Icon name="search" size={12} />}
+        <span>{s.query || s.title}</span>
+        {sources.length ? <span className="chip chip--mono" style={{ marginLeft: 'auto' }}>{sources.length}</span> : null}
       </div>
-      {s.error ? <div >Couldn’t search: {s.error}</div> : null}
+      {s.error ? <div className="ro-err__m">Couldn’t search: {s.error}</div> : null}
       {sources.length > 0 ? (
-        <ul >
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {sources.map((src, i) => (
-            <li key={`${src.url || 'src'}-${i}`} >
-              <a href={src.url} target="_blank" rel="noopener noreferrer" >
+            <li key={`${src.url || 'src'}-${i}`}>
+              <a href={src.url} target="_blank" rel="noopener noreferrer" className="ro-result">
                 <Favicon src={src.favicon} domain={src.domain} />
-                <span >{src.title || src.domain}</span>
-                <span >{src.domain}</span>
+                <span className="ro-result__t">{src.title || src.domain}</span>
+                <span className="ro-result__u">{src.domain}</span>
               </a>
             </li>
           ))}
@@ -272,11 +267,11 @@ function WebSources({ s, running }) {
 // One read_page step: the site whose full page was actually READ (favicon + page title).
 function WebRead({ s }) {
   return (
-    <a href={s.url} target="_blank" rel="noopener noreferrer" >
+    <a href={s.url} target="_blank" rel="noopener noreferrer" className="row gap2" style={{ alignItems: 'center' }}>
       <Favicon src={s.favicon} domain={s.domain} />
-      <span >
-        <span >Read {s.domain || 'page'}</span>
-        {s.detail ? <span >{s.detail}</span> : null}
+      <span className="col">
+        <span className="tstep__name">Read {s.domain || 'page'}</span>
+        {s.detail ? <span className="tstep__sub">{s.detail}</span> : null}
       </span>
     </a>
   );
@@ -286,9 +281,9 @@ function WebRead({ s }) {
 function DeepPlan({ s }) {
   const subs = s.subquestions || [];
   return (
-    <ol >
+    <ol className="ro ro-plan">
       {subs.map((q, i) => (
-        <li key={i} ><span >{i + 1}</span><span>{q}</span></li>
+        <li key={i}><span className="mono faint" style={{ marginRight: 6 }}>{i + 1}</span><span>{q}</span></li>
       ))}
     </ol>
   );
@@ -299,52 +294,35 @@ function DeepPlan({ s }) {
 // like the investigation timeline but lightweight. The last step pulses while live.
 // minimal grey line-icons for a timeline step — picked by the step's kind, else its title. Replaces
 // the dot+rail so the timeline reads as clean Claude-style icon rows (no stacked vertical lines).
-const STEP_ICONS = {
-  search: <><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.8-2.8" /></>,
-  doc: <><path d="M4 2.5h4.8L12 5.7V13a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 4 13z" /><path d="M8.6 2.6V6H12" /></>,
-  graph: <><circle cx="4" cy="5" r="1.5" /><circle cx="12" cy="4" r="1.5" /><circle cx="9" cy="12" r="1.5" /><path d="m5.4 5.6 5 4.9M5.6 4.7l4.9-.9" /></>,
-  funnel: <path d="M2.5 3.5h11l-4.2 5v3.6l-2.6 1.3V8.5z" />,
-  count: <path d="M3 13V8.5M7 13V4M11 13v-3" />,
-  list: <><path d="M5.5 4.5h7.5M5.5 8h7.5M5.5 11.5h7.5" /><path d="M2.8 4.5h.01M2.8 8h.01M2.8 11.5h.01" /></>,
-  sparkle: <path d="M8 2.4 9.2 6 12.6 7 9.2 8 8 11.6 6.8 8 3.4 7 6.8 6z" />,
-  check: <path d="m3.5 8.4 3 3 6-6.3" />,
-  terminal: <><rect x="2.2" y="3" width="11.6" height="10" rx="1.3" /><path d="m4.8 6.5 2.2 1.8-2.2 1.8M8.4 10.3h2.8" /></>,
-  download: <><path d="M8 2.5v7.5M5 7l3 3 3-3" /><path d="M3 12.5h10" /></>,
-  folder: <path d="M2.5 4.5h3.4l1.1 1.4h5.5v6a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5z" />,
-  code: <path d="m5.5 5-3 3 3 3M10.5 5l3 3-3 3M9 3.5 7 12.5" />,
-  dot: <circle cx="8" cy="8" r="2.3" />,
-};
 function stepIconKey(s) {
   const k = s.kind || '';
   if (k === 'web_query' || k === 'web_sources') return 'search';
-  if (k === 'web_read') return 'doc';
-  if (k === 'deep_plan') return 'list';
-  if (k === 'deep_finding') return 'sparkle';
+  if (k === 'web_read') return 'file';
+  if (k === 'deep_plan') return 'layers';
+  if (k === 'deep_finding') return 'star';
   if (k === 'deep_round') return 'search';   // a new gap-filling research wave
   if (k === 'deep_reflect') return 'check';  // lead review (sufficiency / gap detection)
   if (k === 'web_factcheck') return 'check';
   // CODEBASE-ANALYSIS steps (Claude-Code-style): show search / file / folder / terminal / graph icons
-  if (k === 'code_clone') return 'download';     // cloning an external GitHub repo
+  if (k === 'code_clone') return 'upload';       // cloning an external GitHub repo
   if (k === 'code_search' || k === 'code_find') return 'search';
-  if (k === 'code_semantic') return 'sparkle';   // meaning-based (embedding) code search
-  if (k === 'code_trace') return 'graph';        // call graph (definitions / callers / callees)
-  if (k === 'code_read') return 'doc';
-  if (k === 'code_list') return 'folder';
-  if (k === 'code_outline') return 'code';
-  if (k === 'code_bash') return 'terminal';
+  if (k === 'code_semantic') return 'star';      // meaning-based (embedding) code search
+  if (k === 'code_trace') return 'share';        // call graph (definitions / callers / callees)
+  if (k === 'code_read') return 'file';
+  if (k === 'code_list') return 'layers';
+  if (k === 'code_outline') return 'grid';
+  if (k === 'code_bash') return 'db';
   const t = (s.title || '').toLowerCase();
-  if (/read|reading|page|source/.test(t)) return 'doc';
-  if (/graph|connect|loading|knowledge/.test(t)) return 'graph';
-  if (/scop|scan|select|filter|funnel/.test(t)) return 'funnel';
-  if (/count|break|retriev|tally|total/.test(t)) return 'count';
+  if (/read|reading|page|source/.test(t)) return 'file';
+  if (/graph|connect|loading|knowledge/.test(t)) return 'share';
+  if (/scop|scan|select|filter|funnel/.test(t)) return 'filter';
+  if (/count|break|retriev|tally|total/.test(t)) return 'chart';
   if (/search|plan|tool|look|integration|composed/.test(t)) return 'search';
-  return 'dot';
+  return 'dots';
 }
 function StepIcon({ s, running }) {
-  if (running) return <span  />;
-  return (
-    <></>
-  );
+  if (running) return <span className="tspin" />;
+  return <Icon name={stepIconKey(s)} size={13} />;
 }
 
 // a small colored dot per file extension — the IDE/Claude-Code touch (premium, theme-consistent)
@@ -353,7 +331,7 @@ const _FILE_DOT = { js: '#f0db4f', mjs: '#f0db4f', cjs: '#f0db4f', jsx: '#61dafb
   rb: '#cc342d', java: '#e76f00', rs: '#dea584', html: '#e34c26', sh: '#89e051', sql: '#dad' };
 function fileDot(path) {
   const ext = String(path || '').split('.').pop().toLowerCase();
-  return _FILE_DOT[ext] || 'var(--ink-4)';
+  return _FILE_DOT[ext] || 'var(--text-3)';
 }
 
 // Premium code-step body (Claude-Code style): an action verb, the TARGET (query/file/command) as a
@@ -381,24 +359,24 @@ function CodeBody({ s }) {
   const hits = Array.isArray(s.hits) ? s.hits.slice(0, 6) : null;
   return (
     <>
-      <span >{action}</span>
+      <span className="tstep__name">{action}</span>
       {(target || badge) ? (
-        <div >
+        <div className="row gap2 wrap" style={{ marginTop: 2 }}>
           {target ? (
-            <code  title={target}>
-              {dot ? <i   aria-hidden="true" /> : null}
+            <code className="tcode" title={target}>
+              {dot ? <i style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: dot, marginRight: 5 }} aria-hidden="true" /> : null}
               {mono ? '$ ' : ''}{target}
             </code>
           ) : null}
-          {badge ? <span >{badge}</span> : null}
+          {badge ? <span className="tstep__sub">{badge}</span> : null}
         </div>
       ) : null}
       {hits && hits.length ? (
-        <ul >
+        <ul style={{ listStyle: 'none', margin: '6px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
           {hits.map((h, i) => (
-            <li key={i} >
-              <span >{h.file}:{h.line}</span>
-              <span >{h.text}</span>
+            <li key={i} className="row gap2" style={{ fontSize: 'var(--t-2xs)' }}>
+              <span className="mono faint">{h.file}:{h.line}</span>
+              <span className="mono">{h.text}</span>
             </li>
           ))}
         </ul>
@@ -409,32 +387,30 @@ function CodeBody({ s }) {
 
 function LookupTimeline({ steps, live }) {
   return (
-    <ol >
+    <ol className="trace__body" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
       {steps.map((s, i) => {
         const running = live && i === steps.length - 1;
         const isWebSearch = s.kind === 'web_sources' || s.kind === 'web_query';
         // a web SEARCH (query + its sources) renders as its OWN BOX/card — no step icon/title row
         if (isWebSearch) {
-          return <li key={s.title || `${s.kind}-${i}`} ><WebSources s={s} running={running} /></li>;
+          return <li key={s.title || `${s.kind}-${i}`} style={{ marginBottom: 10 }}><WebSources s={s} running={running} /></li>;
         }
         const isWebRead = s.kind === 'web_read';
         const isDeepPlan = s.kind === 'deep_plan';
         const isCode = typeof s.kind === 'string' && s.kind.startsWith('code_') && s.kind !== 'code_semantic';
-        const isWebish = isWebRead || isDeepPlan || s.kind === 'deep_finding'
-          || s.kind === 'deep_round' || s.kind === 'deep_reflect' || s.kind === 'web_factcheck';
         return (
-          <li key={`${s.kind}-${i}`} >
-            <span  aria-hidden="true"><StepIcon s={s} running={running} /></span>
-            <div >
+          <li key={`${s.kind}-${i}`} className={`tstep tstep--${running ? 'run' : 'done'}`}>
+            <span className="tstep__rail"><span className="tstep__dot"><StepIcon s={s} running={running} /></span></span>
+            <div className="tstep__body">
               {isWebRead ? (
                 <WebRead s={s} />
               ) : isCode ? (
                 <CodeBody s={s} />
               ) : (
                 <>
-                  <span >{s.title}</span>
+                  <span className="tstep__name">{s.title}</span>
                   {isDeepPlan ? <DeepPlan s={s} />
-                    : s.detail ? <span >{inlineBold(s.detail)}</span> : null}
+                    : s.detail ? <div className="tstep__detail">{inlineBold(s.detail)}</div> : null}
                 </>
               )}
             </div>
@@ -453,32 +429,31 @@ function LookupTimeline({ steps, live }) {
 // reasoning lumped after a static list).
 function TurnFlow({ flow, live }) {
   return (
-    <ol >
+    <ol className="trace__body" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
       {flow.map((it, i) => {
         const running = live && i === flow.length - 1;
         if (it.kind === 'think') {
           const t = (it.text || '').trim();
-          return t ? <li key={`t${i}`} >{t}</li> : null;
+          return t ? <li key={`t${i}`} className="tstep tstep--reason" style={{ display: 'block', padding: '4px 0 4px 31px', fontStyle: 'italic', color: 'var(--text-2)', fontSize: 'var(--t-xs)' }}>{t}</li> : null;
         }
         const s = it.step || {};
         const k = s.kind || '';
         if (k === 'web_sources' || k === 'web_query') {   // a web search renders as its own source card
-          return <li key={`s${i}`} ><WebSources s={s} running={running} /></li>;
+          return <li key={`s${i}`} style={{ marginBottom: 10 }}><WebSources s={s} running={running} /></li>;
         }
         const isWebRead = k === 'web_read';
         const isDeepPlan = k === 'deep_plan';
         const isCode = k.startsWith('code_') && k !== 'code_semantic';   // code_semantic renders as a clean search row
-        const isWebish = isWebRead || k.startsWith('deep') || k.startsWith('web');
         return (
-          <li key={`s${i}`} >
-            <span  aria-hidden="true"><StepIcon s={s} running={running} /></span>
-            <div >
+          <li key={`s${i}`} className={`tstep tstep--${running ? 'run' : 'done'}`}>
+            <span className="tstep__rail"><span className="tstep__dot"><StepIcon s={s} running={running} /></span></span>
+            <div className="tstep__body">
               {isWebRead ? <WebRead s={s} />
                 : isCode ? <CodeBody s={s} />
                 : (<>
-                    <span >{s.title}</span>
+                    <span className="tstep__name">{s.title}</span>
                     {isDeepPlan ? <DeepPlan s={s} />
-                      : s.detail ? <span >{inlineBold(s.detail)}</span> : null}
+                      : s.detail ? <div className="tstep__detail">{inlineBold(s.detail)}</div> : null}
                   </>)}
             </div>
           </li>
@@ -514,15 +489,17 @@ function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 
   const rawBody = children ?? text;
   const body = Array.isArray(rawBody) ? (rawBody.some(Boolean) ? rawBody : null) : rawBody;
   return (
-    <div >
-      <button type="button"  onClick={() => setOpen((o) => !o)}>
-        <></>
-        <span >
+    <div className="trace">
+      <button type="button" className="trace__head" onClick={() => setOpen((o) => !o)}>
+        <span className="trace__logo"><Icon name="spark" size={15} /></span>
+        <span className="trace__title">
           {active ? liveText : `${doneText} ${fmtThought(ms)}`}
-          {!active && tag ? <span >{tag}</span> : null}
+          {!active && tag ? <span className="chip chip--mono" style={{ marginLeft: 8 }}>{tag}</span> : null}
         </span>
+        {active ? <span className="thinking"><i /><i /><i /></span> : null}
+        <Icon name="chevDown" size={14} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--d1)' }} />
       </button>
-      {open && body ? <div ref={bodyRef} >{body}</div> : null}
+      {open && body ? <div ref={bodyRef} className={bodyClass}>{body}</div> : null}
     </div>
   );
 }
@@ -542,13 +519,14 @@ function ToolDisclosure({ label, liveLabel, active, count, children }) {
     if (open && active && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
   });
   return (
-    <div >
-      <button type="button"  onClick={() => setOpen((o) => !o)}>
-        <></>
-        <span >{active ? (liveLabel || label) : label}</span>
-        {!active && count ? <span >{count} source{count === 1 ? '' : 's'}</span> : null}
+    <div className="trace" style={{ margin: '6px 0' }}>
+      <button type="button" className="trace__head" onClick={() => setOpen((o) => !o)}>
+        <span className="trace__logo"><Icon name="layers" size={14} /></span>
+        <span className="trace__title">{active ? (liveLabel || label) : label}</span>
+        {!active && count ? <span className="chip chip--mono">{count} source{count === 1 ? '' : 's'}</span> : null}
+        <Icon name="chevDown" size={13} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--d1)' }} />
       </button>
-      {open && children ? <div ref={bodyRef} >{children}</div> : null}
+      {open && children ? <div ref={bodyRef}>{children}</div> : null}
     </div>
   );
 }
@@ -602,104 +580,102 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
         type="button"
         role="option"
         aria-selected={m.id === model}
-        
+        className={`menu__item${m.id === model ? ' menu__item--on' : ''}`}
         onClick={() => { onChange(m.id); setOpen(false); setFly(null); }}
       >
-        <span >
-          <span >{m.label}</span>
-          {m.desc ? <span >{m.desc}</span> : null}
+        <span className="menu__item-t">
+          <span className="strong">{m.label}</span>
+          {m.desc ? <span className="faint" style={{ display: 'block', fontSize: 'var(--t-2xs)' }}>{m.desc}</span> : null}
         </span>
-        {c ? <span >{fmtTokens(c)} ctx</span> : null}
-        {m.id === model && (
-          <></>
-        )}
+        {c ? <span className="menu__item-sub">{fmtTokens(c)} ctx</span> : null}
+        {m.id === model && <Icon name="check" size={14} />}
       </button>
     );
   };
   return (
-    <div  ref={ref}>
-      <button type="button"  onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
-        <span  aria-hidden="true" />
+    <div className="composer__model" ref={ref} style={{ position: 'relative' }}>
+      <button type="button" className="btn btn--ghost btn--sm" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
+        <span aria-hidden="true" />
         <span>{cur.label}</span>
         {/* show the model's THINKING state here (level / on / off / always) — dynamic per model. */}
-        <span >{chipLabel}</span>
-        <></>
+        <span className="chip chip--mono">{chipLabel}</span>
+        <Icon name="chevDown" size={12} />
       </button>
       {open && (
-        <div  role="listbox">
+        <div className="menu" role="listbox" style={{ position: 'absolute', bottom: '100%', right: 0, marginBottom: 6, minWidth: 260, zIndex: 40 }}>
           {/* primary models (GPT-OSS · GLM) shown up top */}
           {primaryModels.map(renderModelItem)}
-          <div  />
+          <div className="menu__sep" />
 
           {/* THINKING — dynamic per the SELECTED model's real capability (from server meta):
                · graded levels (gpt-oss/gemini) → an Effort flyout (+ on/off toggle if the model allows off)
                · binary (kimi/glm/minimax)      → a single on/off toggle row
                · always-on (step)               → a static "Always on" row (no control) */}
           {(caps.levels || []).length > 0 ? (
-            <div >
-              <button type="button"  aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
-                <span>Thinking effort</span><span  />
-                <span >{caps.can_off && !effOn ? 'Off' : levelLabel(effLevel)}</span>
-                <></>
+            <div style={{ position: 'relative' }}>
+              <button type="button" className="menu__item" aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
+                <span>Thinking effort</span><span className="grow" />
+                <span className="mono faint">{caps.can_off && !effOn ? 'Off' : levelLabel(effLevel)}</span>
+                <Icon name="chevRight" size={13} />
               </button>
               {fly === 'effort' && (
-                <div ref={flyRef}  role="menu" >
-                  <div >Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
+                <div ref={flyRef} className="menu" role="menu" style={{ position: 'absolute', top: flyShift, [flyLeft ? 'right' : 'left']: '100%', marginLeft: flyLeft ? 0 : 6, marginRight: flyLeft ? 6 : 0, minWidth: 240, zIndex: 41 }}>
+                  <div className="faint" style={{ padding: '8px 10px', fontSize: 'var(--t-2xs)' }}>Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
                   {levelOpts.map((e) => (
                     <button key={e.id} type="button" role="menuitemradio" aria-checked={effOn && effLevel === e.id}
-                       onClick={() => { pickLevel(e.id); setFly(null); setOpen(false); }}>
-                      <span >
+                      className="menu__item" onClick={() => { pickLevel(e.id); setFly(null); setOpen(false); }}>
+                      <span className="menu__item-t">
                         {e.label}
-                        {e.id === caps.default_level ? <span >Default</span> : null}
+                        {e.id === caps.default_level ? <span className="chip chip--mono" style={{ marginLeft: 6 }}>Default</span> : null}
                       </span>
-                      {effOn && effLevel === e.id && <></>}
+                      {effOn && effLevel === e.id && <Icon name="check" size={13} />}
                     </button>
                   ))}
-                  <div  />
+                  <div className="menu__sep" />
                   {caps.can_off ? (
-                    <div >
-                      <span >
-                        <span >Thinking</span>
-                        <span >Turn off for faster, direct answers</span>
+                    <div className="row between" style={{ padding: '7px 9px' }}>
+                      <span className="col">
+                        <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Thinking</span>
+                        <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>Turn off for faster, direct answers</span>
                       </span>
                       <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
-                         onClick={toggleThinking}>
-                        <span  />
+                        className={`switch${effOn ? ' switch--on' : ''}`} onClick={toggleThinking}>
+                        <span className="switch__knob" />
                       </button>
                     </div>
                   ) : (
-                    <div >This model always reasons — it can’t be turned off.</div>
+                    <div className="faint" style={{ padding: '7px 9px', fontSize: 'var(--t-2xs)' }}>This model always reasons — it can’t be turned off.</div>
                   )}
                 </div>
               )}
             </div>
           ) : caps.can_off ? (
-            <div >
-              <span >
-                <span >Thinking</span>
-                <span >{effOn ? 'On — reasons before answering' : 'Off — faster, direct answers'}</span>
+            <div className="row between" style={{ padding: '7px 9px' }}>
+              <span className="col">
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Thinking</span>
+                <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{effOn ? 'On — reasons before answering' : 'Off — faster, direct answers'}</span>
               </span>
               <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
-                 onClick={toggleThinking}>
-                <span  />
+                className={`switch${effOn ? ' switch--on' : ''}`} onClick={toggleThinking}>
+                <span className="switch__knob" />
               </button>
             </div>
           ) : (
-            <div  aria-disabled="true">
-              <span>Thinking</span><span  /><span >Always on</span>
+            <div className="menu__item" aria-disabled="true">
+              <span>Thinking</span><span className="grow" /><span className="faint">Always on</span>
             </div>
           )}
 
-          <div  />
+          <div className="menu__sep" />
 
           {/* More models — opens a flyout to the RIGHT with the rest of the models. */}
-          <div >
-            <button type="button"  aria-haspopup="menu" aria-expanded={fly === 'models'} onClick={() => setFly((f) => (f === 'models' ? null : 'models'))}>
-              <span>More models</span><span  />
-              <></>
+          <div style={{ position: 'relative' }}>
+            <button type="button" className="menu__item" aria-haspopup="menu" aria-expanded={fly === 'models'} onClick={() => setFly((f) => (f === 'models' ? null : 'models'))}>
+              <span>More models</span><span className="grow" />
+              <Icon name="chevRight" size={13} />
             </button>
             {fly === 'models' && (
-              <div ref={flyRef}  role="menu" >
+              <div ref={flyRef} className="menu" role="menu" style={{ position: 'absolute', top: flyShift, [flyLeft ? 'right' : 'left']: '100%', marginLeft: flyLeft ? 0 : 6, marginRight: flyLeft ? 6 : 0, minWidth: 260, maxHeight: 320, overflowY: 'auto', zIndex: 41 }}>
                 {moreModels.map(renderModelItem)}
               </div>
             )}
@@ -732,10 +708,10 @@ function AnswerWithCharts({ text, result, theme }) {
     if (!viz) return null;
     used.add(viz.id || viz.type);
     return (
-      <div  key={key}>
-        {viz.title ? <div >{viz.title}</div> : null}
+      <div className="card card--fill" style={{ margin: '14px 0', padding: 14 }} key={key}>
+        {viz.title ? <div className="eyebrow" style={{ marginBottom: 8 }}>{viz.title}</div> : null}
         <VizPanel viz={viz} selectedId={selectedId} onSelect={setSelectedId} />
-        {viz.reason ? <div >{viz.reason}</div> : null}
+        {viz.reason ? <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 8 }}>{viz.reason}</div> : null}
       </div>
     );
   };
@@ -748,7 +724,7 @@ function AnswerWithCharts({ text, result, theme }) {
   const extras = (result?.visualizations || [])
     .filter((v) => !used.has(v.id || v.type))
     .map((v, i) => chart(v, `e${i}`));
-  return <div >{body}{extras}</div>;
+  return <div className="msg__answer">{body}{extras}</div>;
 }
 
 
@@ -864,14 +840,14 @@ function WidgetFrame({ widget, theme, onPrompt }) {
     return () => window.removeEventListener('message', onMsg);
   }, [onPrompt]);
   return (
-    <div >
-      {widget.title ? <div >{widget.title}</div> : null}
+    <div className="card card--fill" style={{ padding: 0, overflow: 'hidden', margin: '10px 0' }}>
+      {widget.title ? <div className="eyebrow" style={{ padding: '10px 14px 0' }}>{widget.title}</div> : null}
       {/* SECURITY-CRITICAL (SEC-032): sandbox MUST stay "allow-scripts" ONLY (no
           allow-same-origin / no network / no navigation grants) — paired with the
           strict CSP in buildWidgetSrcDoc. Do NOT add sandbox tokens. */}
-      <iframe ref={ref}  title={widget.title || 'dashboard'}
+      <iframe ref={ref} title={widget.title || 'dashboard'}
         sandbox="allow-scripts" referrerPolicy="no-referrer"
-        srcDoc={srcDoc}  />
+        srcDoc={srcDoc} style={{ width: '100%', height, border: 0, display: 'block' }} />
     </div>
   );
 }
@@ -888,15 +864,15 @@ function ElicitCard({ elicit, busy, spent, onChoose }) {
   if (!multi) {
     const q = questions[0] || {};
     return (
-      <div  aria-disabled={done || busy}>
-        <div >
-          {q.prompt ? <div >{q.prompt}</div> : null}
-          <div >
+      <div className="card card--fill" style={{ padding: 12 }} aria-disabled={done || busy}>
+        <div className="col gap2">
+          {q.prompt ? <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{q.prompt}</div> : null}
+          <div className="row gap2 wrap">
             {(q.options || []).map((o) => {
               const val = o.value ?? o.label;
               return (
                 <button type="button" key={o.label}
-                  
+                  className="btn btn--sm"
                   disabled={done || busy} onClick={() => onChoose(val)}>{o.label}</button>
               );
             })}
@@ -923,37 +899,37 @@ function ElicitCard({ elicit, busy, spent, onChoose }) {
     onChoose(combined);
   };
   return (
-    <div  aria-disabled={done || busy}>
-      <div >
+    <div className="card card--fill" style={{ padding: 12 }} aria-disabled={done || busy}>
+      <div className="row gap1" style={{ marginBottom: 10, alignItems: 'center' }}>
         {questions.map((qq, i) => {
           const ans = picks[qkey(qq, i)] != null;
-          return <span key={i}  />;
+          return <span key={i} className="dot" style={{ background: ans ? 'var(--accent)' : 'var(--hairline)' }} />;
         })}
-        <span >Step {cur + 1} of {questions.length}</span>
+        <span className="mono faint" style={{ marginLeft: 8, fontSize: 'var(--t-2xs)' }}>Step {cur + 1} of {questions.length}</span>
       </div>
-      <div >
-        {q.prompt ? <div >{q.prompt}</div> : null}
-        <div >
+      <div className="col gap2">
+        {q.prompt ? <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{q.prompt}</div> : null}
+        <div className="row gap2 wrap">
           {(q.options || []).map((o) => {
             const val = o.value ?? o.label;
             return (
               <button type="button" key={o.label}
-                
+                className={`btn btn--sm${picks[k] === val ? ' btn--primary' : ''}`}
                 disabled={done || busy}
                 onClick={() => setPicks((p) => ({ ...p, [k]: val }))}>{o.label}</button>
             );
           })}
         </div>
       </div>
-      <div >
+      <div className="row between" style={{ marginTop: 12 }}>
         {cur > 0
-          ? <button type="button"  disabled={busy || done}
+          ? <button type="button" className="btn btn--ghost btn--sm" disabled={busy || done}
               onClick={() => setStep(cur - 1)}>← Back</button>
           : <span />}
         {isLast
-          ? <button type="button"  disabled={!allAnswered || busy || done}
+          ? <button type="button" className="btn btn--accent btn--sm" disabled={!allAnswered || busy || done}
               onClick={submit}>Submit ✓</button>
-          : <button type="button"  disabled={!answeredHere || busy || done}
+          : <button type="button" className="btn btn--primary btn--sm" disabled={!answeredHere || busy || done}
               onClick={() => setStep(cur + 1)}>Next →</button>}
       </div>
     </div>
@@ -965,12 +941,7 @@ function ElicitCard({ elicit, busy, spent, onChoose }) {
 // constant is only the fallback when it's unavailable.
 const USER_NAME = 'there';
 // Starter-prompt chips (Claude-style) — click to prefill the composer with a representative query.
-const CHIP_ICONS = {
-  investigate: <path d="M2.5 3.5h11l-4.2 5v3.6l-2.6 1.3V8.5z" />,
-  lookup: <><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.8-2.8" /></>,
-  summarize: <><path d="M4 2.5h5l3 3V13a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 4 13z" /><path d="M8.6 2.6V6H12" /></>,
-  web: <><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" /></>,
-};
+const CHIP_ICON = { investigate: 'target', lookup: 'search', summarize: 'file', web: 'globe' };
 const STARTERS = [
   { label: 'Investigate', tag: 'Root cause', icon: 'investigate', desc: 'Trace why a metric moved across the knowledge graph.', prompt: 'Why are checkouts dropping?' },
   { label: 'Look up data', tag: 'Retrieve', icon: 'lookup', desc: 'Pull an exact count or slice from connected tools.', prompt: 'How many open Jira tickets are there?' },
@@ -985,31 +956,31 @@ function FileCard({ f, onRemove }) {
   const status = f.status || 'ready';
   const kind = fileKind(f.name, f.mime);
   return (
-    <div 
+    <div className="tres" style={{ position: 'relative', paddingRight: onRemove ? 26 : undefined }}
       title={`${f.name}${status === 'error' ? ` — ${f.error || 'could not read'}`
         : status === 'extracting' ? ' — reading…'
         : f.tokens ? ` · ${fmtTokens(f.tokens)} tokens` : ''}${f.truncated ? ' · truncated to fit' : ''}`}>
       {onRemove ? (
-        <button type="button"  onClick={onRemove} aria-label="Remove file">
-          <Icon name="x" size={13} />
+        <button type="button" className="btn btn--icon btn--ghost btn--sm" style={{ position: 'absolute', top: 3, right: 3, width: 18, height: 18 }} onClick={onRemove} aria-label="Remove file">
+          <Icon name="x" size={12} />
         </button>
       ) : null}
-      <FileBadge ext={(f.name || '').split('.').pop()} size={26}  />
-      <div >{shortFileName(f.name)}</div>
-      <div >
+      <span style={{ display: 'inline-flex' }}><Icon name="file" size={20} /></span>
+      <span className="strong" style={{ fontSize: 'var(--t-xs)' }}>{shortFileName(f.name)}</span>
+      <span className="tres__d">
         {status === 'extracting' ? (
-          <span ><span  aria-hidden="true" />Reading…</span>
+          <span className="row gap1"><span className="tspin" aria-hidden="true" />Reading…</span>
         ) : status === 'error' ? (
-          <span >Failed</span>
+          <span style={{ color: 'var(--danger)' }}>Failed</span>
         ) : (
-          <span >{kind.label}</span>
+          <span>{kind.label}</span>
         )}
         {f.initiativeUpdate?.applied?.updated ? (
-          <span  title={f.initiativeUpdate.applied.summary || 'Updated the initiative'}>↑ Updated initiative</span>
+          <span className="chip chip--accent" title={f.initiativeUpdate.applied.summary || 'Updated the initiative'}>↑ Updated initiative</span>
         ) : f.initiativeUpdate ? (
-          <span  title={`Filed in “${f.initiativeUpdate.initiative_name}”`}>Filed to initiative</span>
+          <span className="chip" title={`Filed in “${f.initiativeUpdate.initiative_name}”`}>Filed to initiative</span>
         ) : null}
-      </div>
+      </span>
     </div>
   );
 }
@@ -1031,17 +1002,17 @@ function slashMatches(draft) {
 }
 function SlashMenu({ items, active, onPick }) {
   return (
-    <div  role="listbox"
-      >
-      <div  >Commands</div>
+    <div className="menu" role="listbox"
+      style={{ position: 'absolute', bottom: '100%', left: 0, marginBottom: 6, minWidth: 300, zIndex: 40 }}>
+      <div className="eyebrow" style={{ padding: '8px 10px 4px' }}>Commands</div>
       {items.map((c, i) => (
         <button type="button" key={c.cmd} role="option" aria-selected={i === active}
-           onMouseDown={(e) => { e.preventDefault(); onPick(c); }}
+          className={`menu__item${i === active ? ' menu__item--on' : ''}`} onMouseDown={(e) => { e.preventDefault(); onPick(c); }}
           >
-          <span  >{c.icon}</span>
-          <span  >
-            <span  >/{c.cmd}</span>
-            <span  >{c.hint}</span>
+          <span aria-hidden="true">{c.icon}</span>
+          <span className="menu__item-t">
+            <span className="strong">/{c.cmd}</span>
+            <span className="faint" style={{ display: 'block', fontSize: 'var(--t-2xs)' }}>{c.hint}</span>
           </span>
         </button>
       ))}
@@ -1061,10 +1032,10 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
   const Item = ({ icon, label, on, onClick }) => (
-    <button type="button" role="menuitem"  onClick={onClick}>
-      <></>
-      <span>{label}</span>
-      {on ? <></> : null}
+    <button type="button" role="menuitem" className={`menu__item${on ? ' menu__item--on' : ''}`} onClick={onClick}>
+      <Icon name={icon} size={15} />
+      <span className="menu__item-t">{label}</span>
+      {on ? <Icon name="check" size={14} /> : null}
     </button>
   );
   // ONE tool at a time: picking a lane clears deep/scrape (and re-clicking the active lane turns it off);
@@ -1073,27 +1044,21 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
   const toggleDeep = () => setDeepResearch((v) => { const nv = !v; if (nv) { setForceLane(null); setScrape(false); } return nv; });
   const toggleScrape = () => setScrape((v) => { const nv = !v; if (nv) { setForceLane(null); setDeepResearch(false); } return nv; });
   return (
-    <div  ref={ref}>
-      <button type="button"  onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} aria-label="Add files and tools" title="Add files and tools">
-        <></>
-      </button>
+    <div style={{ position: 'relative' }} ref={ref}>
+      <IconButton size="sm" variant="ghost" onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} aria-label="Add files and tools" title="Add files and tools">
+        <Icon name="plus" size={16} />
+      </IconButton>
       {open && (
-        <div  role="menu">
-          <Item label="Attach file" on={false} onClick={() => { onAttach(); setOpen(false); }}
-            icon={<><path d="M9.8 3.3 4.2 8.9a2.6 2.6 0 0 0 3.7 3.7l5.4-5.4a1.6 1.6 0 0 0-2.3-2.3L6 10" /></>} />
-          <div  />
+        <div className="menu" role="menu" style={{ position: 'absolute', bottom: '100%', left: 0, marginBottom: 6, minWidth: 220, zIndex: 40 }}>
+          <Item label="Attach file" on={false} onClick={() => { onAttach(); setOpen(false); }} icon="upload" />
+          <div className="menu__sep" />
           {/* Pick a lane past the auto-router (one at a time). Use when the router mis-picks. */}
-          <Item label="Investigation" on={forceLane === 'investigation'} onClick={() => pickLane('investigation')}
-            icon={<><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
-          <Item label="Data lookup" on={forceLane === 'lookup'} onClick={() => pickLane('lookup')}
-            icon={<><path d="M2.8 4h10.4M2.8 8h10.4M2.8 12h6.4" /></>} />
-          <Item label="Web search" on={forceLane === 'web'} onClick={() => pickLane('web')}
-            icon={<><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.9 1.7 1.9 9.3 0 11M8 2.5c-1.9 1.7-1.9 9.3 0 11" /></>} />
-          <div  />
-          <Item label="Deep research" on={deepResearch} onClick={toggleDeep}
-            icon={<><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
-          <Item label="AI Web scraping" on={scrape} onClick={toggleScrape}
-            icon={<><rect x="2.5" y="2.5" width="11" height="11" rx="1.6" /><path d="M2.5 6h11M6 13.5V6" /></>} />
+          <Item label="Investigation" on={forceLane === 'investigation'} onClick={() => pickLane('investigation')} icon="target" />
+          <Item label="Data lookup" on={forceLane === 'lookup'} onClick={() => pickLane('lookup')} icon="chart" />
+          <Item label="Web search" on={forceLane === 'web'} onClick={() => pickLane('web')} icon="globe" />
+          <div className="menu__sep" />
+          <Item label="Deep research" on={deepResearch} onClick={toggleDeep} icon="target" />
+          <Item label="AI Web scraping" on={scrape} onClick={toggleScrape} icon="node" />
         </div>
       )}
     </div>
@@ -1104,10 +1069,10 @@ function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane,
 // turn it off. Only the active tool(s) show — nothing when none is selected.
 function ToolChip({ icon, label, onClear }) {
   return (
-    <span >
-      <></>
-      <span >{label}</span>
-      <button type="button"  onClick={onClear} aria-label={`Turn off ${label}`}>×</button>
+    <span className="chip chip--accent" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+      <Icon name={icon} size={12} />
+      <span>{label}</span>
+      <button type="button" style={{ border: 0, background: 'none', color: 'inherit', cursor: 'pointer', lineHeight: 1 }} onClick={onClear} aria-label={`Turn off ${label}`}>×</button>
     </span>
   );
 }
@@ -1270,9 +1235,9 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     && (lastMsg.elicit.questions || []).length && !lastMsg.elicit.answered && !lastMsg.streaming)
     ? lastMsg : null;
   const composerEl = (
-    <div >
+    <div className="chat__composer">
       {activeElicit && (
-        <div >
+        <div className="composer" style={{ marginBottom: 10 }}>
           <ElicitCard elicit={activeElicit.elicit} busy={busy} spent={false}
             onChoose={(val) => {
               onElicitAnswered && onElicitAnswered(activeElicit.id, val);
@@ -1290,133 +1255,128 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       )}
       {!home && showJump && (
-        <button  onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
-          <></>
+        <button className="btn btn--icon btn--ghost" style={{ position: 'absolute', top: -44, left: '50%', transform: 'translateX(-50%)', background: 'var(--surface)', boxShadow: 'var(--shadow-1,0 2px 8px rgba(0,0,0,.15))' }}
+          onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
+          <Icon name="arrowDn" size={16} />
         </button>
       )}
-      <div >
-        <input ref={fileRef} type="file" multiple 
+      <div className="composer">
+        <input ref={fileRef} type="file" multiple style={{ display: 'none' }}
           onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length) addFiles(fs); e.target.value = ''; }} />
-        {files.length > 0 && (
-          <div >
-            {files.map((f) => (
-              <FileCard key={f.id} f={f} onRemove={() => setFiles((fs) => fs.filter((x) => x.id !== f.id))} />
-            ))}
+        <div className="composer__box">
+          {files.length > 0 && (
+            <div className="row gap2 wrap" style={{ marginBottom: 8 }}>
+              {files.map((f) => (
+                <FileCard key={f.id} f={f} onRemove={() => setFiles((fs) => fs.filter((x) => x.id !== f.id))} />
+              ))}
+            </div>
+          )}
+          <div style={{ position: 'relative' }}>
+            {slashItems && <SlashMenu items={slashItems} active={Math.min(slashIdx, slashItems.length - 1)} onPick={runSlash} />}
+            <div className="row gap2" style={{ alignItems: 'flex-start' }}>
+              {cmdChip && (
+                <span className="chip chip--accent" title={cmdChip.hint} style={{ flex: 'none', marginTop: 3 }}>
+                  <span>/{cmdChip.cmd}</span>
+                  <button type="button" style={{ border: 0, background: 'none', color: 'inherit', cursor: 'pointer', marginLeft: 4 }} onClick={removeChip} aria-label="Remove command">×</button>
+                </span>
+              )}
+              <textarea
+                ref={taRef}
+                rows={1}
+                value={draft}
+                placeholder={cmdChip ? (chipText ? 'Press Enter to send, or type to refine…' : 'Ask your question…') : 'Message Atmosphor…  (type / for commands)'}
+                onChange={(e) => { setDraft(e.target.value); setSlashIdx(0); }}
+                onKeyDown={onKeyDown}
+                aria-label="Message"
+              />
+            </div>
           </div>
-        )}
-        {slashItems && <SlashMenu items={slashItems} active={Math.min(slashIdx, slashItems.length - 1)} onPick={runSlash} />}
-        <div  >
-          {cmdChip && (
-            <span  title={cmdChip.hint}
-              >
-              <span >/{cmdChip.cmd}</span>
-              <button type="button"  onClick={removeChip} aria-label="Remove command"
-                >×</button>
-            </span>
-          )}
-          <textarea
-            ref={taRef}
-            
-            
-            rows={1}
-            value={draft}
-            placeholder={cmdChip ? (chipText ? 'Press Enter to send, or type to refine…' : 'Ask your question…') : 'Message Atmosphor…  (type / for commands)'}
-            onChange={(e) => { setDraft(e.target.value); setSlashIdx(0); }}
-            onKeyDown={onKeyDown}
-            aria-label="Message"
-          />
-        </div>
-        <div >
-          {/* the "+" holds ALL tools in a dropdown; the SELECTED one shows as a pill at the bottom next
-              to it (left). Model picker sits on the right. */}
-          <PlusMenu deepResearch={deepResearch} setDeepResearch={setDeepResearch}
-            scrape={scrape} setScrape={setScrape} forceLane={forceLane} setForceLane={setForceLane}
-            onAttach={() => fileRef.current?.click()} disabled={busy} />
-          {forceLane && (
-            <ToolChip onClear={() => setForceLane(null)}
-              label={forceLane === 'investigation' ? 'Investigation' : forceLane === 'lookup' ? 'Data lookup' : 'Web search'}
-              icon={forceLane === 'web'
-                ? <><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.9 1.7 1.9 9.3 0 11M8 2.5c-1.9 1.7-1.9 9.3 0 11" /></>
-                : forceLane === 'lookup'
-                  ? <><path d="M2.8 4h10.4M2.8 8h10.4M2.8 12h6.4" /></>
-                  : <><circle cx="7" cy="7" r="4.3" /><path d="m13 13-2.6-2.6" /><path d="M7 5.2v3.6M5.2 7h3.6" /></>} />
-          )}
-          {deepResearch && (
-            <ToolChip label="Deep research" onClear={() => setDeepResearch(false)}
-              icon={<><path d="M3 2.5h7l3 3v8H3z" /><path d="M10 2.5V6h3" /></>} />
-          )}
-          {scrape && (
-            <ToolChip label="AI Web scraping" onClear={() => setScrape(false)}
-              icon={<><rect x="2.5" y="2.5" width="11" height="11" rx="1.6" /><path d="M2.5 6h11M6 13.5V6" /></>} />
-          )}
-          {/* right group: model selector · token meter (between) · send */}
-          <span  />
-          <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models}
-            thinking={thinking} effort={effort} onThinkingChange={onThinkingChange} onEffortChange={onEffortChange} />
-          <ContextMeter meter={meter} model={model} models={models} />
-          {busy ? (
-            <button  onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
-              <></>
-            </button>
-          ) : (
-            <button  onClick={submit} disabled={!canSend} title="Send" aria-label="Send message">
-              <></>
-            </button>
-          )}
+          <div className="composer__bar">
+            {/* the "+" holds ALL tools in a dropdown; the SELECTED one shows as a pill at the bottom next
+                to it (left). Model picker sits on the right. */}
+            <PlusMenu deepResearch={deepResearch} setDeepResearch={setDeepResearch}
+              scrape={scrape} setScrape={setScrape} forceLane={forceLane} setForceLane={setForceLane}
+              onAttach={() => fileRef.current?.click()} disabled={busy} />
+            {forceLane && (
+              <ToolChip onClear={() => setForceLane(null)}
+                label={forceLane === 'investigation' ? 'Investigation' : forceLane === 'lookup' ? 'Data lookup' : 'Web search'}
+                icon={forceLane === 'web' ? 'globe' : forceLane === 'lookup' ? 'chart' : 'target'} />
+            )}
+            {deepResearch && (
+              <ToolChip label="Deep research" onClear={() => setDeepResearch(false)} icon="target" />
+            )}
+            {scrape && (
+              <ToolChip label="AI Web scraping" onClear={() => setScrape(false)} icon="node" />
+            )}
+            {/* right group: model selector · token meter (between) · send */}
+            <span className="grow" />
+            <ModelPicker model={model} onChange={onModelChange} disabled={busy} models={models}
+              thinking={thinking} effort={effort} onThinkingChange={onThinkingChange} onEffortChange={onEffortChange} />
+            <ContextMeter meter={meter} model={model} models={models} />
+            {busy ? (
+              <IconButton size="sm" variant="danger" onClick={() => onStop?.()} title="Stop generating" aria-label="Stop generating">
+                <Icon name="x" size={15} />
+              </IconButton>
+            ) : (
+              <IconButton size="sm" variant="accent" id="send" onClick={submit} disabled={!canSend} title="Send" aria-label="Send message">
+                <Icon name="arrowUp" size={15} />
+              </IconButton>
+            )}
+          </div>
         </div>
       </div>
     </div>
   );
 
   return (
-    <main >
-      <div >
-        <div >
+    <main className="chat__main">
+      <div className="topbar" style={{ position: 'sticky', top: 0, zIndex: 10 }}>
+        <div className="row gap2" style={{ alignItems: 'center' }}>
           {panelCollapsed && (
-            <button  onClick={onTogglePanel} title="Show chats" aria-label="Show chats">
+            <IconButton size="sm" variant="ghost" onClick={onTogglePanel} title="Show chats" aria-label="Show chats">
               <Icon name="collapse" size={19} />
-            </button>
+            </IconButton>
           )}
-          <span >{thread?.title || 'New chat'}</span>
+          <span className="strong">{thread?.title || 'New chat'}</span>
         </div>
-        <div >
+        <div className="row gap2">
           {/* the sidebar collapse button now lives in the chat panel's top bar (Claude-style) */}
-          <button  onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
+          <IconButton size="sm" variant="ghost" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
-          </button>
+          </IconButton>
         </div>
       </div>
 
       {home ? (
-        <div >
-          <div >
-            <div >
-              <h1  suppressHydrationWarning>
-                {greeting}, <span >{userName || USER_NAME}</span>
+        <div className="chat__scroll" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div className="chat__col" style={{ width: '100%' }}>
+            <div style={{ marginBottom: 18 }}>
+              <h1 className="h1" suppressHydrationWarning>
+                {greeting}, <span className="strong">{userName || USER_NAME}</span>
               </h1>
             </div>
             {composerEl}
             {/* capability CARDS — a premium, intentional grid (icon tile · label · mono tag · description)
                 built from STARTERS. They slide+fade away while typing and animate back when cleared;
                 hidden ones are non-interactive. Click prefills the composer. */}
-            <div  aria-hidden={!!(draft.trim() || sent)}>
-              <div >Start with</div>
-              <div >
+            <div style={{ marginTop: 28, opacity: (draft.trim() || sent) ? 0 : 1, transition: 'opacity var(--d1)' }} aria-hidden={!!(draft.trim() || sent)}>
+              <div className="eyebrow" style={{ marginBottom: 10 }}>Start with</div>
+              <div className="suggest">
                 {STARTERS.map((s, i) => (
-                  <button key={s.label} type="button"  
+                  <button key={s.label} type="button" className="suggest__card" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, textAlign: 'left' }}
                     tabIndex={draft.trim() ? -1 : 0}
                     onClick={() => { setDraft(s.prompt); taRef.current?.focus(); }}>
-                    <span  aria-hidden="true">
-                      <></>
+                    <span style={{ flex: 'none', color: 'var(--text-3)' }} aria-hidden="true">
+                      <Icon name={CHIP_ICON[s.icon] || 'spark'} size={17} />
                     </span>
-                    <span >
-                      <span >
-                        <span >{s.label}</span>
-                        <span >{s.tag}</span>
+                    <span className="col gap1" style={{ flex: 1, minWidth: 0 }}>
+                      <span className="row gap2" style={{ alignItems: 'baseline' }}>
+                        <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{s.label}</span>
+                        <span className="chip chip--mono">{s.tag}</span>
                       </span>
-                      <span >{s.desc}</span>
+                      <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{s.desc}</span>
                     </span>
-                    <Icon name="arrowR" size={16}  aria-hidden="true" />
+                    <Icon name="arrowR" size={16} style={{ flex: 'none', color: 'var(--text-3)' }} aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -1425,11 +1385,11 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       ) : (
         <>
-          <div  ref={scrollRef} onScroll={onScroll}>
+          <div className="chat__scroll" ref={scrollRef} onScroll={onScroll} style={{ position: 'relative' }}>
             {loading ? (
-              <div ><span  aria-hidden="true" />Loading…</div>
+              <div className="chat__col row gap2" style={{ color: 'var(--text-3)', padding: '20px 0' }}><span className="tspin" aria-hidden="true" />Loading…</div>
             ) : (
-              <div >
+              <div className="chat__col">
             {messages.map((m, mi) => {
               if (m.role !== 'assistant') {
                 return (
@@ -1443,16 +1403,17 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               if (m.kind === 'investigation') {
                 const secs = (m.stages || []).reduce((mx, s) => Math.max(mx, s.t || 0), 0);
                 return (
-                  <div key={m.id} >
+                  <div key={m.id} className="msg msg--ai">
+                    <div className="msg__who"><span className="msg__avatar"><i /></span><span className="msg__name">Atmos</span></div>
                     <ThinkingBlock active={!!m.streaming} ms={m.thinkMs || secs * 1000} bodyClass="cw-think-body--inv">
-                      {m.reasoning ? <div >{m.reasoning}</div> : null}
+                      {m.reasoning ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginBottom: 8 }}>{m.reasoning}</div> : null}
                       <RjrTimeline stages={m.stages || []} live={!!m.streaming} />
                       {!m.streaming && m.result ? <RjrDetails result={m.result} /> : null}
                     </ThinkingBlock>
                     {m.result && m.result.route !== 'chat' && m.result.answer ? (
                       <AnswerWithCharts text={m.result.answer} result={m.result} theme={theme} />
                     ) : null}
-                    {m.error ? <div >⚠️ {m.error}</div> : null}
+                    {m.error ? <div style={{ color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>⚠️ {m.error}</div> : null}
                     {!m.streaming && (m.result?.answer || m.text) ? (
                       <MessageActions copyText={m.result?.answer || m.text} sources={null}
                         onRegenerate={onRegenerate ? () => onRegenerate(m.id) : null}
@@ -1489,25 +1450,25 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               const showRouteThought = isWorkTurn && !!routeTxt;
               const hasThinking = showRouteThought || !!reasonTxt || flowHasContent || hasSteps;
               return (
-                <div key={m.id} >
+                <div key={m.id} className="msg msg--ai">
+                  <div className="msg__who"><span className="msg__avatar"><i /></span><span className="msg__name">Atmos</span></div>
                   {/* ONE thinking block per turn. For a WORK turn its body reads top→bottom: the ROUTER's
                       decision-reasoning → the tool TIMELINE → the model's reasoning over the results. For
                       a deterministic-popup turn (a product-picker / scrape wizard) it's just the router
                       reasoning, kept OPEN (keepOpen) above the docked prompt so it's actually visible. A
                       plain chat turn with thinking OFF still renders NO block. (Investigation has its own
                       block above — untouched.) */}
-                  {/* ── REDESIGNED THINKING BOX (Claude-Code style, ALL lanes except investigation) ──
+                  {/* ── THINKING BOX (Claude-Code style, ALL lanes except investigation) ──
                       ONE clean collapsible: header "Thinking…" → "Thought for Xs · <lane>"; body reads
                       top→bottom as an ALIVE interleaved FLOW — router decision → reasoning ↔ tool steps
-                      in stream order (TurnFlow). The flat one-level structure replaces the old nested
-                      ThinkingBlock▸ToolDisclosure. Investigation keeps its own RjrTimeline (untouched). */}
+                      in stream order (TurnFlow). Investigation keeps its own RjrTimeline (untouched). */}
                   {(hasThinking || (m.streaming && !m.text)) ? (
                     <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
                       bodyClass="cw-think-body--steps"
                       liveText={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching…' : isWebTurn ? 'Searching the web…' : hasSteps ? 'Looking it up…' : 'Thinking…'}
                       doneText="Thought for" keepOpen={!!m.elicit}
                       tag={hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup') : ''}>
-                      {showRouteThought ? <div >{m.routeThought}</div> : null}
+                      {showRouteThought ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginBottom: 8 }}>{m.routeThought}</div> : null}
                       {/* render the interleaved FLOW when it has real content — a PLAIN chat turn has a flow of
                           pure 'think' segments (no tool steps). Fall back to the bare timeline / reasoning. */}
                       {flowHasContent ? (
@@ -1520,24 +1481,23 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                           turn whose flow has only tool steps). When flowHasThink=true the reasoning is
                           already inside TurnFlow, so we skip it here to avoid rendering it twice. */}
                       {reasonTxt && !flowHasThink
-                        ? <div >{m.reasoning}</div> : null}
+                        ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginTop: 8 }}>{m.reasoning}</div> : null}
                     </ThinkingBlock>
                   ) : null}
                   {m.text ? (
-                    <div >
+                    <div className="msg__answer">
                       <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} citations={m.citations} />
-                      {m.streaming ? <span  aria-hidden="true" /> : null}
+                      {m.streaming ? <span className="thinking" aria-hidden="true"><i /><i /><i /></span> : null}
                     </div>
                   ) : null}
                   {m.tokPerSec ? (
-                    <div  title="Generation speed (≈ tokens per second)"
-                         >
-                      <span aria-hidden="true"  />
+                    <div className="mono faint" style={{ fontSize: 'var(--t-2xs)', marginTop: 4 }} title="Generation speed (≈ tokens per second)">
+                      <span aria-hidden="true" />
                       {m.tokPerSec} tok/s
                     </div>
                   ) : null}
                   {m.widgets && m.widgets.length ? (
-                    <div >
+                    <div className="col gap2" style={{ marginTop: 8 }}>
                       {m.widgets.map((w) => (
                         // composite key (message id + widget id): two threads can hold widgets with the
                         // SAME deterministic content-hash id, so keying on w.id alone let React reuse one
@@ -1550,7 +1510,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       an ANSWERED one is recorded by the user's reply message, so it's not echoed here. Only
                       an ABANDONED question (a non-last turn that was never answered) shows inline as history. */}
                   {m.elicit && (m.elicit.questions || []).length && mi !== messages.length - 1 && !m.elicit.answered ? (
-                    <ElicitCard elicit={m.elicit} busy={busy} spent onChoose={() => {}} />
+                    <div style={{ marginTop: 8 }}><ElicitCard elicit={m.elicit} busy={busy} spent onChoose={() => {}} /></div>
                   ) : null}
                   {!m.streaming && m.text ? (
                     <MessageActions copyText={m.text} sources={turnSources(m)}

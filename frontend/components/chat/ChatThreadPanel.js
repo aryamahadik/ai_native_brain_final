@@ -59,111 +59,121 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
   };
   const cancelRename = () => { skipBlur.current = true; setEditingId(null); };
 
-  return (
-    <aside  aria-label="Chat threads">
-      {/* Fixed-width inner: keeps its layout while the panel's width animates to 0, so the content
-          CLIPS cleanly instead of reflowing (which made "New chat" wrap/drop during collapse). */}
-      <div >
-        {/* Top bar — the sidebar-collapse button lives here now (Claude-style, top-right). */}
-        <div >
-          <span >Chats</span>
-          {onToggle ? (
-            <button  onClick={onToggle} title="Collapse sidebar" aria-label="Collapse sidebar">
-              <Icon name="collapse" size={19} />
-            </button>
-          ) : null}
-        </div>
+  if (collapsed) return null;
 
-        {/* New chat — a prominent full-width row with a + icon, like Claude. */}
-        <button  onClick={onNew} title="New chat">
-          <span >
-            <Icon name="plus" size={18} />
-          </span>
-          <span >New chat</span>
+  return (
+    <aside className="subnav subnav--chat" aria-label="Chat threads">
+      <div className="subnav__head">
+        <div className="subnav__title">
+          <span className="subnav__sub">AI WORKSPACE</span>
+          <span className="subnav__t">Chat</span>
+        </div>
+        {onToggle ? (
+          <button type="button" className="btn btn--icon btn--ghost btn--sm" onClick={onToggle} title="Collapse sidebar" aria-label="Collapse sidebar">
+            <Icon name="collapse" size={19} />
+          </button>
+        ) : null}
+      </div>
+
+      <div className="subnav__body">
+        <button type="button" className="btn btn--primary" style={{ width: '100%', justifyContent: 'flex-start', margin: '4px 4px 10px' }} onClick={onNew} title="New thread">
+          <Icon name="plus" size={16} />
+          <span>New chat</span>
         </button>
 
-        <div >
-          <></>
+        <div className="search" style={{ margin: '0 4px 10px' }}>
+          <Icon name="search" size={13} />
           <input
+            className="input"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search chats"
+            placeholder="Search chats…"
             aria-label="Search chats"
           />
         </div>
 
-        <div >Recents</div>
+        <div className="subnav__group">Recent</div>
 
-        <div >
-          {filtered.length === 0 ? (
-            <div >
-              {threads.length === 0 ? 'No chats yet.\nStart a new conversation.' : 'No matching chats.'}
-            </div>
-          ) : (
-            filtered.map((t) => {
-              const editing = editingId === t.id;
-              return (
-                <div
-                  key={t.id}
-                  className={`cw-thread${t.id === activeId ? ' cw-thread--active' : ''}${menu?.id === t.id ? ' cw-thread--menu' : ''}`}
-                  onClick={() => { if (!editing) onSelect(t.id); }}
-                  role="button"
-                  tabIndex={editing ? -1 : 0}
-                  onKeyDown={(e) => { if (!editing && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(t.id); } }}
-                >
-                  {editing ? (
-                    <input
-                      ref={editRef}
-                      
-                      value={editValue}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setEditValue(e.target.value)}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
-                        else if (e.key === 'Escape') { e.preventDefault(); cancelRename(); }
-                      }}
-                      onBlur={commitRename}
-                      aria-label="Rename chat"
-                    />
-                  ) : (
-                    <>
-                      <span >{t.title || 'New chat'}</span>
-                      <button
-                        
-                        title="Chat options"
-                        aria-label="Chat options"
-                        aria-haspopup="menu"
-                        aria-expanded={menu?.id === t.id}
-                        onClick={(e) => openMenu(e, t)}
-                      >
-                        <Icon name="dots" size={16} />
-                      </button>
-                    </>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
+        {filtered.length === 0 ? (
+          <div className="empty" style={{ padding: '24px 8px' }}>
+            <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>
+              {threads.length === 0 ? 'No chats yet. Start a new conversation.' : `No chats match “${q}”.`}
+            </p>
+          </div>
+        ) : (
+          filtered.map((t) => {
+            const editing = editingId === t.id;
+            return (
+              <div key={t.id} className="chatthread-wrap ct-rowfix">
+                {editing ? (
+                  <div className="chatthread chatthread--editing">
+                    <div className="chatthread__b">
+                      <input
+                        ref={editRef}
+                        className="input"
+                        value={editValue}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+                          else if (e.key === 'Escape') { e.preventDefault(); cancelRename(); }
+                        }}
+                        onBlur={commitRename}
+                        aria-label="Rename chat"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={`chatthread ${t.id === activeId ? 'chatthread--active' : ''}`}
+                    onClick={() => onSelect(t.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(t.id); } }}
+                  >
+                    <div className="chatthread__b">
+                      <div className="chatthread__top">
+                        <span className="chatthread__t">{t.title || 'New chat'}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {!editing && (
+                  <button type="button" className="btn btn--icon btn--ghost btn--sm ct-rowfix__opts" title="Options"
+                    onClick={(e) => openMenu(e, t)}>
+                    <Icon name="dots" size={14} />
+                  </button>
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
+
+      {/* Scoped row-layout fix (owned file only) — reserve a slot for the ⋯ so it never overlaps the title. */}
+      <style>{`
+        .ct-rowfix { position: relative; }
+        .ct-rowfix .chatthread { padding-right: 30px; }
+        .ct-rowfix__opts {
+          position: absolute; right: 5px; top: 5px;
+          opacity: 0; pointer-events: none;
+          transition: opacity var(--d1);
+        }
+        .ct-rowfix:hover .ct-rowfix__opts,
+        .ct-rowfix:focus-within .ct-rowfix__opts { opacity: 1; pointer-events: auto; }
+      `}</style>
 
       {/* ⋯ dropdown — fixed-positioned so the scrolling thread list can't clip it (Claude-style). */}
       {menu && (
-        <div  role="menu" ref={menuRef} >
-          <button
-            
-            role="menuitem"
-            onClick={() => { const t = threads.find((x) => x.id === menu.id); if (t) startRename(t); }}
-          >
+        <div className="menu" role="menu" ref={menuRef} style={{ position: 'fixed', top: menu.top, left: menu.left, width: 170, zIndex: 60 }}>
+          <button type="button" className="menu__item" role="menuitem"
+            onClick={() => { const t = threads.find((x) => x.id === menu.id); if (t) startRename(t); }}>
             <Icon name="edit" size={16} />
             <span>Rename</span>
           </button>
-          <button
-            
-            role="menuitem"
-            onClick={() => { const id = menu.id; setMenu(null); onDelete(id); }}
-          >
+          <button type="button" className="menu__item menu__item--danger" role="menuitem"
+            onClick={() => { const id = menu.id; setMenu(null); onDelete(id); }}>
             <Icon name="trash" size={16} />
             <span>Delete</span>
           </button>

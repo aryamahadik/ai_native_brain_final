@@ -13,11 +13,9 @@ import {
 const DataGraphView = dynamic(() => import('./DataGraphView'), {
   ssr: false,
   loading: () => (
-    <div >
-      <div >
-        <Spinner size={16} />
-        <p>Loading graph…</p>
-      </div>
+    <div className="row center gap2" style={{ padding: '80px 12px' }}>
+      <Spinner size={16} />
+      <p className="faint">Loading graph…</p>
     </div>
   ),
 });
@@ -268,8 +266,8 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   });
 
   return (
-    <div >
-      <div >
+    <div className="split" style={{ minHeight: 'calc(var(--vh100) - 52px)' }}>
+      <div className="split__rail">
         <DataSubnav
           sectionTab={sectionTab}
           onSectionTab={(t) => { setSectionTab(t); setPage(1); if (t === 'scrapes') setView('table'); }}
@@ -286,128 +284,130 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
           scrapeTarget={scrapeTarget}
           onScrapeTarget={(t) => { setScrapeTarget(t); setPage(1); }}
         />
+      </div>
 
-        <div >
+      <div className="split__main">
+        <div className="view__pad view__pad--wide" style={{ paddingBottom: 0 }}>
           {scopeLabel && sectionTab === 'nodes' && (
-            <div >
-                <span >
-                  <Icon name="filter" size={14} />
-                  <span  >Filtered from</span>
-                  <b >{scopeLabel}</b>
-                  <Chip mono>{nodeIds.length} SIGNAL{nodeIds.length === 1 ? '' : 'S'}</Chip>
-                </span>
-                <span >
-                  <Button variant="accent" size="sm" icon="share" onClick={() => setView('graph')}>See in graph</Button>
-                  <Button variant="ghost" size="sm" onClick={clearScope}>Clear</Button>
-                </span>
-              </div>
-            )}
-
-            <div >
-              <div >
-                <div >{sectionTab === 'nodes' ? 'KNOWLEDGE GRAPH' : 'WEB SCRAPES'}</div>
-                <h1>Data</h1>
-                {sectionTab === 'nodes' ? (
-                  <div >
-                    <span >{fmtNum(nodesTotal)}</span>
-                    <span>validated nodes</span>
-                    <span>·</span>
-                    <span>{fmtNum(sourceCount)} sources</span>
-                  </div>
-                ) : (
-                  <div >
-                    <span>External web crawls</span>
-                    {scraped?.query && <span>· “{scraped.query}”</span>}
-                  </div>
-                )}
-              </div>
-              <div >
-                <Button icon="upload" title="Export (coming soon)">Export</Button>
-                {sectionTab === 'nodes' && (
-                  <Button variant="accent" pill icon="plus" title="New node (coming soon)">New node</Button>
-                )}
-                {sectionTab === 'scrapes' && (
-                  <Button variant="accent" pill icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
-                )}
-              </div>
-            </div>
-
-            <div >
-              {sectionTab === 'nodes' && (
-                <span  role="tablist" aria-label="View mode">
-                  <button type="button" role="tab" aria-selected={view === 'table'}
-                    
-                    onClick={() => setView('table')}>
-                    <Icon name="grid" size={13} /> Table
-                  </button>
-                  <button type="button" role="tab" aria-selected={view === 'graph'}
-                    
-                    onClick={() => setView('graph')}>
-                    <Icon name="share" size={13} /> Validation graph
-                  </button>
-                </span>
-              )}
-
-              <div  >
-                <Icon name="search" size={14} />
-                <input
-                  
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder={sectionTab === 'scrapes' ? 'Search scrapes…' : 'Search nodes, tags, steward…'}
-                  aria-label="Search data"
-                />
-                {searchInput
-                  ? <IconButton variant="ghost" size="sm" icon="x" onClick={() => setSearchInput('')} aria-label="Clear"  />
-                  : null}
-              </div>
-
-              {pmActiveCount > 0 && sectionTab === 'nodes' && (
-                <Button variant="ghost" size="sm" icon="x" onClick={clearPmFilters} >Clear {pmActiveCount}</Button>
-              )}
-
-              {sectionTab === 'nodes' && view === 'table' && (
-                <div  >
-                  <span  >Sort</span>
-                  <Select
-                    sm
-                    value={sort}
-                    onChange={(v) => { setSort(v); setPage(1); }}
-                    options={SORTS.map((s) => ({ value: s.id, label: s.label }))}
-                    width={168}
-                    aria-label="Sort"
-                  />
-                </div>
-              )}
-
-              <span  >
-                {sectionTab === 'nodes' && view === 'graph'
-                  ? <>
-                    {fmtNum(graphStats.nodes)} of {fmtNum(nodesTotal)}
-                    {graphStats.truncated ? ' · capped' : ''} · graph
-                  </>
-                  : <>
-                    {fmtNum(total)} of {sectionTab === 'nodes' ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
-                  </>}
+            <div className="ctxbar" style={{ marginBottom: 10 }}>
+              <span className="row gap2">
+                <Icon name="filter" size={14} />
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Filtered from</span>
+                <b className="strong">{scopeLabel}</b>
+                <Chip mono>{nodeIds.length} SIGNAL{nodeIds.length === 1 ? '' : 'S'}</Chip>
+              </span>
+              <span className="row gap2">
+                <Button variant="accent" size="sm" icon="share" onClick={() => setView('graph')}>See in graph</Button>
+                <Button variant="ghost" size="sm" onClick={clearScope}>Clear</Button>
               </span>
             </div>
+          )}
 
-            {activeChips.length > 0 && (
-              <div  >
-                {activeChips.map((c) => (
-                  <Chip
-                    key={`${c.key}-${c.value}`}
-                    mono
-                    onClose={() => togglePmFilter(c.key, c.value)}
-                    
-                  >
-                    {c.label}
-                  </Chip>
-                ))}
+          <div className="phead">
+            <div className="phead__title">
+              <div className="eyebrow">{sectionTab === 'nodes' ? 'KNOWLEDGE GRAPH' : 'WEB SCRAPES'}</div>
+              <h1>Data</h1>
+              {sectionTab === 'nodes' ? (
+                <div className="phead__sub">
+                  <span className="num">{fmtNum(nodesTotal)}</span>
+                  <span>validated nodes</span>
+                  <span>·</span>
+                  <span>{fmtNum(sourceCount)} sources</span>
+                </div>
+              ) : (
+                <div className="phead__sub">
+                  <span>External web crawls</span>
+                  {scraped?.query && <span>· &ldquo;{scraped.query}&rdquo;</span>}
+                </div>
+              )}
+            </div>
+            <div className="phead__actions row gap2">
+              <Button icon="upload" title="Export (coming soon)">Export</Button>
+              {sectionTab === 'nodes' && (
+                <Button variant="accent" pill icon="plus" title="New node (coming soon)">New node</Button>
+              )}
+              {sectionTab === 'scrapes' && (
+                <Button variant="accent" pill icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
+              )}
+            </div>
+          </div>
+
+          <div className="filterbar">
+            {sectionTab === 'nodes' && (
+              <span className="tabs tabs--seg" role="tablist" aria-label="View mode">
+                <button type="button" role="tab" aria-selected={view === 'table'}
+                  className={`tab ${view === 'table' ? 'tab--active' : ''}`}
+                  onClick={() => setView('table')}>
+                  <Icon name="grid" size={13} /> Table
+                </button>
+                <button type="button" role="tab" aria-selected={view === 'graph'}
+                  className={`tab ${view === 'graph' ? 'tab--active' : ''}`}
+                  onClick={() => setView('graph')}>
+                  <Icon name="share" size={13} /> Validation graph
+                </button>
+              </span>
+            )}
+
+            <div className="search grow" style={{ maxWidth: 300, position: 'relative' }}>
+              <Icon name="search" size={14} />
+              <input
+                className="input"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={sectionTab === 'scrapes' ? 'Search scrapes…' : 'Search nodes, tags, steward…'}
+                aria-label="Search data"
+              />
+              {searchInput
+                ? <IconButton variant="ghost" size="sm" icon="x" onClick={() => setSearchInput('')} aria-label="Clear" style={{ marginLeft: -4 }} />
+                : null}
+            </div>
+
+            {pmActiveCount > 0 && sectionTab === 'nodes' && (
+              <Button variant="ghost" size="sm" icon="x" onClick={clearPmFilters} style={{ whiteSpace: 'nowrap' }}>Clear {pmActiveCount}</Button>
+            )}
+
+            {sectionTab === 'nodes' && view === 'table' && (
+              <div className="row gap2" style={{ alignItems: 'center' }}>
+                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Sort</span>
+                <Select
+                  sm
+                  value={sort}
+                  onChange={(v) => { setSort(v); setPage(1); }}
+                  options={SORTS.map((s) => ({ value: s.id, label: s.label }))}
+                  width={168}
+                  aria-label="Sort"
+                />
               </div>
             )}
 
-          <div >
+            <span className="faint mono" style={{ fontSize: 'var(--t-xs)', marginLeft: 'auto' }}>
+              {sectionTab === 'nodes' && view === 'graph'
+                ? <>
+                  {fmtNum(graphStats.nodes)} of {fmtNum(nodesTotal)}
+                  {graphStats.truncated ? ' · capped' : ''} · graph
+                </>
+                : <>
+                  {fmtNum(total)} of {sectionTab === 'nodes' ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
+                </>}
+            </span>
+          </div>
+
+          {activeChips.length > 0 && (
+            <div className="row gap2" style={{ flexWrap: 'wrap', margin: '0 0 8px' }}>
+              {activeChips.map((c) => (
+                <Chip
+                  key={`${c.key}-${c.value}`}
+                  mono
+                  onClose={() => togglePmFilter(c.key, c.value)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  {c.label}
+                </Chip>
+              ))}
+            </div>
+          )}
+
+          <div>
             {sectionTab === 'nodes' && view === 'graph' ? (
               <DataGraphView
                 integrations={graphIntegrations}
@@ -423,7 +423,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
               />
             ) : (
               <>
-                <div >
+                <div>
                   {sectionTab === 'nodes' ? (
                     <RichNodesTable
                       rows={tableRows}
@@ -446,13 +446,13 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
                   )}
                 </div>
 
-                <footer >
-                  <span  >
+                <footer className="row between" style={{ padding: '12px 2px', borderTop: '1px solid var(--hairline)' }}>
+                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>
                     {total === 0 ? 'No records' : <>Showing <b>{fmtNum(startN)}–{fmtNum(endN)}</b> of <b>{fmtNum(total)}</b></>}
                   </span>
-                  <div  >
+                  <div className="row gap2" style={{ alignItems: 'center' }}>
                     <Button size="sm" icon="chevLeft" disabled={page <= 1 || tableLoading} onClick={() => setPage((p) => Math.max(1, p - 1))}>Prev</Button>
-                    <span  >Page {fmtNum(page)} <i >/ {fmtNum(totalPages)}</i></span>
+                    <span className="mono" style={{ fontSize: 'var(--t-xs)' }}>Page {fmtNum(page)} <i className="faint">/ {fmtNum(totalPages)}</i></span>
                     <Button size="sm" iconRight="chevRight" disabled={page >= totalPages || tableLoading} onClick={() => setPage((p) => p + 1)}>Next</Button>
                   </div>
                 </footer>
@@ -500,8 +500,8 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
     );
   }
   return (
-    <div >
-      <table  >
+    <div style={{ overflowX: 'auto' }}>
+      <table className="tbl tbl--flush" style={{ marginTop: 2 }}>
         <thead>
           <tr>
             <th>Node</th><th>Type</th><th>Status</th><th>Source</th><th>Domain</th>
@@ -511,7 +511,7 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
         <tbody>
           {loading && rows.length === 0
             ? Array.from({ length: 8 }).map((_, i) => (
-              <tr key={i}><td colSpan={9}><div  /></td></tr>
+              <tr key={i}><td colSpan={9}><div className="skel" style={{ height: 14 }} /></td></tr>
             ))
             : rows.map((n) => {
               const ty = pmTypeMeta(n.pmType);
@@ -519,49 +519,49 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
               return (
                 <tr
                   key={n.id}
-                  
-                  
+                  className={selected === n.id ? 'row--active' : ''}
+                  style={{ cursor: 'pointer' }}
                   onClick={() => onOpen(n.id)}
                 >
                   <td>
-                    <div >
-                      <span  >{cleanLabel(n.label) || '(untitled)'}</span>
-                      <span  >{n.id}{n.pmPii ? ' · PII' : ''}</span>
+                    <div className="ini-name">
+                      <span className="ini-name__t" style={{ fontSize: 'var(--t-sm)' }}>{cleanLabel(n.label) || '(untitled)'}</span>
+                      <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{n.id}{n.pmPii ? ' · PII' : ''}</span>
                     </div>
                   </td>
                   <td>
-                    <span  >
-                      <span   />{ty[1]}
+                    <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
+                      <span className="dot" style={{ background: ty[2] }} />{ty[1]}
                     </span>
                   </td>
                   <td>
-                    <span  >
-                      <span   />{st[1]}
+                    <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
+                      <span className="dot" style={{ background: st[2] }} />{st[1]}
                     </span>
                   </td>
                   <td>
-                    <span  >
+                    <span className="row gap2" style={{ fontSize: 'var(--t-xs)' }}>
                       <DataBrandLogo name={n.pmSource} slug={n.pmSourceSlug} size={16} />
-                      <span >{n.pmSource}</span>
+                      <span className="muted">{n.pmSource}</span>
                     </span>
                   </td>
-                  <td  >{n.pmDomain}</td>
+                  <td className="muted" style={{ fontSize: 'var(--t-xs)' }}>{n.pmDomain}</td>
                   <td>
-                    <span  >
+                    <span className="row gap2" style={{ fontSize: 'var(--t-xs)' }}>
                       <StewardAvatar name={n.pmSteward} size={22} />
-                      <span >{n.pmSteward}</span>
+                      <span className="muted">{n.pmSteward}</span>
                     </span>
                   </td>
-                  <td >{fmtNum(n.pmConns)}</td>
+                  <td className="td-num muted">{fmtNum(n.pmConns)}</td>
                   <td>
-                    <div >
-                      <span  >
+                    <div className="ini-conf">
+                      <span className="ini-conf__n" style={{ fontSize: 13 }}>
                         {n.pmConf.toFixed(2)}
                       </span>
-                      <span  ><span   /></span>
+                      <span className="bar" style={{ width: 40 }}><span className="bar__fill" style={{ width: `${n.pmConf * 100}%` }} /></span>
                     </div>
                   </td>
-                  <td  >{formatFresh(n.pmHours)} ago</td>
+                  <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{formatFresh(n.pmHours)} ago</td>
                 </tr>
               );
             })}
@@ -588,32 +588,33 @@ function ScrapedTable({ rows, loading, selected, onOpen, empty, hasFilters, hasA
     );
   }
   return (
-    <div >
+    <div className="col" style={{ marginTop: 2 }}>
       {rows.map((it, i) => (
         <button
           key={i}
-          
-          
+          type="button"
+          className="au-row"
+          style={{ textAlign: 'left', width: '100%', cursor: 'pointer' }}
           onClick={() => onOpen(it)}
         >
-          <div >
-            <Chip mono >
+          <div className="row gap2" style={{ alignItems: 'center', marginBottom: 4 }}>
+            <Chip mono>
               <Icon name="layers" size={12} /> Scraped
             </Chip>
             {it.type && <Chip mono>{titleCase(it.type)}</Chip>}
             {it.sentiment && (
-              <span  >
-                <span   />{titleCase(it.sentiment)}
+              <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
+                <span className="dot" style={{ background: SENTIMENT_COLOR[sentClass(it.sentiment)] }} />{titleCase(it.sentiment)}
               </span>
             )}
-            {it.rating != null && <span  >★ {it.rating}{it.scale ? ` / ${it.scale}` : ''}</span>}
-            {it.date && <span  >{it.date}</span>}
-            <Icon name="chevRight" size={14}  />
+            {it.rating != null && <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>★ {it.rating}{it.scale ? ` / ${it.scale}` : ''}</span>}
+            {it.date && <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{it.date}</span>}
+            <Icon name="chevRight" size={14} style={{ marginLeft: 'auto', color: 'var(--ink-3)' }} />
           </div>
-          {it.title && <div >{it.title}</div>}
-          {it.text && <div >{it.text}</div>}
+          {it.title && <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{it.title}</div>}
+          {it.text && <div className="muted" style={{ fontSize: 'var(--t-xs)', marginTop: 2 }}>{it.text}</div>}
           {it._url && (
-            <span  >
+            <span className="faint mono row gap1" style={{ fontSize: 'var(--t-micro)', marginTop: 4 }}>
               <Icon name="link" size={12} /> {hostOf(it._url)}
             </span>
           )}
@@ -627,16 +628,16 @@ function ScrapedTable({ rows, loading, selected, onOpen, empty, hasFilters, hasA
 function ScrapedDrawerBody({ item }) {
   const host = hostOf(item._url);
   return (
-    <div >
-      <div >
-        <span >
-          <span   />
+    <div className="col gap4">
+      <div className="row between">
+        <span className="status">
+          <span className="dot dot--accent" />
           {item.type ? titleCase(item.type) : 'Scraped source'}
         </span>
-        {item.date && <span  >{item.date}</span>}
+        {item.date && <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{item.date}</span>}
       </div>
 
-      <div >
+      <div className="row gap5" style={{ flexWrap: 'wrap' }}>
         {item.sentiment && <Meta k="Sentiment" v={titleCase(item.sentiment)} />}
         {item.type && <Meta k="Type" v={titleCase(item.type)} />}
         {item.rating != null && <Meta k="Rating" v={`${item.rating}${item.scale ? ` / ${item.scale}` : ''}`} />}
@@ -645,21 +646,21 @@ function ScrapedDrawerBody({ item }) {
       </div>
 
       {item.text && (
-        <div ><span >Content</span><p >{item.text}</p></div>
+        <div className="field"><span className="label">Content</span><p style={{ fontSize: 'var(--t-sm)', lineHeight: 1.55 }}>{item.text}</p></div>
       )}
       {item._url && (
-        <div >
-          <span >Link</span>
-          <a  href={item._url} target="_blank" rel="noreferrer noopener">
+        <div className="field">
+          <span className="label">Link</span>
+          <a className="tres" href={item._url} target="_blank" rel="noreferrer noopener">
             <Icon name="globe" size={13} />
-            <span  >{item._url}</span>
-            <span >open</span>
+            <span className="mono" style={{ fontSize: 'var(--t-xs)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item._url}</span>
+            <span className="tres__d">open</span>
           </a>
         </div>
       )}
-      <details >
-        <summary  >Raw item</summary>
-        <pre  >
+      <details className="field">
+        <summary className="label" style={{ cursor: 'pointer', listStyle: 'revert' }}>Raw item</summary>
+        <pre className="mono" style={{ fontSize: 'var(--t-micro)', whiteSpace: 'pre-wrap', background: 'var(--fill-2)', padding: 10, borderRadius: 'var(--r-md)', overflow: 'auto', marginTop: 6 }}>
           {JSON.stringify(item, null, 2)}
         </pre>
       </details>
@@ -696,14 +697,14 @@ function DetailDrawerBody({ detail, loading, onOpen }) {
     ...(detail?.inbound || []).map((e) => ({ ...e, dir: 'in' }))].slice(0, 40);
 
   return (
-    <div >
+    <div className="col gap4">
       {loading ? (
-        <div ><div  /><div  /></div>
+        <div className="col gap2"><div className="skel" style={{ height: 14 }} /><div className="skel" style={{ height: 14, width: '70%' }} /></div>
       ) : !detail ? (
-        <div >Could not load this record.</div>
+        <div className="muted">Could not load this record.</div>
       ) : (
         <>
-          <div >
+          <div className="row gap4" style={{ flexWrap: 'wrap' }}>
             {node.node_type && <Meta k="Type" v={NODE_TYPE_LABEL[node.node_type] || node.node_type} />}
             {node.integration && <Meta k="Integration" v={integName(node.integration)} />}
             {node.stream && <Meta k="Stream" v={titleCase(node.stream)} />}
@@ -715,69 +716,69 @@ function DetailDrawerBody({ detail, loading, onOpen }) {
           </div>
 
           {src.normalized_text && (
-            <div ><span >Signal text</span><p >{src.normalized_text}</p></div>
+            <div className="field"><span className="label">Signal text</span><p style={{ fontSize: 'var(--t-sm)', lineHeight: 1.55 }}>{src.normalized_text}</p></div>
           )}
 
           {fieldRows.length > 0 && (
-            <div >
-              <span >{integName(node.integration) || 'Integration'} fields</span>
-              <div >{fieldRows.map(([k, v]) => (
-                <div  key={k}><span >{titleCase(k)}</span><span >{v}</span></div>
+            <div className="field">
+              <span className="label">{integName(node.integration) || 'Integration'} fields</span>
+              <div className="col gap1">{fieldRows.map(([k, v]) => (
+                <div className="row between" key={k}><span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{titleCase(k)}</span><span className="mono" style={{ fontSize: 'var(--t-xs)' }}>{v}</span></div>
               ))}</div>
             </div>
           )}
 
           {fieldRows.length === 0 && payloadRows.length > 0 && (
-            <div >
-              <span >Source</span>
-              <div >{payloadRows.map(([k, v]) => (
-                <div  key={k}><span >{titleCase(k)}</span><span >{v}</span></div>
+            <div className="field">
+              <span className="label">Source</span>
+              <div className="col gap1">{payloadRows.map(([k, v]) => (
+                <div className="row between" key={k}><span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{titleCase(k)}</span><span className="mono" style={{ fontSize: 'var(--t-xs)' }}>{v}</span></div>
               ))}</div>
             </div>
           )}
 
           {Array.isArray(src.resolved_from) && src.resolved_from.length > 0 && (
-            <div >
-              <span >Resolved from</span>
-              <div >{src.resolved_from.slice(0, 30).map((m, i) => (
-                <span  key={i}>{m.mention_text}</span>
+            <div className="field">
+              <span className="label">Resolved from</span>
+              <div className="tchip-row">{src.resolved_from.slice(0, 30).map((m, i) => (
+                <span className="tchip" key={i}>{m.mention_text}</span>
               ))}</div>
             </div>
           )}
 
           {Array.isArray(src.keywords) && src.keywords.length > 0 && (
-            <div >
-              <span >Keywords</span>
-              <div >{src.keywords.slice(0, 24).map((k, i) => <span  key={i}>{k}</span>)}</div>
+            <div className="field">
+              <span className="label">Keywords</span>
+              <div className="tchip-row">{src.keywords.slice(0, 24).map((k, i) => <span className="tchip" key={i}>{k}</span>)}</div>
             </div>
           )}
 
           {Array.isArray(detail.facts) && detail.facts.length > 0 && (
-            <div >
-              <span >Facts</span>
-              <div >{detail.facts.slice(0, 30).map((f, i) => (
-                <div  key={i}><span >{titleCase(f.predicate)}</span><span >{toScalar(f.value)}</span></div>
+            <div className="field">
+              <span className="label">Facts</span>
+              <div className="col gap1">{detail.facts.slice(0, 30).map((f, i) => (
+                <div className="row between" key={i}><span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{titleCase(f.predicate)}</span><span className="mono" style={{ fontSize: 'var(--t-xs)' }}>{toScalar(f.value)}</span></div>
               ))}</div>
             </div>
           )}
 
           {neighbors.length > 0 && (
-            <div >
-              <span >Connections ({neighbors.length})</span>
-              <div >{neighbors.map((e, i) => (
-                <button key={i}  onClick={() => onOpen(e.id)}>
-                  <span   />
-                  <span >{e.dir === 'out' ? '→' : '←'} {(e.predicate || e.edge_type || '').toLowerCase().replace(/_/g, ' ')}</span>
-                  <span >{cleanLabel(e.label)}</span>
+            <div className="field">
+              <span className="label">Connections ({neighbors.length})</span>
+              <div className="col gap1">{neighbors.map((e, i) => (
+                <button key={i} className="tres" style={{ cursor: 'pointer', width: '100%', textAlign: 'left' }} onClick={() => onOpen(e.id)}>
+                  <span className="dot" style={{ background: nodeColor(e) }} />
+                  <span className="muted" style={{ fontSize: 'var(--t-xs)' }}>{e.dir === 'out' ? '→' : '←'} {(e.predicate || e.edge_type || '').toLowerCase().replace(/_/g, ' ')}</span>
+                  <span style={{ fontSize: 'var(--t-xs)' }}>{cleanLabel(e.label)}</span>
                 </button>
               ))}</div>
             </div>
           )}
 
           {src.payload && (
-            <details >
-              <summary  >Raw payload</summary>
-              <pre  >
+            <details className="field">
+              <summary className="label" style={{ cursor: 'pointer', listStyle: 'revert' }}>Raw payload</summary>
+              <pre className="mono" style={{ fontSize: 'var(--t-micro)', whiteSpace: 'pre-wrap', background: 'var(--fill-2)', padding: 10, borderRadius: 'var(--r-md)', overflow: 'auto', marginTop: 6 }}>
                 {JSON.stringify(src.payload, null, 2)}
               </pre>
             </details>
@@ -788,4 +789,4 @@ function DetailDrawerBody({ detail, loading, onOpen }) {
   );
 }
 
-function Meta({ k, v }) { return <div ><span >{k}</span><span >{v}</span></div>; }
+function Meta({ k, v }) { return <div className="col gap1"><span className="metric__label">{k}</span><span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{v}</span></div>; }

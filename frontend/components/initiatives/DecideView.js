@@ -5,7 +5,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { getSolutions, getHypotheses, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
-import { Button, Chip, Icon, EmptyState } from '@/components/atmos-ui';
+import { Button, Chip, Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
 
 // ── data colours (kept as tokens — the worth scale + relation carry meaning) ──
 const WORTH = {
@@ -50,6 +50,8 @@ function deriveVerdict(sol) {
   return { label: 'neutral', kind: 'warn' };
 }
 
+const xs = { fontSize: 'var(--t-xs)' };
+
 function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, canAccept }) {
   const [open, setOpen] = useState(false);
   const w = WORTH[a.worth] || WORTH.grey;
@@ -59,70 +61,70 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
   const memberCount = a.member_count || (a.members ? a.members.length : 0);
   const worthScore = a.worth_score != null ? `R ${Number(a.worth_score).toFixed(1)}` : null;
   return (
-    <div >
-      <div  onClick={() => setOpen(!open)} role="button" tabIndex={0}
+    <div className="att-row-wrap">
+      <div className="att-row" onClick={() => setOpen(!open)} role="button" tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}>
-        <span  aria-hidden="true">{src.icon}</span>
-        <div  >
-          <div >{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
-          <div >
-            <span >{rel.label}</span>
-            <span >·</span>
-            <span >{w.label}</span>
+        <span className="att-row__lead" aria-hidden="true">{src.icon}</span>
+        <div className="att-row__main">
+          <div className="att-row__t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
+          <div className="att-row__by" style={xs}>
+            <span style={{ color: rel.color }}>{rel.label}</span>
+            <span>·</span>
+            <span style={{ color: w.color }}>{w.label}</span>
             {worthScore && (
               <>
-                <span >·</span>
-                <span >{worthScore}</span>
+                <span>·</span>
+                <span className="mono">{worthScore}</span>
               </>
             )}
             {routing && !routing.hideTarget && (
               <>
-                <span ><Icon name="arrowR" size={11} /></span>
-                <span >{routing.label}</span>
+                <span><Icon name="arrowR" size={11} /></span>
+                <span style={{ color: routing.color }}>{routing.label}</span>
               </>
             )}
             {isLive && (
               <>
-                <span >·</span>
-                <span >LIVE</span>
+                <span>·</span>
+                <span className="chip chip--mono" style={{ ...xs, color: 'var(--accent)' }}>LIVE</span>
               </>
             )}
             {a.count > 0 && (
               <>
-                <span >·</span>
+                <span>·</span>
                 <span>{a.count} record{a.count > 1 ? 's' : ''}</span>
               </>
             )}
             {memberCount > 0 && (
               <>
-                <span >·</span>
-                <span >{memberCount} attached</span>
+                <span>·</span>
+                <span>{memberCount} attached</span>
               </>
             )}
           </div>
         </div>
-        <span ><Icon name="chevDown" size={14} /></span>
+        <span className="att-row__go"><Icon name="chevDown" size={14} /></span>
       </div>
-      {open && a.how && <div >{a.how}</div>}
+      {open && a.how && <div className="ev-note" style={{ margin: '0 0 10px 34px' }}>{a.how}</div>}
       {open && a.members && a.members.length > 0 && (
-        <div >
+        <div className="col gap1" style={{ margin: '0 0 10px 34px' }}>
           {a.members.map((m, mi) => (
-            <div  key={mi}>
-              <span >{src.icon}</span>
-              <span >{m.label}</span>
-              {m.count > 1 && <span >×{m.count}</span>}
+            <div className="row gap2 faint" style={xs} key={mi}>
+              <span aria-hidden="true">{src.icon}</span>
+              <span>{m.label}</span>
+              {m.count > 1 && <span className="mono">×{m.count}</span>}
             </div>
           ))}
         </div>
       )}
-      <div >
+      <div className="row gap2" style={{ padding: '0 0 12px 34px' }}>
         <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
           onClick={() => onAccept && onAccept(a)}>
           {acceptBusy ? 'Adding…' : 'Accept · create task'}
         </Button>
         <Button variant="ghost" size="sm" disabled={rejectBusy}
           onClick={() => onReject && onReject(a)}>Reject</Button>
-        <span >{a.worth === 'green' ? 'recommended' : 'review first'}</span>
+        <span className="faint" style={xs}>{a.worth === 'green' ? 'recommended' : 'review first'}</span>
       </div>
     </div>
   );
@@ -148,46 +150,48 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter }) {
   const anchoredCount = hyps.filter((h) => h.anchored).length;
 
   return (
-    <div >
-      <div >
-        <div >
-          <span  >Hypothesis alignment</span>
-          <span >Every hypothesis this solution is scored against — the best fit is highlighted.</span>
+    <div className="block block--box" style={{ marginTop: 10 }}>
+      <div className="block__head">
+        <div className="col gap1">
+          <span className="eyebrow">Hypothesis alignment</span>
+          <span className="faint" style={xs}>Every hypothesis this solution is scored against — the best fit is highlighted.</span>
         </div>
-        <span  role="tablist" aria-label="Alignment filter">
+        <span className="grow" />
+        <span className="seg" role="tablist" aria-label="Alignment filter">
           <button type="button" role="tab" aria-selected={filter === 'all'}
-            
+            className={`seg__item ${filter === 'all' ? 'seg__item--active' : ''}`}
             onClick={() => onSetFilter('all')}>All</button>
           <button type="button" role="tab" aria-selected={filter === 'anchored'}
-            
+            className={`seg__item ${filter === 'anchored' ? 'seg__item--active' : ''}`}
             onClick={() => onSetFilter('anchored')} disabled={!anchoredCount}>Anchored only</button>
         </span>
       </div>
       {list.length === 0 ? (
-        <p  >
+        <p className="faint" style={xs}>
           {filter === 'anchored'
             ? 'No anchored hypothesis to show — switch the filter to "All".'
             : 'No hypotheses scored against this solution yet.'}
         </p>
       ) : (
-        <div >
+        <div className="col gap2">
           {list.map((h) => {
             const aligned = sol.best_fit_hyp_id != null && h.id === sol.best_fit_hyp_id;
             const score = fitById[h.id];
             return (
-              <div key={h.id} >
-                <div >
+              <div key={h.id} className="hcard">
+                <div className="row gap2" style={{ marginBottom: 6 }}>
                   <Chip mono accent={!!h.anchored}>
                     {h.anchored ? `ANCHORED · ${h.human_id || h.id}` : (h.human_id || h.id)}
                   </Chip>
                   {h.id === topConfId && <Chip mono active>TOP CONFIDENCE</Chip>}
                   {aligned && <Chip mono accent>BEST FIT</Chip>}
-                  <span >{score != null ? score.toFixed(2) : ''}</span>
+                  <span className="grow" />
+                  <span className="mono faint" style={xs}>{score != null ? score.toFixed(2) : ''}</span>
                 </div>
-                <div >{h.statement}</div>
+                <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{h.statement}</div>
                 {h.rationale && (
-                  <p >
-                    {aligned && <b  >This solution best fits this hypothesis. </b>}
+                  <p className="faint" style={{ ...xs, marginTop: 6 }}>
+                    {aligned && <b className="strong" style={{ color: 'var(--text)' }}>This solution best fits this hypothesis. </b>}
                     {h.rationale}
                   </p>
                 )}
@@ -201,7 +205,6 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter }) {
 }
 
 function AlignChip({ sol, hyps }) {
-  // "ANCHORED · HYP-1" / "ALIGNS · HYP-2" chip — mirrors the app2 alignChip helper.
   if (!hyps || !hyps.length || sol.best_fit_hyp_id == null) return null;
   const h = hyps.find((x) => x.id === sol.best_fit_hyp_id);
   if (!h) return null;
@@ -226,62 +229,61 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
   const effort = deriveEffort(sol);
   const totalReview = atts.length + (pendingSignals || []).length;
   return (
-    <div >
-      <div >
-        <span  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+    <div className="hyprow-wrap">
+      <div className="hyprow">
+        <span className="hyprow__rank" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
           {sol.is_current ? <Icon name="star" size={15} /> : index + 1}
         </span>
-        <div  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
-          
+        <div className="hyprow__main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          style={{ cursor: 'pointer' }}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
-          <div >{sol.statement}</div>
-          <div >
-            <span >{sol.human_id || sol.id}</span>
+          <div className="hyprow__t">{sol.statement}</div>
+          <div className="hyprow__m">
+            <span className="ent-code">{sol.human_id || sol.id}</span>
             {sol.is_current && <Chip mono accent>CURRENT</Chip>}
             <AlignChip sol={sol} hyps={hyps} />
             <span>Effort {effort}</span>
             <span>·</span>
-            <span >
-              <span  />
+            <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <span className="dot" style={{ background: WORTH[sol.worth]?.color || 'var(--text-3)' }} />
               {verdict.label}
             </span>
             {atts.length > 0 && (
               <>
                 <span>·</span>
-                <span >{atts.length} attached</span>
+                <span>{atts.length} attached</span>
               </>
             )}
             {(pendingSignals || []).length > 0 && (
               <>
                 <span>·</span>
-                <span >{(pendingSignals || []).length} pending</span>
+                <span style={{ color: 'var(--accent)' }}>{(pendingSignals || []).length} pending</span>
               </>
             )}
           </div>
         </div>
         {totalReview > 0 && (
-          <Button size="sm" 
+          <Button size="sm"
             onClick={(e) => { e.stopPropagation(); onToggleReview(); }}>
-            <span  />
             {totalReview} to review <Icon name="chevDown" size={13} />
           </Button>
         )}
         {hyps.length > 0 && (
-          <Button size="sm" icon="layers" iconRight="chevDown" 
+          <Button size="sm" icon="layers" iconRight="chevDown"
             onClick={(e) => { e.stopPropagation(); onToggleAlign(); }}>
             Alignment
           </Button>
         )}
-        <span  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
-          
+        <span className="hyprow__chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          style={{ cursor: 'pointer' }}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }} aria-label="Open solution detail">
           <Icon name="chevRight" size={16} />
         </span>
       </div>
       {reviewOpen && totalReview > 0 && (
-        <div >
-          <div >
+        <div className="block block--box" style={{ margin: '0 0 10px 0' }}>
+          <div className="col">
             {(pendingSignals || []).map((a) => (
               <RouteCard key={a.signal_id} a={a}
                 routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
@@ -302,9 +304,7 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
         </div>
       )}
       {alignOpen && hyps.length > 0 && (
-        <div >
-          <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} />
-        </div>
+        <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} />
       )}
     </div>
   );
@@ -314,35 +314,35 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   return (
-    <div >
-      <div >
-        <span  onClick={onToggle} role="button" tabIndex={0} >
+    <div className="hyprow-wrap">
+      <div className="hyprow" style={{ background: 'var(--bg-elev)' }}>
+        <span className="hyprow__rank" onClick={onToggle} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
           <Icon name="plus" size={14} />
         </span>
-        <div  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0} >
-          <div >New solution · {sol.statement}</div>
-          <div >
+        <div className="hyprow__main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
+          <div className="hyprow__t">New solution · {sol.statement}</div>
+          <div className="hyprow__m">
             <Chip mono>NEW</Chip>
             <span>contradicts every hypothesis</span>
             <span>·</span>
-            <span >
-              <span  />
+            <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <span className="dot" style={{ background: WORTH[sol.worth]?.color || 'var(--text-3)' }} />
               {verdict.label}
             </span>
           </div>
         </div>
-        <span  onClick={onToggle} role="button" tabIndex={0}
-           aria-expanded={open}>
+        <span onClick={onToggle} role="button" tabIndex={0}
+          style={{ cursor: 'pointer' }} aria-expanded={open}>
           <Icon name="chevDown" size={14} />
         </span>
-        <span  onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
-           aria-label="Open solution detail">
+        <span className="hyprow__chev" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
+          style={{ cursor: 'pointer' }} aria-label="Open solution detail">
           <Icon name="chevRight" size={16} />
         </span>
       </div>
       {open && atts.length > 0 && (
-        <div >
-          <div >
+        <div className="block block--box" style={{ margin: '0 0 10px 0' }}>
+          <div className="col">
             {atts.map((a) => (
               <RouteCard key={a.signal_id} a={a}
                 routing={{ label: 'new solution', color: 'var(--success)', hideTarget: false }}
@@ -377,76 +377,73 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
   const ps = initiative?.problem_statement || {};
   const snap = initiative?.snapshot || {};
   const hyp = anchoredHypothesis(initiative);
-  // decision-ready confidence ≥0.7 → accent (the one attention signal in the rail)
   const hypConf = hyp?.confidence_pct != null ? hyp.confidence_pct / 100
     : (typeof hyp?.confidence === 'number' ? hyp.confidence : null);
 
   return (
-    <div >
-      <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} >All solutions</Button>
+    <div className="fade-in">
+      <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} style={{ marginBottom: 14, paddingLeft: 6 }}>All solutions</Button>
 
-      <div >
-        <div  >
-          <div >
-            <div  >
-              <Chip mono >{sol.human_id || sol.id}</Chip>
+      <div className="detail-grid">
+        <div className="col" style={{ gap: 0 }}>
+          <div className="detail-hero">
+            <div className="row gap2" style={{ marginBottom: 11 }}>
+              <span className="chip chip--mono ent-chip">{sol.human_id || sol.id}</span>
               {sol.is_current
-                ? <Chip mono accent>CURRENT</Chip>
-                : <Chip mono>CANDIDATE</Chip>}
-              {sol.origin === 'signal' && <Chip mono>FROM SIGNAL</Chip>}
+                ? <span className="chip chip--accent chip--mono">CURRENT</span>
+                : <span className="chip chip--mono">CANDIDATE</span>}
+              {sol.origin === 'signal' && <span className="chip chip--mono">FROM SIGNAL</span>}
             </div>
-            <h2 >{sol.statement}</h2>
-            {sol.detail && <p  >{sol.detail}</p>}
+            <h2 style={{ fontSize: 23, lineHeight: 1.3 }}>{sol.statement}</h2>
+            {sol.detail && <p className="faint" style={{ ...xs, marginTop: 8, lineHeight: 1.6 }}>{sol.detail}</p>}
           </div>
 
-          <div >
+          <div className="block-card">
             {tm?.metric_name && (
-              <section >
-                <div ><span >NORTH STAR · WHAT WE&apos;RE TARGETING</span></div>
-                <div >{tm.metric_name}</div>
-                <div >
-                  <div >
-                    <span >At investigation</span>
-                    <span >{tm.value_display || tm.value || ''}</span>
+              <div className="block block--box">
+                <div className="block__head"><span className="eyebrow">NORTH STAR · WHAT WE'RE TARGETING</span></div>
+                <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{tm.metric_name}</div>
+                <div className="row gap5" style={{ marginTop: 8 }}>
+                  <div className="col gap1">
+                    <span className="metric__label">At investigation</span>
+                    <span className="num strong">{tm.value_display || tm.value || ''}</span>
                   </div>
                   {tm.definition && (
-                    <div >
-                      <span >Definition</span>
-                      <span >
+                    <div className="col gap1">
+                      <span className="metric__label">Definition</span>
+                      <span className="faint" style={xs}>
                         {tm.definition.length > 48 ? `${tm.definition.slice(0, 48)}…` : tm.definition}
                       </span>
                     </div>
                   )}
                 </div>
-                {tm.formula && <p >{tm.formula}</p>}
-              </section>
+                {tm.formula && <p className="mono faint" style={{ ...xs, marginTop: 8 }}>{tm.formula}</p>}
+              </div>
             )}
 
             {(ps.what || snap.root_cause) && (
-              <section >
-                <div ><span >THE IMPACT</span></div>
-                <div >What changes if we ship this</div>
-                <div >
-                  {ps.what && <p><b >Problem:</b> {ps.what}</p>}
-                  {snap.root_cause && <p><b >Root cause:</b> {snap.root_cause}</p>}
+              <div className="block block--box">
+                <div className="block__head"><span className="eyebrow">THE IMPACT</span></div>
+                <h3 style={{ marginBottom: 6 }}>What changes if we ship this</h3>
+                <div style={{ fontSize: 'var(--t-sm)' }}>
+                  {ps.what && <p><b className="strong">Problem:</b> {ps.what}</p>}
+                  {snap.root_cause && <p><b className="strong">Root cause:</b> {snap.root_cause}</p>}
                 </div>
-              </section>
+              </div>
             )}
 
             {sol.detail && (
-              <section >
-                <div ><span >HOW IT WORKS</span></div>
-                <div >{sol.detail}</div>
-              </section>
+              <div className="block block--box">
+                <div className="block__head"><span className="eyebrow">HOW IT WORKS</span></div>
+                <div style={{ fontSize: 'var(--t-sm)' }}>{sol.detail}</div>
+              </div>
             )}
-          </div>
 
-          {pend.length > 0 && (
-            <div >
-              <section >
-                <div ><span >PENDING REVIEW · {pend.length}</span></div>
-                <p  >Signals from Validate mapped to this solution — accept to attach them as evidence, or reject.</p>
-                <div >
+            {pend.length > 0 && (
+              <div className="block block--box">
+                <div className="block__head"><span className="eyebrow">PENDING REVIEW · {pend.length}</span></div>
+                <p className="faint" style={{ ...xs, margin: '-4px 0 10px' }}>Signals from Validate mapped to this solution — accept to attach them as evidence, or reject.</p>
+                <div className="col">
                   {pend.map((a) => (
                     <RouteCard key={a.signal_id} a={a}
                       routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
@@ -457,15 +454,13 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
                       canAccept={!!sol.is_current} />
                   ))}
                 </div>
-              </section>
-            </div>
-          )}
+              </div>
+            )}
 
-          <div >
-            <section >
-              <div ><span >ATTACHED SIGNALS · {atts.length}</span></div>
+            <div className="block block--box">
+              <div className="block__head"><span className="eyebrow">ATTACHED SIGNALS · {atts.length}</span></div>
               {atts.length > 0 ? (
-                <div >
+                <div className="col">
                   {atts.map((a) => (
                     <RouteCard key={a.signal_id} a={a}
                       routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: true }}
@@ -477,42 +472,42 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
                   ))}
                 </div>
               ) : (
-                <p >No signals attached yet.</p>
+                <p className="faint" style={xs}>No signals attached yet.</p>
               )}
-            </section>
+            </div>
           </div>
         </div>
 
-        <aside >
-          <div >
-            <div >
-              <span >AT A GLANCE</span>
-              <div >
-                <div >
-                  <span >Signals</span>
-                  <span >{atts.length}</span>
+        <div className="drail">
+          <div className="drail-card">
+            <div className="drail__card">
+              <span className="eyebrow">AT A GLANCE</span>
+              <div className="statgrid">
+                <div className="col gap1 lstat">
+                  <span className="metric__label">Signals</span>
+                  <span className="metric__value" style={{ fontSize: 23 }}>{atts.length}</span>
                 </div>
-                <div >
-                  <span >Support</span>
-                  <span >{sol.support || 0}</span>
+                <div className="col gap1 lstat">
+                  <span className="metric__label">Support</span>
+                  <span className="metric__value" style={{ fontSize: 23 }}>{sol.support || 0}</span>
                 </div>
-                <div >
-                  <span >Origin</span>
-                  <span >{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
+                <div className="col gap1 lstat">
+                  <span className="metric__label">Origin</span>
+                  <span className="metric__value" style={{ fontSize: 15 }}>{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
                 </div>
-                <div >
-                  <span >Status</span>
-                  <span >{sol.is_current ? 'Current' : 'Candidate'}</span>
+                <div className="col gap1 lstat">
+                  <span className="metric__label">Status</span>
+                  <span className="metric__value" style={{ fontSize: 15 }}>{sol.is_current ? 'Current' : 'Candidate'}</span>
                 </div>
               </div>
             </div>
             {hyp?.statement && (
-              <div >
-                <span >ADDRESSES HYPOTHESIS</span>
-                <div >
-                  <div  >{hyp.statement}</div>
+              <div className="drail__card">
+                <span className="eyebrow">ADDRESSES HYPOTHESIS</span>
+                <div className="hcard" style={{ marginTop: 8 }}>
+                  <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{hyp.statement}</div>
                   {(hyp.confidence_pct || hyp.confidence) && (
-                    <Chip mono accent={hypConf == null || hypConf >= 0.7}>
+                    <Chip mono accent={hypConf == null || hypConf >= 0.7} style={{ marginTop: 8 }}>
                       {hyp.anchored ? 'ANCHORED · ' : ''}
                       {hyp.confidence_pct != null ? `${hyp.confidence_pct}%` : hyp.confidence}
                     </Chip>
@@ -521,26 +516,26 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
               </div>
             )}
           </div>
-          <div >
-            <span >ACTIONS</span>
-            <div >
+          <div className="drail__card">
+            <span className="eyebrow">ACTIONS</span>
+            <div className="col gap2" style={{ marginTop: 8 }}>
               {sol.is_current ? (
-                <Button variant="accent" pill iconRight="arrowR"  onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
+                <Button variant="accent" pill iconRight="arrowR" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
                   {moveBusy ? 'Working…' : 'Move to Act'}
                 </Button>
               ) : (
-                <Button variant="primary" pill icon="target"  onClick={() => onSelect(sol)} disabled={busy}>
+                <Button variant="primary" pill icon="target" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onSelect(sol)} disabled={busy}>
                   {busy ? '…' : 'Make current'}
                 </Button>
               )}
               {sol.origin === 'signal' && (
-                <Button pill icon="trash"  onClick={() => onRemove(sol)} disabled={busy}>
+                <Button pill icon="trash" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onRemove(sol)} disabled={busy}>
                   Remove from Decide
                 </Button>
               )}
             </div>
           </div>
-        </aside>
+        </div>
       </div>
     </div>
   );
@@ -655,7 +650,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
   const deleteAtt = async (sol, a) => {
     if (attBusy) return;
     const ok = await confirmDialog(
-      `Remove “${(a.label || 'this signal').slice(0, 90)}” from this solution? It won't be re-attached.`,
+      `Remove "${(a.label || 'this signal').slice(0, 90)}" from this solution? It won't be re-attached.`,
       { title: 'Remove attached signal?', confirmLabel: 'Remove', cancelLabel: 'Keep' });
     if (!ok) return;
     setAttBusy(a.signal_id);
@@ -669,7 +664,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
   const remove = async (sol) => {
     if (busyId) return;
     const ok = await confirmDialog(
-      `“${(sol.statement || '').slice(0, 120)}” will be removed from Decide and won't be carried back in.`,
+      `"${(sol.statement || '').slice(0, 120)}" will be removed from Decide and won't be carried back in.`,
       { title: 'Remove this solution?', confirmLabel: 'Remove', cancelLabel: 'Keep' });
     if (!ok) return;
     setBusyId(sol.id);
@@ -680,12 +675,12 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
     finally { if (mounted.current) setBusyId(null); }
   };
 
-  if (err) return <div ><div  role="alert">{err}</div></div>;
+  if (err) return <div className="fade-in"><EmptyState icon="help" title="Could not load solutions">{err}</EmptyState></div>;
   if (!data) {
     return (
-      <div >
-        <div  />
-        {[...Array(3)].map((_, i) => <div key={i}  />)}
+      <div className="col gap3">
+        <Skeleton height={46} />
+        {[...Array(3)].map((_, i) => <Skeleton key={i} height={72} />)}
       </div>
     );
   }
@@ -697,7 +692,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
 
   if (detailSol) {
     return (
-      <div >
+      <div className="fade-in">
         <SolutionDetail
           sol={detailSol}
           initiative={initiative}
@@ -723,70 +718,66 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
   const proposed = sols.filter((s) => s.origin === 'signal');
 
   return (
-    <div >
+    <div className="fade-in">
       {sols.length > 0 && !intro.has_current && (
-        <div >
-          <Icon name="spark" size={15} /> Pick your starting solution — choose the one you&apos;ll pursue with <b >Make current</b>.
+        <div className="ai-statement" style={{ marginBottom: 16 }}>
+          <Icon name="spark" size={15} /> Pick your starting solution — choose the one you&apos;ll pursue with <b className="strong">Make current</b>.
         </div>
       )}
 
       {sols.length === 0 ? (
         <EmptyState icon="spark" title="No solutions yet">
-          {data.note || 'This initiative didn’t generate default solutions — run a deeper investigation, or mark chat/meeting signals as evidence in Validate → Correlations and proceed to Decide.'}
+          {data.note || "This initiative didn't generate default solutions — run a deeper investigation, or mark chat/meeting signals as evidence in Validate → Correlations and proceed to Decide."}
         </EmptyState>
       ) : (
         <>
-          <section >
-            <div >
-              <h3 >Solution candidates</h3>
-              <span >{candidates.length}</span>
-              <span  />
-              <Button size="sm" icon="plus" onClick={() => toast('Add a candidate solution')}>Add candidate</Button>
-            </div>
-            <p >
-              Ways to solve the anchored hypothesis — &ldquo;{hyp?.statement || initiative?.problem_statement?.what || initiative?.name || 'this initiative'}&rdquo;.
-              Signals from validation are routed here — expand <b >&ldquo;to review&rdquo;</b> to accept (creates a task) or reject. Click a solution for detail.
-            </p>
+          <div className="block__head">
+            <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Solution candidates</h3>
+            <span className="tab__count">{candidates.length}</span>
+            <span className="grow" />
+            <Button size="sm" icon="plus" onClick={() => toast('Add a candidate solution')}>Add candidate</Button>
+          </div>
+          <p className="faint" style={{ ...xs, margin: '-4px 0 14px' }}>
+            Ways to solve the anchored hypothesis — &ldquo;{hyp?.statement || initiative?.problem_statement?.what || initiative?.name || 'this initiative'}&rdquo;.
+            Signals from validation are routed here — expand <b className="strong">&ldquo;to review&rdquo;</b> to accept (creates a task) or reject. Click a solution for detail.
+          </p>
 
-            {candidates.length > 0 ? (
-              <div >
-                {candidates.map((s, i) => (
-                  <SolBlockRow key={s.id} sol={s} index={i}
-                    pendingSignals={pending[s.id] || []}
-                    reviewOpen={!!openReview[s.id]}
-                    onToggleReview={() => setOpenReview((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
-                    onOpenDetail={(sol) => setDetailId(sol.id)}
-                    onAccept={(a) => addSignalToAct(s, a)}
-                    onReject={(a) => deleteAtt(s, a)}
-                    acceptBusySig={addBusyId}
-                    attBusy={attBusy}
-                    canAccept={!!s.is_current}
-                    hyps={hyps}
-                    alignOpen={!!openAlign[s.id]}
-                    onToggleAlign={() => setOpenAlign((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
-                    alignFilter={alignFilter}
-                    onSetAlignFilter={setAlignFilter} />
-                ))}
-              </div>
-            ) : (
-              <div >
-                <div >
-                  Default solutions will appear here after the investigation generates them.
-                </div>
-              </div>
-            )}
-          </section>
+          {candidates.length > 0 ? (
+            <div className="hyplist" style={{ marginBottom: 22 }}>
+              {candidates.map((s, i) => (
+                <SolBlockRow key={s.id} sol={s} index={i}
+                  pendingSignals={pending[s.id] || []}
+                  reviewOpen={!!openReview[s.id]}
+                  onToggleReview={() => setOpenReview((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                  onOpenDetail={(sol) => setDetailId(sol.id)}
+                  onAccept={(a) => addSignalToAct(s, a)}
+                  onReject={(a) => deleteAtt(s, a)}
+                  acceptBusySig={addBusyId}
+                  attBusy={attBusy}
+                  canAccept={!!s.is_current}
+                  hyps={hyps}
+                  alignOpen={!!openAlign[s.id]}
+                  onToggleAlign={() => setOpenAlign((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                  alignFilter={alignFilter}
+                  onSetAlignFilter={setAlignFilter} />
+              ))}
+            </div>
+          ) : (
+            <p className="faint" style={{ ...xs, margin: '0 0 22px' }}>
+              Default solutions will appear here after the investigation generates them.
+            </p>
+          )}
 
           {proposed.length > 0 && (
-            <section >
-              <div >
-                <h3 >Proposed new solutions</h3>
-                <span >{proposed.length}</span>
+            <>
+              <div className="block__head">
+                <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Proposed new solutions</h3>
+                <span className="tab__count">{proposed.length}</span>
               </div>
-              <p >
+              <p className="faint" style={{ ...xs, margin: '-4px 0 14px' }}>
                 Signal-born solution clusters carried from Validate. Accept signals to add Act tasks, or open the solution for detail.
               </p>
-              <div >
+              <div className="hyplist">
                 {proposed.map((s) => (
                   <ProposedNewBlock key={s.id} sol={s}
                     open={!!proposedOpen[s.id]}
@@ -799,7 +790,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
                     canAccept={!!s.is_current} />
                 ))}
               </div>
-            </section>
+            </>
           )}
         </>
       )}

@@ -34,6 +34,16 @@ import {
   Modal,
   Drawer,
   EmptyState,
+  Icon as AtmosIcon,
+  AvatarStack,
+  Ladder,
+  SubnavShell,
+  SubnavGroup,
+  SubItem,
+  Field,
+  Label,
+  Input,
+  useMenu,
 } from "@/components/atmos-ui";
 import { confirmDialog, toast } from "@/lib/notify";
 import ForceGraph2D from "@/lib/forceGraphDynamic";
@@ -437,10 +447,36 @@ const G = {
     />
   ),
 };
-function Ic({ k, size = 16, fill = false }) {
-  return (
-    <></>
-  );
+// Legacy glyph-key → real atmos-ui icon name (the file's call sites use k="search"/"plus"/…
+// unchanged; this just routes through the installed Icon set instead of inline <svg>).
+const IC_MAP = {
+  search: "search",
+  plus: "plus",
+  download: "upload",
+  chev: "chevDown",
+  table: "grid",
+  kanban: "layers",
+  graph: "node",
+  dots: "dots",
+  check: "check",
+  x: "x",
+  trash: "trash",
+  flag: "flag",
+  external: "link",
+  archive: "archive",
+  bolt: "bolt",
+  up: "arrowUp",
+  down: "arrowDn",
+  star: "star",
+  dot: "dot",
+  back: "chevLeft",
+  spark: "spark",
+  fit: "target",
+  minus: "x",
+  arrowR: "arrowR",
+};
+function Ic({ k, size = 16 }) {
+  return <AtmosIcon name={IC_MAP[k] || k} size={size} />;
 }
 
 // Resolve an owner/assignee ({id?, name, email?, avatar?}) to a real workspace-member snapshot so the
@@ -927,250 +963,244 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
 
   if (items === null) {
     return (
-      <div >
-        <div  />
-        {[...Array(6)].map((_, i) => (
-          <div key={i}  />
-        ))}
+      <div className="main">
+        <div className="view">
+          <div className="view__pad view__pad--wide">
+            <div className="phead">
+              <div className="phead__title">
+                <div className="eyebrow">PRODUCT OPERATIONS</div>
+                <h1>Initiatives</h1>
+              </div>
+            </div>
+            <div className="col gap2">
+              {[...Array(6)].map((_, i) => (
+                <div key={i} className="skeleton" style={{ height: 44 }} />
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
 
   const activeTotal = nonArchivedAll.length;
 
+  const sidebarViews = [
+    ["all", "All initiatives", activeTotal, "star"],
+    ["needs_validation", "Needs validation", sbNeedsValCnt, "target"],
+    ["stale", "Stale", sbStaleCnt, "clock"],
+    ["archived", "Archived", counts.archived, "archive"],
+  ];
+
   return (
-    <div >
+    <div className="main">
       {/* ── LEFT SIDEBAR ── */}
-      <aside >
-        <div >
-          <div >Product operations</div>
-          <div >Initiatives</div>
-        </div>
-        <nav >
-          <div >Views</div>
-          {[
-            ["all", "All initiatives", activeTotal, ""],
-            ["needs_validation", "Needs validation", sbNeedsValCnt, "warn"],
-            ["stale", "Stale", sbStaleCnt, "warn"],
-            ["archived", "Archived", counts.archived, ""],
-          ].map(([sv, label, n, tone]) => (
-            <button
-              key={sv}
-              
+      <SubnavShell sub="PRODUCT OPS" title="Initiatives">
+        <SubnavGroup>Views</SubnavGroup>
+        {sidebarViews.map(([sv, label, n, icon]) => (
+          <SubItem
+            key={sv}
+            icon={icon}
+            label={label}
+            badge={n}
+            badgeAccent={(sv === "needs_validation" || sv === "stale") && n > 0}
+            active={sidebarView === sv}
+            onClick={() => onSidebarNav(sv)}
+          />
+        ))}
+        <SubnavGroup>By stage</SubnavGroup>
+        {STAGES.map((st) => {
+          const sm = STAGE_META[st];
+          const n = stageCounts[st] || 0;
+          const sv = `stage:${st}`;
+          return (
+            <SubItem
+              key={st}
+              label={sm.label}
+              badge={n}
+              active={sidebarView === sv}
               onClick={() => onSidebarNav(sv)}
-            >
-              <span >{label}</span>
-              {n > 0 && (
-                <span
-                  
-                >
-                  {n}
-                </span>
-              )}
-            </button>
-          ))}
-          <div >
-            By stage
-          </div>
-          {STAGES.map((st) => {
-            const sm = STAGE_META[st];
-            const n = stageCounts[st] || 0;
-            const sv = `stage:${st}`;
-            return (
-              <button
-                key={st}
-                
-                onClick={() => onSidebarNav(sv)}
-              >
-                <span
-                  
-                  
-                />
-                <span >{sm.label}</span>
-                {n > 0 && <span >{n}</span>}
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
+            />
+          );
+        })}
+      </SubnavShell>
 
       {/* ── MAIN ── */}
-      <div >
-        {/* compact header band */}
-        <header >
-          <div >
-            <span >PRODUCT OPERATIONS</span>
-            <h1 >Initiatives</h1>
-            <div >
-              <span >
-                <span >{activeTotal}</span> active
-              </span>
-              {sbStaleCnt > 0 && (
-                <>
-                  <span >·</span>
-                  <span  />
-                  <span >
-                    {sbStaleCnt} stale
-                  </span>
-                </>
-              )}
-              {counts.archived > 0 && (
-                <>
-                  <span >·</span>
-                  <span >
-                    <span >{counts.archived}</span>{" "}
-                    archived
-                  </span>
-                </>
-              )}
+      <div className="view">
+        <div className="view__pad view__pad--wide">
+          <div className="phead">
+            <div className="phead__title">
+              <div className="eyebrow">PRODUCT OPERATIONS</div>
+              <h1>Initiatives</h1>
+              <div className="phead__sub">
+                <span className="num">{activeTotal}</span>
+                <span>active</span>
+                {sbStaleCnt > 0 && (
+                  <>
+                    <span>·</span>
+                    <span className="dot dot--warn" />
+                    <span>{sbStaleCnt} stale</span>
+                  </>
+                )}
+                {counts.archived > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>{counts.archived} archived</span>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="row gap2">
+              <div className="seg seg--box">
+                {[
+                  ["table", "Table"],
+                  ["kanban", "Kanban"],
+                  ["graph", "Graph"],
+                ].map(([k, l]) => (
+                  <button
+                    key={k}
+                    className={`seg__item ${view === k ? "seg__item--active" : ""}`}
+                    onClick={() => setView(k)}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+              <Button icon="upload" onClick={exportCsv}>
+                Export
+              </Button>
+              <Button
+                variant="accent"
+                pill
+                icon="plus"
+                onClick={() => setModal(true)}
+              >
+                New initiative
+              </Button>
             </div>
           </div>
-          <div >
-            <div >
-              {[
-                ["table", "Table"],
-                ["kanban", "Kanban"],
-                ["graph", "Graph"],
-              ].map(([k, l]) => (
-                <button
-                  key={k}
-                  
-                  onClick={() => setView(k)}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
-            <Button icon="upload" onClick={exportCsv}>
-              Export
-            </Button>
-            <Button
-              variant="accent"
-              pill
-              icon="plus"
-              onClick={() => setModal(true)}
-            >
-              New initiative
-            </Button>
-          </div>
-        </header>
 
-        {/* slim single-row toolbar */}
-        <div >
-          <div >
-            <Ic k="search" size={15} />
-            <input
-              placeholder="Search initiatives…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+          {/* slim single-row toolbar */}
+          <div className="filterbar">
+            <div className="search grow" style={{ maxWidth: 280 }}>
+              <Ic k="search" size={14} />
+              <input
+                className="input"
+                placeholder="Search initiatives…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <Select
+              label="Product"
+              value={fProduct}
+              onChange={setFProduct}
+              options={[
+                { value: "all", label: "All products" },
+                ...productOpts.map(([id, name]) => ({ value: id, label: name })),
+              ]}
             />
-          </div>
-          <Select
-            label="Product"
-            value={fProduct}
-            onChange={setFProduct}
-            options={[
-              { value: "all", label: "All products" },
-              ...productOpts.map(([id, name]) => ({ value: id, label: name })),
-            ]}
-          />
-          <Select
-            label="Stage"
-            value={fStage}
-            onChange={(v) => {
-              setFStage(v);
-              setSidebarView(v !== "all" ? `stage:${v}` : "all");
-            }}
-            options={[
-              { value: "all", label: "All stages" },
-              ...STAGES.map((s) => ({ value: s, label: STAGE_META[s].label })),
-            ]}
-          />
-          <Select
-            label="Owner"
-            value={fOwner}
-            onChange={setFOwner}
-            options={[
-              { value: "all", label: "All owners" },
-              ...owners.map(([id, name]) => ({ value: id, label: name })),
-            ]}
-          />
-          <Select
-            label="Type"
-            value={fType}
-            onChange={setFType}
-            options={[
-              { value: "all", label: "All types" },
-              ...TYPES.map((t) => ({ value: t, label: TYPE_META[t].label })),
-            ]}
-          />
-          <div  />
-          <label >
-            <Switch
-              checked={hasValidation}
-              onChange={() => setHasValidation((v) => !v)}
-              aria-label="Has validation"
-            />
-            Has validation
-          </label>
-          {showArchived && (
-            <Chip
-              active
-              onClose={() => {
-                setShowArchived(false);
-                setSidebarView("all");
+            <Select
+              label="Stage"
+              value={fStage}
+              onChange={(v) => {
+                setFStage(v);
+                setSidebarView(v !== "all" ? `stage:${v}` : "all");
               }}
+              options={[
+                { value: "all", label: "All stages" },
+                ...STAGES.map((s) => ({ value: s, label: STAGE_META[s].label })),
+              ]}
+            />
+            <Select
+              label="Owner"
+              value={fOwner}
+              onChange={setFOwner}
+              options={[
+                { value: "all", label: "All owners" },
+                ...owners.map(([id, name]) => ({ value: id, label: name })),
+              ]}
+            />
+            <Select
+              label="Type"
+              value={fType}
+              onChange={setFType}
+              options={[
+                { value: "all", label: "All types" },
+                ...TYPES.map((t) => ({ value: t, label: TYPE_META[t].label })),
+              ]}
+            />
+            <div className="row gap2" style={{ marginLeft: 4 }}>
+              <Switch
+                checked={hasValidation}
+                onChange={() => setHasValidation((v) => !v)}
+                aria-label="Has validation"
+              />
+              <span className="faint" style={{ fontSize: "var(--t-xs)" }}>
+                Has validation
+              </span>
+            </div>
+            {showArchived && (
+              <Chip
+                accent
+                mono
+                onClose={() => {
+                  setShowArchived(false);
+                  setSidebarView("all");
+                }}
+                style={{ marginLeft: "auto" }}
+              >
+                ARCHIVED ({counts.archived})
+              </Chip>
+            )}
+          </div>
+
+          {error && (
+            <div className="banner banner--danger" role="alert">
+              {error}
+            </div>
+          )}
+
+          {/* body */}
+          {view === "table" && (
+            <LTableView
+              rows={filtered}
+              archivedRows={!showArchived ? archivedAll : []}
+              products={productOpts}
+              members={memberOpts}
+              onUpdate={onUpdate}
+              onDelete={onDelete}
+              onOpen={setOpenId}
+              onOpenSource={(it) =>
+                onNavigate && it.source?.thread_id && onNavigate("chat")
+              }
+            />
+          )}
+          {view === "kanban" && (
+            <KanbanView rows={filtered} onOpen={setOpenId} members={memberOpts} />
+          )}
+          {view === "graph" && (
+            <EmptyState icon="node" title="Graph view">
+              A relationship graph of initiatives, products and shared signals is
+              coming next. Use Table or Kanban for now.
+            </EmptyState>
+          )}
+
+          {view !== "graph" && filtered.length === 0 && !showArchived && (
+            <EmptyState
+              icon="flag"
+              title={
+                items.length === 0
+                  ? "No initiatives yet"
+                  : "No initiatives match these filters"
+              }
             >
-              Archived ({counts.archived})
-            </Chip>
+              {items.length === 0
+                ? 'Run an investigation in chat, then click "Generate initiative" to create one from the findings.'
+                : "Adjust or clear the filters above."}
+            </EmptyState>
           )}
         </div>
-
-        {error && (
-          <div  role="alert">
-            {error}
-          </div>
-        )}
-
-        {/* body */}
-        {view === "table" && (
-          <LTableView
-            rows={filtered}
-            archivedRows={!showArchived ? archivedAll : []}
-            products={productOpts}
-            members={memberOpts}
-            onUpdate={onUpdate}
-            onDelete={onDelete}
-            onOpen={setOpenId}
-            onOpenSource={(it) =>
-              onNavigate && it.source?.thread_id && onNavigate("chat")
-            }
-          />
-        )}
-        {view === "kanban" && (
-          <KanbanView rows={filtered} onOpen={setOpenId} members={memberOpts} />
-        )}
-        {view === "graph" && (
-          <EmptyState icon="node" title="Graph view">
-            A relationship graph of initiatives, products and shared signals is
-            coming next. Use Table or Kanban for now.
-          </EmptyState>
-        )}
-
-        {view !== "graph" && filtered.length === 0 && !showArchived && (
-          <EmptyState
-            icon="flag"
-            title={
-              items.length === 0
-                ? "No initiatives yet"
-                : "No initiatives match these filters"
-            }
-          >
-            {items.length === 0
-              ? 'Run an investigation in chat, then click "Generate initiative" to create one from the findings.'
-              : "Adjust or clear the filters above."}
-          </EmptyState>
-        )}
       </div>
 
       {modal && (
@@ -1567,9 +1597,9 @@ function LIThead() {
   return (
     <thead>
       <tr>
-        <th >Initiative</th>
+        <th style={{ width: "34%" }}>Initiative</th>
         <th>Phase</th>
-        <th >Signals</th>
+        <th className="td-right">Signals</th>
         <th>Confidence</th>
         <th>Team</th>
         <th>Updated</th>
@@ -1590,8 +1620,8 @@ function LTableView({
 }) {
   const [archOpen, setArchOpen] = useState(false);
   return (
-    <div >
-      <table >
+    <div>
+      <table className="tbl ini-tbl">
         <LIThead />
         <tbody>
           {rows.map((it) => (
@@ -1610,18 +1640,20 @@ function LTableView({
       </table>
 
       {archivedRows.length > 0 && (
-        <div >
+        <div style={{ marginTop: 16 }}>
           <button
-            
+            className="btn btn--ghost btn--sm"
             onClick={() => setArchOpen((o) => !o)}
           >
-            <></>
+            <Ic k="archive" size={13} />
             Archived
-            <span >{archivedRows.length}</span>
+            <span className="chip mono" style={{ marginLeft: 6 }}>
+              {archivedRows.length}
+            </span>
           </button>
 
           {archOpen && (
-            <table >
+            <table className="tbl ini-tbl" style={{ marginTop: 8, opacity: 0.7 }}>
               <tbody>
                 {archivedRows.map((it) => (
                   <LRow
@@ -1655,37 +1687,7 @@ function LRow({
   onOpenSource,
   dimmed = false,
 }) {
-  const [menu, setMenu] = useState(false);
-  const [menuView, setMenuView] = useState("main");
-  const [pos, setPos] = useState({ top: 0, left: 0 });
-  const btnRef = useRef(null);
-  const menuRef = useRef(null);
-  useEffect(() => {
-    if (!menu) return undefined;
-    const close = (e) => {
-      if (
-        (menuRef.current && menuRef.current.contains(e.target)) ||
-        (btnRef.current && btnRef.current.contains(e.target))
-      )
-        return;
-      setMenu(false);
-    };
-    const dismiss = () => setMenu(false);
-    document.addEventListener("mousedown", close);
-    window.addEventListener("scroll", dismiss, true);
-    window.addEventListener("resize", dismiss);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      window.removeEventListener("scroll", dismiss, true);
-      window.removeEventListener("resize", dismiss);
-    };
-  }, [menu]);
-  const toggleMenu = () => {
-    const r = btnRef.current?.getBoundingClientRect();
-    if (r) setPos({ top: r.bottom + 4, left: Math.max(8, r.right - 196) });
-    setMenuView("main");
-    setMenu((m) => !m);
-  };
+  const openMenu = useMenu();
   const tm = TYPE_META[it.type] || TYPE_META.problem;
   const cm = CATEGORY_META[it.category] || CATEGORY_META.quality;
   const stage = normStage(it.stage);
@@ -1695,76 +1697,161 @@ function LRow({
   const isProblem = tm.tone === "rose";
   const pct = Math.max(0, Math.min(100, it.confidence_pct || 0));
   const confCls =
-    pct >= 70 ? " iv-iconf-n--ready" : pct < 50 ? " iv-iconf-n--low" : "";
+    pct >= 70 ? " ini-conf__n--ready" : pct < 50 ? " ini-conf__n--low" : "";
+
+  const openRowMenu = (e) => {
+    e.stopPropagation();
+    const items = [
+      { label: "Open initiative", icon: "eye", onClick: () => onOpen(it.id) },
+    ];
+    if (!it.archived) {
+      items.push({
+        label: `Advance to ${STAGE_META[nextStage].label}`,
+        icon: "arrowR",
+        onClick: () => onUpdate(it.id, { stage: nextStage }),
+      });
+    }
+    items.push({
+      label: it.product_id ? "Change product" : "Add to product",
+      icon: "grid",
+      sub: it.product_name,
+      onClick: () => {}, // expanded submenu not modeled by the flat Menu — kept as a single action below
+    });
+    // product submenu — flattened as one entry per product (mirrors the reference's single-level Menu)
+    if (products.length) {
+      items.pop();
+      items.push({ label: "", sep: true });
+      products.forEach(([pid, pname]) => {
+        items.push({
+          label: pname,
+          dot: pid === it.product_id ? "var(--accent)" : undefined,
+          selected: pid === it.product_id,
+          onClick: () =>
+            onUpdate(it.id, { product_id: pid, product_name: pname }),
+        });
+      });
+      if (it.product_id) {
+        items.push({
+          label: "Remove from product",
+          onClick: () => onUpdate(it.id, { product_id: "", product_name: "" }),
+        });
+      }
+      items.push({ label: "", sep: true });
+    }
+    items.push({
+      label: it.assignee?.id || it.assignee?.name ? "Reassign" : "Assign to",
+      icon: "team",
+      onClick: () => {},
+    });
+    if (members.length) {
+      items.pop();
+      members.forEach((u) => {
+        const on =
+          (it.assignee?.id && it.assignee.id === u.id) ||
+          (!it.assignee?.id && it.assignee?.name === u.name);
+        items.push({
+          label: u.name,
+          avatar: u.name,
+          selected: on,
+          onClick: () =>
+            onUpdate(it.id, {
+              assignee: { id: u.id, name: u.name, email: u.email },
+            }),
+        });
+      });
+      if (it.assignee?.id || it.assignee?.name) {
+        items.push({
+          label: "Unassign",
+          onClick: () => onUpdate(it.id, { assignee: {} }),
+        });
+      }
+    }
+    if (it.source?.thread_id) {
+      items.push({
+        label: "Open source investigation",
+        icon: "spark",
+        onClick: () => onOpenSource(it),
+      });
+    }
+    items.push({ label: "", sep: true });
+    items.push({
+      label: it.archived ? "Unarchive" : "Archive",
+      icon: "archive",
+      onClick: () => onUpdate(it.id, { archived: !it.archived }),
+    });
+    items.push({
+      label: "Delete",
+      icon: "trash",
+      danger: true,
+      onClick: () => onDelete(it.id),
+    });
+    openMenu(e.currentTarget, items);
+  };
+
   return (
     <tr
-      
+      style={dimmed ? { opacity: 0.75 } : undefined}
       onClick={() => onOpen(it.id)}
     >
       {/* Initiative — name + mono meta line (code · dot · type · category · product) */}
-      <td >
-        <div >
-          <span >{it.name}</span>
-          <span >
-            {it.human_id && <span >{it.human_id}</span>}
+      <td>
+        <div className="ini-name">
+          <span className="ini-name__t">{it.name}</span>
+          <span className="ini-name__m">
+            {it.human_id && <span className="ent-code">{it.human_id}</span>}
             <span
-              
+              className={`dot ${isProblem ? "dot--danger" : "dot--info"}`}
             />
             <span>{tm.label}</span>
-            <span >·</span>
+            <span>·</span>
             <span>{cm.label}</span>
             {it.product_name && (
               <>
-                <span >·</span>
+                <span>·</span>
                 <span>{it.product_name}</span>
               </>
             )}
             {isInitiativeStale(it) && (
-              <span  title="Stale" />
+              <span className="dot dot--warn" title="Stale" />
             )}
           </span>
         </div>
       </td>
 
       {/* Phase — ladder motif (done/current segments) + mono stage label */}
-      <td >
-        <div >
-          <span  aria-hidden="true">
-            {STAGES.map((_, idx) => (
-              <span
-                key={`${it.id}-stage-${idx}`}
-                
-              />
-            ))}
+      <td>
+        <div className="col gap1">
+          <Ladder done={stageIdx} total={STAGES.length} current />
+          <span className="label" style={{ letterSpacing: ".08em" }}>
+            {sm.label}
           </span>
-          <span >{sm.label}</span>
         </div>
       </td>
 
       {/* Signals */}
-      <td >
+      <td className="td-right td-num muted">
         {(it.signals ?? 0).toLocaleString()}
       </td>
 
       {/* Confidence — number then bar */}
-      <td >
+      <td>
         {it.confidence_pct ? (
-          <div >
-            <span >
+          <div className="ini-conf">
+            <span className={`ini-conf__n${confCls}`}>
               {(pct / 100).toFixed(2)}
             </span>
-            <span >
-              <span   />
+            <span className="bar ini-conf__bar">
+              <span className="bar__fill" style={{ width: `${pct}%` }} />
             </span>
           </div>
         ) : (
-          <span  />
+          <span className="faint">—</span>
         )}
       </td>
 
       {/* Team */}
-      <td >
-        <div >
+      <td>
+        <AvatarStack>
           {it.owner?.name && (
             <Avatar
               name={it.owner.name}
@@ -1781,199 +1868,23 @@ function LRow({
               size={20}
             />
           )}
-        </div>
+        </AvatarStack>
       </td>
 
       {/* Updated */}
-      <td >{relTime(it.updated_at)}</td>
+      <td className="mono faint" style={{ fontSize: "var(--t-xs)" }}>
+        {relTime(it.updated_at)}
+      </td>
 
       {/* Action menu */}
-      <td  onClick={(e) => e.stopPropagation()}>
-        <div >
-          <IconButton
-            ref={btnRef}
-            variant="ghost"
-            size="sm"
-            icon={<Ic k="dots" size={15} fill />}
-            onClick={toggleMenu}
-            aria-label="Actions"
-            aria-expanded={menu}
-          />
-          {menu && (
-            <div
-              ref={menuRef}
-              
-              role="menu"
-              
-            >
-              {menuView === "product" ? (
-                <>
-                  <button
-                    
-                    onClick={() => setMenuView("main")}
-                  >
-                    ‹ {it.product_id ? "Change product" : "Add to product"}
-                  </button>
-                  <div >
-                    {products.length === 0 && (
-                      <div >No products yet.</div>
-                    )}
-                    {products.map(([pid, pname]) => (
-                      <button
-                        key={pid}
-                        
-                        onClick={() => {
-                          setMenu(false);
-                          onUpdate(it.id, {
-                            product_id: pid,
-                            product_name: pname,
-                          });
-                        }}
-                      >
-                        <span
-                          
-                          
-                        />{" "}
-                        {pname}
-                        {pid === it.product_id ? " ✓" : ""}
-                      </button>
-                    ))}
-                    {it.product_id && (
-                      <button
-                        
-                        onClick={() => {
-                          setMenu(false);
-                          onUpdate(it.id, { product_id: "", product_name: "" });
-                        }}
-                      >
-                        Remove from product
-                      </button>
-                    )}
-                  </div>
-                </>
-              ) : menuView === "assignee" ? (
-                <>
-                  <button
-                    
-                    onClick={() => setMenuView("main")}
-                  >
-                    ‹{" "}
-                    {it.assignee?.id || it.assignee?.name
-                      ? "Reassign"
-                      : "Assign to"}
-                  </button>
-                  <div >
-                    {members.length === 0 && (
-                      <div >No teammates yet.</div>
-                    )}
-                    {members.map((u) => {
-                      const on =
-                        (it.assignee?.id && it.assignee.id === u.id) ||
-                        (!it.assignee?.id && it.assignee?.name === u.name);
-                      return (
-                        <button
-                          key={u.id}
-                          
-                          onClick={() => {
-                            setMenu(false);
-                            onUpdate(it.id, {
-                              assignee: {
-                                id: u.id,
-                                name: u.name,
-                                email: u.email,
-                              },
-                            });
-                          }}
-                        >
-                          <Avatar name={u.name} size={16} /> {u.name}
-                          {on ? " ✓" : ""}
-                        </button>
-                      );
-                    })}
-                    {(it.assignee?.id || it.assignee?.name) && (
-                      <button
-                        
-                        onClick={() => {
-                          setMenu(false);
-                          onUpdate(it.id, { assignee: {} });
-                        }}
-                      >
-                        Unassign
-                      </button>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <button
-                    onClick={() => {
-                      setMenu(false);
-                      onOpen(it.id);
-                    }}
-                  >
-                    Open initiative
-                  </button>
-                  {!it.archived && (
-                    <button
-                      onClick={() => {
-                        setMenu(false);
-                        onUpdate(it.id, { stage: nextStage });
-                      }}
-                    >
-                      Advance to {STAGE_META[nextStage].label}
-                    </button>
-                  )}
-                  <button onClick={() => setMenuView("product")}>
-                    {it.product_id ? "Change product" : "Add to product"}
-                  </button>
-                  <button onClick={() => setMenuView("assignee")}>
-                    {it.assignee?.id || it.assignee?.name
-                      ? "Reassign"
-                      : "Assign to"}
-                  </button>
-                  {it.source?.thread_id && (
-                    <button
-                      onClick={() => {
-                        setMenu(false);
-                        onOpenSource(it);
-                      }}
-                    >
-                      Open source investigation
-                    </button>
-                  )}
-                  {it.archived ? (
-                    <button
-                      onClick={() => {
-                        setMenu(false);
-                        onUpdate(it.id, { archived: false });
-                      }}
-                    >
-                      Unarchive
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        setMenu(false);
-                        onUpdate(it.id, { archived: true });
-                      }}
-                    >
-                      Archive
-                    </button>
-                  )}
-                  <button
-                    
-                    onClick={() => {
-                      setMenu(false);
-                      onDelete(it.id);
-                    }}
-                  >
-                    Delete
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+      <td className="td-right" onClick={(e) => e.stopPropagation()}>
+        <IconButton
+          variant="ghost"
+          size="sm"
+          icon="dots"
+          onClick={openRowMenu}
+          aria-label="Actions"
+        />
       </td>
     </tr>
   );
@@ -1982,22 +1893,24 @@ function LRow({
 // ── Kanban view (group by stage) ──────────────────────────────────────────────
 function KanbanView({ rows, onOpen, members }) {
   return (
-    <div >
+    <div className="kanban">
       {STAGES.map((st) => {
         const col = rows.filter((r) => normStage(r.stage) === st);
         const sm = STAGE_META[st];
         return (
-          <div  key={st}>
-            <div >
-              <span   />{" "}
-              {sm.label} <span >{col.length}</span>
+          <div className="kcol" key={st}>
+            <div className="kcol__head">
+              <span className="kcol__dot" style={{ background: sm.color }} />
+              <span className="kcol__name">{sm.label}</span>
+              <span className="kcol__n">{col.length}</span>
             </div>
-            <div >
+            <div className="col gap2">
               {col.map((it) => {
                 const tm = TYPE_META[it.type] || TYPE_META.problem;
+                const isProblem = tm.tone === "rose";
                 return (
                   <div
-                    
+                    className="kcard"
                     key={it.id}
                     role="button"
                     tabIndex={0}
@@ -2006,53 +1919,61 @@ function KanbanView({ rows, onOpen, members }) {
                       if (e.key === "Enter") onOpen(it.id);
                     }}
                   >
-                    <div >
+                    <div className="row between gap2">
+                      <span className="ini-name__m">
+                        <span
+                          className={`dot ${isProblem ? "dot--danger" : "dot--info"}`}
+                        />
+                        {tm.label}
+                      </span>
+                      {it.confidence_pct ? (
+                        <span
+                          className={`ini-conf__n${it.confidence_pct >= 70 ? " ini-conf__n--ready" : it.confidence_pct < 50 ? " ini-conf__n--low" : ""}`}
+                          style={{ fontSize: 13 }}
+                        >
+                          {(it.confidence_pct / 100).toFixed(2)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="kcard__t">
                       {it.human_id ? (
-                        <span >{it.human_id}</span>
+                        <span className="ent-code" style={{ marginRight: 6 }}>
+                          {it.human_id}
+                        </span>
                       ) : null}
                       {it.name}
                     </div>
-                    <div >
-                      <span >
-                        {tm.label}
+                    <div className="kcard__foot">
+                      <span className="ini-name__m">
+                        {it.product_name || "—"}
                       </span>
-                      {it.product_name && (
-                        <span >{it.product_name}</span>
-                      )}
-                    </div>
-                    <div >
-                      <ConfBar pct={it.confidence_pct} />
-                      <span >
-                        <span
-                          title={
-                            it.owner?.name
-                              ? `Owner · ${it.owner.name}`
-                              : "Owner"
-                          }
-                        >
+                      <AvatarStack>
+                        {it.owner?.name && (
                           <Avatar
-                            name={it.owner?.name}
+                            name={it.owner.name}
                             person={it.owner}
                             members={members}
-                            size={22}
+                            size={20}
                           />
-                        </span>
-                        {it.assignee?.name && (
-                          <span title={`Assignee · ${it.assignee.name}`}>
-                            <Avatar
-                              name={it.assignee.name}
-                              person={it.assignee}
-                              members={members}
-                              size={22}
-                            />
-                          </span>
                         )}
-                      </span>
+                        {it.assignee?.name && (
+                          <Avatar
+                            name={it.assignee.name}
+                            person={it.assignee}
+                            members={members}
+                            size={20}
+                          />
+                        )}
+                      </AvatarStack>
                     </div>
                   </div>
                 );
               })}
-              {col.length === 0 && <div ></div>}
+              {col.length === 0 && (
+                <div className="faint" style={{ fontSize: "var(--t-xs)", padding: "8px 4px" }}>
+                  No initiatives
+                </div>
+              )}
             </div>
           </div>
         );
@@ -2106,16 +2027,17 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
     <Modal
       open
       onClose={onClose}
-      eyebrow="INITIATIVE"
-      title="New initiative"
+      eyebrow="NEW INITIATIVE"
+      title="Frame the problem"
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <Button pill onClick={onClose} disabled={busy}>
             Cancel
           </Button>
           <Button
             variant="accent"
             pill
+            icon="plus"
             onClick={submit}
             disabled={!name.trim() || busy}
           >
@@ -2124,20 +2046,19 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
         </>
       }
     >
-      <form  onSubmit={submit}>
-        <label >
-          <span>Name</span>
-          <input
+      <form className="col gap4" onSubmit={submit}>
+        <Field>
+          <Label>Name</Label>
+          <Input
             ref={ref}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Reduce checkout abandonment"
           />
-        </label>
-        <label >
-          <span>Product</span>
+        </Field>
+        <Field>
+          <Label>Product</Label>
           <AtmosSelect
-            
             value={productId}
             onChange={setProductId}
             aria-label="Product"
@@ -2147,42 +2068,42 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
               ...products.map(([id, nm]) => ({ value: id, label: nm })),
             ]}
           />
-        </label>
-        <div >
-          <label >
-            <span>Type</span>
+        </Field>
+        <div className="row gap3">
+          <Field className="grow">
+            <Label>Type</Label>
             <AtmosSelect
-              
               value={type}
               onChange={setType}
               aria-label="Type"
               options={TYPES.map((t) => ({
                 value: t,
                 label: TYPE_META[t].label,
+                dot: t === "problem" ? "var(--danger)" : "var(--success)",
               }))}
             />
-          </label>
-          <label >
-            <span>Impact</span>
+          </Field>
+          <Field className="grow">
+            <Label>Impact</Label>
             <AtmosSelect
-              
               value={impact}
               onChange={setImpact}
               aria-label="Impact"
               options={IMPACTS.map((im) => ({
                 value: im,
                 label: IMPACT_META[im].label,
+                dot: IMPACT_META[im].color,
               }))}
             />
-          </label>
+          </Field>
         </div>
         {err && (
-          <div  role="alert">
+          <div className="banner banner--danger" role="alert">
             {err}
           </div>
         )}
         {/* submit-on-Enter without a visible submit button */}
-        <button type="submit"  aria-hidden="true" />
+        <button type="submit" style={{ display: "none" }} aria-hidden="true" />
       </form>
     </Modal>
   );

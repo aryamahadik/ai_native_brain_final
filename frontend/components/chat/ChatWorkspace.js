@@ -12,6 +12,7 @@ import { createInitiative } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import { DEFAULT_MODEL } from '@/lib/chatModels';
 import { fetchModelMeta, fetchTokenMeter } from '@/lib/chatMeta';
+import { Thinking } from '@/components/atmos-ui';
 
 // Chat shell: threads + messages persist to ArcadeDB; answers stream from an
 // NVIDIA-hosted open model picked in the UI (GPT-OSS 120B · Kimi K2.6 · GLM 5.1),
@@ -621,7 +622,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
   return (
     // Scoped under `.atmos-ui` so the whole chat workspace (thread panel + view + scrape dock)
     // inherits the atmos design-system tokens/components (Path A re-skin — logic UNCHANGED).
-    <div >
+    <div className="atmos-ui chat-shell">
       <ChatThreadPanel
         threads={threads}
         activeId={activeId}
@@ -663,11 +664,13 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       {/* live AI-web-scrape view: a background-task chip + a right-docked panel (Claude-Code style) */}
       <ScrapeDock />
       {initiativeBusy && (
-        <div  role="status" aria-live="polite">
-          <div >
-            <div ><span /><span /><span /></div>
-            <div >Generating initiative</div>
-            <div >Composing it from the investigation…</div>
+        <div className="toast-overlay" role="status" aria-live="polite">
+          <div className="card card--fill" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px' }}>
+            <Thinking />
+            <div>
+              <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>Generating initiative</div>
+              <div className="muted" style={{ fontSize: 'var(--t-xs)' }}>Composing it from the investigation…</div>
+            </div>
           </div>
         </div>
       )}

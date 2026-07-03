@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { fetchNode } from '@/lib/investigateStream';
 import InvSpinner from './InvSpinner';
+import { Icon } from '@/components/atmos-ui';
 import BlockFlowDiagram from './viz/BlockFlowDiagram';
 import TimelineDiagram from './viz/TimelineDiagram';
 import ImpactCharts from './viz/ImpactCharts';
@@ -39,15 +40,15 @@ function NodeDetail({ nodeId }) {
   const text = (src.normalized_text || '').trim();
   const meta = [node.integration, node.stream].filter(Boolean).join(' · ');
   return (
-    <div >
-      <div >
-        <></>
-        <div >
-          <div >{String(node.label || '').replace(/\*\*/g, '')}</div>
-          {meta && <div >{meta}</div>}
+    <div className="ro ro-page" style={{ marginTop: 10 }}>
+      <div className="ro-page__h">
+        <Icon name="target" size={13} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+          <div style={{ color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{String(node.label || '').replace(/\*\*/g, '')}</div>
+          {meta && <div className="tstep__tool">{meta}</div>}
         </div>
       </div>
-      {text && <div >{text.slice(0, 360)}{text.length > 360 ? '…' : ''}</div>}
+      {text && <div className="ro-page__q">{text.slice(0, 360)}{text.length > 360 ? '…' : ''}</div>}
     </div>
   );
 }
@@ -107,29 +108,29 @@ export function InvestigationViz({ visualizations }) {
   const interactive = cur && ['timeline', 'flow', 'graph'].includes(cur.type);
 
   return (
-    <div >
-      <div >
-        <div >
-          <></>
+    <div className="ro" style={{ marginTop: 14 }}>
+      <div className="ro__h">
+        <div className="row gap2" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Icon name="layers" size={12} />
           <span>Evidence</span>
         </div>
         {rendering ? (
-          <span  role="status">
+          <span className="tstep__tool" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }} role="status">
             <InvSpinner size={12} />
             <span>Rendering…</span>
           </span>
         ) : interactive ? (
-          <span >Click a node to inspect</span>
+          <span className="tstep__tool" style={{ marginLeft: 'auto' }}>Click a node to inspect</span>
         ) : null}
       </div>
-      <div  role="tablist">
+      <div className="tabs" style={{ padding: '0 11px' }} role="tablist">
         {panels.map((v, i) => (
           <button
             key={v.id || i}
             type="button"
             role="tab"
             aria-selected={i === active}
-            
+            className={`tab${i === active ? ' tab--active' : ''}`}
             onClick={() => { setActive(i); setSelectedId(null); }}
             title={v.reason || v.title}
           >
@@ -137,7 +138,7 @@ export function InvestigationViz({ visualizations }) {
           </button>
         ))}
       </div>
-      <div  role="tabpanel">
+      <div style={{ padding: 12 }} role="tabpanel">
         <VizPanel viz={cur} selectedId={selectedId} onSelect={setSelectedId} />
       </div>
     </div>

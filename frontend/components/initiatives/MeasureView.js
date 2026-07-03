@@ -9,35 +9,18 @@
   baseline). This view shows that math, lets the PM LOCK it as the baseline, then tracks how
   the metric grows via readings (recompute the same recipe over a current window).
 
-  Restyled to the app2 "Measure pane" (POST-SHIP outcome graphs): an eyebrow + title header,
-  an outcome-graph card (sparkline + baseline→current + IMPROVING/REGRESSING tag) in the main
-  column, and a sticky right rail (TARGET vs ACTUAL + VERDICT). Data/logic unchanged.
+  Restyled onto the app3 "Measure pane" language (POST-SHIP outcome graphs): an eyebrow +
+  title header, an outcome-graph card (sparkline + baseline→current + IMPROVING/REGRESSING
+  tag) in the main column, and a sticky right rail (TARGET vs ACTUAL + VERDICT). Data/logic
+  unchanged.
 */
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
-import { Button, Chip, EmptyState, KPIs } from '@/components/atmos-ui';
+import { Button, Chip, EmptyState, Icon, DrailCard, DrailSection } from '@/components/atmos-ui';
 
-const G = {
-  target: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.4" /></>,
-  lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" strokeLinecap="round" /></>,
-  up: <path d="M5 19V9m0 0l-3 3m3-3l3 3M12 19V5m0 0l-3 3m3-3l3 3M19 19v-6m0 0l-3 3m3-3l3 3" strokeLinecap="round" strokeLinejoin="round" />,
-  arrowUp: <path d="M12 19V5M6 11l6-6 6 6" strokeLinecap="round" strokeLinejoin="round" />,
-  arrowDn: <path d="M12 5v14M6 13l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
-  arrowR: <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
-  refresh: <path d="M4 12a8 8 0 0114-5.3L21 9M20 12a8 8 0 01-14 5.3L3 15M21 4v5h-5M3 20v-5h5" strokeLinecap="round" strokeLinejoin="round" />,
-  check: <path d="M5 12.5l4.2 4.2L19 6.5" strokeLinecap="round" strokeLinejoin="round" />,
-  x: <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />,
-  receipt: <path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" strokeLinecap="round" strokeLinejoin="round" />,
-  dot: <circle cx="12" cy="12" r="3.2" />,
-  flask: <path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3" strokeLinecap="round" strokeLinejoin="round" />,
-};
-function Ic({ k, size = 16, fill = false }) {
-  return (
-    <></>
-  );
-}
+const xs = { fontSize: 'var(--t-xs)' };
 
 // suitability / confidence / status → neutral ink tones (orange reserved for the hero + primary CTA)
 const SUIT = {
@@ -45,7 +28,6 @@ const SUIT = {
   suggestive:     { label: 'Suggestive',     color: 'var(--warn)' },
   not_measurable: { label: 'Not measurable', color: 'var(--text-3)' },
 };
-const CONF = { high: 'var(--success)', medium: 'var(--warn)', low: 'var(--text-3)' };
 const STATUS_META = {
   tracking:    { label: 'Tracking',     color: 'var(--text-2)' },
   shipped:     { label: 'Shipped',      color: 'var(--success)' },
@@ -68,19 +50,19 @@ function Receipt({ side }) {
   if (!side) return null;
   const r = side.recipe || {};
   return (
-    <div >
-      <button  onClick={() => setOpen((o) => !o)}>
-        <Ic k="receipt" size={13} /> {open ? 'Hide' : 'Show'} receipt
+    <div style={{ marginTop: 6 }}>
+      <button type="button" className="rlink__a" style={{ ...xs, background: 'none', border: 0, cursor: 'pointer', padding: 0, color: 'var(--text-2)' }} onClick={() => setOpen((o) => !o)}>
+        <Icon name="doc" size={13} /> {open ? 'Hide' : 'Show'} receipt
       </button>
       {open && (
-        <div >
-          <div ><span >integration</span><b >{r.integration || side.integration}</b></div>
-          <div ><span >field (dim)</span><b >{r.dim || side.dim}</b></div>
-          <div ><span >method</span><b >{r.method || 'breakdown_sum'}</b></div>
-          <div ><span >window</span><b >{Array.isArray(r.window) ? `${(r.window[0]||'').slice(0,10)} → ${(r.window[1]||'').slice(0,10)}` : 'corpus-wide'}</b></div>
-          <div >
+        <div className="col gap1" style={{ marginTop: 6, padding: '8px 10px', border: '1px solid var(--hairline)', borderRadius: 6 }}>
+          <div className="row gap2" style={xs}><span className="metric__label">integration</span><b className="mono">{r.integration || side.integration}</b></div>
+          <div className="row gap2" style={xs}><span className="metric__label">field (dim)</span><b className="mono">{r.dim || side.dim}</b></div>
+          <div className="row gap2" style={xs}><span className="metric__label">method</span><b className="mono">{r.method || 'breakdown_sum'}</b></div>
+          <div className="row gap2" style={xs}><span className="metric__label">window</span><b className="mono">{Array.isArray(r.window) ? `${(r.window[0]||'').slice(0,10)} → ${(r.window[1]||'').slice(0,10)}` : 'corpus-wide'}</b></div>
+          <div className="row gap1 wrap" style={{ marginTop: 4 }}>
             {(side.rows || []).map((row, i) => (
-              <Chip key={i} mono ><b>{row.value}</b> {row.count}</Chip>
+              <Chip key={i} mono><b>{row.value}</b> {row.count}</Chip>
             ))}
           </div>
         </div>
@@ -99,95 +81,107 @@ function MathCard({ metric }) {
   const capped = metric?.suitability?.capped;
   const win = fmtWindow(metric.window);
   return (
-    <div >
-      <span >The math</span>
-      <div >
-        <div >
-          <Ic k="target" size={18} /> {metric.metric_name}
+    <div className="block block--box">
+      <div className="block__head"><span className="eyebrow">The math</span></div>
+      <div className="row between" style={{ alignItems: 'flex-start', marginBottom: 8 }}>
+        <div className="row gap2" style={{ fontSize: 'var(--t-sm)' }}>
+          <Icon name="target" size={18} /> {metric.metric_name}
         </div>
-        <div >
-          <Ic k={lower ? 'arrowDn' : 'arrowUp'} size={18} />
-          <span >{metric.value_display}</span>
+        <div className="row gap2">
+          <Icon name={lower ? 'arrowDn' : 'arrowUp'} size={18} />
+          <span className="num strong" style={{ fontSize: 20 }}>{metric.value_display}</span>
         </div>
       </div>
-      {metric.definition && <p >{metric.definition}</p>}
+      {metric.definition && <p className="faint" style={xs}>{metric.definition}</p>}
 
-      <div ><code >{metric.formula}</code></div>
+      <div style={{ margin: '10px 0' }}><code className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>{metric.formula}</code></div>
 
-      <KPIs >
-        <div >
-          <span >Numerator</span>
-          <span >{metric.numerator?.count}</span>
-          <div >{(metric.numerator?.events || []).join(' + ')}</div>
+      <div className="kpis" style={{ marginTop: 4 }}>
+        <div className="kpi">
+          <span className="kpi__l">Numerator</span>
+          <span className="kpi__v">{metric.numerator?.count}</span>
+          <div className="faint" style={xs}>{(metric.numerator?.events || []).join(' + ')}</div>
           <Receipt side={metric.numerator} />
         </div>
         {metric.denominator ? (
-          <div >
-            <span >Denominator</span>
-            <span >{metric.denominator?.count}</span>
-            <div >{(metric.denominator?.events || []).join(' + ')}</div>
+          <div className="kpi">
+            <span className="kpi__l">Denominator</span>
+            <span className="kpi__v">{metric.denominator?.count}</span>
+            <div className="faint" style={xs}>{(metric.denominator?.events || []).join(' + ')}</div>
             <Receipt side={metric.denominator} />
           </div>
         ) : (
-          <div >
-            <span >Type</span>
-            <span >count</span>
-            <div >a volume metric (no denominator)</div>
+          <div className="kpi">
+            <span className="kpi__l">Type</span>
+            <span className="kpi__v">count</span>
+            <div className="faint" style={xs}>a volume metric (no denominator)</div>
           </div>
         )}
-      </KPIs>
+      </div>
 
       {metric.derivation_reasoning && (
-        <div >
-          <div >Why this metric</div>
-          <p>{metric.derivation_reasoning}</p>
+        <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
+          <div className="metric__label" style={{ marginBottom: 4 }}>Why this metric</div>
+          <p style={{ fontSize: 'var(--t-sm)' }}>{metric.derivation_reasoning}</p>
         </div>
       )}
 
-      <div >
-        <span  >{suit.label}</span>
-        {conf && <span  >{conf} confidence</span>}
-        {typeof N === 'number' && <Chip mono >N = {N}</Chip>}
-        {(metric.scope_integrations || []).map((s) => <Chip key={s} mono >{s}</Chip>)}
-        {win && <Chip mono >window: {win}</Chip>}
-        {capped && <Chip mono >sampled (cap)</Chip>}
-        {metric.source === 'deterministic_fallback' && <Chip mono >auto-derived</Chip>}
+      <div className="row gap2 wrap" style={{ marginTop: 12 }}>
+        <span className="chip chip--mono" style={{ color: suit.color, borderColor: suit.color }}>{suit.label}</span>
+        {conf && <span className="chip chip--mono">{conf} confidence</span>}
+        {typeof N === 'number' && <Chip mono>N = {N}</Chip>}
+        {(metric.scope_integrations || []).map((s) => <Chip key={s} mono>{s}</Chip>)}
+        {win && <Chip mono>window: {win}</Chip>}
+        {capped && <Chip mono>sampled (cap)</Chip>}
+        {metric.source === 'deterministic_fallback' && <Chip mono>auto-derived</Chip>}
       </div>
     </div>
   );
 }
 
-// ── outcome-graph sparkline (baseline anchor + the reading series), interactive crosshair ──
-function Spark({ baseline, snapshots, metric, good }) {
-  const pts = (snapshots || []).filter((s) => typeof s.value === 'number');
+// ── interactive line sparkline (baseline + reading series) — ported from the reference Sparkline ──
+function Sparkline({ values, color, format, labels, w = 320, h = 78 }) {
+  const max = Math.max(...values), min = Math.min(...values), rng = (max - min) || 1;
+  const coords = values.map((v, i) => ({ x: values.length > 1 ? (i / (values.length - 1)) * w : w / 2, y: h - ((v - min) / rng) * (h - 3) - 1.5 }));
+  const pts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  const data = values.map((v, i) => ({ x: coords[i].x / w, y: coords[i].y / h, v: format(v, i), l: labels[i] }));
+  const ref = useRef(null);
   const [hover, setHover] = useState(null);
-  if (!pts.length) return <div >No readings yet — take one to start the growth line.</div>;
-  const pct = metric?.type === 'rate' || metric?.type === 'percentage';
-  const vals = pts.map((p) => p.value).concat(typeof baseline === 'number' ? [baseline] : []);
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  if (lo === hi) { lo -= Math.abs(lo) * 0.1 || 0.1; hi += Math.abs(hi) * 0.1 || 0.1; }
-  const W = 320, H = 78, P = 10;
-  const x = (i) => P + (pts.length === 1 ? (W - 2 * P) / 2 : (i / (pts.length - 1)) * (W - 2 * P));
-  const y = (v) => H - P - ((v - lo) / (hi - lo)) * (H - 2 * P);
-  const disp = (v) => (pct ? `${(v * 100).toFixed(1)}%` : `${v}`);
-  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
-  const labelFor = (i) => (i === 0 ? 'baseline' : i === pts.length - 1 ? 'latest' : `reading ${i + 1}`);
+  function move(clientX) {
+    const el = ref.current; if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const frac = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    let idx = 0, best = Infinity;
+    data.forEach((d, i) => { const g = Math.abs(d.x - frac); if (g < best) { best = g; idx = i; } });
+    setHover(idx);
+  }
+  const p = hover != null ? data[hover] : null;
+  const left = p ? `${p.x * 100}%` : '0';
   return (
-    <div  onMouseLeave={() => setHover(null)}>
-      <></>
-      {hover != null && pts[hover] && (
-        <>
-          <div   />
-          <div  >
-            <b>{disp(pts[hover].value)}</b><span>{labelFor(hover)}</span>
-          </div>
-        </>
-      )}
+    <div ref={ref} className={`spark${hover != null ? ' spark--on' : ''}`} onMouseMove={(e) => move(e.clientX)} onMouseLeave={() => setHover(null)}>
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} fill="none">
+        <polyline points={pts} stroke={color} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span className="spark__cross" style={{ left }} />
+      <span className="spark__dot" style={{ left, top: p ? `${p.y * 100}%` : 0, background: color }} />
+      <span className="spark__tip" style={{ left, top: p ? `${p.y * 100}%` : 0 }}>{p && <><b>{p.v}</b><span>{p.l}</span></>}</span>
     </div>
   );
 }
 
-// ── one outcome-graph card (the app2 `.lgraph` — metric + delta, sparkline, baseline→current, tag) ──
+function Spark({ baseline, snapshots, metric }) {
+  const pts = (snapshots || []).filter((s) => typeof s.value === 'number');
+  if (!pts.length) return <div className="faint" style={{ ...xs, padding: '20px 0' }}>No readings yet — take one to start the growth line.</div>;
+  const pct = metric?.type === 'rate' || metric?.type === 'percentage';
+  const values = pts.map((p) => p.value);
+  const disp = (v) => (pct ? `${(v * 100).toFixed(1)}%` : `${v}`);
+  const labels = pts.map((_, i) => (i === 0 ? 'baseline' : i === pts.length - 1 ? 'latest' : `reading ${i + 1}`));
+  const good = true;
+  const col = good ? 'var(--success)' : 'var(--danger)';
+  return <Sparkline values={values} color={col} format={disp} labels={labels} />;
+}
+
+// ── one outcome-graph card (the app3 `.lgraph` — metric + delta, sparkline, baseline→current, tag) ──
 function OutcomeGraphCard({ active, baseline, measure }) {
   const lower = active.direction === 'lower_better';
   const pct = active.type === 'rate' || active.type === 'percentage';
@@ -195,6 +189,7 @@ function OutcomeGraphCard({ active, baseline, measure }) {
   const last = snaps[snaps.length - 1];
   const d = last && last.delta_from_baseline;
   const good = typeof d === 'number' ? (lower ? d < 0 : d > 0) : true;
+  const col = good ? 'var(--success)' : 'var(--danger)';
   const deltaDisp = typeof d === 'number'
     ? `${d > 0 ? '+' : ''}${pct ? `${(d * 100).toFixed(1)}%` : d}`
     : null;
@@ -202,30 +197,28 @@ function OutcomeGraphCard({ active, baseline, measure }) {
   const shipDate = (baseline.locked_at || '').slice(0, 10);
   const curDisp = (last && last.value_display) || baseline.value_display || '';
   return (
-    <div >
-      <div >
-        <div >
-          <div >{active.metric_name}</div>
-          <div >{shipDate ? `shipped ${shipDate}` : 'shipped'}</div>
+    <div className="lgraph">
+      <div className="lgraph__top">
+        <div style={{ minWidth: 0 }}>
+          <div className="lgraph__metric">{active.metric_name}</div>
+          <div className="lgraph__from mono">{shipDate ? `shipped ${shipDate}` : 'shipped'}</div>
         </div>
         {deltaDisp && (
-          <span  >{deltaDisp}</span>
+          <span className="lgraph__delta" style={{ color: col }}>{deltaDisp}</span>
         )}
       </div>
 
-      <div >
-        <Spark baseline={baseline.value} snapshots={measure.snapshots} metric={active} good={good} />
+      <div className="lgraph__chart">
+        <Spark baseline={baseline.value} snapshots={measure.snapshots} metric={active} />
       </div>
 
-      <div >
-        <span >
-          {baseline.value_display || ''}
-          <Ic k="arrowR" size={11} />
-          <b >{curDisp}</b>
+      <div className="lgraph__foot">
+        <span className="lgraph__base">
+          {baseline.value_display || ''} <Icon name="arrowR" size={11} /> <b className="strong">{curDisp}</b>
         </span>
         {last && (
-          <span  >
-            <span   />{good ? 'improving' : 'regressing'}
+          <span className="lgraph__tag" style={{ color: col }}>
+            <span className="dot" style={{ background: col }} />{good ? 'improving' : 'regressing'}
           </span>
         )}
       </div>
@@ -258,9 +251,9 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
   // ── empty: the investigation found no measurable metric ──
   if (!hasMetric) {
     return (
-      <div >
+      <div className="fade-in">
         <EmptyState icon="target" title="No tracking metric yet">
-          This investigation didn’t surface a measurable North-Star metric — there was no clean
+          This investigation didn't surface a measurable North-Star metric — there was no clean
           event funnel (e.g. an analytics conversion) to ground one. Re-run the investigation after
           connecting Amplitude/Mixpanel, or once more event data has synced.
         </EmptyState>
@@ -278,20 +271,20 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
   const nBad = typeof d === 'number' && !(lower ? d < 0 : d > 0) ? 1 : 0;
 
   return (
-    <div >
+    <div className="fade-in">
       {/* header — POST-SHIP eyebrow + Outcome graphs title */}
-      <div >
-        <div >
-          <span >{locked ? 'Post-ship' : 'North-star metric · derived at investigation'}</span>
+      <div className="block__head">
+        <div className="col gap1">
+          <span className="eyebrow">{locked ? 'Post-ship' : 'North-star metric · derived at investigation'}</span>
           <h3>{locked ? 'Outcome graphs' : active.metric_name}</h3>
         </div>
-        <span  />
+        <span className="grow" />
         {locked
-          ? <span  ><span   /> {sm.label}</span>
-          : <span ><Ic k="flask" size={13} /> Candidate</span>}
+          ? <span className="status"><span className="dot" style={{ background: sm.color }} /> {sm.label}</span>
+          : <span className="chip chip--mono"><Icon name="flask" size={13} /> Candidate</span>}
       </div>
       {locked && (
-        <p >
+        <p className="faint" style={{ ...xs, margin: '-8px 0 18px' }}>
           The metric this initiative set out to move, tracked since ship. This rolls up into Launches.
         </p>
       )}
@@ -302,28 +295,28 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
           <MathCard metric={active} />
 
           {/* lock bar */}
-          <div >
-            <div >
-              <b >Lock this as the baseline.</b> The value computed at investigation time ({active.value_display})
+          <div className="row between" style={{ marginTop: 16, padding: '14px 16px', border: '1px solid var(--hairline)', borderRadius: 8, alignItems: 'center' }}>
+            <div style={{ fontSize: 'var(--t-sm)', maxWidth: 460 }}>
+              <b className="strong">Lock this as the baseline.</b> The value computed at investigation time ({active.value_display})
               becomes the immutable baseline, and Measure starts tracking how it moves.
             </div>
-            <Button variant="accent" pill icon={<Ic k="lock" size={15} />} disabled={busy === 'lock'}
+            <Button variant="accent" pill icon="lock" disabled={busy === 'lock'}
               onClick={() => run('lock', () => lockMeasure(iid))}>
               {busy === 'lock' ? 'Locking…' : 'Lock as baseline'}
             </Button>
           </div>
         </>
       ) : (
-        <div >
+        <div className="detail-grid">
           {/* main column */}
-          <div >
-            <div >
+          <div className="col" style={{ gap: 0 }}>
+            <div className="block-card">
               <OutcomeGraphCard active={active} baseline={baseline} measure={measure} />
             </div>
 
             {/* take a reading */}
-            <div >
-              <Button icon={<Ic k="refresh" size={14} />} disabled={busy === 'read'}
+            <div className="row gap2" style={{ margin: '14px 0' }}>
+              <Button icon="refresh" disabled={busy === 'read'}
                 onClick={() => run('read', async () => {
                   const out = await takeMeasureReading(iid, { current: true });
                   if (out?.reading) toast(`Reading: ${out.reading.value_display}`, { type: 'success' });
@@ -337,18 +330,19 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
             <MathCard metric={active} />
 
             {/* resolve */}
-            <div >
-              <span >Resolution</span>
-              <div >
+            <div className="row between" style={{ marginTop: 16, flexWrap: 'wrap', gap: 10 }}>
+              <span className="eyebrow">Resolution</span>
+              <div className="row gap2">
                 {['shipped', 'rolled_back', 'tracking'].map((s) => (
-                  <Chip key={s} active={status === s}  role="button" tabIndex={0}
+                  <span key={s} className={`chip chip--mono${status === s ? ' chip--accent' : ''}`} role="button" tabIndex={0}
+                    style={{ cursor: 'pointer' }}
                     aria-disabled={busy === 's' + s}
                     onClick={() => busy === 's' + s ? null : run('s' + s, () => setMeasureStatus(iid, s))}>
                     {(STATUS_META[s] || {}).label || s}
-                  </Chip>
+                  </span>
                 ))}
               </div>
-              <Button variant="ghost" size="sm"  disabled={busy === 'unlock'}
+              <Button variant="ghost" size="sm" disabled={busy === 'unlock'}
                 onClick={async () => {
                   if (await confirmDialog('Unlock the baseline? The derived metric stays, but the baseline + readings are cleared.')) {
                     run('unlock', () => unlockMeasure(iid));
@@ -358,42 +352,44 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
           </div>
 
           {/* right rail — target vs actual + verdict */}
-          <div >
-            <div >
-              <span >Target vs actual</span>
-              <div >
-                <div >
-                  <span >Baseline (at investigation)</span>
-                  <span >{(baseline.locked_at || '').slice(0, 10) ? `locked ${(baseline.locked_at || '').slice(0, 10)}` : 'locked'}</span>
+          <div className="drail">
+            <div className="drail-card">
+              <div className="drail__card">
+                <span className="eyebrow">Target vs actual</span>
+                <div className="row between" style={{ marginTop: 8 }}>
+                  <div className="col gap1">
+                    <span className="metric__label">Baseline (at investigation)</span>
+                    <span className="faint" style={xs}>{(baseline.locked_at || '').slice(0, 10) ? `locked ${(baseline.locked_at || '').slice(0, 10)}` : 'locked'}</span>
+                  </div>
+                  <span className="num strong">{baseline.value_display || ''}</span>
                 </div>
-                <span >{baseline.value_display || ''}</span>
-              </div>
-              <div >
-                <div >
-                  <span >Latest reading</span>
-                  <span >
-                    {last ? (typeof d === 'number'
-                      ? `${d > 0 ? '+' : ''}${active.type === 'rate' || active.type === 'percentage' ? `${(d * 100).toFixed(1)}pp` : d} vs baseline`
-                      : (last.at || '').slice(0, 10)) : 'no readings yet'}
+                <div className="row between" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
+                  <div className="col gap1">
+                    <span className="metric__label">Latest reading</span>
+                    <span className="faint" style={xs}>
+                      {last ? (typeof d === 'number'
+                        ? `${d > 0 ? '+' : ''}${active.type === 'rate' || active.type === 'percentage' ? `${(d * 100).toFixed(1)}pp` : d} vs baseline`
+                        : (last.at || '').slice(0, 10)) : 'no readings yet'}
+                    </span>
+                  </div>
+                  <span className="num strong" style={{ color: 'var(--accent)' }}>
+                    {(last && last.value_display) || ''}
                   </span>
                 </div>
-                <span  >
-                  {(last && last.value_display) || ''}
-                </span>
               </div>
-            </div>
 
-            <div >
-              <span >Verdict</span>
-              <div >
-                <span  />
-                <span >
-                  {!last
-                    ? 'No readings yet — take one to see how the metric is moving.'
-                    : nBad
-                      ? '1 metric regressing — hold before closing.'
-                      : 'Goal trending in the right direction. Holding for one more cycle before closing.'}
-                </span>
+              <div className="drail__card">
+                <span className="eyebrow">Verdict</span>
+                <div className="row gap2" style={{ marginTop: 8, alignItems: 'flex-start' }}>
+                  <span className="dot" style={{ marginTop: 6, background: !last ? 'var(--text-3)' : nBad ? 'var(--danger)' : 'var(--success)' }} />
+                  <span style={{ fontSize: 'var(--t-sm)' }}>
+                    {!last
+                      ? 'No readings yet — take one to see how the metric is moving.'
+                      : nBad
+                        ? '1 metric regressing — hold before closing.'
+                        : 'Goal trending in the right direction. Holding for one more cycle before closing.'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>

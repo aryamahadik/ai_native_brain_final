@@ -10,7 +10,7 @@ export default function StewardAvatar({ name, size = 24 }) {
       seed={name}
       size={size}
       rounded
-      
+      style={{ borderRadius: '50%' }}
     />
   );
 }

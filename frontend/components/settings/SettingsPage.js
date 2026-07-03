@@ -16,8 +16,8 @@ import { confirmDialog } from '@/lib/notify';
 import { NOTIF_SETTINGS, getNotifPrefs, setNotifPref, desktopPermission, requestDesktopPermission } from '@/lib/notifications';
 import { PRESENCE_OPTIONS } from '@/lib/presence';
 import {
-  Button, IconButton, Chip, SegmentedControl, Switch, Select,
-  Field, Input, Textarea, KPIs, KPI, EmptyState, Skeleton, Spinner, Icon,
+  Button, IconButton, Chip, SegmentedControl, Switch, Select, Modal,
+  Field, KPIs, KPI, EmptyState, Skeleton, Spinner, Icon,
 } from '@/components/atmos-ui';
 
 // Render the generated art inside an existing avatar box: drop the color fallback + clip to its radius.
@@ -28,6 +28,13 @@ const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0, bor
    invitations, plan & usage, and personal preferences. A left rail navigates
    panes; each pane is grounded in the live session + backend (auth/workspaces/team)
    so every control actually does something.
+
+   Ported onto the Atmosphor reference design (atmos-react/app/(app)/settings +
+   billing): a sticky left SettingsNav (pset-nav / pset-item, active = --fill-2 +
+   ink, danger item = --danger), a focused content column of `.set-sec` cards, a
+   `.set-id` account/workspace summary strip, `.set-row` toggle/device rows, and
+   the billing pane reproduced from the reference's `.bill__plan` hero + `.bill__cap`
+   usage meters. Interactive bits go through atmos-ui only — no native <select>.
    ──────────────────────────────────────────────────────────────────────────── */
 
 const NAV = [
@@ -61,27 +68,27 @@ const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', manager: 'Manager', enginee
 
 function Row({ label, help, children, htmlFor, stack }) {
   return (
-    <div  >
-      <div  >
-        <label htmlFor={htmlFor}  >{label}</label>
-        {help && <span  >{help}</span>}
+    <div className="set-row" style={stack ? { alignItems: 'flex-start', flexDirection: 'column', gap: 8 } : undefined}>
+      <div className="col gap1" style={stack ? { width: '100%' } : undefined}>
+        <label htmlFor={htmlFor} className="strong" style={{ fontSize: 'var(--t-sm)' }}>{label}</label>
+        {help && <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{help}</span>}
       </div>
-      <div >{children}</div>
+      <div style={stack ? { width: '100%' } : { flex: 'none' }}>{children}</div>
     </div>
   );
 }
 
 function Section({ title, desc, children, footer, danger }) {
   return (
-    <div >
+    <div className="set-sec" style={danger ? { borderColor: 'var(--danger-weak)' } : undefined}>
       {(title || desc) && (
-        <div >
-          {title && <h3>{title}</h3>}
-          {desc && <p >{desc}</p>}
+        <div className="set-sec__head">
+          {title && <h3 style={danger ? { color: 'var(--danger)' } : undefined}>{title}</h3>}
+          {desc && <p className="set-sec__desc">{desc}</p>}
         </div>
       )}
       {children}
-      {footer && <div >{footer}</div>}
+      {footer && <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--hairline)' }}>{footer}</div>}
     </div>
   );
 }
@@ -121,96 +128,91 @@ export default function SettingsPage({
   const activeGroup = NAV.find((g) => g.items.some((i) => i.id === cat))?.group || '';
 
   return (
-    <div >
-      <aside >
-        <div >
-          <div >Control center</div>
+    <div className="view__pad set">
+      <div className="phead">
+        <div className="phead__title">
+          <div className="eyebrow">CONTROL CENTER</div>
           <h1>Settings</h1>
         </div>
-        <nav >
+        <div className="row gap2" style={{ alignItems: 'center' }}>
+          <span style={ART_BOX}>
+            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeWorkspace?.name} size={34} rounded={false} />
+          </span>
+          <span className="col gap1">
+            <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{activeWorkspace?.name || 'Workspace'}</span>
+            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>
+              {ROLE_LABEL[activeWorkspace?.role] || 'Member'} · signed in as {user.email}
+            </span>
+          </span>
+        </div>
+      </div>
+
+      <div className="psettings">
+        <nav className="pset-nav">
           {NAV.map((g) => (
-            <div  key={g.group} >
-              <div >{g.group}</div>
-              {g.items.map((it) => (
-                <button key={it.id}
-                  type="button"
-                  
-                  aria-current={cat === it.id ? 'page' : undefined}
-                  onClick={() => setCat(it.id)}>
-                  <Icon name={it.icon} size={15} />
-                  <span >{it.label}</span>
-                </button>
-              ))}
+            <div key={g.group}>
+              <div className="pset-nav__group">{g.group}</div>
+              {g.items.map((it) => {
+                const active = cat === it.id;
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    className={`pset-item ${active ? 'pset-item--active' : ''}`}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => setCat(it.id)}
+                  >
+                    <Icon name={it.icon} size={15} />
+                    <span className="pset-item__t">{it.label}</span>
+                  </button>
+                );
+              })}
             </div>
           ))}
-        </nav>
-        <div >
-          <Button variant="ghost" icon="share" onClick={onLogout} >Sign out</Button>
-        </div>
-      </aside>
-
-      <main >
-        {/* pane header — eyebrow (group) + carved title + workspace identity metastrip */}
-        <header >
-          <div >
-            <div  >
-              <div >
-                <div >{activeGroup || 'Settings'}</div>
-                <h1>{activeNav?.label || 'Settings'}</h1>
-              </div>
-            </div>
-            <div  >
-              <span  >
-                <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeWorkspace?.name} size={40} rounded={false} />
-              </span>
-              <div  >
-                <span  >{activeWorkspace?.name || 'Workspace'}</span>
-                <span  >
-                  <span  >{ROLE_LABEL[activeWorkspace?.role] || 'Member'}</span>
-                  <span  />
-                  <span >signed in as {user.email}</span>
-                </span>
-              </div>
-            </div>
+          <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
+            <button type="button" className="pset-item pset-item--danger" onClick={onLogout}>
+              <Icon name="share" size={15} />
+              <span className="pset-item__t">Sign out</span>
+            </button>
           </div>
-        </header>
+        </nav>
 
-        <div >
+        <main className="set-main">
           {cat === 'profile' && (
-            <ProfilePane user={user} activeWorkspace={activeWorkspace} applyPayload={applyPayload} notify={notify} onLogout={onLogout} />
-          )}
-          {cat === 'security' && <SecurityPane notify={notify} onLogout={onLogout} />}
-          {cat === 'notifications' && <NotificationsPane notify={notify} />}
-          {cat === 'workspace' && (
-            <WorkspacePane session={session} applyPayload={applyPayload} notify={notify}
-              onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace}
-              onDeleteWorkspace={onDeleteWorkspace} onLeaveWorkspace={onLeaveWorkspace} />
-          )}
-          {cat === 'members' && (
-            <div >
-              <PaneHeader eyebrow="Workspace" title="Members & roles"
-                desc="Who's in this workspace and what each role can do. Owners can change roles and tune permissions." />
-              <TeamPage embedded onUpgrade={() => setCat('billing')} />
-            </div>
-          )}
-          {cat === 'workflows' && (
-            <WorkflowsSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} />
-          )}
-          {cat === 'invitations' && (
-            <InvitationsPane activeWorkspaceId={activeWorkspaceId} notify={notify} onNavigate={onNavigate} />
-          )}
-          {cat === 'billing' && (
-            <BillingPane session={session} activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} applyPayload={applyPayload} />
-          )}
-          {cat === 'appearance' && <AppearancePane theme={theme} setTheme={setTheme} notify={notify} />}
-          {cat === 'chat' && <ChatPane notify={notify} />}
-        </div>
-      </main>
+              <ProfilePane user={user} activeWorkspace={activeWorkspace} applyPayload={applyPayload} notify={notify} onLogout={onLogout} />
+            )}
+            {cat === 'security' && <SecurityPane notify={notify} onLogout={onLogout} />}
+            {cat === 'notifications' && <NotificationsPane notify={notify} />}
+            {cat === 'workspace' && (
+              <WorkspacePane session={session} applyPayload={applyPayload} notify={notify}
+                onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace}
+                onDeleteWorkspace={onDeleteWorkspace} onLeaveWorkspace={onLeaveWorkspace} />
+            )}
+            {cat === 'members' && (
+              <div className="col gap4">
+                <PaneHeader eyebrow="Workspace" title="Members & roles"
+                  desc="Who's in this workspace and what each role can do. Owners can change roles and tune permissions." />
+                <TeamPage embedded onUpgrade={() => setCat('billing')} />
+              </div>
+            )}
+            {cat === 'workflows' && (
+              <WorkflowsSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} />
+            )}
+            {cat === 'invitations' && (
+              <InvitationsPane activeWorkspaceId={activeWorkspaceId} notify={notify} onNavigate={onNavigate} />
+            )}
+            {cat === 'billing' && (
+              <BillingPane session={session} activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} applyPayload={applyPayload} />
+            )}
+            {cat === 'appearance' && <AppearancePane theme={theme} setTheme={setTheme} notify={notify} />}
+            {cat === 'chat' && <ChatPane notify={notify} />}
+        </main>
+      </div>
 
       {toast && (
-        <div  role="status" >
-          <span   />
-          <span >{toast.msg}</span>
+        <div className="savebar" role="status" style={{ transform: 'translateX(-50%)' }}>
+          <span className="savebar__dot" style={toast.kind === 'err' ? { background: 'var(--danger)' } : undefined} />
+          <span className="savebar__t">{toast.msg}</span>
         </div>
       )}
     </div>
@@ -219,12 +221,10 @@ export default function SettingsPage({
 
 function PaneHeader({ eyebrow, title, desc }) {
   return (
-    <div  >
-      <div >
-        {eyebrow && <div >{eyebrow}</div>}
-        <h2 >{title}</h2>
-        {desc && <div  >{desc}</div>}
-      </div>
+    <div className="set-sec__head" style={{ border: 0, padding: 0, margin: 0 }}>
+      {eyebrow && <div className="eyebrow">{eyebrow}</div>}
+      <h2 style={{ fontSize: 'var(--t-2xl)', letterSpacing: '-.02em', marginTop: 4 }}>{title}</h2>
+      {desc && <p className="set-sec__desc" style={{ marginTop: 6 }}>{desc}</p>}
     </div>
   );
 }
@@ -247,25 +247,27 @@ function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate }) {
   const selected = (products || []).find((p) => p.id === selId) || null;
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Workspace" title="Workflows"
         desc="The states each initiative's work moves through — a state can branch to multiple next states. Workflows are set per product; every initiative's Act board follows what you set here." />
       {products === null ? (
-        <Section><span >Loading products…</span></Section>
+        <Section><Spinner size={16} /> <span className="muted" style={{ fontSize: 'var(--t-sm)' }}>Loading products…</span></Section>
       ) : products.length === 0 ? (
         <Section>
-          <span >No products yet — workflows are configured per product. Create one in the Products section first.</span>
-          <div >
+          <EmptyState icon="layers" title="No products yet">
+            Workflows are configured per product. Create one in the Products section first.
+          </EmptyState>
+          <div className="row" style={{ justifyContent: 'center', marginTop: 12 }}>
             <Button onClick={() => onNavigate && onNavigate('products')}>Go to Products</Button>
           </div>
         </Section>
       ) : (
         <>
-          <div  >
-            <span  >Product</span>
+          <div className="row gap3" style={{ alignItems: 'center' }}>
+            <span className="label">Product</span>
             <Select value={selId || ''} onChange={setSelId} placeholder="Product" width={280}
               options={products.map((p) => ({ value: p.id, label: `${p.name}${p.area ? ` · ${p.area}` : ''}` }))} />
-            <span  >{(selected?.workflows || []).length} workflow{(selected?.workflows || []).length === 1 ? '' : 's'}</span>
+            <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{(selected?.workflows || []).length} workflow{(selected?.workflows || []).length === 1 ? '' : 's'}</span>
           </div>
           {selected && (
             <WorkflowsEditor
@@ -325,35 +327,35 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
   }
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Account" title="Profile" desc="Your personal details across every workspace you belong to." />
 
       {/* Identity card — app3 `.set-id` account summary */}
-      <div >
-        <div >
-          <span >
+      <div className="set-id">
+        <div className="set-id__top">
+          <span style={ART_BOX} className="set-id__avatarbox">
             <Avatar id={user.avatar} seed={user.email || user.name} size={56} rounded={false} />
           </span>
-          <div >
-            <span >{user.name || user.email}</span>
-            <span >{user.email}</span>
-            <span  >
+          <div className="set-id__who">
+            <span className="set-id__name">{user.name || user.email}</span>
+            <span className="set-id__role">{user.email}</span>
+            <span className="status" style={{ fontSize: 'var(--t-2xs)', marginTop: 5 }}>
               {user.email_verified
-                ? <><span  /> Verified</>
-                : <><span  /> Unverified</>}
+                ? <><span className="dot dot--success" /> Verified</>
+                : <><span className="dot dot--warn" /> Unverified</>}
             </span>
           </div>
         </div>
-        <div >
-          <span >{ROLE_LABEL[activeWorkspace?.role] || 'Member'}</span>
-          <span >Member since {fmtDate(user.created_at)}</span>
+        <div className="set-id__sec">
+          <span className="set-id__chip">{ROLE_LABEL[activeWorkspace?.role] || 'Member'}</span>
+          <span className="set-id__chip set-id__chip--off">Member since {fmtDate(user.created_at)}</span>
         </div>
       </div>
 
       <Section title="Avatar" desc="Your cartoon character — shown on the sidebar, members, and anything you create.">
         <Row label="Your avatar" help={user.avatar ? 'A character you picked.' : 'Automatically chosen for you — pick your own below.'}>
-          <div  >
-            <span >
+          <div className="row gap3" style={{ alignItems: 'center' }}>
+            <span style={ART_BOX} className="set-photo__avatar">
               <Avatar id={user.avatar} seed={user.email || user.name} size={48} rounded={false} />
             </span>
             <Button variant="ghost" icon="spark" onClick={() => setAvOpen((o) => !o)} aria-expanded={avOpen}>
@@ -362,7 +364,7 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
           </div>
         </Row>
         {avOpen && (
-          <div >
+          <div style={{ marginTop: 14 }}>
             <IdentityGrid kind="avatar" value={user.avatar || ''} seed={user.email || user.name}
               onSelect={pickAvatar} tile={56} />
           </div>
@@ -371,8 +373,8 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
 
       <Section title="Display name" desc="Shown on activity, members, and anything you create.">
         <Row label="Name" htmlFor="set-name" help="Up to 80 characters.">
-          <div  >
-            <input id="set-name"  value={name} maxLength={80} 
+          <div className="row gap2">
+            <input id="set-name" className="input" value={name} maxLength={80}
               onChange={(e) => setName(e.target.value)} placeholder="Your name" />
             <Button variant="primary" disabled={!nameDirty || savingName} onClick={saveName}>
               {savingName ? 'Saving…' : 'Save'}
@@ -383,27 +385,27 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
 
       <Section title="Email address" desc="Changing your email requires confirming from the new address.">
         <Row label="Current email" help="This is how you sign in.">
-          <span  >{user.email}</span>
+          <span className="mono strong" style={{ fontSize: 'var(--t-sm)' }}>{user.email}</span>
         </Row>
         {!emailOpen ? (
-          <div >
+          <div style={{ marginTop: 4 }}>
             <Button variant="ghost" icon="mail" onClick={() => { setEmailOpen(true); setEmailMsg(''); }}>Change email</Button>
           </div>
         ) : (
-          <form onSubmit={submitEmail} >
-            <div >
+          <form onSubmit={submitEmail} className="col gap3" style={{ marginTop: 10 }}>
+            <div className="set-2col">
               <Field label="New email">
-                <input id="set-new-email" type="email" required  value={newEmail}
+                <input id="set-new-email" type="email" required className="input" value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)} placeholder="new@company.com" autoFocus />
               </Field>
               <Field label="Current password">
-                <input id="set-email-pw" type="password" required  value={emailPw}
+                <input id="set-email-pw" type="password" required className="input" value={emailPw}
                   onChange={(e) => setEmailPw(e.target.value)} autoComplete="current-password" />
               </Field>
             </div>
-            {emailMsg && <div >{emailMsg}</div>}
-            {devLink && <div >Dev: <a href={devLink}>open confirmation link</a></div>}
-            <div  >
+            {emailMsg && <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>{emailMsg}</div>}
+            {devLink && <div className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>Dev: <a href={devLink}>open confirmation link</a></div>}
+            <div className="row gap2">
               <Button variant="ghost" onClick={() => setEmailOpen(false)}>Cancel</Button>
               <Button variant="primary" type="submit" disabled={emailBusy}>
                 {emailBusy ? 'Sending…' : 'Send confirmation link'}
@@ -414,10 +416,10 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
       </Section>
 
       <Section title="Delete account" desc="Permanently remove your account and personal data." danger>
-        <div >
-          <div >
-            <span >Delete this account</span>
-            <span  >Workspaces you own are deleted for everyone. This can't be undone.</span>
+        <div className="set-danger">
+          <div className="col gap1">
+            <span className="set-danger__t">Delete this account</span>
+            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Workspaces you own are deleted for everyone. This can&apos;t be undone.</span>
           </div>
           <Button variant="danger" pill icon="trash" onClick={() => setDelOpen(true)}>Delete account</Button>
         </div>
@@ -446,40 +448,30 @@ function DeleteAccountModal({ user, onClose, onDeleted, notify }) {
     } catch (e) { setErr(e.message || 'Could not delete the account.'); setBusy(false); }
   }
   return (
-    <div  onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      >
-      <div  role="dialog" aria-modal="true" aria-label="Delete account" onMouseDown={(e) => e.stopPropagation()} >
-        <div >
-          <div>
-            <div  >Delete account</div>
-            <h2 >Delete your account?</h2>
-          </div>
-          <IconButton icon="x" variant="ghost" onClick={onClose} aria-label="Close" />
-        </div>
-        <div >
-          <p  >
-            This permanently deletes <b >{user.email}</b>. Workspaces you own — and all of their
-            data — are removed for everyone in them. This cannot be undone.
-          </p>
-          <div  >
-            <Field label="Confirm your password">
-              <input type="password"  value={pw} onChange={(e) => setPw(e.target.value)}
-                autoComplete="current-password" autoFocus />
-            </Field>
-            <Field label="Type DELETE to confirm">
-              <input  value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="DELETE" />
-            </Field>
-          </div>
-          {err && <div >{err}</div>}
-        </div>
-        <div >
+    <Modal open onClose={onClose} eyebrow="DELETE ACCOUNT" title="Delete your account?"
+      footer={(
+        <>
           <Button variant="ghost" pill onClick={onClose} disabled={busy}>Cancel</Button>
           <Button variant="danger" pill disabled={!ready || busy} onClick={go}>
             {busy ? 'Deleting…' : 'Delete account'}
           </Button>
-        </div>
+        </>
+      )}>
+      <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.6 }}>
+        This permanently deletes <b className="strong">{user.email}</b>. Workspaces you own — and all of their
+        data — are removed for everyone in them. This cannot be undone.
+      </p>
+      <div className="col gap3" style={{ marginTop: 14 }}>
+        <Field label="Confirm your password">
+          <input type="password" className="input" value={pw} onChange={(e) => setPw(e.target.value)}
+            autoComplete="current-password" autoFocus />
+        </Field>
+        <Field label="Type DELETE to confirm">
+          <input className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="DELETE" />
+        </Field>
       </div>
-    </div>
+      {err && <div className="faint" style={{ fontSize: 'var(--t-xs)', color: 'var(--danger)', marginTop: 10 }}>{err}</div>}
+    </Modal>
   );
 }
 
@@ -531,24 +523,24 @@ function SecurityPane({ notify, onLogout }) {
   const others = (sessions || []).filter((s) => !s.current).length;
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Account" title="Login & security" desc="Manage your password and the devices signed in to your account." />
 
       <Section title="Change password" desc="Changing your password signs out every other device.">
-        <form  onSubmit={changePw}>
+        <form className="col gap3" onSubmit={changePw}>
           <Field label="Current password">
-            <input id="set-cur-pw" type="password" required  value={curPw}
+            <input id="set-cur-pw" type="password" required className="input" value={curPw}
               onChange={(e) => setCurPw(e.target.value)} autoComplete="current-password" />
           </Field>
           <Field label="New password">
-            <input id="set-new-pw" type="password" required minLength={8}  value={newPw}
+            <input id="set-new-pw" type="password" required minLength={8} className="input" value={newPw}
               onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" placeholder="At least 8 characters" />
           </Field>
           <Field label="Confirm new password">
-            <input id="set-conf-pw" type="password" required minLength={8}  value={confPw}
+            <input id="set-conf-pw" type="password" required minLength={8} className="input" value={confPw}
               onChange={(e) => setConfPw(e.target.value)} autoComplete="new-password" />
           </Field>
-          <div  >
+          <div style={{ marginTop: 4 }}>
             <Button variant="primary" type="submit" disabled={pwBusy || !curPw || !newPw}>
               {pwBusy ? 'Saving…' : 'Update password'}
             </Button>
@@ -564,18 +556,18 @@ function SecurityPane({ notify, onLogout }) {
         {sessLoading ? (
           <Skeleton height={48} />
         ) : (sessions || []).length === 0 ? (
-          <div  >No active sessions found.</div>
+          <div className="muted" style={{ fontSize: 'var(--t-sm)' }}>No active sessions found.</div>
         ) : (
           (sessions || []).map((s) => (
-            <div  key={s.id}>
-              <div  >
-                <span ><Icon name="globe" size={15} /></span>
-                <div  >
-                  <span  >
+            <div className="set-row" key={s.id}>
+              <div className="row gap3">
+                <span className="set-dev"><Icon name="globe" size={15} /></span>
+                <div className="col gap1">
+                  <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>
                     {s.label}
-                    {s.current && <span  >This device</span>}
+                    {s.current && <span className="set-cur-tag" style={{ marginLeft: 8 }}>This device</span>}
                   </span>
-                  <span  >{s.ip} · signed in {fmtDate(s.created_at)}</span>
+                  <span className="mono faint" style={{ fontSize: 'var(--t-2xs)' }}>{s.ip} · signed in {fmtDate(s.created_at)}</span>
                 </div>
               </div>
               <IconButton variant="ghost" size="sm" icon="share" title={s.current ? 'Sign out' : 'Revoke session'}
@@ -603,7 +595,7 @@ function NotificationsPane({ notify }) {
       if (p !== 'granted') {
         notify(p === 'denied'
           ? 'Desktop notifications are blocked in your browser — enable them in site settings.'
-          : 'Permission not granted.', { type: 'warning' });
+          : 'Permission not granted.', 'err');
         return; // don't flip the toggle on if not granted
       }
     }
@@ -614,7 +606,7 @@ function NotificationsPane({ notify }) {
   const events = NOTIF_SETTINGS.filter((o) => o.kind === 'event');
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Account" title="Notifications" desc="Choose how and what Atmosphor alerts you about. Your status (set from your avatar) can mute these — see below. Saved on this device." />
 
       <Section title="Delivery">
@@ -640,17 +632,17 @@ function NotificationsPane({ notify }) {
       </Section>
 
       <Section title="Your status controls notifications">
-        <p  >
+        <p className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 10 }}>
           Set your status from your profile avatar in the sidebar. It overrides everything above:
         </p>
         {PRESENCE_OPTIONS.map((s) => (
           <Row key={s.id} label={(
-            <span  >
-              <span   />
+            <span className="row gap2" style={{ alignItems: 'center' }}>
+              <span className="dot" style={{ background: s.color }} />
               {s.label}
             </span>
           )} help={s.desc}>
-            <span  >{POLICY_LABEL[s.notify]}</span>
+            <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{POLICY_LABEL[s.notify]}</span>
           </Row>
         ))}
       </Section>
@@ -711,7 +703,7 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
     finally { setLogoBusy(false); }
   }
   async function leave() {
-    if (!(await confirmDialog("You'll lose access until you're invited again.", { title: `Leave “${detail?.name}”?`, confirmLabel: 'Leave', danger: true }))) return;
+    if (!(await confirmDialog("You'll lose access until you're invited again.", { title: `Leave "${detail?.name}"?`, confirmLabel: 'Leave', danger: true }))) return;
     setLeaveBusy(true);
     // Defer to the app-level handler so leaving returns to the workspace SELECTION screen.
     if (onLeaveWorkspace) { onLeaveWorkspace(activeId); return; }
@@ -719,27 +711,27 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
     catch (e) { notify(e.message || 'Could not leave the workspace.', 'err'); setLeaveBusy(false); }
   }
 
-  if (loading) return <div ><PaneHeader eyebrow="Workspace" title="General" /><Skeleton height={120} /></div>;
+  if (loading) return <div className="col gap4"><PaneHeader eyebrow="Workspace" title="General" /><Skeleton height={120} /></div>;
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Workspace" title="General" desc="The identity and settings of the workspace you're in." />
 
       <Section title="Workspace details"
         desc={canEdit ? 'Rename or describe this workspace.' : 'Only owners and admins can change these.'}>
         <Row label="Name" htmlFor="set-ws-name" help="The display name across the app.">
-          <input id="set-ws-name"  value={name} maxLength={60} disabled={!canEdit} 
+          <input id="set-ws-name" className="input" value={name} maxLength={60} disabled={!canEdit}
             onChange={(e) => setName(e.target.value)} placeholder="Workspace name" />
         </Row>
         <Row label="Description" htmlFor="set-ws-desc" help="A short line about what this workspace is for." stack>
-          <textarea id="set-ws-desc"  rows={2} maxLength={500} disabled={!canEdit}
+          <textarea id="set-ws-desc" className="textarea" rows={2} maxLength={500} disabled={!canEdit}
             value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="What this workspace tracks…" />
         </Row>
         <Row label="Workspace ID (slug)" help="A permanent identifier — it can't be changed.">
-          <code  >{detail?.slug}</code>
+          <code className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{detail?.slug}</code>
         </Row>
         {canEdit && (
-          <div >
+          <div style={{ marginTop: 14 }}>
             <Button variant="primary" disabled={!dirty || saving} onClick={save}>
               {saving ? 'Saving…' : 'Save changes'}
             </Button>
@@ -751,8 +743,8 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
         desc={canEdit ? 'The pixel mark for this workspace, shown in the switcher and across the app.'
                       : 'Only owners and admins can change the workspace logo.'}>
         <Row label="Logo" help={detail?.logo ? 'A custom pixel mark.' : 'Automatically derived from the workspace name.'}>
-          <div  >
-            <span >
+          <div className="row gap3" style={{ alignItems: 'center' }}>
+            <span style={ART_BOX} className="set-photo__avatar">
               <WorkspaceLogo id={detail?.logo} seed={detail?.slug || detail?.name} size={48} rounded={false} />
             </span>
             {canEdit && (
@@ -763,7 +755,7 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
           </div>
         </Row>
         {canEdit && logoOpen && (
-          <div >
+          <div style={{ marginTop: 14 }}>
             <IdentityGrid kind="workspace" value={detail?.logo || ''} seed={detail?.slug || detail?.name}
               onSelect={pickLogo} tile={56} />
           </div>
@@ -771,32 +763,31 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
       </Section>
 
       <Section title="About">
-        <Row label="Owner"><span  >{detail?.owner?.name || detail?.owner?.email || ''}{detail?.owner?.is_me && <span  >You</span>}</span></Row>
-        <Row label="Members"><span  >{fmtNum(detail?.member_count)} {detail?.member_count === 1 ? 'person' : 'people'}</span></Row>
-        <Row label="Created"><span  >{fmtDate(detail?.created_at)}</span></Row>
+        <Row label="Owner"><span className="mono" style={{ fontSize: 'var(--t-sm)' }}>{detail?.owner?.name || detail?.owner?.email || ''}{detail?.owner?.is_me && <span className="chip" style={{ marginLeft: 6 }}>You</span>}</span></Row>
+        <Row label="Members"><span className="num" style={{ fontSize: 'var(--t-sm)' }}>{fmtNum(detail?.member_count)} {detail?.member_count === 1 ? 'person' : 'people'}</span></Row>
+        <Row label="Created"><span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{fmtDate(detail?.created_at)}</span></Row>
       </Section>
 
       <Section title="Your workspaces" desc="Switch between workspaces, or create and join more."
         footer={<Button variant="ghost" icon="plus" onClick={onAddWorkspace}>Create or join workspace</Button>}>
         {/* merged list — one box with hairline-divided rows */}
-        <div >
-          {workspaces.map((w, i) => {
+        <div className="au-list">
+          {workspaces.map((w) => {
             const active = w.id === activeId;
             return (
-              <div  key={w.id}
-                >
-                <span >
+              <div className="set-row" key={w.id}>
+                <span className="set-dev">
                   <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={30} rounded={false} />
                 </span>
-                <div  >
-                  <span  >
-                    <span  >{w.name}</span>
+                <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
+                  <span className="row gap2" style={{ alignItems: 'center' }}>
+                    <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{w.name}</span>
                     <Chip mono>{w.tag === 'joined' ? 'Joined' : 'Created'}</Chip>
                   </span>
-                  <span  >{w.slug} · {ROLE_LABEL[w.role] || 'Member'}</span>
+                  <span className="mono faint" style={{ fontSize: 'var(--t-2xs)' }}>{w.slug} · {ROLE_LABEL[w.role] || 'Member'}</span>
                 </div>
                 {active
-                  ? <span >Current</span>
+                  ? <span className="set-cur-tag">Current</span>
                   : <Button variant="ghost" size="sm" onClick={() => onSwitchWorkspace?.(w.id)}>Switch</Button>}
               </div>
             );
@@ -807,20 +798,20 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
       <Section title="Danger zone" danger
         desc={isOwner ? 'Deleting a workspace erases all of its data for everyone.' : 'Leave this workspace if you no longer need access.'}>
         {isOwner ? (
-          <div >
-            <div >
-              <span >Delete this workspace</span>
-              <span  >Permanently erases its data. Integrations stay connected.</span>
+          <div className="set-danger">
+            <div className="col gap1">
+              <span className="set-danger__t">Delete this workspace</span>
+              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Permanently erases its data. Integrations stay connected.</span>
             </div>
             <Button variant="danger" pill icon="trash" onClick={async () => {
-              if (await confirmDialog('This permanently erases all of its data.', { title: `Delete workspace “${detail?.name}”?`, confirmLabel: 'Delete', danger: true })) onDeleteWorkspace?.(activeId);
+              if (await confirmDialog('This permanently erases all of its data.', { title: `Delete workspace "${detail?.name}"?`, confirmLabel: 'Delete', danger: true })) onDeleteWorkspace?.(activeId);
             }}>Delete workspace</Button>
           </div>
         ) : (
-          <div >
-            <div >
-              <span >Leave this workspace</span>
-              <span  >You'll need a new invite to return.</span>
+          <div className="set-danger">
+            <div className="col gap1">
+              <span className="set-danger__t">Leave this workspace</span>
+              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>You&apos;ll need a new invite to return.</span>
             </div>
             <Button variant="danger" pill icon="share" disabled={leaveBusy} onClick={leave}>{leaveBusy ? 'Leaving…' : 'Leave workspace'}</Button>
           </div>
@@ -856,29 +847,29 @@ function InvitationsPane({ activeWorkspaceId, notify, onNavigate }) {
     finally { setRegenBusy(false); }
   }
 
-  if (loading) return <div ><PaneHeader eyebrow="Workspace" title="Invitations" /><Skeleton height={120} /></div>;
+  if (loading) return <div className="col gap4"><PaneHeader eyebrow="Workspace" title="Invitations" /><Skeleton height={120} /></div>;
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Workspace" title="Invitations" desc="Bring teammates into this workspace." />
       {code ? (
         <>
           <Section title="Invite code" desc="Share this code. Anyone who joins with it becomes an Engineer — change their role anytime in Members & roles."
             footer={(
-              <div >
+              <div className="row gap2">
                 <Button variant="ghost" icon="refresh" disabled={regenBusy} onClick={regen}>{regenBusy ? 'Generating…' : 'Regenerate code'}</Button>
                 <Button variant="ghost" icon="users" onClick={() => onNavigate?.('team')}>Manage members</Button>
               </div>
             )}>
-            <div  >
-              <code  >{code}</code>
+            <div className="row gap2" style={{ alignItems: 'center' }}>
+              <code className="mono strong" style={{ fontSize: 'var(--t-lg)', letterSpacing: '.06em' }}>{code}</code>
               <Button variant="ghost" icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? 'Copied' : 'Copy'}</Button>
             </div>
           </Section>
           <Section title="How joining works">
-            <ol  >
+            <ol className="col gap2" style={{ fontSize: 'var(--t-sm)', color: 'var(--text-2)', paddingLeft: 18 }}>
               <li>Send the invite code to your teammate.</li>
-              <li>They sign up (or sign in) and choose <b >Join a workspace</b>.</li>
+              <li>They sign up (or sign in) and choose <b className="strong">Join a workspace</b>.</li>
               <li>They paste the code and land in this workspace as an Engineer.</li>
             </ol>
           </Section>
@@ -904,19 +895,19 @@ function _pct(used, limit) {
 /* Hero plan card — app3 `.bill__plan` (flush-boxed plan header). */
 function PlanCard({ badge, name, desc, price, cycle = '/ month', children }) {
   return (
-    <div  >
-      <div  >
-        <div  >
-          <span >{badge}</span>
-          <div  >{name}</div>
-          <p  >{desc}</p>
+    <div className="bill__plan bill__box bill__box--flush">
+      <div className="bill__plan-head">
+        <div className="bill__plan-id">
+          <span className="eyebrow">{badge}</span>
+          <div className="bill__tier" style={{ marginTop: 9 }}>{name}</div>
+          <p className="bill__tagline">{desc}</p>
         </div>
-        <div  >
-          <span  >{price}</span>
-          <span  >{cycle}</span>
+        <div className="bill__plan-price">
+          <span className="bill__price-v">{price}</span>
+          <span className="bill__price-u">{cycle}</span>
         </div>
       </div>
-      {children && <div >{children}</div>}
+      {children && <div className="bill__plan-foot">{children}</div>}
     </div>
   );
 }
@@ -941,9 +932,9 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
   // Billing disabled → the original self-hosted card (unlimited, no metering).
   if (!enabled) {
     return (
-      <div >
+      <div className="col gap4">
         <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Atmos you're using." />
-        <PlanCard badge="Current plan" name="Atmos · Self-hosted" price="$0"
+        <PlanCard badge="CURRENT PLAN" name="Atmos · Self-hosted" price="$0"
           desc="Billing is disabled on this deployment — all features are unlimited and unmetered." />
       </div>
     );
@@ -959,14 +950,14 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
   if (!bypass && !isOwner) {
     const power = seatType === 'power';
     return (
-      <div >
+      <div className="col gap4">
         <PaneHeader eyebrow="Workspace" title="Your seat" desc="Your access in this workspace." />
-        <PlanCard badge="Your seat" name={power ? 'Power seat' : 'Max seat'} price={power ? 'Power' : 'Max'} cycle="access"
+        <PlanCard badge="YOUR SEAT" name={power ? 'Power seat' : 'Max seat'} price={power ? 'Power' : 'Max'} cycle="access"
           desc={power
             ? 'Data, dashboards, and the knowledge graph. Your seat does not include AI chat or investigations — ask an owner or admin for a Max seat to unlock them.'
             : 'Full access — AI chat, investigations, data, dashboards, and the knowledge graph.'} />
-        <p  >
-          You’re a member of this workspace — the owner manages the plan and billing. You hold a seat, with nothing to pay.
+        <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>
+          You&apos;re a member of this workspace — the owner manages the plan and billing. You hold a seat, with nothing to pay.
         </p>
       </div>
     );
@@ -981,11 +972,11 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
   ];
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Atmos you're using." />
 
       <PlanCard
-        badge={bypass ? 'Testing account' : 'Current plan'}
+        badge={bypass ? 'TESTING ACCOUNT' : 'CURRENT PLAN'}
         name={bypass ? 'Internal · unlimited (test)' : (plan ? `Atmos · ${plan.name}` : 'No plan selected')}
         price={`$${(plan?.platform_fee || 0).toLocaleString()}`}
         desc={bypass
@@ -995,56 +986,67 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
           <Button variant="primary" onClick={() => setShowPicker(true)}>{plan ? 'Change plan' : 'Choose a plan'}</Button>
         )}
         {!bypass && !canManageBilling && (
-          <span  >Only an owner or admin can change the plan.</span>
+          <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Only an owner or admin can change the plan.</span>
         )}
       </PlanCard>
 
       {/* Usage — through KPIs (one hairline frame, per DESIGN-RULES §Don't invent components) */}
-      <KPIs>
-        {rows.map((u) => {
-          const pct = u.limit != null ? _pct(u.used, u.limit) : 0;
-          const near = pct >= 90;
-          const val = u.used == null ? '' : (u.unit === 'GB' ? Number(u.used || 0).toFixed(Number(u.used) < 10 ? 2 : 0) : fmtNum(u.used));
-          return (
-            <KPI key={u.label} label={u.label}
-              value={<span>{val}<span  > / {_limitLabel(u.limit)}{u.unit ? ` ${u.unit}` : ''}</span></span>}
-              sub={u.limit != null ? (
-                <span  >
-                  <span   />
-                </span>
-              ) : null}
-            />
-          );
-        })}
-      </KPIs>
+      <Section title="Usage & capacity" desc="Where you stand against your plan's included limits.">
+        <KPIs>
+          {rows.map((u) => {
+            const pct = u.limit != null ? _pct(u.used, u.limit) : 0;
+            const near = pct >= 90;
+            const val = u.used == null ? '' : (u.unit === 'GB' ? Number(u.used || 0).toFixed(Number(u.used) < 10 ? 2 : 0) : fmtNum(u.used));
+            return (
+              <KPI key={u.label} label={u.label}
+                value={<span>{val}<span className="faint" style={{ fontSize: 'var(--t-xs)', fontWeight: 400 }}> / {_limitLabel(u.limit)}{u.unit ? ` ${u.unit}` : ''}</span></span>}
+                sub={u.limit != null ? (
+                  <span className="bar" style={{ marginTop: 8 }}>
+                    <span className="bar__fill" style={{ width: `${pct}%`, background: near ? 'var(--warn)' : 'var(--accent)' }} />
+                  </span>
+                ) : null}
+              />
+            );
+          })}
+        </KPIs>
+      </Section>
 
       {plan && !bypass && (
         <Section title="Plan features" desc="What's included on your current plan.">
-          <Row label="Web scraping"><span  >{plan.scraping === 'unlimited' ? 'Unlimited' : 'Pay-as-you-go'}</span></Row>
-          <Row label="Custom integrations"><span  >{plan.custom_integrations ? 'Included' : 'Enterprise only'}</span></Row>
-          <Row label="SSO / SCIM"><span  >{plan.sso ? 'Included' : 'Enterprise only'}</span></Row>
-          <Row label="Signal overage"><span  >{plan.signal_overage_per_m ? `$${plan.signal_overage_per_m} / million` : 'Negotiated'}</span></Row>
-          <Row label="Storage included"><span  >{plan.storage_included_gb == null ? 'Unlimited' : `${plan.storage_included_gb.toLocaleString()} GB`}</span></Row>
-          <Row label="Storage overage"><span  >{plan.storage_overage_per_gb ? `$${plan.storage_overage_per_gb} / GB` : 'No overage charge'}</span></Row>
-          <Row label="Support"><span  >{plan.support} · SLA {plan.sla}</span></Row>
+          <Row label="Web scraping"><span className="mono" style={{ fontSize: 'var(--t-sm)' }}>{plan.scraping === 'unlimited' ? 'Unlimited' : 'Pay-as-you-go'}</span></Row>
+          <Row label="Custom integrations"><span className="mono" style={{ fontSize: 'var(--t-sm)' }}>{plan.custom_integrations ? 'Included' : 'Enterprise only'}</span></Row>
+          <Row label="SSO / SCIM"><span className="mono" style={{ fontSize: 'var(--t-sm)' }}>{plan.sso ? 'Included' : 'Enterprise only'}</span></Row>
+          <Row label="Signal overage"><span className="mono" style={{ fontSize: 'var(--t-sm)' }}>{plan.signal_overage_per_m ? `$${plan.signal_overage_per_m} / million` : 'Negotiated'}</span></Row>
+          <Row label="Storage included"><span className="mono" style={{ fontSize: 'var(--t-sm)' }}>{plan.storage_included_gb == null ? 'Unlimited' : `${plan.storage_included_gb.toLocaleString()} GB`}</span></Row>
+          <Row label="Storage overage"><span className="mono" style={{ fontSize: 'var(--t-sm)' }}>{plan.storage_overage_per_gb ? `$${plan.storage_overage_per_gb} / GB` : 'No overage charge'}</span></Row>
+          <Row label="Support"><span className="mono" style={{ fontSize: 'var(--t-sm)' }}>{plan.support} · SLA {plan.sla}</span></Row>
         </Section>
       )}
 
-      <p  >
-        Payments aren’t wired yet — selecting a plan applies it immediately for testing. Stripe checkout drops in here later.
+      <p className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>
+        Payments aren&apos;t wired yet — selecting a plan applies it immediately for testing. Stripe checkout drops in here later.
       </p>
 
       {showPicker && (
-        <div >
-          <PlanSelection
-            user={session?.user}
-            currentPlan={plan?.key}
-            title="Change your plan"
-            subtitle="Switch tiers anytime. Downgrades keep your data — you just can’t exceed the new limits."
-            onClose={() => setShowPicker(false)}
-            onSelected={(payload) => { setShowPicker(false); applyPayload?.(payload); load(); }}
-          />
-        </div>
+        <>
+          <div className="scrim" onClick={() => setShowPicker(false)} />
+          <div style={{
+            position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
+            zIndex: 'var(--z-modal)', width: 'min(920px,calc(100vw - 48px))',
+            maxHeight: 'calc(100vh - 48px)', overflow: 'auto',
+            background: 'var(--over)', border: '1.5px solid var(--frame)',
+            borderRadius: 'var(--r-lg)', boxShadow: 'var(--shadow-modal)', padding: '32px',
+          }}>
+            <PlanSelection
+              user={session?.user}
+              currentPlan={plan?.key}
+              title="Change your plan"
+              subtitle="Switch tiers anytime. Downgrades keep your data — you just can't exceed the new limits."
+              onClose={() => setShowPicker(false)}
+              onSelected={(payload) => { setShowPicker(false); applyPayload?.(payload); load(); }}
+            />
+          </div>
+        </>
       )}
     </div>
   );
@@ -1060,7 +1062,7 @@ function AppearancePane({ theme, setTheme, notify }) {
     notify('Preference saved — applies on next reload.');
   };
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Preferences" title="Appearance" desc="How Atmos looks on this device." />
       <Section title="Theme" desc="Switch between the warm light and dark palettes.">
         <SegmentedControl box value={theme}
@@ -1102,28 +1104,29 @@ function ChatPane({ notify }) {
   };
 
   return (
-    <div >
+    <div className="col gap4">
       <PaneHeader eyebrow="Preferences" title="Chat & AI" desc="Defaults for new chats. Applies on this device." />
 
       <Section title="Default model" desc="The model new chats open with. You can still switch per chat.">
         {/* merged list — one box with hairline-divided selectable rows */}
-        <div >
-          {CHAT_MODELS.map((m, i) => {
+        <div className="au-list">
+          {CHAT_MODELS.map((m) => {
             const on = model === m.id;
             return (
               <button key={m.id} type="button"
-                
+                className="set-row"
+                style={{ width: '100%', background: 'none', border: 0, borderBottom: '1px solid var(--hairline)', cursor: 'pointer', textAlign: 'left' }}
                 onClick={() => saveModel(m.id)}
-                >
-                <span   />
-                <span >
-                  <span >
-                    {m.label}
-                    {m.primary && <span  >Recommended</span>}
+              >
+                <span className="dot" style={{ background: on ? 'var(--accent)' : 'var(--hairline)' }} />
+                <span className="col gap1" style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                  <span className="row gap2" style={{ alignItems: 'center' }}>
+                    <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{m.label}</span>
+                    {m.primary && <Chip mono>Recommended</Chip>}
                   </span>
-                  <span >{m.desc}</span>
+                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{m.desc}</span>
                 </span>
-                {on && <Icon name="check" size={15}  />}
+                {on && <Icon name="check" size={15} style={{ color: 'var(--accent)' }} />}
               </button>
             );
           })}

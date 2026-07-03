@@ -5,7 +5,7 @@
   file is read (PP-OCRv5 / Kreuzberg) on the server, stored as a NOTION-LIKE PAGE (blocks, no raw bytes),
   and an LLM judges whether it brings FRESH evidence — if so it UPDATES this initiative (confidence,
   problem statement, a recorded insight). This view: an upload zone, the file list as cards, and a
-  Notion-style page reader per file. OUR theme (design-system tokens, iv-fz-* classes).
+  Notion-style page reader per file. Re-skinned onto app3 tokens/classes (block-card + drail rail).
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -15,28 +15,10 @@ import {
 import { fileKind, shortFileName } from '@/lib/chatFiles';
 import { confirmDialog, toast } from '@/lib/notify';
 import {
-  Button, IconButton, FileBadge, Chip, Spinner, EmptyState, KPIs, KPI,
+  Button, IconButton, FileBadge, Chip, Icon, Spinner, EmptyState, KPIs, KPI,
 } from '@/components/atmos-ui';
 
-const G = {
-  upload: <path d="M12 16V5M7 10l5-5 5 5M5 19h14" strokeLinecap="round" strokeLinejoin="round" />,
-  doc: <path d="M7 3h7l5 5v13H7zM14 3v5h5" strokeLinecap="round" strokeLinejoin="round" />,
-  spark: <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z" strokeLinejoin="round" />,
-  arrowUp: <path d="M12 19V5M6 11l6-6 6 6" strokeLinecap="round" strokeLinejoin="round" />,
-  arrowDn: <path d="M12 5v14M6 13l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
-  arrowR: <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />,
-  back: <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
-  trash: <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" strokeLinecap="round" strokeLinejoin="round" />,
-  check: <path d="M5 12.5l4.2 4.2L19 6.5" strokeLinecap="round" strokeLinejoin="round" />,
-  x: <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />,
-  dot: <circle cx="12" cy="12" r="3.2" />,
-};
-function Ic({ k, size = 16, fill = false }) {
-  return (
-    <></>
-  );
-}
-
+const xs = { fontSize: 'var(--t-xs)' };
 const ENGINE_LABEL = { ppocrv5: 'PP-OCRv5', kreuzberg: 'Kreuzberg', text: 'text' };
 
 function fmtBytes(n) {
@@ -62,7 +44,7 @@ function inline(text) {
   while ((m = re.exec(t))) {
     if (m.index > last) parts.push(t.slice(last, m.index));
     if (m[2] != null) parts.push(<strong key={i++}>{m[2]}</strong>);
-    else if (m[3] != null) parts.push(<code key={i++} >{m[3]}</code>);
+    else if (m[3] != null) parts.push(<code key={i++} className="mono">{m[3]}</code>);
     else if (m[4] != null) parts.push(<em key={i++}>{m[4]}</em>);
     last = m.index + m[0].length;
   }
@@ -83,37 +65,37 @@ function Blocks({ blocks }) {
       const items = [];
       while (i < arr.length && arr[i].type === t) { items.push(arr[i].text); i++; }
       const Tag = ordered ? 'ol' : 'ul';
-      out.push(<Tag key={`l${i}`} >{items.map((x, j) => <li key={j}>{inline(x)}</li>)}</Tag>);
+      out.push(<Tag key={`l${i}`} style={{ paddingLeft: 20, fontSize: 'var(--t-sm)' }}>{items.map((x, j) => <li key={j}>{inline(x)}</li>)}</Tag>);
       continue;
     }
-    if (t === 'heading_1') out.push(<h2 key={i} >{inline(b.text)}</h2>);
-    else if (t === 'heading_2') out.push(<h3 key={i} >{inline(b.text)}</h3>);
-    else if (t === 'heading_3') out.push(<h4 key={i} >{inline(b.text)}</h4>);
-    else if (t === 'quote') out.push(<blockquote key={i} >{inline(b.text)}</blockquote>);
-    else if (t === 'code') out.push(<pre key={i} ><code>{b.text}</code></pre>);
-    else if (t === 'divider') out.push(<hr key={i}  />);
+    if (t === 'heading_1') out.push(<h2 key={i} style={{ marginTop: 18 }}>{inline(b.text)}</h2>);
+    else if (t === 'heading_2') out.push(<h3 key={i} style={{ marginTop: 16 }}>{inline(b.text)}</h3>);
+    else if (t === 'heading_3') out.push(<h4 key={i} style={{ marginTop: 14 }}>{inline(b.text)}</h4>);
+    else if (t === 'quote') out.push(<blockquote key={i} style={{ borderLeft: '2px solid var(--hairline)', paddingLeft: 12, color: 'var(--text-2)' }}>{inline(b.text)}</blockquote>);
+    else if (t === 'code') out.push(<pre key={i} className="mono" style={{ background: 'var(--bg-elev)', padding: 10, borderRadius: 6, overflowX: 'auto' }}><code>{b.text}</code></pre>);
+    else if (t === 'divider') out.push(<hr key={i} style={{ border: 0, borderTop: '1px solid var(--hairline)', margin: '14px 0' }} />);
     else if (t === 'table') {
       out.push(
-        <div key={i} >
-          <table >
+        <div key={i} style={{ overflowX: 'auto', margin: '10px 0' }}>
+          <table className="tbl">
             {b.header?.length > 0 && <thead><tr>{b.header.map((h, j) => <th key={j}>{inline(h)}</th>)}</tr></thead>}
             <tbody>{(b.rows || []).map((r, ri) => <tr key={ri}>{r.map((c, ci) => <td key={ci}>{inline(c)}</td>)}</tr>)}</tbody>
           </table>
         </div>);
-    } else out.push(<p key={i} >{inline(b.text)}</p>);
+    } else out.push(<p key={i} style={{ fontSize: 'var(--t-sm)' }}>{inline(b.text)}</p>);
     i++;
   }
-  return <div >{out}</div>;
+  return <div className="col gap1">{out}</div>;
 }
 
 function FreshBadge({ freshness, applied, compact }) {
   if (applied?.updated) {
-    return <Chip mono ><Ic k="arrowUp" size={11} /> Updated initiative</Chip>;
+    return <Chip mono accent><Icon name="arrowUp" size={11} /> Updated initiative</Chip>;
   }
-  if (freshness?.relevant === false) return <Chip mono >Not relevant</Chip>;
-  if (freshness?.fresh) return <Chip mono accent ><Ic k="spark" size={11} /> Fresh evidence</Chip>;
-  if (freshness?.relevant) return <Chip mono >Relevant</Chip>;
-  return compact ? null : <Chip mono >Filed</Chip>;
+  if (freshness?.relevant === false) return <Chip mono>Not relevant</Chip>;
+  if (freshness?.fresh) return <Chip mono accent><Icon name="spark" size={11} /> Fresh evidence</Chip>;
+  if (freshness?.relevant) return <Chip mono>Relevant</Chip>;
+  return compact ? null : <Chip mono>Filed</Chip>;
 }
 
 function NotionPage({ iid, file, onBack, onDelete }) {
@@ -123,40 +105,39 @@ function NotionPage({ iid, file, onBack, onDelete }) {
     if (!file.blocks) getInitiativeFile(iid, file.id).then((f) => { if (live) setFull(f); }).catch(() => { if (live) setFull({ ...file, blocks: [] }); });
     return () => { live = false; };
   }, [iid, file]);
-  const k = fileKind(full?.name || file.name);
   const eng = ENGINE_LABEL[(full || file).engine] || (full || file).engine;
   const ap = (full || file).applied || {};
   const fr = (full || file).freshness || {};
   const ext = (full?.name || file.name || '').split('.').pop();
   return (
-    <div >
-      <div >
-        <Button variant="ghost" size="sm" icon="chevLeft"  onClick={onBack}>All files</Button>
-        <Button variant="danger" size="sm" icon={<Ic k="trash" size={14} />}  onClick={() => onDelete(file)}>
+    <div className="fade-in">
+      <div className="row between" style={{ marginBottom: 14 }}>
+        <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack}>All files</Button>
+        <Button variant="danger" size="sm" icon="trash" onClick={() => onDelete(file)}>
           Delete
         </Button>
       </div>
-      <header >
-        <div  >
+      <header className="detail-hero">
+        <div className="row gap2" style={{ marginBottom: 8 }}>
           <FileBadge ext={ext} size={34} />
-          <Chip mono >{k.label}</Chip>
+          <Chip mono>{fileKind(full?.name || file.name).label}</Chip>
         </div>
-        <h1 >{full?.name || file.name}</h1>
-        <div >
+        <h1 style={{ fontSize: 22 }}>{full?.name || file.name}</h1>
+        <div className="faint" style={xs}>
           {fmtDate((full || file).created_at)} · {fmtBytes((full || file).size_bytes)} · {(full || file).chars?.toLocaleString()} chars · read by {eng}
         </div>
       </header>
       {(ap.updated || fr.summary) && (
-        <div >
-          <Ic k={ap.updated ? 'arrowUp' : 'spark'} size={14} />
+        <div className="ai-statement row gap2" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
+          <Icon name={ap.updated ? 'arrowUp' : 'spark'} size={14} />
           <div>
             <b>{ap.updated ? 'This file updated the initiative' : (fr.relevant ? 'Relevant to this initiative' : 'Filed for reference')}</b>
-            {(ap.summary || fr.summary) && <p>{ap.summary || fr.summary}</p>}
+            {(ap.summary || fr.summary) && <p style={{ fontSize: 'var(--t-sm)' }}>{ap.summary || fr.summary}</p>}
             {ap.updated && <ChangeList changes={ap.changes} reason={ap.confidence_reason} />}
           </div>
         </div>
       )}
-      {full ? <Blocks blocks={full.blocks} /> : <div >{[...Array(5)].map((_, i) => <div key={i} />)}</div>}
+      {full ? <Blocks blocks={full.blocks} /> : <div className="col gap2">{[...Array(5)].map((_, i) => <div key={i} className="skeleton" style={{ height: 16 }} />)}</div>}
     </div>
   );
 }
@@ -164,11 +145,11 @@ function NotionPage({ iid, file, onBack, onDelete }) {
 function ChangeList({ changes, reason }) {
   if (!changes?.length) return null;
   return (
-    <ul >
+    <ul style={{ paddingLeft: 18, fontSize: 'var(--t-xs)', marginTop: 6 }}>
       {changes.map((c, i) => {
         if (c.field === 'confidence') return <li key={i}>Confidence {c.from}% → <b>{c.to}%</b>{reason ? ` — ${reason}` : ''}</li>;
         if (c.field === 'problem_statement') return <li key={i}>Problem statement refined</li>;
-        if (c.field === 'insight') return <li key={i}>Insight recorded: “{c.to}”</li>;
+        if (c.field === 'insight') return <li key={i}>Insight recorded: "{c.to}"</li>;
         return <li key={i}>{c.field} updated</li>;
       })}
     </ul>
@@ -180,21 +161,19 @@ function FileCard({ f, onOpen, onDelete }) {
   const ext = (f.name || '').split('.').pop();
   return (
     // a div (not <button>) so the nested delete control is valid interactive content
-    <div  role="button" tabIndex={0} onClick={() => onOpen(f)}
+    <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(f)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(f); } }}>
-      <span >
-        <FileBadge ext={ext} size={30} />
-        <span >
-          <span >{shortFileName(f.name, 46)}</span>
-          <span >{k.label} · {fmtBytes(f.size_bytes)} · {ENGINE_LABEL[f.engine] || f.engine}</span>
-        </span>
-      </span>
-      <span >
+      <span className="att-row__lead"><FileBadge ext={ext} size={30} /></span>
+      <div className="att-row__main">
+        <div className="att-row__t">{shortFileName(f.name, 46)}</div>
+        <div className="att-row__by">{k.label} · {fmtBytes(f.size_bytes)} · {ENGINE_LABEL[f.engine] || f.engine}</div>
+      </div>
+      <span className="row gap2" style={{ alignItems: 'center' }}>
         <FreshBadge freshness={f.freshness} applied={f.applied} compact />
-        <IconButton variant="ghost" size="sm" 
-          icon={<Ic k="trash" size={14} />}
+        <IconButton variant="ghost" size="sm"
+          icon={<Icon name="trash" size={14} />}
           onClick={(e) => { e.stopPropagation(); onDelete(f); }} title="Delete" aria-label="Delete file" />
-        <span ><Ic k="arrowR" size={15} /></span>
+        <span className="att-row__go"><Icon name="arrowR" size={15} /></span>
       </span>
     </div>
   );
@@ -203,14 +182,14 @@ function FileCard({ f, onOpen, onDelete }) {
 function UpdateNotice({ applied, fileName, onDismiss }) {
   if (!applied) return null;
   return (
-    <div  role="status">
-      <Ic k={applied.updated ? 'arrowUp' : 'spark'} size={16} />
-      <div >
-        <b>{applied.updated ? `“${fileName}” updated this initiative` : `“${fileName}” added — no change needed`}</b>
-        {applied.summary && <p>{applied.summary}</p>}
+    <div className="ai-statement row gap2" role="status" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
+      <Icon name={applied.updated ? 'arrowUp' : 'spark'} size={16} />
+      <div style={{ flex: 1 }}>
+        <b>{applied.updated ? `"${fileName}" updated this initiative` : `"${fileName}" added — no change needed`}</b>
+        {applied.summary && <p style={{ fontSize: 'var(--t-sm)' }}>{applied.summary}</p>}
         {applied.updated && <ChangeList changes={applied.changes} reason={applied.confidence_reason} />}
       </div>
-      <IconButton variant="ghost" size="sm"  icon={<Ic k="x" size={14} />} onClick={onDismiss} aria-label="Dismiss" />
+      <IconButton variant="ghost" size="sm" icon={<Icon name="x" size={14} />} onClick={onDismiss} aria-label="Dismiss" />
     </div>
   );
 }
@@ -237,14 +216,14 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
     const picked = Array.from(list || []).slice(0, 5);
     for (const file of picked) {
       setBusy(true);
-      setProgress(`Reading “${file.name}” & checking it against the investigation…`);
+      setProgress(`Reading "${file.name}" & checking it against the investigation…`);
       try {
         const r = await uploadInitiativeFile(iid, file);
         setFiles((prev) => [r.file, ...(prev || [])]);
         setNotice({ applied: r.applied, fileName: r.file?.name || file.name });
         if (r.applied?.updated && r.initiative) onInitiativeUpdated?.(r.initiative);
       } catch (e) {
-        setErr(e.message || `Could not attach “${file.name}”`);
+        setErr(e.message || `Could not attach "${file.name}"`);
       } finally {
         setBusy(false);
         setProgress('');
@@ -254,7 +233,7 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
   };
 
   const onDelete = async (f) => {
-    const ok = await confirmDialog(`Delete “${f.name}”? This removes the file from this initiative.`,
+    const ok = await confirmDialog(`Delete "${f.name}"? This removes the file from this initiative.`,
       { title: 'Delete file', confirmLabel: 'Delete' });
     if (!ok) return;
     setFiles((prev) => (prev || []).filter((x) => x.id !== f.id));
@@ -263,40 +242,46 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
     catch (e) { toast(e?.message || 'Could not delete the file', { type: 'error' }); load(); }
   };
 
-  if (open) return <div ><NotionPage iid={iid} file={open} onBack={() => setOpen(null)} onDelete={onDelete} /></div>;
+  if (open) return <div className="fade-in"><NotionPage iid={iid} file={open} onBack={() => setOpen(null)} onDelete={onDelete} /></div>;
 
   const fileCount = files?.length || 0;
   const totalBytes = (files || []).reduce((sum, f) => sum + (Number(f.size_bytes) || 0), 0);
 
   return (
-    <div >
-      <div >
-        <h3>Files</h3>
-        <span >{fileCount}</span>
+    <div className="fade-in">
+      <div className="block__head">
+        <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Files</h3>
+        <span className="tab__count">{fileCount}</span>
       </div>
 
-      <div >
-        <div >
+      <div className="detail-grid">
+        <div className="col" style={{ gap: 0 }}>
           <UpdateNotice applied={notice?.applied} fileName={notice?.fileName} onDismiss={() => setNotice(null)} />
 
-          <div 
+          <div
+            className="upload-zone"
+            style={{
+              border: `1.5px dashed ${drag ? 'var(--accent)' : 'var(--hairline)'}`,
+              borderRadius: 10, padding: '28px 20px', textAlign: 'center', cursor: 'pointer',
+              background: drag ? 'var(--bg-elev)' : 'transparent', marginBottom: 16,
+            }}
             onClick={() => inputRef.current?.click()}
             onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
             onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files); }}>
-            <div ><Ic k="upload" size={20} /></div>
-            <div >Drop files or click to upload</div>
-            <p >Read via PP-OCRv5 · judged as fresh evidence against open hypotheses</p>
+            <div style={{ marginBottom: 6 }}><Icon name="upload" size={20} /></div>
+            <div style={{ fontSize: 'var(--t-sm)', fontWeight: 600 }}>Drop files or click to upload</div>
+            <p className="faint" style={{ ...xs, marginTop: 4 }}>Read via PP-OCRv5 · judged as fresh evidence against open hypotheses</p>
             <input ref={inputRef} type="file" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
           </div>
 
           {busy && (
-            <div ><Spinner size={14} /> {progress || 'Processing…'}</div>
+            <div className="row gap2 faint" style={{ ...xs, marginBottom: 12 }}><Spinner size={14} /> {progress || 'Processing…'}</div>
           )}
-          {err && <div  role="alert">{err} <button type="button"  onClick={() => setErr(null)}>dismiss</button></div>}
+          {err && <div className="faint" style={{ ...xs, color: 'var(--danger)', marginBottom: 12 }} role="alert">{err} <button type="button" style={{ background: 'none', border: 0, textDecoration: 'underline', cursor: 'pointer' }} onClick={() => setErr(null)}>dismiss</button></div>}
 
           {files === null ? (
-            <div >{[...Array(2)].map((_, i) => <div key={i}  />)}</div>
+            <div className="col gap2">{[...Array(2)].map((_, i) => <div key={i} className="skeleton" style={{ height: 52 }} />)}</div>
           ) : files.length === 0 ? (
             !busy && (
               <EmptyState icon="file" title="No files yet">
@@ -304,25 +289,25 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
               </EmptyState>
             )
           ) : (
-            <div >
+            <div className="col gap1">
               {files.map((f) => <FileCard key={f.id} f={f} onOpen={setOpen} onDelete={onDelete} />)}
             </div>
           )}
         </div>
 
-        <div >
-          <div >
-            <div >
-              <span >Storage</span>
-              <KPIs >
-                <KPI label="Files" value={<span >{fileCount}</span>} />
-                <KPI label="Size" value={<span >{fmtBytes(totalBytes)}</span>} />
+        <div className="drail">
+          <div className="drail-card">
+            <div className="drail__card">
+              <span className="eyebrow">Storage</span>
+              <KPIs style={{ marginTop: 8 }}>
+                <KPI label="Files" value={<span className="num strong">{fileCount}</span>} />
+                <KPI label="Size" value={<span className="num strong">{fmtBytes(totalBytes)}</span>} />
               </KPIs>
             </div>
-            <div >
-              <span >Evidence status</span>
-              <div >
-                <span  />
+            <div className="drail__card">
+              <span className="eyebrow">Evidence status</span>
+              <div className="row gap2 faint" style={{ ...xs, marginTop: 8 }}>
+                <span className="dot dot--success" />
                 <span>All files OCR-read &amp; judged against open hypotheses</span>
               </div>
             </div>

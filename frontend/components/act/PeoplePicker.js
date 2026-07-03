@@ -18,45 +18,57 @@ export default function PeoplePicker({ iid, task, members, onPick, current }) {
     return () => { live = false; };
   }, [iid, task.id, task.flow, task.dev_hours]);
 
-  if (!data) return <div  ><Icon name="refresh" size={13}  /> Ranking teammates…</div>;
+  if (!data) return (
+    <div className="row gap2" style={{ alignItems: 'center', fontSize: 'var(--t-sm)', color: 'var(--text-2)', padding: '14px 0' }}>
+      <Icon name="refresh" size={13} className="spin" /> Ranking teammates…
+    </div>
+  );
   return (
-    <div >
-      <div  >{data.note || 'Ranked by role-fit. Click to preview their schedule.'}</div>
-      <ul  >
+    <div className="col gap1" style={{ marginTop: 10 }}>
+      <div className="mono faint" style={{ fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase', marginBottom: 4 }}>
+        {data.note || 'Ranked by role-fit. Click to preview their schedule.'}
+      </div>
+      <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {(data.candidates || []).map((c, i) => {
           const es = c.earliest || {};
           const over = overalloc[c.id] || 0;
           const isOpen = open === c.id;
           const pct = Math.round((c.score || 0) * 100);
           return (
-            <li key={c.id} >
-              <div  onClick={() => setOpen(isOpen ? null : c.id)} >
-                <span >{i + 1}</span>
-                <span  >
+            <li key={c.id} style={{ borderTop: i === 0 ? 'none' : '1px solid var(--hairline)' }}>
+              <div className="row gap2" onClick={() => setOpen(isOpen ? null : c.id)}
+                style={{ alignItems: 'center', padding: '9px 6px', cursor: 'pointer' }}>
+                <span className="mono faint" style={{ fontSize: 11, width: 14, textAlign: 'right', flex: 'none' }}>{i + 1}</span>
+                <span style={{ position: 'relative', flex: 'none' }}>
                   <ActAvatar person={c} size={26} />
-                  {over > 0 && <span  title={`${over} overlapping commitment${over === 1 ? '' : 's'}`}>{over}</span>}
+                  {over > 0 && (
+                    <span title={`${over} overlapping commitment${over === 1 ? '' : 's'}`}
+                      style={{ position: 'absolute', bottom: -3, right: -3, background: 'var(--warn)', color: '#fff', fontSize: 8.5, fontWeight: 600, borderRadius: 99, minWidth: 13, height: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 2px', border: '1.5px solid var(--bg)' }}>{over}</span>
+                  )}
                 </span>
-                <span >
-                  <span >{c.name}</span>
-                  <span >{c.why}</span>
+                <span className="col grow" style={{ minWidth: 0 }}>
+                  <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{c.name}</span>
+                  <span className="faint" style={{ fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.why}</span>
                 </span>
-                <span  >
-                  <span   />
+                <span style={{ width: 54, flex: 'none' }}>
+                  <span style={{ display: 'block', height: 4, borderRadius: 99, background: 'var(--fill-2)', overflow: 'hidden' }}>
+                    <span style={{ display: 'block', height: '100%', width: `${pct}%`, borderRadius: 99, background: 'var(--accent)' }} />
+                  </span>
                 </span>
-                <span  title={es.note || ''} >
+                <span className="mono faint" title={es.note || ''} style={{ fontSize: 10, flex: 'none', display: 'flex', alignItems: 'center', gap: 4 }}>
                   <Icon name="calendar" size={11} /> {es.earliest_start ? fmtDate(es.earliest_start) : '—'}
-                  {es.ooo_spans?.length ? <span  >OOO</span> : null}
+                  {es.ooo_spans?.length ? <span className="lbl" style={{ color: 'var(--warn)' }}>OOO</span> : null}
                 </span>
-                <Icon name="chevDown" size={13}   />
+                <Icon name="chevDown" size={13} style={{ transform: isOpen ? 'rotate(180deg)' : 'none', opacity: .6, flex: 'none' }} />
               </div>
               {isOpen && (
-                <div  >
+                <div className="col gap2" style={{ padding: '4px 6px 14px 34px' }}>
                   <AvailabilityOverlay uid={c.id} name={c.name} />
                   <Button
                     variant={current === c.id ? 'default' : 'accent'}
                     size="sm" pill
                     icon={current === c.id ? 'check' : 'team'}
-                    
+                    style={{ alignSelf: 'flex-start' }}
                     onClick={(e) => { e.stopPropagation(); onPick(c); }}
                   >
                     {current === c.id ? 'Assigned' : `Assign to ${(c.name || '').split(' ')[0]}`}
@@ -67,7 +79,7 @@ export default function PeoplePicker({ iid, task, members, onPick, current }) {
           );
         })}
         {(data.candidates || []).length === 0 && (
-          <li >
+          <li>
             <EmptyState icon="team" title="No teammates yet">Invite a teammate to assign work.</EmptyState>
           </li>
         )}

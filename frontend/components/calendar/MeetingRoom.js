@@ -14,32 +14,13 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Room, RoomEvent, Track } from 'livekit-client';
+import { IconButton, Icon } from '@/components/atmos-ui';
 import { setRecording as apiSetRecording, postCaption, finalizeMeeting } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
 
 const REACTION_EMOJI = ['👍', '❤️', '😂', '🎉', '👏', '😮', '🙌', '🔥'];
 const CAP_TOPIC = 'caption', CHAT_TOPIC = 'chat', REACT_TOPIC = 'reaction', HAND_TOPIC = 'hand', REC_TOPIC = 'recording';
-
-const I = {
-  mic: <path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3" />,
-  micOff: <><path d="M9 9V6a3 3 0 0 1 5.1-2.1M15 11.5V12a3 3 0 0 1-4.6 2.5M5 11a7 7 0 0 0 10.5 6.1M12 18v3" /><path d="M4 4l16 16" /></>,
-  cam: <><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m21 8-5 4 5 4V8z" /></>,
-  camOff: <><path d="M16 16H5a2 2 0 0 1-2-2V8M8 6h8a2 2 0 0 1 2 2v3l3-3v8M4 4l16 16" /></>,
-  share: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>,
-  shareOn: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="m9 11 3-3 3 3M12 8v5" /></>,
-  leave: <path d="M16 17l5-5-5-5M21 12H9M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7" />,
-  chat: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
-  hand: <path d="M18 11V6a1.5 1.5 0 0 0-3 0M15 6V4.5a1.5 1.5 0 0 0-3 0V6m0 0V5a1.5 1.5 0 0 0-3 0v7m0 0-1.8-1.8a1.5 1.5 0 0 0-2.2 2L8 18a6 6 0 0 0 5 3h0a6 6 0 0 0 6-6v-4a1.5 1.5 0 0 0-3 0" />,
-  smile: <><circle cx="12" cy="12" r="9" /><path d="M8 14a4 4 0 0 0 8 0M9 9h.01M15 9h.01" /></>,
-  cc: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M9 10.5a2 2 0 1 0 0 3M16 10.5a2 2 0 1 0 0 3" /></>,
-  rec: <circle cx="12" cy="12" r="6" />,
-  send: <path d="M22 2 11 13M22 2l-7 20-4-9-9-4z" />,
-  clip: <path d="M21 11.5 12.5 20a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 18a1.5 1.5 0 0 1-2-2l7.5-7.5" />,
-};
-function Ic({ k, size = 20 }) {
-  return <></>;
-}
 
 function Tile({ participant, track, isLocal, speaking, handUp }) {
   const ref = useRef(null);
@@ -54,16 +35,16 @@ function Tile({ participant, track, isLocal, speaking, handUp }) {
   const name = participant?.name || participant?.identity || 'Guest';
   const micOn = participant ? participant.isMicrophoneEnabled : false;
   return (
-    <div >
+    <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}`}>
       {track ? (
-        <video ref={ref} autoPlay playsInline muted={isLocal} />
+        <video ref={ref} autoPlay playsInline muted={isLocal} className="mtg-tile-video" />
       ) : (
-        <div >{(name[0] || '?').toUpperCase()}</div>
+        <div className="mtg-tile-fallback">{(name[0] || '?').toUpperCase()}</div>
       )}
-      {handUp && <span  title={`${name} raised their hand`}>✋</span>}
-      <div >
-        <span >{name}{isLocal ? ' (you)' : ''}</span>
-        {!micOn && <span ><Ic k="micOff" size={13} /></span>}
+      {handUp && <span className="mtg-tile-hand" title={`${name} raised their hand`}>✋</span>}
+      <div className="mtg-tile-bar">
+        <span className="mtg-tile-nm">{name}{isLocal ? ' (you)' : ''}</span>
+        {!micOn && <span className="mtg-tile-muted"><Icon name="x" size={11} /></span>}
       </div>
     </div>
   );
@@ -73,26 +54,26 @@ function ChatPanel({ messages, draft, setDraft, onSend, onClose }) {
   const endRef = useRef(null);
   useEffect(() => { try { endRef.current?.scrollIntoView({ block: 'end' }); } catch { /* ignore */ } }, [messages.length]);
   return (
-    <aside  aria-label="In-call messages">
-      <header >
+    <aside className="mtg-chat" aria-label="In-call messages">
+      <header className="mtg-chat-hd">
         <span>In-call messages</span>
-        <button  onClick={onClose} aria-label="Close chat">✕</button>
+        <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close chat" />
       </header>
-      <div >
-        {messages.length === 0 && <div >Messages can be seen by everyone in the call.</div>}
+      <div className="mtg-chat-body">
+        {messages.length === 0 && <div className="muted faint mtg-chat-empty">Messages can be seen by everyone in the call.</div>}
         {messages.map((m) => (
-          <div key={m.id} >
-            <div ><span >{m.self ? 'You' : m.name}</span><span >{m.time}</span></div>
-            <div >{m.text}</div>
+          <div key={m.id} className="mtg-chat-msg">
+            <div className="row gap1 mtg-chat-msg-hd"><span className="strong">{m.self ? 'You' : m.name}</span><span className="muted faint mono">{m.time}</span></div>
+            <div className="mtg-chat-msg-text">{m.text}</div>
           </div>
         ))}
         <div ref={endRef} />
       </div>
-      <form  onSubmit={(e) => { e.preventDefault(); onSend(); }}>
+      <form className="mtg-chat-form" onSubmit={(e) => { e.preventDefault(); onSend(); }}>
         {/* file upload — PLACEHOLDER ONLY (not wired yet) */}
-        <button type="button"  disabled title="File sharing — coming soon" aria-label="Attach a file (coming soon)"><Ic k="clip" size={18} /></button>
-        <input  value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Send a message" maxLength={2000} />
-        <button type="submit"  disabled={!draft.trim()} aria-label="Send"><Ic k="send" size={18} /></button>
+        <button type="button" className="mtg-ctl mtg-ctl--ghost" disabled title="File sharing — coming soon" aria-label="Attach a file (coming soon)"><Icon name="link" size={16} /></button>
+        <input className="mtg-chat-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Send a message" maxLength={2000} />
+        <button type="submit" className="mtg-ctl mtg-ctl--accent" disabled={!draft.trim()} aria-label="Send"><Icon name="arrowUp" size={16} /></button>
       </form>
     </aside>
   );
@@ -318,39 +299,40 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const handsCount = hands.size;
 
   return (
-    <div  role="dialog" aria-modal="true" aria-label="Meeting">
-      <div >
-        <header >
-          <span >{join.title || 'Meeting'}</span>
-          {recording && <span  title="This meeting is being transcribed"><span  /> Recording</span>}
-          <span >{status === 'connected' ? `${tiles.length} in call` : ''}</span>
-          <button  onClick={leave} aria-label="Leave">✕</button>
+    <div className="mtg-overlay" role="dialog" aria-modal="true" aria-label="Meeting">
+      <div className="mtg-room">
+        <header className="mtg-hd">
+          <span className="mtg-hd-title">{join.title || 'Meeting'}</span>
+          {recording && <span className="mtg-rec-pill" title="This meeting is being transcribed"><span className="dot dot--danger" /> Recording</span>}
+          <span className="muted faint mtg-hd-count">{status === 'connected' ? `${tiles.length} in call` : ''}</span>
+          <span className="grow" />
+          <IconButton variant="ghost" size="sm" icon="x" onClick={leave} aria-label="Leave" />
         </header>
 
-        <div >
-          <div >
+        <div className="mtg-body">
+          <div className="mtg-stage">
             {status === 'connected' && overtime && !otDismissed && (
-              <div  role="status">
+              <div className="mtg-banner" role="status">
                 <span>⏰ Scheduled time is up — wrap up or keep going.</span>
-                <button  onClick={() => setOtDismissed(true)} aria-label="Dismiss">✕</button>
+                <button type="button" className="mtg-banner-x" onClick={() => setOtDismissed(true)} aria-label="Dismiss"><Icon name="x" size={13} /></button>
               </div>
             )}
-            {status === 'connecting' && <div ><span  /> Connecting…</div>}
+            {status === 'connecting' && <div className="mtg-state"><span className="mtg-spin" /> Connecting…</div>}
             {status === 'error' && (
-              <div >
-                <div>Couldn’t connect to the meeting.</div>
-                <div >{error}</div>
-                <button  onClick={leave}>Close</button>
+              <div className="mtg-state mtg-state--error">
+                <div>Couldn't connect to the meeting.</div>
+                <div className="muted faint">{error}</div>
+                <button type="button" className="btn btn--ghost" onClick={leave}>Close</button>
               </div>
             )}
             {status === 'ended' && (
-              <div >
+              <div className="mtg-state">
                 <div>The meeting has ended.</div>
-                <button  onClick={leave}>Close</button>
+                <button type="button" className="btn btn--ghost" onClick={leave}>Close</button>
               </div>
             )}
             {status === 'connected' && (
-              <div >
+              <div className="mtg-grid">
                 {tiles.map((t) => (
                   <Tile key={t.id} participant={t.participant} track={t.track} isLocal={t.isLocal}
                         speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)} />
@@ -359,17 +341,17 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
             )}
 
             {/* floating reactions */}
-            <div  aria-hidden="true">
+            <div className="mtg-reactions" aria-hidden="true">
               {reactions.map((r) => (
-                <span key={r.key} >{r.emoji}<i >{r.name}</i></span>
+                <span key={r.key} className="mtg-reaction">{r.emoji}<i className="mtg-reaction-nm">{r.name}</i></span>
               ))}
             </div>
 
             {/* live captions */}
             {showCaptions && captions.length > 0 && status === 'connected' && (
-              <div  aria-live="polite">
+              <div className="mtg-captions" aria-live="polite">
                 {captions.map((c) => (
-                  <div key={c.key} ><b>{c.name}:</b> {c.text}</div>
+                  <div key={c.key} className="mtg-caption-line"><b>{c.name}:</b> {c.text}</div>
                 ))}
               </div>
             )}
@@ -380,39 +362,51 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
           )}
         </div>
 
-        <footer >
-          <button  onClick={toggleMic} disabled={status !== 'connected'} title={micOn ? 'Mute' : 'Unmute'}><Ic k={micOn ? 'mic' : 'micOff'} /></button>
-          <button  onClick={toggleCam} disabled={status !== 'connected'} title={camOn ? 'Turn camera off' : 'Turn camera on'}><Ic k={camOn ? 'cam' : 'camOff'} /></button>
-          <button  onClick={toggleShare} disabled={status !== 'connected'} title={sharing ? 'Stop sharing' : 'Share screen'}><Ic k={sharing ? 'shareOn' : 'share'} /></button>
+        <footer className="mtg-ctlbar">
+          <button type="button" className={`mtg-ctl${micOn ? '' : ' mtg-ctl--off'}`} onClick={toggleMic} disabled={status !== 'connected'} title={micOn ? 'Mute' : 'Unmute'}>
+            <Icon name={micOn ? 'video' : 'x'} size={17} />
+          </button>
+          <button type="button" className={`mtg-ctl${camOn ? '' : ' mtg-ctl--off'}`} onClick={toggleCam} disabled={status !== 'connected'} title={camOn ? 'Turn camera off' : 'Turn camera on'}>
+            <Icon name={camOn ? 'video' : 'x'} size={17} />
+          </button>
+          <button type="button" className={`mtg-ctl${sharing ? ' mtg-ctl--accent' : ''}`} onClick={toggleShare} disabled={status !== 'connected'} title={sharing ? 'Stop sharing' : 'Share screen'}>
+            <Icon name="upload" size={17} />
+          </button>
 
-          <span  />
+          <span className="mtg-ctlbar-sep" />
 
-          <div >
-            <button  onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'} title="Reactions"><Ic k="smile" /></button>
+          <div className="mtg-react-wrap">
+            <button type="button" className="mtg-ctl" onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'} title="Reactions">
+              <Icon name="star" size={17} />
+            </button>
             {reactOpen && (
-              <div >
-                {REACTION_EMOJI.map((e) => <button key={e}  onClick={() => react(e)}>{e}</button>)}
+              <div className="cal-pop mtg-react-pop">
+                {REACTION_EMOJI.map((e) => <button type="button" key={e} className="mtg-react-opt" onClick={() => react(e)}>{e}</button>)}
               </div>
             )}
           </div>
-          <button  onClick={toggleHand} disabled={status !== 'connected'} title={handUp ? 'Lower hand' : 'Raise hand'}>
-            <Ic k="hand" />{handsCount > 0 && <span >{handsCount}</span>}
+          <button type="button" className={`mtg-ctl${handUp ? ' mtg-ctl--accent' : ''}`} onClick={toggleHand} disabled={status !== 'connected'} title={handUp ? 'Lower hand' : 'Raise hand'}>
+            ✋{handsCount > 0 && <span className="mtg-badge">{handsCount}</span>}
           </button>
-          <button  onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'} title={showCaptions ? 'Hide captions' : 'Show captions'}><Ic k="cc" /></button>
+          <button type="button" className={`mtg-ctl${showCaptions ? ' mtg-ctl--accent' : ''}`} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'} title={showCaptions ? 'Hide captions' : 'Show captions'}>
+            <Icon name="edit" size={16} />
+          </button>
           {canRecord && (
-            <button  onClick={toggleRecording} disabled={status !== 'connected'} title={recording ? 'Stop recording the transcript' : 'Record the transcript'}><Ic k="rec" size={16} /></button>
+            <button type="button" className={`mtg-ctl${recording ? ' mtg-ctl--rec' : ''}`} onClick={toggleRecording} disabled={status !== 'connected'} title={recording ? 'Stop recording the transcript' : 'Record the transcript'}>
+              <span className="mtg-rec-dot" />
+            </button>
           )}
-          <button  onClick={toggleChat} disabled={status !== 'connected'} title="Chat">
-            <Ic k="chat" />{unread > 0 && <span >{unread > 9 ? '9+' : unread}</span>}
+          <button type="button" className="mtg-ctl" onClick={toggleChat} disabled={status !== 'connected'} title="Chat">
+            <Icon name="mail" size={16} />{unread > 0 && <span className="mtg-badge">{unread > 9 ? '9+' : unread}</span>}
           </button>
 
-          <span  />
-          {isOrganizer && status === 'connected' && <button  onClick={endAll} title="End for everyone">End for all</button>}
-          <button  onClick={leave}><Ic k="leave" size={18} /> Leave</button>
+          <span className="mtg-ctlbar-sep" />
+          {isOrganizer && status === 'connected' && <button type="button" className="btn btn--danger btn--sm" onClick={endAll} title="End for everyone">End for all</button>}
+          <button type="button" className="btn btn--danger btn--sm mtg-leave" onClick={leave}><Icon name="x" size={15} /> Leave</button>
         </footer>
       </div>
       {/* hidden sink so remote audio is heard even with no video tile focused */}
-      <audio ref={audioRef} autoPlay  />
+      <audio ref={audioRef} autoPlay style={{ display: 'none' }} />
     </div>
   );
 }

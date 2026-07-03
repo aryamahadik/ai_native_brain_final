@@ -8,6 +8,8 @@
 import { useState, useEffect } from 'react';
 import { Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
 
+const xs = { fontSize: 'var(--t-xs)' };
+
 // Monochrome line icons + neutral tones (orange discipline: the feed is ink/neutral).
 const CATEGORY_ACTIONS = {
   'initiative.created':        { label: 'Created initiative', icon: 'spark', tone: 'muted' },
@@ -85,8 +87,8 @@ export default function ActivityTab({ iid, initiative }) {
 
   if (loading) {
     return (
-      <div >
-        <Skeleton height={52}  />
+      <div className="col gap2">
+        <Skeleton height={52} />
         <Skeleton height={52} />
       </div>
     );
@@ -94,7 +96,7 @@ export default function ActivityTab({ iid, initiative }) {
 
   if (events.length === 0) {
     return (
-      <div >
+      <div className="fade-in">
         <EmptyState icon="activity" title="No activity yet">
           Activity on this initiative will appear here.
         </EmptyState>
@@ -124,32 +126,31 @@ export default function ActivityTab({ iid, initiative }) {
   };
 
   return (
-    <div >
-      <div >
-        <h3>Activity</h3>
-        <span >{events.length}</span>
+    <div className="fade-in">
+      <div className="block__head">
+        <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Activity</h3>
+        <span className="tab__count">{events.length}</span>
       </div>
       {grouped.map((group) => (
-        <div key={group.label} >
-          <div >
-            <span  />
-            <span >{group.label}</span>
-            <span  />
+        <div key={group.label} style={{ marginBottom: 18 }}>
+          <div className="row gap2" style={{ alignItems: 'center', margin: '10px 0' }}>
+            <span style={{ flex: '0 0 auto', fontSize: 'var(--t-xs)', color: 'var(--text-3)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.02em' }}>{group.label}</span>
+            <span style={{ flex: 1, height: 1, background: 'var(--hairline)' }} />
           </div>
-          <div >
+          <div className="col" style={{ gap: 0 }}>
             {group.items.map((e, i) => {
               const action = CATEGORY_ACTIONS[e.action] || CATEGORY_ACTIONS.default;
               const color = toneColors[action.tone] || toneColors.muted;
               return (
-                <div key={e.id || i} >
-                  <span  >
+                <div key={e.id || i} className="row gap3" style={{ padding: '10px 0', borderBottom: '1px solid var(--hairline)', alignItems: 'flex-start' }}>
+                  <span style={{ color, marginTop: 1 }}>
                     <Icon name={action.icon} size={15} />
                   </span>
-                  <div >
-                    <div >{e.title || action.label}</div>
-                    {e.detail && <div >{e.detail}</div>}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 'var(--t-sm)' }}>{e.title || action.label}</div>
+                    {e.detail && <div className="faint" style={{ ...xs, marginTop: 2 }}>{e.detail}</div>}
                   </div>
-                  <div >{formatTime(e.created_at)}</div>
+                  <div className="mono faint" style={xs}>{formatTime(e.created_at)}</div>
                 </div>
               );
             })}

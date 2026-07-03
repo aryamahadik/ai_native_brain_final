@@ -68,36 +68,41 @@ export default function AvailabilityOverlay({ uid, name, compact = false }) {
   }, [av]);
 
   if (!uid) return null;
-  if (err) return <div  >Couldn’t load availability.</div>;
-  if (!av) return <div  ><Spinner size={13} /> Reading {name || 'their'} calendar…</div>;
+  if (err) return <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '8px 0' }}>Couldn’t load availability.</div>;
+  if (!av) return (
+    <div className="row gap2" style={{ alignItems: 'center', fontSize: 'var(--t-xs)', color: 'var(--text-2)', padding: '8px 0' }}>
+      <Spinner size={13} /> Reading {name || 'their'} calendar…
+    </div>
+  );
 
   const overK = av.conflict_count || 0;
+  const laneH = 20;
   return (
-    <div >
-      <div  >
-        <span  >{name ? `${name}’S SCHEDULE` : 'SCHEDULE'}</span>
+    <div className="card" style={{ padding: 12, width: '100%' }}>
+      <div className="row gap2" style={{ alignItems: 'center', marginBottom: 9, flexWrap: 'wrap' }}>
+        <span className="mono faint" style={{ fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase' }}>{name ? `${name}’S SCHEDULE` : 'SCHEDULE'}</span>
         {overK > 0
-          ? <span  >{overK} overlap{overK === 1 ? '' : 's'}</span>
-          : <span  >No conflicts</span>}
-        <span  >{av.busy_count || 0} commitment{(av.busy_count || 0) === 1 ? '' : 's'}</span>
+          ? <span className="lbl" style={{ color: 'var(--danger)' }}>{overK} overlap{overK === 1 ? '' : 's'}</span>
+          : <span className="lbl" style={{ color: 'var(--success)' }}>No conflicts</span>}
+        <span className="faint" style={{ fontSize: 10.5 }}>{av.busy_count || 0} commitment{(av.busy_count || 0) === 1 ? '' : 's'}</span>
       </div>
 
       {model?.empty ? (
-        <div  >Fully open — no calendar events or assigned tasks.</div>
+        <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '10px 0' }}>Fully open — no calendar events or assigned tasks.</div>
       ) : (
         <>
-          <div  >
+          <div style={{ position: 'relative', height: Math.max(46, model.laneCount * laneH + 22), background: 'var(--fill)', borderRadius: 6, overflow: 'hidden' }}>
             {/* day gridlines */}
             {model.days.map((d, i) => {
               const left = ((d.getTime() - model.lo) / model.span) * 100;
               const wkend = d.getDay() === 0 || d.getDay() === 6;
-              return <span key={`g${i}`}   />;
+              return <span key={`g${i}`} style={{ position: 'absolute', left: `${left}%`, top: 0, bottom: 18, width: 1, background: wkend ? 'var(--border)' : 'var(--hairline)' }} />;
             })}
             {/* conflict bands (drawn under the bars) */}
             {model.conf.map((c, i) => {
               const left = ((c._a.getTime() - model.lo) / model.span) * 100;
               const w = ((c._b.getTime() - c._a.getTime()) / model.span) * 100;
-              return <span key={`c${i}`}  
+              return <span key={`c${i}`} style={{ position: 'absolute', left: `${left}%`, width: `${Math.max(w, 0.6)}%`, top: 0, bottom: 18, background: 'color-mix(in srgb, var(--danger) 16%, transparent)' }}
                 title={`Overlap: ${c.a?.title || ''} × ${c.b?.title || ''}`} />;
             })}
             {/* commitment bars */}
@@ -106,37 +111,40 @@ export default function AvailabilityOverlay({ uid, name, compact = false }) {
               const w = ((it._b.getTime() - it._a.getTime()) / model.span) * 100;
               const m = KIND_META[it.kind] || KIND_META.event;
               return (
-                <span key={`b${i}`}  title={`${it.title || ''} · ${dayStr(it._a)}–${dayStr(it._b)} (${m.label})`}
-                  >
-                  <span >{it.title}</span>
+                <span key={`b${i}`} title={`${it.title || ''} · ${dayStr(it._a)}–${dayStr(it._b)} (${m.label})`}
+                  style={{
+                    position: 'absolute', left: `${left}%`, width: `${Math.max(w, 1.2)}%`, top: 4 + it._lane * laneH, height: laneH - 4,
+                    background: m.c, borderRadius: 3, display: 'flex', alignItems: 'center', padding: '0 6px', overflow: 'hidden',
+                  }}>
+                  <span style={{ fontSize: 9.5, color: '#fff', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.title}</span>
                 </span>
               );
             })}
             {/* date axis */}
-            <div >
+            <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 18 }}>
               {model.days.filter((_, i) => i % Math.ceil(model.days.length / 6) === 0).map((d, i) => {
                 const left = ((d.getTime() - model.lo) / model.span) * 100;
-                return <span key={`a${i}`}  >{dayStr(d)}</span>;
+                return <span key={`a${i}`} className="mono faint" style={{ position: 'absolute', left: `${left}%`, fontSize: 9, transform: 'translateX(-2px)' }}>{dayStr(d)}</span>;
               })}
             </div>
           </div>
 
           {overK > 0 && !compact && (
-            <ul >
+            <ul style={{ listStyle: 'none', margin: '10px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
               {model.conf.slice(0, 5).map((c, i) => (
-                <li key={`cl${i}`}>
-                  <span  />
-                  <b >{dayStr(c._a)}{c._b - c._a > DAY ? `–${dayStr(c._b)}` : ''}</b>
-                  <span >{c.a?.title || '—'} <em>overlaps</em> {c.b?.title || '—'}</span>
+                <li key={`cl${i}`} className="row gap2" style={{ alignItems: 'center', fontSize: 11 }}>
+                  <span className="dot dot--danger" />
+                  <b className="strong" style={{ flex: 'none' }}>{dayStr(c._a)}{c._b - c._a > DAY ? `–${dayStr(c._b)}` : ''}</b>
+                  <span className="muted">{c.a?.title || '—'} <em>overlaps</em> {c.b?.title || '—'}</span>
                 </li>
               ))}
             </ul>
           )}
-          <div  >
+          <div className="row gap3" style={{ marginTop: 10, flexWrap: 'wrap' }}>
             {['task', 'event', 'ooo'].map((k) => (
-              <span key={k}  ><span   /> {KIND_META[k].label}</span>
+              <span key={k} className="row gap1 faint" style={{ alignItems: 'center', fontSize: 10 }}><span className="dot" style={{ background: KIND_META[k].c }} /> {KIND_META[k].label}</span>
             ))}
-            <span  ><span  /> Overlap</span>
+            <span className="row gap1 faint" style={{ alignItems: 'center', fontSize: 10 }}><span style={{ width: 7, height: 7, borderRadius: 2, background: 'color-mix(in srgb, var(--danger) 40%, transparent)', display: 'inline-block' }} /> Overlap</span>
           </div>
         </>
       )}

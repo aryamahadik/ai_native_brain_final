@@ -474,22 +474,22 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   };
 
   return (
-    <div >
-      <header >
-        <div >
-          <div >
-            <div >SCHEDULE</div>
-            <h1 >Calendar</h1>
+    <div className="view cal-view">
+      <header className="phead cal-phead">
+        <div className="row gap3 center">
+          <div>
+            <div className="eyebrow">SCHEDULE</div>
+            <h1 className="phead__title">Calendar</h1>
           </div>
           <Button size="sm" onClick={goToday}>Today</Button>
-          <div >
+          <div className="row gap1">
             <IconButton variant="ghost" size="sm" icon="chevLeft" onClick={() => nav(-1)} aria-label="Previous" />
             <IconButton variant="ghost" size="sm" icon="chevRight" onClick={() => nav(1)} aria-label="Next" />
           </div>
-          <span >{headerLabel}</span>
-          {loading ? <span  /> : null}
+          <span className="h3 cal-range">{headerLabel}</span>
+          {loading ? <span className="cal-loading-dot" /> : null}
         </div>
-        <div >
+        <div className="row gap2 center">
           <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
           <SegmentedControl
             options={VIEWS.map((v) => ({ value: v.id, label: v.label }))}
@@ -499,7 +499,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
         </div>
       </header>
 
-      <div >
+      <div className="cal-body">
         <CalendarSidebar
           scheduling={!!scheduling} cursor={cursor} onPickDate={(d) => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setCursor(d); }} rangeStart={range.start} rangeEnd={range.end}
           onCreate={(kind) => openScheduler(kind)}
@@ -515,7 +515,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
           onReviewClose={() => (proposeReview ? closeProposeReview() : closeProposalReview())}
         />
 
-        <div >
+        <div className="cal-main">
           {/* the proposal controls (Accept/Decline · Send) live in the LEFT PANEL (ProposalPanel); the grid
               keeps the blinking band + everyone's overlaid calendars so conflicts are visible. */}
           {visiblePeople.length ? <CompareLegend me={me} people={visiblePeople} /> : null}
@@ -545,12 +545,12 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
 // who's-being-compared legend above the grid (so colors are decodable at a glance, at any scale)
 function CompareLegend({ me, people }) {
   return (
-    <div >
-      <span >Comparing</span>
-      <span ><Avatar id={me?.avatar} seed={me?.email || me?.name} size={18} /><span>You</span></span>
+    <div className="cal-legend">
+      <span className="cal-legend-lbl muted">Comparing</span>
+      <span className="cal-legend-chip"><Avatar id={me?.avatar} seed={me?.email || me?.name} size={18} /><span>You</span></span>
       {people.map((p) => (
-        <span  key={p.id} title={p.email || p.name}>
-          <span   />
+        <span className="cal-legend-chip" key={p.id} title={p.email || p.name}>
+          <span className="cal-legend-dot" style={{ background: p.color }} />
           <Avatar id={p.avatar} seed={p.email || p.name} size={18} />
           <span>{p.name || p.email}</span>
         </span>
@@ -563,14 +563,15 @@ function CompareLegend({ me, people }) {
 function OwnerChip({ o, comparing, onOpen }) {
   const rsvpCls = o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-chip--${o._rsvp}` : '';
   return (
-    <button type="button" 
-      
+    <button type="button"
+      className={`cal-chip${o.allDay ? ' cal-chip--allday' : ''}${rsvpCls}`}
+      style={{ '--evc': o._color || '#3b6390' }}
       onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title || '(no title)'}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
-      {!o.allDay ? <span   /> : null}
+      {!o.allDay ? <span className="cal-chip-dot" /> : null}
       {comparing && o._owner ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={14} />
         : (o._inviter ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={14} /> : null)}
-      {!o.allDay ? <span >{fmtTime(o._start)}</span> : null}
-      <span >{o.title || '(no title)'}</span>
+      {!o.allDay ? <span className="cal-chip-time mono">{fmtTime(o._start)}</span> : null}
+      <span className="cal-chip-title">{o.title || '(no title)'}</span>
     </button>
   );
 }
@@ -593,20 +594,20 @@ function MonthView({ cursor, taggedOcc, comparing, today, onSlot, onOpen, onMore
   const cap = comparing ? 4 : 3;
   const cells = Array.from({ length: 42 }, (_, i) => addDays(gs, i));
   return (
-    <div >
-      <div >{WEEKDAYS.map((d) => <div key={d} >{d}</div>)}</div>
-      <div >
+    <div className="cal-month">
+      <div className="cal-month-dow">{WEEKDAYS.map((d) => <div key={d} className="cal-month-dow-cell mono">{d}</div>)}</div>
+      <div className="cal-month-grid">
         {cells.map((d, i) => {
           const items = byDay.get(dateKey(d)) || [];
           const out = d.getMonth() !== month;
           const isToday = sameDay(d, today);
           const shown = items.slice(0, cap);
           return (
-            <div key={i}  onClick={() => onSlot(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0), 540)}>
-              <div ><span >{d.getDate()}</span></div>
-              <div >
+            <div key={i} className={`cal-month-cell${out ? ' out' : ''}${isToday ? ' today' : ''}`} onClick={() => onSlot(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0), 540)}>
+              <div className="cal-month-cell-hd"><span className={`cal-month-daynum mono${isToday ? ' today' : ''}`}>{d.getDate()}</span></div>
+              <div className="cal-month-cell-items">
                 {shown.map((o) => <OwnerChip key={o._tkey} o={o} comparing={comparing} onOpen={onOpen} />)}
-                {items.length > cap ? <button type="button"  onClick={(e) => { e.stopPropagation(); onMore(d, items); }}>+{items.length - cap} more</button> : null}
+                {items.length > cap ? <button type="button" className="cal-more-btn muted" onClick={(e) => { e.stopPropagation(); onMore(d, items); }}>+{items.length - cap} more</button> : null}
               </div>
             </div>
           );
@@ -623,23 +624,23 @@ function DayPopover({ date, items, comparing, onOpen, onClose }) {
     document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h);
   }, [onClose]);
   return (
-    <div  onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div  role="dialog" aria-label="Day agenda">
-        <div >
+    <div className="cal-overlay-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="cal-daypop" role="dialog" aria-label="Day agenda">
+        <div className="cal-daypop-hd">
           <div>
-            <div >{WEEKDAYS_FULL[date.getDay()]}</div>
-            <div >{MONTHS_SHORT[date.getMonth()]} {date.getDate()}</div>
+            <div className="muted">{WEEKDAYS_FULL[date.getDay()]}</div>
+            <div className="h3">{MONTHS_SHORT[date.getMonth()]} {date.getDate()}</div>
           </div>
           <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
         </div>
-        <div >
+        <div className="cal-daypop-list">
           {items.map((o) => (
-            <button type="button" key={o._tkey}  onClick={() => onOpen(o)}>
-              <span   />
-              <span >{o.allDay ? 'all-day' : fmtTime(o._start)}</span>
-              <span >{o.title || '(no title)'}</span>
-              {comparing && o._owner ? <span ><Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={18} /></span>
-                : (o._inviter ? <span ><Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={18} /></span> : null)}
+            <button type="button" key={o._tkey} className="cal-daypop-row" style={{ '--evc': o._color || '#3b6390' }} onClick={() => onOpen(o)}>
+              <span className="cal-daypop-dot" />
+              <span className="cal-daypop-time mono">{o.allDay ? 'all-day' : fmtTime(o._start)}</span>
+              <span className="cal-daypop-title">{o.title || '(no title)'}</span>
+              {comparing && o._owner ? <span className="cal-daypop-av"><Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={18} /></span>
+                : (o._inviter ? <span className="cal-daypop-av"><Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={18} /></span> : null)}
             </button>
           ))}
         </div>
@@ -777,26 +778,26 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
   useEffect(() => teardownDrag, [teardownDrag]);                    // drop listeners on unmount
 
   return (
-    <div  >
-      <div >
-        <div  />
+    <div className="cal-timegrid">
+      <div className="cal-timegrid-hd">
+        <div className="cal-timegrid-gutter" />
         {columns.map((col, i) => (
           teamsMode ? (
-            <div key={col.id || i} >
+            <div key={col.id || i} className="cal-col-hd cal-col-hd--person">
               <Avatar id={col.avatar} seed={col.email || col.name} size={26} />
-              <span  >{col.name}</span>
+              <span className="cal-col-hd-name">{col.name}</span>
             </div>
           ) : (
-            <div key={i}  onClick={() => onSlot(new Date(col.day.getFullYear(), col.day.getMonth(), col.day.getDate(), 9, 0), 540)}>
-              <span >{WEEKDAYS[col.day.getDay()]}</span>
-              <span >{col.day.getDate()}</span>
+            <div key={i} className={`cal-col-hd${sameDay(col.day, today) ? ' today' : ''}`} onClick={() => onSlot(new Date(col.day.getFullYear(), col.day.getMonth(), col.day.getDate(), 9, 0), 540)}>
+              <span className="cal-col-hd-dow mono">{WEEKDAYS[col.day.getDay()]}</span>
+              <span className="cal-col-hd-num">{col.day.getDate()}</span>
             </div>
           )
         ))}
       </div>
 
-      <div >
-        <div >all-day</div>
+      <div className="cal-allday-row">
+        <div className="cal-allday-gutter muted mono">all-day</div>
         {columns.map((col, ci) => {
           // teams mode → this person's all-day events (their color); else → every owner's all-day events.
           const cd = teamsMode ? cursor : col.day;
@@ -805,12 +806,12 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
             : allDayTagged
           ).filter((o) => startOfDay(o._start) <= startOfDay(cd) && startOfDay(o._end) >= startOfDay(cd));
           return (
-            <div key={col.id || ci}  onClick={() => onSlot(cd, 0, { allDay: true })}>
+            <div key={col.id || ci} className="cal-allday-cell" onClick={() => onSlot(cd, 0, { allDay: true })}>
               {items.map((o) => (
-                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`}   onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
+                <button type="button" key={`${o._tkey || o._key}_${col.id || ci}`} className="cal-allday-chip" style={{ '--evc': o._color || '#3b6390' }} onClick={(e) => { e.stopPropagation(); onOpen(o); }} title={`${o.title}${o._owner && !o._owner.isMe ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}>
                   {comparing && !teamsMode && o._owner ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={13} />
                     : (o._inviter ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={13} /> : null)}
-                  <span >{o.title || '(no title)'}</span>
+                  <span className="cal-allday-chip-title">{o.title || '(no title)'}</span>
                 </button>
               ))}
             </div>
@@ -818,45 +819,47 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
         })}
       </div>
 
-      <div  ref={gridRef}>
-        <div  ref={bodyRef} >
+      <div className="cal-timegrid-scroll" ref={gridRef}>
+        <div className="cal-timegrid-body" ref={bodyRef} style={{ '--cal-hourpx': `${HOUR_PX}px`, '--cal-gutter': `${GUTTER}px`, '--cal-cols': colCount }}>
           {ghost ? (() => {
             const ge = ghost.min + ghost.durMin;
             const t1 = fmtTime(new Date(2000, 0, 1, Math.floor(ghost.min / 60), ghost.min % 60));
             const t2 = fmtTime(new Date(2000, 0, 1, Math.floor((ge % 1440) / 60), ge % 60));
-            return <div  >
-              <span >{t1} – {t2}</span>
+            return <div className="cal-ghost" style={{ left: ghost.left, width: ghost.width, top: ghost.top, height: ghost.height }}>
+              <span className="mono">{t1} – {t2}</span>
             </div>;
           })() : null}
-          <div >
+          <div className="cal-hours-col">
             {Array.from({ length: 24 }, (_, h) => (
-              <div  key={h} ><span>{h === 0 ? '' : `${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`}</span></div>
+              <div className="cal-hour-cell mono" key={h}><span>{h === 0 ? '' : `${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`}</span></div>
             ))}
           </div>
           {columns.map((col, ci) => {
             const dayItems = colTimed(col);
             const showProposed = scheduling && schedStart && schedEnd && sameDay(startOfDay(schedStart), teamsMode ? cursor : col.day);
             return (
-              <div key={col.id || ci}  onClick={(e) => onColClick(col, e)} onDoubleClick={(e) => onColDblClick(col, e)}>
-                {Array.from({ length: 24 }, (_, h) => <div key={h}   />)}
+              <div key={col.id || ci} className="cal-day-col" onClick={(e) => onColClick(col, e)} onDoubleClick={(e) => onColDblClick(col, e)}>
+                {Array.from({ length: 24 }, (_, h) => <div className="cal-hour-line" key={h} style={{ top: h * HOUR_PX }} />)}
 
                 {/* every owner's events, laned together, colored by owner + avatar (so you see whose it is) */}
                 {dayItems.map((o) => {
                   const g = blockGeom(o);
                   const w = 100 / (o._cols || 1);
                   const otherOwner = comparing && !teamsMode && o._owner && !o._owner.isMe;
+                  const rsvpCls = o._rsvp && o._rsvp !== 'organizer' && o._rsvp !== 'accepted' ? ` cal-block--${o._rsvp}` : '';
                   return (
-                    <button type="button" key={o._tkey || o._key} 
+                    <button type="button" key={o._tkey || o._key}
+                      className={`cal-block${rsvpCls}`}
                       title={`${o.title} · ${fmtTimeRange(o._start, o._end)}${otherOwner ? ` · ${o._owner.name}` : (o._inviter ? ` · from ${o._inviter.name}` : '')}`}
-                      
+                      style={{ '--evc': o._color || '#3b6390', top: g.top, height: g.height, left: `calc(${(o._col || 0) * w}% + 2px)`, width: `calc(${w}% - 4px)` }}
                       onPointerDown={(e) => startDrag(e, 'event', o, ci)}
                       onClick={(e) => { e.stopPropagation(); if (!dragged.current) onOpen(o); }}>
-                      <span >
+                      <span className="cal-block-lead">
                         {comparing && !teamsMode && o._owner && g.height > 26 ? <Avatar id={o._owner.avatar} seed={o._owner.email || o._owner.name} size={15} />
                           : (o._inviter && g.height > 26 ? <Avatar id={o._inviter.avatar} seed={o._inviter.email || o._inviter.name} size={15} /> : null)}
-                        <span >{o.title || '(no title)'}</span>
+                        <span className="cal-block-title">{o.title || '(no title)'}</span>
                       </span>
-                      {g.height > 30 ? <span >{fmtTimeRange(o._start, o._end)}</span> : null}
+                      {g.height > 30 ? <span className="cal-block-time mono">{fmtTimeRange(o._start, o._end)}</span> : null}
                     </button>
                   );
                 })}
@@ -865,7 +868,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                 {showProposed ? (() => {
                   const sMin = schedStart.getHours() * 60 + schedStart.getMinutes();
                   const eMin = Math.max(sMin + 15, schedEnd.getHours() * 60 + schedEnd.getMinutes());
-                  return <div  
+                  return <div className="cal-proposed-block" style={{ top: (sMin / 60) * HOUR_PX, height: Math.max(18, ((eMin - sMin) / 60) * HOUR_PX) }}
                     onPointerDown={(e) => startDrag(e, 'proposed', null, ci)}><span>New meeting</span></div>;
                 })() : null}
 
@@ -873,10 +876,10 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                 {propBand && propBand.start && sameDay(startOfDay(propBand.start), teamsMode ? cursor : col.day) ? (() => {
                   const sMin = propBand.start.getHours() * 60 + propBand.start.getMinutes();
                   const eMin = Math.max(sMin + 15, propBand.end ? propBand.end.getHours() * 60 + propBand.end.getMinutes() : sMin + 60);
-                  return <div  ><span>{propBand.compose ? 'Your new time' : 'Proposed'}</span></div>;
+                  return <div className={`cal-propband${propBand.compose ? ' cal-propband--compose' : ''}`} style={{ top: (sMin / 60) * HOUR_PX, height: Math.max(18, ((eMin - sMin) / 60) * HOUR_PX) }}><span>{propBand.compose ? 'Your new time' : 'Proposed'}</span></div>;
                 })() : null}
 
-                {(teamsMode ? sameDay(colDay, today) : sameDay(col.day, today)) ? <div  ><span  /></div> : null}
+                {(teamsMode ? sameDay(colDay, today) : sameDay(col.day, today)) ? <div className="cal-now-line" style={{ top: (nowMins / 60) * HOUR_PX }}><span className="cal-now-dot" /></div> : null}
               </div>
             );
           })}

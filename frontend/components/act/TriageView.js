@@ -13,28 +13,28 @@ export default function TriageView() {
   const [bugs, setBugs] = useState(null);
   useEffect(() => { api.getTriage().then((r) => setBugs(r.bugs || [])).catch(() => setBugs([])); }, []);
   if (!bugs) return (
-    <div >
-      <div  >
+    <div className="view__pad">
+      <div className="row gap2" style={{ alignItems: 'center', fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>
         <Spinner size={14} /> Loading triage…
       </div>
     </div>
   );
   if (!bugs.length) return (
-    <div >
+    <div className="view__pad">
       <EmptyState icon="flag" title="No loose bugs">
         Every regression is routed to its task automatically. Orphaned or human-filed loose bugs would land here.
       </EmptyState>
     </div>
   );
   return (
-    <div >
+    <div className="view__pad">
       <MergedList>
         {bugs.map((b) => (
-          <div key={b.id}  >
-            <Icon name="flag" size={14}  />
-            <span  >{b.task_ref}</span>
-            <span  >{b.title}</span>
-            <span  >{fmtDate(b.created_at)}</span>
+          <div key={b.id} className="row gap2" style={{ alignItems: 'center', padding: '10px 12px' }}>
+            <Icon name="flag" size={14} style={{ color: 'var(--danger)', flex: 'none' }} />
+            <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{b.task_ref}</span>
+            <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{b.title}</span>
+            <span className="mono faint" style={{ fontSize: 10.5 }}>{fmtDate(b.created_at)}</span>
           </div>
         ))}
       </MergedList>

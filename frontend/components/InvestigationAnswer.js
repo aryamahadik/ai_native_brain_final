@@ -9,10 +9,9 @@ import {
 function CiteChip({ id, citations, onOpenCitation }) {
   const meta = citations?.[id];
   const clickable = !!(meta?.node_id && onOpenCitation);
-  const kind = id.startsWith('E') ? 'telemetry' : 'fact';
   return (
     <span
-      
+      className="cite"
       onClick={clickable ? () => onOpenCitation(meta) : undefined}
       onKeyDown={clickable ? (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenCitation(meta); }
@@ -27,13 +26,13 @@ function CiteChip({ id, citations, onOpenCitation }) {
 }
 
 function WhenChip({ text }) {
-  return <time >{text}</time>;
+  return <time className="tstep__ms" style={{ marginLeft: 0 }}>{text}</time>;
 }
 
 function RichParagraph({ text, citations, onOpenCitation }) {
   const tokens = tokenizeProse(text);
   return (
-    <p >
+    <p className="msg__answer" style={{ marginBottom: 10 }}>
       {tokens.map((tok, i) => {
         if (tok.kind === 'text') return <span key={i}>{tok.value}</span>;
         if (tok.kind === 'bold') return <strong key={i}>{tok.value}</strong>;
@@ -76,30 +75,30 @@ function CaseBody({ content, citations, onOpenCitation }) {
   return (
     <>
       {parsed.lead && (
-        <div >
+        <div>
           <ProseBlock text={parsed.lead} citations={citations} onOpenCitation={onOpenCitation} />
         </div>
       )}
       {parsed.happened && (
-        <section >
-          <h2 >What happened</h2>
-          <div >
+        <section style={{ marginTop: 16 }}>
+          <h2 className="h3">What happened</h2>
+          <div style={{ marginTop: 6 }}>
             <ProseBlock text={parsed.happened} citations={citations} onOpenCitation={onOpenCitation} />
           </div>
         </section>
       )}
       {parsed.impact && (
-        <section >
-          <h2 >Measured impact</h2>
-          <div >
+        <section style={{ marginTop: 16 }}>
+          <h2 className="h3">Measured impact</h2>
+          <div style={{ marginTop: 6 }}>
             <ProseBlock text={parsed.impact} citations={citations} onOpenCitation={onOpenCitation} />
           </div>
         </section>
       )}
       {parsed.verdict && (
-        <section >
-          <h2 >Verdict</h2>
-          <div >
+        <section style={{ marginTop: 16 }}>
+          <h2 className="h3">Verdict</h2>
+          <div style={{ marginTop: 6 }}>
             <ProseBlock text={parsed.verdict} citations={citations} onOpenCitation={onOpenCitation} />
           </div>
         </section>
@@ -110,9 +109,9 @@ function CaseBody({ content, citations, onOpenCitation }) {
 
 export default function InvestigationAnswer({ content, citations, onOpenCitation, typing = false }) {
   return (
-    <div >
+    <div className="msg__answer">
       <CaseBody content={content} citations={citations} onOpenCitation={onOpenCitation} />
-      {typing && <span  />}
+      {typing && <span className="thinking"><i /><i /><i /></span>}
     </div>
   );
 }

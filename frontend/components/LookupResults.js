@@ -1,5 +1,6 @@
 'use client';
 
+import { Icon } from '@/components/atmos-ui';
 
 function fmtDate(ts) {
   if (!ts) return '';
@@ -20,21 +21,21 @@ export default function LookupResults({ result, onOpenRecord }) {
   const shown = groups.reduce((n, g) => n + (g.records?.length || 0), 0);
   let rowIndex = 0;
   return (
-    <div >
-      <div >
-        <span >
+    <div className="ro ro-recall" style={{ marginTop: 10 }}>
+      <div className="ro__h">
+        <span>
           {total} record{total === 1 ? '' : 's'} across {tools} tool{tools === 1 ? '' : 's'}
         </span>
-        {shown < total && <span >{shown} shown</span>}
+        {shown < total && <span className="tstep__tool" style={{ marginLeft: 'auto' }}>{shown} shown</span>}
       </div>
-      <div >
+      <div>
         {groups.map((g) => {
           const n = g.records?.length || 0;
           return (
-            <section key={g.integration} >
-              <header >
-                <span >{g.integration}</span>
-                <span >{n < g.count ? `${n} of ${g.count}` : g.count}</span>
+            <section key={g.integration}>
+              <header className="ro-msg" style={{ background: 'var(--fill)' }}>
+                <span className="ro-msg__who">{g.integration}</span>
+                <span className="ro-msg__meta">{n < g.count ? `${n} of ${g.count}` : g.count}</span>
               </header>
               {(g.records || []).map((r) => {
                 const i = rowIndex++;
@@ -42,15 +43,15 @@ export default function LookupResults({ result, onOpenRecord }) {
                   <button
                     key={r.id}
                     type="button"
-                    
-                    
+                    className="ro-msg"
+                    style={{ width: '100%', textAlign: 'left', background: 'none', border: 0, borderTop: '1px solid var(--hairline)', cursor: 'pointer' }}
                     onClick={() => onOpenRecord?.(r)}
                     title={r.label}
                   >
-                    {r.external_id && <span >{r.external_id}</span>}
-                    <span >{r.label}</span>
-                    {r.timestamp && <span >{fmtDate(r.timestamp)}</span>}
-                    <></>
+                    {r.external_id && <span className="tcode" style={{ flex: 'none' }}>{r.external_id}</span>}
+                    <span className="ro-msg__t">{r.label}</span>
+                    {r.timestamp && <span className="ro-msg__meta">{fmtDate(r.timestamp)}</span>}
+                    <Icon name="arrowR" size={12} style={{ color: 'var(--text-3)', flex: 'none' }} />
                   </button>
                 );
               })}
