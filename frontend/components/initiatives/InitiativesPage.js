@@ -47,6 +47,7 @@ import {
 } from "@/components/atmos-ui";
 import { confirmDialog, toast } from "@/lib/notify";
 import ForceGraph2D from "@/lib/forceGraphDynamic";
+import "./initiatives.css";
 
 // ── Validate graph color maps (mirror lib/graphApi so the whole app reads consistently) ──
 const FG_INTEGRATIONS = [
@@ -211,16 +212,21 @@ function Logo({ slug, name, size = 20 }) {
   if (!icon || bad) {
     return (
       <span
-        
-        
+        className="iv-logo iv-logo--init"
+        style={{ width: size, height: size }}
       >
         {(name || slug || "?")[0]?.toUpperCase()}
       </span>
     );
   }
   return (
-    <span  >
-      <></>
+    <span className="iv-logo" style={{ width: size, height: size }}>
+      <img
+        src={`https://api.iconify.design/logos:${icon}.svg`}
+        alt=""
+        loading="lazy"
+        onError={() => setBad(true)}
+      />
     </span>
   );
 }
@@ -514,7 +520,7 @@ function Avatar({ name, avatar, size = 26, person, members }) {
       size={size}
       rounded
       title={name || u?.name}
-      
+      style={{ borderRadius: "50%" }}
     />
   );
   if (!u?.id) return art; // not a resolvable user → plain, non-clickable
@@ -524,7 +530,7 @@ function Avatar({ name, avatar, size = 26, person, members }) {
   };
   return (
     <span
-      
+      className="iv-user-av"
       role="button"
       tabIndex={0}
       title={name || u.name}
@@ -547,14 +553,14 @@ function ConfBar({ pct }) {
   const p = Math.max(0, Math.min(100, pct || 0));
   const color = p >= 70 ? "#2f9e6b" : p >= 50 ? "#b8862f" : "#c0492b";
   return (
-    <span >
-      <span >
+    <span className="iv-conf">
+      <span className="iv-conf-track">
         <span
-          
-          
+          className="iv-conf-fill"
+          style={{ width: `${p}%`, background: color }}
         />
       </span>
-      <span >{p}%</span>
+      <span className="iv-conf-pct">{p}%</span>
     </span>
   );
 }
@@ -573,20 +579,23 @@ function TcSnapshot({ tc }) {
   ];
   return (
     <span
-      
+      className="iv-tc"
       title={`Internal signals ${i} · Events ${e} · Confidence ${c}%`}
     >
       {bars.map((b) => (
-        <span key={b.k} >
-          <span >
+        <span key={b.k} className="iv-tc-col">
+          <span className="iv-tc-num">
             {b.v > 999 ? `${Math.round(b.v / 100) / 10}k` : b.v}
           </span>
-          <span >
+          <span className="iv-tc-bar">
             <span
-              
+              style={{
+                height: `${Math.max(8, (b.v / max) * 100)}%`,
+                background: b.col,
+              }}
             />
           </span>
-          <span >{b.k}</span>
+          <span className="iv-tc-lbl">{b.k}</span>
         </span>
       ))}
     </span>
@@ -597,7 +606,7 @@ function TcSnapshot({ tc }) {
 function Select({ value, onChange, options, label }) {
   return (
     <AtmosSelect
-      
+      className="iv-dd"
       value={value}
       onChange={onChange}
       options={options}
@@ -993,7 +1002,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   ];
 
   return (
-    <div className="main">
+    <div className="split" style={{ flex: 1, minHeight: 0 }}>
       {/* ── LEFT SIDEBAR ── */}
       <SubnavShell sub="PRODUCT OPS" title="Initiatives">
         <SubnavGroup>Views</SubnavGroup>
@@ -1230,22 +1239,22 @@ function TableView({
 }) {
   if (!rows.length) return null;
   return (
-    <div >
-      <div >
-        <div >
-          <div >Name</div>
-          <div >Type</div>
-          <div >Category</div>
-          <div >Impact</div>
-          <div >Product</div>
-          <div >Stage</div>
-          <div >Signals</div>
-          <div >Confidence</div>
-          <div >TC snapshot</div>
-          <div >Owner</div>
-          <div >Assignee</div>
-          <div >Updated</div>
-          <div  />
+    <div className="iv-tablewrap">
+      <div className="iv-table">
+        <div className="iv-tr iv-tr--head">
+          <div className="iv-th iv-c-name">Name</div>
+          <div className="iv-th iv-c-type">Type</div>
+          <div className="iv-th iv-c-cat">Category</div>
+          <div className="iv-th iv-c-impact">Impact</div>
+          <div className="iv-th iv-c-product">Product</div>
+          <div className="iv-th iv-c-stage">Stage</div>
+          <div className="iv-th iv-c-sig">Signals</div>
+          <div className="iv-th iv-c-conf">Confidence</div>
+          <div className="iv-th iv-c-tc">TC snapshot</div>
+          <div className="iv-th iv-c-owner">Owner</div>
+          <div className="iv-th iv-c-assignee">Assignee</div>
+          <div className="iv-th iv-c-upd">Updated</div>
+          <div className="iv-th iv-c-menu" />
         </div>
         {rows.map((it) => (
           <Row
@@ -1313,65 +1322,65 @@ function Row({
   const sm = STAGE_META[stage];
   const nextStage = STAGES[(STAGES.indexOf(stage) + 1) % STAGES.length];
   return (
-    <div >
-      <div >
+    <div className="iv-tr">
+      <div className="iv-td iv-c-name">
         <button
-          
+          className="iv-name iv-name-link"
           onClick={() => onOpen(it.id)}
           title="Open initiative"
         >
           {it.human_id ? (
-            <span >{it.human_id}</span>
+            <span className="iv-key iv-key--sm">{it.human_id}</span>
           ) : null}
           {it.name}
         </button>
       </div>
-      <div >
-        <span >{tm.label}</span>
+      <div className="iv-td iv-c-type">
+        <span className={`iv-pill iv-pill--${tm.tone}`}>{tm.label}</span>
       </div>
-      <div >
-        <span >
+      <div className="iv-td iv-c-cat">
+        <span className="iv-cat">
           <Ic k={cm.icon} size={12} /> {cm.label}
         </span>
       </div>
-      <div >
-        <span >
-          <span   />{" "}
+      <div className="iv-td iv-c-impact">
+        <span className="iv-impact">
+          <span className="iv-dot" style={{ background: im.color }} />{" "}
           {im.label}
         </span>
       </div>
-      <div >
+      <div className="iv-td iv-c-product">
         {it.product_name ? (
-          <span >
+          <span className="iv-product">
             <span
-              
-              
+              className="iv-product-dot"
+              style={{ background: colorFor(it.product_id || it.product_name) }}
             />{" "}
             {it.product_name}
           </span>
         ) : (
-          <span ></span>
+          <span className="iv-muted"></span>
         )}
       </div>
-      <div >
+      <div className="iv-td iv-c-stage">
         <span
-          
-          
+          className="iv-stage"
+          style={{ color: sm.color, background: `${sm.color}16` }}
         >
-          <span   />{" "}
+          <span className="iv-dot" style={{ background: sm.color }} />{" "}
           {sm.label}
         </span>
       </div>
-      <div >{it.signals.toLocaleString()}</div>
-      <div >
+      <div className="iv-td iv-c-sig">{it.signals.toLocaleString()}</div>
+      <div className="iv-td iv-c-conf">
         <ConfBar pct={it.confidence_pct} />
       </div>
-      <div >
+      <div className="iv-td iv-c-tc">
         <TcSnapshot tc={it.tc} />
       </div>
-      <div >
+      <div className="iv-td iv-c-owner">
         <span
-          
+          className="iv-owner"
           title={it.owner?.name ? `Owner · ${it.owner.name}` : "Owner"}
         >
           <Avatar
@@ -1382,9 +1391,9 @@ function Row({
           />
         </span>
       </div>
-      <div >
+      <div className="iv-td iv-c-assignee">
         {it.assignee?.name ? (
-          <span  title={`Assignee · ${it.assignee.name}`}>
+          <span className="iv-owner" title={`Assignee · ${it.assignee.name}`}>
             <Avatar
               name={it.assignee.name}
               person={it.assignee}
@@ -1393,17 +1402,17 @@ function Row({
             />
           </span>
         ) : (
-          <span  title="Unassigned"></span>
+          <span className="iv-muted" title="Unassigned"></span>
         )}
       </div>
-      <div >
-        <span >{relTime(it.updated_at)}</span>
+      <div className="iv-td iv-c-upd">
+        <span className="iv-muted">{relTime(it.updated_at)}</span>
       </div>
-      <div >
-        <div >
+      <div className="iv-td iv-c-menu">
+        <div className="iv-menuwrap">
           <button
             ref={btnRef}
-            
+            className="iv-iconbtn"
             onClick={toggleMenu}
             aria-label="Actions"
           >
@@ -1412,28 +1421,33 @@ function Row({
           {menu && (
             <div
               ref={menuRef}
-              
+              className="iv-menu"
               role="menu"
-              
+              style={{
+                position: "fixed",
+                top: pos.top,
+                left: pos.left,
+                right: "auto",
+              }}
             >
               {menuView === "product" ? (
                 <>
                   <button
-                    
+                    className="iv-menu-back"
                     onClick={() => setMenuView("main")}
                   >
                     ‹ {it.product_id ? "Change product" : "Add to product"}
                   </button>
-                  <div >
+                  <div className="iv-menu-list">
                     {products.length === 0 && (
-                      <div >
+                      <div className="iv-menu-empty">
                         No products yet — create one in the Products section.
                       </div>
                     )}
                     {products.map(([pid, pname]) => (
                       <button
                         key={pid}
-                        
+                        className={pid === it.product_id ? "iv-menu-on" : ""}
                         onClick={() => {
                           setMenu(false);
                           onUpdate(it.id, {
@@ -1443,8 +1457,8 @@ function Row({
                         }}
                       >
                         <span
-                          
-                          
+                          className="iv-product-dot"
+                          style={{ background: colorFor(pid) }}
                         />{" "}
                         {pname}
                         {pid === it.product_id ? " ✓" : ""}
@@ -1452,7 +1466,7 @@ function Row({
                     ))}
                     {it.product_id && (
                       <button
-                        
+                        className="iv-menu-danger"
                         onClick={() => {
                           setMenu(false);
                           onUpdate(it.id, { product_id: "", product_name: "" });
@@ -1466,7 +1480,7 @@ function Row({
               ) : menuView === "assignee" ? (
                 <>
                   <button
-                    
+                    className="iv-menu-back"
                     onClick={() => setMenuView("main")}
                   >
                     ‹{" "}
@@ -1474,9 +1488,9 @@ function Row({
                       ? "Reassign"
                       : "Assign to"}
                   </button>
-                  <div >
+                  <div className="iv-menu-list">
                     {members.length === 0 && (
-                      <div >
+                      <div className="iv-menu-empty">
                         No teammates yet — invite members in the Team section.
                       </div>
                     )}
@@ -1487,7 +1501,7 @@ function Row({
                       return (
                         <button
                           key={u.id}
-                          
+                          className={on ? "iv-menu-on" : ""}
                           onClick={() => {
                             setMenu(false);
                             onUpdate(it.id, {
@@ -1506,7 +1520,7 @@ function Row({
                     })}
                     {(it.assignee?.id || it.assignee?.name) && (
                       <button
-                        
+                        className="iv-menu-danger"
                         onClick={() => {
                           setMenu(false);
                           onUpdate(it.id, { assignee: {} });
@@ -1575,7 +1589,7 @@ function Row({
                     </button>
                   )}
                   <button
-                    
+                    className="iv-menu-danger"
                     onClick={() => {
                       setMenu(false);
                       onDelete(it.id);
@@ -2147,8 +2161,8 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   }, [id, initialTab]);
 
   return (
-    <div >
-      <div >
+    <div className="atmos-ui iv-page iv-detail iv-detail--sidebar">
+      <div className="iv-detail-shell">
         <InitiativeSidebar
           activeTab={tab}
           onTabChange={setTab}
@@ -2158,16 +2172,16 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
           conf={(data?.confidence_pct || 0) / 100}
           signals={data?.signals_total || data?.signals || 0}
         />
-        <div >
+        <div className="iv-detail-main">
           {err ? (
-            <div  role="alert">
+            <div className="iv-error" role="alert">
               {err}
             </div>
           ) : !data ? (
             <>
-              <div  />
+              <div className="iv-skelrow" />
               {[...Array(4)].map((_, i) => (
-                <div key={i}  />
+                <div key={i} className="iv-skel" />
               ))}
             </>
           ) : openCluster ? (
@@ -2202,7 +2216,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
           ) : (
             <>
               <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} />
-              <div >
+              <div className="iv-detail-body">
                 {tab === "Overview" && (
                   <OverviewTab data={data} members={members} onGoToTab={setTab} />
                 )}
@@ -2250,9 +2264,9 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
 function ImpactBars({ impact }) {
   const on = impact === "high" ? 3 : impact === "medium" ? 2 : 1;
   return (
-    <span  aria-hidden="true">
+    <span className={`iv-ms-bars iv-ms-bars--${impact || "medium"}`} aria-hidden="true">
       {[1, 2, 3].map((i) => (
-        <i key={i}  />
+        <i key={i} className={i <= on ? "on" : ""} />
       ))}
     </span>
   );
@@ -2261,9 +2275,9 @@ function ImpactBars({ impact }) {
 // app2 phase ladder — 5 segments, done/current filled with the accent.
 function DhLadder({ stageIdx }) {
   return (
-    <span  aria-hidden="true">
+    <span className="iv-ladder" aria-hidden="true">
       {[0, 1, 2, 3, 4].map((idx) => (
-        <i key={idx}  />
+        <i key={idx} className={idx < stageIdx ? "done" : idx === stageIdx ? "cur" : ""} />
       ))}
     </span>
   );
@@ -2278,72 +2292,72 @@ function DetailHeader({ it, members, onBack, onGoToTab }) {
   const iniCode =
     it.human_id || "INI-" + String(it.id || "").replace(/\D/g, "");
   return (
-    <header >
-      <div >
-        <div >
-          <button  onClick={onBack} type="button">
+    <header className="iv-dh">
+      <div className="iv-dh-top">
+        <div className="iv-dh-title-col">
+          <button className="iv-dh-back" onClick={onBack} type="button">
             <Ic k="back" size={13} />
             <span>All initiatives</span>
           </button>
-          <div >{it.name}</div>
-          <div >
-            <span >{iniCode}</span>
-            <span  />
+          <div className="iv-dh-name">{it.name}</div>
+          <div className="iv-dh-metastrip">
+            <span className="iv-ms-code">{iniCode}</span>
+            <span className="iv-ms-div" />
             <span
-              
+              className={`iv-ms-item iv-ms-type ${it.type === "opportunity" ? "is-opp" : "is-problem"}`}
             >
-              <span  />
+              <span className="iv-ms-tdot" />
               {tm.label}
             </span>
-            <span  />
-            <span >
+            <span className="iv-ms-div" />
+            <span className="iv-ms-item iv-ms-product">
               <span
-                
-                
+                className="iv-ms-pdot"
+                style={{ background: colorFor(it.product_id || it.product_name || "?") }}
               />
               {it.product_name || "Unknown product"}
             </span>
-            <span  />
-            <span >
+            <span className="iv-ms-div" />
+            <span className={`iv-ms-item iv-ms-impact iv-ms-impact--${it.impact || "medium"}`}>
               <ImpactBars impact={it.impact} />
               {im.label} impact
             </span>
             {it.owner?.name ? (
               <>
-                <span  />
+                <span className="iv-ms-div" />
                 <span
-                  
+                  className="iv-ms-owner"
                   title={`Owner · ${it.owner.name}`}
                 >
                   <Avatar name={it.owner.name} person={it.owner} members={members} size={22} />
-                  <span >
-                    <span >Owner</span>
-                    <span >{it.owner.name}</span>
+                  <span className="iv-ms-owner-txt">
+                    <span className="iv-ms-owner-k">Owner</span>
+                    <span className="iv-ms-owner-n">{it.owner.name}</span>
                   </span>
                 </span>
               </>
             ) : null}
           </div>
         </div>
-        <div >
+        <div className="iv-dh-stats">
           <button
-            
+            className="iv-dstat iv-dstat--link"
             type="button"
             title="Open these signals in Data"
             onClick={() => onGoToTab && onGoToTab("Identify")}
           >
-            <span >
+            <span className="iv-dstat-l">
               Signals <Ic k="arrowR" size={10} />
             </span>
-            <span >{signals.toLocaleString()}</span>
+            <span className="iv-dstat-v">{signals.toLocaleString()}</span>
           </button>
-          <div >
-            <span >Confidence</span>
-            <span >{conf.toFixed(2)}</span>
+          <div className="iv-dstat">
+            <span className="iv-dstat-l">Confidence</span>
+            <span className="iv-dstat-v iv-dstat-v--accent">{conf.toFixed(2)}</span>
           </div>
-          <div >
-            <span >Phase</span>
-            <span >
+          <div className="iv-dstat">
+            <span className="iv-dstat-l">Phase</span>
+            <span className="iv-dstat-v iv-dstat-v--ladder">
               <DhLadder stageIdx={stageIdx} />
             </span>
           </div>
@@ -2428,14 +2442,14 @@ function IdentifyTab({ data, onOpenCluster }) {
   const statementClusters = clusters.filter((c) => c.kind === "statement");
 
   return (
-    <div >
+    <div className="iv-idgrid">
       {/* ── main column ── */}
-      <div >
+      <div className="iv-idmain">
         {/* AI problem statement — framed editorial card */}
-        <section >
-          <div >
-            <span >AI PROBLEM STATEMENT</span>
-            <span  aria-hidden="true">
+        <section className="iv-idps">
+          <div className="iv-idps-top">
+            <span className="iv-id-eyebrow2">AI PROBLEM STATEMENT</span>
+            <span className="iv-thinking" aria-hidden="true">
               <i />
               <i />
               <i />
@@ -2443,34 +2457,34 @@ function IdentifyTab({ data, onOpenCluster }) {
           </div>
           {hasPs ? (
             <>
-              {psLead && <p >{psLead}</p>}
+              {psLead && <p className="iv-idps-lead">{psLead}</p>}
               {ps.what && (ps.who || ps.when || ps.impact) && (
-                <div >
+                <div className="iv-idps-meta">
                   {ps.who && (
-                    <span >
-                      <span >Who</span> {ps.who}
+                    <span className="iv-idps-mi">
+                      <span className="iv-idps-ml">Who</span> {ps.who}
                     </span>
                   )}
                   {ps.when && (
-                    <span >
-                      <span >When</span> {ps.when}
+                    <span className="iv-idps-mi">
+                      <span className="iv-idps-ml">When</span> {ps.when}
                     </span>
                   )}
                   {ps.impact && (
-                    <span >
-                      <span >Impact</span> {ps.impact}
+                    <span className="iv-idps-mi">
+                      <span className="iv-idps-ml">Impact</span> {ps.impact}
                     </span>
                   )}
                 </div>
               )}
             </>
           ) : (
-            <p >
+            <p className="iv-idps-lead iv-muted">
               No problem statement yet — generate a fresh one from chat to
               populate it.
             </p>
           )}
-          <div >
+          <div className="iv-idps-chips">
             <Chip mono>
               SYNTHESIZED FROM {total.toLocaleString()} SIGNALS
             </Chip>
@@ -2483,24 +2497,24 @@ function IdentifyTab({ data, onOpenCluster }) {
         </section>
 
         {/* ── Signal clusters header + Pre/Post phase toggle ── */}
-        <div >
-          <div >
-            <h3 >Signal clusters</h3>
-            <span >
+        <div className="iv-idblock-head iv-idblock-head--space">
+          <div className="iv-idblock-head-l">
+            <h3 className="iv-idblock-title">Signal clusters</h3>
+            <span className="iv-idblock-n">
               {phase === "pre" ? clusters.length : capTot}
             </span>
           </div>
-          <div >
+          <div className="iv-clsfilter">
             <button
               type="button"
-              
+              className={`iv-clsfilter-btn${phase === "pre" ? " on" : ""}`}
               onClick={() => setPhase("pre")}
             >
               Pre-initiative creation
             </button>
             <button
               type="button"
-              
+              className={`iv-clsfilter-btn${phase === "post" ? " on" : ""}`}
               onClick={() => setPhase("post")}
             >
               Post-initiative creation
@@ -2510,7 +2524,7 @@ function IdentifyTab({ data, onOpenCluster }) {
 
         {phase === "pre" ? (
           <>
-            <p >
+            <p className="iv-idblock-sub">
               Signals Atmos clustered <b>before this initiative was created</b>{" "}
               — the evidence that surfaced the problem.
             </p>
@@ -2520,7 +2534,7 @@ function IdentifyTab({ data, onOpenCluster }) {
                 produces them.
               </EmptyState>
             ) : (
-              <div >
+              <div className="iv-idcl-list">
                 {clusters.map((c, i) => (
                   <ClusterCard key={i} cluster={c} onOpen={openInData} />
                 ))}
@@ -2536,25 +2550,25 @@ function IdentifyTab({ data, onOpenCluster }) {
               </EmptyState>
             ) : (
               <>
-                <div  >
-                  <div >
+                <div className="iv-idblock-head" style={{ marginTop: 0 }}>
+                  <div className="iv-clsfilter">
                     <button
                       type="button"
-                      
+                      className={`iv-clsfilter-btn${kind === "solution" ? " on" : ""}`}
                       onClick={() => setKind("solution")}
                     >
                       Solutions &amp; tasks ({soTot})
                     </button>
                     <button
                       type="button"
-                      
+                      className={`iv-clsfilter-btn${kind === "statement" ? " on" : ""}`}
                       onClick={() => setKind("statement")}
                     >
                       Statements ({stTot})
                     </button>
                   </div>
                 </div>
-                <p >
+                <p className="iv-idblock-sub">
                   {kind === "solution" ? (
                     <>
                       Actionable clusters captured after creation. These{" "}
@@ -2570,54 +2584,54 @@ function IdentifyTab({ data, onOpenCluster }) {
                   )}
                 </p>
 
-                <div >
-                  <div >
-                    <h3 >
+                <div className="iv-idblock-head">
+                  <div className="iv-idblock-head-l">
+                    <h3 className="iv-idblock-title">
                       Related signal clusters
                     </h3>
-                    <span >
+                    <span className="iv-idblock-n">
                       {relatedF?.count || 0}
                     </span>
                   </div>
-                  <span >
+                  <span className="iv-idblock-cap">
                     tie back to this initiative
                   </span>
                 </div>
                 {relatedF && relatedF.count > 0 ? (
-                  <div >
+                  <div className="iv-idcl-list">
                     <SignalEvidenceCluster
                       cluster={relatedF}
                       onOpen={onOpenCluster}
                     />
                   </div>
                 ) : (
-                  <p >
+                  <p className="iv-idbox-empty">
                     No clusters in this group yet.
                   </p>
                 )}
 
-                <div >
-                  <div >
-                    <h3 >
+                <div className="iv-idblock-head">
+                  <div className="iv-idblock-head-l">
+                    <h3 className="iv-idblock-title">
                       Non-related signal clusters
                     </h3>
-                    <span >
+                    <span className="iv-idblock-n">
                       {unrelatedF?.count || 0}
                     </span>
                   </div>
-                  <span >
+                  <span className="iv-idblock-cap">
                     newly surfaced, not yet linked
                   </span>
                 </div>
                 {unrelatedF && unrelatedF.count > 0 ? (
-                  <div >
+                  <div className="iv-idcl-list">
                     <SignalEvidenceCluster
                       cluster={unrelatedF}
                       onOpen={onOpenCluster}
                     />
                   </div>
                 ) : (
-                  <p >
+                  <p className="iv-idbox-empty">
                     No clusters in this group yet.
                   </p>
                 )}
@@ -2628,28 +2642,28 @@ function IdentifyTab({ data, onOpenCluster }) {
       </div>
 
       {/* ── right rail ── */}
-      <aside >
+      <aside className="iv-idrail">
         {/* 2×2 signal summary stats */}
-        <section >
-          <span >SIGNAL SUMMARY</span>
-          <div >
-            <div >
-              <span >Captured</span>
-              <span >{total.toLocaleString()}</span>
+        <section className="iv-idrail-card">
+          <span className="iv-id-eyebrow2">SIGNAL SUMMARY</span>
+          <div className="iv-idstats-grid">
+            <div className="iv-idstat-cell">
+              <span className="iv-idstat-cell-l">Captured</span>
+              <span className="iv-idstat-cell-v">{total.toLocaleString()}</span>
             </div>
-            <div >
-              <span >Clusters</span>
-              <span >{clusters.length}</span>
+            <div className="iv-idstat-cell">
+              <span className="iv-idstat-cell-l">Clusters</span>
+              <span className="iv-idstat-cell-v">{clusters.length}</span>
             </div>
-            <div >
-              <span >→ Validate</span>
-              <span >
+            <div className="iv-idstat-cell">
+              <span className="iv-idstat-cell-l">→ Validate</span>
+              <span className="iv-idstat-cell-v">
                 {solutionClusters.length}
               </span>
             </div>
-            <div >
-              <span >Statements</span>
-              <span >
+            <div className="iv-idstat-cell">
+              <span className="iv-idstat-cell-l">Statements</span>
+              <span className="iv-idstat-cell-v">
                 {statementClusters.length}
               </span>
             </div>
@@ -2658,17 +2672,17 @@ function IdentifyTab({ data, onOpenCluster }) {
 
         {/* Source mix */}
         {sourceMix.length > 0 && (
-          <section >
-            <span >SOURCE MIX</span>
-            <div >
+          <section className="iv-idrail-card">
+            <span className="iv-id-eyebrow2">SOURCE MIX</span>
+            <div className="iv-idmix">
               {sourceMix.map((m, i) => {
                 const pct = total
                   ? Math.round(((m.total || m.count || 0) / total) * 100)
                   : 0;
                 return (
-                  <div  key={i}>
-                    <div >
-                      <span >
+                  <div className="iv-idmix-row" key={i}>
+                    <div className="iv-idmix-top">
+                      <span className="iv-idmix-name">
                         <Logo
                           slug={m.integration}
                           name={m.integration}
@@ -2676,12 +2690,18 @@ function IdentifyTab({ data, onOpenCluster }) {
                         />{" "}
                         {INT_LABEL(m.integration)}
                       </span>
-                      <span >{pct}%</span>
+                      <span className="iv-idmix-pct">{pct}%</span>
                     </div>
-                    <div >
+                    <div className="iv-bar">
                       <span
-                        
-                        
+                        className="iv-bar-fill"
+                        style={{
+                          width: `${pct}%`,
+                          background:
+                            i === 0
+                              ? "var(--accent)"
+                              : "color-mix(in srgb, var(--ink) 22%, transparent)",
+                        }}
                       />
                     </div>
                   </div>
@@ -2691,8 +2711,8 @@ function IdentifyTab({ data, onOpenCluster }) {
           </section>
         )}
 
-        <div >
-          <span  aria-hidden="true">
+        <div className="iv-idrail-note">
+          <span className="iv-thinking" aria-hidden="true">
             <i />
             <i />
             <i />
@@ -2795,21 +2815,21 @@ function SignalEvidenceCluster({ cluster, onOpen }) {
 
   return (
     <section
-      
+      className={`iv-idcl iv-idcl--cap${isRelated ? " iv-idcl--rel" : " iv-idcl--un"}`}
     >
       {/* header: dot + title + source types | RELATED/UNRELATED badge */}
-      <div >
-        <div >
-          <span >
-            <span   />
+      <div className="iv-idcl-head">
+        <div className="iv-idcl-headl">
+          <span className="iv-idcl-title">
+            <span className="iv-idcl-dot" style={{ background: dotColor }} />
             {cluster.title}
           </span>
-          {srcLine && <span >{srcLine}</span>}
+          {srcLine && <span className="iv-idcl-src">{srcLine}</span>}
         </div>
-        <div >
+        <div className="iv-idcl-badges">
           <span
-            
-            
+            className="iv-idcl-impact"
+            style={{ "--impact-color": badgeColor }}
           >
             {badgeLabel.toUpperCase()}
           </span>
@@ -2818,19 +2838,22 @@ function SignalEvidenceCluster({ cluster, onOpen }) {
 
       {/* colour-coded source-mix bar (Chat / Meeting / File / Page) */}
       {mix.length > 0 && (
-        <div >
-          <div >
+        <div className="iv-srcmix iv-idcl-mix">
+          <div className="iv-srcmix-bar">
             {mix.map((m, i) => (
               <span
                 key={i}
-                
+                style={{
+                  width: `${(m.count / tot) * 100}%`,
+                  background: m.color,
+                }}
                 title={`${m.label} ${m.count}`}
               />
             ))}
           </div>
-          <div >
+          <div className="iv-srcmix-leg">
             {mix.map((m, i) => (
-              <span  key={i}>
+              <span className="iv-srcmix-item" key={i}>
                 <span aria-hidden="true">{m.glyph}</span> {m.label}{" "}
                 <b>{m.count}</b>
               </span>
@@ -2840,44 +2863,47 @@ function SignalEvidenceCluster({ cluster, onOpen }) {
       )}
 
       {/* footer: signal counts (left) + sparkline + view-all button (right) */}
-      <div >
-        <div >
-          <div >
-            <span >Signals</span>
-            <span >{n.toLocaleString()}</span>
+      <div className="iv-idcl-foot-row">
+        <div className="iv-idcl-mgroup">
+          <div className="iv-idcl-mc">
+            <span className="iv-idcl-mlbl">Signals</span>
+            <span className="iv-idcl-mval">{n.toLocaleString()}</span>
           </div>
           {cT > 0 && (
-            <div >
-              <span >Chat</span>
-              <span >{cT}</span>
+            <div className="iv-idcl-mc">
+              <span className="iv-idcl-mlbl">Chat</span>
+              <span className="iv-idcl-mval">{cT}</span>
             </div>
           )}
           {tT > 0 && (
-            <div >
-              <span >Meetings</span>
-              <span >{tT}</span>
+            <div className="iv-idcl-mc">
+              <span className="iv-idcl-mlbl">Meetings</span>
+              <span className="iv-idcl-mval">{tT}</span>
             </div>
           )}
           {fT > 0 && (
-            <div >
-              <span >Files</span>
-              <span >{fT}</span>
+            <div className="iv-idcl-mc">
+              <span className="iv-idcl-mlbl">Files</span>
+              <span className="iv-idcl-mval">{fT}</span>
             </div>
           )}
           {pT > 0 && (
-            <div >
-              <span >Pages</span>
-              <span >{pT}</span>
+            <div className="iv-idcl-mc">
+              <span className="iv-idcl-mlbl">Pages</span>
+              <span className="iv-idcl-mval">{pT}</span>
             </div>
           )}
         </div>
-        <div >
-          <div  aria-hidden="true">
+        <div className="iv-idcl-right">
+          <div className="iv-idcl-spark" aria-hidden="true">
             {sparkH.map((h, i) => (
               <span
                 key={i}
-                
-                
+                className="iv-idcl-spark-bar"
+                style={{
+                  height: `${Math.round(h * 100)}%`,
+                  background: dotColor,
+                }}
               />
             ))}
           </div>
@@ -2908,26 +2934,26 @@ function EvidenceSignalRow({ sig }) {
     if (by && by.id) openUserProfile(by);
   };
   return (
-    <div >
-      <span  aria-hidden="true">
+    <div className="iv-tsx-row">
+      <span className="iv-tsx-ic" aria-hidden="true">
         {glyph}
       </span>
-      <span >
-        <span >
+      <span className="iv-tsx-meat">
+        <span className="iv-tsx-title">
           {sig.label || sigNoun(sig.source)}
           {sig.updated ? (
             <span
-              
+              className="iv-tsx-upd"
               title="This signal updated the initiative"
             >
               updated
             </span>
           ) : null}
         </span>
-        {sig.summary ? <span >{sig.summary}</span> : null}
+        {sig.summary ? <span className="iv-tsx-sum">{sig.summary}</span> : null}
         {by ? (
           <span
-            
+            className={`iv-tsx-by${by.id ? " clickable" : ""}`}
             role={by.id ? "button" : undefined}
             tabIndex={by.id ? 0 : undefined}
             onClick={openBy}
@@ -2943,14 +2969,14 @@ function EvidenceSignalRow({ sig }) {
               seed={by.name || by.email}
               size={16}
               rounded
-              
+              style={{ borderRadius: "50%" }}
             />
             Tagged by {by.name}
           </span>
         ) : null}
       </span>
       {sig.time ? (
-        <span >{relTime(sig.time)}</span>
+        <span className="iv-tsx-time">{relTime(sig.time)}</span>
       ) : null}
     </div>
   );
@@ -3016,27 +3042,27 @@ function ClusterCard({ cluster, onOpen }) {
   const sparkH = clusterSparkHeights(cluster);
 
   return (
-    <section >
+    <section className="iv-idcl">
       {/* header: dot + title + sources | TO VALIDATE + impact badge */}
-      <div >
-        <div >
-          <span >
+      <div className="iv-idcl-head">
+        <div className="iv-idcl-headl">
+          <span className="iv-idcl-title">
             <span
-              
-              
+              className="iv-idcl-dot"
+              style={impactMeta ? { background: impactMeta.color } : undefined}
             />
             {cluster.title}
           </span>
-          {srcLine && <span >{srcLine}</span>}
+          {srcLine && <span className="iv-idcl-src">{srcLine}</span>}
         </div>
-        <div >
-          <span  title="Moves to Validate">
+        <div className="iv-idcl-badges">
+          <span className="iv-idcl-tag" title="Moves to Validate">
             <Ic k="arrowR" size={11} /> TO VALIDATE
           </span>
           {impactMeta && (
             <span
-              
-              
+              className="iv-idcl-impact"
+              style={{ "--impact-color": impactMeta.color }}
             >
               {impactMeta.label.toUpperCase()}
             </span>
@@ -3045,45 +3071,45 @@ function ClusterCard({ cluster, onOpen }) {
       </div>
 
       {/* footer: metrics group (left) + sparkline + view btn (right) — all one horizontal row */}
-      <div >
-        <div >
-          <div >
-            <span >Records</span>
-            <span >{count.toLocaleString()}</span>
+      <div className="iv-idcl-foot-row">
+        <div className="iv-idcl-mgroup">
+          <div className="iv-idcl-mc">
+            <span className="iv-idcl-mlbl">Records</span>
+            <span className="iv-idcl-mval">{count.toLocaleString()}</span>
           </div>
           {freq && (
-            <div >
-              <span >Frequency</span>
-              <span >{freq}</span>
+            <div className="iv-idcl-mc">
+              <span className="iv-idcl-mlbl">Frequency</span>
+              <span className="iv-idcl-mval">{freq}</span>
             </div>
           )}
           {trend && (
-            <div >
-              <span >Trend</span>
+            <div className="iv-idcl-mc">
+              <span className="iv-idcl-mlbl">Trend</span>
               <span
-                
+                className={`iv-idcl-mval${trendUp ? " iv-idcl-mval--up" : trendDn ? " iv-idcl-mval--dn" : ""}`}
               >
                 {trend}
               </span>
             </div>
           )}
           {hasRange && (
-            <div >
-              <span >First &rarr; Last</span>
-              <span >
+            <div className="iv-idcl-mc">
+              <span className="iv-idcl-mlbl">First &rarr; Last</span>
+              <span className="iv-idcl-mval iv-idcl-mval--sm">
                 {firstSeen ? relTime(firstSeen) : "?"} &rarr;{" "}
                 {lastSeen ? relTime(lastSeen) : "now"}
               </span>
             </div>
           )}
         </div>
-        <div >
-          <div  aria-hidden="true">
+        <div className="iv-idcl-right">
+          <div className="iv-idcl-spark" aria-hidden="true">
             {sparkH.map((h, i) => (
               <span
                 key={i}
-                
-                
+                className="iv-idcl-spark-bar"
+                style={{ height: `${Math.round(h * 100)}%` }}
               />
             ))}
           </div>
@@ -3147,7 +3173,7 @@ function OverviewTab({ data, members, onGoToTab }) {
     if (!txt) return null;
     const isDown = /^\s*[-−↓]/.test(txt);
     return (
-      <span >
+      <span className={`iv-ov-delta ${bad || isDown ? "iv-ov-delta--down" : "iv-ov-delta--up"}`}>
         <Ic k={isDown ? "down" : "up"} size={11} />
         {txt.trim()}
       </span>
@@ -3160,91 +3186,116 @@ function OverviewTab({ data, members, onGoToTab }) {
     const r = size / 2 - 8;
     const circ = Math.PI * r;
     const dash = (p / 100) * circ;
-    const color = p >= 70 ? "#2f9e6b" : p >= 50 ? "#b8862f" : "#c0492b";
+    const color =
+      p >= 70
+        ? "var(--accent)"
+        : p >= 50
+          ? "var(--warning, var(--accent))"
+          : "var(--ink-3)";
     return (
-      <></>
+      <svg className="iv-ov-gauge" width={size} height={size / 2 + 10} viewBox={`0 0 ${size} ${size / 2 + 10}`}>
+        <path
+          d={`M 8 ${size / 2 + 2} A ${r} ${r} 0 0 1 ${size - 8} ${size / 2 + 2}`}
+          fill="none"
+          stroke="var(--sunken)"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
+        <path
+          d={`M 8 ${size / 2 + 2} A ${r} ${r} 0 0 1 ${size - 8} ${size / 2 + 2}`}
+          fill="none"
+          stroke={color}
+          strokeWidth="9"
+          strokeLinecap="round"
+          strokeDasharray={`${dash} ${circ}`}
+          style={{ transition: "stroke-dashoffset .6s var(--ease-out)" }}
+        />
+        <text x={size / 2} y={size / 2 - 4} textAnchor="middle" className="iv-ov-gauge-num">
+          {p}%
+        </text>
+      </svg>
     );
   };
 
   return (
-    <div >
+    <div className="iv-ov">
       {/* ── KPI row ── */}
-      <div >
-        <div >
-          <span >
+      <div className="iv-ov-kpis">
+        <div className={`iv-ov-kpi iv-ov-kpi--accent ${hasNorthstar ? "" : "iv-ov-kpi--empty"}`}>
+          <span className="iv-ov-kpi-l">
             {hasNorthstar ? "North star" : "North star"}
             {hasNorthstar ? <Ic k="arrowR" size={10} /> : null}
           </span>
-          <span >{nsValue}</span>
-          {nsDelta ? deltaBadge(nsDelta, false) : <span >No metric yet</span>}
+          <span className="iv-ov-kpi-v">{nsValue}</span>
+          {nsDelta ? deltaBadge(nsDelta, false) : <span className="iv-ov-kpi-sub">No metric yet</span>}
         </div>
         {tcI > 0 && (
-          <div >
-            <span >Internal signals</span>
-            <span >{tcI.toLocaleString()}</span>
+          <div className="iv-ov-kpi">
+            <span className="iv-ov-kpi-l">Internal signals</span>
+            <span className="iv-ov-kpi-v">{tcI.toLocaleString()}</span>
           </div>
         )}
         {tcE > 0 && (
-          <div >
-            <span >Events measured</span>
-            <span >{tcE.toLocaleString()}</span>
+          <div className="iv-ov-kpi">
+            <span className="iv-ov-kpi-l">Events measured</span>
+            <span className="iv-ov-kpi-v">{tcE.toLocaleString()}</span>
           </div>
         )}
         {tcC > 0 && (
-          <div >
-            <span >Confidence</span>
-            <span >{tcC}%</span>
+          <div className="iv-ov-kpi">
+            <span className="iv-ov-kpi-l">Confidence</span>
+            <span className="iv-ov-kpi-v">{tcC}%</span>
           </div>
         )}
-        <div >
-          <span >Stage</span>
-          <span >
-            <span   />
+        <div className="iv-ov-kpi">
+          <span className="iv-ov-kpi-l">Stage</span>
+          <span className="iv-ov-kpi-v iv-ov-kpi-v--stage">
+            <span className="iv-dot" style={{ background: sm.color }} />
             {sm.label}
           </span>
         </div>
       </div>
 
       {/* ── Main grid ── */}
-      <div >
+      <div className="iv-ov-grid">
         {/* ── Left column ── */}
-        <div >
-          <div >
+        <div className="iv-ov-main">
+          <div className="iv-ov-blockcard">
             {/* THE PROBLEM */}
-            <div >
-            <div >
-              <span >THE PROBLEM</span>
-              <span >What we're solving</span>
+            <div className="iv-ov-block">
+            <div className="iv-ov-block-head">
+              <span className="iv-eyebrow">THE PROBLEM</span>
+              <span className="iv-ov-block-sub">What we're solving</span>
             </div>
             {hasProblem ? (
-              <div >
-                {problemLead && <p >{problemLead}</p>}
+              <div className="iv-ov-problem">
+                {problemLead && <p className="iv-ov-lead">{problemLead}</p>}
                 {ps.what && (ps.who || ps.when || ps.impact) && (
-                  <div >
-                    {ps.who && <span ><span >Who</span> {ps.who}</span>}
-                    {ps.when && <span ><span >When</span> {ps.when}</span>}
-                    {ps.impact && <span ><span >Impact</span> {ps.impact}</span>}
+                  <div className="iv-ov-ps-meta">
+                    {ps.who && <span className="iv-ov-ps-mi"><span className="iv-ov-ps-ml">Who</span> {ps.who}</span>}
+                    {ps.when && <span className="iv-ov-ps-mi"><span className="iv-ov-ps-ml">When</span> {ps.when}</span>}
+                    {ps.impact && <span className="iv-ov-ps-mi"><span className="iv-ov-ps-ml">Impact</span> {ps.impact}</span>}
                   </div>
                 )}
               </div>
             ) : (
-              <p >No problem statement yet — the AI generates one during investigation.</p>
+              <p className="iv-ov-faint">No problem statement yet — the AI generates one during investigation.</p>
             )}
           </div>
 
           {/* CURRENT DIRECTION */}
-          <div >
-            <div >
-              <span >CURRENT DIRECTION</span>
-              <span >Working solution</span>
+          <div className="iv-ov-block">
+            <div className="iv-ov-block-head">
+              <span className="iv-eyebrow">CURRENT DIRECTION</span>
+              <span className="iv-ov-block-sub">Working solution</span>
             </div>
             {currentSol ? (
-              <div >
-                <div >
-                  <span >{currentSol.title || currentSol.t || "Untitled solution"}</span>
+              <div className="iv-ov-solution">
+                <div className="iv-ov-sol-head">
+                  <span className="iv-ov-sol-t">{currentSol.title || currentSol.t || "Untitled solution"}</span>
                   <Chip mono accent>CURRENT</Chip>
                 </div>
-                <div >
+                <div className="iv-ov-sol-meta">
                   {currentSol.effort && <span>{currentSol.effort}</span>}
                   {currentSol.impact && <span>·</span>}
                   {currentSol.impact?.metric && <span>targets {currentSol.impact.metric}</span>}
@@ -3253,35 +3304,35 @@ function OverviewTab({ data, members, onGoToTab }) {
                 </div>
               </div>
             ) : (
-              <p >No solution selected yet — head to Decide to pick the best path forward.</p>
+              <p className="iv-ov-faint">No solution selected yet — head to Decide to pick the best path forward.</p>
             )}
           </div>
 
           {/* NEXT BEST ACTIONS */}
-          <div >
-            <div >
-              <span >NEXT BEST ACTIONS</span>
-              <span >What to do now</span>
+          <div className="iv-ov-block">
+            <div className="iv-ov-block-head">
+              <span className="iv-eyebrow">NEXT BEST ACTIONS</span>
+              <span className="iv-ov-block-sub">What to do now</span>
             </div>
-            <div >
-              <div >
-                <span >01</span>
-                <span >Unblock the critical chain in Act</span>
+            <div className="iv-ov-actions">
+              <div className="iv-ov-action">
+                <span className="iv-ov-action-n">01</span>
+                <span className="iv-ov-action-t">Unblock the critical chain in Act</span>
               </div>
-              <div >
-                <span >02</span>
-                <span >Confirm the anchored hypothesis with one more source</span>
+              <div className="iv-ov-action">
+                <span className="iv-ov-action-n">02</span>
+                <span className="iv-ov-action-t">Confirm the anchored hypothesis with one more source</span>
               </div>
-              <div >
-                <span >03</span>
-                <span >Assign an owner to the open Decide candidate</span>
+              <div className="iv-ov-action">
+                <span className="iv-ov-action-n">03</span>
+                <span className="iv-ov-action-t">Assign an owner to the open Decide candidate</span>
               </div>
             </div>
           </div>
           </div>{/* /iv-ov-blockcard */}
 
           {/* Action buttons */}
-          <div >
+          <div className="iv-ov-cta">
             <Button variant="accent" pill iconRight="arrowR" onClick={() => onGoToTab("Act")}>
               Open the Act cockpit
             </Button>
@@ -3292,53 +3343,53 @@ function OverviewTab({ data, members, onGoToTab }) {
         </div>
 
         {/* ── Right rail ── */}
-        <div >
+        <div className="iv-ov-rail">
           {/* THE FLOW SO FAR */}
-          <div >
-            <span >THE FLOW SO FAR</span>
-            <div >
-              <div >
-                <span >Signals <Ic k="arrowR" size={10} /></span>
-                <span >{totalSignals.toLocaleString()}</span>
+          <div className="iv-ov-rail-card">
+            <span className="iv-eyebrow">THE FLOW SO FAR</span>
+            <div className="iv-ov-stats">
+              <div className="iv-ov-stat">
+                <span className="iv-ov-stat-l">Signals <Ic k="arrowR" size={10} /></span>
+                <span className="iv-ov-stat-v">{totalSignals.toLocaleString()}</span>
               </div>
-              <div >
-                <span >Hypotheses <Ic k="arrowR" size={10} /></span>
-                <span >{hypotheses.length}</span>
+              <div className="iv-ov-stat">
+                <span className="iv-ov-stat-l">Hypotheses <Ic k="arrowR" size={10} /></span>
+                <span className="iv-ov-stat-v">{hypotheses.length}</span>
               </div>
-              <div >
-                <span >Correlations <Ic k="arrowR" size={10} /></span>
-                <span >{correlations.length}</span>
+              <div className="iv-ov-stat">
+                <span className="iv-ov-stat-l">Correlations <Ic k="arrowR" size={10} /></span>
+                <span className="iv-ov-stat-v">{correlations.length}</span>
               </div>
-              <div >
-                <span >Solutions <Ic k="arrowR" size={10} /></span>
-                <span >{solutions.length}</span>
+              <div className="iv-ov-stat">
+                <span className="iv-ov-stat-l">Solutions <Ic k="arrowR" size={10} /></span>
+                <span className="iv-ov-stat-v">{solutions.length}</span>
               </div>
             </div>
           </div>
 
           {/* CONFIDENCE */}
-          <div >
-            <span >CONFIDENCE</span>
+          <div className="iv-ov-rail-card iv-ov-rail-card--center">
+            <span className="iv-eyebrow">CONFIDENCE</span>
             <Gauge pct={data.confidence_pct} />
-            <div >{anchored} of {hypotheses.length} hypotheses anchored</div>
+            <div className="iv-ov-rail-sub">{anchored} of {hypotheses.length} hypotheses anchored</div>
           </div>
 
           {/* TEAM */}
-          <div >
-            <span >TEAM</span>
+          <div className="iv-ov-rail-card">
+            <span className="iv-eyebrow">TEAM</span>
             {data.owner?.name && (
-              <div >
-                <span >Owner</span>
-                <span >
+              <div className="iv-ov-person">
+                <span className="iv-ov-person-lbl">Owner</span>
+                <span className="iv-ov-person-row">
                   <Avatar name={data.owner.name} person={data.owner} members={members} size={24} />
                   <span>{data.owner.name}</span>
                 </span>
               </div>
             )}
             {data.assignee?.name && (
-              <div >
-                <span >Assignee</span>
-                <span >
+              <div className="iv-ov-person">
+                <span className="iv-ov-person-lbl">Assignee</span>
+                <span className="iv-ov-person-row">
                   <Avatar name={data.assignee.name} person={data.assignee} members={members} size={24} />
                   <span>{data.assignee.name}</span>
                 </span>
@@ -3348,22 +3399,22 @@ function OverviewTab({ data, members, onGoToTab }) {
 
           {/* SIGNALS BY INTEGRATION */}
           {sourceMix.length > 0 && (
-            <div >
-              <span >SIGNALS BY SOURCE</span>
-              <div >
+            <div className="iv-ov-rail-card">
+              <span className="iv-eyebrow">SIGNALS BY SOURCE</span>
+              <div className="iv-ov-bars">
                 {sourceMix.map((m) => (
-                  <div  key={m.integration}>
-                    <span >
-                      <span   />
+                  <div className="iv-ov-bar-row" key={m.integration}>
+                    <span className="iv-ov-bar-name">
+                      <span className="iv-dot" style={{ background: colorFor(m.integration || m.integration) }} />
                       {INT_LABEL(m.integration)}
                     </span>
-                    <span >
+                    <span className="iv-ov-bar-track">
                       <span
-                        
-                        
+                        className="iv-ov-bar-fill"
+                        style={{ width: `${(m.total / maxInteg) * 100}%`, background: colorFor(m.integration) }}
                       />
                     </span>
-                    <span >{m.total}</span>
+                    <span className="iv-ov-bar-val">{m.total}</span>
                   </div>
                 ))}
               </div>
@@ -3377,11 +3428,11 @@ function OverviewTab({ data, members, onGoToTab }) {
 
 function ComingSoon({ label }) {
   return (
-    <div  >
-      <div >
+    <div className="iv-empty" style={{ padding: "70px 20px" }}>
+      <div className="iv-empty-ic">
         <Ic k="dot" size={20} fill />
       </div>
-      <div >{label}</div>
+      <div className="iv-empty-title">{label}</div>
       <p>
         The {label} stage is coming next — Identify is live, so work through the
         signal clusters there first.
@@ -3394,12 +3445,12 @@ function ComingSoon({ label }) {
 // the "Solution?" cell in the captured-signals records table — from the Decide-intake classification
 function SolutionCell({ r }) {
   if (!r || !r.solution_done)
-    return <span >scoring…</span>;
+    return <span className="iv-rc-sol-pend">scoring…</span>;
   const n = Math.max(1, Number(r.dupe_count) || 1);
   const dup =
     n > 1 ? (
       <span
-        
+        className="iv-rc-sol-dupe"
         title={`${n} identical signals folded in`}
       >
         ×{n}
@@ -3407,8 +3458,8 @@ function SolutionCell({ r }) {
     ) : null;
   if (r.is_solution)
     return (
-      <span >
-        <span >Solution</span>
+      <span className="iv-rc-sol-wrap">
+        <span className="iv-rc-sol-badge iv-rc-sol-badge--yes">Solution</span>
         {dup}
       </span>
     );
@@ -3416,8 +3467,8 @@ function SolutionCell({ r }) {
   const lbl =
     k === "yapping" ? "Noise" : k === "dupe" ? "Duplicate" : "Statement";
   return (
-    <span >
-      <span >{lbl}</span>
+    <span className="iv-rc-sol-wrap">
+      <span className="iv-rc-sol-badge iv-rc-sol-badge--no">{lbl}</span>
       {dup}
     </span>
   );
@@ -3535,21 +3586,21 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
   };
 
   return (
-    <div >
-      <div >
-        <button  onClick={onClose} type="button">
+    <div className="iv-records">
+      <div className="iv-records-head">
+        <button className="iv-back" onClick={onClose} type="button">
           <Ic k="back" size={15} /> All clusters
         </button>
-        <div >
+        <div className="iv-records-title">
           <h2>{cluster.title}</h2>
-          <span >
+          <span className="iv-records-sub">
             {total.toLocaleString()} signals{capped ? " · capped at 40" : ""}
             {isOwner ? " · you own this — rows can be deleted" : ""}
           </span>
         </div>
       </div>
       {err ? (
-        <div  role="alert">
+        <div className="iv-error" role="alert">
           {err}
         </div>
       ) : loading ? (
@@ -3557,8 +3608,8 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
           {[...Array(8)].map((_, i) => (
             <div
               key={i}
-              
-              
+              className="iv-skel"
+              style={{ height: 46, marginBottom: 6 }}
             />
           ))}
         </div>
@@ -3571,68 +3622,68 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
       ) : (
         <>
           <div
-            
+            className={`iv-rectable${isSignal ? " iv-rectable--sig" : ""}${isOwner ? " iv-rectable--del" : ""}`}
           >
-            <div >
-              <div >Signal</div>
+            <div className="iv-rec-tr iv-rec-tr--head">
+              <div className="iv-rec-th iv-rc-sig">Signal</div>
               {isSignal ? (
                 <>
-                  <div >Source</div>
-                  <div >Relation</div>
-                  <div >Solution?</div>
-                  <div >When</div>
+                  <div className="iv-rec-th iv-rc-route">Source</div>
+                  <div className="iv-rec-th iv-rc-rel">Relation</div>
+                  <div className="iv-rec-th iv-rc-sol">Solution?</div>
+                  <div className="iv-rec-th iv-rc-when">When</div>
                 </>
               ) : (
                 <>
-                  <div >Route</div>
-                  <div >Reference</div>
-                  <div  aria-label="Source" />
+                  <div className="iv-rec-th iv-rc-route">Route</div>
+                  <div className="iv-rec-th iv-rc-ext">Reference</div>
+                  <div className="iv-rec-th iv-rc-src" aria-label="Source" />
                 </>
               )}
               {isOwner && (
-                <div  aria-label="Delete" />
+                <div className="iv-rec-th iv-rc-del" aria-label="Delete" />
               )}
             </div>
             {rows.map((r) => (
-              <div key={r.id} >
+              <div key={r.id} className="iv-rec-tr iv-rec-tr--row">
                 {isSignal ? (
                   <>
-                    <div >
+                    <div className="iv-rec-td iv-rc-sig">
                       <span
-                        
+                        className="iv-cor-logo iv-cor-logo--init"
                         aria-hidden="true"
                       >
                         {sigGlyph(r.source)}
                       </span>
-                      <div >
-                        <div >{r.label}</div>
-                        <div >
+                      <div className="iv-rc-sigmain">
+                        <div className="iv-rc-label">{r.label}</div>
+                        <div className="iv-rc-sub">
                           {r.summary || sigNoun(r.source)}
                           {r.by?.name ? ` · ${r.by.name}` : ""}
                         </div>
                       </div>
                     </div>
-                    <div >
+                    <div className="iv-rec-td iv-rc-route">
                       {sigRoute(r.source)}
                     </div>
-                    <div >
+                    <div className="iv-rec-td iv-rc-rel">
                       {typeof r.relation_score === "number"
                         ? `R ${r.relation_score}/10`
                         : r.correlation_done === false
                           ? "scoring…"
                           : "—"}
                     </div>
-                    <div >
+                    <div className="iv-rec-td iv-rc-sol">
                       <SolutionCell r={r} />
                     </div>
-                    <div >
+                    <div className="iv-rec-td iv-rc-when">
                       {r.time ? relTime(r.time) : ""}
                     </div>
                   </>
                 ) : (
                   <>
                     <div
-                      
+                      className="iv-rec-td iv-rc-sig"
                       onClick={() => setOpenRow(r)}
                       role="button"
                       tabIndex={0}
@@ -3645,30 +3696,30 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
                         name={r.integration}
                         size={24}
                       />
-                      <div >
-                        <div >{r.label}</div>
-                        <div >
+                      <div className="iv-rc-sigmain">
+                        <div className="iv-rc-label">{r.label}</div>
+                        <div className="iv-rc-sub">
                           {INT_LABEL(r.integration)} · {r.stream}
                         </div>
                       </div>
                     </div>
-                    <div >
+                    <div className="iv-rec-td iv-rc-route">
                       <span
-                        
+                        className={`iv-route iv-route--${(r.route || "x").toLowerCase()}`}
                       >
                         {r.route || ""}
                       </span>
                     </div>
-                    <div >
-                      <span >{r.external_id || ""}</span>
+                    <div className="iv-rec-td iv-rc-ext">
+                      <span className="iv-recmono">{r.external_id || ""}</span>
                     </div>
-                    <div >
+                    <div className="iv-rec-td iv-rc-src">
                       {r.source_url ? (
                         <a
                           href={r.source_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          
+                          className="iv-rc-link"
                           title="Open source record"
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -3676,7 +3727,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
                         </a>
                       ) : (
                         <span
-                          
+                          className="iv-rc-link iv-rc-link--off"
                           title="No source link for this integration"
                         >
                           <Ic k="external" size={15} />
@@ -3686,9 +3737,9 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
                   </>
                 )}
                 {isOwner && (
-                  <div >
+                  <div className="iv-rec-td iv-rc-del">
                     <button
-                      
+                      className="iv-rec-del"
                       disabled={busyDel === r.id}
                       title="Delete from initiative"
                       onClick={(e) => {
@@ -3703,12 +3754,12 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
               </div>
             ))}
           </div>
-          <div >
-            <span >
+          <div className="iv-rec-foot">
+            <span className="iv-rec-count">
               {(page - 1) * SIZE + 1}–{Math.min(page * SIZE, total)} of{" "}
               {total.toLocaleString()} · Page {page} of {totalPages}
             </span>
-            <div >
+            <div className="iv-rec-pager">
               <Button
                 size="sm"
                 disabled={page <= 1}
@@ -3742,8 +3793,8 @@ function RecordDrawer({ row, onClose }) {
       eyebrow={`${INT_LABEL(row.integration)} · ${row.stream}`}
       title={row.label}
     >
-      <div >
-        <div >
+      <div className="iv-drawer-content">
+        <div className="iv-drawer-id">
           <Logo slug={row.integration} name={row.integration} size={22} />
         </div>
         {row.source_url && (
@@ -3751,32 +3802,32 @@ function RecordDrawer({ row, onClose }) {
             href={row.source_url}
             target="_blank"
             rel="noopener noreferrer"
-            
+            className="btn btn--primary iv-drawer-open"
           >
             <Ic k="external" size={14} /> Open in {INT_LABEL(row.integration)}
           </a>
         )}
         {(row.fields || []).length > 0 && (
-          <div >
-            <div >Fields</div>
-            <div >
+          <div className="iv-drawer-sec">
+            <div className="iv-drawer-sec-lbl">Fields</div>
+            <div className="iv-kv">
               {row.fields.map((f, i) => (
-                <div  key={i}>
-                  <span >{f.k}</span>
-                  <span >{f.v}</span>
+                <div className="iv-kv-row" key={i}>
+                  <span className="iv-kv-k">{f.k}</span>
+                  <span className="iv-kv-v">{f.v}</span>
                 </div>
               ))}
             </div>
           </div>
         )}
         {(row.facts || []).length > 0 && (
-          <div >
-            <div >Facts</div>
-            <div >
+          <div className="iv-drawer-sec">
+            <div className="iv-drawer-sec-lbl">Facts</div>
+            <div className="iv-kv">
               {row.facts.map((f, i) => (
-                <div  key={i}>
-                  <span >{f.predicate}</span>
-                  <span >{f.value}</span>
+                <div className="iv-kv-row" key={i}>
+                  <span className="iv-kv-k">{f.predicate}</span>
+                  <span className="iv-kv-v">{f.value}</span>
                 </div>
               ))}
             </div>
@@ -3797,18 +3848,34 @@ function ConfGauge({ pct, threshold = 60 }) {
     cx = 64,
     cy = 62,
     circ = Math.PI * r;
-  const col = p >= threshold ? "#2f9e6b" : p >= 45 ? "#b8862f" : "#c0492b";
+  const col =
+    p >= threshold
+      ? "var(--accent)"
+      : p >= 45
+        ? "var(--warning, var(--accent))"
+        : "var(--ink-3)";
   const d = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
   return (
-    <div >
-      <></>
-      <div >
-        <span  >
+    <div className="iv-gauge">
+      <svg viewBox="0 0 128 72" className="iv-gauge-svg" aria-hidden="true">
+        <path d={d} className="iv-gauge-track" />
+        <path
+          d={d}
+          className="iv-gauge-fill"
+          style={{
+            stroke: col,
+            strokeDasharray: circ,
+            strokeDashoffset: circ * (1 - p / 100),
+          }}
+        />
+      </svg>
+      <div className="iv-gauge-cen">
+        <span className="iv-gauge-num" style={{ color: col }}>
           {p}
         </span>
-        <span >%</span>
+        <span className="iv-gauge-pct">%</span>
       </div>
-      <div >Confidence</div>
+      <div className="iv-gauge-cap">Confidence</div>
     </div>
   );
 }
@@ -3855,35 +3922,50 @@ function FactorBar({ factor, sources = [] }) {
   const hasDetail = !!(explain || stats.length || srcs.length);
   const tone = factorTone(score, max);
   return (
-    <div >
+    <div className={`iv-fac${open ? " open" : ""}${hasDetail ? " click" : ""}`}>
       <button
         type="button"
-        
+        className="iv-fac-top"
         aria-expanded={open}
         onClick={() => hasDetail && setOpen((o) => !o)}
         disabled={!hasDetail}
       >
-        <span >
+        <span className="iv-fac-lbl">
           {hasDetail && (
-            <></>
+            <svg
+              className="iv-fac-chev"
+              viewBox="0 0 24 24"
+              width="11"
+              height="11"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              aria-hidden="true"
+            >
+              <path
+                d="M9 6l6 6-6 6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           )}
           {label}
         </span>
-        <span >
+        <span className="iv-fac-num">
           {score}
           <i>/{max}</i>
         </span>
       </button>
-      <div >
-        <span   />
+      <div className="iv-fac-track">
+        <span className={`iv-fac-fill ${tone}`} style={{ width: `${p}%` }} />
       </div>
       {open && hasDetail && (
-        <div >
-          {explain && <p >{explain}</p>}
+        <div className="iv-fac-detail">
+          {explain && <p className="iv-fac-explain">{explain}</p>}
           {stats.length > 0 && (
-            <div >
+            <div className="iv-fac-stats">
               {stats.map((s, i) => (
-                <div key={i} >
+                <div key={i} className="iv-fac-stat">
                   <span>{s.k}</span>
                   <b>{String(s.v)}</b>
                 </div>
@@ -3891,19 +3973,19 @@ function FactorBar({ factor, sources = [] }) {
             </div>
           )}
           {srcs.length > 0 && (
-            <div >
+            <div className="iv-fac-srcs">
               {srcs.map((it, i) => {
                 const slug = typeof it === "string" ? it : it.slug;
                 const cnt = typeof it === "string" ? null : it.count;
                 return (
                   <span
                     key={i}
-                    
+                    className="iv-fac-src"
                     title={`${INT_LABEL(slug)}${cnt != null ? ` · ${cnt}` : ""}`}
                   >
                     <Logo slug={slug} name={slug} size={15} />
-                    <span >{INT_LABEL(slug)}</span>
-                    {cnt != null && <span >{cnt}</span>}
+                    <span className="iv-fac-src-lbl">{INT_LABEL(slug)}</span>
+                    {cnt != null && <span className="iv-fac-src-n">{cnt}</span>}
                   </span>
                 );
               })}
@@ -4015,11 +4097,11 @@ function ValidateGraph({ graph, selectedId, onSelect }) {
 
   if (!data.nodes.length) {
     return (
-      <div  >
-        <div >
+      <div className="iv-empty" style={{ padding: "60px 20px" }}>
+        <div className="iv-empty-ic">
           <Ic k="graph" size={20} />
         </div>
-        <div >No graph yet</div>
+        <div className="iv-empty-title">No graph yet</div>
         <p>
           This initiative was created before the Validate build, or its
           investigation produced no signals. Generate a fresh one to populate
@@ -4030,34 +4112,34 @@ function ValidateGraph({ graph, selectedId, onSelect }) {
   }
 
   return (
-    <div  ref={wrapRef}>
-      <div >
+    <div className="iv-graph-canvas" ref={wrapRef}>
+      <div className="iv-graph-tools">
         <button
-          
+          className="iv-gtool"
           onClick={() => zoomBy(1.3)}
           aria-label="Zoom in"
         >
           <Ic k="plus" size={15} />
         </button>
         <button
-          
+          className="iv-gtool"
           onClick={() => zoomBy(1 / 1.3)}
           aria-label="Zoom out"
         >
           <Ic k="minus" size={15} />
         </button>
-        <button  onClick={fit} aria-label="Fit">
+        <button className="iv-gtool" onClick={fit} aria-label="Fit">
           <Ic k="fit" size={15} />
         </button>
       </div>
       {graph?.insight && (
-        <div >
-          <div >
+        <div className="iv-graph-insight">
+          <div className="iv-gi-eyebrow">
             <Ic k="spark" size={12} /> Root cause
           </div>
-          <div >{graph.insight.title}</div>
+          <div className="iv-gi-title">{graph.insight.title}</div>
           {graph.insight.note && (
-            <div >{graph.insight.note}</div>
+            <div className="iv-gi-note">{graph.insight.note}</div>
           )}
         </div>
       )}
@@ -4183,23 +4265,23 @@ function ValidateNodePanel({ node, graph, onClear }) {
     return out;
   }, [node, graph]);
   return (
-    <section >
-      <div >
-        <span  >
+    <section className="iv-card iv-vpanel">
+      <div className="iv-vpanel-head">
+        <span className="iv-eyebrow" style={{ margin: 0 }}>
           Selected ·{" "}
           {node.live ? "Live signal" : VKIND_META[node.kind] || node.kind}
         </span>
         <button
-          
+          className="iv-iconbtn"
           onClick={onClear}
           aria-label="Clear selection"
         >
           <Ic k="x" size={15} />
         </button>
       </div>
-      <div >
+      <div className="iv-vpanel-name">
         {node.live ? (
-          <span  aria-hidden="true">
+          <span className="iv-vlive-ic" aria-hidden="true">
             {sigGlyph(node.source)}
           </span>
         ) : (
@@ -4209,15 +4291,15 @@ function ValidateNodePanel({ node, graph, onClear }) {
         )}
         <span>{node.label}</span>
       </div>
-      <div >
+      <div className="iv-vmeta">
         {node.live ? (
           <>
-            <div >
+            <div className="iv-vmeta-row">
               <span>Source</span>
               <b>{sigNoun(node.source)}</b>
             </div>
             {typeof node.relation_score === "number" && (
-              <div >
+              <div className="iv-vmeta-row">
                 <span>Relation</span>
                 <b>{node.relation_score}/10</b>
               </div>
@@ -4226,7 +4308,7 @@ function ValidateNodePanel({ node, graph, onClear }) {
         ) : (
           <>
             {node.kind === "signal" && (
-              <div >
+              <div className="iv-vmeta-row">
                 <span>Source</span>
                 <b>
                   {INT_LABEL(node.integration)}
@@ -4235,7 +4317,7 @@ function ValidateNodePanel({ node, graph, onClear }) {
               </div>
             )}
             {node.kind === "signal" && node.outcome && (
-              <div >
+              <div className="iv-vmeta-row">
                 <span>Outcome</span>
                 <b>{node.outcome}</b>
               </div>
@@ -4243,28 +4325,28 @@ function ValidateNodePanel({ node, graph, onClear }) {
           </>
         )}
         {node.kind === "cluster" && (
-          <div >
+          <div className="iv-vmeta-row">
             <span>Signals</span>
             <b>{(node.count || 0).toLocaleString()}</b>
           </div>
         )}
         {node.kind === "entity" && (
-          <div >
+          <div className="iv-vmeta-row">
             <span>Type</span>
             <b>{node.entity_type || ""}</b>
           </div>
         )}
-        <div >
+        <div className="iv-vmeta-row">
           <span>Connections</span>
           <b>{rel.length}</b>
         </div>
       </div>
-      {node.live && node.why && <div >{node.why}</div>}
+      {node.live && node.why && <div className="iv-vlive-why">{node.why}</div>}
       {rel.length > 0 && (
-        <div >
-          <div >Correlated with</div>
+        <div className="iv-vrel">
+          <div className="iv-vrel-lbl">Correlated with</div>
           {rel.slice(0, 8).map((r, i) => (
-            <div  key={i}>
+            <div className="iv-vrel-row" key={i}>
               {r.node.kind === "signal" && (
                 <Logo
                   slug={r.node.integration}
@@ -4272,8 +4354,8 @@ function ValidateNodePanel({ node, graph, onClear }) {
                   size={15}
                 />
               )}
-              <span >{fgShort(r.node.label, 32)}</span>
-              <span >
+              <span className="iv-vrel-name">{fgShort(r.node.label, 32)}</span>
+              <span className="iv-vrel-kind">
                 {EDGE_KIND_LABEL[r.kind] || r.kind}
               </span>
             </div>

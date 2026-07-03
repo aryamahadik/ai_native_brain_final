@@ -182,7 +182,7 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
   const color = block.color && COLOR_HEX[block.color];
   return (
     <div ref={ref} className="doc-editable" contentEditable={!locked} suppressContentEditableWarning spellCheck
-      data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} role="textbox"
+      data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} data-btype={block.type} role="textbox"
       style={{ outline: 'none', color: color || undefined }}
       onInput={locked ? undefined : onInput} onKeyDown={locked ? undefined : onKeyDown} onMouseUp={locked ? undefined : () => onSelToolbar(block.id, ref.current)}
       onBlur={() => { onSlash(null); if (onMention) setTimeout(() => onMention(null), 120); }} />

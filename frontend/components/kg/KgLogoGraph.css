@@ -1,0 +1,107 @@
+.kg-logo-graph {
+  position: relative;
+  min-height: 360px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in oklab, var(--accent) 6%, transparent), transparent 62%),
+    var(--pearl);
+  display: flex;
+  flex-direction: column;
+}
+
+.kg-logo-graph__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--canvas) 92%, var(--ink) 4%);
+  flex: none;
+}
+
+.kg-logo-graph__bar-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--t-xs);
+  color: var(--ink-3);
+}
+
+.kg-logo-graph__eyebrow {
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-4);
+}
+
+.kg-logo-graph__counts b { color: var(--ink); font-weight: 600; }
+.kg-logo-graph__sep { opacity: 0.5; }
+.kg-logo-graph__trunc {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--hairline);
+  color: var(--ink-3);
+}
+
+.kg-logo-graph__tools { display: flex; gap: 4px; }
+.kg-logo-graph__tool {
+  width: 28px; height: 28px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.kg-logo-graph__tool:hover { border-color: color-mix(in oklab, var(--ink) 20%, transparent); color: var(--ink); }
+
+.kg-logo-graph__empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--ink-3);
+}
+.kg-logo-graph__empty-ico { width: 28px; height: 28px; opacity: 0.4; margin-bottom: 12px; }
+.kg-logo-graph__empty-hint { font-size: var(--t-xs); color: var(--ink-4); margin-top: 6px; max-width: 36ch; }
+
+.kg-logo-graph__legend {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  background: color-mix(in oklab, var(--canvas) 88%, transparent);
+  border: 1px solid var(--hairline);
+  pointer-events: none;
+}
+
+.kg-logo-graph__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-2xs);
+  color: var(--ink-3);
+}
+
+.kg-logo-graph__dot { width: 7px; height: 7px; border-radius: 50%; }
+.kg-logo-graph__legend-caption {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-4);
+  margin-left: 4px;
+}

@@ -1,0 +1,47 @@
+/* ============================================================================
+   auth.css — scoped styles for components/auth/* + the shared IdentityGrid
+   avatar/logo picker it (and Settings) render.
+
+   The reference (atmos-react) has no identity-grid screen, so this is an
+   ADDITIVE surface: real design tokens only, sharp-cornered tiles, one accent
+   for the active pick. Imported once from AuthFlow.js (auth is always the
+   first thing mounted pre-shell) so the rules are available wherever
+   IdentityGrid is used (Onboarding, ProfileSetup, Settings).
+   ============================================================================ */
+
+/* ---- Identity grid (avatar / workspace-logo picker) ---------------------- */
+.idg{ display:flex; flex-direction:column; }
+
+.idg-scroll{ overflow-y:auto; }
+
+.idg-grid{ display:grid; }
+
+.idg-tile{
+  padding:4px;
+  border:1.5px solid var(--border);
+  border-radius:var(--r);
+  background:var(--over);
+  cursor:pointer;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  position:relative;
+  transition:border-color var(--d1), background var(--d1), transform var(--d1);
+}
+.idg-tile:hover{ border-color:var(--accent-line); background:var(--fill); }
+.idg-tile:focus-visible{ outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-weak); }
+.idg-tile:active{ transform:scale(.96); }
+
+.idg-tile--on{
+  border-color:var(--accent);
+  background:var(--accent-weak);
+}
+.idg-tile--on:hover{ border-color:var(--accent); background:var(--accent-weak); }
+
+.idg-tile--auto{ border-color:var(--accent-line); }
+
+.idg-tile__check{
+  position:absolute; top:3px; right:3px; width:16px; height:16px;
+  border-radius:50%; background:var(--accent); color:var(--on-accent);
+  display:flex; align-items:center; justify-content:center;
+}

@@ -387,7 +387,7 @@ export default function HelpPage({ onNavigate }) {
   const tree = CATS.map((c) => ({ c, items: c.items.filter(match) })).filter((g) => g.items.length);
 
   return (
-    <div className="main">
+    <div className="split" style={{ flex: 1, minHeight: 0 }}>
       <SubnavShell sub="DOCUMENTATION" title="Help & docs">
         <div style={{ margin: '0 0 8px' }}>
           <Search

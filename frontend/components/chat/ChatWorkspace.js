@@ -69,6 +69,10 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
   const [threads, setThreads] = useState([]); // [{ id, title, messages: [{id, role, text, reasoning?, streaming?, error?}] }]
   const [activeId, setActiveId] = useState(null);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
+  // The persistent right-hand CONTEXT rail (CONNECTED SOURCES / provenance). Collapsible like the
+  // reference — the `.chat.rail-collapsed .split__rail` rule (views.css) hides it and reveals the
+  // reopen affordance. Lives on the `.chat` root so the flex row reflows when the rail is hidden.
+  const [railCollapsed, setRailCollapsed] = useState(false);
   const [loadingId, setLoadingId] = useState(null);
   const [model, setModel] = useState(DEFAULT_MODEL);
   // Chat-bar thinking controls, per the SELECTED model's capability. null ⇒ use that model's default
@@ -622,7 +626,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
   return (
     // Scoped under `.atmos-ui` so the whole chat workspace (thread panel + view + scrape dock)
     // inherits the atmos design-system tokens/components (Path A re-skin — logic UNCHANGED).
-    <div className="atmos-ui chat-shell">
+    // `.chat` is the atmosphor flex row (subnav · main · context rail); `rail-collapsed` hides the rail.
+    <div className={`atmos-ui chat${railCollapsed ? ' rail-collapsed' : ''}`}>
       <ChatThreadPanel
         threads={threads}
         activeId={activeId}
@@ -645,6 +650,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         onEffortChange={setEffort}
         panelCollapsed={panelCollapsed}
         onTogglePanel={() => setPanelCollapsed((c) => !c)}
+        railCollapsed={railCollapsed}
+        onToggleRail={() => setRailCollapsed((c) => !c)}
         onSend={handleSend}
         onStop={handleStop}
         onRegenerate={handleRegenerate}

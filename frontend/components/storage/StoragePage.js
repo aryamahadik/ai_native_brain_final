@@ -8,6 +8,7 @@ import {
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner } from '@/components/atmos-ui';
 import FileViewer from './FileViewer';
+import './storage.css';
 
 
 const GB = 1024 ** 3;

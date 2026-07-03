@@ -1,0 +1,60 @@
+/* Evidence graph — force-directed canvas stage, legend, and focus bar.
+   Scoped rules recovered from the pre-strip InvestigationViz.css (token-driven
+   styling); only the iviz-graph, iviz-legend and iviz-focus selectors this
+   component renders are kept here. */
+
+.iviz-graph-stage {
+  width: 100%;
+}
+
+/* ── Graph canvas — framed like the reference graph-card ── */
+.iviz-graph-canvas {
+  width: 100%;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--canvas);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 4%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+  transition: opacity var(--dur-3) var(--ease-out);
+}
+
+.iviz-graph-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--t-xs);
+  color: var(--ink-3);
+  margin-bottom: var(--s-2);
+}
+
+/* ── Legend + focus bar ── */
+.iviz-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin-bottom: var(--s-3);
+}
+
+.iviz-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-2xs);
+  color: var(--ink-3);
+  text-transform: capitalize;
+}
+
+.iviz-legend-dot { width: 7px; height: 7px; border-radius: 50%; }
+
+.iviz-focus-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  font-size: var(--t-xs);
+  color: var(--ink);
+}
+
+.iviz-focus-bar strong { font-weight: 600; }
+.iviz-focus-meta { color: var(--ink-3); font-size: var(--t-2xs); margin-left: var(--s-1); }

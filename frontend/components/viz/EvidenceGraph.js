@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ForceGraph2D from '@/lib/forceGraphDynamic';
 import { cleanLabel, intColor, readTokens, refreshTokens, withAlpha } from './vizTheme';
 import InvSpinner from '../InvSpinner';
+import './EvidenceGraph.css';
 
 // Trust-ordered link colors
 // to ink — so the eye follows the grounded relationships first.
@@ -50,10 +51,10 @@ function GraphLegend({ integrations }) {
   const shown = integrations.filter(Boolean).slice(0, 10);
   if (!shown.length) return null;
   return (
-    <div >
+    <div className="iviz-legend">
       {shown.map((ix) => (
-        <span key={ix} >
-          <span   />
+        <span key={ix} className="iviz-legend-item">
+          <span className="iviz-legend-dot" style={{ background: intColor(ix) }} />
           {ix}
         </span>
       ))}
@@ -62,7 +63,6 @@ function GraphLegend({ integrations }) {
 }
 
 export default function EvidenceGraph({ data, height = 420, dag = false }) {
-  return null;
   const wrapRef = useRef(null);
   const fgRef = useRef();
   const [focus, setFocus] = useState(null);
@@ -80,6 +80,7 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
     return () => ro.disconnect();
   }, []);
 
+  // Track the active theme so the canvas recolors to the live design tokens.
   useEffect(() => {
     if (typeof MutationObserver === 'undefined') return undefined;
     const apply = () => { refreshTokens(); setTk(readTokens()); };
@@ -122,12 +123,12 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
   if (!graph.nodes.length) return null;
 
   return (
-    <div  ref={wrapRef}>
+    <div className="iviz-graph-stage" ref={wrapRef}>
       <GraphLegend integrations={integrations} />
       {!ready && (
-        <div ><InvSpinner size={14} /> Mapping evidence…</div>
+        <div className="iviz-graph-loading"><InvSpinner size={14} /> Mapping evidence…</div>
       )}
-      <div  >
+      <div className="iviz-graph-canvas" style={{ height, opacity: ready ? 1 : 0.35 }}>
         <ForceGraph2D
           ref={fgRef}
           graphData={graph}
@@ -160,10 +161,10 @@ export default function EvidenceGraph({ data, height = 420, dag = false }) {
         />
       </div>
       {focus && (
-        <div >
-          <span   />
+        <div className="iviz-focus-bar">
+          <span className="iviz-legend-dot" style={{ background: intColor(focus.integration) }} />
           <strong>{focus.ref ? `${focus.ref} · ` : ''}{focus.name}</strong>
-          <span >{focus.integration}</span>
+          <span className="iviz-focus-meta">{focus.integration}</span>
         </div>
       )}
     </div>

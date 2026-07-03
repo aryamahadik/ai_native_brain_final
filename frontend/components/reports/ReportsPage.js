@@ -1,9 +1,11 @@
 'use client';
+// REPORTS — downloadable cited-synthesis reports, as a flat FULL-WIDTH list of rows
+// (no subnav rail — matches atmos-react/app/(app)/reports/page.tsx exactly). A
+// right-hand .drail detail panel on row click is a kept target upgrade.
 import { useCallback, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { toast } from '@/lib/notify';
 import { REPORTS, REPORT_AUTHORS, REPORT_TOPICS } from '@/lib/reportsData';
-import ReportsSubnav from './ReportsSubnav';
 import reportFixture from '../../.report-fixture.json';
 import {
   Icon, Button, IconButton, FileBadge, Avatar, Chip, Spinner, EmptyState,
@@ -20,7 +22,6 @@ const AUTHOR_OPTIONS = Object.entries(REPORT_AUTHORS).map(([id, a]) => ({ value:
 
 export default function ReportsPage() {
   const openFile = useFileViewer();
-  const [filter, setFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(null);
   const [rows, setRows] = useState(REPORTS);
   const [regenId, setRegenId] = useState(null);
@@ -31,14 +32,13 @@ export default function ReportsPage() {
   const menuAnchor = useRef(null);
 
   const list = useMemo(() => {
-    const cat = filter === 'all' ? rows : rows.filter((r) => r.cat === filter);
     const needle = q.trim().toLowerCase();
-    if (!needle) return cat;
-    return cat.filter((r) => {
+    if (!needle) return rows;
+    return rows.filter((r) => {
       const author = REPORT_AUTHORS[r.by]?.name || r.by;
       return `${r.title} ${r.cat} ${author}`.toLowerCase().indexOf(needle) > -1;
     });
-  }, [filter, rows, q]);
+  }, [rows, q]);
 
   const selected = selectedId ? rows.find((r) => r.id === selectedId) : null;
 
@@ -96,37 +96,33 @@ export default function ReportsPage() {
   };
 
   return (
-    <div className="view">
-      <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
-        <ReportsSubnav filter={filter} onFilter={setFilter} onNew={onNew} />
-
-        <div className="view__pad view__pad--wide grow">
-          <div className="phead">
-            <div className="phead__title">
-              <div className="eyebrow">SYNTHESIS</div>
-              <h1>Reports</h1>
-              <div className="phead__sub">
-                <span className="num">{rows.length}</span>
-                <span>reports</span>
-                <span>·</span>
-                <span>cited &amp; downloadable</span>
-              </div>
-            </div>
-            <Button variant="accent" pill icon="spark" onClick={onNew}>New report</Button>
+    <div className="view__pad view__pad--wide">
+      <div className="phead">
+        <div className="phead__title">
+          <div className="eyebrow">SYNTHESIS</div>
+          <h1>Reports</h1>
+          <div className="phead__sub">
+            <span className="num">{rows.length}</span>
+            <span>reports</span>
+            <span>·</span>
+            <span>cited &amp; downloadable</span>
           </div>
+        </div>
+        <Button variant="accent" pill icon="spark" onClick={onNew}>New report</Button>
+      </div>
 
-          <div className="search" style={{ width: 300, marginBottom: 12 }}>
-            <Icon name="search" size={14} />
-            <input
-              className="input"
-              placeholder="Search reports…"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </div>
+      <div className="search" style={{ width: 300, marginBottom: 12 }}>
+        <Icon name="search" size={14} />
+        <input
+          className="input"
+          placeholder="Search reports…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
 
-          <div className="row gap4" style={{ alignItems: 'flex-start' }}>
-            <div className="grow" style={{ minWidth: 0 }}>
+      <div className="row gap4" style={{ alignItems: 'flex-start' }}>
+        <div className="grow" style={{ minWidth: 0 }}>
               {list.length === 0 ? (
                 <EmptyState icon="chart" title="No reports found">
                   {q ? <>No reports match “{q}”.</> : 'Nothing in this topic yet — generate a new one from an investigation.'}
@@ -233,8 +229,6 @@ export default function ReportsPage() {
                 </div>
               </div>
             )}
-          </div>
-        </div>
       </div>
 
       {menuFor && (

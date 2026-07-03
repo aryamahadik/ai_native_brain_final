@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import authApi from '@/lib/authApi';
 import { Button, Field, Label, Input, Icon, useToast } from '@/components/atmos-ui';
+import './auth.css';
 
 // Single-card auth surface: login · signup · forgot · reset. A `?reset_token=…` in the URL opens
 // directly in reset mode. On a successful login/signup it calls onAuthed(sessionPayload) so the

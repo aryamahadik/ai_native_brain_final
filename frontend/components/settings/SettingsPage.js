@@ -15,6 +15,7 @@ import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { confirmDialog } from '@/lib/notify';
 import { NOTIF_SETTINGS, getNotifPrefs, setNotifPref, desktopPermission, requestDesktopPermission } from '@/lib/notifications';
 import { PRESENCE_OPTIONS } from '@/lib/presence';
+import { ACCENT_COLORS, DEFAULT_ACCENT, applyAccent, getStoredAccent } from '@/components/settings/accent';
 import {
   Button, IconButton, Chip, SegmentedControl, Switch, Select, Modal,
   Field, KPIs, KPI, EmptyState, Skeleton, Spinner, Icon,
@@ -37,6 +38,11 @@ const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0, bor
    usage meters. Interactive bits go through atmos-ui only — no native <select>.
    ──────────────────────────────────────────────────────────────────────────── */
 
+// NOTE: the reference (atmos-react/app/(app)/settings/page.tsx) also has an "API keys"
+// pane (ApiPane, mock create/revoke). Not ported here — it needs a real backend
+// (key issuance/storage/scopes/revocation) that doesn't exist yet in this app. Follow-up:
+// add auth/routes.py endpoints for API key CRUD, then a NAV entry + pane here that calls them.
+// Do not fabricate a frontend-only mock for it.
 const NAV = [
   { group: 'Account', items: [
     { id: 'profile',       label: 'Profile',           icon: 'team' },
@@ -1061,6 +1067,17 @@ function AppearancePane({ theme, setTheme, notify }) {
     try { localStorage.setItem('masterCollapsed', v ? '1' : '0'); } catch { /* ignore */ }
     notify('Preference saved — applies on next reload.');
   };
+
+  // Accent color — frontend-only, wired to the same mechanism as theme (a CSS custom
+  // property on <html> + localStorage), re-applied on mount so it survives a reload.
+  const [accent, setAccentState] = useState(DEFAULT_ACCENT);
+  useEffect(() => { const stored = getStoredAccent(); setAccentState(stored); applyAccent(stored); }, []);
+  const pickAccent = (hex) => {
+    setAccentState(hex);
+    applyAccent(hex);
+    notify('Accent color updated.');
+  };
+
   return (
     <div className="col gap4">
       <PaneHeader eyebrow="Preferences" title="Appearance" desc="How Atmos looks on this device." />
@@ -1072,6 +1089,33 @@ function AppearancePane({ theme, setTheme, notify }) {
             { value: 'dark', label: 'Dark', icon: 'moon' },
           ]} />
       </Section>
+
+      <Section title="Accent color"
+        desc="One accent color across the product. Only the accent changes — every other surface, text and tone stays exactly the same. Saved on this device.">
+        <div className="cgrid">
+          {ACCENT_COLORS.map((c) => {
+            const on = c.hex.toLowerCase() === (accent || '').toLowerCase();
+            return (
+              <button
+                key={c.hex}
+                type="button"
+                className={`cswatch ${on ? 'cswatch--on' : ''}`}
+                title={c.name}
+                aria-pressed={on}
+                onClick={() => pickAccent(c.hex)}
+              >
+                <span className="cswatch__dot" style={{ background: c.hex }}>
+                  {on && <Icon name="check" size={12} />}
+                </span>
+                <span className="cswatch__name">
+                  {c.name}{c.def && <span className="faint"> · default</span>}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </Section>
+
       <Section title="Layout">
         <Row label="Collapse the sidebar by default" help="Start with a compact navigation rail. Applies on the next reload.">
           <Switch checked={collapsedDefault} onChange={setCollapse} />

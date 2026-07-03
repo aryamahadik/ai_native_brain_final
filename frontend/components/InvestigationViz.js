@@ -33,7 +33,11 @@ function NodeDetail({ nodeId }) {
   }, [nodeId]);
   if (!nodeId) return null;
   if (data === undefined) {
-    return <div ><InvSpinner size={12} /> Loading…</div>;
+    return (
+      <div className="ro-page" style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '8px 11px', marginTop: 10, color: 'var(--text-3)', fontSize: 'var(--t-xs)' }}>
+        <InvSpinner size={12} /> Loading…
+      </div>
+    );
   }
   const node = data?.node || {};
   const src = data?.source || {};

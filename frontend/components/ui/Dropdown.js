@@ -33,20 +33,21 @@ export default function Dropdown({ value, onChange, options = [], ariaLabel, cla
   };
 
   return (
-    <div  ref={ref} >
-      <button type="button"  aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} disabled={disabled}
+    <div className={`dd-wrap ${className}`} ref={ref} style={{ position: 'relative', display: 'inline-flex', ...(minWidth ? { minWidth } : null) }}>
+      <button type="button" className={`dd${sel ? ' dd--set' : ''}${disabled ? ' is-disabled' : ''}`} style={minWidth ? { minWidth, width: '100%' } : undefined}
+        aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} disabled={disabled}
         onClick={() => setOpen((o) => !o)} onKeyDown={onKey}>
-        <span >{sel ? sel.label : placeholder}</span>
-        <></>
+        <span className="dd__v">{sel ? sel.label : placeholder}</span>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
       </button>
       {open && (
-        <div  role="listbox">
+        <div className="menu" role="listbox" style={{ position: 'absolute', top: 'calc(100% + 4px)', [align === 'right' ? 'right' : 'left']: 0, minWidth: minWidth || '100%' }}>
           {options.map((o, i) => (
             <button type="button" key={String(o.value)} role="option" aria-selected={o.value === value}
-              
+              className={`menu__item${o.value === value ? ' menu__item--on' : ''}`}
               onMouseEnter={() => setActive(i)} onClick={() => pick(o.value)} disabled={o.disabled}>
-              <span ><></></span>
-              <span >{o.label}</span>
+              <span className="menu__item-ck"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: o.value === value ? 1 : 0 }}><path d="M5 12.5l4.2 4.2L19 6.5" /></svg></span>
+              <span className="menu__item-t">{o.label}</span>
             </button>
           ))}
         </div>

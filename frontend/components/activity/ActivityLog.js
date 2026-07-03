@@ -1,48 +1,116 @@
 'use client';
+// ACTIVITY LOG — immutable, timestamped audit trail. A FAITHFUL port of the atmos-react
+// dummy (app/(app)/activity/page.tsx): a FLAT full-width table on the canvas (no enclosing
+// box, per DESIGN-RULES), a page header (eyebrow AUDIT + h1 + count), a 3-metric strip
+// (Events / People / Last activity with vline dividers), a search box, the flat tbl--card
+// table [medallion / Actor / Action / Type / When], and a right-slide Drawer detail.
+//
+// CONSISTENCY: the type FILTER is rendered the sibling way — a clean atmos-ui `Select`
+// dropdown beside the `Search` (TeamPage uses Search + Select), NOT a cluttered inline
+// Chip-pill row. All real backend data wiring is preserved (paged getActivity, debounced
+// search, live auto-refresh, real BrandLogo/UserAvatar, meta chips, full drawer detail).
+//
+// Static markup → real atmosphor classes (phead, tbl/tbl--card, mono, faint, role-pill…).
+// Interactive → atmos-ui. All inline color/spacing/type via var(--token).
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getActivity } from '@/lib/activityApi';
 import UserAvatar from '@/components/UserAvatar';
 import {
-  Button, IconButton, Chip, Icon, BrandLogo, Search, Spinner, EmptyState, Drawer,
+  Button, IconButton, Chip, Icon, BrandLogo, Search, Select, Spinner, EmptyState, Drawer,
 } from '@/components/atmos-ui';
 
 // ── category & action presentation ───────────────────────────────────────────
 // Minimal + premium: monochrome atmos line icons — NO rainbow tints. The only real color comes
 // from (a) genuine integration BRAND logos and (b) the actor's real user avatar. Action/category
-// icon ids are mapped to the atmos Icon vocabulary (ATMOS_ICONS).
+// icon ids are mapped to the atmos Icon vocabulary (ATMOS_ICONS — unknown names fall back to dots).
+// Complete category set the backend can emit (activity/store.py _category):
+//   chat · investigation · scrape · data · integration · workspace · team · account
+//   · initiative · storage · livechat · page · product · other
 const CATS = {
   chat:          { label: 'Chat',           icon: 'inbox' },
   investigation: { label: 'Investigations', icon: 'target' },
   scrape:        { label: 'Web scrapes',    icon: 'globe' },
   data:          { label: 'Data',           icon: 'bolt' },
   integration:   { label: 'Integrations',   icon: 'link' },
+  initiative:    { label: 'Initiatives',    icon: 'flag' },
   workspace:     { label: 'Workspace',      icon: 'grid' },
   team:          { label: 'Team',           icon: 'users' },
   account:       { label: 'Account',        icon: 'team' },
+  storage:       { label: 'Storage',        icon: 'archive' },
+  livechat:      { label: 'Live chat',      icon: 'inbox' },
+  page:          { label: 'Pages',          icon: 'file' },
+  product:       { label: 'Products',       icon: 'grid' },
   other:         { label: 'Other',          icon: 'help' },
 };
-const CAT_ORDER = ['chat', 'investigation', 'scrape', 'data', 'integration', 'team', 'workspace', 'account', 'other'];
+// Order the filter dropdown / display prefer.
+const CAT_ORDER = [
+  'chat', 'investigation', 'scrape', 'data', 'integration', 'initiative',
+  'team', 'workspace', 'account', 'storage', 'livechat', 'page', 'product', 'other',
+];
+// Per-action glyphs (only ATMOS_ICONS names). Missing actions fall through to the category icon.
 const ACTION_ICON = {
-  'chat.thread.created': 'inbox',
-  'chat.thread.renamed': 'edit',
-  'chat.thread.deleted': 'trash',
-  'chat.message': 'inbox',
+  // investigation / scrape / data
   'investigation.started': 'target',
   'scrape.started': 'globe',
   'brain.run': 'bolt',
+  'brain.run_all': 'bolt',
+  // integration lifecycle
   'integration.connected': 'link',
   'integration.disconnected': 'x',
   'integration.synced': 'refresh',
   'integration.purged': 'trash',
+  // workspace
   'workspace.created': 'grid',
   'workspace.joined': 'users',
+  'workspace.updated': 'edit',
+  'workspace.invite_regenerated': 'refresh',
+  'workspace.left': 'arrowR',
+  // team
   'team.role_changed': 'settings',
   'team.member_removed': 'trash',
   'team.permissions_changed': 'settings',
+  'team.seat_changed': 'card',
+  'team.join_defaults_changed': 'settings',
+  'team.open_invite_changed': 'settings',
+  'team.invited': 'mail',
+  // account
   'account.login': 'arrowR',
   'account.logout': 'arrowR',
   'account.password_changed': 'settings',
   'account.email_changed': 'mail',
+  // initiative (server.py)
+  'initiative.created': 'target',
+  'initiative.deleted': 'trash',
+  'initiative.metric_locked': 'target',
+  'initiative.metric_status': 'target',
+  'initiative.hypothesis_anchored': 'link',
+  'initiative.file_attached': 'file',
+  'initiative.file_removed': 'trash',
+  'initiative.chat_signal': 'inbox',
+  'initiative.page_signal': 'file',
+  'initiative.meeting_transcript': 'video',
+  // act (category=initiative)
+  'act.started': 'flag',
+  'act.launched': 'rocket',
+  'act.tasks_created': 'plus',
+  'act.task_deleted': 'trash',
+  'act.status_changed': 'edit',
+  'act.moved': 'move',
+  'act.bug_filed': 'flag',
+  'act.scheduled': 'calendar',
+  // pages / products
+  'page.created': 'file',
+  'page.deleted': 'trash',
+  'product.created': 'grid',
+  'product.deleted': 'trash',
+  // storage
+  'storage.uploaded': 'upload',
+  'storage.folder_created': 'plus',
+  'storage.folder_deleted': 'trash',
+  'storage.deleted': 'trash',
+  // livechat
+  'livechat.channel_created': 'plus',
+  'livechat.channel_deleted': 'trash',
 };
 const catOf = (c) => CATS[c] || CATS.other;
 const iconOf = (e) => ACTION_ICON[e.action] || catOf(e.category).icon;
@@ -189,10 +257,16 @@ export default function ActivityLog() {
   const rows = [];
   groups.forEach((g) => g.items.forEach((e) => rows.push({ ...e, __day: g.label })));
 
-  const pills = [{ key: 'all', label: 'All', count: total, icon: 'bolt' }]
-    .concat(CAT_ORDER.filter((c) => counts[c]).map((c) => ({ key: c, label: catOf(c).label, count: counts[c], icon: catOf(c).icon })));
+  // Type-filter options for the sibling-style dropdown (matches TeamPage Search + Select).
+  // Only categories the workspace actually has (from counts) are offered, each with its count.
+  const catOptions = [{ value: 'all', label: `All activity  ·  ${total}`, icon: 'bolt' }]
+    .concat(
+      CAT_ORDER.filter((c) => counts[c]).map((c) => ({
+        value: c, label: `${catOf(c).label}  ·  ${counts[c]}`, icon: catOf(c).icon,
+      })),
+    );
 
-  // rail summary (from the loaded page — labelled honestly)
+  // metric-strip summary (from the loaded page — labelled honestly)
   const people = new Set(events.map((e) => e.actor?.id || e.actor?.name).filter(Boolean)).size;
   const lastTs = events[0]?.ts;
 
@@ -223,12 +297,12 @@ export default function ActivityLog() {
           </div>
         </div>
 
-        {/* metric strip + search + type filter */}
+        {/* metric strip (Events / People / Last activity — vline dividers) */}
         <div style={{ padding: '0 30px' }}>
           <div className="row gap5" style={{ marginBottom: 12 }}>
             <div className="col gap1">
               <span className="metric__label">Events</span>
-              <span className="metric__value" style={{ fontSize: 20 }}>{total}</span>
+              <span className="metric__value" style={{ fontSize: 20 }}>{total.toLocaleString()}</span>
             </div>
             <div className="vline" style={{ height: 30 }} />
             <div className="col gap1">
@@ -239,46 +313,48 @@ export default function ActivityLog() {
             <div className="col gap1">
               <span className="metric__label">Last activity</span>
               <span className="strong mono" style={{ fontSize: 'var(--t-sm)' }}>
-                {lastTs ? relTime(lastTs) : '—'}
+                {lastTs ? relTime(lastTs) : ''}
               </span>
             </div>
           </div>
 
+          {/* search + type filter — sibling-consistent (search box + Select dropdown, no pill row) */}
           <div className="row gap2 wrap" style={{ marginBottom: 12, alignItems: 'center' }}>
-            <span style={{ width: 320, position: 'relative', display: 'inline-flex' }}>
-              <Search
+            <span className="search" style={{ width: 320, position: 'relative' }}>
+              <Icon name="search" size={14} />
+              <input
+                className="input"
                 placeholder="Search activity — people, actions, details…"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
               {q && (
-                <IconButton
-                  variant="ghost" size="sm" icon="x"
-                  title="Clear search" aria-label="Clear search"
+                <button
+                  className="btn btn--icon btn--ghost btn--sm"
+                  title="Clear search"
+                  aria-label="Clear search"
                   onClick={() => setQ('')}
-                  style={{ position: 'absolute', right: 2, top: 2 }}
-                />
+                >
+                  <Icon name="x" size={12} />
+                </button>
               )}
             </span>
-            <div className="row gap1 wrap">
-              {pills.map((p) => (
-                <Chip
-                  key={p.key}
-                  active={cat === p.key}
-                  onClick={() => setCat(p.key)}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <Icon name={p.icon} size={12} /> {p.label} <span className="mono faint">{p.count}</span>
-                </Chip>
-              ))}
-            </div>
+            <Select
+              value={cat}
+              options={catOptions}
+              onChange={setCat}
+              icon="filter"
+              width={200}
+              aria-label="Filter by type"
+            />
           </div>
         </div>
 
         {/* loading skeleton */}
         {loading && (
-          <div className="col gap2" style={{ padding: '8px 30px' }}>
-            <Spinner size={18} /> <span className="muted" style={{ fontSize: 'var(--t-sm)' }}>Loading activity…</span>
+          <div className="row gap2" style={{ padding: '8px 30px', alignItems: 'center' }}>
+            <Spinner size={16} />
+            <span className="muted" style={{ fontSize: 'var(--t-sm)' }}>Loading activity…</span>
           </div>
         )}
 
@@ -286,7 +362,10 @@ export default function ActivityLog() {
         {!loading && error && (
           <div className="col gap2" style={{ padding: '32px 30px', alignItems: 'flex-start' }}>
             <Icon name="flag" size={20} />
-            <div><b>Couldn't load the activity log.</b><div className="faint" style={{ fontSize: 'var(--t-xs)' }}>{error}</div></div>
+            <div>
+              <b>Couldn&apos;t load the activity log.</b>
+              <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>{error}</div>
+            </div>
             <Button size="sm" onClick={() => load()}>Try again</Button>
           </div>
         )}
@@ -386,7 +465,7 @@ export default function ActivityLog() {
             )}
             {!hasMore && events.length > PAGE && (
               <div className="faint" style={{ textAlign: 'center', fontSize: 'var(--t-xs)', padding: '16px 0' }}>
-                You've reached the beginning.
+                You&apos;ve reached the beginning.
               </div>
             )}
           </div>

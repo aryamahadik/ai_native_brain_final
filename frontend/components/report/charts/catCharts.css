@@ -1,0 +1,77 @@
+/* catCharts.css — categorical chart renderers (ChartBlock → catCharts.js).
+   Chrome (title/reason/citation footer) lives in ChartBlock; these rules style
+   ONLY what the cat renderers render inside the chart canvas: the empty state,
+   the donut plot+key, the bespoke SVG/HTML funnel, and the universal table.
+   Tokens are Atmosphor-native (t, s and r scales) with the legacy bridge in
+   app/styles/additions.css covering any older alias used here. */
+
+.rb-chart-empty {
+  color: var(--text-3); font-size: var(--t-sm);
+  padding: var(--s6) var(--s4); text-align: center;
+}
+
+/* ── donut: plot (with center total) + a values key, side-by-side, stacking in a
+   very narrow column so the legend never crushes the ring. ── */
+.rb-donut {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s4) var(--s5); padding: var(--s1) 0;
+}
+.rb-donut-plot { position: relative; flex: 1 1 200px; min-width: 180px; }
+.rb-donut-center {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; pointer-events: none; gap: 1px;
+}
+.rb-donut-total {
+  font-size: var(--t-subtitle); font-weight: 700; color: var(--text-strong);
+  letter-spacing: -0.018em; font-variant-numeric: tabular-nums; line-height: 1.05;
+}
+.rb-donut-totlbl { font-size: var(--t-2xs); color: var(--text-3); font-weight: 500; }
+.rb-donut-key {
+  flex: 1 1 160px; min-width: 150px; list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: var(--s2);
+}
+.rb-donut-keyrow { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.rb-donut-swatch { width: 9px; height: 9px; border-radius: var(--r-xs); flex: 0 0 auto; }
+.rb-donut-keylbl {
+  flex: 1 1 auto; min-width: 0; color: var(--text-2); font-size: var(--t-sm);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rb-donut-keyval {
+  flex: 0 0 auto; color: var(--text-strong); font-size: var(--t-sm); font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* bespoke SVG/HTML funnel */
+.rb-funnel { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s1) 0; }
+.rb-funnel-row { display: flex; align-items: center; gap: var(--s3); }
+.rb-funnel-bar-wrap { flex: 1; min-width: 0; position: relative; height: 34px; }
+.rb-funnel-bar {
+  height: 100%; border-radius: var(--r-sm); display: flex; align-items: center;
+  padding: 0 var(--s3); color: #fff; font-variant-numeric: tabular-nums;
+  font-size: var(--t-sm); font-weight: 600; white-space: nowrap;
+  transform-origin: left center; animation: rb-funnel-grow var(--d3) var(--ease) both;
+}
+@keyframes rb-funnel-grow { from { transform: scaleX(.4); opacity: 0; } to { transform: none; opacity: 1; } }
+.rb-funnel-label { width: 30%; min-width: 88px; max-width: 200px; color: var(--text-2); font-size: var(--t-sm); line-height: 1.3; }
+.rb-funnel-drop {
+  width: 56px; text-align: right; font-size: var(--t-xs);
+  color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+.rb-funnel-drop b { color: var(--danger); font-weight: 600; }
+
+/* universal small table — sentence-case muted heads, ink-2 body. */
+.rb-table-wrap { overflow-x: auto; }
+.rb-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+.rb-table th, .rb-table td {
+  text-align: left; padding: 7px var(--s3);
+  border-bottom: 1px solid var(--hairline); white-space: nowrap;
+}
+.rb-table th { color: var(--text-3); font-weight: 600; font-size: var(--t-xs); letter-spacing: -0.005em; }
+.rb-table td { color: var(--text); }
+.rb-table td.rb-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.rb-table tr:last-child td { border-bottom: none; }
+.rb-table-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: -1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-funnel-bar { animation: none !important; }
+}

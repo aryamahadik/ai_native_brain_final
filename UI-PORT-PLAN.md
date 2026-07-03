@@ -4,6 +4,73 @@ Phase 0 recon output. **No code is written until this plan is approved.**
 
 ---
 
+## ⭐ CURRENT SESSION (2026-07-03) — ADOPT + FINISH
+
+The detached "wave port" (Phase-1 foundation + Waves 1-4, commits `811d0ab..5985410`) was built on top
+of the branch but never merged. **This session:** user chose *adopt + finish*.
+- **`ui-port` fast-forwarded `4c06c57 → 5985410`.** The atmos-react port is now LIVE.
+- **Verified:** `next build` = 24 pages, exit 0. `next dev` :3000 → 200 (6347 modules, clean).
+  Stack up: ArcadeDB :2480 · backend :8000 (auth-gated) · frontend :3000. No broken CSS imports.
+
+### Remaining work (this session)
+1. ✅ Adopt (fast-forward) + baseline build/run.
+2. ✅ **Audit** — 21-agent read-only fidelity + crash audit. Worst: calendar(38), shell(58), data(58),
+   initiatives(58), chat(62). Root causes: (a) the port MISSED re-authoring some stub components left
+   by the CSS-strip (return null / `<></>` / blank className) — real crashes/blanks; (b) invented class
+   names not in the copied CSS (calendar); (c) target-only feature surfaces with no CSS.
+3. ✅ **Foundation (shared, serial):** Icon glyphs (back/minus/dot/fit) · `app/styles/additions.css`
+   (legacy-token compat shim + banner/callout--danger/dot--muted/swatch/tbl__row--active/menu__group/
+   atmosphor-mark) wired into globals.css · **shell wrapper restored** in `app/page.js` (`.app` density-zoom
+   root + `.main`/`.view` + chat keep-alive display toggle — all were stripped/blank).
+4. ✅ **Wave A (crash stubs + SVG-viz tail)** — 17/17 restored from `dfe9406^` originals. Each created a
+   scoped CSS file where its companion CSS was deleted.
+5. ✅ **Server-fix checkpoint** — TWO bugs found + fixed: (a) two competing `next dev` on :3000 corrupted
+   `.next` → 500 (killed both, cleaned, one clean server); (b) `*/`-in-comment premature-close in
+   `EvidenceGraph.css` + `catCharts.css` broke cssnano build. **Now: `next build` 24/24 green · :3000 → 200
+   · app renders, no error overlay.**
+6. ✅ **Wave B (section fidelity)** — 17/17 sections fixed vs reference. Calendar authored a 481-line
+   scoped `calendar.css` (195 selectors) + aligned core-grid classes; initiatives spliced the full
+   pre-strip detail tail + a scoped `initiatives.css`; every section got its scoped CSS.
+7. ✅ **Cleanup wave** — static scan caught 7 files the waves missed/left blank (viz/EvidenceGraph,
+   HypothesisBoard, ImpactCharts, TimelineDiagram, InvestigationViz, products/art, InitiativesPage list).
+   All restored from `dfe9406^`; missing `ImpactCharts.css` created; InitiativesPage `Logo` helper restored.
+8. ✅ **Verified:** `next build` 24/24 green · **ZERO render stubs** across all components (blank-className /
+   `<></>` / `return null`-first all eliminated) · all CSS imports resolve · no `*/`-in-comment bugs ·
+   :3000 clean (200, single listener, no error overlay).
+9. ⬜ **Runtime browser smoke** — BLOCKED this session: Chrome extension not connected + no headless
+   browser installed. Substituted comprehensive static runtime-safety scans (stubs + build + imports).
+   App is live on :3000 for manual click-through.
+
+### Recurring gotchas (documented for future waves)
+- **`*/` inside a CSS comment's prose** → premature comment close → cssnano build failure for the WHOLE app
+  (hit 3× this session: EvidenceGraph.css, catCharts.css, livechat.css). ALWAYS full-build after CSS-authoring
+  + scan comments. Agents authoring CSS must be told: never put `*/` in comment text.
+- **Two `next dev` on :3000** → shared `.next` corruption (routes-manifest ENOENT) → 500. Run ONE server;
+  build in isolation with the dev server stopped (`rm -rf .next && next build`).
+- **The wave port MISSED re-authoring several stub components** (helpers buried in big files + util/viz files
+  the CSS-strip had blanked). Static stub-scan (`<tag  >` / `<></>` / `return null`-first) is the reliable
+  finder — run it after every wave.
+
+⚠️ GOTCHA (recurring): agents authoring CSS comments can drop a literal `*/` in prose → premature comment
+close → cssnano build failure. ALWAYS full-build after a CSS-authoring wave; scan new CSS for `*/` in comments.
+
+Method note: the strip's pre-strip originals live at `dfe9406^`; restoring className/JSX from there +
+the legacy-token bridge is the faithful, low-risk restoration path.
+
+### Reference ↔ target file map (per section)
+- shell/nav: `components/shell/*` + `lib/nav.ts` → `app/page.js`, `MasterPanel.js`, `TopBar.js`
+- dashboard → `dashboard/DashboardPage.js` · inbox `inbox/{page,Subnav}` → `inbox/InboxPage.js`
+- pages `pages/{page,Subnav}` → `pages/*` (16) · products `products/{page,Subnav,[id]}` → `products/{ProductsPage,WorkflowsEditor,art}.js`
+- integrations `integrations/{page,Subnav}` → `integrations/*` + `IntegrationsPage.js`
+- livechat `livechat/{page,Subnav}` → `livechat/*` (13) · data `data/{page,Subnav,Graph,*.ts}` → `data/*` (7) + `GraphPage.js`
+- initiatives `initiatives/{page,Subnav,[id]}` → `initiatives/*` (9) · tasks `tasks/{page,Subnav}`+`TicketDetail`+`CreateTaskModal` → `tasks/MyTasksPage.js` + `act/*`
+- chat `chat/{page,Subnav}` → `chat/*` (6) + `Investigation*.js` · calendar `calendar/{page,Subnav}` → `calendar/*` (12)
+- settings `settings/{page,Subnav}` → `settings/SettingsPage.js` · activity → `activity/ActivityLog.js` · billing → `billing/PlanSelection.js`
+- launches → `launches/*` (4) · team → `team/TeamPage.js` · reports → `reports/*` (2) + `report/*` · help → `help/HelpPage.js`
+- storage (target-only, no ref) → `storage/*` (2) · auth/onboarding `app/auth/page.tsx` → `auth/*`
+
+---
+
 ## 0. The two codebases (paths filled in)
 
 | | Path | What it is |

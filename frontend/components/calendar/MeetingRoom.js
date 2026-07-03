@@ -13,6 +13,7 @@
 */
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import './calendar.css';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { IconButton, Icon } from '@/components/atmos-ui';
 import { setRecording as apiSetRecording, postCaption, finalizeMeeting } from '@/lib/meetingsApi';

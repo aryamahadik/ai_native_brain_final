@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import FieldSelector from './FieldSelector';
 import ConnectModal from './ConnectModal';
+import IntegrationsSubnav from './IntegrationsSubnav';
 import {
   getCatalog, getIntegrationDetail, getStreamFields,
   saveStreamSelection, syncIntegration, getSyncStatus,
@@ -9,8 +10,8 @@ import {
 } from '@/lib/integrationsApi';
 import { listProducts, createProduct, setProductIntegration } from '@/lib/productsApi';
 import {
-  Button, IconButton, Chip, Select, BrandLogo, StatusPill, Tabs, Modal,
-  Search, Input, Spinner, Skeleton, EmptyState, Icon, useMenu,
+  Button, IconButton, Chip, Select, BrandLogo, StatusPill, Modal,
+  Search, Input, Spinner, Skeleton, EmptyState, Icon, useMenu, useToast,
 } from '@/components/atmos-ui';
 
 const fmt = (n) => (n == null ? '' : n.toLocaleString());
@@ -33,11 +34,6 @@ function rel(ts) {
 // Tool/source brand mark — atmos BrandLogo (real colored favicon; letter fallback).
 function Logo({ slug, name, lg }) {
   return <BrandLogo name={slug || name} size={lg ? 42 : 38} />;
-}
-
-function Toast({ msg, kind }) {
-  if (!msg) return null;
-  return <div className={`ig-toast${kind === 'err' ? ' ig-toast--err' : kind === 'warn' ? ' ig-toast--warn' : ''}`}>{msg}</div>;
 }
 
 // open something on Enter/Space (keyboard parity with onClick)
@@ -108,14 +104,23 @@ function groupByCategory(list, sortRows) {
     .map((c) => [c, sortRows ? byCat[c].sort(sortRows) : byCat[c]]);
 }
 
-// ── landing: your connected integrations + an "Add integration" button ────────
-function Catalog({ items, onOpen, onAdd, stats, onSyncAll, syncingAll }) {
+// catalog scope: the subnav-selected category ('all' | 'connected' | a category name)
+function scopeItems(items, cat) {
+  if (cat === 'all' || !cat) return items;
+  if (cat === 'connected') return items.filter(isConnected);
+  return items.filter((it) => (it.category || 'Other').toLowerCase() === cat);
+}
+
+// ── landing: ALL integrations (connecting is the primary flow), grouped by
+//    category, scoped by the subnav's category filter — with an "Add" button ──
+function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll }) {
   const connected = items.filter(isConnected);
-  const groups = groupByCategory(connected,
-    (a, b) => (b.raw_count || 0) - (a.raw_count || 0) || a.name.localeCompare(b.name));
+  const visible = scopeItems(items, cat);
+  const groups = groupByCategory(visible,
+    (a, b) => (isConnected(b) - isConnected(a)) || a.name.localeCompare(b.name));
 
   return (
-    <div className="view__pad view__pad--wide fade-in" style={{ maxWidth: 1100 }}>
+    <div className="view__pad view__pad--wide fade-in grow" style={{ maxWidth: 1100 }}>
       <div className="phead">
         <div className="phead__title">
           <div className="eyebrow">SETUP</div>
@@ -140,16 +145,16 @@ function Catalog({ items, onOpen, onAdd, stats, onSyncAll, syncingAll }) {
         </div>
       </div>
 
-      {connected.length === 0 ? (
-        <EmptyState icon="plug" title="No integrations connected yet">
-          <p className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>Connect a tool to start syncing its data into the company brain.</p>
-          <Button variant="accent" pill icon="plus" onClick={onAdd}>Add your first integration</Button>
+      {visible.length === 0 ? (
+        <EmptyState icon="plug" title="No integrations here">
+          <p className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>Nothing matches this filter yet.</p>
+          <Button variant="accent" pill icon="plus" onClick={onAdd}>Add an integration</Button>
         </EmptyState>
       ) : (
-        groups.map(([cat, rows]) => (
-          <section className="block" key={cat}>
+        groups.map(([category, rows]) => (
+          <section className="block" key={category}>
             <div className="block__head row between" style={{ marginBottom: 14 }}>
-              <div className="eyebrow">{cat}</div>
+              <div className="eyebrow">{category}</div>
               <Chip mono>{rows.length}</Chip>
             </div>
             <div className="ig-grid">
@@ -573,10 +578,13 @@ function Detail({ slug, onBack, toast, connectedCount }) {
   }, [slug, toast, reload]);
 
   if (!detail) return (
-    <div className="view__pad view__pad--wide">
-      <div className="ig-back" onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}><Icon name="chevLeft" size={13} /> All integrations</div>
-      <Skeleton height={132} style={{ marginBottom: 16 }} />
-      <div className="detail-grid"><Skeleton height={420} /><Skeleton height={540} /></div>
+    <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
+      <IntegrationsSubnav mode="detail" detailName="…" detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} onBack={onBack} />
+      <div className="view__pad view__pad--wide grow">
+        <div className="ig-back" onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}><Icon name="chevLeft" size={13} /> All integrations</div>
+        <Skeleton height={132} style={{ marginBottom: 16 }} />
+        <div className="detail-grid"><Skeleton height={420} /><Skeleton height={540} /></div>
+      </div>
     </div>
   );
 
@@ -606,7 +614,9 @@ function Detail({ slug, onBack, toast, connectedCount }) {
     : <button key={label} className="ig-rail" onClick={() => toast('No documentation link for this source', 'err')}><Icon name="file" size={14} /><span>{label}</span><Icon name="arrowR" size={12} /></button>);
 
   return (
-    <div className="detail fade-in">
+    <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
+      <IntegrationsSubnav mode="detail" detailName={detail.name} detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} onBack={onBack} />
+      <div className="detail fade-in grow">
       {/* ── header banner (`.dhead`) ────────────────────────────────────────── */}
       <div className="dhead">
         <div className="row between" style={{ marginBottom: 16, gap: 14, flexWrap: 'wrap' }}>
@@ -658,8 +668,8 @@ function Detail({ slug, onBack, toast, connectedCount }) {
         </div>
       </div>
 
-      {/* ── tab bar ───────────────────────────────────────────────────────── */}
-      <Tabs tabs={DETAIL_TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab} className="dbody__tabs" />
+      {/* tab nav lives in the subnav rail (IntegrationsSubnav, "Connection" group) —
+          matches the reference, which has no separate in-content tab bar. */}
 
       {/* ── OVERVIEW ──────────────────────────────────────────────────────── */}
       {tab === 'Overview' && (
@@ -807,18 +817,23 @@ function Detail({ slug, onBack, toast, connectedCount }) {
           onConfirm={doPurge} onCancel={() => setConfirm(null)}
         />
       )}
+      </div>
     </div>
   );
 }
+
+// local kind string ('ok'|'err'|'warn') → the shared atmos-ui toast's dot kind
+const TOAST_KIND = { ok: 'success', err: 'danger', warn: 'warn' };
 
 // ── root ────────────────────────────────────────────────────────────────────
 export default function IntegrationConnect() {
   const [catalog, setCatalog] = useState(null);
   const [openSlug, setOpenSlug] = useState(null);
+  const [cat, setCat] = useState('all');           // subnav category filter
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [toastMsg, setToastMsg] = useState('');
-  const [toastKind, setToastKind] = useState('ok');
-  const toast = useCallback((m, kind = 'ok') => { setToastMsg(m); setToastKind(kind); setTimeout(() => setToastMsg(''), 2600); }, []);
+  // shared atmos-ui toast — keeps the existing call sites' `(msg, 'ok'|'err'|'warn')` shape
+  const atmosToast = useToast();
+  const toast = useCallback((m, kind = 'ok') => atmosToast(m, { kind: TOAST_KIND[kind] || 'accent' }), [atmosToast]);
 
   // SYNC ALL — one click syncs every connected integration (sequentially, with live progress) so the user
   // doesn't have to open each one. Mirrors the per-integration doSync (real, dry_run:false), then refreshes.
@@ -849,6 +864,13 @@ export default function IntegrationConnect() {
     total: catalog.integrations.length,
   } : { connected: 0, records: 0, streams: 0, total: 0 };
 
+  // subnav categories: All / Connected / each real category present in the catalog, in curated order
+  const cats = catalog ? [
+    { value: 'all', icon: 'grid', label: 'All', count: catalog.integrations.length },
+    { value: 'connected', icon: 'check', label: 'Connected', count: stats.connected },
+    ...groupByCategory(catalog.integrations).map(([c, rows]) => ({ value: c.toLowerCase(), icon: 'layers', label: c, count: rows.length })),
+  ] : [];
+
   return (
     <div>
       {!catalog ? (
@@ -859,8 +881,11 @@ export default function IntegrationConnect() {
       ) : openSlug ? (
         <Detail slug={openSlug} onBack={() => { setOpenSlug(null); getCatalog().then(setCatalog); }} toast={toast} connectedCount={stats.connected} />
       ) : (
-        <Catalog items={catalog.integrations} onOpen={setOpenSlug} onAdd={() => setPickerOpen(true)} stats={stats}
-                 onSyncAll={onSyncAll} syncingAll={syncingAll} />
+        <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
+          <IntegrationsSubnav mode="catalog" cats={cats} cat={cat} onCat={setCat} />
+          <Catalog items={catalog.integrations} cat={cat} onOpen={setOpenSlug} onAdd={() => setPickerOpen(true)} stats={stats}
+                   onSyncAll={onSyncAll} syncingAll={syncingAll} />
+        </div>
       )}
       {pickerOpen && (
         <AddPicker
@@ -869,7 +894,6 @@ export default function IntegrationConnect() {
           onClose={() => setPickerOpen(false)}
         />
       )}
-      <Toast msg={toastMsg} kind={toastKind} />
     </div>
   );
 }

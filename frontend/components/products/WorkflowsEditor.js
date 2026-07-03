@@ -19,6 +19,7 @@ import { useEffect, useState } from 'react';
 import { setProductWorkflows } from '@/lib/productsApi';
 import { toast } from '@/lib/notify';
 import { SegmentedControl, Button, IconButton, Select, Chip, Icon } from '@/components/atmos-ui';
+import './workflows.css';
 
 export const WF_TYPE = {
   tech:    { label: 'Engineering', short: 'Tech',     color: 'var(--info)' },

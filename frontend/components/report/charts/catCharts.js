@@ -1,5 +1,20 @@
 'use client';
 
+/* ────────────────────────────────────────────────────────────────────────
+   Categorical chart renderers for ChartBlock.
+
+   Each renderer is `({ data, encoding, citations, onOpenCitation }) => JSX`
+   and renders ONLY what the block carries — defensive `?.`/defaults, never
+   invents a series. ChartBlock dispatches on `block.chart.type` and passes
+   `block.chart.data` + `block.chart.encoding` (and the block's citations).
+
+   Exports (the dispatch contract — see catCharts stub header + AGENT_BRIEF):
+     BarChartView · GroupedBarChartView · StackedBarChartView · ColumnChartView
+     DonutChartView · FunnelChartView · LollipopChartView · TableView
+
+   Colors come from vizTheme so the charts track the live app theme in both
+   dark + light; the surrounding chrome uses design-system tokens.
+   ──────────────────────────────────────────────────────────────────────── */
 
 import {
   Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Pie, PieChart,
@@ -9,9 +24,12 @@ import {
   chartPalette, intColor, withAlpha, cleanLabel,
   CHART_FONTS, CHART_TNUM, fmtCompact, truncLabel,
 } from '@/components/viz/vizTheme';
+import './catCharts.css';
 
-
-
+/* recharts draws to SVG/canvas (no live CSS vars), so chart text size — like color
+   via vizTheme — is resolved to the app's type SCALE here. ONE shared definition
+   (CHART_FONTS) keeps every chart in the report at one size. Numerics carry
+   tabular-nums so figures align in the narrow chat column. */
 const FONT = {
   tick: CHART_FONTS.tick, label: CHART_FONTS.axisLabel, legend: CHART_FONTS.legend,
   tipLabel: CHART_FONTS.tipLabel, tipBody: CHART_FONTS.tipBody,
@@ -81,13 +99,13 @@ function toCatRows(data, encoding) {
 }
 
 function Empty() {
-  return <div >No data to plot.</div>;
+  return <div className="rb-chart-empty">No data to plot.</div>;
 }
 
 function Frame({ children }) {
   return (
     <>
-{children}
+      {children}
     </>
   );
 }
@@ -96,7 +114,6 @@ function Frame({ children }) {
    BAR — sorted horizontal bars. data.rows[{label,value}] / series tuples.
    ════════════════════════════════════════════════════════════════════════ */
 export function BarChartView({ data, encoding, citations, onOpenCitation }) {
-  return null;
   const rows = toCatRows(data, encoding)
     .slice()
     .sort((a, b) => b.value - a.value);
@@ -142,7 +159,7 @@ export function BarChartView({ data, encoding, citations, onOpenCitation }) {
               offset={8}
               fill={c.muted}
               fontSize={FONT.tick}
-              
+              style={{ fontVariantNumeric: TNUM }}
               formatter={(v) => fmtCompact(v)}
             />
           </Bar>
@@ -154,7 +171,6 @@ export function BarChartView({ data, encoding, citations, onOpenCitation }) {
 
 /* LOLLIPOP — a horizontal-bar variant (thin stems + dots), same data path. */
 export function LollipopChartView({ data, encoding, citations, onOpenCitation }) {
-  return null;
   const rows = toCatRows(data, encoding)
     .slice()
     .sort((a, b) => b.value - a.value);
@@ -163,20 +179,23 @@ export function LollipopChartView({ data, encoding, citations, onOpenCitation })
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
     <Frame>
-      <div >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)', padding: '2px 0' }}>
         {rows.map((r) => (
-          <div key={r.label} >
+          <div key={r.label} style={{ display: 'flex', alignItems: 'center', gap: 'var(--s3)' }}>
             <div
-              
+              style={{
+                width: '32%', minWidth: 96, maxWidth: 200, color: 'var(--text-2)', fontSize: 'var(--t-sm)',
+                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              }}
               title={r.label}
             >
               {r.label}
             </div>
-            <div >
-              <div  />
-              <span  />
+            <div style={{ flex: 1, position: 'relative', height: 14, display: 'flex', alignItems: 'center' }}>
+              <div style={{ height: 2, width: `${(r.value / max) * 100}%`, background: withAlpha(c.accent, 0.45), borderRadius: 2 }} />
+              <span style={{ width: 11, height: 11, borderRadius: '50%', background: c.accent, marginLeft: -2, flex: '0 0 auto', boxShadow: `0 0 0 3px ${withAlpha(c.accent, 0.16)}` }} />
             </div>
-            <div >
+            <div style={{ width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--text-strong)', fontSize: 'var(--t-sm)', fontWeight: 600 }}>
               {r.value}
             </div>
           </div>
@@ -188,7 +207,6 @@ export function LollipopChartView({ data, encoding, citations, onOpenCitation })
 
 /* COLUMN — vertical bars (same data as bar, rotated). */
 export function ColumnChartView({ data, encoding, citations, onOpenCitation }) {
-  return null;
   const rows = toCatRows(data, encoding);
   if (!rows.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
@@ -228,7 +246,7 @@ export function ColumnChartView({ data, encoding, citations, onOpenCitation }) {
               offset={6}
               fill={c.muted}
               fontSize={FONT.tick}
-              
+              style={{ fontVariantNumeric: TNUM }}
               formatter={(v) => fmtCompact(v)}
             />
           </Bar>
@@ -339,15 +357,18 @@ function CohortBars({ data, encoding, citations, onOpenCitation, stacked }) {
 }
 
 export function GroupedBarChartView(props) {
-  return null;
   return <CohortBars {...props} stacked={false} />;
 }
 
 export function StackedBarChartView(props) {
-  return null;
   return <CohortBars {...props} stacked />;
 }
 
+/* ════════════════════════════════════════════════════════════════════════
+   DONUT — PieChart innerRadius. data.series[{source|integration,count}]
+   OR data.series[[label,value]]. Slice color = intColor(integration) when an
+   integration is present, else the categorical palette.
+   ════════════════════════════════════════════════════════════════════════ */
 function toDonut(data, encoding) {
   if (!data) return [];
   const arr = Array.isArray(data.series) ? data.series : (Array.isArray(data.rows) ? data.rows : (Array.isArray(data) ? data : []));
@@ -367,7 +388,6 @@ function toDonut(data, encoding) {
 const DONUT_PALETTE = (c) => [c.accent, c.fail, c.success, c.neutral, c.muted];
 
 export function DonutChartView({ data, encoding, citations, onOpenCitation }) {
-  return null;
   const slices = toDonut(data, encoding);
   if (!slices.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
@@ -380,8 +400,8 @@ export function DonutChartView({ data, encoding, citations, onOpenCitation }) {
   // "how many" at a glance without reading the legend.
   return (
     <Frame>
-      <div >
-        <div >
+      <div className="rb-donut">
+        <div className="rb-donut-plot">
           <ResponsiveContainer width="100%" height={188}>
             <PieChart>
               <Pie
@@ -404,17 +424,17 @@ export function DonutChartView({ data, encoding, citations, onOpenCitation }) {
               <Tooltip {...tip} />
             </PieChart>
           </ResponsiveContainer>
-          <div  aria-hidden="true">
-            <span >{fmtCompact(total)}</span>
-            <span >total</span>
+          <div className="rb-donut-center" aria-hidden="true">
+            <span className="rb-donut-total">{fmtCompact(total)}</span>
+            <span className="rb-donut-totlbl">total</span>
           </div>
         </div>
-        <ul >
+        <ul className="rb-donut-key">
           {slices.map((s, idx) => (
-            <li key={`${s.name}-${idx}`} >
-              <span   />
-              <span  title={s.name}>{s.name}</span>
-              <span >{fmtCompact(s.value)}</span>
+            <li key={`${s.name}-${idx}`} className="rb-donut-keyrow">
+              <span className="rb-donut-swatch" style={{ background: colorOf(s, idx) }} />
+              <span className="rb-donut-keylbl" title={s.name}>{s.name}</span>
+              <span className="rb-donut-keyval">{fmtCompact(s.value)}</span>
             </li>
           ))}
         </ul>
@@ -448,14 +468,13 @@ function toFunnel(data) {
 }
 
 export function FunnelChartView({ data, encoding, citations, onOpenCitation }) {
-  return null;
   const stages = toFunnel(data);
   if (!stages.length) return <Frame><Empty /></Frame>;
   const c = chartPalette();
   const max = Math.max(1, ...stages.map((s) => s.value));
   return (
     <Frame>
-      <div >
+      <div className="rb-funnel">
         {stages.map((s, i) => {
           const prev = i > 0 ? stages[i - 1].value : null;
           const drop = prev != null && prev > 0 ? Math.round(((prev - s.value) / prev) * 100) : null;
@@ -464,19 +483,19 @@ export function FunnelChartView({ data, encoding, citations, onOpenCitation }) {
           const t = stages.length > 1 ? i / (stages.length - 1) : 0;
           const fill = i === stages.length - 1 ? c.success : withAlpha(c.accent, 1 - t * 0.35);
           return (
-            <div  key={`${s.label}-${i}`}>
-              <span  title={s.label}>{s.label}</span>
-              <div >
+            <div className="rb-funnel-row" key={`${s.label}-${i}`}>
+              <span className="rb-funnel-label" title={s.label}>{s.label}</span>
+              <div className="rb-funnel-bar-wrap">
                 <div
-                  
-                  
+                  className="rb-funnel-bar"
+                  style={{ width: `${pct * 100}%`, background: fill, animationDelay: `${i * 70}ms` }}
                 >
                   {s.value}
                 </div>
               </div>
-              <span >
+              <span className="rb-funnel-drop">
                 {drop != null ? (
-                  drop > 0 ? <><b>−{drop}%</b></> : <span >+{Math.abs(drop)}%</span>
+                  drop > 0 ? <><b>−{drop}%</b></> : <span style={{ color: 'var(--success)' }}>+{Math.abs(drop)}%</span>
                 ) : ''}
               </span>
             </div>
@@ -489,7 +508,7 @@ export function FunnelChartView({ data, encoding, citations, onOpenCitation }) {
 
 /* ════════════════════════════════════════════════════════════════════════
    TABLE — the universal fallback. Renders any rows/series/stages/cohort as a
-   small Apple table. Used directly by ChartBlock when an alternative isn't
+   small table. Used directly by ChartBlock when an alternative isn't
    implemented, so it must never crash on an unexpected shape.
    ════════════════════════════════════════════════════════════════════════ */
 function toTable(data, encoding) {
@@ -533,8 +552,8 @@ export function TableView({ data, encoding, citations, onOpenCitation }) {
   const firstKey = cols[0]?.key;
   return (
     <Frame>
-      <div >
-        <table >
+      <div className="rb-table-wrap">
+        <table className="rb-table">
           <thead>
             <tr>
               {cols.map((col) => (
@@ -550,9 +569,9 @@ export function TableView({ data, encoding, citations, onOpenCitation }) {
                   const numeric = col.key !== firstKey && isNumericVal(raw);
                   const show = raw == null ? '' : (typeof raw === 'object' ? JSON.stringify(raw) : cleanLabel(String(raw)));
                   return (
-                    <td key={col.key} >
+                    <td key={col.key} className={numeric ? 'rb-num' : undefined}>
                       {col.key === firstKey && r.integration ? (
-                        <span   />
+                        <span className="rb-table-dot" style={{ background: intColor(r.integration) }} />
                       ) : null}
                       {show}
                     </td>

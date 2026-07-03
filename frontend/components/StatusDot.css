@@ -1,0 +1,33 @@
+/* Discord-style presence dots — overlaid bottom-right on an avatar. The dot punches out of the surface
+   behind it via a ring (--dot-ring). Each status has a distinct GLYPH, not just a colour:
+     online  → solid green   ·  away → amber crescent  ·  dnd → red minus bar
+     in_call → violet centre ·  offline / invisible → hollow ring                                       */
+.av-dot {
+  position: absolute; bottom: -1px; right: -1px;
+  width: var(--dot-size, 12px); height: var(--dot-size, 12px);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--dot-ring, var(--canvas, #fff));
+  pointer-events: none; z-index: 2;
+}
+.av-dot::after { content: ''; position: absolute; border-radius: 50%; }
+/* a standalone (non-overlay) glyph for menus/lists — sits inline (relative, so its ::after glyph still
+   sizes against the 13px dot, NOT a distant positioned ancestor), not pinned to a corner. */
+.av-dot--inline { position: relative; bottom: auto; right: auto; flex: 0 0 auto; margin-top: 3px; }
+
+.av-dot--online  { background: #2fb867; }
+
+.av-dot--away    { background: #e3a91f; }
+/* crescent: a ring-coloured circle cut out of the top-right leaves a moon shape */
+.av-dot--away::after { width: 72%; height: 72%; top: -22%; right: -22%; background: var(--dot-ring, var(--canvas, #fff)); }
+
+.av-dot--dnd     { background: #e0484d; }
+/* the do-not-disturb minus bar */
+.av-dot--dnd::after { width: 58%; height: 20%; min-height: 2px; top: 40%; left: 21%; border-radius: 2px; background: #fff; }
+
+.av-dot--in_call { background: #9b6ef5; }
+.av-dot--in_call::after { width: 36%; height: 36%; top: 32%; left: 32%; background: #fff; }
+
+.av-dot--offline, .av-dot--invisible { background: #b6b8bf; }
+/* hollow centre */
+.av-dot--offline::after, .av-dot--invisible::after { width: 44%; height: 44%; top: 28%; left: 28%; background: var(--dot-ring, var(--canvas, #fff)); }
+[data-theme="dark"] .av-dot--offline, [data-theme="dark"] .av-dot--invisible { background: #71747d; }

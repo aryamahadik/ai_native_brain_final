@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import './livechat.css';
 import api from '@/lib/livechatApi';
 import { createLiveChatSocket } from '@/lib/livechatSocket';
 import ChatNav from './Sidebars';

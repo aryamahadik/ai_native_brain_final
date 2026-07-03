@@ -10,6 +10,7 @@
 */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import './calendar.css';
 import CalendarSidebar from './CalendarSidebar';
 import CalendarBell from './CalendarBell';
 import EventPopover from './EventPopover';

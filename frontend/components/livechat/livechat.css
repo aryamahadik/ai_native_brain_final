@@ -1,0 +1,43 @@
+/* livechat — scoped additions for classes the ported Slack-style layout emits that the
+   copied atmosphor/app/views CSS does not carry. Structural layout (lc, lc__, lc-row,
+   lc-rail, rail-sec, pres, react, chip, etc.) is ALREADY styled by app/styles/views.css +
+   atmosphor.css (real atmos-react reference classes) — this file only fills genuine gaps:
+   (1) the Discord-style markdown renderer (markdown.js) — its `lc-` inline/block classes
+   had no CSS anywhere in the ported app; (2) the @mention highlight row state. Token-only,
+   matches the Atmosphor system (var(--token) — no raw hex/px colors). Namespaced to `.lc`. */
+
+/* ── markdown (rendered inside .lc__mtext by components/livechat/markdown.js) ───────── */
+.lc-p { margin: 0; }
+.lc-p + .lc-p { margin-top: 4px; }
+.lc-emoji { display: inline-block; font-size: 1.3em; line-height: 1; vertical-align: -0.12em; }
+.lc__mtext strong { font-weight: 700; color: var(--text-strong); }
+.lc__mtext em { font-style: italic; }
+.lc__mtext del { text-decoration: line-through; opacity: .8; }
+.lc-underline { text-decoration: underline; }
+.lc-code {
+  background: var(--fill-2); border: 1px solid var(--hairline); border-radius: var(--r-xs);
+  padding: 1px 4px; font-family: var(--mono); font-size: var(--t-xs);
+}
+.lc-codeblock {
+  background: var(--fill-2); border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  padding: 8px 12px; margin: 4px 0; overflow-x: auto;
+}
+.lc-codeblock code { font-family: var(--mono); font-size: var(--t-xs); white-space: pre; color: var(--text); }
+.lc-quote { border-left: 3px solid var(--frame); padding: 0 0 0 12px; margin: 2px 0; color: var(--text-2); }
+.lc-h1 { font-size: var(--t-lg); font-weight: 700; margin: 4px 0; color: var(--text-strong); }
+.lc-h2 { font-size: var(--t-body); font-weight: 700; margin: 4px 0; color: var(--text-strong); }
+.lc-h3 { font-size: var(--t-sm); font-weight: 700; margin: 4px 0; color: var(--text-strong); }
+.lc-ul { margin: 2px 0 2px 18px; }
+.lc-link { color: var(--accent); text-decoration: none; cursor: pointer; }
+.lc-link:hover { text-decoration: underline; }
+.lc-mention {
+  background: var(--accent-weak); color: var(--accent); border-radius: var(--r-xs);
+  padding: 0 3px; font-weight: 600; cursor: pointer;
+}
+.lc-mention:hover { background: var(--accent); color: var(--on-accent); }
+.lc-spoiler { background: var(--text-3); color: transparent; border-radius: var(--r-xs); padding: 0 3px; cursor: pointer; }
+.lc-spoiler--shown { background: var(--fill-2); color: inherit; }
+
+/* ── @mention highlight row state (MessageItem.js `lc__msg--mention`) ───────────────── */
+.lc__msg--mention { background: var(--accent-weak); box-shadow: inset 2px 0 0 var(--accent); }
+.lc__msg--mention:hover { background: var(--accent-weak); }

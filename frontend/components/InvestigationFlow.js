@@ -1,11 +1,35 @@
 'use client';
 
+/* ───────────────────────────────────────────────────────────────
+   InvestigationFlow — ONE woven answer.
+
+   The RJR prose is the spine; the matching report visuals are
+   embedded INLINE at their natural anchor (the impact numbers +
+   charts where the prose talks about impact; the actions after the
+   verdict; the exhaustive detail behind one quiet "full breakdown").
+   It STREAMS: each woven visual fades in the moment its preceding
+   prose segment finishes typing. Reduced-motion → no animation.
+
+   Reuses the same atmosphor/atmos-ui idiom as ReportView.js +
+   SectionBlock.js + InvestigationAnswer.js (utility classes + inline
+   `var(--s-*)` rhythm) so the woven prose reads identically to the
+   standalone case-file view. Only the two effects with no existing
+   utility (the visual rise-in reveal + the streaming caret) live in
+   the small scoped InvestigationFlow.css alongside this file.
+
+   ROBUST BY DESIGN: a real LLM answer's structure varies, so every
+   field is guarded and there is a no-anchor fallback (full prose →
+   kpis + impact → breakdown). It never crashes and always weaves at
+   least the headline numbers + the impact chart.
+   ─────────────────────────────────────────────────────────────── */
 
 import { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 
 import { tokenizeProse, splitParagraphs } from '@/lib/parseCaseFile';
 import SectionBlock from './report/SectionBlock';
+import Icon from '@/components/atmos-ui/Icon';
+import './InvestigationFlow.css';
 
 /* ── The block-kind → renderer REGISTRY (mirrors ReportView's). Charts
    pull in recharts, so lazy-load them — the prose paints first. ── */
@@ -22,7 +46,7 @@ import CoverageStrip from './report/blocks/CoverageStrip';
 const ChartBlock = dynamic(() => import('./report/blocks/ChartBlock'), {
   ssr: false,
   loading: () => (
-    <div  data-kind="chart"><span >chart</span></div>
+    <div className="skel" style={{ height: 160, width: '100%' }} data-kind="chart" />
   ),
 });
 
@@ -96,13 +120,14 @@ function segmentCaseFile(text) {
 const IMPACT_RE = /impact|measured|revenue|cost|\$|churn|failed|affected/i;
 const HAPPENED_RE = /what happened|timeline|sequence|signal|began|deploy|started|first/i;
 
+/* ── One woven prose segment (reuses InvestigationAnswer's `.msg__answer` /
+   `.cite` / `.h3` styling so prose here reads identically). ── */
 function CiteChip({ id, citations, onOpenCitation }) {
   const meta = citations?.[id];
   const clickable = !!(meta?.node_id && onOpenCitation);
-  const kind = id.startsWith('E') ? 'telemetry' : 'fact';
   return (
     <span
-      
+      className="cite"
       onClick={clickable ? () => onOpenCitation(meta) : undefined}
       onKeyDown={clickable ? (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenCitation(meta); }
@@ -119,11 +144,11 @@ function CiteChip({ id, citations, onOpenCitation }) {
 function RichParagraph({ text, citations, onOpenCitation }) {
   const tokens = tokenizeProse(text);
   return (
-    <p >
+    <p className="msg__answer" style={{ marginBottom: 10 }}>
       {tokens.map((tok, i) => {
         if (tok.kind === 'text') return <span key={i}>{tok.value}</span>;
         if (tok.kind === 'bold') return <strong key={i}>{tok.value}</strong>;
-        if (tok.kind === 'when') return <time key={i} >{tok.value}</time>;
+        if (tok.kind === 'when') return <time key={i} className="mono faint" style={{ fontSize: 'var(--t-2xs, 10px)' }}>{tok.value}</time>;
         if (tok.kind === 'cite') {
           return <CiteChip key={i} id={tok.id} citations={citations} onOpenCitation={onOpenCitation} />;
         }
@@ -141,31 +166,36 @@ function ProseSegment({ seg, visibleText, citations, onOpenCitation }) {
   ));
 
   if (seg.key === 'lead') {
-    return <div >{body}</div>;
+    return <div>{body}</div>;
   }
   if (seg.key === 'verdict') {
     return (
-      <section >
-        <h2 >{seg.title}</h2>
-        <div >{body}</div>
+      <section style={{ marginTop: 'var(--s-6)' }}>
+        <h2 className="h3" style={{ fontWeight: 500 }}>{seg.title}</h2>
+        <div style={{ marginTop: 'var(--s-2)' }}>{body}</div>
       </section>
     );
   }
   return (
-    <section >
-      <h2 >{seg.title}</h2>
-      <div >{body}</div>
+    <section style={{ marginTop: 'var(--s-6)' }}>
+      <h2 className="h3" style={{ fontWeight: 500 }}>{seg.title}</h2>
+      <div style={{ marginTop: 'var(--s-2)' }}>{body}</div>
     </section>
   );
 }
 
+/* ── A woven visual cluster: one or more REAL report sections rendered
+   open (forceOpen, no accordion). It only MOUNTS once `revealed` is true
+   (streaming → the moment its segment finishes typing; history → from the
+   start), and plays ONE calm rise on mount via CSS animation (no rAF, no
+   transition-from-class race — robust). Reduced-motion → no animation. ── */
 function WovenVisual({ sections, registry, onOpenCitation, reduceMotion, staggerIndex }) {
   if (!sections.length) return null;
   const delay = reduceMotion ? 0 : Math.min(staggerIndex * STAGGER_MS, STAGGER_CAP_MS);
   return (
     <div
-      
-      
+      className={`iflow-visual${reduceMotion ? ' iflow-visual--still' : ' iflow-visual--rise'}`}
+      style={!reduceMotion ? { animationDelay: `${delay}ms`, marginTop: 'var(--s-6)' } : { marginTop: 'var(--s-6)' }}
     >
       {sections.map((section, i) => (
         <SectionBlock
@@ -196,7 +226,7 @@ function FullBreakdown({ sections, registry, onOpenCitation }) {
             onOpenCitation={onOpenCitation}
             onAction={() => {}}
             index={i}
-            
+            style={{ animationDelay: `${delay}ms` }}
           />
         );
       })}
@@ -204,20 +234,41 @@ function FullBreakdown({ sections, registry, onOpenCitation }) {
   );
 }
 
+/* The single quiet "Show the full breakdown" disclosure (mirrors
+   ReportView's appendix toggle styling exactly). */
 function BreakdownToggle({ children }) {
   const [open, setOpen] = useState(false);
   return (
-    <div >
+    <div style={{ marginTop: 'var(--s-6)' }}>
       <button
         type="button"
-        
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 'var(--s-2)',
+          background: 'none',
+          border: 0,
+          padding: 0,
+          cursor: 'pointer',
+          fontSize: 'var(--t-xs)',
+          fontWeight: 500,
+          color: 'var(--ink-3)',
+        }}
       >
-        <></>
+        <Icon
+          name="chevRight"
+          size={13}
+          style={{
+            transform: open ? 'rotate(90deg)' : 'none',
+            transition: 'transform var(--dur-1, .12s) var(--ease-out, ease)',
+            color: 'var(--ink-4)',
+          }}
+        />
         <span>{open ? 'Hide the full breakdown' : 'Show the full breakdown'}</span>
       </button>
-      {open && <div >{children}</div>}
+      {open && <div style={{ marginTop: 'var(--s-4)' }}>{children}</div>}
     </div>
   );
 }
@@ -350,22 +401,24 @@ export default function InvestigationFlow({
   }, [fullProse, byId, allSections]);
 
   if (!fullProse && !allSections.length) {
-    return <div >No answer to display.</div>;
+    return <div className="muted" style={{ fontSize: 'var(--t-sm)', padding: 'var(--s-4) 0' }}>No answer to display.</div>;
   }
 
+  // A visual cluster reveals once its anchoring segment has finished typing
+  // (in history / reduced-motion it's revealed from the start).
   const segDone = (seg) => !typing || typedLen >= (seg?.end ?? 0);
 
   let visualOrder = 0;
 
   return (
-    <div >
+    <div className={`iflow${typing ? ' iflow--streaming' : ''}`}>
       {plan.woven.map(({ seg, visuals }, i) => {
         const visibleText = typing ? typedProse.slice(seg.start, Math.min(seg.end, typedLen)) : seg.text;
         const revealVisuals = segDone(seg);
         const idx = visualOrder;
         if (visuals.length) visualOrder += 1;
         return (
-          <div  key={`${seg.key}-${i}`}>
+          <div className="iflow-seg" key={`${seg.key}-${i}`} style={i > 0 ? { marginTop: 'var(--s-6)' } : undefined}>
             <ProseSegment
               seg={seg}
               visibleText={visibleText}
@@ -386,7 +439,7 @@ export default function InvestigationFlow({
       })}
 
       {/* Streaming caret while the prose is still typing. */}
-      {typing && typedLen < fullProse.length && <span  />}
+      {typing && typedLen < fullProse.length && <span className="iflow-cursor" />}
 
       {/* The full breakdown only mounts once the prose has fully typed. */}
       {(!typing || typedLen >= fullProse.length) && (
@@ -396,8 +449,6 @@ export default function InvestigationFlow({
           onOpenCitation={onOpenCitation}
         />
       )}
-
-      <></>
     </div>
   );
 }

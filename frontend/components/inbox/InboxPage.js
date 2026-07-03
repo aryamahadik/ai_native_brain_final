@@ -10,8 +10,9 @@ import * as livechatApi from '@/lib/livechatApi';
 import {
   SubnavShell, SubnavGroup, SubItem,
   Button, Avatar, BrandLogo, Gauge, Spark,
-  EmptyState, Skeleton, Icon,
+  EmptyState, Skeleton, Icon, Textarea,
 } from '@/components/atmos-ui';
+import './inbox.css';
 
 // ── taxonomy (keep in sync with backend `kind` values) ───────────────────────
 const MEETING_KINDS = new Set([
@@ -184,15 +185,14 @@ function MentionHero({ n, reply, onReplyChange, onReplySend, replyBusy }) {
         </div>
         <p className="nquote__body">{quote}</p>
       </div>
-      <div className="nreply">
-        <textarea
-          className="nreply__input"
+      <div className="col gap2 inbox-reply">
+        <Textarea
           rows={3}
           placeholder="Write a reply…"
           value={reply}
           onChange={(e) => onReplyChange(e.target.value)}
         />
-        <Button variant="accent" pill icon="share" disabled={!reply.trim() || replyBusy} onClick={onReplySend}>
+        <Button variant="accent" pill icon="share" disabled={!reply.trim() || replyBusy} onClick={onReplySend} style={{ alignSelf: 'flex-start' }}>
           {replyBusy ? 'Sending…' : 'Send reply'}
         </Button>
       </div>
@@ -611,33 +611,33 @@ export default function InboxPage({
 
   return (
     <div className="split inbox-split">
-      <div className="inbox-list-col">
-        <SubnavShell sub="NOTIFICATIONS" title="Inbox">
-          <SubnavGroup>Views</SubnavGroup>
-          {VIEW_FILTERS.map((f) => (
-            <SubItem
-              key={f.id}
-              icon={f.icon}
-              label={f.label}
-              badge={f.id === 'all' ? counts.all : counts.unread}
-              badgeAccent={f.accent && counts.unread > 0}
-              active={filter === f.id}
-              onClick={() => { setFilter(f.id); setSelId(null); }}
-            />
-          ))}
-          <SubnavGroup>Categories</SubnavGroup>
-          {CAT_FILTERS.map((f) => (
-            <SubItem
-              key={f.id}
-              icon={f.icon}
-              label={f.label}
-              badge={counts[f.id] || 0}
-              active={filter === f.id}
-              onClick={() => { setFilter(f.id); setSelId(null); }}
-            />
-          ))}
-        </SubnavShell>
+      <SubnavShell sub="NOTIFICATIONS" title="Inbox">
+        <SubnavGroup>Views</SubnavGroup>
+        {VIEW_FILTERS.map((f) => (
+          <SubItem
+            key={f.id}
+            icon={f.icon}
+            label={f.label}
+            badge={f.id === 'all' ? counts.all : counts.unread}
+            badgeAccent={f.accent && counts.unread > 0}
+            active={filter === f.id}
+            onClick={() => { setFilter(f.id); setSelId(null); }}
+          />
+        ))}
+        <SubnavGroup>Categories</SubnavGroup>
+        {CAT_FILTERS.map((f) => (
+          <SubItem
+            key={f.id}
+            icon={f.icon}
+            label={f.label}
+            badge={counts[f.id] || 0}
+            active={filter === f.id}
+            onClick={() => { setFilter(f.id); setSelId(null); }}
+          />
+        ))}
+      </SubnavShell>
 
+      <div className="inbox-list-col">
         <div className="inbox-list-col__head row between">
           <div className="col gap1">
             <span className="eyebrow">{folderLabel.toUpperCase()}</span>

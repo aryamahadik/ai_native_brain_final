@@ -1,0 +1,119 @@
+/* ============================================================================
+   PAGES — Notion-grade document editor styles (ui-port design system)
+
+   The Pages section's chrome is already styled by the SHARED design system that
+   the ui-port copies verbatim into app/styles/*:
+     · left rail / tree      → .subnav, .subnav__*, .doctree__item (views.css)
+     · document scaffold      → .doc, .doc__row, .doc__handle, .doc__icon,
+                                 .doc__quote, .doc__toggle, .doc__divider,
+                                 .callout, .doc__cols                (views.css)
+     · menus / popovers       → .menu, .menu__item, .menu__sep …     (atmosphor)
+     · tables / chips / modal → .tbl, .chip, .scrim, .modal          (atmosphor)
+     · controls (buttons…)    → .btn, .search, atmos-ui components    (app.css)
+
+   This file owns ONLY the Pages-specific surfaces the shared sheets don't cover
+   — chiefly the contentEditable block "islands" the block editor emits, the
+   multi-column drag layout, and a couple of popover sizing/positioning hooks —
+   plus premium polish for the writing experience. Everything is token-driven
+   and works in both dark + light. Scoped to Pages selectors so nothing else in
+   the app is affected.
+   ============================================================================ */
+
+/* ── the contentEditable text island every text block renders (EditableText) ──
+   Without this the islands are invisible/uneditable-looking: no caret, no
+   placeholder, wrong line-height — which is why the section read as "gone"
+   once the stripped CSS removed it. */
+.doc-editable {
+  outline: none;
+  min-height: 1.7em;
+  line-height: 1.75;
+  font-size: var(--t-lg);
+  color: var(--text);
+  caret-color: var(--accent);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  cursor: text;
+  transition: color var(--d1);
+}
+
+/* placeholder — the block's data-ph value (e.g. "Type '/' for commands…"),
+   shown only while the block is empty. Numbered-list items pass their "1."
+   marker in as data-ph, so this doubles as the ghost number. */
+.doc-editable:empty::before {
+  content: attr(data-ph);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+/* accent-tinted selection inside the document */
+.doc-editable::selection { background: var(--accent-weak); }
+.doc-editable ::selection { background: var(--accent-weak); }
+
+/* inline marks produced by the selection toolbar (bold / italic / code) and by
+   pasted/rendered rich text — harmless no-ops if the block stores plain text */
+.doc-editable strong,
+.doc-editable b { font-weight: 600; color: var(--text-strong); }
+.doc-editable em,
+.doc-editable i { font-style: italic; }
+.doc-editable a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.doc-editable code {
+  font-family: var(--mono);
+  font-size: .9em;
+  background: var(--fill);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* per-block-type typography — the island is a plain div tagged data-btype by
+   its block's own type (views.css only styles literal h1/h2 tags, which the
+   editor doesn't use). Kept a touch smaller than the 32px page title (.h1). */
+.doc-editable[data-btype="heading_1"] { font-size: 28px; font-weight: 600; letter-spacing: -.02em;  line-height: 1.25; margin: 18px 0 2px; color: var(--text-strong); }
+.doc-editable[data-btype="heading_2"] { font-size: 22px; font-weight: 600; letter-spacing: -.015em; line-height: 1.3;  margin: 14px 0 2px; color: var(--text-strong); }
+.doc-editable[data-btype="heading_3"] { font-size: 18px; font-weight: 600;                          line-height: 1.35; margin: 10px 0 2px; color: var(--text-strong); }
+.doc-editable[data-btype="quote"]     { color: var(--text); }
+.doc-editable[data-btype="code"]      { font-family: var(--mono); font-size: var(--t-sm); line-height: 1.6; }
+
+/* callout body sits inside .callout (slightly smaller than plain body text) */
+.callout .doc-editable,
+.doc-editable[data-btype="callout"] { font-size: var(--t-body); line-height: 1.6; }
+
+/* the big page-title input renders with .h1 (sized by the design system) —
+   only its empty placeholder needs a token colour */
+.doc .h1::placeholder { color: var(--text-3); }
+
+/* native to-do checkbox in the document picks up the accent */
+.doc input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+
+/* ── multi-column drag layout (BlockRow groups: a .pg-row of .pg-col stacks) ──
+   The single-column row also carries .row (flex) from the design system; these
+   rules add the column stacking, gap, and a graceful stack on narrow widths. */
+.pg-row { width: 100%; }
+.pg-row--cols { display: flex; align-items: flex-start; gap: 18px; }
+.pg-col { display: flex; flex-direction: column; min-width: 0; }
+.pg-colitem { position: relative; }
+.pg-colitem + .pg-colitem { margin-top: 1px; }
+
+/* narrow screens: columns stack (matches the doc's own 880px break in views.css) */
+@media (max-width: 880px) {
+  .pg-row--cols { flex-direction: column; gap: 8px; }
+}
+
+/* ── floating menus: reuse the design-system .menu look; add only a sensible
+   width so the context / new-page / page-AI popovers don't collapse ── */
+.pg-new-menu,
+.pg-pageai-menu { min-width: 200px; }
+.pg-ctx { min-width: 210px; }
+
+/* ── the "add an initiative" rail-picker popover (wraps .menu.menu--search) ── */
+.piv-railpick { width: 284px; max-height: 344px; }
+.piv-railpick .menu__list { max-height: 280px; }
+
+/* ── database modal backdrop — the block already inline-styles this; declared
+   here too so it survives even if the inline style is ever dropped ── */
+.modal-scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 1200; }

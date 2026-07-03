@@ -1,0 +1,55 @@
+/* InvestigationFlow — the two effects with no existing atmosphor utility
+   equivalent: the woven-visual rise-in reveal, and the streaming caret.
+   Everything else (rhythm, prose, section chrome) rides on the shared
+   utility classes (.msg__answer/.cite/.h3/.muted/...) + inline var(--s-*)
+   spacing, matching ReportView.js / SectionBlock.js / InvestigationAnswer.js.
+   Legacy tokens (--dur-3/--ease-out/--ink-3/...) resolve via the compat
+   shim in app/styles/additions.css. */
+
+.iflow {
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+}
+
+/* ── Reveal: each cluster MOUNTS the moment its segment finishes
+   (streaming) or on first paint (history) and plays ONE calm rise — the
+   same settle the report uses, so the woven visual "builds" in place.
+   animation-delay (set inline) staggers history. Reduced motion → none. ── */
+.iflow-visual--rise {
+  animation: iflow-rise var(--dur-3) var(--ease-out) both;
+  will-change: opacity, transform;
+}
+.iflow-visual--still {
+  animation: none;
+}
+
+@keyframes iflow-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iflow-visual--rise { animation: none; }
+}
+
+/* Streaming caret while the prose is still typing — a quiet blinking bar
+   matching the accent, inline with the last visible glyph. */
+.iflow-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: iflow-blink 1s step-end infinite;
+}
+
+@keyframes iflow-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iflow-cursor { animation: none; opacity: .6; }
+}

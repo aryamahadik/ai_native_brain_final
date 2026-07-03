@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import './ChatMarkdown.css';
 
 // Premium markdown renderer for chat answers: full GFM (tables, lists, task lists,
 // strikethrough, autolinks) + soft line breaks preserved (so a data lookup's single-newline
@@ -102,16 +103,16 @@ function normalize(md) {
 
 function RecordRow({ rec }) {
   return (
-    <span >
-      <span  >
-        {rec.integration}<span >/{rec.stream}</span>
+    <span className="cw-rec">
+      <span className="cw-rec-badge" style={{ '--ih': intHue(rec.integration) }}>
+        {rec.integration}<span className="cw-rec-stream">/{rec.stream}</span>
       </span>
-      <span >
-        <span >{rec.title || ''}</span>
+      <span className="cw-rec-main">
+        <span className="cw-rec-title">{rec.title || ''}</span>
         {(rec.id || rec.date) && (
-          <span >
-            {rec.id ? <code >{rec.id}</code> : null}
-            {rec.date ? <span >{rec.date}</span> : null}
+          <span className="cw-rec-meta">
+            {rec.id ? <code className="cw-rec-id">{rec.id}</code> : null}
+            {rec.date ? <span className="cw-rec-date">{rec.date}</span> : null}
           </span>
         )}
       </span>
@@ -129,15 +130,15 @@ function CopyButton({ value }) {
     } catch { /* clipboard blocked — ignore */ }
   };
   return (
-    <button type="button"  onClick={copy} aria-label="Copy code">
+    <button type="button" className="cw-code-copy" onClick={copy} aria-label="Copy code">
       {copied ? (
         <>
-          <></>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m20 6-11 11-5-5" /></svg>
           Copied
         </>
       ) : (
         <>
-          <></>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
           Copy
         </>
       )}
@@ -148,15 +149,15 @@ function CopyButton({ value }) {
 function CodeBlock({ language, value, theme, highlight }) {
   const lang = (language || '').toLowerCase();
   return (
-    <div >
-      <div >
-        <span >{lang || 'text'}</span>
+    <div className="cw-code">
+      <div className="cw-code-head">
+        <span className="cw-code-lang">{lang || 'text'}</span>
         <CopyButton value={value} />
       </div>
       {highlight ? (
         <SyntaxHighlighter
           language={lang || 'text'}
-          
+          style={theme === 'light' ? oneLight : oneDark}
           PreTag="div"
           customStyle={{ margin: 0, padding: '14px 16px', background: 'transparent', fontSize: '12.5px', lineHeight: 1.65, overflowX: 'auto' }}
           codeTagProps={{ style: { fontFamily: 'var(--font-mono)', fontSize: '12.5px' } }}
@@ -164,7 +165,7 @@ function CodeBlock({ language, value, theme, highlight }) {
           {value}
         </SyntaxHighlighter>
       ) : (
-        <pre ><code>{value}</code></pre>
+        <pre className="cw-code-plain"><code>{value}</code></pre>
       )}
     </div>
   );
@@ -188,13 +189,14 @@ function CitationChip({ nums, cites }) {
   const primary = items[0];
   const extra = items.length - 1;
   return (
-    <a  href={primary.url} target="_blank" rel="noopener noreferrer"
+    <a className="cw-cite" href={primary.url} target="_blank" rel="noopener noreferrer"
        title={primary.title || primary.url}>
       {primary.favicon
-        ? <></>
-        : <span  />}
-      <span >{siteName(primary)}</span>
-      {extra > 0 ? <span >+{extra}</span> : null}
+        ? <img className="cw-cite-fav" src={primary.favicon} alt="" loading="lazy"
+               onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+        : <span className="cw-cite-dot" />}
+      <span className="cw-cite-name">{siteName(primary)}</span>
+      {extra > 0 ? <span className="cw-cite-more">+{extra}</span> : null}
     </a>
   );
 }
@@ -253,18 +255,18 @@ function buildComponents(theme, highlight, cites) {
       return <CodeBlock language={match ? match[1] : ''} value={value} theme={theme} highlight={highlight} />;
     },
     code({ children, ...rest }) {
-      return <code  {...rest}>{children}</code>;
+      return <code className="cw-icode" {...rest}>{children}</code>;
     },
     a({ children, ...rest }) {
-      return <a {...rest} target="_blank" rel="noopener noreferrer" >{children}</a>;
+      return <a {...rest} target="_blank" rel="noopener noreferrer" className="cw-md-link">{children}</a>;
     },
     table({ children, ...rest }) {
-      return <div ><table {...rest}>{children}</table></div>;
+      return <div className="cw-md-tablewrap"><table {...rest}>{children}</table></div>;
     },
     // a list item that is a "<integration>/<stream> … (id) · date" record → render as a premium row
     li({ children, node, ...rest }) {
       const rec = parseRecord(flattenText(children));
-      if (rec) return <li  {...rest}><RecordRow rec={rec} /></li>;
+      if (rec) return <li className="cw-li-rec" {...rest}><RecordRow rec={rec} /></li>;
       return <li {...rest}>{ci(children, 'li')}</li>;
     },
   };
@@ -287,7 +289,7 @@ function ChatMarkdown({ text, theme, streaming, citations }) {
   const components = useMemo(() => buildComponents(theme, !streaming, citations), [theme, streaming, citations]);
   const md = useMemo(() => normalize(stripLeak(text || '')), [text]);
   return (
-    <div >
+    <div className="cw-md">
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={components}>
         {md}
       </ReactMarkdown>

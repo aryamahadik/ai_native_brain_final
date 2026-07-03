@@ -173,7 +173,7 @@ function Spinner() { return <Icon name="refresh" size={13} className="spin" />; 
 function Kpi({ label, value, sub, accent, onClick, loading }) {
   return (
     <KPI
-      className="kpi"
+      className="kpi--link"
       label={<>{label} <Icon name="arrowR" size={11} /></>}
       accent={accent}
       value={loading ? <Skeleton width={72} height={26} /> : value}

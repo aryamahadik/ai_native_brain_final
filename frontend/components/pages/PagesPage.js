@@ -18,6 +18,7 @@ import EmojiPicker from './EmojiPicker';
 import Dropdown from '@/components/ui/Dropdown';
 import { Button, IconButton, Icon, Search, Spinner, EmptyState } from '@/components/atmos-ui';
 import { PAGE_TEMPLATES } from './pageTemplates';
+import './pages.css';
 
 // A portaled popover that positions itself against an anchor rect and ALWAYS stays in the viewport:
 // it opens below the anchor by default, but FLIPS above when there's no room below (e.g. the
@@ -383,7 +384,7 @@ export default function PagesPage({ onNavigate }) {
   const rootItems = childrenOf(null).filter((p) => p.id !== transcriptId && p.id !== initiativesId);   // tree minus the pinned folders
 
   return (
-    <>
+    <div className="split" style={{ flex: 1, minHeight: 0 }}>
       <aside className="subnav">
         <div className="subnav__head">
           <div className="subnav__title">
@@ -491,6 +492,6 @@ export default function PagesPage({ onNavigate }) {
           <InitRailPicker onPick={addInitiativePage} busyId={initBusy} />
         </Floating>
       ) : null}
-    </>
+    </div>
   );
 }

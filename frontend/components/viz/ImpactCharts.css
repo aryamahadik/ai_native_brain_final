@@ -1,0 +1,59 @@
+/* ImpactCharts - KPI row + chart grid for the investigation impact tab.
+   Restored from the pre-strip InvestigationViz.css (Cohere-era rules),
+   scoped to just this component's classes. Tokens resolve via the
+   legacy-token compat shim in app/styles/additions.css. */
+
+.iviz-charts { width: 100%; }
+
+.iviz-kpi-row {
+  display: flex;
+  gap: var(--s-8);
+  margin-bottom: var(--s-6);
+  padding-bottom: var(--s-5);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.iviz-kpi b {
+  display: block;
+  font-size: 28px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.iviz-kpi span {
+  font-size: var(--t-2xs);
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-top: var(--s-1);
+  display: block;
+}
+
+.iviz-kpi--bad b { color: var(--danger); }
+
+.iviz-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s-6) var(--s-8);
+}
+
+.iviz-chart-panel { padding: 0; border: none; background: transparent; }
+.iviz-chart-panel--wide { grid-column: 1 / -1; }
+
+.iviz-chart-title {
+  font-size: var(--t-2xs);
+  font-weight: 600;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: var(--s-3);
+}
+
+@media (max-width: 640px) {
+  .iviz-kpi-row { gap: var(--s-5); }
+  .iviz-kpi b { font-size: 22px; }
+}

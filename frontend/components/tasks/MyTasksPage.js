@@ -3,7 +3,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMyTasks } from '@/lib/actApi';
+import { teamApi } from '@/lib/teamApi';
 import { FLOW_META, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate } from '@/components/act/util';
+import CreateTaskModal from '@/components/tasks/CreateTaskModal';
 import {
   SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Avatar, Icon,
   Spinner, Button, EmptyState, useMenu,
@@ -47,6 +49,8 @@ export default function MyTasksPage({ onOpenTask }) {
   const [group, setGroup] = useState('phase');
   const [f, setF] = useState({ ini: '', type: '', pri: '', metric: '' });
   const [q, setQ] = useState('');
+  const [members, setMembers] = useState([]);
+  const [createOpen, setCreateOpen] = useState(false);
   const openMenu = useMenu();
 
   const load = useCallback(async () => {
@@ -68,6 +72,12 @@ export default function MyTasksPage({ onOpenTask }) {
     window.addEventListener('focus', h);
     return () => window.removeEventListener('focus', h);
   }, [load]);
+  // workspace members → the "New task" assignee picker (best-effort; empty = unassigned only)
+  useEffect(() => {
+    let live = true;
+    teamApi.get().then((t) => { if (live) setMembers(t?.members || []); }).catch(() => { if (live) setMembers([]); });
+    return () => { live = false; };
+  }, []);
 
   const me = (data && data.me) || {};
   const pool = useMemo(() => (data && data.tasks) || [], [data]);
@@ -285,7 +295,7 @@ export default function MyTasksPage({ onOpenTask }) {
   const iniFilterActive = f.ini;
 
   return (
-    <div className="detail" style={{ display: 'flex', minHeight: 0, flex: 1 }}>
+    <div className="split" style={{ flexDirection: 'row', minHeight: 0, flex: 1 }}>
       {/* left rail — contextual subnav, by initiative */}
       <SubnavShell sub="MINE" title={`${(me.name || 'My').split(' ')[0]}’s tasks`}>
         <SubnavGroup>By initiative</SubnavGroup>
@@ -352,6 +362,7 @@ export default function MyTasksPage({ onOpenTask }) {
                   {anyFilter ? <button type="button" className="actx-fbtn actx-fbtn--clear" onClick={() => { setF({ ini: '', type: '', pri: '', metric: '' }); setQ(''); }}><Icon name="x" size={11} />Clear</button> : null}
                 </div>
                 <Search className="actx-search" placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
+                <Button size="sm" variant="accent" icon="plus" onClick={() => setCreateOpen(true)}>New task</Button>
               </div>
 
               <div className="actx-kpis">
@@ -372,6 +383,15 @@ export default function MyTasksPage({ onOpenTask }) {
           </div>
         </div>
       </div>
+
+      <CreateTaskModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        iniList={iniList}
+        members={members}
+        defaultIni={f.ini}
+        onCreated={() => load()}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState, useMemo, useCallback } from 'react';
+import './MeasureSpark.css';
 
 export default function MeasureSpark({
   values,
@@ -53,19 +54,28 @@ export default function MeasureSpark({
   return (
     <div
       ref={ref}
-      
+      className={`lx-spark${hover ? ' lx-spark--on' : ''}`}
       onMouseMove={onMove}
       onMouseLeave={() => setHover(null)}
     >
-      <></>
+      <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+        <polyline
+          points={pts}
+          fill="none"
+          stroke={color}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
       {hover && (
         <>
-          <span   />
+          <span className="lx-spark-cross" style={{ left: `${hover.left}%` }} />
           <span
-            
-            
+            className="lx-spark-dot"
+            style={{ left: `${hover.left}%`, top: `${hover.top}%`, background: color }}
           />
-          <span  >
+          <span className="lx-spark-tip" style={{ left: `${hover.left}%`, top: `${hover.top}%` }}>
             <b>{hover.v}</b><span>{hover.l}</span>
           </span>
         </>

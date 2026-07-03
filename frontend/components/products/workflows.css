@@ -1,0 +1,190 @@
+/* ============================================================================
+   WORKFLOWS EDITOR — scoped styles for WorkflowsEditor.js (`.wfm-*` list/state
+   editor + `.wfm-fd__*` flow-diagram SVG). Mapped from the WorkflowBuilder
+   pattern in the component catalog (`.wfm-*` list/states, `.wfc-*` node canvas)
+   onto the ACTUAL class names this component emits — token-only, no raw hex/px
+   colors. Mounted from Settings → Workspace → Workflows.
+   ========================================================================== */
+
+.wfm{ display:flex; flex-direction:column; }
+
+/* ── Row card — one workflow (name · type · state count · actions) ────────── */
+.wfm-card{
+  border:1px solid var(--hairline);
+  border-radius:var(--r-lg);
+  padding:16px 18px;
+  background:var(--over);
+  box-shadow:var(--shadow-sm);
+}
+.wfm-card + .wfm-card{ margin-top:0; }
+
+.wfm-card__icon{
+  width:30px; height:30px; flex:none;
+  display:flex; align-items:center; justify-content:center;
+  background:var(--fill); color:var(--text-2);
+  border-radius:var(--r-sm);
+}
+
+/* Inline-editable workflow name */
+.wfm-name-input{
+  border:1px solid transparent;
+  background:transparent;
+  font:inherit; font-size:var(--t-body);
+  letter-spacing:-0.01em;
+  color:var(--text-strong);
+  outline:0;
+  padding:3px 6px;
+  border-radius:var(--r-xs);
+  width:170px;
+  min-width:0;
+}
+.wfm-name-input:hover{ border-color:var(--border); }
+.wfm-name-input:focus{ border-color:var(--frame); background:var(--bg); }
+
+/* ── States row (chips with a kind-dot + inline-edit name + remove) ───────── */
+.wfm-states{
+  display:flex; align-items:center; flex-wrap:wrap;
+  gap:6px;
+  margin-top:14px;
+  padding-top:14px;
+  border-top:1px solid var(--hairline);
+}
+
+.wfm-state{
+  display:inline-flex; align-items:center; gap:6px;
+  padding:4px 6px 4px 8px;
+  border:1px solid var(--border);
+  border-radius:var(--r-pill);
+  background:var(--fill);
+}
+
+.wfm-state__dotwrap{ position:relative; display:inline-flex; }
+
+.wfm-state__dot{
+  width:9px; height:9px; flex:none;
+  border-radius:99px;
+  border:0; padding:0;
+  background:var(--wfm-cat, var(--accent));
+  cursor:pointer;
+}
+.wfm-state__dot--sm{ width:8px; height:8px; }
+
+.wfm-state__menu{
+  position:absolute; top:calc(100% + 6px); left:0; z-index:var(--z-drop);
+  display:flex; flex-direction:column;
+  min-width:120px;
+  padding:4px;
+  background:var(--over);
+  border:1px solid var(--border);
+  border-radius:var(--r-sm);
+  box-shadow:var(--shadow-pop);
+}
+.wfm-state__menuitem{
+  display:flex; align-items:center; gap:8px;
+  border:0; background:transparent;
+  font:inherit; font-size:var(--t-xs);
+  color:var(--text);
+  padding:6px 8px;
+  border-radius:var(--r-xs);
+  cursor:pointer;
+  text-align:left;
+}
+.wfm-state__menuitem:hover{ background:var(--fill); color:var(--text-strong); }
+
+.wfm-state__input{
+  border:0; background:transparent;
+  font:inherit; font-size:var(--t-xs);
+  color:var(--text);
+  outline:0;
+  min-width:4ch;
+}
+
+.wfm-state__x{
+  display:inline-flex; align-items:center; justify-content:center;
+  border:0; background:transparent;
+  color:var(--text-3);
+  padding:2px;
+  border-radius:var(--r-xs);
+  cursor:pointer;
+  flex:none;
+}
+.wfm-state__x:hover{ color:var(--danger); }
+
+.wfm-state__add{
+  display:inline-flex; align-items:center; gap:4px;
+  border:1px dashed var(--frame);
+  background:transparent;
+  color:var(--text-3);
+  font:inherit; font-size:var(--t-xs);
+  padding:6px 10px;
+  border-radius:var(--r-pill);
+  cursor:pointer;
+}
+.wfm-state__add:hover{ color:var(--text); border-color:var(--text-3); }
+
+/* ── Flow diagram (SVG rank layout — bezier links + node rects) ───────────── */
+.wfm-fd{
+  overflow-x:auto;
+  padding:12px 2px 4px;
+  border-top:1px solid var(--hairline);
+}
+.wfm-fd__link{
+  fill:none;
+  stroke:var(--text-3);
+  stroke-width:1.6;
+}
+.wfm-fd__arrow{ fill:var(--text-3); }
+.wfm-fd__node{
+  fill:var(--fill);
+  stroke:var(--wfm-cat, var(--accent));
+  stroke-width:1.4;
+}
+.wfm-fd__label{
+  font:500 10.5px/1 var(--sans);
+  fill:var(--text-strong);
+}
+
+/* ── Node canvas (WorkflowBuilder catalog pattern — reserved for a future
+   drag-to-connect editor; scoped here so the class family is ready/consistent
+   with `.wfm-*` if/when a canvas view is added) ───────────────────────────── */
+.wfc-canvas{
+  position:relative;
+  margin-top:14px;
+  border:1px solid var(--hairline);
+  border-radius:var(--r);
+  background-color:var(--bg-elev);
+  background-image:radial-gradient(var(--hairline) 1px, transparent 1px);
+  background-size:18px 18px;
+  background-position:9px 9px;
+  overflow:auto;
+  min-height:200px;
+}
+.wfc-node{
+  position:absolute;
+  display:flex; align-items:center; gap:8px;
+  padding:0 10px;
+  background:var(--over);
+  border:1px solid var(--border);
+  border-radius:var(--r-sm);
+  box-shadow:var(--shadow-sm);
+  cursor:grab;
+  user-select:none;
+}
+.wfc-node:hover{ border-color:var(--text-3); box-shadow:var(--shadow); }
+.wfc-node__dot{ width:10px; height:10px; border-radius:99px; border:0; padding:0; flex:none; }
+.wfc-node__name{
+  border:0; background:transparent;
+  font:inherit; font-size:12.5px;
+  color:var(--text-strong);
+  outline:0; width:100%; min-width:0;
+}
+.wfc-port{
+  position:absolute; top:50%;
+  width:12px; height:12px;
+  border-radius:99px;
+  background:var(--bg);
+  border:1.5px solid var(--text-3);
+  transform:translateY(-50%);
+}
+.wfc-port--in{ left:-7px; }
+.wfc-port--out{ right:-7px; background:var(--accent); border-color:var(--accent); cursor:crosshair; }

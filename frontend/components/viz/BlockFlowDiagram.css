@@ -1,0 +1,167 @@
+/* Block/flow diagram (pipeline walkthrough) — horizontal HTML cards.
+   Restored from the pre-strip InvestigationViz.css (COHERE-era rules), scoped
+   to just this component. Tokens resolve via the legacy bridge in
+   app/styles/additions.css (--ink-3/--pearl/--font-mono/--dur-3/... → atmosphor). */
+
+@keyframes iviz-reveal {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+.iviz-flow-stage { width: 100%; }
+
+.iviz-flow-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  padding: var(--s-2) 0 var(--s-3);
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.iviz-flow-track {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+  min-height: 200px;
+  width: max-content;
+  min-width: 100%;
+  padding: var(--s-2) var(--s-1);
+}
+
+.iviz-flow-step {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.iviz-flow-connector {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 0 var(--s-1);
+}
+
+.iviz-flow-connector-line {
+  display: block;
+  width: 100%;
+  height: 2px;
+  background: var(--hairline-strong);
+  border-radius: 2px;
+  transition: background var(--dur-1) var(--ease);
+}
+
+.iviz-flow-connector--on .iviz-flow-connector-line {
+  background: var(--accent);
+}
+
+.iviz-flow-connector-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-4);
+  white-space: nowrap;
+}
+
+.iviz-flow-connector--on .iviz-flow-connector-label { color: var(--accent); }
+
+.iviz-flow-connector-arrow {
+  font-size: 16px;
+  line-height: 1;
+  color: var(--ink-4);
+}
+
+.iviz-flow-connector--on .iviz-flow-connector-arrow { color: var(--accent); }
+
+.iviz-flow-node {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 220px;
+  min-height: 148px;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--pearl);
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+
+.iviz-flow-node::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--flow-accent, var(--accent));
+}
+
+.iviz-flow-node:hover {
+  border-color: var(--hairline-strong);
+  transform: translateY(-1px);
+}
+
+.iviz-flow-node--on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.iviz-flow-node:focus-visible { outline: none; box-shadow: var(--ring); }
+
+.iviz-flow-node-ref {
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.iviz-flow-node-int {
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-4);
+}
+
+.iviz-flow-node-title {
+  font-size: var(--t-sm);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.iviz-flow-node-time {
+  margin-top: auto;
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  color: var(--ink-3);
+  font-feature-settings: 'tnum';
+}
+
+@media (max-width: 640px) {
+  .iviz-flow-node { width: 190px; min-height: 132px; }
+  .iviz-flow-connector { width: 52px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iviz-flow-step { animation: none !important; }
+}

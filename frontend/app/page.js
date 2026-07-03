@@ -338,43 +338,54 @@ export default function App() {
     return () => { alive = false; clearInterval(t); window.removeEventListener('focus', onFocus); };
   }, [activeWorkspaceId]);
 
-  const shell = (content) => (
-    <div >
-      <MasterPanel
-        activeSection={activeSection}
-        onSectionChange={setActiveSection}
-        reviewCount={inboxCount}
-        workspaces={workspaces}
-        activeWorkspaceId={activeWorkspaceId}
-        user={session?.user}
-        onSwitchWorkspace={onSwitchWorkspace}
-        onAddWorkspace={() => setShowAddWorkspace(true)}
-        onDeleteWorkspace={onDeleteWorkspace}
-        onLeaveWorkspace={onLeaveWorkspace}
-        onLogout={onLogout}
-        onOpenAccount={() => openSettings('profile')}
-        hiddenSections={hiddenSections}
-      />
-      <div >
-        {/* Products owns its full-height layout (catalog rail + its own command bar), so the
-            global TopBar is suppressed there to render the section pixel-faithfully. */}
-        {activeSection !== 'products' && <TopBar />}
-        {/* keyed by workspace so a switch remounts the section → it re-fetches that workspace's data */}
-        <div  key={activeWorkspaceId || 'none'} >
-          {/* ChatWorkspace stays MOUNTED across section switches: a live investigation / streaming turn
-              keeps running in the background and is still visible (with its progress) when the user
-              returns to chat. Hidden via display:none (NOT unmounted) when another section is active.
-              It still remounts on a WORKSPACE switch (this wrapper's key changes). */}
-          {entered && canChat && (
-            <div >
-              <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
-            </div>
-          )}
-          {(activeSection !== 'chat' || !canChat) && content}
-        </div>
+  // Sections that render their OWN full-height layout (their own `.main` + `.view` + header/command
+  // bar). They must be mounted DIRECTLY under `.app` — nesting them inside the shell's `.main`/`.view`
+  // double-nests the columns and drops their content below the shell (the bug the user saw on Products
+  // & Initiatives). Every other ("bare") section renders into the shell's `.view`.
+  const SELF_LAYOUT = new Set(['products', 'initiatives', 'integrations', 'launches', 'help', 'pages']);
+  const shell = (content) => {
+    const self = SELF_LAYOUT.has(activeSection);
+    const onChat = activeSection === 'chat' && canChat;
+    return (
+      <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'}>
+        <MasterPanel
+          activeSection={activeSection}
+          onSectionChange={setActiveSection}
+          reviewCount={inboxCount}
+          workspaces={workspaces}
+          activeWorkspaceId={activeWorkspaceId}
+          user={session?.user}
+          onSwitchWorkspace={onSwitchWorkspace}
+          onAddWorkspace={() => setShowAddWorkspace(true)}
+          onDeleteWorkspace={onDeleteWorkspace}
+          onLeaveWorkspace={onLeaveWorkspace}
+          onLogout={onLogout}
+          onOpenAccount={() => openSettings('profile')}
+          hiddenSections={hiddenSections}
+        />
+        {/* Shell main = TopBar + the single scrolling view. It ALWAYS mounts ChatWorkspace (hidden via
+            display:none off-chat, so a live investigation/stream survives section switches) plus every
+            "bare" section. When a self-layout section owns the column it is display:none'd — which KEEPS
+            the chat keep-alive mounted (display:none does not unmount) without taking a flex slot. */}
+        <main className="main" style={self ? { display: 'none' } : undefined}>
+          {!self && <TopBar />}
+          <div className="view" key={activeWorkspaceId || 'none'}>
+            {entered && canChat && (
+              <div style={{ display: onChat ? 'contents' : 'none' }}>
+                <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
+              </div>
+            )}
+            {!self && !onChat && content}
+          </div>
+        </main>
+        {/* Self-layout sections render their own `.main` as a direct child of `.app` (their own header
+            takes the place of the global TopBar). Keyed by workspace so a switch remounts + refetches. */}
+        {self && (
+          <div key={activeWorkspaceId || 'none'} style={{ display: 'contents' }}>{content}</div>
+        )}
       </div>
-    </div>
-  );
+    );
+  };
 
   // ── Built pages (only when a workspace is entered) ──
   let content = null;

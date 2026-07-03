@@ -1,0 +1,120 @@
+/* Data · Validation graph — scoped clustered-SVG viz (ValidationGraph.js).
+   Faithful to the reference GraphShell (atmos-react data/Graph.tsx): a hairline
+   canvas with a soft accent radial glow, backbone edges in --accent, spoke edges
+   in --hairline, a floating legend pill. Token-only; namespaced to .data-valgraph-*.
+   The section CSS for these classes was stripped in the CSS pass, so it lives here. */
+
+.data-valgraph-shell {
+  position: relative;
+  margin-top: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
+    var(--bg-elev);
+}
+
+.data-valgraph-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(var(--vh100) - 320px);
+  min-height: 360px;
+}
+
+/* ---- edges ---- */
+.data-valgraph-edge {
+  stroke: var(--hairline);
+  stroke-width: 1.2;
+}
+.data-valgraph-edge--backbone {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-opacity: 0.5;
+}
+.data-valgraph-edge--active {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-opacity: 1;
+}
+
+/* ---- nodes ---- */
+.data-valgraph-node {
+  transition: opacity 0.18s ease;
+}
+.data-valgraph-node--dim {
+  opacity: 0.3;
+}
+.data-valgraph-node--focus circle {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+
+.data-valgraph-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--canvas);
+}
+.data-valgraph-glyph-ic {
+  display: block;
+}
+
+.data-valgraph-label {
+  font-family: var(--mono);
+  font-size: 9px;
+  fill: var(--text-2);
+  pointer-events: none;
+}
+
+/* ---- legend pill ---- */
+.data-valgraph-legend {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  border: 1px solid var(--hairline);
+}
+.data-valgraph-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-micro);
+  color: var(--text-2);
+}
+.data-valgraph-legend-ic {
+  display: block;
+}
+.data-valgraph-legend-caption {
+  font-family: var(--mono);
+  font-size: var(--t-micro);
+  color: var(--text-3);
+}
+
+/* ---- empty state ---- */
+.data-valgraph-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 60px 12px;
+  text-align: center;
+  color: var(--text-2);
+}
+.data-valgraph-empty-ico {
+  width: 22px;
+  height: 22px;
+  color: var(--ink-3);
+  margin-bottom: 4px;
+}
+.data-valgraph-empty-hint {
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}

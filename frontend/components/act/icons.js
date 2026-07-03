@@ -31,7 +31,11 @@ const P = {
 export function Ic({ k, size = 16, fill = false, style, className }) {
   const d = P[k] || P.dot;
   return (
-    <></>
+    <svg width={size} height={size} viewBox="0 0 24 24" className={className} style={style} aria-hidden="true"
+      fill={fill ? 'currentColor' : 'none'} stroke={fill ? 'none' : 'currentColor'}
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d={d} />
+    </svg>
   );
 }
 

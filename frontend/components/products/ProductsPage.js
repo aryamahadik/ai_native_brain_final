@@ -36,7 +36,7 @@ import { Avatar as RealAvatar } from '@/lib/avatars';
 import {
   Button, IconButton, Select, Field, Input, Textarea, Search,
   SubnavShell, SubnavGroup, SubItem, Tabs, Breadcrumb,
-  EmptyState, Skeleton, Icon,
+  EmptyState, Skeleton, Icon, BrandLogo,
 } from '@/components/atmos-ui';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — order = the ladder.
@@ -63,13 +63,6 @@ const INTEGRATIONS = [
   { slug: 'teams', name: 'Microsoft Teams' }, { slug: 'gdrive', name: 'Google Drive' },
 ];
 const INT_NAME = Object.fromEntries(INTEGRATIONS.map((i) => [i.slug, i.name]));
-const BRAND_ICON = {
-  amplitude: 'amplitude-icon', stripe: 'stripe', github: 'github-icon', gitlab: 'gitlab',
-  notion: 'notion-icon', linear: 'linear-icon', sentry: 'sentry-icon', jira: 'jira',
-  confluence: 'confluence', zendesk: 'zendesk-icon', posthog: 'posthog-icon', mixpanel: 'mixpanel',
-  datadog: 'datadog', slack: 'slack-icon', figma: 'figma', intercom: 'intercom-icon',
-  gdrive: 'google-drive', teams: 'microsoft-teams',
-};
 
 const SWATCHES = ['#1863dc', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
 const HEALTH = {
@@ -88,29 +81,6 @@ const fmtSig = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 const roleLabel = (r) => (r ? r.charAt(0).toUpperCase() + r.slice(1) : 'Member');
 const confPct = (it) => (it.confidence_pct != null ? it.confidence_pct : Math.round((it.confidence || 0) * 100));
 const healthOf = (p) => HEALTH[p.health] || HEALTH.healthy;
-
-function Logo({ slug, name, size = 22 }) {
-  const [bad, setBad] = useState(false);
-  const icon = BRAND_ICON[slug];
-  if (!icon || bad) {
-    return (
-      <span className="brand-fallback" style={{ width: size, height: size, fontSize: size * 0.55 }}>
-        {(name || slug || '?')[0]?.toUpperCase()}
-      </span>
-    );
-  }
-  return (
-    <span className="brand-ico" style={{ width: size, height: size }}>
-      <img
-        src={`https://api.iconify.design/logos:${icon}.svg`}
-        alt={name || slug}
-        width={size}
-        height={size}
-        onError={() => setBad(true)}
-      />
-    </span>
-  );
-}
 
 function Avatar({ name, avatar, size = 24 }) {
   return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name} style={{ borderRadius: '50%' }} />;
@@ -366,7 +336,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
   );
 
   return (
-    <div className="main">
+    <div className="split" style={{ flex: 1, minHeight: 0 }}>
       {rail}
       <div className="view">
         <div className="view__pad view__pad--wide">
@@ -716,7 +686,7 @@ function SourcesPane({ product, onNavigate }) {
         ) : entries.map(([slug, stv]) => (
           <div className="set-row" key={slug}>
             <div className="row gap3" style={{ minWidth: 0 }}>
-              <span style={{ flex: 'none' }}><Logo slug={slug} name={INT_NAME[slug]} size={20} /></span>
+              <span style={{ flex: 'none' }}><BrandLogo name={INT_NAME[slug] || slug} size={20} /></span>
               <div className="col gap1" style={{ minWidth: 0 }}>
                 <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{INT_NAME[slug] || slug}</span>
                 <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{stv === 'enabled' ? 'Feeding signals' : 'Paused'}</span>

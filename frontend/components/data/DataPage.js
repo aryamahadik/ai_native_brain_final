@@ -7,7 +7,7 @@ import DataSubnav from './DataSubnav';
 import DataBrandLogo from './DataBrandLogo';
 import StewardAvatar from './StewardAvatar';
 import {
-  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState,
+  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState, SegmentedControl,
 } from '@/components/atmos-ui';
 
 const DataGraphView = dynamic(() => import('./DataGraphView'), {
@@ -334,18 +334,17 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
 
           <div className="filterbar">
             {sectionTab === 'nodes' && (
-              <span className="tabs tabs--seg" role="tablist" aria-label="View mode">
-                <button type="button" role="tab" aria-selected={view === 'table'}
-                  className={`tab ${view === 'table' ? 'tab--active' : ''}`}
-                  onClick={() => setView('table')}>
-                  <Icon name="grid" size={13} /> Table
-                </button>
-                <button type="button" role="tab" aria-selected={view === 'graph'}
-                  className={`tab ${view === 'graph' ? 'tab--active' : ''}`}
-                  onClick={() => setView('graph')}>
-                  <Icon name="share" size={13} /> Validation graph
-                </button>
-              </span>
+              <SegmentedControl
+                box
+                aria-label="View mode"
+                value={view}
+                onChange={setView}
+                style={{ marginRight: 2 }}
+                options={[
+                  { value: 'table', label: <><Icon name="grid" size={13} /> Table</> },
+                  { value: 'graph', label: <><Icon name="share" size={13} /> Validation graph</> },
+                ]}
+              />
             )}
 
             <div className="search grow" style={{ maxWidth: 300, position: 'relative' }}>

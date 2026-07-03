@@ -57,31 +57,13 @@ export default function IdentityGrid({ kind = 'avatar', value, seed, onSelect, t
                 key={id}
                 type="button"
                 className={`idg-tile${on ? ' idg-tile--on' : ''}${auto ? ' idg-tile--auto' : ''}`}
-                style={{
-                  padding: 4,
-                  border: `1.5px solid ${on ? 'var(--accent)' : auto ? 'var(--accent-line)' : 'var(--border)'}`,
-                  borderRadius: 'var(--r)',
-                  background: on ? 'var(--accent-weak)' : 'var(--over)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  position: 'relative',
-                  transition: 'border-color var(--d1), background var(--d1)',
-                }}
                 aria-pressed={on}
                 onClick={() => onSelect?.(id)}
                 title={id}
               >
                 <Render id={id} size={tile} />
                 {on && (
-                  <span
-                    style={{
-                      position: 'absolute', top: 3, right: 3, width: 16, height: 16,
-                      borderRadius: '50%', background: 'var(--accent)', color: 'var(--on-accent)',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}
-                  >
+                  <span className="idg-tile__check">
                     <Icon name="check" size={10} />
                   </span>
                 )}

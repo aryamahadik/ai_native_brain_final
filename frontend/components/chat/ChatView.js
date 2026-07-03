@@ -13,7 +13,8 @@ import { VizPanel } from '@/components/InvestigationViz';
 // only markup + which components render). The whole view is scoped under `.atmos-ui` (see the root
 // <div> in ChatWorkspace), and discrete presentational surfaces (avatar, file badges, icon buttons,
 // primary CTA, empty-state, eyebrows, mono instruments) compose from atmos-ui.
-import { IconButton, Icon } from '@/components/atmos-ui';
+import { IconButton, Icon, BrandLogo } from '@/components/atmos-ui';
+import { getCatalog } from '@/lib/integrationsApi';
 
 function fmtThought(ms) {
   const s = Math.max(1, Math.round((ms || 0) / 1000));
@@ -730,6 +731,112 @@ function AnswerWithCharts({ text, result, theme }) {
 
 // Render a STRUCTURED dashboard spec (the model just provides data — KPIs/bars/table — and the frontend
 // guarantees a polished, themed result). Far more reliable than asking the model to author HTML.
+// The design system re-declared INSIDE the sandboxed widget iframe. The frame runs at an opaque
+// "null" origin (sandbox="allow-scripts", no allow-same-origin) so it CANNOT inherit the app's tokens
+// or stylesheets — every model-authored dashboard would render unstyled without this. Tokens track the
+// Atmosphor palette (one orange accent) and switch on the iframe's data-theme, so widgets look on-brand
+// in both light and dark. (Ported from the pre-strip WIDGET_TOKENS_CSS; retuned to Atmosphor.)
+const WIDGET_TOKENS_CSS = `
+:root{
+  --accent:#ff6300;--accent-bright:#ff7d29;--accent-weak:rgba(255,99,0,.12);--accent-line:rgba(255,99,0,.28);
+  --success:#2f8e5e;--success-weak:rgba(47,142,94,.12);--warning:#b5781d;--warning-weak:rgba(181,120,29,.14);
+  --danger:#c0432f;--danger-weak:rgba(192,67,47,.12);--info:#ff6300;--info-weak:rgba(255,99,0,.12);
+  --canvas:#ffffff;--pearl:#f7f6f5;--sunken:#efece8;--raised:#ffffff;
+  --hairline:rgba(34,23,11,.09);--hairline-2:#d4d0ca;
+  --ink:#292929;--ink-2:#6c665e;--ink-3:#9a948c;
+  --r-sm:6px;--r-md:8px;--r-lg:10px;--r-pill:9999px;
+  --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:24px;--s-6:32px;
+  --t-h1:17px;--t-h2:14px;--t-lg:13px;--t-md:12.5px;--t-sm:12px;--t-xs:10.5px;
+  --grad:linear-gradient(90deg,var(--accent),var(--accent-bright));
+  --shadow:0 1px 2px rgba(0,0,0,.04);
+  --font:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+}
+[data-theme="dark"]{
+  --accent:#ff7a33;--accent-bright:#ff9152;--accent-weak:rgba(255,122,51,.16);--accent-line:rgba(255,122,51,.34);
+  --success:#4cae7a;--success-weak:rgba(76,174,122,.16);--warning:#dbab57;--warning-weak:rgba(219,171,87,.16);
+  --danger:#e06a55;--danger-weak:rgba(224,106,85,.16);--info:#ff7a33;--info-weak:rgba(255,122,51,.16);
+  --canvas:#100f0e;--pearl:#1c1a17;--sunken:#262320;--raised:#1f1d1a;
+  --hairline:rgba(255,247,235,.07);--hairline-2:#403a33;
+  --ink:#e4ded4;--ink-2:#a59e92;--ink-3:#767066;
+  --shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{background:var(--canvas);color:var(--ink);font-family:var(--font);font-size:var(--t-md);line-height:1.55;-webkit-font-smoothing:antialiased;}
+body{padding:12px;}
+.dash{max-width:620px;margin:0 auto;display:flex;flex-direction:column;gap:var(--s-3);}
+.dash-head{display:flex;flex-direction:column;gap:2px;}
+.dash-title,h1{font-size:var(--t-h1);font-weight:640;color:var(--ink);letter-spacing:-.015em;}
+.dash-sub{font-size:var(--t-md);color:var(--ink-2);}
+h2{font-size:var(--t-h2);font-weight:660;color:var(--ink);letter-spacing:-.01em;}
+h3{font-size:var(--t-lg);font-weight:640;color:var(--ink);}
+p{color:var(--ink-2);} .muted{color:var(--ink-2);} small,.tiny{color:var(--ink-3);font-size:var(--t-xs);}
+a{color:var(--accent);text-decoration:none;} b,strong{color:var(--ink);font-weight:660;}
+.section-title{font-family:var(--mono);font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);font-weight:400;margin-bottom:var(--s-2);}
+/* KPI tiles */
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:var(--s-2);}
+.kpi{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);padding:var(--s-3);box-shadow:none;display:flex;flex-direction:column;gap:2px;}
+.kpi-label{font-size:var(--t-xs);color:var(--ink-3);text-transform:uppercase;letter-spacing:.04em;font-weight:660;}
+.kpi-num{font-size:19px;font-weight:680;color:var(--ink);line-height:1.05;letter-spacing:-.02em;font-variant-numeric:tabular-nums;}
+.kpi-sub{font-size:var(--t-xs);color:var(--ink-3);}
+.kpi.accent .kpi-num{color:var(--accent);} .kpi.ok .kpi-num,.pos{color:var(--success);} .kpi.bad .kpi-num,.neg{color:var(--danger);}
+/* Horizontal bars */
+.bars{display:flex;flex-direction:column;gap:var(--s-2);}
+.bar-row{display:grid;grid-template-columns:minmax(70px,120px) 1fr auto;align-items:center;gap:var(--s-3);font-size:var(--t-sm);}
+.bar-row .lbl{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.bar-track{height:6px;background:var(--sunken);border-radius:var(--r-sm);overflow:hidden;}
+.bar-fill{height:100%;background:var(--grad);border-radius:var(--r-sm);min-width:3px;}
+.bar-fill.ok{background:var(--success);} .bar-fill.bad{background:var(--danger);} .bar-fill.warn{background:var(--warning);}
+.bar-row .val{color:var(--ink);font-weight:680;font-variant-numeric:tabular-nums;min-width:36px;text-align:right;}
+/* Card */
+.card{background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);padding:var(--s-3);box-shadow:none;}
+/* Table */
+.tbl{width:100%;border-collapse:collapse;font-size:var(--t-sm);background:var(--pearl);border:1px solid var(--hairline);border-radius:var(--r-sm);overflow:hidden;box-shadow:none;}
+.tbl th{text-align:left;padding:5px 9px;background:var(--sunken);color:var(--ink-3);font-weight:660;font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.03em;border-bottom:1px solid var(--hairline);}
+.tbl td{padding:5px 9px;color:var(--ink);border-bottom:1px solid var(--hairline);vertical-align:top;}
+.tbl tr:last-child td{border-bottom:0;} .tbl tbody tr:hover td{background:var(--accent-weak);}
+.tbl .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:640;}
+/* Pills / tags */
+.pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:var(--r-pill);font-size:var(--t-xs);font-weight:680;color:var(--ink-2);background:var(--sunken);border:1px solid var(--hairline);}
+.pill.ok{color:var(--success);background:var(--success-weak);border-color:transparent;}
+.pill.bad{color:var(--danger);background:var(--danger-weak);border-color:transparent;}
+.pill.warn{color:var(--warning);background:var(--warning-weak);border-color:transparent;}
+.pill.info{color:var(--info);background:var(--info-weak);border-color:transparent;}
+/* layout helpers */
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--s-3);}
+.row{display:flex;gap:var(--s-3);align-items:center;flex-wrap:wrap;}
+.between{display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);}
+[data-prompt]{cursor:pointer;transition:opacity .12s;} [data-prompt]:hover{opacity:.82;}
+svg{max-width:100%;height:auto;} code{font-family:var(--mono);font-size:.92em;}
+/* DEFENSIVE base — bare elements the model emits WITHOUT classes still look clean + readable */
+table{width:100%;border-collapse:collapse;font-size:var(--t-sm);}
+table th{text-align:left;padding:8px 12px;color:var(--ink-2);border-bottom:1px solid var(--hairline);font-weight:680;}
+table td{padding:8px 12px;color:var(--ink);border-bottom:1px solid var(--hairline);}
+ul,ol{padding-left:20px;color:var(--ink-2);} li{margin:3px 0;}
+hr{border:0;border-top:1px solid var(--hairline);margin:var(--s-3) 0;}
+/* DONUT ring (single ratio): style="--p:76" sets the fill % */
+.ring{--p:0;--c:var(--accent);width:104px;height:104px;border-radius:50%;display:grid;place-items:center;
+  background:conic-gradient(var(--c) calc(var(--p)*1%),var(--sunken) 0);}
+.ring .hole{width:76px;height:76px;border-radius:50%;background:var(--pearl);display:grid;place-items:center;
+  flex-direction:column;text-align:center;font-size:var(--t-h2);font-weight:740;color:var(--ink);font-variant-numeric:tabular-nums;}
+.ring.ok{--c:var(--success);} .ring.bad{--c:var(--danger);} .ring.warn{--c:var(--warning);} .ring.info{--c:var(--info);}
+/* LEGEND */
+.legend{display:flex;flex-wrap:wrap;gap:var(--s-4);font-size:var(--t-xs);color:var(--ink-2);}
+.legend-item{display:inline-flex;align-items:center;gap:6px;}
+.dot{width:9px;height:9px;border-radius:3px;background:var(--accent);display:inline-block;flex:none;}
+.dot.ok{background:var(--success);} .dot.bad{background:var(--danger);} .dot.warn{background:var(--warning);} .dot.info{background:var(--info);}
+/* DELTA chip */
+.delta{font-size:var(--t-xs);font-weight:720;display:inline-flex;align-items:center;gap:2px;}
+.delta.up{color:var(--success);} .delta.down{color:var(--danger);}
+/* full-width PROGRESS bar */
+.prog{height:8px;background:var(--sunken);border-radius:var(--r-sm);overflow:hidden;}
+.prog>span{display:block;height:100%;background:var(--grad);border-radius:var(--r-sm);}
+.prog>span.ok{background:var(--success);} .prog>span.bad{background:var(--danger);}
+/* STACKED bar (a single 100%-width row split into segments): style="width:..;background:.." per seg */
+.stack{display:flex;height:14px;border-radius:var(--r-sm);overflow:hidden;background:var(--sunken);}
+.stack>i{display:block;height:100%;}
+`;
+
 function specToHtml(spec) {
   if (!spec || typeof spec !== 'object') return '';
   const esc = (s) => String(s == null ? '' : s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -757,7 +864,7 @@ function specToHtml(spec) {
     h += '<div class="card"><div class="bars">';
     for (const b of spec.bars) {
       const pct = Math.max(2, Math.round(((Number(b.value) || 0) / max) * 100));
-      h += `<div class="bar-row"><span class="lbl">${esc(b.label)}</span><div class="bar-track"><div class="bar-fill${tone(b.tone, ['ok', 'bad', 'warn'])}"></div></div><span class="val">${esc(b.value)}</span></div>`;
+      h += `<div class="bar-row"><span class="lbl">${esc(b.label)}</span><div class="bar-track"><div class="bar-fill${tone(b.tone, ['ok', 'bad', 'warn'])}" style="width:${pct}%"></div></div><span class="val">${esc(b.value)}</span></div>`;
     }
     h += '</div></div>';
   }
@@ -798,6 +905,7 @@ function buildWidgetSrcDoc(widget, theme) {
     + "script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
   return `<!doctype html><html data-theme="${theme === 'light' ? 'light' : 'dark'}"><head>`
     + `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">`
+    + `<style>${WIDGET_TOKENS_CSS}</style>`
     + `</head><body>${inner}`
     + `<script>(function(){`
     + `window.sendPrompt=function(t){try{parent.postMessage({__atmosWidget:1,type:'sendPrompt',text:String(t==null?'':t)},'*');}catch(e){}};`
@@ -1077,7 +1185,82 @@ function ToolChip({ icon, label, onClear }) {
   );
 }
 
-export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, userName, onElicitAnswered, onInvestigateProduct, onGenerateInitiative }) {
+// ── Persistent right-hand CONTEXT rail (ported from atmos-react chat/page.tsx <Rail/>) ─────────────
+// Always-visible aside (`.split__rail`) with collapsible sections. CONNECTED SOURCES is wired to REAL
+// data (getCatalog() — the workspace's connected integrations), not the reference mock. SUGGESTED
+// FOLLOW-UPS reuses the STARTERS prompts and prefills the composer. Collapse hides it via the
+// `.chat.rail-collapsed .split__rail` rule (views.css).
+function RailSection({ title, chip, children }) {
+  return (
+    <details className="rail-sec" open>
+      <summary className="rail-sec__h">
+        <span className="rail-sec__hl">
+          <span className="rail-sec__caret"><Icon name="chevDown" size={13} /></span>
+          <span className="eyebrow">{title}</span>
+        </span>
+        {chip}
+      </summary>
+      <div className="rail-sec__body">{children}</div>
+    </details>
+  );
+}
+
+function ContextRail({ onCollapse, onAsk }) {
+  const [sources, setSources] = useState(null);   // real connected integrations, or null while loading
+  useEffect(() => {
+    let live = true;
+    getCatalog()
+      .then((c) => {
+        if (!live) return;
+        const all = (c && c.integrations) || [];
+        setSources(all.filter((i) => i.has_credentials || i.status === 'connected'));
+      })
+      .catch(() => { if (live) setSources([]); });
+    return () => { live = false; };
+  }, []);
+  const list = sources || [];
+  return (
+    <aside className="split__rail" id="chatrail" aria-label="Context">
+      <div className="rail-top">
+        <span className="eyebrow">Context</span>
+        <IconButton size="sm" variant="ghost" title="Collapse panel" aria-label="Collapse panel" onClick={onCollapse}>
+          <Icon name="chevRight" size={15} />
+        </IconButton>
+      </div>
+
+      <RailSection title="Connected sources" chip={<span className="chip chip--mono">{list.length}</span>}>
+        {sources === null ? (
+          <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '4px' }}>Loading…</div>
+        ) : list.length === 0 ? (
+          <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '4px' }}>No sources connected yet.</div>
+        ) : list.map((s) => (
+          <div key={s.slug || s.name} className="src-row" title={s.name}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 4px', margin: '0 -4px', borderRadius: 'var(--r-sm)' }}>
+            <BrandLogo name={s.slug || s.name} size={18} />
+            <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
+            <span className="status" style={{ marginLeft: 'auto', fontSize: 9, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <span className="dot dot--success" />
+              {s.raw_count ? <span className="mono">{s.raw_count}</span> : 'live'}
+            </span>
+          </div>
+        ))}
+      </RailSection>
+
+      <RailSection title="Suggested follow-ups">
+        {STARTERS.map((s) => (
+          <button key={s.label} type="button" className="suggest__card" onClick={() => onAsk(s.prompt)}
+            style={{ marginBottom: 8, display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer' }}>
+            <span className="row gap2" style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', alignItems: 'center' }}>
+              <Icon name="arrowR" size={13} />{s.label}
+            </span>
+          </button>
+        ))}
+      </RailSection>
+    </aside>
+  );
+}
+
+export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, railCollapsed = false, onToggleRail, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, userName, onElicitAnswered, onInvestigateProduct, onGenerateInitiative }) {
   const messages = thread?.messages || [];
   // a widget click or an elicit choice feeds the SAME composer send path (just a normal chat turn)
   const sendFollowUp = useCallback((text) => {
@@ -1329,7 +1512,14 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   );
 
   return (
+    <>
     <main className="chat__main">
+      {/* when the context rail is collapsed, a reopen affordance floats top-right (views.css .rail-reopen) */}
+      {railCollapsed && onToggleRail && (
+        <IconButton size="sm" variant="ghost" className="rail-reopen" title="Show context panel" aria-label="Show context panel" onClick={onToggleRail}>
+          <Icon name="chevLeft" size={15} />
+        </IconButton>
+      )}
       <div className="topbar" style={{ position: 'sticky', top: 0, zIndex: 10 }}>
         <div className="row gap2" style={{ alignItems: 'center' }}>
           {panelCollapsed && (
@@ -1529,5 +1719,13 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       )}
       {srcPanel ? <SourcesPanel key={srcPanel.id} sources={srcPanel.sources} onClose={() => setSrcPanel(null)} /> : null}
     </main>
+    {/* Persistent context rail — a flex sibling of chat__main inside the `.chat` root (ChatWorkspace).
+        Collapse is driven by the `.chat.rail-collapsed .split__rail` rule; asking prefills the composer. */}
+    {onToggleRail ? (
+      <ContextRail
+        onCollapse={onToggleRail}
+        onAsk={(q) => { setDraft(q); requestAnimationFrame(() => taRef.current?.focus()); }} />
+    ) : null}
+    </>
   );
 }

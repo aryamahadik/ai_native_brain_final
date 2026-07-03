@@ -7,7 +7,7 @@ import { Avatar as RealAvatar } from '@/lib/avatars';
 import { openUserProfile } from '@/lib/userProfile';
 import StatusDot from '@/components/StatusDot';
 import {
-  Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs, PillFlag,
+  Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs, PillFlag, Search,
 } from '@/components/atmos-ui';
 
 const fmtDate = (iso) => {
@@ -69,6 +69,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('members');
+  const [q, setQ] = useState('');
   const [busyUser, setBusyUser] = useState(null);
   const [copied, setCopied] = useState(false);
   const [savedRole, setSavedRole] = useState('');
@@ -219,6 +220,11 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   const memberCount = members.length;
   const countByRole = members.reduce((acc, m) => { acc[m.role] = (acc[m.role] || 0) + 1; return acc; }, {});
   const roleCount = (data.roles || []).length;
+  // live-filter the roster by name / email / role (reference team/page.tsx `shown`)
+  const needle = q.trim().toLowerCase();
+  const shownMembers = needle
+    ? members.filter((m) => `${m.name || ''} ${m.email || ''} ${roleMeta[m.role]?.label || m.role || ''}`.toLowerCase().includes(needle))
+    : members;
   const seatTypes = data.seat_types || [{ key: 'chat', label: 'Max seat' }, { key: 'power', label: 'Power seat' }];
   const wsName = data.workspace?.name || 'This workspace';
 
@@ -455,6 +461,12 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                 <span className="eyebrow">Members</span>
                 <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{memberCount}</span>
               </div>
+              <Search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search members…" style={{ width: 280, marginBottom: 12 }} />
+              {shownMembers.length === 0 ? (
+                <div className="empty" style={{ padding: 32, textAlign: 'center', color: 'var(--text-3)', fontSize: 'var(--t-sm)' }}>
+                  No members match &ldquo;{q}&rdquo;.
+                </div>
+              ) : (
               <div>
                 <div className="au-list">
                   <div style={memberColStyle}>
@@ -464,7 +476,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                     <div className="faint" style={{ fontSize: 'var(--t-2xs)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Joined</div>
                     <div />
                   </div>
-                  {members.map((m) => (
+                  {shownMembers.map((m) => (
                     <div style={{ ...memberColStyle, padding: '10px 14px' }} key={m.user_id}>
                       <div className="row gap3" style={{ alignItems: 'center' }}>
                         <Avatar name={m.name} email={m.email} avatar={m.avatar} userId={m.user_id} />
@@ -510,6 +522,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                   </div>
                 )}
               </div>
+              )}
             </div>
           </>
         )}

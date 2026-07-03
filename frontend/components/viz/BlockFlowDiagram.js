@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { cleanLabel, edgeLabel, fmtTime, intColor } from './vizTheme';
+import './BlockFlowDiagram.css';
 
 function layoutOrder(blocks, edges) {
   const byId = Object.fromEntries(blocks.map((b) => [b.id, b]));
@@ -38,9 +39,9 @@ export default function BlockFlowDiagram({ blocks = [], edges = [], onSelect, se
   if (!blocks.length) return null;
 
   return (
-    <div >
-      <div >
-        <div >
+    <div className="iviz-flow-stage">
+      <div className="iviz-flow-scroll">
+        <div className="iviz-flow-track">
           {order.map((b, i) => {
             const col = intColor(b.integration);
             const on = sel === b.id;
@@ -48,28 +49,30 @@ export default function BlockFlowDiagram({ blocks = [], edges = [], onSelect, se
             return (
               <div
                 key={b.id}
-                
-                
+                className="iviz-flow-step"
+                style={{ animation: `iviz-reveal var(--dur-3) var(--ease-out) both`, animationDelay: `${Math.min(i, 8) * 45}ms` }}
               >
                 {i > 0 && (
-                  <div >
-                    <span  />
-                    {edge?.type && <span >{edgeLabel(edge.type)}</span>}
-                    <></>
+                  <div className={`iviz-flow-connector${on || sel === order[i - 1]?.id ? ' iviz-flow-connector--on' : ''}`}>
+                    <span className="iviz-flow-connector-line" />
+                    {edge?.type && <span className="iviz-flow-connector-label">{edgeLabel(edge.type)}</span>}
+                    <svg className="iviz-flow-connector-arrow ic" width="16" height="16" aria-hidden>
+                      <use href="#i-arrow-right" />
+                    </svg>
                   </div>
                 )}
                 <button
                   type="button"
-                  
-                  
+                  className={`iviz-flow-node${on ? ' iviz-flow-node--on' : ''}`}
+                  style={{ '--flow-accent': col }}
                   onMouseEnter={() => setHover(b.id)}
                   onMouseLeave={() => setHover(null)}
                   onClick={() => onSelect?.(b.id)}
                 >
-                  <span >{b.ref || '·'}</span>
-                  <span >{b.integration || b.node_type || 'record'}</span>
-                  <span >{cleanLabel(b.label)}</span>
-                  {b.time && <span >{fmtTime(b.time)}</span>}
+                  <span className="iviz-flow-node-ref">{b.ref || '·'}</span>
+                  <span className="iviz-flow-node-int">{b.integration || b.node_type || 'record'}</span>
+                  <span className="iviz-flow-node-title">{cleanLabel(b.label)}</span>
+                  {b.time && <span className="iviz-flow-node-time">{fmtTime(b.time)}</span>}
                 </button>
               </div>
             );

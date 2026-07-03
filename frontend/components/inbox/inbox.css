@@ -1,0 +1,10 @@
+/* Inbox — scoped additions only. Everything else (.inbox-split/.inbox-list-col/
+   .subnav/.nread/.nhero/.textarea/…) is real atmosphor.css/app.css/views.css —
+   see app/styles/*.css. This file exists solely for the mention reply composer,
+   which has no reference-CSS counterpart (the pre-strip original used bare
+   `.col.gap2` + the real `.textarea` class with an inline margin; this makes
+   that spacing a real, reusable, namespaced class instead of an inline style). */
+
+.inbox-reply{
+  margin-bottom:16px;
+}
