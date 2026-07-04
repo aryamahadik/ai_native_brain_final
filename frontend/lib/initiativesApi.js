@@ -244,10 +244,15 @@ export async function setMeasureStatus(iid, status) {
   return data.initiative;
 }
 // Append a reading (recompute the recipe over a window). current=true → measure [now − span, now].
-export async function takeMeasureReading(iid, { current = true, window = null } = {}) {
-  const data = await call(`/api/initiatives/${encodeURIComponent(iid)}/measure/reading`, { method: 'POST', body: { current, window } });
+// metric = a slot_id ('main'|'support_0'|'support_1'|'external') to recompute one; null → ALL slots.
+export async function takeMeasureReading(iid, { current = true, window = null, metric = null } = {}) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(iid)}/measure/reading`, { method: 'POST', body: { current, window, metric } });
   if (!data?.ok) throw new Error(data?.error || 'Could not take a reading');
-  return data;   // { ok, initiative, reading }
+  return data;   // { ok, initiative, reading, readings, errors }
+}
+// "Update the baseline" — pull fresh data + recompute EVERY tracked metric in one call.
+export async function updateBaselines(iid, { window = null } = {}) {
+  return takeMeasureReading(iid, { current: true, window, metric: null });
 }
 
 export default {
@@ -256,5 +261,5 @@ export default {
   getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, proceedDecide, removeSolution, removeSolutionSignal,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, updateInitiative, deleteInitiative,
-  lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading,
+  lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading, updateBaselines,
 };

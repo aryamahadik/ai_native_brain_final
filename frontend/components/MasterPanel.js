@@ -180,9 +180,9 @@ export default function MasterPanel({
           <span className="ws__chev"><Icon name="chevDown" size={14} /></span>
         </button>
         {wsOpen && (
-          <div className="menu" role="menu" style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, width: 'auto', zIndex: 'var(--z-modal)' }}>
-            <div className="eyebrow" style={{ padding: '9px 11px 5px' }}>Switch workspace</div>
-            <div className="menu__list" style={{ maxHeight: 260 }}>
+          <div className="menu ws-menu" role="menu" style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, width: 'auto', zIndex: 'var(--z-modal)' }}>
+            <div className="ws-menu__head">Switch workspace</div>
+            <div className="menu__list" style={{ maxHeight: 300 }}>
               {workspaces.length === 0 && (
                 <div className="faint" style={{ padding: '10px 11px' }}>No workspaces yet.</div>
               )}
@@ -197,7 +197,7 @@ export default function MasterPanel({
                     aria-checked={isActive}
                     onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
                   >
-                    <span aria-hidden="true" style={{ ...ART_BOX, width: 24, height: 24, borderRadius: 5, flex: 'none' }}>
+                    <span aria-hidden="true" className="ws-menu__tile" style={{ ...ART_BOX, width: 28, height: 28, borderRadius: 6, flex: 'none' }}>
                       <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={32} rounded={false} />
                     </span>
                     <span className="menu__item-t">

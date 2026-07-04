@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
+import AuthScene from './AuthScene';
 import authApi from '@/lib/authApi';
 import { Button, Field, Label, Input, Icon, useToast } from '@/components/atmos-ui';
 import './auth.css';
@@ -110,65 +111,46 @@ export default function AuthFlow({ onAuthed }) {
   };
 
   return (
-    <div className="row" style={{ minHeight: '100vh', alignItems: 'stretch' }}>
+    <div className="auth-wrap">
 
-      {/* ── LEFT: full-bleed dark brand panel ─────────────────────────────── */}
-      <aside
-        aria-hidden="true"
-        className="col between"
-        style={{
-          flex: '0 0 42%', minWidth: 380, background: 'var(--ink-panel)', color: 'var(--on-panel)',
-          padding: '48px 48px', position: 'relative', overflow: 'hidden',
-        }}
-      >
-        <div className="row gap2">
-          <span style={{ width: 28, height: 28, display: 'flex', alignItems: 'center' }}>
-            <span
-              className="atmosphor-mark atmosphor-mark--solo"
-              role="img" aria-label="Atmosphor"
-              style={{
-                width: 28, height: 28, display: 'inline-block', backgroundImage: 'url(/atmosphor-mark.png)',
-                backgroundSize: '158%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', filter: 'invert(1) brightness(2)',
-              }}
-            />
-          </span>
-          <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-.02em' }}>Atmos</span>
-        </div>
+      {/* ── LEFT: cinematic landscape brand panel ─────────────────────────── */}
+      <aside className="auth-brand" aria-hidden="true">
+        <AuthScene />
+        <div className="auth-brand__inner">
+          <div className="auth-brand__logo">
+            <span className="amark" role="img" aria-label="Atmosphor" />
+            <span className="auth-brand__name">Atmos</span>
+          </div>
 
-        <div>
-          <div className="eyebrow eyebrow--accent" style={{ marginBottom: 18 }}>PRECISION AI FOR INSTITUTIONS</div>
-          <h2 style={{ fontSize: 32, lineHeight: 1.12, color: 'var(--on-panel)', letterSpacing: '-.03em', fontWeight: 500 }}>
-            Delegate the repetitive work.{' '}
-            <span style={{ color: 'var(--on-panel-2)' }}>Keep the judgement.</span>
-          </h2>
-        </div>
+          <div>
+            <div className="auth-brand__eyebrow">PRECISION AI FOR INSTITUTIONS</div>
+            <h2 className="auth-brand__title">
+              Delegate the repetitive work.{' '}
+              <em>Keep the judgement.</em>
+            </h2>
+          </div>
 
-        <div className="row gap1">
-          {Array.from({ length: 9 }).map((_, i) => (
-            <span
-              key={i}
-              style={{
-                width: 6, height: 6, borderRadius: '50%',
-                background: i === 2 ? 'var(--accent)' : 'rgba(255,255,255,.18)',
-              }}
-            />
-          ))}
+          <div className="auth-brand__foot">
+            <span>Investigate 18 tools</span>
+            <span className="dot" />
+            <span>Grounded, cited answers</span>
+          </div>
         </div>
       </aside>
 
-      {/* ── RIGHT: stark white form column ────────────────────────────────── */}
-      <main className="row center" style={{ flex: 1, background: 'var(--bg)', padding: '40px 24px' }}>
-        <form onSubmit={submit} style={{ width: 340 }}>
-          <div style={{ marginBottom: 34 }}><AtmosphorLogo height={26} /></div>
+      {/* ── RIGHT: form column ────────────────────────────────────────────── */}
+      <main className="auth-form-col">
+        <form onSubmit={submit} className="auth-card">
+          <div style={{ marginBottom: 30 }}><AtmosphorLogo height={26} /></div>
 
           <header style={{ marginBottom: 24 }}>
             <div className="eyebrow eyebrow--accent" style={{ marginBottom: 8 }}>{eyebrows[mode]}</div>
-            <h1 style={{ fontSize: 26, marginBottom: 6 }}>{titles[mode]}</h1>
+            <h1 style={{ fontSize: 27, marginBottom: 7, letterSpacing: '-.02em' }}>{titles[mode]}</h1>
             <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>{subtitles[mode]}</p>
           </header>
 
           {googleEnabled && (mode === 'login' || mode === 'signup') && (
-            <div style={{ marginBottom: 18 }}>
+            <div style={{ marginBottom: 2 }}>
               <Button
                 type="button"
                 size="lg"
@@ -185,11 +167,7 @@ export default function AuthFlow({ onAuthed }) {
                 </svg>
                 <span>{googleBusy ? 'Redirecting…' : 'Continue with Google'}</span>
               </Button>
-              <div className="row gap2" style={{ margin: '16px 0' }}>
-                <span className="hairline grow" />
-                <span className="eyebrow">OR</span>
-                <span className="hairline grow" />
-              </div>
+              <div className="auth-or"><span>OR</span></div>
             </div>
           )}
 

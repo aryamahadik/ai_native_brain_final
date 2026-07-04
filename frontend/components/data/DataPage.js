@@ -528,12 +528,12 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
                   </td>
                   <td>
                     <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
-                      <span className="dot" style={{ background: ty[2] }} />{ty[1]}
+                      <Icon name={ty[3] || 'node'} size={13} style={{ color: ty[2], flex: 'none' }} />{ty[1]}
                     </span>
                   </td>
                   <td>
                     <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
-                      <span className="dot" style={{ background: st[2] }} />{st[1]}
+                      <Icon name={st[3] || 'dot'} size={13} style={{ color: st[2], flex: 'none' }} />{st[1]}
                     </span>
                   </td>
                   <td>

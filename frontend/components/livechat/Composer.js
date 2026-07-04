@@ -52,7 +52,7 @@ export default function Composer({
   // channel/DM and route a message to the wrong-context initiative.
   useEffect(() => { setTags([]); setTagModal(false); setTagQ(''); }, [convId]);
 
-  const toggleTag = (it) => setTags((t) => (t.some((x) => x.id === it.id) ? t.filter((x) => x.id !== it.id) : [...t, { id: it.id, name: it.name }]));
+  const toggleTag = (it) => setTags((t) => (t.some((x) => x.id === it.id) ? t.filter((x) => x.id !== it.id) : [...t, { id: it.id, name: it.name, human_id: it.human_id || '', stage: it.stage || it.type || 'identify' }]));
   const removeTag = (id) => setTags((t) => t.filter((x) => x.id !== id));
   const closeTagModal = () => { setTagModal(false); setTagQ(''); if (taRef.current) taRef.current.focus(); };
   const tagModalOptions = initiatives
@@ -167,7 +167,7 @@ export default function Composer({
     if (!content && !atts.length) return;
     const { mentions, mention_everyone } = computeMentions(text);
     onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
-             tagged_initiatives: tags.map((t) => ({ id: t.id, name: t.name })), reply_to: replyTo ? replyTo.id : '' });
+             tagged_initiatives: tags.map((t) => ({ id: t.id, name: t.name, human_id: t.human_id || '' })), reply_to: replyTo ? replyTo.id : '' });
     setText(''); setAtts([]); setTags([]); mentionIds.current = new Set();
     if (taRef.current) taRef.current.style.height = 'auto';
     if (onCancelReply) onCancelReply();
@@ -226,17 +226,16 @@ export default function Composer({
       )}
 
       {tags.length > 0 && (
-        <div className="row gap1 wrap" style={{ marginBottom: 6 }}>
-          <span className="faint mono" style={{ fontSize: 9, display: 'inline-flex', alignItems: 'center', gap: 3 }}><Icon name="spark" size={12} />Captured as signal</span>
+        <div className="lc-tags" style={{ marginBottom: 6 }}>
+          <span className="lc-tags__lbl"><Icon name="spark" size={11} />Captured as signal</span>
           {tags.map((t) => {
-            const stage = t.stage || 'identify';
-            const stageColor = STAGE_COLORS[String(stage).toLowerCase()] || STAGE_COLORS.identify;
+            const stageColor = STAGE_COLORS[String(t.stage || 'identify').toLowerCase()] || STAGE_COLORS.identify;
             return (
-              <span className="chip chip--accent" key={t.id}>
-                <span aria-hidden="true" style={{ color: stageColor }}><Icon name="target" size={12} /></span>
-                <span>{t.name}</span>
-                {t.stage && <span className="faint mono" style={{ fontSize: 8 }}>{t.stage}</span>}
-                <span className="chip__x" onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={12} /></span>
+              <span className="lc-tag" key={t.id} title={`${t.human_id ? t.human_id + ' · ' : ''}${t.name}`}>
+                <span className="lc-tag__ic" style={{ color: stageColor }}><Icon name="target" size={11} /></span>
+                {t.human_id && <span className="lc-tag__code">{t.human_id}</span>}
+                <span className="lc-tag__name">{t.name}</span>
+                <button className="lc-tag__x" onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={11} /></button>
               </span>
             );
           })}

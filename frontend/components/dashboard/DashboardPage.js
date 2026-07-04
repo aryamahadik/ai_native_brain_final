@@ -114,9 +114,6 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
           >
             {refreshing ? <Spinner /> : <Icon name="refresh" size={15} />}
           </IconButton>
-          <Button variant="accent" pill onClick={() => nav('initiatives')}>
-            <Icon name="plus" size={14} />New initiative
-          </Button>
         </div>
       </div>
 

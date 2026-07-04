@@ -663,7 +663,7 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
         <Field label="Product name">
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <div className="row gap3" style={{ marginTop: 12 }}>
+        <div className="row gap3" style={{ marginTop: 12, alignItems: 'flex-start' }}>
           <Field label="Owner" className="grow">
             {ownerOpts.length
               ? <Select value={owner} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner" />
@@ -674,7 +674,7 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
               options={[{ value: 'healthy', label: 'Healthy', dot: 'var(--success)' }, { value: 'at_risk', label: 'At risk', dot: 'var(--warn)' }]} />
           </Field>
         </div>
-        <div className="row gap3" style={{ marginTop: 12 }}>
+        <div className="row gap3" style={{ marginTop: 12, alignItems: 'flex-start' }}>
           <Field label="Area" className="grow">
             <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
           </Field>

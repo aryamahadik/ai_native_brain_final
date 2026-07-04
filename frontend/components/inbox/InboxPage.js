@@ -698,26 +698,18 @@ export default function InboxPage({
       </SubnavShell>
 
       <div className="inbox-list-col">
-        <div className="inbox-list-col__head row between">
-          <div className="col gap1">
-            <span className="eyebrow">{folderLabel.toUpperCase()}</span>
-            <h2 style={{ fontSize: 17 }} className="row gap2">
-              Inbox
-              {counts.unread ? <span className="ntag ntag--accent" style={{ fontSize: 'var(--t-2xs)' }}>{counts.unread}</span> : null}
-            </h2>
-          </div>
-          <Button size="sm" icon="check" disabled={!counts.unread} onClick={markAll}>Mark all read</Button>
-        </div>
-        <div className="inbox-list-col__search">
-          <span className="input input--sm row gap2" style={{ alignItems: 'center' }}>
+        {/* search sits at the very top (the old "ALL · Inbox" heading is gone); Mark-all-read rides alongside */}
+        <div className="inbox-list-col__search row gap2" style={{ alignItems: 'center' }}>
+          <span className="input input--sm row gap2" style={{ alignItems: 'center', flex: 1, minWidth: 0 }}>
             <Icon name="search" size={13} />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search inbox"
-              style={{ border: 0, background: 'none', outline: 'none', flex: 1, color: 'inherit', font: 'inherit' }}
+              style={{ border: 0, background: 'none', outline: 'none', flex: 1, minWidth: 0, color: 'inherit', font: 'inherit' }}
             />
           </span>
+          <Button size="sm" variant="ghost" icon="check" disabled={!counts.unread} onClick={markAll} title="Mark all read">Mark all read</Button>
         </div>
         <div className="inbox-list-col__scroll">
           {items === null ? (

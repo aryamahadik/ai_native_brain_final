@@ -712,32 +712,68 @@ def _write_measure(iid, measure, target):
     return get_initiative(iid, target, detail=True)
 
 
+def _freeze_baseline(m, now):
+    """The immutable baseline anchor for a metric = the value computed AT INVESTIGATION TIME (no
+    recompute, no prose re-parse). Works for internal (num/den counts) + external (count) slots."""
+    m = m if isinstance(m, dict) else {}
+    return {
+        "value": m.get("value"),
+        "value_display": m.get("value_display"),
+        "numerator_count": (m.get("numerator") or {}).get("count"),
+        "denominator_count": (m.get("denominator") or {}).get("count") if m.get("denominator") else None,
+        "delta": m.get("delta"),
+        "delta_display": m.get("delta_display"),
+        "delta_direction": m.get("delta_direction"),
+        "window": m.get("window") or {},
+        "derived_at": m.get("derived_at"),
+        "locked_at": now,
+    }
+
+
+def _metric_set_slots(tm):
+    """The list of slot metrics to lock. From tracking_metric.metric_set when present (north-star +
+    supporting + external), else the single tracking_metric as the sole 'main' slot (legacy)."""
+    mset = tm.get("metric_set") if isinstance(tm.get("metric_set"), dict) else None
+    if mset:
+        slots = [mset.get("northstar") or tm, *(mset.get("supporting") or [])]
+        if mset.get("external"):
+            slots.append(mset["external"])
+        return [s for s in slots if isinstance(s, dict) and s.get("metric_name")]
+    return [tm]
+
+
 def lock_measure(iid, target=None):
-    """Lock the derived tracking metric as the initiative's Measure baseline. The value computed
-    AT INVESTIGATION TIME is the baseline — no recompute, no prose re-parse."""
+    """Lock the derived tracking metric(s) as the initiative's Measure baseline. The value computed
+    AT INVESTIGATION TIME is each baseline. When a metric_set is present, freezes ALL slots (north-star
+    + supporting + external) into measure.metrics; measure.metric/baseline/snapshots MIRROR the main
+    slot so every legacy consumer (launches / MeasureView / recompute) keeps working untouched."""
     _require_perm()
     target = ensure_schema(target)
     it = get_initiative(iid, target, detail=True)
     if not it:
         return {"ok": False, "error": "not found"}
     tm = it.get("tracking_metric") if isinstance(it.get("tracking_metric"), dict) else {}
+    # Guard on the MAIN (north-star) metric only — a null-value supporting/external slot must not block.
     if not tm or (tm.get("value") is None and tm.get("type") != "count"):
         return {"ok": False, "error": "no derivable metric to lock"}
     now = _now()
-    baseline = {
-        "value": tm.get("value"),
-        "value_display": tm.get("value_display"),
-        "numerator_count": (tm.get("numerator") or {}).get("count"),
-        "denominator_count": (tm.get("denominator") or {}).get("count") if tm.get("denominator") else None,
-        "window": tm.get("window") or {},
-        "derived_at": tm.get("derived_at"),
-        "locked_at": now,
-    }
+    metrics = []
+    for m in _metric_set_slots(tm):
+        metrics.append({
+            "slot_id": m.get("slot_id") or "main",
+            "role": m.get("role") or "northstar",
+            "metric": m,                          # the FROZEN definition (formula + per-side recipes)
+            "baseline": _freeze_baseline(m, now),
+            "snapshots": [],
+        })
+    main = next((x for x in metrics if x["slot_id"] == "main"), metrics[0] if metrics else None)
     measure = {
         "locked": True, "locked_at": now, "status": "tracking",
-        "metric": tm,            # the FROZEN definition (formula + per-side recipes) at lock time
-        "baseline": baseline,    # the immutable anchor
-        "snapshots": [],         # the growth series (appended by readings): [{at, hour_bucket, value, ...}]
+        "metrics": metrics,                       # the SET (each slot: metric + baseline + snapshots)
+        # ── legacy MIRROR of the main slot (KEEP: launches/MeasureView/measure_recompute read these) ──
+        "metric": (main or {}).get("metric") or tm,
+        "baseline": (main or {}).get("baseline") or _freeze_baseline(tm, now),
+        "snapshots": [],
     }
     try:
         return {"ok": True, "initiative": _write_measure(iid, measure, target)}
@@ -773,9 +809,10 @@ def set_measure_status(iid, status, target=None):
         return {"ok": False, "error": str(e)}
 
 
-def add_measure_snapshot(iid, snapshot, target=None, cap=2000):
-    """Append a reading to the growth series (idempotent per `hour_bucket`: a retry/double-run
-    upserts the same bucket, never duplicates)."""
+def add_measure_snapshot(iid, snapshot, target=None, cap=2000, slot_id="main"):
+    """Append a reading to a metric slot's growth series (idempotent per (slot_id, `hour_bucket`):
+    a retry/double-run upserts the same bucket, never duplicates). slot_id='main' (default) also keeps
+    the legacy measure.snapshots mirror in sync so launches/MeasureView keep working."""
     target = ensure_schema(target)
     it = get_initiative(iid, target, detail=True)
     measure = it.get("measure") if it and isinstance(it.get("measure"), dict) else {}
@@ -783,13 +820,25 @@ def add_measure_snapshot(iid, snapshot, target=None, cap=2000):
         return {"ok": False, "error": "metric not locked"}
     if not isinstance(snapshot, dict):
         return {"ok": False, "error": "bad snapshot"}
-    snaps = [s for s in (measure.get("snapshots") or []) if isinstance(s, dict)]
+    metrics = [dict(m) for m in (measure.get("metrics") or []) if isinstance(m, dict)]
+    if not metrics:   # legacy single-metric doc → synthesize a main slot from the mirror
+        metrics = [{"slot_id": "main", "role": "northstar",
+                    "metric": measure.get("metric") or {},
+                    "baseline": measure.get("baseline") or {},
+                    "snapshots": measure.get("snapshots") or []}]
+    tgt = next((m for m in metrics if m.get("slot_id") == slot_id), None)
+    if tgt is None:
+        return {"ok": False, "error": f"no slot {slot_id}"}
+    snaps = [s for s in (tgt.get("snapshots") or []) if isinstance(s, dict)]
     bucket = snapshot.get("hour_bucket")
     if bucket:
         snaps = [s for s in snaps if s.get("hour_bucket") != bucket]
     snaps.append(snapshot)
     snaps = sorted(snaps, key=lambda s: str(s.get("at") or s.get("hour_bucket") or ""))[-cap:]
-    measure = {**measure, "snapshots": snaps}
+    tgt["snapshots"] = snaps
+    measure = {**measure, "metrics": metrics}
+    if slot_id == "main":                          # keep the legacy mirror in sync
+        measure["snapshots"] = snaps
     try:
         return {"ok": True, "initiative": _write_measure(iid, measure, target)}
     except Exception as e:

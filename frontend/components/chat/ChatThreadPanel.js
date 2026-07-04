@@ -76,12 +76,12 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
       </div>
 
       <div className="subnav__body">
-        <button type="button" className="btn btn--primary" style={{ width: '100%', justifyContent: 'flex-start', margin: '4px 4px 10px' }} onClick={onNew} title="New thread">
+        <button type="button" className="btn btn--primary" style={{ width: '100%', justifyContent: 'flex-start', margin: '2px 0 8px' }} onClick={onNew} title="New thread">
           <Icon name="plus" size={16} />
           <span>New chat</span>
         </button>
 
-        <div className="search" style={{ margin: '0 4px 10px' }}>
+        <div className="search" style={{ display: 'flex', margin: '0 0 10px' }}>
           <Icon name="search" size={13} />
           <input
             className="input"

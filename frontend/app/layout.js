@@ -13,6 +13,12 @@ export const metadata = {
 
 const themeInit = `(function(){try{var t=localStorage.getItem('theme')||'dark';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`;
 
+// Re-apply the persisted accent colour BEFORE paint (same pattern as themeInit) so a custom
+// accent survives a page reload with NO flash — the accent vars are set by JS on <html>, so
+// without this they revert to the tokens.css default until Settings mounts (the reload-reset bug).
+// Mirrors components/settings/accent.js deriveShades().
+const accentInit = `(function(){try{var h=localStorage.getItem('atmos_accent');if(!h)return;var m=/^#?([a-f\\d]{2})([a-f\\d]{2})([a-f\\d]{2})$/i.exec(h);if(!m)return;var r=parseInt(m[1],16),g=parseInt(m[2],16),b=parseInt(m[3],16);var mx=function(a,z,t){return Math.round(a+(z-a)*t);};var hx=function(n){return n.toString(16).padStart(2,'0');};var a2='#'+hx(mx(r,255,.16))+hx(mx(g,255,.16))+hx(mx(b,255,.16));var lum=(0.2126*r+0.7152*g+0.0722*b)/255;var s=document.documentElement.style;s.setProperty('--accent',h);s.setProperty('--accent-2',a2);s.setProperty('--accent-weak','rgba('+r+','+g+','+b+',.12)');s.setProperty('--accent-line','rgba('+r+','+g+','+b+',.28)');s.setProperty('--on-accent',lum>0.62?'#1a1408':'#ffffff');}catch(e){}})();`;
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en" suppressHydrationWarning>
@@ -24,6 +30,7 @@ export default function RootLayout({ children }) {
           rel="stylesheet"
         />
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
+        <script dangerouslySetInnerHTML={{ __html: accentInit }} />
       </head>
       <body>
         <IconSprite />

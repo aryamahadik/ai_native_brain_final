@@ -98,7 +98,7 @@ export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition 
               onDragLeave={(e) => { if (overCol === c && !e.currentTarget.contains(e.relatedTarget)) setOverCol(null); }}
               onDrop={() => drop(c)}>
               <div className="kcol__head">
-                <span className="kcol__ico" style={{ color: PHASE_META[ph].color, background: `color-mix(in srgb, ${PHASE_META[ph].color} 14%, transparent)` }}>
+                <span className="kcol__ico" style={{ color: PHASE_META[ph].color }}>
                   <Icon name={PHASE_ICON[ph]} size={14} />
                 </span>
                 <span className="kcol__name" title={STATUS_LABEL[c] || c}>{STATUS_LABEL[c] || c}</span>

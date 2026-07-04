@@ -26,6 +26,7 @@ import MentionCell from './MentionCell';
 import { renderInto } from './mentionRender';
 import { stripMarks } from './inlineText';
 import { Button, IconButton, Chip, Icon } from '@/components/atmos-ui';
+import { Avatar } from '@/lib/avatars';
 
 // ── caret / selection helpers ──
 const uid = () => 'b_' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36).slice(-3);
@@ -779,6 +780,14 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   // ── page-level AI — summarize the whole page or extract action items ──
   const [pageAiMenu, setPageAiMenu] = useState(false);
   const [pageAiBusy, setPageAiBusy] = useState(false);
+  const [moreMenu, setMoreMenu] = useState(false);   // the ⋯ toolbar dropdown (all page actions)
+  const moreRef = useRef(null);
+  useEffect(() => {
+    if (!moreMenu) return undefined;
+    const h = (e) => { if (moreRef.current && !moreRef.current.contains(e.target)) setMoreMenu(false); };
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, [moreMenu]);
   const runPageAi = useCallback(async (kind) => {
     setPageAiMenu(false); setPageAiBusy(true);
     try {
@@ -879,30 +888,47 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           </div>
         ) : null}
 
-        <div className="row gap2" style={{ marginBottom: 6, flexWrap: 'wrap' }}>
+        <div className="row gap2 pg-toolbar" style={{ marginTop: -2, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
           {!cover ? (
             <Button variant="ghost" size="sm" icon={<span>🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
           ) : <span aria-hidden="true" />}
-          <div className="row gap2" style={{ marginLeft: 'auto', position: 'relative', flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative' }}>
-              <Button size="sm" icon={<span>✦</span>} onClick={() => setPageAiMenu((v) => !v)} disabled={pageAiBusy} title="AI tools for this page">
-                {pageAiBusy ? 'Thinking…' : 'AI'}
-              </Button>
-              {pageAiMenu ? (
-                <div className="menu pg-pageai-menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 210, zIndex: 60 }} onMouseLeave={() => setPageAiMenu(false)}>
-                  <div className="menu__item" role="button" onClick={() => runPageAi('summarize')}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
-                  <div className="menu__item" role="button" onClick={() => runPageAi('actions')}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
+          <div className="row gap2" style={{ marginLeft: 'auto', flexWrap: 'wrap', alignItems: 'center' }}>
+            {/* who created this page */}
+            {page?.owner?.name ? (
+              <span className="pg-creator" title={`Created by ${page.owner.name}`}>
+                <Avatar id={(members.find((m) => String(m.id) === String(page.owner.id)) || {}).avatar} seed={page.owner.email || page.owner.name} size={22} />
+                <span className="pg-creator__nm">{page.owner.name}</span>
+              </span>
+            ) : null}
+            {/* all page actions folded into a ⋯ menu */}
+            <div style={{ position: 'relative' }} ref={moreRef}>
+              <IconButton variant="ghost" size="sm" title="Page actions" aria-label="Page actions" onClick={() => setMoreMenu((v) => !v)}>
+                {pageAiBusy ? <span style={{ fontSize: 12 }}>…</span> : <Icon name="dots" size={16} />}
+              </IconButton>
+              {moreMenu ? (
+                <div className="menu pg-more-menu" role="menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 220, zIndex: 60 }}>
+                  <div className="menu__group">AI</div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
+                  <div className="menu__sep" />
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); openTagPicker(); }}><span>🎯</span><span className="menu__item-t">Tag to initiative</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
+                  <div className="menu__sep" />
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); toggleLocked(); }}><span>{locked ? '🔒' : '🔓'}</span><span className="menu__item-t">{locked ? 'Locked (read-only)' : 'Lock page'}</span>{locked ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+                    title={!canManage ? 'Only the page’s creator can change its visibility.' : undefined}
+                    onClick={() => { if (!canManage) return; setMoreMenu(false); toggleVisibility(); }}>
+                    <span>{visibility === 'private' ? '🔒' : '🌐'}</span><span className="menu__item-t">{visibility === 'private' ? 'Private — only you' : 'Public — whole workspace'}</span>
+                  </div>
+                  <div className="menu__sep" />
+                  <div className="menu__item" role="button" aria-disabled={importing || locked} style={(importing || locked) ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+                    onClick={() => { if (importing || locked) return; setMoreMenu(false); importRef.current && importRef.current.click(); }}>
+                    <span>⬆</span><span className="menu__item-t">{importing ? 'Importing…' : 'Import document'}</span>
+                  </div>
                 </div>
               ) : null}
             </div>
-            <Button size="sm" icon={<span>🎯</span>} onClick={openTagPicker} title="Send this page to an initiative as a signal (it'll be analyzed for relevance, like a chat tag)">Tag</Button>
-            <Button size="sm" variant={showComments ? 'primary' : 'default'} icon={<span>💬</span>} onClick={() => setShowComments((v) => !v)} title="Comments & backlinks">{commentCount > 0 ? commentCount : ''}</Button>
-            <Button size="sm" variant={verified ? 'primary' : 'default'} icon={<span>✔</span>} onClick={toggleVerified} title={verified ? 'Verified — click to unverify' : 'Mark this page as verified/trusted'}>{verified ? 'Verified' : 'Verify'}</Button>
-            <Button size="sm" variant={locked ? 'primary' : 'default'} icon={<span>{locked ? '🔒' : '🔓'}</span>} onClick={toggleLocked} title={locked ? 'Locked (read-only) — click to unlock' : 'Lock the page to prevent edits'}>{locked ? 'Locked' : 'Lock'}</Button>
-            <Button size="sm" variant={visibility === 'private' ? 'primary' : 'default'} icon={<span>{visibility === 'private' ? '🔒' : '🌐'}</span>} onClick={toggleVisibility} disabled={!canManage}
-              title={!canManage ? 'Only the page’s creator can change its visibility.'
-                : visibility === 'private' ? 'Private — only you can see this page. Click to make it public.' : 'Public — everyone in the workspace can see this. Click to make it private.'}>{visibility === 'private' ? 'Private' : 'Public'}</Button>
-            <Button size="sm" icon={<span>⬆</span>} onClick={() => importRef.current && importRef.current.click()} disabled={importing || locked} title="Import a document (PDF, Word, Excel, PowerPoint, CSV, HTML…) — converted to page content">{importing ? 'Importing…' : 'Import'}</Button>
             <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
           </div>
           {coverEdit && (<div style={{ width: '100%' }}><input className="input" autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}

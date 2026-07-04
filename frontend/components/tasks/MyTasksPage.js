@@ -166,7 +166,7 @@ export default function MyTasksPage({ onOpenTask }) {
   const StagePill = ({ t }) => { const p = phaseOf(t); return <span className="spill"><span className="spill__dot" style={{ background: PHASE[p].color }} />{STATUS_LABEL[t.status] || PHASE[p].label}</span>; };
   /* colorful tinted icon chip for a board column header (the initiative kanban .kcol__ico). */
   const ColIco = ({ color, icon }) => (
-    <span className="kcol__ico" style={{ color, background: `color-mix(in srgb, ${color} 14%, transparent)` }}>
+    <span className="kcol__ico" style={{ color }}>
       <Icon name={icon} size={14} />
     </span>
   );

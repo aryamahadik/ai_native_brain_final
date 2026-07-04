@@ -1014,13 +1014,20 @@ def _investigate(query, context, em):
         if getattr(config, "METRIC_DERIVE", False):
             from . import metric as _metric_mod
             _pkm = r8.get("evidence_pack") or {}
-            tracking_metric = _metric_mod.derive_tracking_metric(
+            # derive the 4-metric SET (north-star MAIN + 2 SUPPORTING + 1 EXTERNAL-definition) when
+            # METRIC_SET_ENABLE, else the single north-star. Either way the RETURN is the north-star
+            # object (top-level = compat); the set nests in tracking_metric.metric_set. The external
+            # slot's VALUE is filled in-process by the server (this subprocess can't see the scrape corpus).
+            _derive = (_metric_mod.derive_metric_set
+                       if getattr(config, "METRIC_SET_ENABLE", True)
+                       else _metric_mod.derive_tracking_metric)
+            tracking_metric = _derive(
                 kg, query, partial, event_scan, cache_sig=_kg_sig,
                 measure_window=_pkm.get("measure_window"),
                 measured_receipts=_pkm.get("measure_receipts"))
             if tracking_metric:
-                partial["tracking_metric"] = tracking_metric
-                em.metric_derived(tracking_metric)
+                partial["tracking_metric"] = tracking_metric        # top-level = north-star (compat)
+                em.metric_derived(tracking_metric)                  # rides the whole set (nested)
     except Exception as _me:
         print("tracking-metric sidecar failed (non-fatal):", _me)
 

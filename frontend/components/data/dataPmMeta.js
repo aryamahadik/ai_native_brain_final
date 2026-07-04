@@ -1,16 +1,18 @@
 /** PM-facing metadata + client filter groups (frontend_map parity). */
 
+// [key, label, color, icon] — the 4th element is a small monochrome icon (no background)
+// used in the Data table instead of a filled colour dot (premium, minimal).
 export const TYPE_OPTS = [
-  ['entity', 'Entity', 'var(--accent)'],
-  ['signal', 'Signal', '#1863dc'],
-  ['document', 'Document', 'var(--success)'],
-  ['metric', 'Metric', 'var(--warning)'],
+  ['entity', 'Entity', 'var(--accent)', 'node'],
+  ['signal', 'Signal', '#1863dc', 'activity'],
+  ['document', 'Document', 'var(--success)', 'file'],
+  ['metric', 'Metric', 'var(--warning)', 'chart'],
 ];
 export const STATUS_OPTS = [
-  ['validated', 'Validated', 'var(--success)'],
-  ['review', 'Needs review', 'var(--warning)'],
-  ['stale', 'Stale', 'var(--danger)'],
-  ['draft', 'Draft', 'var(--ink-3)'],
+  ['validated', 'Validated', 'var(--success)', 'check'],
+  ['review', 'Needs review', 'var(--warning)', 'eye'],
+  ['stale', 'Stale', 'var(--danger)', 'clock'],
+  ['draft', 'Draft', 'var(--ink-3)', 'edit'],
 ];
 export const STEWARDS = ['Alberto Ruiz', 'Mara Lin', 'Priya Rao', 'Devon Park'];
 export const DOMAINS = ['Revenue', 'Reliability', 'Compliance', 'Product'];

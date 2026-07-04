@@ -50,9 +50,9 @@
 
 /* ── channel-image picker (modals.js ChannelImagePicker; used in Create + DetailsRail) ── */
 .lc-chimg-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
-  gap: 6px; max-height: 178px; overflow-y: auto; padding: 4px;
-  border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--fill-1);
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+  gap: 6px; max-height: 140px; overflow-y: auto; padding: 8px;
+  border: 1px solid var(--hairline); border-radius: var(--r-sm); background: var(--fill);
 }
 .lc-chimg-cell {
   display: flex; align-items: center; justify-content: center; padding: 0;
@@ -65,6 +65,14 @@
 .lc-chimg-cell--sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .lc-chimg-none { background: var(--fill-2); }
 .lc-chimg-none.lc-chimg-cell--sel { color: var(--accent); }
+
+/* member picker rows (Create-channel "who can access" + New-chat) */
+.lc-picklist { display: flex; flex-direction: column; gap: 1px; max-height: 200px; overflow-y: auto; margin: 0 -6px; padding: 2px 0; }
+.lc-pick-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: var(--r-sm); cursor: pointer; transition: background .12s ease; }
+.lc-pick-row:hover { background: var(--hover); }
+.lc-pick-row.is-on { background: var(--accent-weak); }
+.lc-pick-row__nm { flex: 1; min-width: 0; font-size: var(--t-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-pick-row__ck { flex: none; display: inline-flex; color: var(--accent); }
 
 /* the inline picker in the channel-details About section */
 .lc-chimg-edit { padding: 6px 0 2px; }
@@ -87,3 +95,14 @@
 .lc-rail .lc-about__row { padding: 4px 0; }
 .lc-rail .lc-mem { padding: 5px 0; }
 .lc-rail .lc-addppl { margin-bottom: 8px; }
+
+/* ── Premium "captured as a signal" initiative tag (composer preview + on the message).
+   A rounded accent pill: target icon · initiative code (human_id, mono) · name. ── */
+.lc-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lc-tags__lbl { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 9px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.lc-tag { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 7px; border-radius: 999px; background: var(--accent-weak); border: 1px solid var(--accent-line); color: var(--accent); max-width: 260px; }
+.lc-tag__ic { display: inline-flex; flex: none; color: var(--accent); }
+.lc-tag__code { font-family: var(--mono); font-size: 9.5px; font-weight: 600; letter-spacing: .02em; flex: none; color: var(--accent); }
+.lc-tag__name { font-size: var(--t-xs); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lc-tag__x { display: inline-flex; align-items: center; flex: none; border: 0; background: transparent; color: var(--accent); cursor: pointer; padding: 0; opacity: .65; }
+.lc-tag__x:hover { opacity: 1; }

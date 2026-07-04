@@ -226,12 +226,77 @@ function OutcomeGraphCard({ active, baseline, measure }) {
   );
 }
 
+const ROLE_EYE = { northstar: 'North star', supporting: 'Supporting', external: 'External' };
+
+// The metric SET as uniform slots: locked → measure.metrics (frozen def + baseline + snapshots);
+// candidate → tracking_metric.metric_set (northstar + supporting + external); legacy → the lone metric.
+function metricSetSlots(tm, measure) {
+  if (measure && measure.locked && Array.isArray(measure.metrics) && measure.metrics.length) {
+    return measure.metrics
+      .filter((s) => s && (s.metric || {}).metric_name)
+      .map((s) => ({ slot_id: s.slot_id || 'main', role: s.role || 'northstar',
+        metric: s.metric || {}, baseline: s.baseline || {}, snapshots: s.snapshots || [] }));
+  }
+  const mset = tm && tm.metric_set && typeof tm.metric_set === 'object' ? tm.metric_set : null;
+  const defs = mset
+    ? [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])]
+    : (tm && tm.metric_name ? [{ ...tm, role: 'northstar', slot_id: 'main' }] : []);
+  return defs.filter((m) => m && m.metric_name)
+    .map((m) => ({ slot_id: m.slot_id || 'main', role: m.role || 'northstar', metric: m, baseline: {}, snapshots: [] }));
+}
+
+// the external metric's receipt (source + keywords + corpus) — it has no signal_clean recipe
+function ExternalDetail({ metric }) {
+  const es = metric.external_source || {};
+  return (
+    <div className="col gap1" style={{ marginTop: 8, padding: '8px 10px', border: '1px solid var(--hairline)', borderRadius: 6 }}>
+      <div className="row gap2" style={xs}><span className="metric__label">source</span><b className="mono">{es.tool || 'web scrape'}</b></div>
+      <div className="row gap2" style={xs}><span className="metric__label">keywords</span><b className="mono">{(es.keywords || []).join(', ') || '—'}</b></div>
+      {typeof es.corpus === 'number' && (
+        <div className="row gap2" style={xs}><span className="metric__label">corpus</span><b className="mono">{es.corpus} items · {es.matched || 0} matched</b></div>
+      )}
+      {metric.derivation_reasoning && <p style={{ fontSize: 'var(--t-sm)' }}>{metric.derivation_reasoning}</p>}
+    </div>
+  );
+}
+
+// a compact supporting/external card (value + delta + expandable math)
+function CompactMetric({ slot }) {
+  const m = slot.metric || {};
+  const [open, setOpen] = useState(false);
+  const dir = m.delta_direction;
+  const col = dir === 'good' ? 'var(--success)' : dir === 'bad' ? 'var(--danger)' : 'var(--text-3)';
+  const external = slot.role === 'external';
+  const awaiting = external && m.status === 'awaiting_data';
+  return (
+    <div className="block block--box" style={{ padding: 14 }}>
+      <div className="row between" style={{ alignItems: 'baseline' }}>
+        <span className="eyebrow">{ROLE_EYE[slot.role] || 'Metric'}</span>
+        <span className="num strong" style={{ fontSize: 18 }}>{awaiting ? '—' : (m.value_display || '—')}</span>
+      </div>
+      <div className="strong" style={{ fontSize: 'var(--t-sm)', marginTop: 2 }}>{m.metric_name}</div>
+      {awaiting ? (
+        <p className="faint" style={{ ...xs, marginTop: 4 }}>Awaiting external data — scrape a source to populate.</p>
+      ) : m.delta_display ? (
+        <span className="chip chip--mono" style={{ color: col, borderColor: col, marginTop: 6 }}>{m.delta_display}</span>
+      ) : null}
+      <button type="button" className="rlink__a" style={{ ...xs, background: 'none', border: 0, cursor: 'pointer', padding: 0, marginTop: 8, color: 'var(--text-2)' }} onClick={() => setOpen((o) => !o)}>
+        <Icon name="doc" size={13} /> {open ? 'Hide' : 'Show'} math
+      </button>
+      {open && (external ? <ExternalDetail metric={m} /> : <MathCard metric={m} />)}
+    </div>
+  );
+}
+
 export default function MeasureView({ iid, data, onInitiativeUpdated }) {
   const [busy, setBusy] = useState('');
   const tm = (data && data.tracking_metric) || {};
   const measure = (data && data.measure) || {};
   const locked = !!measure.locked;
-  const active = locked ? (measure.metric || {}) : tm;
+  const slots = metricSetSlots(tm, measure);
+  const main = slots.find((s) => s.slot_id === 'main') || slots[0] || { metric: {}, baseline: {}, snapshots: [] };
+  const rest = slots.filter((s) => s !== main);
+  const active = main.metric || {};
   const hasMetric = !!(active && active.metric_name);
 
   const run = async (label, fn) => {
@@ -263,19 +328,24 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
 
   const status = measure.status || 'tracking';
   const sm = STATUS_META[status] || STATUS_META.tracking;
-  const baseline = measure.baseline || {};
+  const baseline = main.baseline || {};
   const lower = active.direction === 'lower_better';
-  const snaps = measure.snapshots || [];
+  const snaps = main.snapshots || [];
   const last = snaps[snaps.length - 1];
   const d = last && last.delta_from_baseline;
-  const nBad = typeof d === 'number' && !(lower ? d < 0 : d > 0) ? 1 : 0;
+  const nBad = slots.reduce((n, s) => {
+    const ss = s.snapshots || []; const ls = ss[ss.length - 1];
+    const dd = ls && ls.delta_from_baseline;
+    const lwr = (s.metric || {}).direction === 'lower_better';
+    return n + (typeof dd === 'number' && !(lwr ? dd < 0 : dd > 0) ? 1 : 0);
+  }, 0);
 
   return (
     <div className="fade-in">
       {/* header — POST-SHIP eyebrow + Outcome graphs title */}
       <div className="block__head">
         <div className="col gap1">
-          <span className="eyebrow">{locked ? 'Post-ship' : 'North-star metric · derived at investigation'}</span>
+          <span className="eyebrow">{locked ? 'Post-ship' : `Tracking metrics · derived at investigation${slots.length > 1 ? ` · ${slots.length}` : ''}`}</span>
           <h3>{locked ? 'Outcome graphs' : active.metric_name}</h3>
         </div>
         <span className="grow" />
@@ -285,20 +355,27 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
       </div>
       {locked && (
         <p className="faint" style={{ ...xs, margin: '-8px 0 18px' }}>
-          The metric this initiative set out to move, tracked since ship. This rolls up into Launches.
+          The metric set this initiative set out to move, tracked since ship. This rolls up into Launches.
         </p>
       )}
 
       {!locked ? (
         <>
-          {/* the math (candidate) */}
+          {/* the north-star math (candidate hero) */}
           <MathCard metric={active} />
 
-          {/* lock bar */}
+          {/* supporting + external metrics (compact, expandable math) */}
+          {rest.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, marginTop: 12 }}>
+              {rest.map((s) => <CompactMetric key={s.slot_id} slot={s} />)}
+            </div>
+          )}
+
+          {/* lock bar — locks the WHOLE set */}
           <div className="row between" style={{ marginTop: 16, padding: '14px 16px', border: '1px solid var(--hairline)', borderRadius: 8, alignItems: 'center' }}>
             <div style={{ fontSize: 'var(--t-sm)', maxWidth: 460 }}>
-              <b className="strong">Lock this as the baseline.</b> The value computed at investigation time ({active.value_display})
-              becomes the immutable baseline, and Measure starts tracking how it moves.
+              <b className="strong">Lock {slots.length > 1 ? `these ${slots.length} metrics` : 'this'} as the baseline.</b> The values computed at investigation time
+              (north star {active.value_display}) become the immutable baselines, and Measure starts tracking how they move.
             </div>
             <Button variant="accent" pill icon="lock" disabled={busy === 'lock'}
               onClick={() => run('lock', () => lockMeasure(iid))}>
@@ -311,22 +388,34 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
           {/* main column */}
           <div className="col" style={{ gap: 0 }}>
             <div className="block-card">
-              <OutcomeGraphCard active={active} baseline={baseline} measure={measure} />
+              <OutcomeGraphCard active={active} baseline={baseline} measure={{ snapshots: main.snapshots }} />
             </div>
 
-            {/* take a reading */}
+            {/* supporting + external outcome graphs */}
+            {rest.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12, marginTop: 12 }}>
+                {rest.map((s) => (
+                  <div key={s.slot_id} className="block-card">
+                    <OutcomeGraphCard active={s.metric} baseline={s.baseline} measure={{ snapshots: s.snapshots }} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* take a reading — recomputes EVERY tracked metric ("update the baseline") */}
             <div className="row gap2" style={{ margin: '14px 0' }}>
               <Button icon="refresh" disabled={busy === 'read'}
                 onClick={() => run('read', async () => {
                   const out = await takeMeasureReading(iid, { current: true });
-                  if (out?.reading) toast(`Reading: ${out.reading.value_display}`, { type: 'success' });
+                  const n = (out?.readings || []).length;
+                  toast(n > 1 ? `Updated ${n} metrics` : (out?.reading ? `Reading: ${out.reading.value_display}` : 'Reading taken'), { type: 'success' });
                   return out;
                 })}>
-                {busy === 'read' ? 'Measuring…' : 'Take a reading'}
+                {busy === 'read' ? 'Measuring…' : 'Update the baseline'}
               </Button>
             </div>
 
-            {/* the math (locked) */}
+            {/* the math (locked north star) */}
             <MathCard metric={active} />
 
             {/* resolve */}
@@ -384,10 +473,10 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
                   <span className="dot" style={{ marginTop: 6, background: !last ? 'var(--text-3)' : nBad ? 'var(--danger)' : 'var(--success)' }} />
                   <span style={{ fontSize: 'var(--t-sm)' }}>
                     {!last
-                      ? 'No readings yet — take one to see how the metric is moving.'
+                      ? 'No readings yet — update the baseline to see how the metrics are moving.'
                       : nBad
-                        ? '1 metric regressing — hold before closing.'
-                        : 'Goal trending in the right direction. Holding for one more cycle before closing.'}
+                        ? `${nBad} metric${nBad > 1 ? 's' : ''} regressing — hold before closing.`
+                        : 'Goals trending in the right direction. Holding for one more cycle before closing.'}
                   </span>
                 </div>
               </div>

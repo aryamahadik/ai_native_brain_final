@@ -58,12 +58,39 @@ def recompute(metric, window=None):
     return out
 
 
+def _internal_only(metric):
+    """A metric whose numerator recipe is external (scrape/web) is NOT recomputable here — this
+    subprocess only sees signal_clean via BRAIN_DB. Guard so a misrouted external recipe fails
+    loudly instead of counting garbage over signal_clean."""
+    src = ((metric.get("numerator") or {}).get("recipe") or {}).get("source")
+    return not (src and src not in ("signal_clean", None))
+
+
 def main():
     try:
         req = json.loads(sys.stdin.read() or "{}")
     except Exception as e:
         print(json.dumps({"ok": False, "error": f"bad input: {e}"}))
         return
+    # ── BATCH: recompute every internal slot of a locked set in ONE process (one BRAIN_DB resolve,
+    # one arcade warm-up). External slots are recomputed in-process by the server, not here. ──
+    if isinstance(req.get("metrics"), list):
+        out = []
+        for item in req["metrics"]:
+            m = item.get("metric") or {}
+            if not _internal_only(m):
+                out.append({"id": item.get("id"), "ok": False,
+                            "error": "non-internal recipe not recomputable here"})
+                continue
+            try:
+                r = recompute(m, item.get("window") or ((m.get("window") or {}).get("after")))
+            except Exception as e:
+                r = {"ok": False, "error": str(e)[:200]}
+            r["id"] = item.get("id")
+            out.append(r)
+        print(json.dumps({"ok": True, "results": out}, default=str))
+        return
+    # ── SINGLE (verbatim legacy path — the reading endpoint's original contract) ──
     metric = req.get("metric") or {}
     window = req.get("window") or ((metric.get("window") or {}).get("after"))
     try:

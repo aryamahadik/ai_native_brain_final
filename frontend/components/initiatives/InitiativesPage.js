@@ -711,7 +711,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       setOpenTaskId(deepLink.taskId || null);
       onDeepLinkConsumed?.();
     } else if (deepLink?.create) {
-      setModal(true);
+      setModal('choice');
       onDeepLinkConsumed?.();
     }
   }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, deepLink?.create, onDeepLinkConsumed]);
@@ -1092,7 +1092,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
                 variant="accent"
                 pill
                 icon="plus"
-                onClick={() => setModal(true)}
+                onClick={() => setModal('choice')}
               >
                 New initiative
               </Button>
@@ -1216,7 +1216,14 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
         </div>
       </div>
 
-      {modal && (
+      {modal === 'choice' && (
+        <NewInitiativeChoice
+          onClose={() => setModal(false)}
+          onManual={() => setModal('manual')}
+          onAi={() => { setModal(false); onNavigate && onNavigate('chat'); }}
+        />
+      )}
+      {modal === 'manual' && (
         <NewInitiativeModal
           products={productOpts}
           onClose={() => setModal(false)}
@@ -1920,10 +1927,7 @@ function KanbanView({ rows, onOpen, members }) {
             <div className="kcol__head">
               <span
                 className="kcol__ico"
-                style={{
-                  color: sm.color,
-                  background: `color-mix(in srgb, ${sm.color} 14%, transparent)`,
-                }}
+                style={{ color: sm.color }}
               >
                 <AtmosIcon name={STAGE_ICON[st]} size={14} />
               </span>
@@ -2008,6 +2012,32 @@ function KanbanView({ rows, onOpen, members }) {
   );
 }
 
+// ── New initiative — choose AI or manual first ───────────────────────────────
+function NewInitiativeChoice({ onClose, onManual, onAi }) {
+  return (
+    <Modal open onClose={onClose} width={460} eyebrow="NEW INITIATIVE" title="How do you want to start?">
+      <div className="iv-choicelist">
+        <button type="button" className="iv-choice" onClick={onAi}>
+          <span className="iv-choice__ic"><Ic k="spark" size={18} /></span>
+          <span className="iv-choice__body">
+            <span className="iv-choice__t">With AI</span>
+            <span className="iv-choice__d">Atmos frames the problem with you in Chat</span>
+          </span>
+          <span className="iv-choice__go"><Ic k="arrowR" size={15} /></span>
+        </button>
+        <button type="button" className="iv-choice" onClick={onManual}>
+          <span className="iv-choice__ic"><Ic k="edit" size={18} /></span>
+          <span className="iv-choice__body">
+            <span className="iv-choice__t">Without AI</span>
+            <span className="iv-choice__d">Fill in the initiative details yourself</span>
+          </span>
+          <span className="iv-choice__go"><Ic k="arrowR" size={15} /></span>
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 // ── New initiative (manual) ───────────────────────────────────────────────────
 function NewInitiativeModal({ products, onClose, onCreated }) {
   const [name, setName] = useState("");
@@ -2053,7 +2083,7 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
     <Modal
       open
       onClose={onClose}
-      width={620}
+      width={560}
       eyebrow="NEW INITIATIVE"
       title="Frame the problem"
       footer={
@@ -2073,21 +2103,46 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
         </>
       }
     >
-      <form className="col gap4" onSubmit={submit} style={{ paddingTop: 4, paddingBottom: 6 }}>
-        <p className="muted" style={{ fontSize: "var(--t-sm)", marginTop: -4, lineHeight: 1.55 }}>
-          Name the initiative and frame the problem you&rsquo;re solving. You can refine the product, type, and impact anytime.
+      <form className="iv-newini" onSubmit={submit}>
+        <p className="iv-newini__hint">
+          Name the initiative and frame the problem you&rsquo;re solving. Refine the product, type, and impact anytime.
         </p>
-        <Field>
-          <Label>Name</Label>
-          <Input
-            ref={ref}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Reduce checkout abandonment"
-          />
-        </Field>
-        <Field>
-          <Label>Product</Label>
+
+        <input
+          ref={ref}
+          className="iv-newini__title"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Reduce checkout abandonment"
+          aria-label="Initiative name"
+        />
+
+        <div className="iv-newini__field">
+          <span className="label">Type</span>
+          <div className="iv-segpick">
+            {TYPES.map((t) => (
+              <button type="button" key={t} className={`iv-segpick__opt${type === t ? " is-on" : ""}`} onClick={() => setType(t)}>
+                <span className="iv-segpick__dot" style={{ background: t === "problem" ? "var(--danger)" : "var(--success)" }} />
+                {TYPE_META[t].label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="iv-newini__field">
+          <span className="label">Impact</span>
+          <div className="iv-segpick">
+            {IMPACTS.map((im) => (
+              <button type="button" key={im} className={`iv-segpick__opt${impact === im ? " is-on" : ""}`} onClick={() => setImpact(im)}>
+                <span className="iv-segpick__dot" style={{ background: IMPACT_META[im].color }} />
+                {IMPACT_META[im].label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="iv-newini__field">
+          <span className="label">Product</span>
           <AtmosSelect
             value={productId}
             onChange={setProductId}
@@ -2098,35 +2153,8 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
               ...products.map(([id, nm]) => ({ value: id, label: nm })),
             ]}
           />
-        </Field>
-        <div className="row gap3">
-          <Field className="grow">
-            <Label>Type</Label>
-            <AtmosSelect
-              value={type}
-              onChange={setType}
-              aria-label="Type"
-              options={TYPES.map((t) => ({
-                value: t,
-                label: TYPE_META[t].label,
-                dot: t === "problem" ? "var(--danger)" : "var(--success)",
-              }))}
-            />
-          </Field>
-          <Field className="grow">
-            <Label>Impact</Label>
-            <AtmosSelect
-              value={impact}
-              onChange={setImpact}
-              aria-label="Impact"
-              options={IMPACTS.map((im) => ({
-                value: im,
-                label: IMPACT_META[im].label,
-                dot: IMPACT_META[im].color,
-              }))}
-            />
-          </Field>
         </div>
+
         {err && (
           <div className="banner banner--danger" role="alert">
             {err}
@@ -2816,8 +2844,8 @@ function SignalEvidenceCluster({ cluster, onOpen }) {
           </div>
           <div className="iv-srcmix-leg">
             {mix.map((m, i) => (
-              <span className="iv-srcmix-item" key={i}>
-                <span aria-hidden="true">{m.glyph}</span> {m.label}{" "}
+              <span className="iv-srcmix-item" key={i} title={`${m.label} ${m.count}`}>
+                <span aria-hidden="true">{m.glyph}</span>
                 <b>{m.count}</b>
               </span>
             ))}
@@ -3046,9 +3074,9 @@ function ClusterCard({ cluster, onOpen }) {
           </div>
           <div className="iv-srcmix-leg">
             {mix.map((m, i) => (
-              <span className="iv-srcmix-item" key={i}>
-                <Logo slug={m.integration} name={m.integration} size={14} />{" "}
-                {INT_LABEL(m.integration)} <b>{m.total || m.count || 0}</b>
+              <span className="iv-srcmix-item" key={i} title={`${INT_LABEL(m.integration)} ${m.total || m.count || 0}`}>
+                <Logo slug={m.integration} name={m.integration} size={14} />
+                <b>{m.total || m.count || 0}</b>
               </span>
             ))}
           </div>
@@ -3110,6 +3138,91 @@ function ClusterCard({ cluster, onOpen }) {
         </div>
       </div>
     </section>
+  );
+}
+
+// ── Metric SET (north-star + supporting + external) → Overview cards. Reads
+// data.tracking_metric.metric_set with a backward-compat shim (a lone tracking_metric → one
+// north-star card). Prefers the latest LOCKED reading (value + delta_from_baseline) when tracked. ──
+function initiativeMetrics(data) {
+  const tm = (data && data.tracking_metric) || {};
+  const mset = tm.metric_set && typeof tm.metric_set === "object" ? tm.metric_set : null;
+  const measure = (data && data.measure) || {};
+  const lockedById = {};
+  (Array.isArray(measure.metrics) ? measure.metrics : []).forEach((s) => {
+    if (s && s.slot_id) lockedById[s.slot_id] = s;
+  });
+  let defs;
+  if (mset) defs = [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])];
+  else if (tm.metric_name) defs = [{ ...tm, role: "northstar", slot_id: "main" }];
+  else defs = [];
+  return defs
+    .filter((m) => m && m.metric_name)
+    .map((m) => {
+      const isPct = m.type === "rate" || m.type === "percentage";
+      const lower = m.direction === "lower_better";
+      const slot = lockedById[m.slot_id || "main"];
+      const snaps = (slot && slot.snapshots) || [];
+      const last = snaps[snaps.length - 1];
+      let value = m.value_display, delta = m.delta_display, dir = m.delta_direction, ctx = m.role === "external" ? "this week" : "vs prior";
+      if (last && last.value_display) {
+        value = last.value_display;
+        if (typeof last.delta_from_baseline === "number") {
+          const d = last.delta_from_baseline;
+          delta = isPct ? `${d > 0 ? "+" : ""}${(d * 100).toFixed(1)}pp` : `${d > 0 ? "+" : ""}${d}`;
+          dir = d === 0 ? "neutral" : lower ? (d < 0 ? "good" : "bad") : d > 0 ? "good" : "bad";
+          ctx = "vs baseline";
+        }
+      }
+      const pending = m.role === "external" && m.value == null && !(last && last.value_display);
+      return { role: m.role || "northstar", slot_id: m.slot_id, name: m.metric_name,
+        value: pending ? "—" : (value || "—"), delta, dir, ctx, external: m.role === "external", pending,
+        definition: m.definition || "" };
+    });
+}
+
+function MetricStrip({ metrics }) {
+  const EYE = { northstar: "North star", supporting: "Supporting", external: "External" };
+  if (!metrics || !metrics.length) {
+    return (
+      <div className="iv-ov-metrics">
+        <div className="iv-ov-metric iv-ov-metric--ns iv-ov-metric--empty">
+          <span className="iv-ov-metric-eye"><Ic k="star" size={11} /> North star</span>
+          <span className="iv-ov-metric-name">Tracking metric</span>
+          <span className="iv-ov-metric-v">—</span>
+          <span className="iv-ov-metric-sub">Derived during investigation</span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="iv-ov-metrics">
+      {metrics.map((m, i) => (
+        <div
+          key={m.slot_id || i}
+          title={m.definition}
+          className={`iv-ov-metric${m.role === "northstar" ? " iv-ov-metric--ns" : ""}${m.external ? " iv-ov-metric--ext" : ""}`}
+        >
+          <span className="iv-ov-metric-eye">
+            {m.role === "northstar" ? <Ic k="star" size={11} /> : m.external ? <Ic k="external" size={11} /> : null}
+            {EYE[m.role] || "Metric"}
+          </span>
+          <span className="iv-ov-metric-name">{m.name}</span>
+          <span className="iv-ov-metric-v">{m.value}</span>
+          {m.pending ? (
+            <span className="iv-ov-metric-sub">Awaiting external data</span>
+          ) : m.delta ? (
+            <span className={`iv-ov-metric-d iv-ov-metric-d--${m.dir || "neutral"}`}>
+              <Ic k={/^\s*[-−↓]/.test(String(m.delta)) ? "down" : "up"} size={10} />
+              {String(m.delta).trim()}
+              {m.ctx ? <span className="iv-ov-metric-ctx">{m.ctx}</span> : null}
+            </span>
+          ) : (
+            <span className="iv-ov-metric-sub">Baseline</span>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -3204,16 +3317,11 @@ function OverviewTab({ data, members, onGoToTab }) {
 
   return (
     <div className="iv-ov">
-      {/* ── KPI row ── */}
+      {/* ── Metric SET strip: north-star + supporting + external (derived during investigation) ── */}
+      <MetricStrip metrics={initiativeMetrics(data)} />
+
+      {/* ── KPI row (evidence volume + stage) ── */}
       <div className="iv-ov-kpis">
-        <div className={`iv-ov-kpi iv-ov-kpi--accent ${hasNorthstar ? "" : "iv-ov-kpi--empty"}`}>
-          <span className="iv-ov-kpi-l">
-            {hasNorthstar ? "North star" : "North star"}
-            {hasNorthstar ? <Ic k="arrowR" size={10} /> : null}
-          </span>
-          <span className="iv-ov-kpi-v">{nsValue}</span>
-          {nsDelta ? deltaBadge(nsDelta, false) : <span className="iv-ov-kpi-sub">No metric yet</span>}
-        </div>
         {tcI > 0 && (
           <div className="iv-ov-kpi">
             <span className="iv-ov-kpi-l">Internal signals</span>

@@ -24,6 +24,7 @@ counts) → SCORE (deterministic suitability) → ASSEMBLE → CACHE.
 import hashlib
 import json
 import os
+import re
 import time
 
 from . import evidence_tools as et
@@ -46,9 +47,9 @@ def _cache_key(query, kg_sig, root_cause):
     return hashlib.sha256(basis.encode()).hexdigest()[:24]
 
 
-def _cache_get(key):
+def _cache_get(key, prefix="metric"):
     try:
-        p = os.path.join(_CACHE_DIR, f"metric_{key}.json")
+        p = os.path.join(_CACHE_DIR, f"{prefix}_{key}.json")
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:
                 return json.load(f)
@@ -57,10 +58,10 @@ def _cache_get(key):
     return None
 
 
-def _cache_put(key, val):
+def _cache_put(key, val, prefix="metric"):
     try:
         os.makedirs(_CACHE_DIR, exist_ok=True)
-        p = os.path.join(_CACHE_DIR, f"metric_{key}.json")
+        p = os.path.join(_CACHE_DIR, f"{prefix}_{key}.json")
         tmp = p + f".{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(val, f, default=str)
@@ -364,8 +365,43 @@ def _suitability(spec, computed, window):
             "checks": checks, "capped": capped}
 
 
+# ── delta / value formatting (shared by _assemble + _apply_delta) ─────────────────────
+def _fmt_value(typ, v):
+    if v is None:
+        return "—"
+    if typ in ("rate", "percentage") and isinstance(v, (int, float)):
+        return f"{round(v * 100, 1)}%"
+    if typ == "ratio" and isinstance(v, (int, float)):
+        return f"{round(v, 3)}"
+    return f"{v}"
+
+
+def _delta_display(typ, value, ref):
+    """(delta, display) for value vs a reference (target or before-window value). pp for
+    rate/percentage, raw for count/ratio. None if either side is non-numeric."""
+    if not (isinstance(value, (int, float)) and isinstance(ref, (int, float))):
+        return None
+    d = value - ref
+    if typ in ("rate", "percentage"):
+        pp = round(d * 100, 1)
+        return (round(d, 4), f"{'+' if pp >= 0 else ''}{pp}pp")
+    dd = int(d) if float(d).is_integer() else round(d, 3)
+    return (round(d, 4), f"{'+' if dd >= 0 else ''}{dd}")
+
+
+def _delta_dir(direction, delta):
+    """good/bad/neutral w.r.t. the metric's DIRECTION — never inferred from the sign alone."""
+    if not isinstance(delta, (int, float)) or delta == 0:
+        return "neutral"
+    up = delta > 0
+    if direction == "higher_better":
+        return "good" if up else "bad"
+    return "bad" if up else "good"    # lower_better
+
+
 # ── ASSEMBLE: the full "see the math" object ──────────────────────────────────────────
-def _assemble(spec, computed, window, integrations, suit, key, kg_sig):
+def _assemble(spec, computed, window, integrations, suit, key, kg_sig, *,
+              role=None, slot_id=None, target=None):
     typ = spec["type"]
     num, den, val = computed["numerator"], computed.get("denominator"), computed.get("value")
     if typ in ("rate", "percentage") and isinstance(val, (int, float)):
@@ -383,7 +419,7 @@ def _assemble(spec, computed, window, integrations, suit, key, kg_sig):
     else:
         formula = f"{name} = count({num_str})"
     scope = sorted({num["integration"]} | ({den["integration"]} if den else set()))
-    return {
+    out = {
         "metric_name": name,
         "definition": spec.get("definition") or "",
         "type": typ,
@@ -411,9 +447,74 @@ def _assemble(spec, computed, window, integrations, suit, key, kg_sig):
         "cache_key": key,
         "derived_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
+    # slot identity + optional target (additive; absent on the legacy single-metric path so its
+    # output stays byte-identical when METRIC_SET_ENABLE=0). delta is filled later by _apply_delta.
+    if role is not None:
+        out["role"] = role
+    if slot_id is not None:
+        out["slot_id"] = slot_id
+    if target is not None:
+        out["target"] = target
+        _td = _delta_display(typ, val, target) if isinstance(val, (int, float)) else None
+        if _td:
+            out["target_display"], out["delta"], out["delta_display"], out["delta_direction"] = (
+                _fmt_value(typ, target), _td[0], _td[1], _delta_dir(out["direction"], _td[0]))
+    return out
 
 
-# ── entry point ───────────────────────────────────────────────────────────────────────
+# ── scope + menu (extracted so the single metric AND the set share ONE enumeration) ─────
+def _scope_and_menu(query, partial, event_scan, measure_window):
+    """Select the event-bearing integrations, the incident window, and the closed event menu.
+    Returns (integrations, window, menu) or (None, None, None) when nothing is measurable."""
+    frame = (partial or {}).get("evidence_frame") or {}
+    # PREFER the integrations that carry real, outcome-classified EVENTS over time (the measurable
+    # telemetry — mixpanel/stripe/posthog/…), highest event volume first. A metric must be computed
+    # over ACTUAL events, NOT the survivor doc/ticket tools (confluence/jira/notion) that merely
+    # DESCRIBE the incident. Fall back to the survivor frame only when there is no telemetry.
+    bio = [m for m in ((event_scan or {}).get("by_integration_outcome") or [])
+           if isinstance(m, dict) and m.get("integration")
+           and (int(m.get("success") or 0) + int(m.get("failure") or 0)) > 0]
+    event_integs = [m["integration"] for m in sorted(bio, key=lambda m: -int(m.get("total") or 0))]
+    frame_integs = [i for i in (frame.get("integrations") or []) if i]
+    integrations = list(dict.fromkeys(event_integs or frame_integs))[: int(getattr(config, "MEASURE_MAX_INTEGRATIONS", 6))]
+    if not integrations:
+        return None, None, None
+    window = measure_window or frame.get("window") or {}
+    win_filters = _window_filters(window)
+    try:
+        menu = enumerate_menu(integrations, win_filters)
+    except Exception as e:
+        print("[metric] enumerate failed:", str(e)[:120])
+        menu = {}
+    if not menu:
+        return integrations, window, None
+    return integrations, window, menu
+
+
+def _derive_one(spec, query, partial, menu, window, integrations, key, kg_sig, *,
+                role=None, slot_id=None):
+    """PICK (when spec is None) → validate → fallback → COMPUTE → SCORE → ASSEMBLE. Returns
+    (metric, spec) or (None, None). Shared by the single metric and every set slot."""
+    if spec is None:                                   # northstar: pick from the menu
+        spec = _pick(query, partial, menu)
+        if not _valid_spec(spec, menu):
+            spec = _fallback_spec(menu)
+    if not (isinstance(spec, dict) and _valid_spec(spec, menu)):
+        return None, None
+    try:
+        computed = _compute(spec, menu, window)
+    except Exception as e:
+        print("[metric] compute failed:", str(e)[:120])
+        computed = None
+    if not computed:
+        return None, None
+    suit = _suitability(spec, computed, window)
+    metric = _assemble(spec, computed, window, integrations, suit, key, kg_sig,
+                       role=role, slot_id=slot_id)
+    return metric, spec
+
+
+# ── entry point (single metric — UNCHANGED behavior/contract) ─────────────────────────
 def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
                            measure_window=None, measured_receipts=None):
     """Derive ONE grounded North-Star tracking metric for the diagnosed problem, computed at
@@ -428,29 +529,7 @@ def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
         if cached is not None:
             return cached
 
-    frame = (partial or {}).get("evidence_frame") or {}
-    # PREFER the integrations that carry real, outcome-classified EVENTS over time (the measurable
-    # telemetry — mixpanel/stripe/posthog/…), highest event volume first. A North-Star metric must
-    # be computed over ACTUAL events, NOT the survivor doc/ticket tools (confluence/jira/notion) that
-    # merely DESCRIBE the incident (their "events" are wiki-page titles the outcome regex happens to
-    # classify). Fall back to the survivor frame only when the investigation surfaced no telemetry.
-    bio = [m for m in ((event_scan or {}).get("by_integration_outcome") or [])
-           if isinstance(m, dict) and m.get("integration")
-           and (int(m.get("success") or 0) + int(m.get("failure") or 0)) > 0]
-    event_integs = [m["integration"] for m in sorted(bio, key=lambda m: -int(m.get("total") or 0))]
-    frame_integs = [i for i in (frame.get("integrations") or []) if i]
-    integrations = list(dict.fromkeys(event_integs or frame_integs))[: int(getattr(config, "MEASURE_MAX_INTEGRATIONS", 6))]
-    if not integrations:
-        return None
-
-    window = measure_window or frame.get("window") or {}
-    win_filters = _window_filters(window)
-
-    try:
-        menu = enumerate_menu(integrations, win_filters)
-    except Exception as e:
-        print("[metric] enumerate failed:", str(e)[:120])
-        menu = {}
+    integrations, window, menu = _scope_and_menu(query, partial, event_scan, measure_window)
     if not menu:
         return None
 
@@ -481,3 +560,316 @@ def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
     if getattr(config, "METRIC_CACHE", True):
         _cache_put(key, metric)
     return metric
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════
+# METRIC SET — north-star MAIN + 2 SUPPORTING (internal, menu-locked) + 1 EXTERNAL.
+# Additive + backward compatible: returns the SAME north-star object derive_tracking_metric
+# returns, with a nested `metric_set = {northstar, supporting[], external|null}`. Every metric is
+# grounded (supporting comes from the SAME closed menu; external is a grounded definition whose
+# value the server fills from the scraped corpus). METRIC_SET_ENABLE=0 → single-metric behavior.
+# ══════════════════════════════════════════════════════════════════════════════════════
+_STOPWORDS = frozenset("""
+the a an and or of to in on for with without why how what when where which who whom whose is are was
+were be been being do does did done has have had our my your their its this that these those from at by
+as it they them we you i not no yes drop dropping drops fall falling fell rise rising spike spiking issue
+issues problem problems error errors failing failed fail fails happening happen going gone recent recently
+last week weeks month months day days users user rate rates increase decrease change changed why's about
+over under more less than into out get got getting new old some any all lot much many
+""".split())
+
+
+def _theme_keywords(query, partial, cap=6):
+    """Deterministic, grounded theme keywords from the query + root cause — for matching external
+    mentions. Distinctive content tokens only (drops generic investigation words). No LLM, no invention."""
+    text = f"{query or ''} {(partial or {}).get('root_cause') or ''}"
+    out, seen = [], set()
+    for t in re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", text.lower()):
+        if len(t) < 4 or t in _STOPWORDS or t in seen:
+            continue
+        seen.add(t)
+        out.append(t)
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _spec_identity(spec):
+    """A hashable identity for dedup. A failure-rate (same events, flipped direction OR a different
+    denominator) is a DISTINCT metric from the success-rate, so direction + denominator are part of it."""
+    num = (spec or {}).get("numerator") or {}
+    den = (spec or {}).get("denominator") or {}
+    return (num.get("integration"), tuple(sorted(str(e) for e in (num.get("events") or []))),
+            (spec or {}).get("type"), (spec or {}).get("direction"),
+            den.get("integration"), tuple(sorted(str(e) for e in (den.get("events") or []))))
+
+
+def _dedup_specs(ns_spec, supp_specs):
+    """Keep supporting specs distinct from the north-star and from each other (by computed identity)."""
+    seen = {_spec_identity(ns_spec)} if ns_spec else set()
+    out = []
+    for s in supp_specs:
+        idr = _spec_identity(s)
+        if idr in seen:
+            continue
+        seen.add(idr)
+        out.append(s)
+    return out
+
+
+# ── SUPPORTING pick: one menu-locked LLM call for N metrics distinct from the north-star ──
+_SUPP_SYSTEM = (
+    "You are a senior product-analytics lead. A North-Star metric has ALREADY been chosen for a "
+    "diagnosed problem. You now choose SUPPORTING metrics that give a fuller picture of the SAME "
+    "problem over time. Output STRICT JSON only — no prose outside the JSON.\n\n"
+    "HARD RULES:\n"
+    "1. Use ONLY event values that appear VERBATIM in the EVENT MENU. Never invent an event name.\n"
+    "2. Each supporting metric MUST be DISTINCT from the North-Star and from every other supporting "
+    "metric — a different outcome, funnel step, or integration.\n"
+    "3. Prefer (a) the COMPLEMENTARY outcome of the North-Star (e.g. the failure rate if the North-Star "
+    "is a success rate) and (b) a metric on a DIFFERENT funnel step / integration present in the menu.\n"
+    "4. The numerator and denominator events come from the SAME integration; for a rate the numerator "
+    "events are a subset of the denominator events.\n"
+    "5. Prefer a RATE/RATIO; use a COUNT (lower_better) only when no meaningful ratio exists."
+)
+
+
+def _pick_supporting(query, partial, menu, northstar, n):
+    ns = northstar or {}
+    ns_line = f"{ns.get('metric_name', '?')} — {ns.get('formula', '')}"
+    out_shape = (
+        'Output JSON EXACTLY:\n'
+        '{"supporting": [\n'
+        '  {"metric_name":"...","definition":"...","type":"rate|ratio|percentage|count",'
+        '"direction":"higher_better|lower_better",'
+        '"numerator":{"integration":"<menu integration>","events":["<menu value>"]},'
+        '"denominator":{"integration":"<menu integration>","events":["<menu value>"]},'
+        '"derivation_reasoning":"why this supports tracking the problem"}\n'
+        f'  ... (exactly {n} DISTINCT metrics)\n]}}\n'
+        'For a "count" metric set "denominator" to null.'
+    )
+    user = (
+        f"PROBLEM: {query}\n"
+        f"NORTH-STAR (already chosen — do NOT repeat it): {ns_line}\n"
+        f"ROOT CAUSE: {((partial or {}).get('root_cause') or '')[:500]}\n\n"
+        f"EVENT MENU (the ONLY events you may use; counts over the incident window):\n"
+        f"{_menu_for_prompt(menu)}\n\n"
+        f"Choose EXACTLY {n} supporting metrics.\n{out_shape}"
+    )
+    try:
+        llm.extend_deadline_to(time.time() + float(getattr(config, "METRIC_LLM_TIMEOUT", 30)) + 5)
+    except Exception:
+        pass
+    try:
+        raw = llm.complete(
+            user, model=getattr(config, "METRIC_MODEL", config.GPTOSS_MODEL), system=_SUPP_SYSTEM,
+            json_mode=True, max_tokens=int(getattr(config, "METRIC_SET_MAX_TOKENS", 12000)),
+            temperature=0, reasoning_effort=getattr(config, "METRIC_REASONING_EFFORT", "low"),
+            timeout=float(getattr(config, "METRIC_LLM_TIMEOUT", 30)))
+    except Exception as e:
+        print("[metric] supporting pick failed:", str(e)[:120])
+        return []
+    if isinstance(raw, str):
+        raw = llm.parse_json(raw)
+    specs = (raw or {}).get("supporting") if isinstance(raw, dict) else None
+    return [s for s in (specs or []) if isinstance(s, dict)]
+
+
+def _fallback_supporting(menu, exclude_specs, n):
+    """Grounded, LLM-free supporting specs (failure rate · 2nd-integration success rate · top-failure
+    count), skipping any that collide with the north-star or already-kept specs. Never fabricates —
+    returns fewer than n when the menu can't support more distinct metrics."""
+    excl = {_spec_identity(s) for s in exclude_specs if isinstance(s, dict)}
+    ranked = sorted(menu.items(),
+                    key=lambda kv: -((kv[1].get("success_count") or 0) + (kv[1].get("failure_count") or 0)))
+    cands = []
+    if ranked:                                          # (1) failure rate of the top integration
+        integ, m = ranked[0]
+        succ = [x["value"] for x in m["success_events"]]
+        fail = [x["value"] for x in m["failure_events"]]
+        if fail:
+            cands.append({"metric_name": f"{integ} failure rate",
+                          "definition": f"Share of classified {integ} events that FAIL in the window.",
+                          "type": "rate", "direction": "lower_better",
+                          "numerator": {"integration": integ, "events": fail},
+                          "denominator": {"integration": integ, "events": succ + fail},
+                          "derivation_reasoning": f"Complement of the success signal on {integ} — a rising failure share flags regression.",
+                          "_source": "deterministic_fallback"})
+    if len(ranked) > 1:                                 # (2) 2nd integration's success rate
+        integ, m = ranked[1]
+        succ = [x["value"] for x in m["success_events"]]
+        fail = [x["value"] for x in m["failure_events"]]
+        if succ and fail:
+            cands.append({"metric_name": f"{integ} success rate",
+                          "definition": f"Share of classified {integ} events that succeed in the window.",
+                          "type": "rate", "direction": "higher_better",
+                          "numerator": {"integration": integ, "events": succ},
+                          "denominator": {"integration": integ, "events": succ + fail},
+                          "derivation_reasoning": f"A second funnel/integration ({integ}) in scope — a broader read on the same problem.",
+                          "_source": "deterministic_fallback"})
+    if ranked:                                          # (3) top failure-event volume
+        integ, m = ranked[0]
+        fails = m.get("failure_events") or []
+        if fails:
+            top = fails[0]["value"]
+            cands.append({"metric_name": f"{integ} {top} volume",
+                          "definition": f"Count of {top} events on {integ} in the window (lower is better).",
+                          "type": "count", "direction": "lower_better",
+                          "numerator": {"integration": integ, "events": [top]}, "denominator": None,
+                          "derivation_reasoning": f"The single highest-volume failure event ({top}) — a direct count to watch fall.",
+                          "_source": "deterministic_fallback"})
+    out = []
+    for s in cands:
+        idr = _spec_identity(s)
+        if idr in excl:
+            continue
+        excl.add(idr)
+        out.append(s)
+        if len(out) >= n:
+            break
+    return out
+
+
+def _apply_delta(metric, spec, menu_before, window):
+    """Set delta = value_after − value_before on a metric, grounded from the incident BEFORE window
+    (no-op if a target-delta is already set or the before window/menu is absent)."""
+    if not (isinstance(metric, dict) and metric.get("delta") is None and isinstance(spec, dict)):
+        return
+    before_pair = (window or {}).get("before") if isinstance(window, dict) else None
+    if not (menu_before and isinstance(before_pair, (list, tuple)) and len(before_pair) == 2
+            and before_pair[0] and before_pair[1]):
+        return
+    try:
+        before = _compute(spec, menu_before, {"after": before_pair})
+    except Exception:
+        before = None
+    if not before or before.get("value") is None:
+        return
+    td = _delta_display(metric.get("type"), metric.get("value"), before.get("value"))
+    if not td:
+        return
+    metric["before_value"] = before.get("value")
+    metric["before_value_display"] = _fmt_value(metric.get("type"), before.get("value"))
+    metric["delta"], metric["delta_display"] = td[0], td[1]
+    metric["delta_direction"] = _delta_dir(metric.get("direction"), td[0])
+
+
+def _external_slot(query, partial, window, key, kg_sig):
+    """The EXTERNAL-data metric DEFINITION (grounded theme keywords + recipe). value is None here —
+    the server fills it in-process from the scraped corpus (the subprocess can't see it). Returns
+    None when the external metric is disabled."""
+    if not getattr(config, "METRIC_EXTERNAL_ENABLE", True):
+        return None
+    if str(getattr(config, "METRIC_EXTERNAL_SOURCE", "scrape")).lower() in ("none", ""):
+        return None
+    kws = _theme_keywords(query, partial)
+    theme = kws[0] if kws else "the affected area"
+    after = (window or {}).get("after") if isinstance(window, dict) else None
+    name = "Negative external mentions"
+    return {
+        "metric_name": name,
+        "definition": f"Count of negative mentions of {theme} across scraped external/web sources in the window.",
+        "type": "count", "direction": "lower_better",
+        "formula": f"{name} = count(external items matching [{', '.join(kws) or theme}] with negative sentiment)",
+        "numerator": {"integration": "web", "dim": None, "count": None, "events": [], "rows": [],
+                      "capped": False,
+                      "recipe": {"source": "external_scrape", "keywords": kws,
+                                 "method": "external_negative_count", "window": after}},
+        "denominator": None,
+        "value": None, "value_display": "—",
+        "window": window if isinstance(window, dict) else {},
+        "scope_integrations": ["web"], "candidate_integrations": ["web"],
+        "derivation_reasoning": (
+            "External signal: negative mentions of the affected area across public/web sources, tracked "
+            "alongside the internal telemetry to catch reputation / user-sentiment impact the connected "
+            "tools can't see. Grounded in the scraped corpus; awaits an external source when none is present."),
+        "suitability": {"level": "suggestive", "confidence": "low", "sample_size": 0, "checks": {}, "capped": False},
+        "confidence": "low",
+        "source": "external_definition",
+        "external_source": {"tool": "scrape", "keywords": kws, "query": (query or "")[:200], "window": after},
+        "role": "external", "slot_id": "external", "status": "pending",
+        "config_snapshot": {"data_source": "external_scrape_sources",
+                            "model": getattr(config, "METRIC_MODEL", ""),
+                            "window_days": float(getattr(config, "METRIC_EXTERNAL_WINDOW_D", 7))},
+        "kg_sig": kg_sig, "cache_key": key,
+        "derived_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
+def derive_metric_set(kg, query, partial, event_scan, *, cache_sig="",
+                      measure_window=None, measured_receipts=None):
+    """Derive the 4-metric SET: north-star MAIN + up-to-N SUPPORTING (internal, menu-locked) + 1
+    EXTERNAL (grounded definition; the server fills its value in-process). Returns the north-star
+    object with a nested `metric_set` — top-level fields STAY the north-star (backward compatible) —
+    or None when no north-star is derivable. Best-effort per slot; a failing slot never sinks the rest."""
+    if not getattr(config, "METRIC_DERIVE", True):
+        return None
+    if not getattr(config, "METRIC_SET_ENABLE", True):     # flag off → byte-identical single metric
+        return derive_tracking_metric(kg, query, partial, event_scan, cache_sig=cache_sig,
+                                      measure_window=measure_window, measured_receipts=measured_receipts)
+    root_cause = (partial or {}).get("root_cause") or ""
+    n_supp = int(getattr(config, "METRIC_SUPPORTING_COUNT", 2))
+    ext_src = str(getattr(config, "METRIC_EXTERNAL_SOURCE", "scrape"))
+    skey = _cache_key(query, f"{cache_sig}|setv2|{n_supp}|{ext_src}", root_cause)
+    if getattr(config, "METRIC_CACHE", True):
+        cached = _cache_get(skey, prefix="metricset")
+        if cached is not None:
+            return cached
+
+    integrations, window, menu = _scope_and_menu(query, partial, event_scan, measure_window)
+    if not menu:
+        return None
+
+    # ── north-star (identical pick to the single-metric path) ──
+    ns_metric, ns_spec = _derive_one(None, query, partial, menu, window, integrations, skey,
+                                     cache_sig, role="northstar", slot_id="main")
+    if not ns_metric:
+        return None
+
+    # ── supporting (LLM pick → validate → dedup → grounded fallback pad; never fabricated) ──
+    supp_metrics, supp_specs = [], []
+    try:
+        picked = _pick_supporting(query, partial, menu, ns_metric, n_supp)
+        distinct = _dedup_specs(ns_spec, [s for s in picked if _valid_spec(s, menu)])[:n_supp]
+        if len(distinct) < n_supp:
+            distinct += _fallback_supporting(menu, [ns_spec] + distinct, n_supp - len(distinct))
+        for i, s in enumerate(distinct[:n_supp]):
+            m, sp = _derive_one(s, query, partial, menu, window, integrations, skey, cache_sig,
+                                role="supporting", slot_id=f"support_{i}")
+            if m:
+                supp_metrics.append(m)
+                supp_specs.append(sp)
+    except Exception as e:
+        print("[metric] supporting derive failed:", str(e)[:120])
+
+    # ── deltas: value_after vs value_before, grounded from the incident BEFORE window (one extra
+    # menu enumeration shared across all internal slots) ──
+    try:
+        before_pair = (window or {}).get("before") if isinstance(window, dict) else None
+        if before_pair and len(before_pair) == 2 and before_pair[0] and before_pair[1]:
+            menu_before = enumerate_menu(integrations, _window_filters({"after": before_pair}))
+            _apply_delta(ns_metric, ns_spec, menu_before, window)
+            for m, sp in zip(supp_metrics, supp_specs):
+                _apply_delta(m, sp, menu_before, window)
+    except Exception as e:
+        print("[metric] delta compute failed:", str(e)[:120])
+
+    # ── external (definition only; the server fills the value in-process) ──
+    external = None
+    try:
+        external = _external_slot(query, partial, window, skey, cache_sig)
+    except Exception as e:
+        print("[metric] external slot failed:", str(e)[:120])
+
+    # ── attach the set (northstar COPY without metric_set to avoid a self-referential cycle) ──
+    ns_copy = {k: v for k, v in ns_metric.items() if k != "metric_set"}
+    ns_metric["metric_set"] = {
+        "version": 2,
+        "northstar": ns_copy,
+        "supporting": supp_metrics,
+        "external": external,
+        "partial": len(supp_metrics) < n_supp,
+    }
+    if getattr(config, "METRIC_CACHE", True):
+        _cache_put(skey, ns_metric, prefix="metricset")
+    return ns_metric

@@ -1041,21 +1041,45 @@ export function LiveThinking({ stages = [], startedAt, onFlowComplete }) {
 // Tracking metric (North-Star) — derived by the post-answer sidecar with the FULL math
 // (formula + grounded num/den counts + the value computed at investigation time). Read-only
 // preview here; the PM locks + tracks it in the initiative's Measure tab.
+const METRIC_ROLE_LABEL = { northstar: 'North star', supporting: 'Supporting', external: 'External' };
+
 function MetricMini({ m }) {
   if (!m || !m.metric_name) return null;
   const suit = m.suitability?.level;
+  const external = m.role === 'external';
+  const awaiting = external && m.status === 'awaiting_data';
+  const dir = m.delta_direction;
+  const dcol = dir === 'good' ? 'var(--success)' : dir === 'bad' ? 'var(--danger)' : 'var(--text-3, #888)';
   return (
-    <div className="ro ro-barlist" style={{ padding: 12 }}>
+    <div className={`ro ro-barlist${m.role === 'northstar' ? ' ro--ns' : ''}`} style={{ padding: 12 }}>
       <div className="row between" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <span className="strong">{m.metric_name}</span>
-        <span className="num" style={{ fontSize: 20, fontWeight: 700, color: 'var(--accent)' }}>{m.value_display}</span>
+        <span className="strong">
+          {m.role && <span className="tbadge tbadge--muted" style={{ marginRight: 6 }}>{METRIC_ROLE_LABEL[m.role] || 'Metric'}</span>}
+          {m.metric_name}
+        </span>
+        <span className="num" style={{ fontSize: 20, fontWeight: 700, color: 'var(--accent)' }}>{awaiting ? '—' : m.value_display}</span>
       </div>
+      {m.delta_display && !awaiting && (
+        <span className="tbadge" style={{ color: dcol, borderColor: dcol, marginTop: 4, display: 'inline-block' }}>{m.delta_display}</span>
+      )}
       {m.definition && <p className="tstep__detail">{m.definition}</p>}
       <div style={{ margin: '6px 0' }}><code className="mono" style={{ fontSize: 11 }}>{m.formula}</code></div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
-        <span className="tstep__tool"><b>Numerator</b> {m.numerator?.count} <i>{(m.numerator?.events || []).join(' + ')}</i></span>
-        {m.denominator && <span className="tstep__tool"><b>Denominator</b> {m.denominator?.count} <i>{(m.denominator?.events || []).join(' + ')}</i></span>}
-      </div>
+      {external ? (
+        awaiting ? (
+          <p className="tstep__detail">Awaiting external data — scrape a source to populate this metric.</p>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+            <span className="tstep__tool"><b>Source</b> {(m.external_source || {}).tool || 'web scrape'}</span>
+            <span className="tstep__tool"><b>Keywords</b> <i>{((m.external_source || {}).keywords || []).join(', ')}</i></span>
+            {typeof (m.external_source || {}).corpus === 'number' && <span className="tstep__tool"><b>Corpus</b> {(m.external_source).corpus} · {(m.external_source).matched || 0} matched</span>}
+          </div>
+        )
+      ) : (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+          <span className="tstep__tool"><b>Numerator</b> {m.numerator?.count} <i>{(m.numerator?.events || []).join(' + ')}</i></span>
+          {m.denominator && <span className="tstep__tool"><b>Denominator</b> {m.denominator?.count} <i>{(m.denominator?.events || []).join(' + ')}</i></span>}
+        </div>
+      )}
       {m.derivation_reasoning && <p className="tstep__detail">{m.derivation_reasoning}</p>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
         {suit && <span className="tbadge tbadge--muted">{suit.replace('_', ' ')}</span>}
@@ -1067,12 +1091,25 @@ function MetricMini({ m }) {
   );
 }
 
+// The metric SET (north-star + supporting + external) from a result's tracking_metric.metric_set,
+// with a backward-compat shim (a lone tracking_metric → one north-star card).
+function resultMetrics(result) {
+  const tm = result && result.tracking_metric;
+  if (!tm || !tm.metric_name) return [];
+  const mset = tm.metric_set && typeof tm.metric_set === 'object' ? tm.metric_set : null;
+  const defs = mset
+    ? [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])]
+    : [{ ...tm, role: 'northstar', slot_id: 'main' }];
+  return defs.filter((x) => x && x.metric_name);
+}
+
 export function RjrDetails({ result }) {
   if (!result) return null;
-  const tm = result.tracking_metric && result.tracking_metric.metric_name ? result.tracking_metric : null;
+  const metrics = resultMetrics(result);
+  const tm = metrics.length ? metrics[0] : null;
   const hasAny = result.evidence_chain?.length || (result.events && result.events.total_events) ||
     result.agent?.summary || result.hypotheses?.length || result.ruled_out?.length ||
-    result.missing_data || result.subgraph?.nodes?.length || result.hits?.length || tm;
+    result.missing_data || result.subgraph?.nodes?.length || result.hits?.length || metrics.length;
   if (!hasAny && !(result.grounding && result.grounding.checked > 0)) return null;
 
   return (
@@ -1096,9 +1133,12 @@ export function RjrDetails({ result }) {
         </Section>
       )}
 
-      {tm && (
-        <Section title="Tracking metric (North-Star)" count={tm.value_display}>
-          <MetricMini m={tm} />
+      {metrics.length > 0 && (
+        <Section title={metrics.length > 1 ? 'Tracking metrics' : 'Tracking metric (North-Star)'}
+          count={metrics.length > 1 ? `${metrics.length} metrics` : tm.value_display}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+            {metrics.map((m, i) => <MetricMini key={m.slot_id || i} m={m} />)}
+          </div>
         </Section>
       )}
 

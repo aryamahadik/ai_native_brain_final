@@ -148,15 +148,19 @@ export default function MessageItem({
               </div>
             )}
 
-            {/* tagged initiatives — this message was attached to these initiatives as AI-organized signals */}
+            {/* tagged initiatives — this message was attached to these initiatives as AI-organized signals.
+                Premium tag: initiative code (human_id) + name, not a bare id. */}
             {(msg.tagged_initiatives || []).length > 0 && (
-              <div className="row gap1 wrap" style={{ marginTop: 6 }}>
+              <div className="lc-tags" style={{ marginTop: 6 }}>
                 {msg.tagged_initiatives.map((t, i) => {
-                  const name = (t && typeof t === 'object') ? (t.name || 'Initiative') : 'Initiative';
+                  const obj = (t && typeof t === 'object') ? t : { id: t };
+                  const name = obj.name || 'Initiative';
+                  const code = obj.human_id || '';
                   return (
-                    <span key={(t && typeof t === 'object' ? t.id : t) || i} className="chip chip--mono chip--accent" title={`Captured as a signal · ${name}`}>
-                      <span aria-hidden="true"><Icon name="target" size={11} /></span>
-                      <span>{name}</span>
+                    <span key={obj.id || i} className="lc-tag lc-tag--msg" title={`Captured as a signal · ${code ? code + ' · ' : ''}${name}`}>
+                      <span className="lc-tag__ic" aria-hidden="true"><Icon name="target" size={11} /></span>
+                      {code && <span className="lc-tag__code">{code}</span>}
+                      <span className="lc-tag__name">{name}</span>
                     </span>
                   );
                 })}

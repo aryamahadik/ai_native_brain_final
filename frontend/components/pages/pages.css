@@ -153,7 +153,12 @@
    width so the context / new-page / page-AI popovers don't collapse ── */
 .pg-new-menu,
 .pg-pageai-menu { min-width: 200px; }
+.pg-more-menu { min-width: 220px; }
 .pg-ctx { min-width: 210px; }
+
+/* page-creator chip beside the ⋯ actions menu */
+.pg-creator { display: inline-flex; align-items: center; gap: 7px; padding: 2px 6px 2px 2px; font-size: var(--t-sm); color: var(--text-2); }
+.pg-creator__nm { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── the "add an initiative" rail-picker popover (wraps .menu.menu--search) ── */
 .piv-railpick { width: 284px; max-height: 344px; }

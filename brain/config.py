@@ -909,6 +909,19 @@ METRIC_MAX_TOKENS       = int(os.environ.get("READ_METRIC_MAX_TOKENS", "8000")) 
 METRIC_REASONING_EFFORT = os.environ.get("READ_METRIC_REASONING_EFFORT", "low")         # cheap pick — the grounding lock does the rigor
 METRIC_MIN_SAMPLE       = int(os.environ.get("READ_METRIC_MIN_SAMPLE", "10"))           # denom/count N floor for confidence≥medium → 'suitable'
 
+# ── R-Metric SET: derive a north-star MAIN + 2 SUPPORTING (internal, menu-locked) + 1 EXTERNAL
+# (web/scrape) metric from the SAME grounded menu in one investigation. Additive + backward
+# compatible: METRIC_SET_ENABLE=0 → byte-identical single-metric behavior (the top-level
+# `tracking_metric` stays the northstar; the set nests in `tracking_metric.metric_set`). The
+# external metric is computed IN-PROCESS by the server (the investigation subprocess can't see
+# the process-global scrape corpus) — grounded to real scraped items, honest 'awaiting' when none. ──
+METRIC_SET_ENABLE        = os.environ.get("READ_METRIC_SET_ENABLE", "1") not in ("0", "false", "")   # master on/off for the 4-metric set
+METRIC_SUPPORTING_COUNT  = int(os.environ.get("READ_METRIC_SUPPORTING_COUNT", "2"))                   # # of internal supporting metrics
+METRIC_SET_MAX_TOKENS    = int(os.environ.get("READ_METRIC_SET_MAX_TOKENS", "12000"))                 # 3-spec pick budget (northstar + supporting)
+METRIC_EXTERNAL_ENABLE   = os.environ.get("READ_METRIC_EXTERNAL_ENABLE", "1") not in ("0", "false", "")  # derive the external-data metric slot
+METRIC_EXTERNAL_SOURCE   = os.environ.get("READ_METRIC_EXTERNAL_SOURCE", "scrape")                    # scrape | none (web reserved)
+METRIC_EXTERNAL_WINDOW_D = float(os.environ.get("READ_METRIC_EXTERNAL_WINDOW_D", "7"))                # external reading window span (days) → "this week"
+
 # ── Phase 4: legacy event-scan scale guard ──
 EVENTS_LEGACY = os.environ.get("READ_EVENTS_LEGACY", "1") == "1"
 EVENTS_INTELLIGENT = os.environ.get("READ_EVENTS_INTELLIGENT", "1") == "1"   # graph-grounded event retrieval (primary)

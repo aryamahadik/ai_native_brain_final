@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
+import AuthScene from './AuthScene';
 import IdentityGrid from '@/components/identity/IdentityGrid';
+import './auth.css';
 import { Avatar } from '@/lib/avatars';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Button, Field, Icon } from '@/components/atmos-ui';
@@ -38,77 +40,55 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
   useEffect(() => { if (submitError) setBusy(false); }, [submitError]);
 
   return (
-    <div className="row" style={{ minHeight: '100vh', alignItems: 'stretch' }}>
+    <div className="auth-wrap">
 
-      {/* ── LEFT: dark brand rail with the boxy stepper ───────────────────── */}
-      <aside
-        aria-hidden="true"
-        className="col between"
-        style={{ flex: '0 0 42%', minWidth: 380, background: 'var(--ink-panel)', color: 'var(--on-panel)', padding: '48px 48px' }}
-      >
-        <div className="row gap2">
-          <span
-            className="atmosphor-mark atmosphor-mark--solo"
-            role="img" aria-label="Atmosphor"
-            style={{
-              width: 28, height: 28, display: 'inline-block', backgroundImage: 'url(/atmosphor-mark.png)',
-              backgroundSize: '158%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', filter: 'invert(1) brightness(2)',
-            }}
-          />
-          <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-.02em' }}>Atmosphor</span>
-          <span className="eyebrow" style={{ color: 'var(--on-panel-2)' }}>Setup</span>
-        </div>
+      {/* ── LEFT: cinematic landscape brand panel with the setup stepper ───── */}
+      <aside className="auth-brand" aria-hidden="true">
+        <AuthScene />
+        <div className="auth-brand__inner">
+          <div className="auth-brand__logo">
+            <span className="amark" role="img" aria-label="Atmosphor" />
+            <span className="auth-brand__name">Atmosphor</span>
+          </div>
 
-        <div>
-          <div className="eyebrow eyebrow--accent" style={{ marginBottom: 14 }}>FIRST RUN</div>
-          <h2 style={{ fontSize: 30, color: 'var(--on-panel)', letterSpacing: '-.03em', marginBottom: 30, fontWeight: 500 }}>
-            One workspace,<br />fully isolated.
-          </h2>
+          <div>
+            <div className="auth-brand__eyebrow">FIRST RUN</div>
+            <h2 className="auth-brand__title">One workspace,<br /><em>fully isolated.</em></h2>
 
-          {/* confident boxy stepper */}
-          <ol className="col gap3" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-            <li className="row gap3">
-              <span style={{
-                width: 26, height: 26, borderRadius: 'var(--r-sm)', background: 'var(--accent)', color: 'var(--on-accent)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none',
-              }}><Icon name="check" size={13} /></span>
-              <span className="col" style={{ gap: 1 }}>
-                <b style={{ fontWeight: 500, color: 'var(--on-panel)' }}>Account</b>
-                <em style={{ fontStyle: 'normal', fontSize: 'var(--t-xs)', color: 'var(--on-panel-2)' }}>Signed in</em>
-              </span>
-            </li>
-            <li className="row gap3">
-              <span className="mono" style={{
-                width: 26, height: 26, borderRadius: 'var(--r-sm)', border: '1.5px solid var(--accent)', color: 'var(--accent)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none', fontSize: 12,
-              }}>2</span>
-              <span className="col" style={{ gap: 1 }}>
-                <b style={{ fontWeight: 500, color: 'var(--on-panel)' }}>Workspace</b>
-                <em style={{ fontStyle: 'normal', fontSize: 'var(--t-xs)', color: 'var(--on-panel-2)' }}>Create or join</em>
-              </span>
-            </li>
-            <li className="row gap3">
-              <span className="mono" style={{
-                width: 26, height: 26, borderRadius: 'var(--r-sm)', border: '1.5px solid rgba(255,255,255,.2)', color: 'var(--on-panel-2)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none', fontSize: 12,
-              }}>3</span>
-              <span className="col" style={{ gap: 1 }}>
-                <b style={{ fontWeight: 500, color: 'var(--on-panel)' }}>Connect data</b>
-                <em style={{ fontStyle: 'normal', fontSize: 'var(--t-xs)', color: 'var(--on-panel-2)' }}>18 tools, shared</em>
-              </span>
-            </li>
-          </ol>
-        </div>
+            <ol className="auth-steps">
+              <li className="auth-step auth-step--done">
+                <span className="auth-step__n"><Icon name="check" size={13} /></span>
+                <span className="col" style={{ gap: 1 }}>
+                  <span className="auth-step__t">Account</span>
+                  <span className="auth-step__s">Signed in</span>
+                </span>
+              </li>
+              <li className="auth-step auth-step--now">
+                <span className="auth-step__n">2</span>
+                <span className="col" style={{ gap: 1 }}>
+                  <span className="auth-step__t">Workspace</span>
+                  <span className="auth-step__s">Create or join</span>
+                </span>
+              </li>
+              <li className="auth-step">
+                <span className="auth-step__n">3</span>
+                <span className="col" style={{ gap: 1 }}>
+                  <span className="auth-step__t">Connect data</span>
+                  <span className="auth-step__s">18 tools, shared</span>
+                </span>
+              </li>
+            </ol>
+          </div>
 
-        <div className="row gap2 mono" style={{ fontSize: 'var(--t-2xs)', color: 'var(--on-panel-2)' }}>
-          <span>Blank &amp; private</span><span className="dot" style={{ background: 'rgba(255,255,255,.3)' }} />
-          <span>Switch anytime</span>
+          <div className="auth-brand__foot">
+            <span>Blank &amp; private</span><span className="dot" /><span>Switch anytime</span>
+          </div>
         </div>
       </aside>
 
       {/* ── RIGHT: the choice + form column ───────────────────────────────── */}
-      <main className="row center" style={{ flex: 1, background: 'var(--bg)', padding: '40px 24px' }}>
-        <div style={{ width: 420 }}>
+      <main className="auth-form-col">
+        <div className="auth-card" style={{ maxWidth: 424 }}>
           <div style={{ marginBottom: 28 }}><AtmosphorLogo height={24} /></div>
 
           <header style={{ marginBottom: 22 }}>

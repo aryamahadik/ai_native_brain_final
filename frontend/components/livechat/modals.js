@@ -56,7 +56,7 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
     <Scrim onClose={onClose}>
       <div className="modal" style={{ width: 'min(480px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal__head"><div><h2 style={{ fontSize: 19 }}>Create channel</h2><p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>Channels are where your team talks.</p></div></div>
-        <div className="modal__body col gap4">
+        <div className="modal__body col gap3">
           <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Channel name</label>
             <div className="field row gap1" style={{ alignItems: 'center' }}>
               <span className="faint">{priv ? <Icon name="lock" size={17} /> : <Icon name="hash" size={17} />}</span>
@@ -82,12 +82,12 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
           </div>
           {priv && (
             <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Who can access</label>
-              <div className="col" style={{ maxHeight: 200, overflowY: 'auto' }}>
+              <div className="lc-picklist">
                 {roster.filter((u) => u.id !== me).map((u) => (
-                  <div className="row gap2" style={{ padding: '6px 0', cursor: 'pointer' }} key={u.id} onClick={() => toggle(u.id)}>
+                  <div className={`lc-pick-row${members.has(u.id) ? ' is-on' : ''}`} key={u.id} onClick={() => toggle(u.id)}>
                     <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
-                    <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{u.name}</span>
-                    <span className="faint">{members.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
+                    <span className="lc-pick-row__nm">{u.name}</span>
+                    {members.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
                   </div>
                 ))}
               </div>
@@ -131,16 +131,19 @@ export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCre
             <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Group name (optional)</label>
               <input className="field" placeholder="e.g. Launch crew" value={name} onChange={(e) => setName(e.target.value)} /></div>
           )}
-          <input className="field" placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)} />
-          <div className="col" style={{ maxHeight: 260, overflowY: 'auto' }}>
+          <div className="field row gap2" style={{ alignItems: 'center' }}>
+            <span className="faint" style={{ display: 'inline-flex' }}><Icon name="search" size={15} /></span>
+            <input style={{ flex: 1, minWidth: 0, border: 0, background: 'transparent' }} placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="lc-picklist" style={{ maxHeight: 260 }}>
             {list.map((u) => (
-              <div className="row gap2" style={{ padding: '6px 0', cursor: 'pointer' }} key={u.id} onClick={() => toggle(u.id)}>
+              <div className={`lc-pick-row${picked.has(u.id) ? ' is-on' : ''}`} key={u.id} onClick={() => toggle(u.id)}>
                 <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} />
-                <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{u.name}</span>
-                <span className="faint">{picked.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
+                <span className="lc-pick-row__nm">{u.name}</span>
+                {picked.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
               </div>
             ))}
-            {!list.length && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '8px 0' }}>No other members in this workspace yet.</div>}
+            {!list.length && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '10px 8px' }}>No other members in this workspace yet.</div>}
           </div>
         </div>
         <div className="modal__foot row gap2" style={{ justifyContent: 'flex-end' }}>

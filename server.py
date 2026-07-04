@@ -3427,6 +3427,7 @@ class MeasureStatusReq(BaseModel):
 class MeasureReadingReq(BaseModel):
     window: list | None = None     # [isoLo, isoHi] override; else derived from `current`/baseline
     current: bool = False          # True → measure over [now - baseline span, now]
+    metric: str | None = None      # slot_id to recompute; None → ALL locked slots ("update baseline")
 
 
 def _measure_reading_window(metric, req):
@@ -3451,6 +3452,156 @@ def _measure_value_display(metric_type, value):
     if metric_type == "ratio" and isinstance(value, (int, float)):
         return f"{round(value, 3)}"
     return f"{value}"
+
+
+def _measure_external_enabled():
+    return os.environ.get("READ_METRIC_EXTERNAL_ENABLE", "1") not in ("0", "false", "")
+
+
+# ── EXTERNAL-data metric: negative web/scrape mentions. Computed IN-PROCESS (the investigation
+# subprocess can't see the process-global scrape corpus). Grounded to real scraped items; honest
+# 'awaiting_data' when no owned corpus is present — never fabricated. ──
+_EXT_NEG_LEX = frozenset("""
+bad worst terrible awful hate horrible broken bug buggy fail failed failing failure crash crashes crashed
+error errors slow laggy lag unusable useless disappointing disappointed frustrating frustrated refund
+refunds cancel canceled cancelled complaint complaints angry annoyed annoying poor negative glitch glitchy
+scam ripoff overpriced worse sucks garbage trash unreliable outage declined rejected wrongly regret unhappy
+dissatisfied disappointing waste avoid warning problem problems issue issues
+""".split())
+
+
+def _ext_is_negative(item):
+    """Deterministic negative-sentiment classification of a scraped item — a native sentiment/rating
+    field first, else a negative-lexicon hit in the title+text. Grounded, no LLM."""
+    if not isinstance(item, dict):
+        return False
+    for k in ("sentiment", "tone", "polarity"):
+        v = str(item.get(k) or "").lower()
+        if v in ("negative", "neg", "bad"):
+            return True
+        if v in ("positive", "pos", "good", "neutral"):
+            return False
+    for k in ("rating", "stars", "score"):
+        try:
+            r = float(item.get(k))
+            if r <= 2.5:                        # ≤2.5 on any small scale → negative
+                return True
+        except (TypeError, ValueError):
+            pass
+    blob = f"{item.get('title','')} {item.get('text','')} {item.get('body','')} {item.get('summary','')}".lower()
+    return any(w in blob for w in _EXT_NEG_LEX)
+
+
+def _ext_item_ts(item):
+    for k in ("published_at", "date", "timestamp", "created_at", "time", "datetime"):
+        v = item.get(k) if isinstance(item, dict) else None
+        if isinstance(v, str) and len(v) >= 10:
+            return v
+    return ""
+
+
+def _external_mention_count(keywords, window):
+    """Count NEGATIVE external mentions matching the theme keywords in the scraped corpus over the
+    window. count=None when NO corpus is available (never fabricated). Undated items are kept
+    (best-effort — scraped items rarely carry a reliable timestamp)."""
+    try:
+        items = _webscrape_items()
+    except Exception:
+        items = []
+    if not items:
+        return {"count": None, "matched": 0, "negative": 0, "total_corpus": 0, "sample": [], "capped": False}
+    kws = [str(k).lower() for k in (keywords or []) if str(k).strip()]
+    lo = hi = None
+    if isinstance(window, (list, tuple)) and len(window) == 2 and window[0] and window[1]:
+        lo, hi = str(window[0]), str(window[1])
+    matched, negative, sample = 0, 0, []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        blob = f"{it.get('title','')} {it.get('text','')} {it.get('body','')} {it.get('_url','')}".lower()
+        if kws and not any(k in blob for k in kws):
+            continue
+        if lo and hi:
+            ts = _ext_item_ts(it)
+            if ts and not (lo <= ts <= hi):     # exclude only a DATED item clearly outside the window
+                continue
+        matched += 1
+        if _ext_is_negative(it):
+            negative += 1
+            if len(sample) < 6:
+                sample.append({"title": (it.get("title") or "")[:120], "url": it.get("_url") or ""})
+    return {"count": negative, "matched": matched, "negative": negative,
+            "total_corpus": len(items), "sample": sample, "capped": False}
+
+
+def _external_reading(metric, window):
+    """Recompute an external metric slot in-process (server owns the scrape corpus)."""
+    recipe = (metric.get("numerator") or {}).get("recipe") or {}
+    kws = recipe.get("keywords") or (metric.get("external_source") or {}).get("keywords") or []
+    c = _external_mention_count(kws, window)
+    return {"ok": True, "value": c["count"], "type": "count",
+            "numerator": {"count": c["count"], "capped": c["capped"]},
+            "denominator": None, "external": c, "window": window}
+
+
+def _enrich_external_metric(result):
+    """Fill the EXTERNAL metric slot's value in the investigation result in-process from the scraped
+    corpus (the subprocess couldn't). Mutates result.tracking_metric.metric_set.external in place.
+    Honest 'awaiting_data' when no owned corpus is present. Best-effort — never raises."""
+    try:
+        tm = result.get("tracking_metric") if isinstance(result, dict) else None
+        mset = tm.get("metric_set") if isinstance(tm, dict) else None
+        ext = mset.get("external") if isinstance(mset, dict) else None
+        if not isinstance(ext, dict):
+            return
+        if not _measure_external_enabled():
+            mset["external"] = None
+            return
+        try:
+            owned = _scrape_owned_by_caller()
+        except Exception:
+            owned = True
+        recipe = (ext.get("numerator") or {}).get("recipe") or {}
+        kws = recipe.get("keywords") or (ext.get("external_source") or {}).get("keywords") or []
+        after = recipe.get("window")
+        c = (_external_mention_count(kws, after) if owned
+             else {"count": None, "matched": 0, "negative": 0, "total_corpus": 0, "sample": [], "capped": False})
+        if c.get("count") is None:
+            ext["status"] = "awaiting_data"
+            ext["external_source"] = {**(ext.get("external_source") or {}), "corpus": 0}
+            return
+        val = int(c["count"])
+        conf = "high" if c["total_corpus"] >= 50 else "medium" if c["total_corpus"] >= 10 else "low"
+        ext["value"] = val
+        ext["value_display"] = str(val)
+        ext["status"] = "measured"
+        ext["numerator"] = {**(ext.get("numerator") or {}), "count": val, "rows": [], "capped": c.get("capped", False)}
+        ext["suitability"] = {"level": "suggestive", "confidence": conf,
+                              "sample_size": c.get("matched", 0), "checks": {}, "capped": bool(c.get("capped"))}
+        ext["confidence"] = conf
+        ext["external_source"] = {**(ext.get("external_source") or {}), "corpus": c.get("total_corpus", 0),
+                                  "matched": c.get("matched", 0), "sample": c.get("sample", [])}
+    except Exception as e:
+        print("external metric enrich failed (non-fatal):", e)
+
+
+def _build_reading_snapshot(metric, res, window, source, baseline_val):
+    """Build one growth-series snapshot from a recompute result (shared by internal + external slots)."""
+    from datetime import datetime, timezone
+    nowi = datetime.now(timezone.utc).isoformat()
+    snap = {
+        "at": nowi, "hour_bucket": nowi[:13],   # YYYY-MM-DDTHH — idempotency key (per slot)
+        "value": res.get("value"),
+        "value_display": _measure_value_display(metric.get("type"), res.get("value")),
+        "numerator": (res.get("numerator") or {}).get("count"),
+        "denominator": (res.get("denominator") or {}).get("count") if res.get("denominator") else None,
+        "window": window, "source": source,
+        "capped": bool((res.get("numerator") or {}).get("capped")
+                       or (res.get("denominator") or {}).get("capped")),
+    }
+    if isinstance(snap["value"], (int, float)) and isinstance(baseline_val, (int, float)):
+        snap["delta_from_baseline"] = round(snap["value"] - baseline_val, 4)
+    return snap
 
 
 @app.post("/api/initiatives/{iid}/measure/lock")
@@ -3492,63 +3643,102 @@ def measure_status_ep(iid: str, req: MeasureStatusReq):
 
 @app.post("/api/initiatives/{iid}/measure/reading")
 def measure_reading_ep(iid: str, req: MeasureReadingReq):
-    """Recompute the locked metric over a window (workspace-scoped subprocess, pure SQL) and append
-    a snapshot to the growth series. Manual now; the same module is what an hourly job would call."""
+    """Recompute the locked metric SET over a window and append a snapshot to each slot's growth
+    series ("update the baseline" = pull fresh data + compare). Internal slots recompute in ONE
+    workspace-scoped subprocess (pure SQL over signal_clean); the external slot recomputes in-process
+    (the server owns the scrape corpus). req.metric = a slot_id to recompute just one; None → ALL."""
     it = initiatives.get_initiative(iid, detail=True)
     measure = (it or {}).get("measure") or {}
-    metric = measure.get("metric") or {}
-    if not measure.get("locked") or not metric:
+    if not measure.get("locked"):
         return {"ok": False, "error": "metric not locked"}
-    window, source = _measure_reading_window(metric, req)
-    kgdb = _active_kg_db_name()
-    try:
-        proc = subprocess.run(
-            [BRAIN_PYTHON, "-u", "-m", "brain.read.measure_recompute"],
-            input=json.dumps({"metric": metric, "window": window}),
-            capture_output=True, text=True, timeout=180,
-            env={**os.environ, "BRAIN_DB": kgdb, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"})
-    except Exception as e:
-        print("measure_reading spawn failed:", e)
-        return {"ok": False, "error": f"recompute failed to start ({e})"}
-    res = None
-    for ln in reversed((proc.stdout or "").splitlines()):
-        ln = ln.strip()
-        if not ln:
-            continue
+    slots = [s for s in (measure.get("metrics") or [])
+             if isinstance(s, dict) and (s.get("metric") or {}).get("metric_name")]
+    if not slots:                                    # legacy single-metric doc → synthesize a main slot
+        m = measure.get("metric") or {}
+        if not m:
+            return {"ok": False, "error": "metric not locked"}
+        slots = [{"slot_id": "main", "role": "northstar", "metric": m,
+                  "baseline": measure.get("baseline") or {}, "snapshots": measure.get("snapshots") or []}]
+    if req.metric:                                   # target a single slot
+        slots = [s for s in slots if s.get("slot_id") == req.metric]
+        if not slots:
+            return {"ok": False, "error": f"no slot {req.metric}"}
+
+    internal, external = [], []
+    for s in slots:
+        m = s.get("metric") or {}
+        src = ((m.get("numerator") or {}).get("recipe") or {}).get("source")
+        (external if (src and src != "signal_clean") else internal).append(s)
+
+    readings, errors = [], []
+    # ── internal slots: ONE batch subprocess (one BRAIN_DB resolve, one arcade warm-up) ──
+    if internal:
+        batch = []
+        for s in internal:
+            window, source = _measure_reading_window(s["metric"], req)
+            batch.append({"id": s["slot_id"], "metric": s["metric"], "window": window, "_source": source})
+        kgdb = _active_kg_db_name()
         try:
-            parsed = json.loads(ln)
-        except Exception:
+            proc = subprocess.run(
+                [BRAIN_PYTHON, "-u", "-m", "brain.read.measure_recompute"],
+                input=json.dumps({"metrics": [{"id": b["id"], "metric": b["metric"], "window": b["window"]}
+                                              for b in batch]}),
+                capture_output=True, text=True, timeout=240,
+                env={**os.environ, "BRAIN_DB": kgdb, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"})
+        except Exception as e:
+            print("measure_reading spawn failed:", e)
+            return {"ok": False, "error": f"recompute failed to start ({e})"}
+        parsed = None
+        for ln in reversed((proc.stdout or "").splitlines()):
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                p = json.loads(ln)
+            except Exception:
+                continue
+            if isinstance(p, dict) and "ok" in p:
+                parsed = p
+                break
+        if not parsed or not parsed.get("ok"):
+            err = (parsed or {}).get("error") or (proc.stderr or "")[-200:] or "recompute returned nothing"
+            return {"ok": False, "error": err}
+        by_id = {r.get("id"): r for r in (parsed.get("results") or []) if isinstance(r, dict)}
+        for b in batch:
+            r = by_id.get(b["id"])
+            if not r or not r.get("ok"):
+                errors.append({"slot_id": b["id"], "error": (r or {}).get("error") or "recompute failed"})
+                continue
+            s = next(x for x in internal if x["slot_id"] == b["id"])
+            base = (s.get("baseline") or {}).get("value")
+            snap = _build_reading_snapshot(b["metric"], r, b["window"], b["_source"], base)
+            try:
+                initiatives.add_measure_snapshot(iid, snap, slot_id=b["id"])
+                readings.append({"slot_id": b["id"], **snap})
+            except Exception as e:
+                errors.append({"slot_id": b["id"], "error": str(e)})
+    # ── external slot: in-process (the server owns the scrape corpus) ──
+    for s in external:
+        m = s["metric"]
+        window, source = _measure_reading_window(m, req)
+        res = _external_reading(m, window)
+        if res.get("value") is None:                 # no owned corpus → nothing to append (baseline stays)
+            errors.append({"slot_id": s["slot_id"], "error": "no external corpus"})
             continue
-        if isinstance(parsed, dict) and "ok" in parsed:
-            res = parsed
-            break
-    if not res or not res.get("ok"):
-        err = (res or {}).get("error") or (proc.stderr or "")[-200:] or "recompute returned nothing"
-        return {"ok": False, "error": err}
-    from datetime import datetime, timezone
-    nowi = datetime.now(timezone.utc).isoformat()
-    snap = {
-        "at": nowi,
-        "hour_bucket": nowi[:13],   # YYYY-MM-DDTHH — idempotency key (upsert per hour)
-        "value": res.get("value"),
-        "value_display": _measure_value_display(metric.get("type"), res.get("value")),
-        "numerator": (res.get("numerator") or {}).get("count"),
-        "denominator": (res.get("denominator") or {}).get("count") if res.get("denominator") else None,
-        "window": window, "source": source,
-        "capped": bool((res.get("numerator") or {}).get("capped")
-                       or (res.get("denominator") or {}).get("capped")),
-    }
-    base = (measure.get("baseline") or {}).get("value")
-    if isinstance(snap["value"], (int, float)) and isinstance(base, (int, float)):
-        snap["delta_from_baseline"] = round(snap["value"] - base, 4)
-    try:
-        out = initiatives.add_measure_snapshot(iid, snap)
-    except Exception as e:
-        print("measure_reading append failed:", e)
-        return {"ok": False, "error": str(e)}
-    if isinstance(out, dict):
-        out["reading"] = snap
-    return out
+        base = (s.get("baseline") or {}).get("value")
+        snap = _build_reading_snapshot(m, res, window, "external_" + source, base)
+        try:
+            initiatives.add_measure_snapshot(iid, snap, slot_id=s["slot_id"])
+            readings.append({"slot_id": s["slot_id"], **snap})
+        except Exception as e:
+            errors.append({"slot_id": s["slot_id"], "error": str(e)})
+
+    if not readings:
+        return {"ok": False, "error": (errors[0]["error"] if errors else "no readings produced"),
+                "errors": errors}
+    out = initiatives.get_initiative(iid, detail=True)
+    main_reading = next((r for r in readings if r.get("slot_id") == "main"), readings[0])
+    return {"ok": True, "initiative": out, "readings": readings, "reading": main_reading, "errors": errors}
 
 
 # ── Validate → Hypotheses: the investigation's OWN hypotheses, lightly AI-touched, anchorable ──
@@ -12017,8 +12207,13 @@ def investigate(req: InvestigateReq):
                     _upsert(ev)
                 elif ev["type"] == "answer_ready":
                     answer_ready_result = ev.get("result") or {}
+                elif ev["type"] == "metric_derived":
+                    # Fill the EXTERNAL metric slot in-process (the subprocess can't see the scrape
+                    # corpus). Mutates ev["metric"] in place → the live card + persistence carry it.
+                    _enrich_external_metric({"tracking_metric": ev.get("metric")})
                 elif ev["type"] == "final":
                     final_result = ev.get("result") or {}
+                    _enrich_external_metric(final_result)
                 yield sse(ev)
         finally:
             if proc.poll() is None and final_result is None and answer_ready_result is None:
@@ -12054,6 +12249,7 @@ def investigate(req: InvestigateReq):
                                 answer_ready_result = ev.get("result") or {}
                             elif ev.get("type") == "final":
                                 final_result = ev.get("result") or {}
+                                _enrich_external_metric(final_result)
                                 break
                     finally:
                         try:
