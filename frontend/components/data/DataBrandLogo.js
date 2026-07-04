@@ -25,15 +25,16 @@ function domainFor(name, slug) {
   return `${key.replace(/\s+/g, '')}.com`;
 }
 
-export default function DataBrandLogo({ name, slug, size = 18, className = '' }) {
+export default function DataBrandLogo({ name, slug, size = 18, className = '', bare = false }) {
   const [bad, setBad] = useState(false);
   const icon = slug && BRAND_ICON[slug];
   const letter = (name || '?').trim()[0]?.toUpperCase() || '?';
+  const cls = ['brandlogo', bare ? 'brandlogo--bare' : '', className].filter(Boolean).join(' ');
 
   if (icon && !bad) {
     return (
       <span
-        className={['brandlogo', className].filter(Boolean).join(' ')}
+        className={cls}
         style={{ width: size, height: size }}
         title={name}
       >
@@ -52,7 +53,7 @@ export default function DataBrandLogo({ name, slug, size = 18, className = '' })
   const domain = domainFor(name, slug);
   return (
     <span
-      className={['brandlogo', className].filter(Boolean).join(' ')}
+      className={cls}
       style={{ width: size, height: size }}
       title={name}
     >

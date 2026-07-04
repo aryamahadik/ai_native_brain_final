@@ -252,7 +252,7 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
               placeholder="Generate an AI overview, or write your own…"
               action={
                 <button className="btn btn--sm btn--ghost" onClick={genOverview}>
-                  <Icon name="spark" size={12} />{overview ? 'Regenerate' : 'Generate with AI'}
+                  <Icon name="ai" size={12} />{overview ? 'Regenerate' : 'Generate with AI'}
                 </button>
               } />
             <RichSec eyebrow="DESCRIPTION" value={desc} onChange={setDesc}

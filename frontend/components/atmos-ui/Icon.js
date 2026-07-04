@@ -8,6 +8,8 @@ import React from 'react';
 export const ATMOS_ICONS = {
   /* nav */
   spark: '<path d="M12 3v6M12 15v6M3 12h6M15 12h6"/><path d="M12 9a3 3 0 0 0 3 3 3 3 0 0 0-3 3 3 3 0 0 0-3-3 3 3 0 0 0 3-3z"/>',
+  // AI mark — the universal 4-point "sparkle" (concave star, reads as AI, NOT a plus) with a small companion star
+  ai: '<path d="M12 3c.55 5 3.45 7.9 9 9-5.55 1.1-8.45 4-9 9-.55-5-3.45-7.9-9-9 5.55-1.1 8.45-4 9-9z"/><path d="M19 3.2c.14 1.25.66 1.78 1.9 1.95-1.24.17-1.76.7-1.9 1.95-.14-1.25-.66-1.78-1.9-1.95 1.24-.17 1.76-.7 1.9-1.95z"/>',
   home: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v9h12v-9"/>',
   inbox: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 14h4l2 2h4l2-2h4"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
@@ -45,6 +47,7 @@ export const ATMOS_ICONS = {
   arrowDn: '<path d="m6 10 6 6 6-6"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   collapse: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15"/>',
+  panelRight: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M15 4.5v15"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".6" fill="currentColor" stroke="none"/>',

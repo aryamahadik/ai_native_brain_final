@@ -16,7 +16,7 @@ const TOOL_LABEL = {
 
 // Sprite icon per lane where the meaning maps cleanly onto the shared atmos-ui sprite set.
 const KIND_SPRITE = {
-  thought: 'spark',
+  thought: 'ai',
   web: 'globe',
   records: 'db',
   check: 'check',

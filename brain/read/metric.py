@@ -790,7 +790,10 @@ def _external_slot(query, partial, window, key, kg_sig):
         "role": "external", "slot_id": "external", "status": "pending",
         "config_snapshot": {"data_source": "external_scrape_sources",
                             "model": getattr(config, "METRIC_MODEL", ""),
-                            "window_days": float(getattr(config, "METRIC_EXTERNAL_WINDOW_D", 7))},
+                            "window_days": float(getattr(config, "METRIC_EXTERNAL_WINDOW_D", 7)),
+                            # the reading window resolver reads MEASURE_WINDOW_SPAN_D → give it the
+                            # external 7-day "this week" span (not the 14-day telemetry default).
+                            "MEASURE_WINDOW_SPAN_D": float(getattr(config, "METRIC_EXTERNAL_WINDOW_D", 7))},
         "kg_sig": kg_sig, "cache_key": key,
         "derived_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }

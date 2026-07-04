@@ -103,6 +103,9 @@
 @keyframes ascene-breathe { 0%, 100% { transform: translate(-50%, 42%) scale(1); opacity: .82; } 50% { transform: translate(-50%, 42%) scale(1.06); opacity: 1; } }
 
 /* ── auth / onboarding two-pane shell ── */
+/* fixed full-screen takeover used when onboarding opens OVER the app (in-shell "add workspace"),
+   so it covers the shell instead of stacking below it in normal flow. */
+.auth-overlay { position: fixed; inset: 0; z-index: var(--z-modal, 500); overflow-y: auto; background: var(--bg); }
 .auth-wrap { display: flex; min-height: 100vh; align-items: stretch; background: var(--bg); }
 .auth-brand {
   position: relative; flex: 0 0 46%; min-width: 440px; overflow: hidden;
@@ -176,3 +179,62 @@
 .wload--still .wload__track > i { animation: none; width: 100%; opacity: .6; }
 @keyframes wload-sweep { 0% { transform: translateX(-120%); } 100% { transform: translateX(360%); } }
 @keyframes wload-fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+/* ── premium text buttons (replace the [ bracketed ] mono links) ── */
+.auth-link { font: inherit; font-size: var(--t-sm); font-weight: 500; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; transition: color var(--d1); }
+.auth-link:hover { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.auth-forgot { align-self: flex-end; }
+.auth-alt { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 22px; font-size: var(--t-sm); color: var(--text-3); }
+/* a clean secondary button (sign out / back) */
+.auth-btn2 { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 16px; border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--over); color: var(--text-2); font-size: var(--t-sm); font-weight: 500; cursor: pointer; transition: border-color var(--d1), color var(--d1), background var(--d1); }
+.auth-btn2:hover { border-color: var(--frame); color: var(--text-strong); background: var(--fill); }
+.auth-btn2 svg { color: var(--text-3); }
+.auth-btn2:hover svg { color: var(--text-2); }
+/* the create/join field region — a flex column so both modes keep even spacing (join has an
+   info panel in place of the logo picker, so the two modes stay a consistent height with no gap) */
+.auth-modefield { display: flex; flex-direction: column; gap: 12px; }
+/* join-mode info panel (fills the space the logo picker occupies in create mode) */
+.ob-note { display: flex; align-items: flex-start; gap: 11px; padding: 12px 13px; border: 1px solid var(--hairline); border-radius: var(--r); background: var(--fill); }
+.ob-note__i { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-weak); color: var(--accent); }
+
+/* ── workspace picker rows (WorkspaceSelect) ── */
+.wpick { display: flex; flex-direction: column; gap: 8px; }
+.wpick__row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--over); cursor: pointer; transition: border-color var(--d1), background var(--d1), box-shadow var(--d1); }
+.wpick__row:hover { border-color: var(--accent-line); background: var(--fill); box-shadow: 0 2px 10px -4px rgba(20,14,4,.12); }
+.wpick__tile { flex: none; width: 42px; height: 42px; border-radius: 9px; overflow: hidden; box-shadow: 0 0 0 1px var(--hairline); background: var(--over); display: grid; place-items: center; }
+.wpick__go { flex: none; color: var(--text-3); transition: transform var(--d1), color var(--d1); }
+.wpick__row:hover .wpick__go { color: var(--accent); transform: translateX(2px); }
+.wpick__tag { font-family: var(--mono); font-size: 8px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-3); background: var(--fill-2); border: 1px solid var(--hairline); border-radius: 999px; padding: 1.5px 6px; }
+
+/* ============================================================================
+   WORKSPACE LOADING — clean, premium, Atlassian-style (Jira / Confluence): a
+   subtle brand-tinted background, a spinning accent ring around the workspace
+   mark, the workspace name, an animated action line, and a soft rotating quote.
+   Theme-aware (works in light + dark), keyed to --accent.
+   ============================================================================ */
+.wload2 { position: fixed; inset: 0; z-index: var(--z-modal, 500); display: flex; align-items: center; justify-content: center; background: var(--canvas); transition: opacity .5s var(--ease, ease); }
+.wload2__bg { position: absolute; inset: 0; pointer-events: none; background:
+    radial-gradient(80% 52% at 50% 4%, var(--accent-weak) 0%, transparent 56%),
+    radial-gradient(60% 40% at 50% 104%, color-mix(in srgb, var(--accent) 8%, transparent) 0%, transparent 60%); }
+.wload2__center { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 24px; }
+.wload2__mark { position: relative; width: 88px; height: 88px; display: grid; place-items: center; margin-bottom: 24px; }
+.wload2__mark::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 6%, color-mix(in srgb, var(--accent) 30%, transparent) 38%, var(--accent) 92%, transparent 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  animation: wload2-spin 1.05s linear infinite;
+}
+.wload2--still .wload2__mark::before { animation: none; opacity: .5; }
+.wload2__tile { width: 60px; height: 60px; border-radius: 15px; overflow: hidden; box-shadow: var(--shadow-pop); background: var(--over); display: grid; place-items: center; }
+.wload2__name { font-size: 27px; font-weight: 550; letter-spacing: -.02em; color: var(--text-strong); line-height: 1.15; }
+.wload2__action { display: inline-flex; align-items: center; gap: 7px; margin-top: 9px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-3); }
+.wload2__dots { display: inline-flex; gap: 3px; }
+.wload2__dots i { width: 3px; height: 3px; border-radius: 50%; background: var(--accent); animation: wload2-dot 1.2s ease-in-out infinite; }
+.wload2__dots i:nth-child(2) { animation-delay: .18s; }
+.wload2__dots i:nth-child(3) { animation-delay: .36s; }
+.wload2--still .wload2__dots i { animation: none; opacity: .6; }
+.wload2__quote { font-size: var(--t-sm); color: var(--text-2); margin-top: 20px; min-height: 20px; max-width: 340px; line-height: 1.5; animation: wload2-fade .5s ease; }
+@keyframes wload2-spin { to { transform: rotate(360deg); } }
+@keyframes wload2-dot { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
+@keyframes wload2-fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }

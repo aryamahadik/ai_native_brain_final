@@ -51,7 +51,7 @@ export default function BuildWizard({ iid, solution, onCreated }) {
     return (
       <div className="col gap3" style={{ padding: '24px 0' }}>
         <div className="col gap1">
-          <span className="eyebrow eyebrow--accent"><Icon name="spark" size={13} /> AI TASK PLAN</span>
+          <span className="eyebrow eyebrow--accent"><Icon name="ai" size={13} /> AI TASK PLAN</span>
           <h3 className="h3 row gap2" style={{ alignItems: 'center' }}><Icon name="refresh" size={16} className="spin" /> Analysing your solution &amp; the investigation…</h3>
           <p className="muted" style={{ fontSize: 'var(--t-sm)' }}>Breaking the chosen solution into the right set of tasks.</p>
         </div>
@@ -66,7 +66,7 @@ export default function BuildWizard({ iid, solution, onCreated }) {
   return (
     <div className="col gap3">
       <div className="col gap1">
-        <span className="eyebrow eyebrow--accent"><Icon name="spark" size={13} /> AI TASK PLAN</span>
+        <span className="eyebrow eyebrow--accent"><Icon name="ai" size={13} /> AI TASK PLAN</span>
         <h3 className="h3">{n} task{n === 1 ? '' : 's'} for your solution</h3>
         <p className="muted" style={{ fontSize: 'var(--t-sm)' }}>{(solution || {}).statement || 'the chosen solution'}</p>
         {note && <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>{note}</p>}

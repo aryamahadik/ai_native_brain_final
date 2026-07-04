@@ -17,7 +17,8 @@
 }
 .app[data-collapsed="1"] .side{ width:64px; }
 
-.brand{ display:flex; align-items:center; gap:10px; padding:16px 16px 14px; }
+/* left padding (18px) aligns the wordmark's "A" with the workspace tile + nav icons below it */
+.brand{ display:flex; align-items:center; gap:10px; padding:18px 16px 14px 18px; }
 .brand__mark{ width:26px; height:26px; border-radius:7px; background:var(--ink-panel); display:flex; align-items:center; justify-content:center; flex:none; }
 .brand__mark i{ width:11px; height:11px; background:var(--accent); transform:rotate(45deg); border-radius:2px; }
 .brand__name{ font-size:14px; font-weight:600; letter-spacing:-.02em; color:var(--text-strong); }
@@ -32,29 +33,45 @@
 .app[data-collapsed="1"] .acct{ justify-content:center; }
 
 /* workspace switcher */
-.ws{ position:relative; margin:0 10px 8px; padding:7px 9px; border-radius:var(--r); border:1px solid var(--hairline); display:flex; align-items:center; gap:9px; cursor:pointer; transition:background var(--d1), border-color var(--d1); }
-.ws:hover{ background:var(--hover-2); border-color:var(--border); }
-.ws:hover{ background:var(--hover); }
-.ws__tile{ width:22px; height:22px; border-radius:5px; flex:none; display:flex; align-items:center; justify-content:center; font-family:var(--mono); font-size:10px; font-weight:600; color:#fff; }
-.ws__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); line-height:1.1; }
+.ws{ position:relative; margin:0 10px 8px; padding:8px 10px; border-radius:var(--r-lg); border:1px solid var(--hairline); display:flex; align-items:center; gap:10px; cursor:pointer; transition:background var(--d1), border-color var(--d1), box-shadow var(--d1); }
+.ws:hover{ background:var(--hover); border-color:var(--border); }
+/* accent focus ring on the card (replaces the harsh browser-default blue outline on the button) */
+.ws button{ outline:none; }
+.ws:focus-within{ border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-weak); }
+.ws__tile{ width:30px; height:30px; flex:none; display:flex; align-items:center; justify-content:center; }
+.ws__tile svg{ display:block; }
+.ws__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); line-height:1.15; }
 .ws__plan{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); }
-.ws__chev{ margin-left:auto; color:var(--text-3); display:flex; }
+.ws__chev{ margin-left:auto; color:var(--text-3); display:flex; transition:color var(--d1); }
+.ws:hover .ws__chev{ color:var(--text-2); }
 
 /* premium workspace-switcher dropdown (scoped so other .menu popovers are untouched) */
-.ws-menu{ padding:6px; border:1px solid var(--frame); border-radius:var(--r); box-shadow:var(--shadow-pop); background:var(--over); }
-.ws-menu__head{ font-family:var(--mono); font-size:9px; font-weight:600; text-transform:uppercase; letter-spacing:.13em; color:var(--text-3); padding:7px 9px 6px; }
+.ws-menu{ padding:7px; border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-modal); background:var(--over); }
+.ws-menu__head{ font-family:var(--mono); font-size:9px; font-weight:600; text-transform:uppercase; letter-spacing:.14em; color:var(--text-3); padding:7px 8px 8px; }
 .ws-menu .menu__list{ display:flex; flex-direction:column; gap:2px; overflow-y:auto; }
-.ws-menu .menu__item{ align-items:center; gap:10px; padding:8px 9px; border-radius:var(--r-sm); }
+.ws-menu .menu__item{ align-items:center; gap:10px; padding:8px 9px; border-radius:var(--r); transition:background var(--d1), color var(--d1); }
 .ws-menu .menu__item:hover{ background:var(--hover); }
-.ws-menu .menu__item--on{ background:var(--fill-2); }
-.ws-menu__tile{ box-shadow:0 0 0 1px var(--hairline); }
-.ws-menu .menu__item--on .ws-menu__tile{ box-shadow:0 0 0 1px var(--accent-line); }
-.ws-menu .menu__item-t{ min-width:0; }
-.ws-menu .menu__item-ck{ margin-left:auto; color:var(--accent); }
-.ws-menu .menu__sep{ margin:6px 4px; }
-.ws-menu > .menu__item{ font-weight:500; }
+.ws-menu .menu__item--on, .ws-menu .menu__item--on:hover{ background:var(--accent-weak); }
+.ws-menu__tile{ display:flex; align-items:center; justify-content:center; flex:none; }
+.ws-menu__tile svg{ display:block; }
+/* the workspace entry — name on its own line (never crowded/truncated), tag + slug beneath it */
+.ws-menu .menu__item-t{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.ws-menu__name{ display:block; min-width:0; font-size:var(--t-sm); font-weight:600; color:var(--text-strong); line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ws-menu__meta{ display:flex; align-items:center; gap:7px; min-width:0; }
+.ws-menu__slug{ min-width:0; font-family:var(--mono); font-size:10px; color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ws-menu .menu__item-ck{ margin-left:auto; color:var(--accent); display:flex; flex:none; align-self:center; }
+/* the created / joined badge — a subtle sharp pill, accent-tinted when the workspace is active */
+.ws-menu__tag{ flex:none; font-family:var(--mono); font-size:8px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--text-3); background:var(--fill-2); border:1px solid var(--hairline); border-radius:4px; padding:1px 5px; line-height:1.5; }
+.ws-menu .menu__item--on .ws-menu__tag{ color:var(--accent); background:var(--accent-weak); border-color:var(--accent-line); }
+.ws-menu .menu__sep{ height:1px; background:var(--hairline); margin:7px 4px; }
+/* action rows (create / delete) — single-line, never wrapped */
+.ws-menu > .menu__item{ font-weight:500; gap:10px; padding:9px 10px; }
+.ws-menu > .menu__item svg{ flex:none; }
+.ws-menu > .menu__item span{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ws-menu > .menu__item:not(.menu__item--danger){ color:var(--text-2); }
 .ws-menu > .menu__item:not(.menu__item--danger):hover{ color:var(--text-strong); }
+.ws-menu > .menu__item.menu__item--danger{ color:var(--danger); }
+.ws-menu > .menu__item.menu__item--danger svg{ color:var(--danger); }
 .ws-menu > .menu__item.menu__item--danger:hover{ background:var(--danger-weak); }
 
 /* nav */
@@ -189,11 +206,12 @@
 .app[data-route="launches"]    .topbar,
 .app[data-route="livechat"]    .topbar,
 .app[data-route="data"]        .topbar,
-.app[data-route="inbox"]       .topbar,
 .app[data-route="chat"]        .topbar,
 .app[data-route="help"]        .topbar { padding-left:256px; }
 .app[data-route="pages"]       .topbar,
 .app[data-route="storage"]     .topbar { padding-left:268px; } /* pages/storage rail is 248px */
+/* inbox rises TWO left panels (the .subnav rail 236 + the .inbox-list-col 368) → clear both */
+.app[data-route="inbox"]       .topbar { padding-left:624px; }
 /* calendar: the side panel is slim (300px) while browsing and widens to 384px when the
    scheduler/settings open (.cal-side--sched) — the bar's left inset tracks it in step. */
 .app[data-route="calendar"]    .topbar { padding-left:320px; transition:padding-left .22s var(--ease, ease); }

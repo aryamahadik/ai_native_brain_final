@@ -119,7 +119,6 @@ export default function AuthFlow({ onAuthed }) {
         <div className="auth-brand__inner">
           <div className="auth-brand__logo">
             <span className="amark" role="img" aria-label="Atmosphor" />
-            <span className="auth-brand__name">Atmos</span>
           </div>
 
           <div>
@@ -212,12 +211,7 @@ export default function AuthFlow({ onAuthed }) {
             )}
 
             {mode === 'login' && (
-              <button
-                type="button"
-                className="bracket"
-                style={{ background: 'none', border: 0, padding: 0, fontSize: 'var(--t-xs)', alignSelf: 'flex-end', cursor: 'pointer' }}
-                onClick={() => go('forgot')}
-              >
+              <button type="button" className="auth-link auth-forgot" onClick={() => go('forgot')}>
                 Forgot password?
               </button>
             )}
@@ -252,25 +246,21 @@ export default function AuthFlow({ onAuthed }) {
               : 'Update password'}
           </Button>
 
-          <div className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 20, textAlign: 'center' }}>
+          <div className="auth-alt">
             {mode === 'login' && (
-              <span>New here?{' '}
-                <button type="button" className="bracket" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={() => go('signup')}>
-                  Create an account
-                </button>
-              </span>
+              <>
+                <span>New here?</span>
+                <button type="button" className="auth-link" onClick={() => go('signup')}>Create an account</button>
+              </>
             )}
             {mode === 'signup' && (
-              <span>Already have an account?{' '}
-                <button type="button" className="bracket" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={() => go('login')}>
-                  Sign in
-                </button>
-              </span>
+              <>
+                <span>Already have an account?</span>
+                <button type="button" className="auth-link" onClick={() => go('login')}>Sign in</button>
+              </>
             )}
             {(mode === 'forgot' || mode === 'reset') && (
-              <button type="button" className="bracket" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={() => go('login')}>
-                ← Back to sign in
-              </button>
+              <button type="button" className="auth-link" onClick={() => go('login')}>← Back to sign in</button>
             )}
           </div>
         </form>

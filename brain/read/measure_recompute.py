@@ -24,11 +24,32 @@ def _count_recipe(recipe, window):
     integ = recipe.get("integration")
     dim = recipe.get("dim")
     values = [str(v) for v in (recipe.get("values") or [])]
-    if not (integ and dim and values):
+    if not (integ and values):
         return None
     flt = {"integrations": [integ]}
     if window and window[0] and window[1]:
         flt["time_from"], flt["time_to"] = window[0], window[1]
+    # FAITHFUL to the derivation (brain/read/metric.py::_count_from_menu): classify_events resolves the
+    # REAL field key + counts each value; we sum the stored values. A plain breakdown-by-canonical-dim
+    # MISSES the real nested field key (§0h/§0af) — for a status-dim metric (stripe succeeded/failed) it
+    # undercounts, so the first reading would show a spurious delta vs the baseline. classify == baseline.
+    try:
+        oc = et.classify_events(flt, intent="both")
+        by_value = {}
+        for grp in ("success", "failure", "neutral"):
+            for x in ((oc.get("buckets") or {}).get(grp) or []):
+                if x.get("value") is not None:
+                    by_value[str(x["value"])] = int(x.get("count") or 0)
+        if any(v in by_value for v in values):
+            total = sum(by_value.get(v, 0) for v in values)
+            return {"count": total, "dim": dim, "integration": integ, "values": values,
+                    "capped": bool(oc.get("scan_capped") or oc.get("truncated")),
+                    "matched": {v: by_value.get(v, 0) for v in values}}
+    except Exception as e:
+        print("[measure_recompute] classify failed, falling back to breakdown:", str(e)[:120])
+    # fallback: breakdown by the stored canonical dim (legacy path)
+    if not dim:
+        return None
     bd = et.breakdown(flt, by=dim, top_n=int(getattr(config, "EVIDENCE_CLASSIFY_TOP", 500)))
     counts = {str(k): int(v) for k, v in (bd.get("rows") or [])}
     total = sum(counts.get(v, 0) for v in values)

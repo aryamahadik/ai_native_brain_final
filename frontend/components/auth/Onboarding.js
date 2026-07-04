@@ -48,7 +48,6 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
         <div className="auth-brand__inner">
           <div className="auth-brand__logo">
             <span className="amark" role="img" aria-label="Atmosphor" />
-            <span className="auth-brand__name">Atmosphor</span>
           </div>
 
           <div>
@@ -112,8 +111,8 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
               >
                 <span className="choice__i"><Icon name="plus" size={16} /></span>
                 <span className="choice__b">
-                  <span className="choice__t">Create a workspace</span>
-                  <span className="choice__d">Start fresh and empty</span>
+                  <span className="choice__t">New workspace</span>
+                  <span className="choice__d">Start fresh &amp; empty</span>
                 </span>
               </button>
               <button
@@ -123,7 +122,7 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
               >
                 <span className="choice__i"><Icon name="link" size={16} /></span>
                 <span className="choice__b">
-                  <span className="choice__t">Join with a code</span>
+                  <span className="choice__t">Join with code</span>
                   <span className="choice__d">Use an invite code</span>
                 </span>
               </button>
@@ -131,6 +130,7 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
           )}
 
           <form onSubmit={submit} className="col gap3">
+            <div className="auth-modefield">
             {mode === 'create' ? (
               <>
                 <Field label="Workspace name">
@@ -156,7 +156,7 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
                       <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Workspace logo</span>
                       <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{logo ? 'Custom pixel mark' : 'A pixel mark from your name'}</span>
                     </span>
-                    <span className="bracket" style={{ fontSize: 'var(--t-xs)' }}>{picker === 'logo' ? 'Done' : 'Choose'}</span>
+                    <span className="auth-link" style={{ fontSize: 'var(--t-xs)' }}>{picker === 'logo' ? 'Done' : 'Choose'}</span>
                   </button>
                   {picker === 'logo' && (
                     <div className="card card--pad" style={{ marginTop: 8 }}>
@@ -168,16 +168,26 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
                 </div>
               </>
             ) : (
-              <Field label="Invite code">
-                <input
-                  type="text" required autoFocus value={code} className="input"
-                  onChange={(e) => setCode(e.target.value)} placeholder="Paste the invite code"
-                />
-                <em className="faint" style={{ fontStyle: 'normal', fontSize: 'var(--t-xs)', marginTop: 4, display: 'block' }}>
-                  You’ll join the existing workspace, tagged <b className="strong">joined</b>.
-                </em>
-              </Field>
+              <>
+                <Field label="Invite code">
+                  <input
+                    type="text" required autoFocus value={code} className="input"
+                    onChange={(e) => setCode(e.target.value)} placeholder="Paste the invite code"
+                  />
+                  <em className="faint" style={{ fontStyle: 'normal', fontSize: 'var(--t-xs)', marginTop: 4, display: 'block' }}>
+                    You’ll join the existing workspace, tagged <b className="strong">joined</b>.
+                  </em>
+                </Field>
+                <div className="ob-note">
+                  <span className="ob-note__i" aria-hidden="true"><Icon name="users" size={16} /></span>
+                  <span className="col" style={{ gap: 3, minWidth: 0 }}>
+                    <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>You’ll join as a teammate</span>
+                    <span className="faint" style={{ fontSize: 'var(--t-xs)', lineHeight: 1.5 }}>A seat in the existing workspace — its data stays isolated, and you’ll see it the moment you join.</span>
+                  </span>
+                </div>
+              </>
             )}
+            </div>
 
             <div>
               <button
@@ -192,7 +202,7 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
                   <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Your avatar</span>
                   <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{avatar ? 'Custom character' : 'A character picked for you'}</span>
                 </span>
-                <span className="bracket" style={{ fontSize: 'var(--t-xs)' }}>{picker === 'avatar' ? 'Done' : 'Choose'}</span>
+                <span className="auth-link" style={{ fontSize: 'var(--t-xs)' }}>{picker === 'avatar' ? 'Done' : 'Choose'}</span>
               </button>
               {picker === 'avatar' && (
                 <div className="card card--pad" style={{ marginTop: 8 }}>
@@ -222,13 +232,13 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
           <div className="faint row center gap2" style={{ fontSize: 'var(--t-sm)', marginTop: 18 }}>
             {onBackToPlans ? (
               <>
-                <button type="button" className="bracket" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={onBackToPlans}>← Back to plans</button>
+                <button type="button" className="auth-link" onClick={onBackToPlans}>← Back to plans</button>
                 <span>·</span>
-                <button type="button" className="bracket" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={onLogout}>Sign out</button>
+                <button type="button" className="auth-link" onClick={onLogout}>Sign out</button>
               </>
             ) : canCancel
-              ? <button type="button" className="bracket" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={onCancel}>Cancel</button>
-              : <button type="button" className="bracket" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={onLogout}>Sign out</button>}
+              ? <button type="button" className="auth-link" onClick={onCancel}>Cancel</button>
+              : <button type="button" className="auth-link" onClick={onLogout}>Sign out</button>}
           </div>
         </div>
       </main>

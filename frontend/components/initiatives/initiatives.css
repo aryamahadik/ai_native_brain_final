@@ -10027,6 +10027,10 @@ html[data-theme="dark"] .iv-pill--rose {
     background: var(--accent-weak);
     box-shadow: inset 3px 0 0 var(--accent);
 }
+.iv-ov-metric--ext {
+    box-shadow: inset 3px 0 0 var(--ink-4);
+}
+.iv-ov-metric--ext .iv-ov-metric-eye { color: var(--ink-3); }
 .iv-ov-metric--empty { opacity: .6; }
 .iv-ov-metric-eye {
     display: inline-flex;

@@ -36,7 +36,7 @@ const favicon = (dom) => `https://www.google.com/s2/favicons?domain=${encodeURIC
 // A website logo (favicon) with a graceful globe fallback if the favicon 404s.
 function Favicon({ src, domain }) {
   const [bad, setBad] = useState(false);
-  const url = src || (domain ? favicon(domain) : null);
+  const url = src || (domain && domain.trim() ? favicon(domain) : null);
   if (!url || bad) {
     return (
       <span className="ro-fav ro-fav--fallback" aria-hidden="true">
@@ -234,85 +234,76 @@ function UserBubble({ m, onEdit, canEdit }) {
   );
 }
 
-// One web_search step: the query + the source cards it surfaced (favicon · title · domain · snippet),
-// each clickable to verify — the "what query ran / what was seen" half of the Claude-style timeline.
-// One web search = its own BOX/card (Claude-style): the query header on top, then its source rows
-// listed compactly (favicon · title · domain on ONE line, no snippet) so many fit at a glance.
-function WebSources({ s, running }) {
-  const sources = s.sources || [];
-  return (
-    <div className="ro ro-results">
-      <div className="ro__h">
-        {running ? <span className="tspin" aria-hidden="true" /> : <Icon name="search" size={12} />}
-        <span>{s.query || s.title}</span>
-        {sources.length ? <span className="chip chip--mono" style={{ marginLeft: 'auto' }}>{sources.length}</span> : null}
-      </div>
-      {s.error ? <div className="ro-err__m">Couldn’t search: {s.error}</div> : null}
-      {sources.length > 0 ? (
-        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {sources.map((src, i) => (
-            <li key={`${src.url || 'src'}-${i}`}>
-              <a href={src.url} target="_blank" rel="noopener noreferrer" className="ro-result">
-                <Favicon src={src.favicon} domain={src.domain} />
-                <span className="ro-result__t">{src.title || src.domain}</span>
-                <span className="ro-result__u">{src.domain}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
-}
+// ============================================================================
+// AGENTIC REASONING TIMELINE (Claude-Code style, ported from the atmos-react reference).
+// One boxless <Trace> of <StepRow>s driven by a normalized Step[]. A pure ADAPTER
+// layer (LIVE_KIND · deriveChip · deriveBadge · deriveOut · buildSteps) maps the live
+// streaming data (m.flow / m.lookupSteps / m.reasoning / m.routeThought) into the
+// reference vocabulary WITHOUT touching the backend or the stream contract.
+// ============================================================================
 
-// One read_page step: the site whose full page was actually READ (favicon + page title).
-function WebRead({ s }) {
-  return (
-    <a href={s.url} target="_blank" rel="noopener noreferrer" className="row gap2" style={{ alignItems: 'center' }}>
-      <Favicon src={s.favicon} domain={s.domain} />
-      <span className="col">
-        <span className="tstep__name">Read {s.domain || 'page'}</span>
-        {s.detail ? <span className="tstep__sub">{s.detail}</span> : null}
-      </span>
-    </a>
-  );
-}
-
-// The deep-research PLAN — the sub-question angles the parallel agents will each chase.
-function DeepPlan({ s }) {
-  const subs = s.subquestions || [];
-  return (
-    <ol className="ro ro-plan">
-      {subs.map((q, i) => (
-        <li key={i}><span className="mono faint" style={{ marginRight: 6 }}>{i + 1}</span><span>{q}</span></li>
-      ))}
-    </ol>
-  );
-}
-
-// The OPERATION TIMELINE — a compact, live "how it's executing" list (data lookup: scope → plan →
-// execute; web search: query → sources → read; deep research: plan → N parallel agents → findings),
-// like the investigation timeline but lightweight. The last step pulses while live.
-// minimal grey line-icons for a timeline step — picked by the step's kind, else its title. Replaces
-// the dot+rail so the timeline reads as clean Claude-style icon rows (no stacked vertical lines).
-function stepIconKey(s) {
-  const k = s.kind || '';
-  if (k === 'web_query' || k === 'web_sources') return 'search';
-  if (k === 'web_read') return 'file';
-  if (k === 'deep_plan') return 'layers';
-  if (k === 'deep_finding') return 'star';
-  if (k === 'deep_round') return 'search';   // a new gap-filling research wave
-  if (k === 'deep_reflect') return 'check';  // lead review (sufficiency / gap detection)
-  if (k === 'web_factcheck') return 'check';
-  // CODEBASE-ANALYSIS steps (Claude-Code-style): show search / file / folder / terminal / graph icons
-  if (k === 'code_clone') return 'upload';       // cloning an external GitHub repo
-  if (k === 'code_search' || k === 'code_find') return 'search';
-  if (k === 'code_semantic') return 'star';      // meaning-based (embedding) code search
-  if (k === 'code_trace') return 'share';        // call graph (definitions / callers / callees)
-  if (k === 'code_read') return 'file';
-  if (k === 'code_list') return 'layers';
-  if (k === 'code_outline') return 'grid';
-  if (k === 'code_bash') return 'db';
+// LIVE_KIND: every real backend step.kind → {icon, tool}. `icon` is a real ATMOS_ICONS key;
+// `tool` is the mono UPPERCASE backend tool name shown right of the step title. `soft:true`
+// renders the reason/skill rail muted (.tstep--reason).
+const LIVE_KIND = {
+  route:          { icon: 'share',   tool: 'router' },
+  reason:         { icon: 'spark',   tool: 'reasoning', soft: true },
+  think:          { icon: 'spark',   tool: 'reasoning', soft: true },
+  // data lookup
+  scope:          { icon: 'filter',  tool: '_understand' },
+  lk_understand:  { icon: 'filter',  tool: '_understand' },
+  search:         { icon: 'search',  tool: 'search_records' },
+  lk_search:      { icon: 'search',  tool: 'search_records' },
+  count:          { icon: 'chart',   tool: 'count' },
+  lk_count:       { icon: 'chart',   tool: 'count' },
+  classify:       { icon: 'chart',   tool: 'classify' },
+  breakdown:      { icon: 'chart',   tool: 'breakdown' },
+  retrieve:       { icon: 'search',  tool: 'search_records' },
+  sample:         { icon: 'search',  tool: 'sample' },
+  // web
+  web_query:      { icon: 'search',  tool: 'web_search' },
+  web_sources:    { icon: 'layers',  tool: 'sources' },
+  web_read:       { icon: 'file',    tool: 'read_page' },
+  web_factcheck:  { icon: 'check',   tool: 'fact_check' },
+  // deep research
+  deep_plan:      { icon: 'layers',  tool: 'plan' },
+  deep_finding:   { icon: 'spark',   tool: 'finding' },
+  deep_round:     { icon: 'search',  tool: 'research_wave' },
+  deep_reflect:   { icon: 'check',   tool: 'lead_review' },
+  // code analysis
+  code_search:    { icon: 'search',  tool: 'grep' },
+  code_find:      { icon: 'search',  tool: 'glob' },
+  code_read:      { icon: 'file',    tool: 'read' },
+  code_outline:   { icon: 'grid',    tool: 'outline' },
+  code_list:      { icon: 'layers',  tool: 'list_dir' },
+  code_bash:      { icon: 'db',      tool: 'run_bash' },
+  code_clone:     { icon: 'upload',  tool: 'clone_repo' },
+  code_trace:     { icon: 'share',   tool: 'trace' },
+  code_semantic:  { icon: 'star',    tool: 'codebase_search' },
+  // agent / kg tools
+  agent:          { icon: 'bolt',    tool: 'tool_call' },
+  tool:           { icon: 'bolt',    tool: 'tool_call' },
+  kg_count:       { icon: 'chart',   tool: 'kg_count' },
+  kg_breakdown:   { icon: 'chart',   tool: 'kg_breakdown' },
+  kg_sample:      { icon: 'search',  tool: 'kg_sample' },
+  graph:          { icon: 'layers',  tool: 'sources' },
+  list:           { icon: 'chart',   tool: 'count' },
+  // scrape
+  scrape_search:  { icon: 'search',  tool: 'web_scrape_search' },
+  scrape_target:  { icon: 'file',    tool: 'target' },
+  scrape_confirm: { icon: 'globe',   tool: 'confirm_gate' },
+  // memory / skill / file / widget / elicit / selfcheck / error
+  memory_recall:  { icon: 'refresh', tool: 'memory_search' },
+  memory_search:  { icon: 'refresh', tool: 'memory_search' },
+  memory_write:   { icon: 'archive', tool: 'memory_write' },
+  file_ocr:       { icon: 'file',    tool: 'ocr_extract' },
+  widget:         { icon: 'grid',    tool: 'show_widget' },
+  elicit:         { icon: 'help',    tool: 'ask_user_input' },
+  skill:          { icon: 'file',    tool: 'read_skill', soft: true },
+  selfcheck:      { icon: 'refresh', tool: 'self_verify', soft: true },
+  error:          { icon: 'flag',    tool: 'tool_error' },
+};
+function kindIconFallback(s) {
   const t = (s.title || '').toLowerCase();
   if (/read|reading|page|source/.test(t)) return 'file';
   if (/graph|connect|loading|knowledge/.test(t)) return 'share';
@@ -321,9 +312,9 @@ function stepIconKey(s) {
   if (/search|plan|tool|look|integration|composed/.test(t)) return 'search';
   return 'dots';
 }
-function StepIcon({ s, running }) {
-  if (running) return <span className="tspin" />;
-  return <Icon name={stepIconKey(s)} size={13} />;
+function liveKind(s) {
+  const k = s.kind || '';
+  return LIVE_KIND[k] || { icon: kindIconFallback(s), tool: (k || 'step').toLowerCase() };
 }
 
 // a small colored dot per file extension — the IDE/Claude-Code touch (premium, theme-consistent)
@@ -332,202 +323,322 @@ const _FILE_DOT = { js: '#f0db4f', mjs: '#f0db4f', cjs: '#f0db4f', jsx: '#61dafb
   rb: '#cc342d', java: '#e76f00', rs: '#dea584', html: '#e34c26', sh: '#89e051', sql: '#dad' };
 function fileDot(path) {
   const ext = String(path || '').split('.').pop().toLowerCase();
-  return _FILE_DOT[ext] || 'var(--text-3)';
+  return _FILE_DOT[ext] || null;
 }
 
-// Premium code-step body (Claude-Code style): an action verb, the TARGET (query/file/command) as a
-// themed chip with a file-type dot, and a RESULT badge (matches · files · lines · callers). Tells the
-// user exactly what's being searched / read / run.
-function CodeBody({ s }) {
+// deriveTitleChip — a code_* step shows an action VERB as its name + the TARGET as a mono .tcode chip
+// (with a file-type dot); a web search shows the query as its name. Everything else keeps its title.
+function deriveTitleChip(s) {
   const k = s.kind || '';
-  let action = s.title || 'Working', target = '', badge = s.detail || '', mono = false, dot = null;
-  if (k === 'code_search') {
-    action = 'Grep'; target = s.query || '';            // Claude Code's tool name (ripgrep), not "Searched"
-    badge = s.matches != null
-      ? `${s.matches} match${s.matches === 1 ? '' : 'es'}${s.match_files ? ` · ${s.match_files} file${s.match_files === 1 ? '' : 's'}` : ''}${s.capped ? ' · capped' : ''}`
-      : (s.detail || '');
-  } else if (k === 'code_find') { action = 'Glob'; target = s.pattern || ''; }
-  else if (k === 'code_read') {
-    action = 'Read'; target = s.path || ''; dot = fileDot(s.path);
-    badge = s.total_lines ? `lines ${s.start_line}–${s.end_line} of ${s.total_lines}` : (s.detail || '');
-  } else if (k === 'code_outline') { action = 'Outlined'; target = s.path || ''; dot = fileDot(s.path); }
-  else if (k === 'code_list') { action = 'Listed'; target = s.path || '/'; }
-  else if (k === 'code_bash') { action = 'Ran command'; target = s.command || ''; mono = true; badge = ''; }
-  else if (k === 'code_clone') { action = 'Cloned repo'; target = s.url || ''; }
-  else if (k === 'code_trace') { action = 'Traced calls'; target = s.symbol || ''; }
-  // the actual hit LINES a grep returned (file:line: text) — shown inline so the user sees WHAT matched,
-  // not just a count. Same for a semantic search's top chunk (code_semantic carries `top` + `hits`).
-  const hits = Array.isArray(s.hits) ? s.hits.slice(0, 6) : null;
-  return (
-    <>
-      <span className="tstep__name">{action}</span>
-      {(target || badge) ? (
-        <div className="row gap2 wrap" style={{ marginTop: 2 }}>
-          {target ? (
-            <code className="tcode" title={target}>
-              {dot ? <i style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: dot, marginRight: 5 }} aria-hidden="true" /> : null}
-              {mono ? '$ ' : ''}{target}
-            </code>
-          ) : null}
-          {badge ? <span className="tstep__sub">{badge}</span> : null}
-        </div>
-      ) : null}
-      {hits && hits.length ? (
-        <ul style={{ listStyle: 'none', margin: '6px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-          {hits.map((h, i) => (
-            <li key={i} className="row gap2" style={{ fontSize: 'var(--t-2xs)' }}>
-              <span className="mono faint">{h.file}:{h.line}</span>
-              <span className="mono">{h.text}</span>
-            </li>
+  const raw = s.title || s.t || '';
+  if (k === 'code_search')  return { title: 'Grep',        chip: s.query ? { txt: s.query } : null };
+  if (k === 'code_semantic')return { title: 'Search',      chip: s.query ? { txt: s.query, dot: '#ff7a33' } : null };
+  if (k === 'code_find')    return { title: 'Glob',        chip: s.pattern ? { txt: s.pattern } : null };
+  if (k === 'code_read')    return { title: 'Read',        chip: s.path ? { txt: s.path, dot: fileDot(s.path) } : null };
+  if (k === 'code_outline') return { title: 'Outline',     chip: s.path ? { txt: s.path, dot: fileDot(s.path) } : null };
+  if (k === 'code_list')    return { title: 'List',        chip: { txt: s.path || '/' } };
+  if (k === 'code_bash')    return { title: 'Run',         chip: s.command ? { txt: '$ ' + s.command } : null };
+  if (k === 'code_clone')   return { title: 'Clone repo',  chip: s.url ? { txt: s.url } : null };
+  if (k === 'code_trace')   return { title: 'Trace calls', chip: s.symbol ? { txt: s.symbol } : null };
+  if (k === 'web_query' || k === 'web_sources') return { title: s.query || raw || 'Web search', chip: s.chip || null };
+  if (k === 'web_read')     return { title: raw || `Read ${s.domain || 'page'}`, chip: null };
+  return { title: raw, chip: s.chip || null };
+}
+
+// deriveBadge — inspect a live step's REAL fields and emit colored .tbadge{tone} pills (good/warn/bad/muted).
+// Only emits when a field is actually present, so a running/plain step stays badge-free.
+function deriveBadge(s) {
+  const k = s.kind || '';
+  const out = [];
+  // error is signalled by an EXPLICIT state/flag or an unambiguous [TOOL ERROR] marker — NOT by the word
+  // "failed" appearing in normal prose (e.g. "recovered after a failed fetch"), which would false-flag.
+  const isErr = s.state === 'err' || s.error === true
+    || (typeof s.detail === 'string' && /\[TOOL ERROR\]/i.test(s.detail))
+    || (typeof s.error === 'string' && s.error.trim());
+  if (isErr) { out.push({ txt: String(s.detail || s.error || '[TOOL ERROR]').slice(0, 60), tone: 'bad' }); return out; }
+  if (k === 'web_sources') { const n = (s.sources || []).length || s.count; if (n) out.push({ txt: `${n} source${n === 1 ? '' : 's'}`, tone: 'muted' }); }
+  if (k === 'web_read') out.push({ txt: s.read === false ? 'not read' : 'read', tone: s.read === false ? 'warn' : 'muted' });
+  if (k === 'web_factcheck') {
+    const issues = Array.isArray(s.issues) ? s.issues : [];
+    if (issues.length) out.push({ txt: `${issues.length} hedge${issues.length === 1 ? '' : 's'}`, tone: 'warn' });
+    else out.push({ txt: 'all grounded', tone: 'good' });
+  }
+  if (k === 'code_search' || k === 'code_semantic') {
+    if (s.matches != null) out.push({
+      txt: `${s.matches} match${s.matches === 1 ? '' : 'es'}${s.match_files ? ` · ${s.match_files} file${s.match_files === 1 ? '' : 's'}` : ''}${s.capped ? ' · capped' : ''}`,
+      tone: s.capped ? 'warn' : 'muted' });
+  }
+  if (k === 'code_read' && s.total_lines) out.push({ txt: `lines ${s.start_line}–${s.end_line} of ${s.total_lines}`, tone: 'muted' });
+  if (k === 'code_find' && s.count != null) out.push({ txt: s.count ? `${s.count} file${s.count === 1 ? '' : 's'}` : 'no files', tone: s.count ? 'muted' : 'warn' });
+  if (k === 'code_trace') { const parts = []; if (s.defs_n != null) parts.push(`${s.defs_n} def`); if (s.callers_n != null) parts.push(`${s.callers_n} callers`); if (s.callees_n != null) parts.push(`${s.callees_n} callees`); if (parts.length) out.push({ txt: parts.join(' · '), tone: 'muted' }); }
+  if (k === 'code_clone' && (s.file_count || s.size_mb)) out.push({ txt: `${s.file_count || '?'} files${s.size_mb ? ` · ${s.size_mb} MB` : ''}`, tone: 'muted' });
+  if (k === 'deep_plan' && (s.subquestions || []).length) out.push({ txt: `${s.subquestions.length} angle${s.subquestions.length === 1 ? '' : 's'}`, tone: 'muted' });
+  if (k === 'deep_reflect') { if (s.sufficient) out.push({ txt: 'sufficient', tone: 'good' }); else if ((s.gaps || []).length) out.push({ txt: `${s.gaps.length} gap${s.gaps.length === 1 ? '' : 's'}`, tone: 'warn' }); }
+  if (k === 'memory_write') out.push({ txt: 'saved', tone: 'good' });
+  if (k === 'scrape_search' && (s.count != null || (s.sources || []).length)) out.push({ txt: `${s.count != null ? s.count : s.sources.length} candidates`, tone: 'muted' });
+  if (Array.isArray(s.badge)) return s.badge;
+  if (s.badge && typeof s.badge === 'object' && s.badge.txt) out.push(s.badge);
+  return out;
+}
+
+// deriveOut — map a live step's REAL fields into the reference StepOut shape so <OutBox> renders it.
+// Returns null when the step has no rich output (badge/detail alone).
+function deriveOut(s) {
+  const k = s.kind || '';
+  if (s.state === 'err' && (s.detail || s.error)) return { type: 'err', msg: s.detail || s.error, note: s.note };
+  if ((k === 'web_sources' || k === 'web_query') && (s.sources || []).length) {
+    return { type: 'results', items: s.sources.slice(0, 8).map((r) => ({ title: r.title || r.domain, dom: r.domain, url: r.url, favicon: r.favicon })) };
+  }
+  if (k === 'scrape_search' && (s.sources || []).length) {
+    return { type: 'candidates', items: s.sources.slice(0, 8).map((r) => ({ title: r.title || r.domain, dom: r.domain, url: r.url, favicon: r.favicon })) };
+  }
+  if (k === 'web_read' && (s.url || s.domain) && (s.quote || s.title)) {
+    return { type: 'page', dom: s.domain, favicon: s.favicon, title: s.title || s.domain, quote: s.quote || '' };
+  }
+  if ((k === 'code_search' || k === 'code_semantic') && Array.isArray(s.hits) && s.hits.length) {
+    return { type: 'matches', items: s.hits.slice(0, 8).map((h) => ({ file: `${h.file}:${h.line}`, snip: h.text })) };
+  }
+  if (k === 'code_read' && Array.isArray(s.lines) && s.lines.length) {
+    return { type: 'code', file: s.path, dot: fileDot(s.path), lines: s.lines };
+  }
+  if (k === 'code_bash' && s.command && (Array.isArray(s.output) || s.exit != null)) {
+    return { type: 'bash', cmd: s.command, out: Array.isArray(s.output) ? s.output.slice(0, 20) : undefined, exit: s.exit };
+  }
+  if (k === 'code_list' && Array.isArray(s.entries) && s.entries.length) {
+    return { type: 'tree', items: s.entries.slice(0, 20) };
+  }
+  if (k === 'code_clone' && (s.repo_name || s.url)) {
+    return { type: 'repo', name: s.repo_name || s.url, meta: [s.file_count && `${s.file_count} files`, s.size_mb && `${s.size_mb} MB`, s.language].filter(Boolean).join(' · ') };
+  }
+  if ((k === 'scope' || k === 'lk_understand') && s.filters && typeof s.filters === 'object') {
+    return { type: 'filters', items: Object.entries(s.filters).map(([kk, vv]) => ({ k: kk, v: String(vv) })) };
+  }
+  if ((k === 'count' || k === 'lk_count' || k === 'kg_count') && s.count != null && (s.count_label || !s.detail)) {
+    return { type: 'count', v: String(s.count), l: s.count_label || 'events', note: s.count_note };
+  }
+  if ((k === 'breakdown' || k === 'classify' || k === 'kg_breakdown') && s.breakdown) {
+    const items = Array.isArray(s.breakdown)
+      ? s.breakdown.map((b) => ({ l: b.l != null ? b.l : (b.label != null ? b.label : b.name), pct: b.pct, v: String(b.v != null ? b.v : (b.value != null ? b.value : b.count)) }))
+      : Object.entries(s.breakdown).map(([l, v]) => ({ l, v: String(v) }));
+    const max = Math.max(1, ...items.map((b) => (b.pct != null ? 0 : Number(b.v) || 0)));
+    return { type: 'bars', items: items.slice(0, 8).map((b) => ({ ...b, pct: b.pct != null ? b.pct : Math.round(((Number(b.v) || 0) / max) * 100) })) };
+  }
+  if (k === 'deep_plan' && (s.subquestions || []).length) return { type: 'plan', items: s.subquestions };
+  if (k === 'deep_round' && (s.next_queries || []).length) return { type: 'plan', items: s.next_queries };
+  if (k === 'deep_finding' && (s.findings || s.detail)) return { type: 'finding', t: s.findings || s.detail, src: s.sub || s.agent };
+  if (k === 'deep_reflect' && (s.gaps || []).length) return { type: 'checks', items: s.gaps };
+  if (k === 'memory_write' && (s.key || s.value)) return { type: 'fact', k: s.key || 'memory', v: s.value || s.detail };
+  if (s.out && typeof s.out === 'object') return s.out;
+  return null;
+}
+
+const RoHead = ({ icon, label }) => (
+  <div className="ro__h"><Icon name={icon} size={12} /><span>{label}</span></div>
+);
+// The typed output box — each step kind shows its own result shape (ported 1:1 from the reference).
+function OutBox({ o }) {
+  if (!o) return null;
+  switch (o.type) {
+    case 'results': case 'candidates':
+      return (
+        <div className="ro ro-results">
+          {o.type === 'results' && o.label ? <RoHead icon="search" label={o.label} /> : null}
+          {o.items.map((r, i) => (
+            <a key={i} className="ro-result" href={r.url} target="_blank" rel="noopener noreferrer">
+              <Favicon src={r.favicon} domain={r.dom} />
+              <span className="ro-result__t">{r.title}</span><span className="ro-result__u">{r.dom}</span>
+            </a>
           ))}
-        </ul>
-      ) : null}
-    </>
-  );
+        </div>
+      );
+    case 'page':
+      return (
+        <div className="ro ro-page">
+          <div className="ro-page__h"><Favicon src={o.favicon} domain={o.dom} />{o.title || o.dom}<span className="ro-page__u">{o.dom}</span></div>
+          {o.quote ? <p className="ro-page__q">“{o.quote}”</p> : null}
+        </div>
+      );
+    case 'filters':
+      return <div className="ro ro-filters">{o.items.map((f, i) => <span key={i} className="ro-filter"><b>{f.k}</b>{f.v}</span>)}</div>;
+    case 'count':
+      return <div className="ro ro-count"><b>{o.v}</b><span>{o.l}</span>{o.note ? <em>{o.note}</em> : null}</div>;
+    case 'recall':
+      return <div className="ro ro-recall">{o.items.map((m, i) => (
+        <div key={i} className="ro-msg"><span className="ro-msg__who">{m.who}</span><span className="ro-msg__t">{m.t}</span><span className="ro-msg__meta">{m.meta}</span></div>))}</div>;
+    case 'matches':
+      return <div className="ro ro-matches">{o.items.map((m, i) => (
+        <div key={i} className="ro-match"><span className="ro-match__f">{m.dot ? <span className="tcode__dot" style={{ background: m.dot }} /> : null}{m.file}</span><code className="ro-match__c">{m.snip}</code></div>))}</div>;
+    case 'code':
+      return (
+        <div className="ro ro-code">
+          <div className="ro-code__h">{o.dot ? <span className="tcode__dot" style={{ background: o.dot }} /> : null}{o.file}</div>
+          <pre className="ro-code__b">{o.lines.map((l) => <span key={l.n}><span className="ro-code__ln">{l.n}</span>{l.t}{'\n'}</span>)}</pre>
+        </div>
+      );
+    case 'bash':
+      return (
+        <div className="ro ro-bash">
+          <div className="ro-bash__cmd"><span className="ro-bash__p">$</span>{o.cmd}</div>
+          {o.out ? <div className="ro-bash__out">{o.out.map((l, i) => <div key={i}>{l}</div>)}</div> : null}
+          {o.exit != null ? <div className="ro-bash__exit">exit {o.exit}</div> : null}
+        </div>
+      );
+    case 'repo':
+      return <div className="ro ro-repo"><Icon name="share" size={14} /><span className="ro-repo__n">{o.name}</span><span className="ro-repo__m">{o.meta}</span></div>;
+    case 'tree':
+      return <div className="ro ro-tree">{o.items.map((t, i) => <div key={i} className="ro-tree__row"><Icon name="arrowR" size={12} /><code>{t}</code></div>)}</div>;
+    case 'plan':
+      return <ol className="ro ro-plan">{o.items.map((p, i) => <li key={i}>{p}</li>)}</ol>;
+    case 'finding':
+      return <div className="ro ro-finding"><Icon name="star" size={13} /><div><div className="ro-finding__t">{o.t}</div>{o.src ? <div className="ro-finding__s">{o.src}</div> : null}</div></div>;
+    case 'ocr':
+      return <div className="ro ro-ocr"><RoHead icon="file" label={o.label || 'Extracted blocks'} /><div className="ro-ocr__pages">{o.pages.map((pg, i) => <div key={i} className="ro-ocr__pg">{pg.map((wd, j) => <i key={j} style={{ width: `${wd}%` }} />)}</div>)}</div></div>;
+    case 'bars':
+      return <div className="ro ro-barlist">{o.label ? <RoHead icon="chart" label={o.label} /> : null}{o.items.map((b, i) => <div key={i} className="ro-bar"><span>{b.l}</span><i style={{ width: `${b.pct}%` }} /><b>{b.v}</b></div>)}</div>;
+    case 'funnel':
+      return <div className="ro ro-funnel"><span className="ro-funnel__a">{o.from}</span><Icon name="arrowR" size={14} /><span className="ro-funnel__b">{o.to}</span><span className="ro-funnel__l">{o.l || 'nodes kept'}</span></div>;
+    case 'hyps':
+      return <div className="ro ro-hyps">{o.items.map((h, i) => (<div key={i} className="ro-hyp"><span className="ro-hyp__n">{i + 1}</span><span className="ro-hyp__t">{h.t}</span><span className={`ro-hyp__c ro-hyp__c--${h.tone || 'muted'}`}>{h.c}</span></div>))}</div>;
+    case 'claims':
+      return <div className="ro ro-claims">{o.items.map((c, i) => <div key={i} className={`ro-claim ro-claim--${c.ok ? 'ok' : 'hedge'}`}><Icon name={c.ok ? 'check' : 'flag'} size={12} /><span>{c.t}</span></div>)}</div>;
+    case 'checks':
+      return <div className="ro ro-checks">{o.items.map((c, i) => <div key={i} className="ro-check"><Icon name="check" size={12} /><span>{c}</span></div>)}</div>;
+    case 'fact':
+      return <div className="ro ro-fact"><Icon name="archive" size={13} /><div><div className="ro-fact__k">{o.k}</div><div className="ro-fact__v">{o.v}</div></div></div>;
+    case 'err':
+      return <div className="ro ro-err"><Icon name="flag" size={13} /><div><div className="ro-err__m">{o.msg}</div>{o.note ? <div className="ro-err__n">{o.note}</div> : null}</div></div>;
+    default: return null;
+  }
 }
 
-function LookupTimeline({ steps, live }) {
-  return (
-    <ol className="trace__body" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-      {steps.map((s, i) => {
-        const running = live && i === steps.length - 1;
-        const isWebSearch = s.kind === 'web_sources' || s.kind === 'web_query';
-        // a web SEARCH (query + its sources) renders as its OWN BOX/card — no step icon/title row
-        if (isWebSearch) {
-          return <li key={s.title || `${s.kind}-${i}`} style={{ marginBottom: 10 }}><WebSources s={s} running={running} /></li>;
-        }
-        const isWebRead = s.kind === 'web_read';
-        const isDeepPlan = s.kind === 'deep_plan';
-        const isCode = typeof s.kind === 'string' && s.kind.startsWith('code_') && s.kind !== 'code_semantic';
-        return (
-          <li key={`${s.kind}-${i}`} className={`tstep tstep--${running ? 'run' : 'done'}`}>
-            <span className="tstep__rail"><span className="tstep__dot"><StepIcon s={s} running={running} /></span></span>
-            <div className="tstep__body">
-              {isWebRead ? (
-                <WebRead s={s} />
-              ) : isCode ? (
-                <CodeBody s={s} />
-              ) : (
-                <>
-                  <span className="tstep__name">{s.title}</span>
-                  {isDeepPlan ? <DeepPlan s={s} />
-                    : s.detail ? <div className="tstep__detail">{inlineBold(s.detail)}</div> : null}
-                </>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    </ol>
-  );
+const Chip = ({ chip }) => (
+  <span className="tcode" title={chip.txt}>{chip.dot ? <span className="tcode__dot" style={{ background: chip.dot }} /> : null}{chip.txt}</span>
+);
+function Badges({ badge }) {
+  const arr = Array.isArray(badge) ? badge : (badge ? [badge] : []);
+  if (!arr.length) return null;
+  return <>{arr.map((x, i) => <span key={i} className={`tbadge${x.tone ? ' tbadge--' + x.tone : ''}`}>{x.txt}</span>)}</>;
 }
-
-// TURN FLOW (the "alive" Claude-Code timeline for EVERY lane except investigation): renders the model's
-// reasoning INTERLEAVED with the tool steps in the exact order they streamed — think → search → think →
-// read → think → answer. A 'think' segment is muted reasoning; a 'step' renders per its kind: web search
-// → source card, web read → WebRead, code_* → the premium CodeBody (file/command/term chips), deep → its
-// plan, anything else → title + detail. This is what makes the whole pipeline feel alive (vs. all
-// reasoning lumped after a static list).
-function TurnFlow({ flow, live }) {
+// One reasoning step — a boxless rail (dot glyph / spinner + continuous line) next to a body
+// (name · tcode chip · — sub · mono tool name · badges · confirm · ms · detail · srcs · choices · widget · OutBox).
+function StepRow({ s, running }) {
+  const kd = liveKind(s);
+  const st = running ? 'run' : (s.state === 'err' ? 'err' : s.state === 'wait' ? 'wait' : 'done');
+  const cls = ['tstep', `tstep--${st}`];
+  if (kd.soft) cls.push('tstep--reason');
+  const { title, chip } = deriveTitleChip(s);
+  const badges = deriveBadge(s);
+  const out = deriveOut(s);
+  // don't double-render a detail that already became a badge or an OutBox
+  const detail = (out || badges.length) ? null : (s.detail || s.d);
+  const ms = s.ms != null ? s.ms : (typeof s.t === 'number' && s.t < 1000 ? s.t * 1000 : null);
+  const srcs = s.kind === 'web_sources' && (s.sources || []).length
+    ? s.sources.slice(0, 6).map((r) => ({ dom: r.domain, favicon: r.favicon }))
+    : (s.kind === 'web_read' && s.domain ? [{ dom: s.domain, favicon: s.favicon }] : null);
+  // a soft reason row shows the reasoning prose as its title (italic via CSS), no tool/ms chrome
+  if (kd.soft && s.kind !== 'skill' && s.kind !== 'selfcheck') {
+    return (
+      <div className={cls.join(' ')} data-step>
+        <div className="tstep__rail"><span className="tstep__dot">{running ? <span className="tspin" /> : <Icon name={kd.icon} size={13} />}</span><span className="tstep__line" /></div>
+        <div className="tstep__body"><div className="tstep__detail" style={{ marginTop: 0 }}>{inlineBold(title)}</div></div>
+      </div>
+    );
+  }
   return (
-    <ol className="trace__body" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-      {flow.map((it, i) => {
-        const running = live && i === flow.length - 1;
-        if (it.kind === 'think') {
-          const t = (it.text || '').trim();
-          return t ? <li key={`t${i}`} className="tstep tstep--reason" style={{ display: 'block', padding: '4px 0 4px 31px', fontStyle: 'italic', color: 'var(--text-2)', fontSize: 'var(--t-xs)' }}>{t}</li> : null;
-        }
-        const s = it.step || {};
-        const k = s.kind || '';
-        if (k === 'web_sources' || k === 'web_query') {   // a web search renders as its own source card
-          return <li key={`s${i}`} style={{ marginBottom: 10 }}><WebSources s={s} running={running} /></li>;
-        }
-        const isWebRead = k === 'web_read';
-        const isDeepPlan = k === 'deep_plan';
-        const isCode = k.startsWith('code_') && k !== 'code_semantic';   // code_semantic renders as a clean search row
-        return (
-          <li key={`s${i}`} className={`tstep tstep--${running ? 'run' : 'done'}`}>
-            <span className="tstep__rail"><span className="tstep__dot"><StepIcon s={s} running={running} /></span></span>
-            <div className="tstep__body">
-              {isWebRead ? <WebRead s={s} />
-                : isCode ? <CodeBody s={s} />
-                : (<>
-                    <span className="tstep__name">{s.title}</span>
-                    {isDeepPlan ? <DeepPlan s={s} />
-                      : s.detail ? <div className="tstep__detail">{inlineBold(s.detail)}</div> : null}
-                  </>)}
-            </div>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-// Minimal Claude-style thinking block: shimmering "Thinking…" while the model reasons
-// (expanded, live), then auto-collapses to "Thought for …" with a chevron. Used for BOTH the
-// plain-chat reasoning (`text`) AND the investigation timeline (`children`) so the thinking
-// UI + animation are identical everywhere in the chat.
-function ThinkingBlock({ text, children, active, ms, bodyClass = '', liveText = 'Thinking…', doneText = 'Thought for', tag = '', keepOpen = false }) {
-  const [open, setOpen] = useState(active || keepOpen);
-  const wasActive = useRef(active);
-  const bodyRef = useRef(null);
-  useEffect(() => {
-    // collapse once thinking finishes — UNLESS keepOpen (a turn whose only output IS its thinking,
-    // e.g. the investigation product-picker / scrape config wizard: we want the reasoning to STAY
-    // visible above the docked prompt instead of flashing and collapsing).
-    if (!keepOpen && wasActive.current && !active) setOpen(false);
-    wasActive.current = active;
-  }, [active, keepOpen]);
-  // while live, keep the (capped, scrollable) timeline box pinned to its latest step — runs on every
-  // render so the box auto-follows as steps/sources stream in (Claude/GPT-style).
-  useEffect(() => {
-    if (open && active && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-  });
-  // children may be an array of conditional nodes that are all null (the initial "Thinking…" state,
-  // before any route-thought / timeline / reasoning) — treat that as no body so it renders just the
-  // live label, not an empty bordered box.
-  const rawBody = children ?? text;
-  const body = Array.isArray(rawBody) ? (rawBody.some(Boolean) ? rawBody : null) : rawBody;
-  return (
-    <div className="trace">
-      <button type="button" className="trace__head" onClick={() => setOpen((o) => !o)}>
-        <span className="trace__logo"><Icon name="spark" size={15} /></span>
-        <span className="trace__title">
-          {active ? liveText : `${doneText} ${fmtThought(ms)}`}
-          {!active && tag ? <span className="chip chip--mono" style={{ marginLeft: 8 }}>{tag}</span> : null}
-        </span>
-        {active ? <span className="thinking"><i /><i /><i /></span> : null}
-        <Icon name="chevDown" size={14} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--d1)' }} />
-      </button>
-      {open && body ? <div ref={bodyRef} className={bodyClass}>{body}</div> : null}
+    <div className={cls.join(' ')} data-step>
+      <div className="tstep__rail">
+        <span className="tstep__dot">{running ? <span className="tspin" /> : <Icon name={kd.icon} size={13} />}</span>
+        <span className="tstep__line" />
+      </div>
+      <div className="tstep__body">
+        <div className="tstep__top">
+          <span className="tstep__name">{title}{chip ? <> <Chip chip={chip} /></> : null}{s.sub ? <span className="tstep__sub"> — {s.sub}</span> : null}</span>
+          <span className="tstep__tool">{kd.tool}</span>
+          <Badges badge={badges} />
+          {s.confirm ? <span className="tconfirm"><Icon name="clock" size={11} />{s.confirm}</span> : null}
+          <span className="tstep__ms">{ms ? `${(ms / 1000).toFixed(1)}s` : ''}</span>
+        </div>
+        {detail ? <div className="tstep__detail">{inlineBold(detail)}</div> : null}
+        {srcs ? <div className="tsrcs">{srcs.map((r, i) => <span key={i} className="tsrc"><Favicon src={r.favicon} domain={r.dom} />{r.dom}</span>)}</div> : null}
+        {(s.choices || []).map((g, gi) => <div key={gi} className="tchoices">{g.map((c, ci) => <span key={ci} className={`tchoice${c.sel ? ' tchoice--sel' : ''}`}>{c.label}</span>)}</div>)}
+        {s.widget ? (
+          <div className="twidget">
+            <div className="twidget__h"><Icon name="grid" size={12} />{s.widget.title}</div>
+            {s.widget.kpis ? <div className="tkpis">{s.widget.kpis.map((kp, i) => <div key={i} className="tkpi"><b>{kp.v != null ? kp.v : kp.value}</b><span>{kp.l != null ? kp.l : kp.label}</span></div>)}</div> : null}
+            {s.widget.bars ? <div className="tbars">{s.widget.bars.map((b, i) => <div key={i} className="tbar"><span>{b.l != null ? b.l : b.label}</span><i style={{ width: `${b.pct || 0}%` }} /><b>{b.v != null ? b.v : b.value}</b></div>)}</div> : null}
+          </div>
+        ) : null}
+        {out ? <OutBox o={out} /> : null}
+      </div>
     </div>
   );
 }
 
-// A nested, collapsible TOOL disclosure shown INSIDE the master ThinkingBlock (Claude-style) — e.g.
-// "Web search" / "Data lookup" / "Deep research" with its operation timeline tucked inside it. So the
-// thinking reads: router decision → [tool ▸ timeline] → the model's reasoning over the results.
-function ToolDisclosure({ label, liveLabel, active, count, children }) {
-  const [open, setOpen] = useState(active);
-  const wasActive = useRef(active);
+// buildSteps — normalize a live assistant message into the reference Step[] in EXACT stream order.
+// PRECEDENCE: m.flow (interleaved think/step) > m.lookupSteps + trailing reasoning. A router thought
+// becomes a leading `route` step; each 'think' segment becomes a soft `reason` step. Pure function of
+// the persisted render fields → a restored turn produces an identical Step[].
+function buildSteps(m) {
+  const steps = [];
+  const routeTxt = (m.routeThought || '').trim();
+  if (routeTxt) steps.push({ kind: 'route', title: routeTxt });
+  const flow = Array.isArray(m.flow) ? m.flow : null;
+  const flowHasContent = flow && flow.some((x) => x && (x.kind === 'step' || (x.text && x.text.trim())));
+  if (flowHasContent) {
+    for (const it of flow) {
+      if (it.kind === 'think') { const t = (it.text || '').trim(); if (t) steps.push({ kind: 'reason', title: t }); }
+      else if (it.kind === 'step' && it.step) steps.push(it.step);
+    }
+    return steps;
+  }
+  for (const s of (m.lookupSteps || [])) steps.push(s);
+  const reasonTxt = (m.reasoning || '').trim();
+  if (reasonTxt) steps.push({ kind: 'reason', title: reasonTxt });
+  return steps;
+}
+
+// The boxless reasoning timeline — settled: "Reasoned across N steps" + "X.Xs · N STEPS" (collapsible);
+// live: a live label + thinking shimmer + LIVE (expanded). Body = optional route row + StepRows, OR
+// arbitrary `children` (used by the investigation turn to embed the rich RjrTimeline). Replaces
+// ThinkingBlock + TurnFlow + LookupTimeline + ToolDisclosure.
+function Trace({ steps = [], live, liveLabel = 'Thinking…', ms, tag = '', keepOpen = false, children = null }) {
+  const [open, setOpen] = useState(live || keepOpen);
+  const wasLive = useRef(live);
   const bodyRef = useRef(null);
-  useEffect(() => {
-    if (wasActive.current && !active) setOpen(false);   // collapse the tool box once it finishes
-    wasActive.current = active;
-  }, [active]);
-  useEffect(() => {
-    if (open && active && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-  });
+  useEffect(() => { if (!keepOpen && wasLive.current && !live) setOpen(false); wasLive.current = live; }, [live, keepOpen]);
+  useEffect(() => { if (open && live && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; });
+
+  const route = steps.find((s) => s.kind === 'route');
+  const rows = steps.filter((s) => s.kind !== 'route');
+  const totalMs = rows.reduce((a, s) => a + (s.ms || (typeof s.t === 'number' && s.t < 1000 ? s.t * 1000 : 0)), 0);
+  const headMs = ms != null ? ms : totalMs;
+  const lastIdx = rows.length - 1;
+  const settledTitle = children
+    ? `Thought for ${fmtThought(headMs)}`
+    : (rows.length ? `Reasoned across ${rows.length} step${rows.length === 1 ? '' : 's'}` : `Thought for ${fmtThought(headMs)}`);
+  const meta = live ? 'LIVE' : (children ? '' : `${(headMs / 1000).toFixed(1)}S · ${rows.length} STEP${rows.length === 1 ? '' : 'S'}`);
+  const hasBody = children || route || rows.length;
   return (
-    <div className="trace" style={{ margin: '6px 0' }}>
-      <button type="button" className="trace__head" onClick={() => setOpen((o) => !o)}>
-        <span className="trace__logo"><Icon name="layers" size={14} /></span>
-        <span className="trace__title">{active ? (liveLabel || label) : label}</span>
-        {!active && count ? <span className="chip chip--mono">{count} source{count === 1 ? '' : 's'}</span> : null}
-        <Icon name="chevDown" size={13} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--d1)' }} />
+    <div className={`trace${live ? ' trace--live' : ''}`} data-trace>
+      <button type="button" className="trace__head" onClick={() => setOpen((v) => !v)}>
+        <span className="trace__logo"><Icon name="spark" size={15} /></span>
+        <span className="trace__title">{live ? liveLabel : settledTitle}</span>
+        {live ? <span className="thinking"><i /><i /><i /></span> : null}
+        {meta ? <span className="trace__meta">{meta}</span> : <span className="trace__meta" />}
+        {!live && tag ? <span className="chip chip--mono" style={{ marginLeft: 6 }}>{tag}</span> : null}
+        <Icon name="chevDown" size={14} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--d1)' }} />
       </button>
-      {open && children ? <div ref={bodyRef}>{children}</div> : null}
+      {open && hasBody ? (
+        <div ref={bodyRef} className="trace__body" data-tracebody>
+          {route ? (
+            <div className="trace__route">
+              <Icon name="share" size={13} />
+              <span>{route.title}{route.d ? <> <span className="trace__route-d">{route.d}</span></> : null}</span>
+            </div>
+          ) : null}
+          {children ? children : rows.map((s, i) => <StepRow key={`${s.kind}-${i}`} s={s} running={live && i === lastIdx && s.kind !== 'reason'} />)}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1438,7 +1549,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       )}
       {!home && showJump && (
-        <button className="btn btn--icon btn--ghost" style={{ position: 'absolute', top: -44, left: '50%', transform: 'translateX(-50%)', background: 'var(--surface)', boxShadow: 'var(--shadow-1,0 2px 8px rgba(0,0,0,.15))' }}
+        <button className="btn btn--icon btn--ghost" style={{ position: 'absolute', top: -44, left: '50%', transform: 'translateX(-50%)', background: 'var(--over)', border: '1px solid var(--hairline)', boxShadow: 'var(--shadow-pop)' }}
           onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
           <Icon name="arrowDn" size={16} />
         </button>
@@ -1514,12 +1625,6 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   return (
     <>
     <main className="chat__main">
-      {/* when the context rail is collapsed, a reopen affordance floats top-right (views.css .rail-reopen) */}
-      {railCollapsed && onToggleRail && (
-        <IconButton size="sm" variant="ghost" className="rail-reopen" title="Show context panel" aria-label="Show context panel" onClick={onToggleRail}>
-          <Icon name="chevLeft" size={15} />
-        </IconButton>
-      )}
       <div className="topbar" style={{ position: 'sticky', top: 0, zIndex: 10 }}>
         <div className="row gap2" style={{ alignItems: 'center' }}>
           {panelCollapsed && (
@@ -1530,10 +1635,14 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
           <span className="strong">{thread?.title || 'New chat'}</span>
         </div>
         <div className="row gap2">
-          {/* the sidebar collapse button now lives in the chat panel's top bar (Claude-style) */}
-          <IconButton size="sm" variant="ghost" onClick={onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
-            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} />
-          </IconButton>
+          {/* context-rail toggle (theme lives in the global top bar). Highlights when the rail is open. */}
+          {onToggleRail && (
+            <IconButton size="sm" variant="ghost" className={railCollapsed ? '' : 'chat-rail-on'} onClick={onToggleRail}
+              title={railCollapsed ? 'Show context panel' : 'Hide context panel'}
+              aria-label={railCollapsed ? 'Show context panel' : 'Hide context panel'} aria-pressed={!railCollapsed}>
+              <Icon name="panelRight" size={18} />
+            </IconButton>
+          )}
         </div>
       </div>
 
@@ -1557,7 +1666,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                     tabIndex={draft.trim() ? -1 : 0}
                     onClick={() => { setDraft(s.prompt); taRef.current?.focus(); }}>
                     <span style={{ flex: 'none', color: 'var(--text-3)' }} aria-hidden="true">
-                      <Icon name={CHIP_ICON[s.icon] || 'spark'} size={17} />
+                      <Icon name={CHIP_ICON[s.icon] || 'ai'} size={17} />
                     </span>
                     <span className="col gap1" style={{ flex: 1, minWidth: 0 }}>
                       <span className="row gap2" style={{ alignItems: 'baseline' }}>
@@ -1587,19 +1696,19 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                     onEdit={(t) => onEditResend && onEditResend(m.id, t)} />
                 );
               }
-              // INVESTIGATION turn: SAME thinking block as plain chat (shimmer "Thinking…" →
-              // "Thought for …" + chevron), with the live step timeline + evidence as its body,
-              // then the cited case-file answer below.
+              // INVESTIGATION turn: the SAME <Trace> shell as every other lane (spark logo → live
+              // "Investigating…" → "Thought for …" + chevron), but its body embeds the rich, purpose-
+              // built RjrTimeline (the deep RJR viz) + evidence via the `children` escape hatch — so the
+              // investigation keeps its detailed stage cards while matching the Claude-Code timeline chrome.
               if (m.kind === 'investigation') {
                 const secs = (m.stages || []).reduce((mx, s) => Math.max(mx, s.t || 0), 0);
                 return (
                   <div key={m.id} className="msg msg--ai">
-                    <div className="msg__who"><span className="msg__avatar"><i /></span><span className="msg__name">Atmos</span></div>
-                    <ThinkingBlock active={!!m.streaming} ms={m.thinkMs || secs * 1000} bodyClass="cw-think-body--inv">
+                    <Trace live={!!m.streaming} ms={m.thinkMs || secs * 1000} liveLabel="Investigating…" tag="Investigation">
                       {m.reasoning ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginBottom: 8 }}>{m.reasoning}</div> : null}
                       <RjrTimeline stages={m.stages || []} live={!!m.streaming} />
                       {!m.streaming && m.result ? <RjrDetails result={m.result} /> : null}
-                    </ThinkingBlock>
+                    </Trace>
                     {m.result && m.result.route !== 'chat' && m.result.answer ? (
                       <AnswerWithCharts text={m.result.answer} result={m.result} theme={theme} />
                     ) : null}
@@ -1613,71 +1722,38 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                   </div>
                 );
               }
-              // plain chat turn — a data lookup shows its OPERATION TIMELINE (scope → plan →
-              // execute), a normal model turn shows its reasoning; both use the same collapsible block.
+              // plain chat / lookup / web / deep / code / agent / scrape turn — ONE <Trace> timeline built
+              // from the live stream by buildSteps(m): router decision → interleaved reasoning ↔ tool steps
+              // in EXACT stream order (m.flow), falling back to m.lookupSteps + trailing reasoning. Each
+              // step renders as a premium <StepRow> (rail · name · tool · badges · ms · typed OutBox).
+              const steps = buildSteps(m);
               const hasSteps = m.lookupSteps && m.lookupSteps.length > 0;
-              const isDeepTurn = hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('deep'));
-              const isWebTurn = isDeepTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('web')));
+              // lane detection scans BOTH lookupSteps and the flow's step payloads (a code/web turn may
+              // carry its tools only in m.flow) — drives the live label + the settled lane tag.
+              const kindsOf = (pred) => (m.lookupSteps || []).some((s) => typeof s.kind === 'string' && pred(s.kind))
+                || (Array.isArray(m.flow) && m.flow.some((x) => x && x.kind === 'step' && x.step && typeof x.step.kind === 'string' && pred(x.step.kind)));
+              const isDeepTurn = kindsOf((k) => k.startsWith('deep'));
+              const isWebTurn = isDeepTurn || kindsOf((k) => k.startsWith('web'));
               // CODE turn: prefer the router's explicit is_code flag (sent on the `start` event → m.isCodeTurn),
-              // so the label is correct from the FIRST token; fall back to inferring from code_* step kinds for
-              // old persisted turns saved before the flag existed, or any turn where the flag didn't arrive.
-              const isCodeTurn = !!m.isCodeTurn || (hasSteps && m.lookupSteps.some((s) => typeof s.kind === 'string' && s.kind.startsWith('code_')));
-              const isWorkTurn = !!m.elicit || hasSteps;
-              // CONTENT-SAFE thinking: only count a part that has REAL text, so the box never renders empty.
-              const routeTxt = (m.routeThought || '').trim();
-              const reasonTxt = (m.reasoning || '').trim();
-              const flowHasContent = Array.isArray(m.flow) && m.flow.some((x) => x && (x.kind === 'step' || (x.text && x.text.trim())));
-              // Does the flow already carry the model's reasoning as 'think' segments? If so, m.reasoning
-              // is ALREADY rendered inside TurnFlow — showing it again below would duplicate it. If the flow
-              // has only STEPS (no think), m.reasoning is NOT yet shown → render it (fixes the old drop: a
-              // turn with steps-but-no-think segments silently lost the model's reasoning).
-              const flowHasThink = Array.isArray(m.flow) && m.flow.some((x) => x && x.kind === 'think' && x.text && x.text.trim());
-              // The ROUTER's decision-thought is shown ONLY on a WORK turn (where it's meaningful context
-              // BEFORE the tool timeline / deterministic popup). On a PLAIN chat turn the answer model's OWN
-              // reasoning is the thinking — showing the router thought there too made it "think twice"
-              // (router decision + model reasoning as two paragraphs). So on plain chat we hide it and show
-              // just the model's reasoning; if the model didn't reason, there's simply no thinking box.
-              const showRouteThought = isWorkTurn && !!routeTxt;
-              const hasThinking = showRouteThought || !!reasonTxt || flowHasContent || hasSteps;
+              // so the label is right from the FIRST token; fall back to inferring from code_* step kinds.
+              const isCodeTurn = !!m.isCodeTurn || kindsOf((k) => k.startsWith('code_'));
+              const isScrape = kindsOf((k) => k.startsWith('scrape'));
+              const liveLabel = isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching…'
+                : isWebTurn ? 'Searching the web…' : isScrape ? 'Scraping…' : hasSteps ? 'Looking it up…' : 'Thinking…';
+              const tag = hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research'
+                : isWebTurn ? 'Web search' : isScrape ? 'Web scrape' : 'Data lookup') : '';
+              // a trace shows when there are steps/reasoning to show OR we're mid-think with no answer yet.
+              const hasTrace = steps.length > 0 || (m.streaming && !m.text);
               return (
                 <div key={m.id} className="msg msg--ai">
-                  <div className="msg__who"><span className="msg__avatar"><i /></span><span className="msg__name">Atmos</span></div>
-                  {/* ONE thinking block per turn. For a WORK turn its body reads top→bottom: the ROUTER's
-                      decision-reasoning → the tool TIMELINE → the model's reasoning over the results. For
-                      a deterministic-popup turn (a product-picker / scrape wizard) it's just the router
-                      reasoning, kept OPEN (keepOpen) above the docked prompt so it's actually visible. A
-                      plain chat turn with thinking OFF still renders NO block. (Investigation has its own
-                      block above — untouched.) */}
-                  {/* ── THINKING BOX (Claude-Code style, ALL lanes except investigation) ──
-                      ONE clean collapsible: header "Thinking…" → "Thought for Xs · <lane>"; body reads
-                      top→bottom as an ALIVE interleaved FLOW — router decision → reasoning ↔ tool steps
-                      in stream order (TurnFlow). Investigation keeps its own RjrTimeline (untouched). */}
-                  {(hasThinking || (m.streaming && !m.text)) ? (
-                    <ThinkingBlock active={m.streaming && !m.text} ms={m.thinkMs}
-                      bodyClass="cw-think-body--steps"
-                      liveText={isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching…' : isWebTurn ? 'Searching the web…' : hasSteps ? 'Looking it up…' : 'Thinking…'}
-                      doneText="Thought for" keepOpen={!!m.elicit}
-                      tag={hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research' : isWebTurn ? 'Web search' : 'Data lookup') : ''}>
-                      {showRouteThought ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginBottom: 8 }}>{m.routeThought}</div> : null}
-                      {/* render the interleaved FLOW when it has real content — a PLAIN chat turn has a flow of
-                          pure 'think' segments (no tool steps). Fall back to the bare timeline / reasoning. */}
-                      {flowHasContent ? (
-                        <TurnFlow flow={m.flow} live={m.streaming && !m.text} />
-                      ) : hasSteps ? (
-                        <LookupTimeline steps={m.lookupSteps} live={m.streaming && !m.text} />
-                      ) : null}
-                      {/* Show the model's reasoning when the FLOW doesn't already carry it as 'think'
-                          segments (flowHasThink=false covers: old persisted turns with no flow, AND a
-                          turn whose flow has only tool steps). When flowHasThink=true the reasoning is
-                          already inside TurnFlow, so we skip it here to avoid rendering it twice. */}
-                      {reasonTxt && !flowHasThink
-                        ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginTop: 8 }}>{m.reasoning}</div> : null}
-                    </ThinkingBlock>
+                  {hasTrace ? (
+                    <Trace steps={steps} live={m.streaming && !m.text} ms={m.thinkMs}
+                      liveLabel={liveLabel} tag={tag} keepOpen={!!m.elicit} />
                   ) : null}
                   {m.text ? (
                     <div className="msg__answer">
                       <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} citations={m.citations} />
-                      {m.streaming ? <span className="thinking" aria-hidden="true"><i /><i /><i /></span> : null}
+                      {m.streaming ? <span className="type-caret" aria-hidden="true" /> : null}
                     </div>
                   ) : null}
                   {m.tokPerSec ? (

@@ -455,8 +455,8 @@ def register(app):
                                    meta={"scope": req.scope, "parent_id": req.parent_id,
                                          "message_id": msg.get("id"), "quote": snippet,
                                          "thread": thread, "channel_name": thread})
-        except Exception as _me:                               # noqa: BLE001
-            print("livechat mention inbox notify failed:", _me)
+        except Exception as _exc:                              # noqa: BLE001 — do NOT name this `_me` (shadows the _me() helper → UnboundLocalError at the top of lc_send)
+            print("livechat mention inbox notify failed:", _exc)
         # initiative tagging → AI-organized chat signal (fire-and-forget; never blocks the send). We use the
         # PLAINTEXT request content (skip e2ee rooms — the server can't read those) and capture the active
         # workspace db NOW (the contextvar won't reach the daemon thread).

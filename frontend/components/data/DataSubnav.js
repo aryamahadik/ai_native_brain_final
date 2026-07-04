@@ -40,20 +40,20 @@ const OPTION_ICON = {
 };
 
 function FilterVisual({ def, value, slugByName }) {
-  // pass the SLUG so the source logo uses the reliable iconify brand mark (like the table does)
-  if (def.key === 'source') return <DataBrandLogo name={value} slug={slugByName?.[value]} size={16} />;
+  // Every row leads with a BACKGROUND-LESS mark (no dots): the source brand logo (bare, no tile),
+  // the steward avatar, or a monochrome glyph coloured by the type/status — the same backgroundless
+  // icons the table uses. Non-typed groups lead with their group glyph, muted.
+  if (def.key === 'source') return <DataBrandLogo name={value} slug={slugByName?.[value]} size={16} bare />;
   if (def.key === 'steward') return <StewardAvatar name={value} size={20} />;
   if (def.key === 'type') {
     const m = pmTypeMeta(value);
-    return <span className="dot" style={{ background: m[2] }} />;
+    return <Icon name={m[3] || 'node'} size={14} style={{ color: m[2], flex: 'none' }} />;
   }
   if (def.key === 'status') {
     const m = pmStatusMeta(value);
-    return <span className="dot" style={{ background: m[2] }} />;
+    return <Icon name={m[3] || 'flag'} size={14} style={{ color: m[2], flex: 'none' }} />;
   }
-  // options without a distinct visual (brand logo / avatar / colored status dot) lead with a
-  // uniform neutral dot — NOT the group's icon repeated on every row (that read as noisy/repetitive).
-  return <span className="dot" style={{ background: 'var(--text-3)', opacity: 0.5 }} />;
+  return <Icon name={OPTION_ICON[def.key] || GROUP_ICON[def.key] || 'filter'} size={14} style={{ color: 'var(--text-3)', flex: 'none' }} />;
 }
 
 /* one multi-select filter row — leading identity visual · label · check when on · live count */
@@ -189,7 +189,7 @@ export default function DataSubnav({
                 onClick={() => onScrapeTarget(t.host)}
               >
                 <span style={{ width: 22, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', marginRight: 8 }}>
-                  <DataBrandLogo name={t.host} size={16} />
+                  <DataBrandLogo name={t.host} size={16} bare />
                 </span>
                 <span className="subitem__main"><span className="subitem__t">{t.host}</span></span>
                 <span className={`subitem__badge ${on ? 'subitem__badge--accent' : ''}`}>{t.count}</span>

@@ -2018,7 +2018,7 @@ function NewInitiativeChoice({ onClose, onManual, onAi }) {
     <Modal open onClose={onClose} width={460} eyebrow="NEW INITIATIVE" title="How do you want to start?">
       <div className="iv-choicelist">
         <button type="button" className="iv-choice" onClick={onAi}>
-          <span className="iv-choice__ic"><Ic k="spark" size={18} /></span>
+          <span className="iv-choice__ic"><Ic k="ai" size={18} /></span>
           <span className="iv-choice__body">
             <span className="iv-choice__t">With AI</span>
             <span className="iv-choice__d">Atmos frames the problem with you in Chat</span>
@@ -3149,9 +3149,16 @@ function initiativeMetrics(data) {
   const mset = tm.metric_set && typeof tm.metric_set === "object" ? tm.metric_set : null;
   const measure = (data && data.measure) || {};
   const lockedById = {};
-  (Array.isArray(measure.metrics) ? measure.metrics : []).forEach((s) => {
+  const mArr = Array.isArray(measure.metrics) ? measure.metrics : [];
+  mArr.forEach((s) => {
     if (s && s.slot_id) lockedById[s.slot_id] = s;
   });
+  // legacy locked doc (pre-metric_set): synthesize the main slot from the mirror so the latest reading
+  // + baseline delta show (not the stale candidate value) — mirrors the backend's own legacy synthesis.
+  if (measure.locked && !mArr.length && (measure.metric || {}).metric_name) {
+    lockedById.main = { slot_id: 'main', role: 'northstar', metric: measure.metric,
+      baseline: measure.baseline || {}, snapshots: measure.snapshots || [] };
+  }
   let defs;
   if (mset) defs = [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])];
   else if (tm.metric_name) defs = [{ ...tm, role: "northstar", slot_id: "main" }];
@@ -3230,11 +3237,7 @@ function MetricStrip({ metrics }) {
 function OverviewTab({ data, members, onGoToTab }) {
   const sm = STAGE_META[normStage(data.stage)];
 
-  // tracking_metric (northstar) — the metric derived during investigation
-  const tm_data = data.tracking_metric || {};
-  const hasNorthstar = !!tm_data.metric_name;
-  const nsValue = hasNorthstar ? (tm_data.value_display || tm_data.value || "—") : "—";
-  const nsDelta = hasNorthstar ? (tm_data.delta || "") : "";
+  // The metric SET (north-star + supporting + external) renders via <MetricStrip> / initiativeMetrics(data).
 
   // TC snapshot
   const tc = data.tc || {};
@@ -3265,18 +3268,6 @@ function OverviewTab({ data, members, onGoToTab }) {
 
   // events from TC
   const totalSignals = data.signals_total || data.signals || 0;
-
-  // delta helper
-  const deltaBadge = (txt, bad) => {
-    if (!txt) return null;
-    const isDown = /^\s*[-−↓]/.test(txt);
-    return (
-      <span className={`iv-ov-delta ${bad || isDown ? "iv-ov-delta--down" : "iv-ov-delta--up"}`}>
-        <Ic k={isDown ? "down" : "up"} size={11} />
-        {txt.trim()}
-      </span>
-    );
-  };
 
   // gauge helper (simple arc)
   const Gauge = ({ pct, size = 120 }) => {
@@ -4207,7 +4198,7 @@ function ValidateGraph({ graph, selectedId, onSelect }) {
       {graph?.insight && (
         <div className="iv-graph-insight">
           <div className="iv-gi-eyebrow">
-            <Ic k="spark" size={12} /> Root cause
+            <Ic k="ai" size={12} /> Root cause
           </div>
           <div className="iv-gi-title">{graph.insight.title}</div>
           {graph.insight.note && (

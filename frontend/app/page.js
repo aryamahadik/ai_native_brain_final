@@ -382,6 +382,8 @@ export default function App() {
           onLogout={onLogout}
           onOpenAccount={() => openSettings('profile')}
           hiddenSections={hiddenSections}
+          theme={theme}
+          onToggleTheme={toggleTheme}
         />
         {/* Shell main = TopBar + the single scrolling view. It ALWAYS mounts ChatWorkspace (hidden via
             display:none off-chat, so a live investigation/stream survives section switches) plus every
@@ -528,16 +530,20 @@ export default function App() {
     );
   }
 
-  // Add-a-workspace overlay (from the in-shell switcher) while already inside a workspace.
+  // Add-a-workspace overlay (from the in-shell switcher) while already inside a workspace. It is
+  // rendered AFTER the shell, so it must be a FIXED full-screen takeover (.auth-overlay) — otherwise
+  // the onboarding (a normal min-height:100vh block) stacks BELOW the app instead of covering it.
   const addOverlay = showAddWorkspace ? (
-    <Onboarding
-      user={session?.user}
-      onSubmit={onWorkspaceSubmit}
-      submitError={onbError}
-      canCreate={canCreateWorkspace}
-      canCancel
-      onCancel={() => setShowAddWorkspace(false)}
-    />
+    <div className="auth-overlay">
+      <Onboarding
+        user={session?.user}
+        onSubmit={onWorkspaceSubmit}
+        submitError={onbError}
+        canCreate={canCreateWorkspace}
+        canCancel
+        onCancel={() => setShowAddWorkspace(false)}
+      />
+    </div>
   ) : null;
 
   // ── Gate: auth → choose / create a workspace → the shell ──

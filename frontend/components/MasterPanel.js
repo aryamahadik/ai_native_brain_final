@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Avatar } from '@/lib/avatars';
+import { AtmosphorLogo, AtmosphorMark } from '@/components/AtmosphorLogo';
 import { Icon } from '@/components/atmos-ui';
 import StatusDot from '@/components/StatusDot';
 import { confirmDialog } from '@/lib/notify';
@@ -22,7 +23,7 @@ const STATUS_EMOJI = ['💬', '🎯', '☕', '🍽️', '🏠', '🌴', '🤒', 
 // Icon ids map onto the shared atmos-ui <Icon/> glyph set (spark/home/inbox/grid/star/…).
 export const NAV_GROUPS = [
   { title: 'Pinned', items: [
-    { id: 'chat',         label: 'Chat',              icon: 'spark' },
+    { id: 'chat',         label: 'Chat',              icon: 'ai' },
     { id: 'dashboard',    label: 'Dashboard',         icon: 'home' },
     { id: 'tasks',        label: 'My tasks',          icon: 'check' },
     { id: 'inbox',        label: 'Inbox',             icon: 'inbox', badge: true },
@@ -69,6 +70,8 @@ export default function MasterPanel({
   onLogout,
   onOpenAccount,
   hiddenSections = [],
+  theme = 'dark',
+  onToggleTheme,
 }) {
   const _hidden = new Set(hiddenSections);
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null;
@@ -76,6 +79,7 @@ export default function MasterPanel({
   const activeRole = activeWorkspace?.role || 'member';
   const [collapsed, setCollapsed] = useState(false);
   const [wsOpen, setWsOpen] = useState(false);
+  const [wsPos, setWsPos] = useState(null);   // fixed-position coords so the dropdown escapes the sidebar's overflow clip
   const wsRef = useRef(null);
   const [presence, setPresenceState] = useState('online');
   const [custom, setCustom] = useState({ text: '', emoji: '' });   // the saved custom status
@@ -153,10 +157,13 @@ export default function MasterPanel({
 
   return (
     <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'} style={railStyle}>
-      {/* Brand lockup — atmos brand mark (accent square, the one sanctioned accent here) + wordmark */}
+      {/* Brand — the real Atmosphor wordmark (the same lockup as the login / sign-up page);
+          it auto-inverts in dark mode via the global .atmosphor-logo rule. Collapsed rail → the
+          standalone "A" mark, centered. */}
       <div className="brand" style={collapsed ? { justifyContent: 'center', padding: '16px 0 14px' } : undefined}>
-        <div className="brand__mark"><i /></div>
-        {!collapsed && <span className="brand__name">Atmosphor</span>}
+        {collapsed
+          ? <AtmosphorMark size={28} />
+          : <AtmosphorLogo height={24} />}
       </div>
 
       {/* Workspace switcher — a boxy bordered card; the chevron opens the dropdown */}
@@ -164,13 +171,20 @@ export default function MasterPanel({
         <button
           className="row gap2"
           style={{ width: '100%', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left', alignItems: 'center' }}
-          onClick={() => { if (collapsed) { toggle(); } else { setWsOpen((o) => !o); } }}
+          onClick={() => {
+            if (collapsed) { toggle(); return; }
+            if (!wsOpen && wsRef.current) {
+              const r = wsRef.current.getBoundingClientRect();
+              setWsPos({ left: Math.round(r.left), top: Math.round(r.bottom + 6), width: Math.round(r.width) });
+            }
+            setWsOpen((o) => !o);
+          }}
           aria-haspopup="menu"
           aria-expanded={wsOpen}
           title={collapsed ? 'Expand sidebar' : `${activeName} — workspace`}
         >
-          <span className="ws__tile" aria-hidden="true" style={ART_BOX}>
-            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={34} rounded={false} />
+          <span className="ws__tile" aria-hidden="true">
+            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={30} rounded />
           </span>
           <span className="grow" style={{ minWidth: 0 }}>
             <span className="eyebrow" style={{ display: 'block' }}>Workspace</span>
@@ -180,7 +194,10 @@ export default function MasterPanel({
           <span className="ws__chev"><Icon name="chevDown" size={14} /></span>
         </button>
         {wsOpen && (
-          <div className="menu ws-menu" role="menu" style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, width: 'auto', zIndex: 'var(--z-modal)' }}>
+          <div className="menu ws-menu" role="menu"
+            style={wsPos
+              ? { position: 'fixed', top: wsPos.top, left: wsPos.left, width: Math.max(wsPos.width, 264), zIndex: 'var(--z-modal)' }
+              : { position: 'absolute', top: 'calc(100% + 6px)', left: 0, minWidth: 264, zIndex: 'var(--z-modal)' }}>
             <div className="ws-menu__head">Switch workspace</div>
             <div className="menu__list" style={{ maxHeight: 300 }}>
               {workspaces.length === 0 && (
@@ -197,17 +214,17 @@ export default function MasterPanel({
                     aria-checked={isActive}
                     onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
                   >
-                    <span aria-hidden="true" className="ws-menu__tile" style={{ ...ART_BOX, width: 28, height: 28, borderRadius: 6, flex: 'none' }}>
-                      <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={32} rounded={false} />
+                    <span aria-hidden="true" className="ws-menu__tile" style={{ width: 30, height: 30, flex: 'none' }}>
+                      <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={30} rounded />
                     </span>
                     <span className="menu__item-t">
-                      <span className="row gap1" style={{ alignItems: 'baseline' }}>
-                        <span className="strong">{w.name}</span>
-                        <span className="faint mono" style={{ fontSize: 9, textTransform: 'uppercase' }}>{w.tag || 'created'}</span>
+                      <span className="ws-menu__name">{w.name}</span>
+                      <span className="ws-menu__meta">
+                        <span className={'ws-menu__tag ws-menu__tag--' + (w.tag || 'created')}>{w.tag || 'created'}</span>
+                        <span className="ws-menu__slug">{w.slug}</span>
                       </span>
-                      <span className="faint mono" style={{ display: 'block', fontSize: 10 }}>{w.slug}</span>
                     </span>
-                    {isActive && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}
+                    {isActive && <span className="menu__item-ck"><Icon name="check" size={15} /></span>}
                   </button>
                 );
               })}
@@ -375,6 +392,20 @@ export default function MasterPanel({
             </div>
           </div>
         )}
+
+        {/* Dark-mode toggle — sun in dark theme (switch to light), moon in light theme (switch to dark). */}
+        <button
+          className="nav-item"
+          style={{ width: '100%', background: 'transparent', border: 0, borderTop: '1px solid var(--hairline)', borderRadius: 0, cursor: 'pointer', height: 42, display: 'flex', alignItems: 'center', ...(collapsed ? { justifyContent: 'center', padding: 0 } : { padding: '0 14px', gap: 10 }) }}
+          onClick={() => onToggleTheme?.()}
+          aria-label="Toggle dark mode"
+          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+        >
+          <span className="nav-item__icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, flex: 'none' }}>
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />
+          </span>
+          {!collapsed && <span className="nav-item__label">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
+        </button>
 
         <button
           className="nav-item"

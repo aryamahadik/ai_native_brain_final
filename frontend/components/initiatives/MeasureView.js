@@ -237,6 +237,12 @@ function metricSetSlots(tm, measure) {
       .map((s) => ({ slot_id: s.slot_id || 'main', role: s.role || 'northstar',
         metric: s.metric || {}, baseline: s.baseline || {}, snapshots: s.snapshots || [] }));
   }
+  // legacy locked doc (pre-metric_set): no measure.metrics — build the main slot from the mirror so
+  // the frozen baseline + tracked readings render (mirrors the backend fallback in add_measure_snapshot).
+  if (measure && measure.locked && (measure.metric || {}).metric_name) {
+    return [{ slot_id: 'main', role: 'northstar', metric: measure.metric,
+      baseline: measure.baseline || {}, snapshots: measure.snapshots || [] }];
+  }
   const mset = tm && tm.metric_set && typeof tm.metric_set === 'object' ? tm.metric_set : null;
   const defs = mset
     ? [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])]

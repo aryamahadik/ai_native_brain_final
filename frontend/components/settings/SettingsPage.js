@@ -58,7 +58,7 @@ const NAV = [
   ] },
   { group: 'Preferences', items: [
     { id: 'appearance',    label: 'Appearance',        icon: 'moon' },
-    { id: 'chat',          label: 'Chat & AI',         icon: 'spark' },
+    { id: 'chat',          label: 'Chat & AI',         icon: 'ai' },
   ] },
 ];
 const ALL_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));

@@ -5,7 +5,7 @@ import { Icon } from '@/components/atmos-ui';
 // The small ink-filled mark used as the "live thinking" glyph next to a running trace head —
 // reuses the shared spark icon so it matches `.trace__logo` everywhere else in the app.
 export function AtmosThinkingMark({ size = 20, className = '' }) {
-  return <Icon name="spark" size={size} className={['trace__logo', className].filter(Boolean).join(' ')} />;
+  return <Icon name="ai" size={size} className={['trace__logo', className].filter(Boolean).join(' ')} />;
 }
 
 // Slim bar above the composer — always visible while the bot is working.

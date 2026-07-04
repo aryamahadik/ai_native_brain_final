@@ -381,18 +381,23 @@ def _read_file(args, trace):
     _hdr0 = f"{path} (lines {start}-{end} of {total}):\n"
     budget = max(400, OUTPUT_CAP - len(_hdr0) - 120)            # leave room for header + the continue footer
     out_lines, eff_end, used = [], start - 1, 0
+    preview = []                                                # a small {n,t} preview for the chat timeline's code box
     for i, ln in enumerate(chunk, start):
         row = f"{i:>5}\t{ln.rstrip(chr(10))[:500]}\n"
         if used + len(row) > budget and out_lines:             # next line would overflow → stop cleanly here
             break
         out_lines.append(row)
+        if len(preview) < 12:                                  # cap the visual preview so the timeline stays tidy
+            preview.append({"n": i, "t": ln.rstrip(chr(10))[:200]})
         used += len(row)
         eff_end = i
     body = "".join(out_lines)
     # RICH step + trace use the EFFECTIVE end (what was actually shown), so a cite/continue is never off.
+    # `lines` (a capped {n,t} preview) drives the chat timeline's code OutBox (ro-code).
     yield {"type": "step", "step": {"kind": "code_read", "title": f"Read {os.path.basename(path)}",
                                     "detail": f"lines {start}–{eff_end} of {total}", "path": path,
-                                    "start_line": start, "end_line": eff_end, "total_lines": total}}
+                                    "start_line": start, "end_line": eff_end, "total_lines": total,
+                                    "lines": preview}}
     trace.append(("code_read", f"{path}:{start}-{eff_end}/{total}",
                   {"path": _rel(p), "start": start, "end": eff_end, "total": total}))
     header = f"{path} (lines {start}-{eff_end} of {total}):\n"
@@ -421,6 +426,11 @@ def _list_dir(args, trace):
         if e in _SKIP_DIRS or e.startswith(".DS") or _is_sensitive(e):
             continue
         (dirs if os.path.isdir(os.path.join(p, e)) else files).append(e)
+    # merge an `entries` list onto the code_list step (upsert by title) → the chat timeline's tree OutBox.
+    _tree = [f"{d}/" for d in dirs] + list(files)
+    yield {"type": "step", "step": {"kind": "code_list", "title": f"Listed {path or '/'}",
+                                    "detail": f"{len(dirs)} dirs · {len(files)} files", "path": path,
+                                    "entries": _tree[:24]}}
     trace.append(("code_list", f"{path or '/'}->{len(dirs)}d {len(files)}f"))
     out = [f"{_rel(p)}/  ({len(dirs)} dirs, {len(files)} files):"]
     out += [f"  {d}/" for d in dirs]
@@ -551,6 +561,17 @@ def _run_bash(args, trace):
         yield ("__result__", f"run_bash failed: {type(e).__name__}: {e}")
         return
     trace.append(("code_bash", f"{cmd[:40]}->exit {out.returncode}"))
+    # merge `output` + `exit` onto the code_bash step (upsert by title) → the chat timeline's bash OutBox.
+    _bo = []
+    if out.stdout:
+        _bo += out.stdout.rstrip().split("\n")
+    if out.stderr:
+        _bo += ["[stderr]"] + out.stderr.rstrip().split("\n")
+    if not _bo:
+        _bo = ["(no output)"]
+    yield {"type": "step", "step": {"kind": "code_bash", "title": "Ran command",
+                                    "detail": f"exit {out.returncode}", "command": cmd,
+                                    "output": _bo[:20], "exit": out.returncode}}
     parts = [f"$ {cmd}", f"(exit {out.returncode})"]
     if out.stdout:
         parts.append(out.stdout.rstrip())

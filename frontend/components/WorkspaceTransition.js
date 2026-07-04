@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
-import AuthScene from './auth/AuthScene';
+import './auth/auth.css';
 
 const QUOTES = [
   'Great products begin with a great question.',
@@ -44,10 +44,10 @@ function usePrefersReducedMotion() {
   return reduced;
 }
 
-// Full-screen workspace loading scene — a cinematic dusk LANDSCAPE (accent-tinted, matching the
-// auth screens) with a premium glass card: the workspace mark in an accent ring, the action, the
-// workspace name, a rotating quote, and a sweeping progress bar. Same props as before, so the app
-// wiring is unchanged. (Replaces the old pixel-cat walker.)
+// Workspace loading screen — a clean, premium Atlassian-style loader (Jira / Confluence): a subtle
+// brand-tinted backdrop, a spinning accent ring around the workspace mark, the workspace name, an
+// animated action line, and a soft rotating quote. Theme-aware. Same props as before (name, logo,
+// slug, kind, phase), so the app wiring is unchanged.
 export default function WorkspaceTransition({ name, logo, slug, kind = 'switch', phase = 'in' }) {
   const [qi, setQi] = useState(0);
   const reducedMotion = usePrefersReducedMotion();
@@ -73,22 +73,22 @@ export default function WorkspaceTransition({ name, logo, slug, kind = 'switch',
   return (
     <div
       role="status" aria-live="polite" aria-label={`${eyebrow}: ${name || ''}`}
-      className={`wload${reducedMotion ? ' wload--still' : ''}`}
-      style={{
-        opacity: phase === 'out' ? 0 : 1,
-        transition: reducedMotion ? 'none' : 'opacity .5s var(--ease, ease)',
-      }}
+      className={`wload2${reducedMotion ? ' wload2--still' : ''}`}
+      style={{ opacity: phase === 'out' ? 0 : 1 }}
     >
-      <AuthScene animate={!reducedMotion} />
-
-      <div className="wload__card">
-        <div className="wload__logo">
-          <WorkspaceLogo id={logo} seed={slug || name || 'workspace'} size={62} rounded={false} />
+      <div className="wload2__bg" aria-hidden="true" />
+      <div className="wload2__center">
+        <div className="wload2__mark">
+          <span className="wload2__tile" aria-hidden="true">
+            <WorkspaceLogo id={logo} seed={slug || name || 'workspace'} size={62} rounded={false} />
+          </span>
         </div>
-        <div className="wload__eyebrow">{eyebrow}</div>
-        <h1 className="wload__name">{name || 'your workspace'}</h1>
-        <div key={qi} className="wload__quote">{quote}</div>
-        <div className="wload__track" aria-hidden="true"><i /></div>
+        <div className="wload2__name">{name || 'your workspace'}</div>
+        <div className="wload2__action">
+          {eyebrow}
+          <span className="wload2__dots" aria-hidden="true"><i /><i /><i /></span>
+        </div>
+        <div key={qi} className="wload2__quote">{quote}</div>
       </div>
     </div>
   );

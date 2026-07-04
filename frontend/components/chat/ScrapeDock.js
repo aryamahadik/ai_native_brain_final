@@ -132,7 +132,7 @@ export default function ScrapeDock() {
           style={{
             position: 'fixed', right: 22, bottom: 22, zIndex: 40,
             display: 'flex', alignItems: 'center', gap: 10,
-            background: 'var(--surface)', border: '1px solid var(--border)',
+            background: 'var(--over)', border: '1px solid var(--border)',
             borderRadius: 'var(--r-sm)', padding: '10px 12px', cursor: 'pointer',
             boxShadow: '0 6px 24px rgba(0,0,0,.14)', minWidth: 240,
           }}
@@ -161,7 +161,7 @@ export default function ScrapeDock() {
           aria-label="Web scrape"
           style={{
             position: 'fixed', top: 0, right: 0, bottom: 0, width: 360, zIndex: 45,
-            background: 'var(--surface)', borderLeft: '1px solid var(--border)',
+            background: 'var(--over)', borderLeft: '1px solid var(--border)',
             display: 'flex', flexDirection: 'column', boxShadow: '-8px 0 32px rgba(0,0,0,.12)',
           }}
         >

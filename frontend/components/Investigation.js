@@ -11,7 +11,7 @@ import { Icon } from '@/components/atmos-ui';
 // reasoning timeline in the app (`.trace` / `.tstep`, app/styles/views.css).
 const STAGE_ICON = {
   compass: 'target', database: 'db', split: 'share', target: 'target', lightbulb: 'bolt',
-  network: 'share', ruler: 'chart', gavel: 'flag', 'share-nodes': 'share', brain: 'spark',
+  network: 'share', ruler: 'chart', gavel: 'flag', 'share-nodes': 'share', brain: 'ai',
   'scale-balanced': 'flag', 'file-pen': 'edit', 'magnifying-glass': 'search',
   'compass-expand': 'target', clock: 'clock', flow: 'layers', 'chart-bar': 'chart',
   default: 'dots',
@@ -974,7 +974,7 @@ export function RjrThinking({ investigation, defaultOpen = false }) {
         style={{ background: 'none', border: 0, width: '100%' }}
         onClick={() => setOpen((o) => !o)}
       >
-        <span className="trace__logo"><Icon name="spark" size={15} /></span>
+        <span className="trace__logo"><Icon name="ai" size={15} /></span>
         <span className="trace__title">{label}</span>
         <Icon name="chevDown" size={14} style={{ transform: open ? 'rotate(180deg)' : 'none', marginLeft: 'auto' }} />
       </button>

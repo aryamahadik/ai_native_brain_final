@@ -90,3 +90,5 @@
 /* Dark theme inverts the wordmark image (AtmosphorLogo.js relies on this global rule) */
 html[data-theme="dark"] .atmosphor-logo img,
 html[data-theme="dark"] img.atmosphor-logo{ filter:invert(1) hue-rotate(180deg); }
+/* the collapsed sidebar "A" mark is a dark PNG background → invert it in dark mode too so it stays visible */
+html[data-theme="dark"] .brand .atmosphor-mark{ filter:invert(1) hue-rotate(180deg); }

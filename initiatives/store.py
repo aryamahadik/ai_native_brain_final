@@ -440,7 +440,9 @@ def _shape(r, detail=False, target=None):
         out["measure"] = m
     tm = r.get("tracking_metric") if isinstance(r.get("tracking_metric"), dict) else {}
     if tm.get("metric_name"):
-        out["tracking_metric"] = tm
+        # list rows carry only the north-star (top-level); the nested metric_set (supporting +
+        # external) rides on the DETAIL read below — keeps list payloads lean.
+        out["tracking_metric"] = {k: v for k, v in tm.items() if k != "metric_set"}
     if detail:   # heavy Identify fields — only on the single-initiative read, not the list
         out["problem_statement"] = r.get("problem_statement") if isinstance(r.get("problem_statement"), dict) else {}
         out["clusters"] = r.get("clusters") if isinstance(r.get("clusters"), list) else []

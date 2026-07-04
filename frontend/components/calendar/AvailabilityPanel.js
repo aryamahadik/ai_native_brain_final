@@ -206,7 +206,7 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
       {/* AI suggestions */}
       <div className="cal-avail-ai">
         <div className="row between center cal-avail-ai-hd">
-          <span className="cal-avail-ai-title"><Icon name="spark" size={13} /> Suggested times</span>
+          <span className="cal-avail-ai-title"><Icon name="ai" size={13} /> Suggested times</span>
           <button type="button" className="cal-avail-ai-refresh" onClick={fetchSuggest} disabled={aiLoading} aria-label="Refresh suggestions">
             {aiLoading ? 'Finding…' : 'Refresh'}
           </button>

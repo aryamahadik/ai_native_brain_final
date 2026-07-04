@@ -3492,25 +3492,33 @@ def _ext_is_negative(item):
     return any(w in blob for w in _EXT_NEG_LEX)
 
 
+_EXT_ISO_RX = re.compile(r"^\d{4}-\d{2}-\d{2}")   # only a real ISO date is window-comparable
+
+
 def _ext_item_ts(item):
+    # Only accept an ISO-looking date; a relative string ("3 days ago") is NOT comparable to an ISO
+    # window and would wrongly exclude a recent item, so it falls through → treated as UNDATED (kept).
     for k in ("published_at", "date", "timestamp", "created_at", "time", "datetime"):
         v = item.get(k) if isinstance(item, dict) else None
-        if isinstance(v, str) and len(v) >= 10:
-            return v
+        if isinstance(v, str) and _EXT_ISO_RX.match(v.strip()):
+            return v.strip()
     return ""
 
 
 def _external_mention_count(keywords, window):
     """Count NEGATIVE external mentions matching the theme keywords in the scraped corpus over the
-    window. count=None when NO corpus is available (never fabricated). Undated items are kept
-    (best-effort — scraped items rarely carry a reliable timestamp)."""
+    window. count=None when NO corpus is available OR NO theme keywords (never fabricated, never
+    count a whole possibly-unrelated corpus). Undated items are kept (best-effort — scraped items
+    rarely carry a reliable timestamp)."""
+    kws = [str(k).lower() for k in (keywords or []) if str(k).strip()]
+    if not kws:                                   # no theme → cannot scope to the incident; don't count
+        return {"count": None, "matched": 0, "negative": 0, "total_corpus": 0, "sample": [], "capped": False}
     try:
         items = _webscrape_items()
     except Exception:
         items = []
     if not items:
         return {"count": None, "matched": 0, "negative": 0, "total_corpus": 0, "sample": [], "capped": False}
-    kws = [str(k).lower() for k in (keywords or []) if str(k).strip()]
     lo = hi = None
     if isinstance(window, (list, tuple)) and len(window) == 2 and window[0] and window[1]:
         lo, hi = str(window[0]), str(window[1])
@@ -3544,10 +3552,12 @@ def _external_reading(metric, window):
             "denominator": None, "external": c, "window": window}
 
 
-def _enrich_external_metric(result):
+def _enrich_external_metric(result, owned=None):
     """Fill the EXTERNAL metric slot's value in the investigation result in-process from the scraped
     corpus (the subprocess couldn't). Mutates result.tracking_metric.metric_set.external in place.
-    Honest 'awaiting_data' when no owned corpus is present. Best-effort — never raises."""
+    Honest 'awaiting_data' when no owned corpus is present. `owned` may be passed explicitly (the
+    detached drain thread has no request context → it passes False so it can NEVER read another
+    workspace's corpus). Best-effort — never raises."""
     try:
         tm = result.get("tracking_metric") if isinstance(result, dict) else None
         mset = tm.get("metric_set") if isinstance(tm, dict) else None
@@ -3557,10 +3567,11 @@ def _enrich_external_metric(result):
         if not _measure_external_enabled():
             mset["external"] = None
             return
-        try:
-            owned = _scrape_owned_by_caller()
-        except Exception:
-            owned = True
+        if owned is None:
+            try:
+                owned = _scrape_owned_by_caller()
+            except Exception:
+                owned = False          # no request context → fail SAFE (never cross-workspace)
         recipe = (ext.get("numerator") or {}).get("recipe") or {}
         kws = recipe.get("keywords") or (ext.get("external_source") or {}).get("keywords") or []
         after = recipe.get("window")
@@ -10619,14 +10630,17 @@ def chat_complete(req: CompleteReq):
                     yield sse({"type": "content", "delta": delta})
         except _ChatError as e:
             _chatdbg(f"CHAT _ChatError (model={req.model} provider={provider}): {e}")
-            yield sse({"type": "error", "message": str(e)}); return
+            # ALWAYS emit a terminal `done` after an error so the frontend leaves the "Thinking…"
+            # state (an error without `done` left the turn stuck spinning forever).
+            yield sse({"type": "error", "message": str(e)})
+            yield sse({"type": "done"}); return
         except Exception as e:   # widened TEMPORARILY to catch the real exception type (was httpx.HTTPError)
             _chatdbg(f"CHAT EXC (model={req.model} provider={provider}): {type(e).__name__}: {str(e)[:300]}")
             print("chat stream error:", type(e).__name__, e)
         if not got_content:
             yield sse({"type": "error",
                        "message": "The model returned an empty response — it may be temporarily unavailable. Try again or pick another model."})
-            return
+            yield sse({"type": "done"}); return
         yield sse({"type": "done"})
         # Learn durable facts from the finished turn (background; never blocks the reply).
         if req.thread_id:
@@ -12249,7 +12263,9 @@ def investigate(req: InvestigateReq):
                                 answer_ready_result = ev.get("result") or {}
                             elif ev.get("type") == "final":
                                 final_result = ev.get("result") or {}
-                                _enrich_external_metric(final_result)
+                                # detached thread — no request context; fail SAFE (never read another
+                                # workspace's process-global scrape corpus). A later reading re-fills in-context.
+                                _enrich_external_metric(final_result, owned=False)
                                 break
                     finally:
                         try:

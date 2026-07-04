@@ -69,10 +69,11 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
   const [threads, setThreads] = useState([]); // [{ id, title, messages: [{id, role, text, reasoning?, streaming?, error?}] }]
   const [activeId, setActiveId] = useState(null);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
-  // The persistent right-hand CONTEXT rail (CONNECTED SOURCES / provenance). Collapsible like the
-  // reference — the `.chat.rail-collapsed .split__rail` rule (views.css) hides it and reveals the
-  // reopen affordance. Lives on the `.chat` root so the flex row reflows when the rail is hidden.
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  // The right-hand CONTEXT rail (CONNECTED SOURCES / provenance). COLLAPSED BY DEFAULT (Claude-style)
+  // so the conversation is a clean centered column, not squeezed to the left; the reopen affordance
+  // (top-right) shows it on demand. `.chat.rail-collapsed .split__rail` (views.css) hides it and the
+  // `.chat` root reflows the flex row so the conversation centers in the full width.
+  const [railCollapsed, setRailCollapsed] = useState(true);
   const [loadingId, setLoadingId] = useState(null);
   const [model, setModel] = useState(DEFAULT_MODEL);
   // Chat-bar thinking controls, per the SELECTED model's capability. null ⇒ use that model's default
