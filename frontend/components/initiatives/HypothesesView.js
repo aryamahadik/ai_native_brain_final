@@ -707,6 +707,9 @@ function CorCard({
   const [openAtt, setOpenAtt] = useState(null);
   const score =
     typeof sig.relation_score === "number" ? sig.relation_score : null;
+  // band colour for the R-score pill + verdict tint (strong=success · moderate=warn · weak=muted)
+  const band =
+    score == null ? "var(--text-3)" : score >= 8 ? "var(--success)" : score >= 5 ? "var(--warn)" : "var(--text-3)";
   const verdict =
     score == null
       ? null
@@ -729,104 +732,91 @@ function CorCard({
   }, [sig]);
   const recordCount = Math.max(sig.dupe_count || 1, sig.signal_count || 0);
 
+  // meta chips (source · author · time · records · attached) — built once, rendered as clean dot-joined bits
+  const meta = [
+    srcLabel,
+    sig.by?.name || null,
+    sig.time ? relT(sig.time) : null,
+    recordCount > 1 ? `${recordCount} records` : null,
+    attached.length ? `${attached.length} attached` : null,
+  ].filter(Boolean);
+
   return (
-    <div className={`corr-item ${open ? "open" : ""}`}>
-      {/* collapsed header row */}
-      <div className="row gap2" style={{ padding: "10px 12px", alignItems: "flex-start" }}>
-        <span
-          role="button"
-          tabIndex={0}
-          onClick={onToggle}
-          aria-expanded={open}
-          style={{ cursor: "pointer", flex: 1, minWidth: 0 }}
-        >
-          <span className="row gap2 wrap">
-            <span className="strong" style={{ fontSize: "var(--t-sm)" }}>
-              <span aria-hidden="true">{srcIcon}</span> {sig.label}
-            </span>
-            <span aria-hidden="true"><Icon name="link" size={12} /></span>
-            <span className="faint" style={xs}>{target}</span>
+    <div className={`corr-item iv-cor ${open ? "open" : ""}`}>
+      {/* collapsed header: quote → relates-to → meta, with a bordered R pill on the right */}
+      <div className="iv-cor__head" role="button" tabIndex={0} onClick={onToggle} aria-expanded={open}>
+        <span className="iv-cor__glyph" aria-hidden="true">{srcIcon}</span>
+        <div className="iv-cor__mid">
+          <div className="iv-cor__quote">{sig.label}</div>
+          <div className="iv-cor__rel">
+            <Icon name="arrowR" size={12} />
+            <span className="iv-cor__rel-t" title={target}>{target}</span>
             {sharedCount > 1 && (
-              <span
-                className="chip chip--mono"
-                title={`Also linked to ${sharedCount - 1} other hypothesis(es)`}
-              >
-                <span className="dot" /> SHARED ×{sharedCount}
+              <span className="iv-cor__shared" title={`Also linked to ${sharedCount - 1} other hypothesis(es)`}>
+                <span className="dot" /> ×{sharedCount}
               </span>
             )}
-          </span>
-          <span style={{ ...xs, display: "block", marginTop: 3, color: "var(--text-2)" }}>
-            <span className="strong" style={{ color: "var(--accent)" }}>LIVE</span>
-            {recordCount > 0 && <> · {recordCount} records</>}
-            {attached.length > 0 && <> · {attached.length} attached</>}
-            {sig.by?.name && (
-              <>
-                {" "}
-                · {srcLabel} · {sig.by.name}
-              </>
-            )}
-            {!recordCount && !attached.length && !sig.by?.name && <> · {srcLabel}</>}
-          </span>
-        </span>
-        <span className="row gap2">
+          </div>
+          <div className="iv-cor__meta">
+            <span className="iv-cor__live">LIVE</span>
+            {meta.map((m, i) => <span key={i} className="iv-cor__chip">{m}</span>)}
+          </div>
+        </div>
+        <div className="iv-cor__right">
           {score != null && (
-            <span className="mono faint" style={xs}>
-              R <span className="strong">{score.toFixed(1)}</span>
+            <span className="iv-cor__score" style={{ color: band, borderColor: band }}>
+              <b>{score.toFixed(1)}</b>
+              <i>R / 10</i>
             </span>
           )}
-        </span>
+          <span className="iv-cor__chev" aria-hidden="true"><Icon name="chevDown" size={15} /></span>
+        </div>
       </div>
 
-      {/* expanded body */}
+      {/* expanded body — clearly-labelled, well-spaced sections */}
       {open && (
-        <div style={{ padding: "0 12px 12px" }}>
+        <div className="iv-cor__body">
           {sig.why && (
-            <div className="col gap1" style={{ marginBottom: 8 }}>
-              <span className="metric__label">HOW THEY RELATE</span>
-              <p style={{ fontSize: "var(--t-sm)" }}>{sig.why}</p>
+            <div className="iv-cor__sec">
+              <span className="metric__label">How they relate</span>
+              <p className="iv-cor__p">{sig.why}</p>
             </div>
           )}
-          <div className="row gap5" style={{ flexWrap: "wrap" }}>
+          <div className="iv-cor__cols">
             {sig.hypothesis_impact && (
-              <div className="col gap1">
-                <span className="metric__label">MECHANISM</span>
-                <div style={{ fontSize: "var(--t-sm)" }}>{sig.hypothesis_impact}</div>
+              <div className="iv-cor__sec">
+                <span className="metric__label">Mechanism</span>
+                <p className="iv-cor__p">{sig.hypothesis_impact}</p>
               </div>
             )}
-            <div className="col gap1">
-              <span className="metric__label">SIGNAL DETAIL</span>
-              <div className="faint" style={xs}>
-                <span className="dot" /> {srcLabel}
+            <div className="iv-cor__sec">
+              <span className="metric__label">Signal detail</span>
+              <p className="iv-cor__p iv-cor__muted">
+                {srcLabel}
                 {sig.by?.name ? ` · ${sig.by.name}` : ""}
-              </div>
-              {sig.time && (
-                <div className="faint" style={xs}>
-                  <span className="dot" /> Last updated {relT(sig.time)}
-                </div>
-              )}
+                {sig.time ? ` · updated ${relT(sig.time)}` : ""}
+              </p>
             </div>
           </div>
           {score != null && (
-            <div className="col gap1" style={{ marginTop: 8 }}>
-              <span className="metric__label">COVERAGE</span>
-              <p className="faint" style={xs}>
+            <div className="iv-cor__sec">
+              <span className="metric__label">Coverage</span>
+              <p className="iv-cor__p iv-cor__muted">
                 GLM relationship score {score.toFixed(1)}/10 — grounded in the signal text vs the
                 problem &amp; hypotheses, not inferred.
               </p>
             </div>
           )}
           {verdict && (
-            <div className="row gap2" style={{ marginTop: 10, color: "var(--success)", fontSize: "var(--t-xs)" }}>
+            <div className="iv-cor__verdict" style={{ color: band }}>
               <Icon name="check" size={13} /> {verdict}
             </div>
           )}
           {attached.length > 0 && (
-            <div style={{ marginTop: 10, borderTop: "1px solid var(--hairline)", paddingTop: 10 }}>
-              <div className="row between" style={{ marginBottom: 6 }}>
-                <span className="metric__label">ATTACHED EVIDENCE · {attached.length}</span>
-                <span className="faint" style={xs}>
-                  messages, transcripts &amp; statements — click any to open
-                </span>
+            <div className="iv-cor__att">
+              <div className="iv-cor__att-head">
+                <span className="metric__label">Attached evidence · {attached.length}</span>
+                <span className="iv-cor__muted" style={xs}>click any to open</span>
               </div>
               {openAtt ? (
                 <AttDetail
@@ -868,9 +858,6 @@ function HypList({ hyps, corsById, onOpen }) {
             {anchored} anchored
           </span>
         )}
-        <Button size="sm" icon="plus" onClick={() => toast("Add a hypothesis")}>
-          Add
-        </Button>
       </div>
       <p className="faint" style={{ ...xs, margin: "-4px 0 14px" }}>
         Each hypothesis is a possible cause. Open one to see the signals that support or
@@ -1151,37 +1138,6 @@ function HypDetail({
                 </div>
               )}
 
-              {/* SOLUTION CLUSTERS (LIVE) — solution/task clusters aligned to this
-                  hypothesis, nested inside the live-correlation box. */}
-              {(h.solution_clusters || []).length > 0 && (
-                <div className="iv-sol-clusters">
-                  <div className="row between" style={{ marginBottom: 8 }}>
-                    <span className="eyebrow">SOLUTION CLUSTERS (LIVE)</span>
-                    <span className="iv-sol-clusters__count">
-                      {h.solution_clusters.length} cluster
-                      {h.solution_clusters.length !== 1 ? "s" : ""} from live signals
-                    </span>
-                  </div>
-                  <div className="col gap2">
-                    {h.solution_clusters.map((sc) => (
-                      <div key={sc.cluster_id} className="iv-sol-card">
-                        <div className="row between" style={{ gap: 8, alignItems: "flex-start" }}>
-                          <span className="iv-sol-card__t">{sc.statement}</span>
-                          <span className={`iv-sol-card__tag ${sc.is_new ? "iv-sol-card__tag--new" : ""}`}>
-                            <span className="dot" />
-                            {sc.is_new ? "Creates new" : "Aligns"}
-                          </span>
-                        </div>
-                        {sc.count > 0 && (
-                          <div className="iv-sol-card__m">
-                            EFFORT M · {sc.count} SIGNAL{sc.count !== 1 ? "S" : ""}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* LIVE COUNTER-SIGNALS */}

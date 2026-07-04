@@ -24,7 +24,7 @@
 .stg-rail{
   display:flex; flex-direction:column;
   border-right:1px solid var(--hairline);
-  background:var(--fill);
+  background:var(--bg);              /* match every other section rail (.subnav / .cal-side) */
   min-height:0;
   overflow:hidden;
 }
@@ -105,7 +105,7 @@
 /* by-source legend */
 .stg-legend{ list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
 .stg-legend li{ display:flex; align-items:center; gap:8px; font-size:var(--t-2xs); color:var(--text-2); }
-.stg-legend li i{ flex:none; width:8px; height:8px; border-radius:2px; }
+.stg-legend li i{ flex:none; width:6px; height:6px; border-radius:50%; opacity:.7; }
 .stg-legend li span{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .stg-legend li b{ font-family:var(--mono); font-weight:500; color:var(--text-3); }
 

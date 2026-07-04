@@ -5,8 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMyTasks } from '@/lib/actApi';
 import { teamApi } from '@/lib/teamApi';
 import { FLOW_META, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate } from '@/components/act/util';
-import { ActBoardCard } from '@/components/act/BoardView';
-import CreateTaskModal from '@/components/tasks/CreateTaskModal';
 import {
   SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Avatar, Icon,
   Spinner, Button, EmptyState, useMenu,
@@ -21,6 +19,9 @@ const PHASE = {
   done:     { key: 'done',     label: 'Done',        color: 'var(--success)' },
 };
 const PHASE_ORDER = ['todo', 'progress', 'review', 'done'];
+/* colorful column icon per phase (mirrors the initiative kanban's .kcol__ico chips). */
+const PHASE_ICON = { todo: 'clock', progress: 'spark', review: 'search', done: 'check' };
+const TYPE_ICON = { tech: 'db', design: 'grid', nontech: 'card', bug: 'flag' };
 const STATUS_PHASE = {
   todo: 'todo', in_progress: 'progress',
   in_review: 'review', merged: 'review', verifying: 'review', approved: 'review',
@@ -52,7 +53,6 @@ export default function MyTasksPage({ onOpenTask }) {
   const [f, setF] = useState({ ini: '', type: '', pri: '', metric: '' });
   const [q, setQ] = useState('');
   const [members, setMembers] = useState([]);
-  const [createOpen, setCreateOpen] = useState(false);
   const openMenu = useMenu();
 
   const load = useCallback(async () => {
@@ -136,6 +136,7 @@ export default function MyTasksPage({ onOpenTask }) {
   const typeBtn = useRef(null);
   const priBtn = useRef(null);
   const groupBtn = useRef(null);
+  const statusBtn = useRef(null);
 
   const openIniMenu = (e) => openMenu(e.currentTarget, [
     { label: 'All initiatives', selected: !f.ini, onClick: () => setFilter({ ini: '' }) }, { sep: true },
@@ -150,75 +151,84 @@ export default function MyTasksPage({ onOpenTask }) {
     ...PRIO_ORDER.map((p) => ({ label: PRIORITY_META[p].label, dot: PRIORITY_META[p].color, selected: f.pri === p, onClick: () => setFilter({ pri: p }) })),
   ]);
   const openGroupMenu = (e) => openMenu(e.currentTarget, Object.keys(GROUPS).map((k) => ({ label: GROUPS[k], selected: group === k, onClick: () => setGroup(k) })));
+  const openStatusMenu = (e) => openMenu(e.currentTarget, [
+    { label: 'All statuses', selected: !f.metric, onClick: () => setFilter({ metric: '' }) }, { sep: true },
+    ...['todo', 'progress', 'review', 'bugs', 'done'].map((k) => ({
+      label: METRICS[k].label, dot: (PHASE[k] || {}).color || (k === 'bugs' ? BUG_COLOR : 'var(--text-3)'),
+      selected: f.metric === k, onClick: () => setFilter({ metric: k }),
+    })),
+  ]);
 
   /* ---------- atoms (mirror the Act board so the look is identical) ---------- */
   const TypeChip = ({ t }) => { const m = typeMeta(t); return <span className="tchip" style={{ '--tc': m.color }}>{m.label}</span>; };
   const PrioTag = ({ t }) => { const m = prioMeta(t); return <span className="prio" title={`Priority · ${m.label}`}><span className="prio__dot" style={{ background: m.color }} />{m.label}</span>; };
   const IniChip = ({ id, full }) => { const x = iniInfo(id); return <span className="spill" title={`${x.code} · ${x.name}`}><span className="spill__dot" style={{ background: x.color }} />{x.code}{full ? ` · ${x.name}` : ''}</span>; };
   const StagePill = ({ t }) => { const p = phaseOf(t); return <span className="spill"><span className="spill__dot" style={{ background: PHASE[p].color }} />{STATUS_LABEL[t.status] || PHASE[p].label}</span>; };
+  /* colorful tinted icon chip for a board column header (the initiative kanban .kcol__ico). */
+  const ColIco = ({ color, icon }) => (
+    <span className="kcol__ico" style={{ color, background: `color-mix(in srgb, ${color} 14%, transparent)` }}>
+      <Icon name={icon} size={14} />
+    </span>
+  );
 
-  /* ---------- board ---------- */
+  /* ---------- board — borderless initiative-kanban look (floating columns, premium cards) ---------- */
   const boardCols = () => {
     const ts = visible;
-    if (group === 'ini') return iniList.map((x) => ({ id: x.id, head: <IniChip id={x.id} full />, items: ts.filter((t) => t.initiative_id === x.id) }));
-    if (group === 'type') return ['tech', 'design', 'nontech', 'bug'].map((k) => ({ id: k, head: <span className="kb-col__t">{k === 'bug' ? 'Bug' : FLOW_META[k].label}</span>, items: ts.filter((t) => (isBug(t) ? 'bug' : t.flow) === k) })).filter((c) => c.items.length);
-    if (group === 'pri') return PRIO_ORDER.map((p) => ({ id: p, head: <span className="kb-col__t"><span className="spill__dot" style={{ background: PRIORITY_META[p].color }} />{PRIORITY_META[p].label}</span>, items: ts.filter((t) => t.priority === p) })).filter((c) => c.items.length);
-    return PHASE_ORDER.map((k) => ({ id: k, head: <span className="kb-col__t"><span className="spill__dot" style={{ background: PHASE[k].color }} />{PHASE[k].label}</span>, items: ts.filter((t) => phaseOf(t) === k) }));
+    if (group === 'ini') return iniList.map((x) => ({ id: x.id, color: x.color, icon: 'star', label: x.code + (x.name ? ` · ${x.name}` : ''), items: ts.filter((t) => t.initiative_id === x.id) }));
+    if (group === 'type') return ['tech', 'design', 'nontech', 'bug'].map((k) => ({ id: k, color: k === 'bug' ? BUG_COLOR : FLOW_META[k].color, icon: TYPE_ICON[k], label: k === 'bug' ? 'Bug' : FLOW_META[k].label, items: ts.filter((t) => (isBug(t) ? 'bug' : t.flow) === k) })).filter((c) => c.items.length);
+    if (group === 'pri') return PRIO_ORDER.map((p) => ({ id: p, color: PRIORITY_META[p].color, icon: 'flag', label: PRIORITY_META[p].label, items: ts.filter((t) => t.priority === p) })).filter((c) => c.items.length);
+    return PHASE_ORDER.map((k) => ({ id: k, color: PHASE[k].color, icon: PHASE_ICON[k], label: PHASE[k].label, items: ts.filter((t) => phaseOf(t) === k) }));
   };
+
+  /* premium task card — the reference .kcard shell (hairline, soft hover-lift) + task content. */
+  const TaskCard = ({ t }) => {
+    const byPhase = group === 'phase';
+    return (
+      <div className="kcard mt-tcard" role="button" tabIndex={0} onClick={() => openTask(t)}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t); } }}>
+        <div className="mt-tcard__top">
+          <span className="mt-tcard__id">{t.human_id || t.task_ref}</span>
+          <TypeChip t={t} />
+          {isBug(t) && <span className="kb-flag" title="Bug"><Icon name="flag" size={10} /></span>}
+          {isBlocked(t) && <span className="kb-block" title="Blocked"><Icon name="link" size={10} /></span>}
+          {group !== 'ini' && <><span className="grow" /><IniChip id={t.initiative_id} /></>}
+        </div>
+        <div className={`mt-tcard__t ${isDone(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
+        {t.label ? <div className="mt-tcard__labels"><span className="lbl">{t.label}</span></div> : null}
+        <div className="mt-tcard__foot">
+          <PrioTag t={t} />
+          {estOf(t) ? <span className="mt-tcard__est"><Icon name="clock" size={10} />{estOf(t)}h</span> : null}
+          <span className="grow" />
+          {byPhase
+            ? (dueOf(t) ? <span className="mt-tcard__due mono">{dueOf(t)}</span> : (t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : null))
+            : <StagePill t={t} />}
+        </div>
+      </div>
+    );
+  };
+
   const Board = () => {
     if (!visible.length) return <Empty />;
     return (
-      <>
-        <div className="kb-cap">
-          <span className="kb-cap__l">BOARD</span>
-          <span className="kb-cap__n">{GROUPS[group]}</span>
-          <span className="faint" style={{ fontSize: 10 }}>{group === 'phase' ? 'stages flow left → right' : `grouped by ${GROUPS[group].toLowerCase()}`}</span>
-        </div>
-        <div className="kb" style={{ flex: 1, minHeight: 0 }}>
-          <div className="kb-cols" style={{ height: '100%' }}>
-            {boardCols().map((col) => {
-              const items = col.items.slice().sort(cmp);
-              const headWrapped = typeof col.head === 'string' ? <span className="kb-col__t">{col.head}</span> : col.head;
-              return (
-                <div className="kb-col" key={col.id}>
-                  <div className="kb-col__h">{headWrapped}<span className="kb-col__n">{items.length}</span></div>
-                  <div className="kb-col__body">
-                    {items.length ? items.map((t) => (
-                      <ActBoardCard key={t.id} t={t} tree={pool} onOpen={() => openTask(t)}
-                        draggable={false} onMoveMenu={() => openTask(t)} />
-                    )) : <div className="kb-empty faint">None</div>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </>
-    );
-  };
-  const Card = ({ t }) => {
-    const byPhase = group === 'phase';
-    return (
-    <div className="kb-card" role="button" tabIndex={0} onClick={() => openTask(t)}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t); } }}>
-      <div className="kb-card__top">
-        <span className="kb-card__id">{t.human_id || t.task_ref}</span>
-        <TypeChip t={t} />
-        {isBug(t) && <span className="kb-flag" title="Bug"><Icon name="flag" size={10} /></span>}
-        {isBlocked(t) && <span className="kb-block" title="Blocked"><Icon name="link" size={10} /></span>}
-        {group !== 'ini' && <><span className="grow" /><IniChip id={t.initiative_id} /></>}
+      <div className="kanban mt-kanban">
+        {boardCols().map((col) => {
+          const items = col.items.slice().sort(cmp);
+          return (
+            <div className="kcol mt-kcol" key={col.id}>
+              <div className="kcol__head">
+                <ColIco color={col.color} icon={col.icon} />
+                <span className="kcol__name" title={col.label}>{col.label}</span>
+                <span className="kcol__n">{items.length}</span>
+              </div>
+              <div className="mt-kcol__body">
+                {items.length
+                  ? items.map((t) => <TaskCard key={t.id} t={t} />)
+                  : <div className="mt-kcol__empty faint">None</div>}
+              </div>
+            </div>
+          );
+        })}
       </div>
-      <div className={`kb-card__t ${isDone(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
-      {(t.label ? <div className="kb-card__labels"><span className="lbl">{t.label}</span></div> : null)}
-      <div className="kb-card__foot">
-        <PrioTag t={t} />
-        {estOf(t) ? <span className="kb-card__est"><Icon name="clock" size={10} />{estOf(t)}h</span> : null}
-        <span className="grow" />
-        {byPhase
-          ? (dueOf(t) ? <span className="kb-card__due mono">{dueOf(t)}</span> : (t.assignee?.id ? <ActAvatar person={t.assignee} size={20} /> : null))
-          : <StagePill t={t} />}
-      </div>
-    </div>
     );
   };
 
@@ -300,10 +310,29 @@ export default function MyTasksPage({ onOpenTask }) {
   const body = view === 'list' ? <List /> : view === 'table' ? <Table /> : <Board />;
   const iniFilterActive = f.ini;
 
+  /* KPI accent colours (mirror the reference KPI_COLOR). */
+  const KPI_COLOR = { total: 'var(--accent)', progress: 'var(--accent)', review: 'var(--info)', bugs: 'var(--danger)', done: 'var(--success)' };
+  /* clicking a KPI jumps to a filtered List (mirrors the reference kpiClick). */
+  const kpiClick = (key) => {
+    if (key === 'total') { setFilter({ metric: '' }); setView('list'); return; }
+    setF((s) => ({ ...s, metric: s.metric === key ? '' : key })); setView('list');
+  };
+  const kpiCell = (key, label, value) => {
+    const on = key !== 'total' && f.metric === key;
+    return (
+      <button type="button" className={`actx-kpi actx-kpi--btn ${on ? 'is-on' : ''}`} data-kpi={key}
+        style={{ '--kc': KPI_COLOR[key] || 'var(--text-strong)' }} title={`Show ${label.toLowerCase()} in a list`}
+        onClick={() => kpiClick(key)}>
+        <div className="actx-kpi__l">{label}</div>
+        <div className="actx-kpi__v">{value}</div>
+      </button>
+    );
+  };
+
   return (
-    <div className="split" style={{ height: 'calc(var(--vh100) - 52px)' }}>
-      {/* left rail — contextual subnav, by initiative */}
-      <SubnavShell sub="MINE" title={`${(me.name || 'My').split(' ')[0]}’s tasks`}>
+    <div className="split" data-tasks style={{ minHeight: 'calc(var(--vh100) - 52px)', overflow: 'visible' }}>
+      {/* left rail — contextual subnav, by initiative (full-height, cuts through the top bar) */}
+      <SubnavShell className="mt-rail" sub="MINE" title={`${(me.name || 'My').split(' ')[0]}’s tasks`}>
         <SubnavGroup>By initiative</SubnavGroup>
         <SubItem
           icon="star"
@@ -361,42 +390,23 @@ export default function MyTasksPage({ onOpenTask }) {
                   />
                 </div>
                 <div className="actx-filters">
-                  <div className="mt-statusfilter" role="tablist" aria-label="Filter by status">
-                    {[['', 'All'], ['todo', 'To do'], ['progress', 'In progress'], ['review', 'In review'], ['done', 'Done']].map(([k, l]) => (
-                      <button
-                        key={k || 'all'}
-                        type="button"
-                        role="tab"
-                        aria-selected={(f.metric || '') === k}
-                        className={`mt-statusfilter__btn ${(f.metric || '') === k ? 'is-on' : ''}`}
-                        onClick={() => setFilter({ metric: k })}
-                      >{l}</button>
-                    ))}
-                  </div>
                   <button ref={iniBtn} type="button" className={`actx-fbtn ${f.ini ? 'is-on' : ''}`} onClick={openIniMenu}>{f.ini ? iniInfo(f.ini).code : 'Initiative'}<Icon name="chevDown" size={10} /></button>
                   <button ref={typeBtn} type="button" className={`actx-fbtn ${f.type ? 'is-on' : ''}`} onClick={openTypeMenu}>{f.type ? (f.type === 'bug' ? 'Bug' : FLOW_META[f.type].label) : 'Type'}<Icon name="chevDown" size={10} /></button>
                   <button ref={priBtn} type="button" className={`actx-fbtn ${f.pri ? 'is-on' : ''}`} onClick={openPriMenu}>{f.pri ? PRIORITY_META[f.pri].label : 'Priority'}<Icon name="chevDown" size={10} /></button>
+                  <button ref={statusBtn} type="button" className={`actx-fbtn ${f.metric ? 'is-on' : ''}`} onClick={openStatusMenu}>{f.metric ? METRICS[f.metric].label : 'Status'}<Icon name="chevDown" size={10} /></button>
                   <button ref={groupBtn} type="button" className="actx-fbtn" onClick={openGroupMenu}><Icon name="layers" size={12} />Group: {GROUPS[group]}<Icon name="chevDown" size={10} /></button>
                   {anyFilter ? <button type="button" className="actx-fbtn actx-fbtn--clear" onClick={() => { setF({ ini: '', type: '', pri: '', metric: '' }); setQ(''); }}><Icon name="x" size={11} />Clear</button> : null}
                 </div>
                 <Search className="actx-search" placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
-                <Button size="sm" variant="accent" icon="plus" onClick={() => setCreateOpen(true)}>New task</Button>
               </div>
             </div>
 
-            <div className="actx-body">{body}</div>
+            <div className="actx-body">
+              {body}
+            </div>
           </div>
         </div>
       </div>
-
-      <CreateTaskModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        iniList={iniList}
-        members={members}
-        defaultIni={f.ini}
-        onCreated={() => load()}
-      />
     </div>
   );
 }

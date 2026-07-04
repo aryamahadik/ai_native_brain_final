@@ -54,11 +54,12 @@ export default function CalendarSidebar({
 }) {
   const reviewing = !!(proposalReview || proposeReview);
   // The panel keeps ITS structure (Create · mini-month · Meet with) at all times; picking a Create
-  // option just reveals the scheduler form BELOW "Meet with" — it never swaps to a separate section.
-  // ONE panel, normal width: Create · mini-month · Meet with · (the form opens BELOW, in-place — the panel
-  // never widens or opens a separate pane).
+  // option reveals the scheduler form BELOW "Meet with". Browsing = a SLIM panel (wide calendar);
+  // when the form (extra settings) opens, the panel WIDENS via `.cal-side--sched` to fit it — and the
+  // shell TopBar padding tracks that width (app.css :has(.cal-side--sched)).
+  const formOpen = !!(scheduling || reviewing);
   return (
-    <aside className="cal-side">
+    <aside className={'cal-side' + (formOpen ? ' cal-side--sched' : '')}>
       <div className="cal-side-section"><CreateMenu onCreate={onCreate} /></div>
       <div className="cal-side-section"><MiniMonth value={cursor} onPick={onPickDate} rangeStart={rangeStart} rangeEnd={rangeEnd} /></div>
       <div className={'cal-side-section' + (scheduling || reviewing ? '' : ' cal-side-grow')}>
@@ -76,6 +77,7 @@ export default function CalendarSidebar({
         <div className="cal-side-section cal-side-form">
           <InlineScheduler key={schedKey} draft={draft} start={start} end={end} onTime={onTime} people={people} me={me}
             allEvents={allEvents} initiativeOpts={initiativeOpts} members={members} myId={myId} onRsvp={onRsvp}
+            onAddPerson={onAddPerson} onRemovePerson={onRemovePerson}
             onSave={onSave} onCancel={onCancel} onDelete={onDelete} saving={saving} />
         </div>
       ) : null}

@@ -629,6 +629,9 @@
 /* ============================= SETTINGS =================================== */
 /* premium account surface — centered, sticky summary rail + sectioned forms */
 .set{ max-width:1000px; margin:0 auto; }
+/* trim the settings/billing top whitespace (was the full page 24px + header) so the pane
+   content sits higher — fixes the "too much top margin when billing opens". */
+.view__pad.set{ padding-top:14px; }
 .set__head{ margin-bottom:22px; }
 .set-grid{ display:grid; grid-template-columns:252px 1fr; gap:28px; align-items:start; }
 .set-aside{ position:sticky; top:24px; display:flex; flex-direction:column; gap:14px; }

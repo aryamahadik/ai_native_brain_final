@@ -271,10 +271,13 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
   const [tab, setTab] = useState('connect');   // 'connect' | 'brain'
 
   return (
-    <div className="view" style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    // overflow:visible on these wrappers lets the Connect/Detail .subnav rail rise over the
+    // global TopBar (app.css "RAIL CUTS THROUGH THE TOP BAR"). Scroll is unaffected — the
+    // catalog scrolls via `.ig-work > .grow`; the Brain tab via its own overflow-y.
+    <div className="view" style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'visible' }}>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'visible' }}>
         {tab === 'connect' && (
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'visible' }}>
             <IntegrationConnect onRunBrain={() => setTab('brain')} />
           </div>
         )}

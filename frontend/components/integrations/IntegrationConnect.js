@@ -884,7 +884,9 @@ export default function IntegrationConnect({ onRunBrain }) {
   ] : [];
 
   return (
-    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+    // overflow:visible so the .ig-work .subnav rail can rise over the global TopBar
+    // (app.css "RAIL CUTS THROUGH THE TOP BAR"); the catalog scrolls via `.ig-work > .grow`.
+    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'visible' }}>
       {!catalog ? (
         <div className="view__pad view__pad--wide" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
           <Skeleton height={96} style={{ marginBottom: 20 }} />

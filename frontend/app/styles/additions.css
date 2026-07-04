@@ -76,6 +76,14 @@
   color:var(--text-3); padding:8px 12px 4px; user-select:none;
 }
 
+/* ── Progress-bar fill must be block so its width/height take effect ────────
+   `.bar__fill` (atmosphor.css) sets width/height but no `display`. When a screen
+   renders the fill as a <span> (inline) — DecideView confidence, DashboardPage,
+   DataPage, InitiativesPage, Menu score — the width/height are IGNORED and the
+   fill never shows (e.g. the "CONFIDENCE 21%" bar stayed empty). Force block so
+   every fill renders to its real % regardless of the element tag. */
+.bar__fill{ display:block; }
+
 /* ── Brand mark — icon-only Atmosphor mark on auth/onboarding rails ────────── */
 .atmosphor-mark{ display:inline-flex; align-items:center; justify-content:center; color:var(--accent); }
 .atmosphor-mark--solo{ width:34px; height:34px; }

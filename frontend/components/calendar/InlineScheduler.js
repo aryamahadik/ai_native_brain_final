@@ -80,8 +80,112 @@ function minutesToUnit(min) {
 const timeVal = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 function setTimeOn(d, hhmm) { const [h, mn] = hhmm.split(':').map(Number); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, mn); }
 
+// ── small role-people icons for the initiative rows (reference ICO_PLUS_S / ICO_CHECK_S) ──
+const ICO_PLUS_S = (
+  <svg viewBox="0 0 16 16" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><path d="M8 3.5v9M3.5 8h9" /></svg>
+);
+const ICO_CHECK_S = (
+  <svg viewBox="0 0 16 16" width={13} height={13} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
+);
+
+/* INITIATIVE FIELD — pick an initiative → its OWNER / ASSIGNEE / REPORTER people become one-tap guests.
+   Data: initiativeOpts carries { value, label, owner:{id,name,email,initials}, assignee } from listInitiatives.
+   Adding a role person calls onAddPerson(memberObj). Supports MULTIPLE added initiatives. */
+function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveInitiative, people, members, onAddPerson }) {
+  const options = (initiativeOpts || []).filter((o) => !addedIds.includes(o.value)).slice(0, 12);
+  const byId = new Map((members || []).map((m) => [String(m.id), m]));
+  // the three people of an initiative — owner + assignee, reporter derived (fallback: just the owner).
+  const rolePeople = (opt) => {
+    const mk = (person, role) => {
+      if (!person || (!person.id && !person.name)) return null;
+      const m = person.id ? byId.get(String(person.id)) : null;
+      return {
+        role,
+        id: String(person.id || person.name),
+        name: person.name || (m && m.name) || person.email || 'Member',
+        email: person.email || (m && m.email) || '',
+        avatar: (m && m.avatar) || person.avatar,
+      };
+    };
+    const arr = [mk(opt.owner, 'Owner'), mk(opt.assignee, 'Assignee'), mk(opt.reporter || opt.owner, 'Reporter')].filter(Boolean);
+    const seen = new Set(); const out = [];
+    arr.forEach((r) => { if (r.id && !seen.has(r.id)) { seen.add(r.id); out.push(r); } });
+    return out;
+  };
+  return (
+    <div className="cal-sched-field cal-field--top">
+      <Icon name="star" size={16} className="cal-sched-ico" />
+      <div className="cal-initwrap">
+        <Select className="cal-grow-dd" value="" search placeholder={addedIds.length ? 'Add another initiative…' : 'Link to initiative…'}
+          onChange={(v) => { if (v) onAddInitiative(v); }} options={options} aria-label="Link an initiative" />
+        {addedIds.map((id) => {
+          const opt = (initiativeOpts || []).find((o) => o.value === id); if (!opt) return null;
+          const roles = rolePeople(opt);
+          return (
+            <div key={id} className="cal-initbox">
+              <div className="cal-initbox-hd">{opt.label}<button type="button" className="cal-initbox-x" aria-label="Remove initiative" onClick={() => onRemoveInitiative(id)}>×</button></div>
+              {roles.length === 0 ? <div className="cal-meet-note">No people are linked to this initiative yet.</div> : roles.map((r) => {
+                const isAdded = (people || []).some((p) => String(p.id) === String(r.id));
+                return (
+                  <button key={r.role} type="button" className={`cal-initrow${isAdded ? ' added' : ''}`}
+                    onClick={() => onAddPerson({ id: r.id, name: r.name, email: r.email, avatar: r.avatar })}>
+                    <Avatar id={r.avatar} seed={r.email || r.id} size={26} />
+                    <span className="cal-initrow-info"><span className="cal-initrow-nm">{r.name}</span><span className="cal-initrow-rl">{r.role}</span></span>
+                    <span className="cal-initrow-add">{isAdded ? ICO_CHECK_S : ICO_PLUS_S}</span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* GUESTS BLOCK — guests as chips ("You" = host, others removable), plus a search to invite more members. */
+function GuestsBlock({ people, me, members, onAddPerson, onRemovePerson }) {
+  const [q, setQ] = useState('');
+  const [focused, setFocused] = useState(false);
+  const ql = q.trim().toLowerCase();
+  const picked = new Set((people || []).map((p) => String(p.id)));
+  const avail = ql
+    ? (members || []).filter((m) => !m.is_me && !picked.has(String(m.id))
+      && ((m.name || '').toLowerCase().includes(ql) || (m.email || '').toLowerCase().includes(ql))).slice(0, 6)
+    : [];
+  return (
+    <div className="cal-guests">
+      <div className="cal-guests-lbl">Guests <span>{(people || []).length} invited</span></div>
+      <div className="cal-guest-chips">
+        <span className="cal-gchip cal-gchip--host">
+          <Avatar id={me && me.avatar} seed={(me && (me.email || me.id)) || 'me'} size={20} />You<span className="cal-gtag">host</span>
+        </span>
+        {(people || []).map((p) => (
+          <span key={p.id} className="cal-gchip">
+            <Avatar id={p.avatar} seed={p.email || p.id} size={20} />{(p.name || p.email || 'Member').split(' ')[0]}
+            <button type="button" className="cal-gchip-x" aria-label="Remove" onClick={() => onRemovePerson(p.id)}>×</button>
+          </span>
+        ))}
+      </div>
+      <div className="cal-gsearch">
+        <input className="cal-gsearch-in" placeholder="Search people to invite…" autoComplete="off" value={q}
+          onChange={(e) => setQ(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setTimeout(() => setFocused(false), 160)} />
+        <div className={`cal-gresults${focused && ql ? '' : ' hidden'}`}>
+          {avail.length === 0 ? <div className="cal-gempty">No matches</div> : avail.map((m) => (
+            <button key={m.id} type="button" className="cal-gresult"
+              onMouseDown={(e) => { e.preventDefault(); onAddPerson({ id: m.id, name: m.name, email: m.email, avatar: m.avatar }); setQ(''); }}>
+              <Avatar id={m.avatar} seed={m.email || m.id} size={24} />
+              <span><div>{m.name}</div><div className="cal-gresult-em">{m.email}</div></span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function InlineScheduler({
-  draft, start, end, onTime, people, me, allEvents, initiativeOpts, members, myId, onRsvp, onSave, onCancel, onDelete, saving,
+  draft, start, end, onTime, people, me, allEvents, initiativeOpts, members, myId, onRsvp, onAddPerson, onRemovePerson, onSave, onCancel, onDelete, saving,
 }) {
   const ev = draft || {};
   const isNew = !ev.id;
@@ -93,7 +197,7 @@ export default function InlineScheduler({
   const [description, setDescription] = useState(ev.description || '');
   const [busy, setBusy] = useState(ev.busy === false ? 'free' : 'busy');
   const [isMeeting, setIsMeeting] = useState(!!ev.is_meeting);
-  const [initiativeId, setInitiativeId] = useState(ev.initiative_id || '');
+  const [initiativeIds, setInitiativeIds] = useState(ev.initiative_id ? [ev.initiative_id] : []);
   const [notifs, setNotifs] = useState(() => {
     const n = Array.isArray(ev.notifications) && ev.notifications.length ? ev.notifications : [{ method: 'notification', minutes: 30 }];
     return n.map((x) => ({ method: x.method || 'notification', ...minutesToUnit(x.minutes ?? 30) }));
@@ -103,6 +207,9 @@ export default function InlineScheduler({
   const colorRef = useRef(null);
   const titleRef = useRef(null);
   useEffect(() => { if (titleRef.current) titleRef.current.focus(); }, []);
+  // keep the Video-meeting toggle in sync when the parent flips is_meeting on (adding a guest to an
+  // event auto-makes it a meeting) — WITHOUT a remount, so the linked-initiative box + local state survive.
+  useEffect(() => { if (ev.is_meeting) setIsMeeting(true); }, [ev.is_meeting]);
   useEffect(() => {
     if (!colorOpen) return undefined;
     const h = (e) => { if (colorRef.current && !colorRef.current.contains(e.target)) setColorOpen(false); };
@@ -137,8 +244,10 @@ export default function InlineScheduler({
       guests, busy: busy === 'busy', visibility: 'default', recurrence,
       out_of_office: !!ev.out_of_office,   // carried from the "Out of office" preset — drives auto-decline
       is_meeting: isMeeting,
-      initiative_id: isMeeting ? (initiativeId || '') : '',
-      initiative_name: isMeeting && initiativeId ? (initiativeOpts.find((o) => o.value === initiativeId)?.label || '') : '',
+      // backend stores one linked initiative; keep the first added as the primary (its people are already guests)
+      initiative_id: initiativeIds[0] || '',
+      initiative_name: initiativeIds[0] ? ((initiativeOpts || []).find((o) => o.value === initiativeIds[0])?.label || '') : '',
+      initiative_ids: initiativeIds,
       notifications: notifs.map((x) => ({ method: x.method, minutes: Math.max(0, Math.round((x.n || 0) * UNIT_MIN[x.unit || 'minutes'])) })),
     };
   };
@@ -241,24 +350,29 @@ export default function InlineScheduler({
 
   return (
     <div className="cal-sched">
+      {/* top row: kind label (left) + the date pill (right) — reference cal-sched-top */}
       <div className="cal-sched-top">
         <span className="cal-sched-kind">{isNew ? (isMeeting ? 'New meeting' : 'New event') : 'Edit event'}</span>
+        <DateField value={start} onChange={changeStartDate} />
       </div>
 
       <input ref={titleRef} className="cal-sched-title" placeholder="Add title" value={title}
         onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onSave(buildPayload()); }} />
 
+      {/* when-row: a color accent + the two times SIDE BY SIDE (each .cal-tdd = flex:1 so they
+          split the row evenly), exactly like the reference Scheduler. */}
       <div className="cal-sched-field">
-        <Icon name="clock" size={16} className="cal-sched-ico" />
+        <span className="cal-sched-accent" style={{ background: color }} />
         <div className="cal-sched-when">
-          <DateField value={start} onChange={changeStartDate} />
           {!allDay ? (
             <div className="cal-sched-times">
-              <Select sm value={timeVal(start)} onChange={changeStartTime} options={TIME_OPTS} aria-label="Start time" />
+              <Select sm className="cal-tdd" value={timeVal(start)} onChange={changeStartTime} options={TIME_OPTS} aria-label="Start time" />
               <span className="cal-when-to">to</span>
-              <Select sm value={timeVal(end)} onChange={changeEndTime} options={TIME_OPTS} aria-label="End time" />
+              <Select sm className="cal-tdd" value={timeVal(end)} onChange={changeEndTime} options={TIME_OPTS} aria-label="End time" />
             </div>
-          ) : null}
+          ) : (
+            <div className="cal-allday-flag">All day · {`${WEEKDAYS[start.getDay()]}, ${MONTHS_SHORT[start.getMonth()]} ${start.getDate()}`}</div>
+          )}
         </div>
       </div>
       <div className="cal-sched-opts">
@@ -266,20 +380,26 @@ export default function InlineScheduler({
         <Select sm className="cal-grow-dd" value={recurrence} onChange={setRecurrence} options={REPEAT_OPTS} aria-label="Repeat" />
       </div>
 
-      {/* AI SUGGESTED TIMES — right after the "Meet with" people (only once you've added someone) */}
-      {(people || []).length > 0 ? (
-        <div className="cal-sched-avail">
-          <AvailabilityPanel attendees={attendees} allEvents={allEvents} excludeEventId={ev.id}
-            start={start} end={end} onPickSlot={(s, e) => onTime(s, e)} compact />
-        </div>
-      ) : null}
-
-      {moreShown ? (
+      {/* INITIATIVE + GUESTS + SUGGESTED TIMES — a collaborative event/meeting (not OOO) */}
+      {!ev.out_of_office ? (
         <>
-          <div className="cal-sched-div" />
+          <InitiativeField initiativeOpts={initiativeOpts} addedIds={initiativeIds} people={people} members={members} onAddPerson={onAddPerson}
+            onAddInitiative={(id) => setInitiativeIds((ids) => (ids.includes(id) ? ids : [...ids, id]))}
+            onRemoveInitiative={(id) => setInitiativeIds((ids) => ids.filter((x) => x !== id))} />
+          <GuestsBlock people={people} me={me} members={members} onAddPerson={onAddPerson} onRemovePerson={onRemovePerson} />
+          {(people || []).length > 0 ? (
+            <div className="cal-sched-sugg">
+              <div className="cal-sugg-hd">Suggested times<span>everyone&apos;s availability</span></div>
+              <div className="cal-sched-avail">
+                <AvailabilityPanel attendees={attendees} allEvents={allEvents} excludeEventId={ev.id}
+                  start={start} end={end} onPickSlot={(s, e) => onTime(s, e)} compact />
+              </div>
+            </div>
+          ) : null}
 
-          {/* video meeting — reference VideoRow structure (.cal-meet-block / .cal-meet-panel) so it aligns to the icon column */}
-          <div className="cal-sched-field cal-field--top">
+          {/* video meeting — reference VideoRow (.cal-meet-block / .cal-meet-panel), plain
+              field so the icon aligns with the toggle exactly like the reference. */}
+          <div className="cal-sched-field">
             <Icon name="video" size={16} className="cal-sched-ico" />
             <div className="cal-meet-block">
               <label className="cal-check cal-meet-toggle"><input type="checkbox" checked={isMeeting} onChange={(e) => setIsMeeting(e.target.checked)} /><span>Video meeting</span></label>
@@ -287,18 +407,18 @@ export default function InlineScheduler({
                 <div className="cal-meet-panel">
                   {!isNew ? (
                     <button type="button" className="cal-meet-join" onClick={() => openMeeting(ev.id)}><Icon name="video" size={14} />Join meeting now</button>
-                  ) : null}
-                  <div className="cal-meet-row">
-                    <span className="cal-meet-label">Initiative</span>
-                    <Select sm value={initiativeId || ''} onChange={setInitiativeId}
-                      options={[{ value: '', label: 'None — anyone in workspace can join' }, ...(initiativeOpts || [])]} aria-label="Link an initiative" />
-                  </div>
-                  {initiativeId ? <div className="cal-meet-note">The initiative's owner/assignee is added as a <b>required</b> guest; the transcript stays private to attendees.</div> : null}
+                  ) : (
+                    <div className="cal-meet-note">An Atmos Meet link is added when you save. Guests get the join link.</div>
+                  )}
                 </div>
               ) : null}
             </div>
           </div>
+        </>
+      ) : null}
 
+      {moreShown ? (
+        <>
           <div className="cal-sched-div" />
 
           <div className="cal-sched-field">

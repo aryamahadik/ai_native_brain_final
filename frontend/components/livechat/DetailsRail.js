@@ -96,7 +96,6 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState(() => new Set());
   const toggle = (id) => setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  if (!candidates.length) return null;
   return (
     <div className="lc-addppl" style={{ marginBottom: 11 }}>
       <Button size="sm" pill icon={<Icon name="plus" size={14} />} variant="accent"
@@ -104,6 +103,7 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
         onClick={() => { setOpen((o) => !o); setPicked(new Set()); }}>{label}</Button>
       {open && (
         <div className="card card--pad" style={{ marginTop: 6 }}>
+          {!candidates.length && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '4px 0' }}>Everyone in the workspace is already in this channel.</div>}
           {candidates.map((u) => (
             <div key={u.id} className="row gap2" style={{ padding: '6px 0', cursor: 'pointer' }} onClick={() => toggle(u.id)}>
               <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={26} />
@@ -266,7 +266,7 @@ export default function DetailsRail({
   }
 
   // ── channel rail ──
-  const candidates = channel && channel.is_private ? roster.filter((u) => u.id !== me && !memberIds.includes(u.id)) : [];
+  const candidates = channel ? roster.filter((u) => u.id !== me && !memberIds.includes(u.id)) : [];
   // admins AND the channel owner (creator) can manage members + the channel image
   const canManageChannel = !!channel && (isAdmin || channel.created_by === me);
   return (
@@ -328,13 +328,10 @@ export default function DetailsRail({
           )}
         </Section>
         <Section title="MEMBERS" count={members.length} open>
-          {channel && channel.is_private
-            ? (canManageChannel
-                ? (candidates.length
-                    ? <AddPeople candidates={candidates} onAdd={addChannelMembers} />
-                    : <div className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 8 }}>Everyone in the workspace is already a member.</div>)
-                : null)
-            : <div className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 8 }}>Everyone in the workspace is a member.</div>}
+          {/* Add-member button — always available to a channel admin/owner (private OR public) */}
+          {canManageChannel
+            ? <AddPeople candidates={candidates} onAdd={addChannelMembers} label="Add member" />
+            : (!(channel && channel.is_private) && <div className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 8 }}>Everyone in the workspace is a member.</div>)}
           {members.map(MemberRow)}
         </Section>
         <Section title="PINNED" count={pins.length}><PinsSection pins={pins} onJumpTo={onJumpTo} /></Section>

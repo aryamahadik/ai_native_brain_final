@@ -1,74 +1,74 @@
 /* Team section — premium redesign (scoped under .tm-page) */
 
-/* 2-col layout: left filter rail + main column */
-.tm-page .tm-layout {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 28px;
-  align-items: start;
+/* ==========================================================================
+   TEAM RAIL — the contextual left filter panel (the SubnavShell `.tm-nav`), a
+   full-height rail beside the sidebar that "cuts through" the 52px TopBar so its
+   title sits flush with the sidebar top (the My-tasks / Inbox pattern). Team is a
+   bare section (renders under the shell TopBar), so we pull the rail UP over the
+   bar and pad the bar's left edge by the rail width (236 + 20 gap = 256), leaving
+   the bar over the MAIN column only. Keyed on the shell's [data-route="team"].
+   ========================================================================== */
+.app[data-route="team"] .topbar { padding-left: 256px; }
+.app[data-route="team"] .split { overflow: visible; }
+/* the rail rises over the TopBar and fills the viewport */
+.split[data-team] .tm-nav {
+  margin-top: -52px;
+  height: var(--vh100);
+  min-height: 0;
+  position: relative;
+  z-index: calc(var(--z-sticky, 200) + 1);
 }
-@media (max-width: 900px) {
-  .tm-page .tm-layout { grid-template-columns: 1fr; }
+/* the rail head aligns to the 52px TopBar band so "Team" sits at the very top */
+.split[data-team] .tm-nav .subnav__head { height: 52px; }
+/* the main column owns its own scroll so the rail stays put while content scrolls */
+.split[data-team] > .split__main {
+  min-height: 0;
+  overflow-y: auto;
+  height: calc(var(--vh100) - 52px);
 }
 
-/* ---- Left filter rail ---- */
-.tm-page .tm-rail {
-  position: sticky;
-  top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* narrow screens: drop the rail back into normal flow (a strip on top) so nothing clips */
+@media (max-width: 900px) {
+  .app[data-route="team"] .topbar { padding-left: 20px; }
+  .split[data-team] { flex-direction: column; overflow: visible; }
+  .split[data-team] .tm-nav {
+    width: auto; height: auto; margin-top: 0;
+    border-right: 0; border-bottom: 1px solid var(--hairline);
+  }
+  .split[data-team] > .split__main { height: auto; }
 }
-.tm-page .tm-rail__title {
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: var(--t-2xs, 10px);
-  text-transform: uppercase;
-  letter-spacing: .1em;
-  color: var(--text-3);
-  padding: 4px 10px 8px;
-}
-.tm-page .tm-rail__row {
+
+/* ---- Embedded (Settings) department filter — horizontal chips (the rail lives in
+       the shell subnav standalone; embedded has no shell rail, so filters go inline) ---- */
+.tm-page .tm-chipbar {
   display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 16px;
+}
+.tm-page .tm-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm, 6px);
-  background: transparent;
+  gap: 7px;
+  padding: 6px 11px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill, 999px);
+  background: var(--over);
   color: var(--text-2);
-  font-size: var(--t-sm);
-  text-align: left;
+  font-size: var(--t-xs);
   cursor: pointer;
   transition: background .12s ease, color .12s ease, border-color .12s ease;
 }
-.tm-page .tm-rail__row:hover { background: var(--fill); color: var(--text); }
-.tm-page .tm-rail__row.is-active {
+.tm-page .tm-chip:hover { border-color: var(--border); color: var(--text); }
+.tm-page .tm-chip.is-active {
   background: var(--accent-weak);
   border-color: var(--accent-line);
   color: var(--accent);
 }
-.tm-page .tm-rail__ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: currentColor;
-  opacity: .85;
-}
-.tm-page .tm-rail__label { flex: 1 1 auto; min-width: 0; }
-.tm-page .tm-rail__count {
+.tm-page .tm-chip__count {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: var(--t-2xs, 10px);
-  color: var(--text-3);
-  background: var(--fill);
-  border-radius: var(--r-xs, 4px);
-  padding: 1px 7px;
-  min-width: 22px;
-  text-align: center;
-}
-.tm-page .tm-rail__row.is-active .tm-rail__count {
-  color: var(--accent);
-  background: transparent;
+  opacity: .85;
 }
 
 /* ---- Main column header ---- */

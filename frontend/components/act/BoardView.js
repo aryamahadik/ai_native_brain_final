@@ -41,8 +41,12 @@ function compareTasks(a, b) {
   );
 }
 
+// column header icon per universal phase (mirrors the My Tasks / Initiatives kanban icon chips).
+const PHASE_ICON = { todo: 'clock', progress: 'spark', review: 'search', done: 'check' };
+
 export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition }) {
   const [drag, setDrag] = useState(null);
+  const [overCol, setOverCol] = useState(null);    // column being drag-hovered → drop affordance
   const [moveMenu, setMoveMenu] = useState(null);   // { rect, id }
   const tree = allTasks || tasks;
   const cols = FLOW_META[flow]?.columns || FLOW_META.tech.columns;
@@ -67,53 +71,55 @@ export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition 
     if (auto.has(t.status) && to !== 'canceled') { toast('This column advances from git — drop only To Do / Cancel.'); return; }
     onTransition(id, to);
   };
-  const drop = (to) => { if (!drag) return; const t = drag; setDrag(null); move(t.id, to); };
+  const endDrag = () => { setDrag(null); setOverCol(null); };
+  const drop = (to) => { const t = drag; endDrag(); if (!t) return; move(t.id, to); };
 
   if (!tasks.length) return <ActEmpty />;
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
-      <div className="kb-cap">
-        <span className="kb-cap__l">BOARD</span>
-        <span className="kb-cap__n">
-          <span className="tchip" style={{ '--tc': meta.color }}>{meta.short}</span>{meta.label}
-        </span>
-        <span className="faint" style={{ fontSize: 10 }}>stages flow left → right</span>
+  if (inType.length === 0) {
+    return (
+      <div className="actx-empty" style={{ flex: 1 }}>
+        <div className="actx-empty__i"><Icon name="grid" size={22} /></div>
+        <h3>No {meta.label.toLowerCase()} tickets</h3>
+        <p className="muted">Switch the workflow above, or create a task on this workflow.</p>
       </div>
-      {inType.length === 0 ? (
-        <div className="actx-empty" style={{ flex: 1 }}>
-          <div className="actx-empty__i"><Icon name="grid" size={22} /></div>
-          <h3>No {meta.label.toLowerCase()} tickets</h3>
-          <p className="muted">Switch the workflow above, or create a task on this workflow.</p>
-        </div>
-      ) : (
-        <div className="kb" style={{ flex: 1, minHeight: 0 }}>
-          <div className="kb-cols" style={{ height: '100%' }}>
-            {cols.map((c) => (
-              <div key={c} className="kb-col"
-                onDragOver={(e) => e.preventDefault()} onDrop={() => drop(c)}>
-                <div className="kb-col__h">
-                  <span className="kb-col__t">
-                    <span className="spill__dot" style={{ background: PHASE_META[PHASE_OF(c)].color }} />
-                    {STATUS_LABEL[c] || c}
-                  </span>
-                  <span className="kb-col__n">{(byCol[c] || []).length}</span>
-                </div>
-                <div className="kb-col__body">
-                  {(byCol[c] || []).length
-                    ? (byCol[c] || []).map((t) => (
-                      <ActBoardCard key={t.id} t={t} tree={tree} onOpen={onOpen}
-                        draggable={!auto.has(t.status) || c === 'todo'}
-                        onDragStart={() => setDrag(t)}
-                        onMoveMenu={(el) => setMoveMenu({ rect: el.getBoundingClientRect(), id: t.id })} />
-                    ))
-                    : <div className="kb-empty faint">—</div>}
-                </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="kanban act-kanban">
+        {cols.map((c) => {
+          const ph = PHASE_OF(c);
+          const items = byCol[c] || [];
+          return (
+            <div key={c} className={`kcol act-kcol ${overCol === c ? 'is-over' : ''}`}
+              onDragOver={(e) => { e.preventDefault(); if (drag && overCol !== c) setOverCol(c); }}
+              onDragLeave={(e) => { if (overCol === c && !e.currentTarget.contains(e.relatedTarget)) setOverCol(null); }}
+              onDrop={() => drop(c)}>
+              <div className="kcol__head">
+                <span className="kcol__ico" style={{ color: PHASE_META[ph].color, background: `color-mix(in srgb, ${PHASE_META[ph].color} 14%, transparent)` }}>
+                  <Icon name={PHASE_ICON[ph]} size={14} />
+                </span>
+                <span className="kcol__name" title={STATUS_LABEL[c] || c}>{STATUS_LABEL[c] || c}</span>
+                <span className="kcol__n">{items.length}</span>
               </div>
-            ))}
-          </div>
-        </div>
-      )}
+              <div className="act-kcol__body">
+                {items.length
+                  ? items.map((t) => (
+                    <ActBoardCard key={t.id} t={t} tree={tree} onOpen={onOpen}
+                      draggable={!auto.has(t.status) || c === 'todo'}
+                      dragging={!!drag && drag.id === t.id}
+                      onDragStart={() => setDrag(t)}
+                      onDragEnd={endDrag}
+                      onMoveMenu={(el) => setMoveMenu({ rect: el.getBoundingClientRect(), id: t.id })} />
+                  ))
+                  : <div className="act-kcol__empty faint">None</div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
       {moveMenu && (
         <Menu anchorRect={moveMenu.rect} close={() => setMoveMenu(null)}
           items={cols.map((c) => ({
@@ -121,33 +127,33 @@ export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition 
             onClick: () => move(moveMenu.id, c),
           }))} />
       )}
-    </div>
+    </>
   );
 }
 
-export function ActBoardCard({ t, tree, onOpen, draggable, onDragStart, onMoveMenu }) {
+export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart, onDragEnd, onMoveMenu }) {
   const bug = isBug(t);
   const openBugs = childrenOf(t.id, tree).filter((k) => k.kind === 'subbug' && !isClosed(k)).length;
   return (
-    <div className="kb-card" data-card={t.id} draggable={draggable} onDragStart={onDragStart}
+    <div className={`kcard act-card ${dragging ? 'is-drag' : ''}`} data-card={t.id} draggable={draggable}
+      onDragStart={onDragStart} onDragEnd={onDragEnd}
       onClick={(e) => { if (e.target.closest('button')) return; onOpen(t); }} role="button" tabIndex={0}>
-      <div className="kb-card__top">
-        <span className="kb-card__id">{t.human_id || t.task_ref || t.id}</span>
+      <div className="act-card__top">
+        <span className="act-card__id">{t.human_id || t.task_ref || t.id}</span>
         <ActTypeChip flow={t.flow} bug={bug} />
         {bug && <span className="kb-flag" title="Bug"><Icon name="flag" size={10} /></span>}
         {isBlocked(t) && <span className="kb-block" title="Blocked"><Icon name="link" size={10} /></span>}
       </div>
-      <div className={`kb-card__t ${isClosed(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
-      {(t.labels || []).length > 0 && <div className="kb-card__labels"><ActLabels labels={t.labels} /></div>}
-      <div className="kb-card__foot">
+      <div className={`act-card__t ${isClosed(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
+      {(t.labels || []).length > 0 && <div className="act-card__labels"><ActLabels labels={t.labels} /></div>}
+      <div className="act-card__foot">
         <ActPrioTag priority={t.priority} />
-        {t.dev_hours ? <span className="kb-card__est">{t.dev_hours}h</span> : null}
+        {t.dev_hours ? <span className="act-card__est"><Icon name="clock" size={10} />{t.dev_hours}h</span> : null}
         {openBugs > 0 && <span className="lbl"><Icon name="flag" size={10} /> {openBugs}</span>}
         <span className="grow" />
-        <button className="kb-card__due mono" title="Move to…"
-          onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}
-          style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
-          {STATUS_LABEL[t.status] || '—'}
+        <button className="act-card__move" title="Move to…"
+          onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>
+          <Icon name="move" size={12} />
         </button>
       </div>
     </div>

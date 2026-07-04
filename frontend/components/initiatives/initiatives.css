@@ -10360,6 +10360,11 @@ html[data-theme="dark"] .iv-pill--rose {
     flex-direction: column;
     padding: var(--s-7) var(--s-7) var(--s-8);
 }
+/* Act tab alignment — .iv-detail-main already supplies the page gutter, but the Act tab's
+   .actx-head/.actx-body add ANOTHER 22px (the same double-padding fixed in My Tasks). Drop the
+   extra horizontal inset + trim the top so the toolbar + board line up with the detail header. */
+.iv-page .iv-detail-body .actx-head { padding-left: 0; padding-right: 0; padding-top: 2px; }
+.iv-page .iv-detail-body .actx-body { padding-left: 0; padding-right: 0; }
 
 
 /* ── InitiativeSidebar — app2 subnavDetail (Workspace / Workflow / Attachments) ── */
@@ -10783,6 +10788,110 @@ html[data-theme="dark"] .iv-pill--rose {
 .iv-page .iv-live-cor .corr-item .faint {
     color: var(--text-2);
 }
+
+/* ── LIVE-CORRELATION card — readability rebuild (V6). Clear hierarchy:
+   solution quote (clamped) → "relates to" (own truncated line) → meta chips,
+   a bordered R-score pill on the right, and a spaced, labelled expanded body. ── */
+.iv-page .iv-live-cor .iv-cor__head {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 12px;
+    align-items: start;
+    padding: 13px 14px;
+    cursor: pointer;
+}
+.iv-page .iv-live-cor .iv-cor__glyph { font-size: 15px; line-height: 1.5; }
+.iv-page .iv-live-cor .iv-cor__mid { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+/* the proposed solution = the primary line; clamp to 2 lines so long text can't blow up the card */
+.iv-page .iv-live-cor .iv-cor__quote {
+    font-size: var(--t-sm);
+    font-weight: 560;
+    color: var(--text-strong);
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+/* relates-to on its own muted line, single-line ellipsis so a long hypothesis reads cleanly */
+.iv-page .iv-live-cor .iv-cor__rel {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    font-size: var(--t-xs);
+    color: var(--text-2);
+}
+.iv-page .iv-live-cor .iv-cor__rel > svg { flex: none; color: var(--text-3); }
+.iv-page .iv-live-cor .iv-cor__rel-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iv-page .iv-live-cor .iv-cor__shared {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-family: var(--mono);
+    font-size: 9px;
+    color: var(--info);
+}
+/* meta — LIVE as an accent tag, then dot-joined muted bits */
+.iv-page .iv-live-cor .iv-cor__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.iv-page .iv-live-cor .iv-cor__live {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.08em;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-weak);
+    border-radius: var(--r-sm);
+    padding: 1px 5px;
+}
+.iv-page .iv-live-cor .iv-cor__chip { font-family: var(--mono); font-size: var(--t-2xs); color: var(--text-3); }
+.iv-page .iv-live-cor .iv-cor__chip:not(:last-child)::after { content: "·"; margin-left: 6px; color: var(--text-3); }
+/* right: R-score pill + chevron */
+.iv-page .iv-live-cor .iv-cor__right { display: flex; align-items: center; gap: 10px; }
+.iv-page .iv-live-cor .iv-cor__score {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 48px;
+    padding: 4px 8px;
+    border: 1px solid;
+    border-radius: var(--r-sm);
+    line-height: 1.05;
+}
+.iv-page .iv-live-cor .iv-cor__score b { font-family: var(--mono); font-size: 16px; font-weight: 700; }
+.iv-page .iv-live-cor .iv-cor__score i { font-family: var(--mono); font-size: 8px; letter-spacing: 0.05em; font-style: normal; color: var(--text-3); margin-top: 2px; }
+.iv-page .iv-live-cor .iv-cor__chev { display: flex; color: var(--text-3); transition: transform var(--d2); }
+.iv-page .iv-live-cor .iv-cor.open .iv-cor__chev { transform: rotate(180deg); }
+/* expanded body — clear, well-spaced sections */
+.iv-page .iv-live-cor .iv-cor__body {
+    padding: 13px 14px 14px;
+    border-top: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+.iv-page .iv-live-cor .iv-cor__sec { display: flex; flex-direction: column; gap: 5px; }
+.iv-page .iv-live-cor .iv-cor__p { font-size: var(--t-sm); line-height: 1.55; margin: 0; color: var(--text); }
+.iv-page .iv-live-cor .iv-cor__muted { color: var(--text-2); }
+.iv-page .iv-live-cor .iv-cor__cols { display: grid; grid-template-columns: 1fr 1fr; gap: 15px 24px; }
+/* when Mechanism is absent, the sole surviving cell (Signal detail) spans full width — no lopsided half-empty grid */
+.iv-page .iv-live-cor .iv-cor__cols > .iv-cor__sec:only-child { grid-column: 1 / -1; }
+@media (max-width: 620px) { .iv-page .iv-live-cor .iv-cor__cols { grid-template-columns: 1fr; } }
+/* verdict — a subtle tinted strip in the band colour */
+.iv-page .iv-live-cor .iv-cor__verdict {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--t-xs);
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, currentColor 9%, transparent);
+}
+/* attached evidence — a clearly-divided block */
+.iv-page .iv-live-cor .iv-cor__att { border-top: 1px solid var(--hairline); padding-top: 13px; }
+.iv-page .iv-live-cor .iv-cor__att-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
 
 /* SOLUTION CLUSTERS (LIVE) — nested subsection inside the live-correlation box */
 .iv-page .iv-sol-clusters {

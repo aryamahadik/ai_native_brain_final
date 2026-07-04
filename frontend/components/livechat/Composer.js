@@ -306,11 +306,13 @@ export default function Composer({
               </div>
               <button className="btn btn--icon btn--ghost btn--sm" onClick={closeTagModal} title="Close"><Icon name="x" size={16} /></button>
             </div>
-            <div className="row gap2" style={{ padding: '0 var(--s6)', marginBottom: 8 }}>
-              <span className="faint"><Icon name="search" size={15} /></span>
-              <input className="field" style={{ flex: 1, border: 0, background: 'transparent' }} autoFocus placeholder="Search initiatives…" value={tagQ}
-                onChange={(e) => setTagQ(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' && tagModalOptions[0]) { e.preventDefault(); toggleTag(tagModalOptions[0]); } }} />
+            <div style={{ padding: '0 var(--s6)', marginBottom: 10 }}>
+              <div className="row gap2" style={{ alignItems: 'center', height: 36, padding: '0 11px', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', background: 'var(--field)' }}>
+                <span className="faint" style={{ display: 'flex' }}><Icon name="search" size={15} /></span>
+                <input style={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: 'transparent', font: 'inherit', fontSize: 'var(--t-sm)', color: 'var(--text)' }} autoFocus placeholder="Search initiatives…" value={tagQ}
+                  onChange={(e) => setTagQ(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && tagModalOptions[0]) { e.preventDefault(); toggleTag(tagModalOptions[0]); } }} />
+              </div>
             </div>
             <div className="modal__body" style={{ maxHeight: 320, overflowY: 'auto' }}>
               {tagModalOptions.length === 0 ? (

@@ -1041,9 +1041,16 @@ def register(app):
     def act_create_tasks(iid: str, req: BulkTasksIn):
         _require_act_perm(); _verify_act_initiative(iid)
         meta = store.get_meta(iid) or store.upsert_meta(iid, {})
+        # the REPORTER of a task defaults to the person CREATING it (the signed-in user / tech-lead).
+        _c = _me()
+        _reporter = ({"id": _c.get("id"), "name": _c.get("name") or _c.get("email") or "",
+                      "email": _c.get("email") or "", "avatar": _c.get("avatar") or ""}
+                     if _c.get("id") else None)
         rows = []
         for r in (req.tasks or []):
             r = dict(r)
+            if _reporter and not (isinstance(r.get("reporter"), dict) and r["reporter"].get("id")):
+                r["reporter"] = _reporter
             for k in ("priority", "label", "version"):   # cascade mirror at create (read-only thereafter)
                 r[k] = meta.get(k)
             # a TECHNICAL task carries code_analysis=analyzing → the pipeline runs after create (async)

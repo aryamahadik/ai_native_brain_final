@@ -2053,6 +2053,7 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
     <Modal
       open
       onClose={onClose}
+      width={620}
       eyebrow="NEW INITIATIVE"
       title="Frame the problem"
       footer={
@@ -2072,7 +2073,10 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
         </>
       }
     >
-      <form className="col gap4" onSubmit={submit}>
+      <form className="col gap4" onSubmit={submit} style={{ paddingTop: 4, paddingBottom: 6 }}>
+        <p className="muted" style={{ fontSize: "var(--t-sm)", marginTop: -4, lineHeight: 1.55 }}>
+          Name the initiative and frame the problem you&rsquo;re solving. You can refine the product, type, and impact anytime.
+        </p>
         <Field>
           <Label>Name</Label>
           <Input
@@ -2979,6 +2983,7 @@ function clusterSparkHeights(cluster) {
 // Signal cluster card — header + single footer row (metrics LEFT · sparkline + button RIGHT).
 function ClusterCard({ cluster, onOpen }) {
   const mix = cluster.source_mix || [];
+  const srcTot = mix.reduce((a, m) => a + (m.total || m.count || 0), 0) || 1;
   const count = cluster.ids_total || cluster.count || 0;
   const canOpen = !!onOpen && count > 0;
 
@@ -3024,9 +3029,21 @@ function ClusterCard({ cluster, onOpen }) {
         </div>
       </div>
 
-      {/* sources grouped as compact chips (logo + label + count) so many sources wrap */}
+      {/* source bar (which integration the data came from) + compact chips below */}
       {mix.length > 0 && (
         <div className="iv-srcmix iv-idcl-mix">
+          <div className="iv-srcmix-bar">
+            {mix.map((m, i) => (
+              <span
+                key={i}
+                style={{
+                  width: `${((m.total || m.count || 0) / srcTot) * 100}%`,
+                  background: fgSignalColor(m.integration),
+                }}
+                title={`${INT_LABEL(m.integration)} ${m.total || m.count || 0}`}
+              />
+            ))}
+          </div>
           <div className="iv-srcmix-leg">
             {mix.map((m, i) => (
               <span className="iv-srcmix-item" key={i}>
@@ -3156,10 +3173,10 @@ function OverviewTab({ data, members, onGoToTab }) {
     const dash = (p / 100) * circ;
     const color =
       p >= 70
-        ? "var(--accent)"
-        : p >= 50
-          ? "var(--warning, var(--accent))"
-          : "var(--ink-3)";
+        ? "var(--success)"
+        : p >= 40
+          ? "var(--warn)"
+          : "var(--danger)";
     return (
       <svg className="iv-ov-gauge" width={size} height={size / 2 + 10} viewBox={`0 0 ${size} ${size / 2 + 10}`}>
         <path
@@ -3312,8 +3329,15 @@ function OverviewTab({ data, members, onGoToTab }) {
 
         {/* ── Right rail ── */}
         <div className="iv-ov-rail">
-          {/* THE FLOW SO FAR · CONFIDENCE · TEAM — one card, thin internal dividers */}
+          {/* CONFIDENCE · THE FLOW SO FAR · TEAM — one card, thin internal dividers */}
           <div className="iv-ov-rail-card iv-ov-rail-combined">
+            {/* CONFIDENCE */}
+            <div className="iv-ov-rail-group iv-ov-rail-group--center">
+              <span className="iv-eyebrow">CONFIDENCE</span>
+              <Gauge pct={data.confidence_pct} />
+              <div className="iv-ov-rail-sub">{anchored} of {hypotheses.length} hypotheses anchored</div>
+            </div>
+
             {/* THE FLOW SO FAR */}
             <div className="iv-ov-rail-group">
               <span className="iv-eyebrow">THE FLOW SO FAR</span>
@@ -3335,13 +3359,6 @@ function OverviewTab({ data, members, onGoToTab }) {
                   <span className="iv-ov-stat-v">{solutions.length}</span>
                 </div>
               </div>
-            </div>
-
-            {/* CONFIDENCE */}
-            <div className="iv-ov-rail-group iv-ov-rail-group--center">
-              <span className="iv-eyebrow">CONFIDENCE</span>
-              <Gauge pct={data.confidence_pct} />
-              <div className="iv-ov-rail-sub">{anchored} of {hypotheses.length} hypotheses anchored</div>
             </div>
 
             {/* TEAM */}

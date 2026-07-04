@@ -153,6 +153,111 @@
 .cluster-list, .corr-item{ background:var(--over); }
 .view__pad--wide{ max-width:none; }
 
+/* =============================================================================
+   RAIL CUTS THROUGH THE TOP BAR  (Products · Initiatives · Launches · Live chat ·
+   Pages · Calendar · Data · Help · Storage · Integrations — the same pattern
+   My-tasks uses in mytasks.css)
+
+   Each of these sections has a left panel. We pull that panel UP over the 52px
+   sticky TopBar (negative margin + full-viewport height + a z-index above the bar)
+   and pad the TopBar's left edge by the panel's width, so the bar only spans the
+   MAIN column and the panel rises flush to the very top. The panel is already
+   opaque (.subnav has a bg; cal-side gets one below) so it cleanly covers the bar.
+   Keyed on the shell's [data-route] so nothing outside each section is touched.
+   ============================================================================= */
+
+/* the TopBar starts AFTER the panel (panel width + a 20px gap: 236→256, 248→268, 384→404) */
+.app[data-route="products"]    .topbar,
+.app[data-route="initiatives"] .topbar,
+.app[data-route="launches"]    .topbar,
+.app[data-route="livechat"]    .topbar,
+.app[data-route="data"]        .topbar,
+.app[data-route="help"]        .topbar { padding-left:256px; }
+.app[data-route="pages"]       .topbar,
+.app[data-route="storage"]     .topbar { padding-left:268px; } /* pages/storage rail is 248px */
+/* calendar: the side panel is slim (300px) while browsing and widens to 384px when the
+   scheduler/settings open (.cal-side--sched) — the bar's left inset tracks it in step. */
+.app[data-route="calendar"]    .topbar { padding-left:320px; transition:padding-left .22s var(--ease, ease); }
+.app[data-route="calendar"] .main:has(.cal-side--sched) .topbar { padding-left:404px; }
+/* Integrations: only the Connect/Detail views carry a rail (the Brain tab has none),
+   so pad the bar only when a .subnav is actually present in the main column. */
+.app[data-route="integrations"] .main:has(.subnav) .topbar { padding-left:256px; }
+
+/* let the panel escape upward — these containers otherwise clip (overflow:hidden) */
+.app[data-route="products"]    .split,
+.app[data-route="pages"]       .split,
+.app[data-route="data"]        .split,
+.app[data-route="help"]        .split,
+.app[data-route="initiatives"] .iv-list-root       { overflow:visible; }
+.app[data-route="launches"]    .main > .row        { overflow:visible; }
+.app[data-route="livechat"]    .lc                 { overflow:visible; }
+.app[data-route="storage"]     .stg                { overflow:visible; }
+.app[data-route="integrations"] .ig-work           { overflow:visible; }
+.app[data-route="calendar"]    .calx-cal,
+.app[data-route="calendar"]    .cal-body           { overflow:visible; }
+.app[data-route="initiatives"] .iv-detail--sidebar { overflow:visible !important; }
+.app[data-route="initiatives"] .iv-detail-shell    { overflow:visible; }
+
+/* the panel itself: rise over the bar, fill the viewport, paint above it */
+.app[data-route="products"]    .subnav,
+.app[data-route="initiatives"] .subnav,
+.app[data-route="launches"]    .subnav,
+.app[data-route="pages"]       .subnav,
+.app[data-route="livechat"]    .subnav,
+.app[data-route="data"]        .subnav,
+.app[data-route="help"]        .subnav,
+.app[data-route="integrations"] .subnav {
+  margin-top:-52px;                          /* rise over the 52px TopBar */
+  height:var(--vh100) !important;            /* full viewport (!important beats live chat's inline height:100%) */
+  min-height:0;
+  position:relative;
+  z-index:calc(var(--z-sticky, 200) + 1);    /* paint above the sticky bar */
+}
+.app[data-route="calendar"] .cal-body > .cal-side {
+  margin-top:-52px;
+  height:var(--vh100);
+  min-height:0;
+  position:relative;
+  z-index:calc(var(--z-sticky, 200) + 1);
+  background:var(--bg);                       /* opaque — cover the bar underneath */
+}
+/* Storage rail is a CSS-grid item (not a .subnav) — align-self:start so the grid
+   doesn't stretch it, then rise the same way (it already has an opaque --fill bg). */
+.app[data-route="storage"] .stg-rail {
+  align-self:start;
+  margin-top:-52px;
+  height:var(--vh100);
+  min-height:0;
+  position:relative;
+  z-index:calc(var(--z-sticky, 200) + 1);
+}
+
+/* narrow screens: drop the panel back into normal flow so nothing clips/overlaps */
+@media (max-width:900px){
+  .app[data-route="products"]    .topbar,
+  .app[data-route="initiatives"] .topbar,
+  .app[data-route="launches"]    .topbar,
+  .app[data-route="pages"]       .topbar,
+  .app[data-route="livechat"]    .topbar,
+  .app[data-route="data"]        .topbar,
+  .app[data-route="help"]        .topbar,
+  .app[data-route="storage"]     .topbar,
+  .app[data-route="integrations"] .main:has(.subnav) .topbar,
+  .app[data-route="calendar"]    .topbar { padding-left:20px; }
+  .app[data-route="products"]    .subnav,
+  .app[data-route="initiatives"] .subnav,
+  .app[data-route="launches"]    .subnav,
+  .app[data-route="pages"]       .subnav,
+  .app[data-route="livechat"]    .subnav,
+  .app[data-route="data"]        .subnav,
+  .app[data-route="help"]        .subnav,
+  .app[data-route="integrations"] .subnav,
+  .app[data-route="calendar"] .cal-body > .cal-side {
+    margin-top:0; height:auto !important; min-height:0;
+  }
+  .app[data-route="storage"] .stg-rail{ margin-top:0; height:auto; }
+}
+
 /* page header */
 .phead{ display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:18px; }
 .phead__title{ display:flex; flex-direction:column; gap:6px; }
@@ -410,6 +515,9 @@
 .att-row{ display:flex; align-items:center; gap:10px; padding:8px 0; cursor:pointer; border-top:1px solid var(--hairline); }
 .att-row:hover .att-row__t{ color:var(--text-strong); }
 .att-row__lead{ flex:none; display:flex; }
+/* .att-row__main = the name+meta block (Files view file rows); must grow so the row fills the whole line
+   and the trailing actions sit flush right (was unstyled → the row clustered left / looked unaligned). */
+.att-row__main{ flex:1; min-width:0; }
 .att-row__t{ flex:1; min-width:0; font-size:var(--t-sm); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .att-row__tag{ flex:none; font-family:var(--mono); font-size:8.5px; letter-spacing:.07em; color:var(--text-3); border:1px solid var(--hairline); border-radius:3px; padding:1px 5px; }
 .att-row__by{ flex:none; font-size:var(--t-xs); color:var(--text-3); }

@@ -33,10 +33,12 @@
 .actx-fbtn.is-sel{ border-color:var(--text-strong); color:var(--text-strong); background:var(--fill); }
 .actx-fbtn--clear{ color:var(--text-3); }
 
-.actx-search{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 9px; border:1px solid var(--border); border-radius:7px; min-width:180px; color:var(--text-3); }
-.actx-search svg{ flex:none; }
-/* the box lives on the .actx-search wrapper — keep the inner input flat (beat the global .search .input box) */
-.search.actx-search input, .search.actx-search .input, .actx-search input{ border:0; background:transparent; box-shadow:none; outline:0; font:inherit; font-size:12px; color:var(--text); width:100%; padding:0; }
+/* Search box = one clean self-contained pill: the box lives on the .actx-search wrapper; the
+   icon is IN-FLOW (override the global .search{svg:absolute}) so it never overlaps the input. */
+.actx-search{ display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 11px; border:1px solid var(--border); border-radius:var(--r-sm); background:var(--fill); min-width:200px; color:var(--text-3); box-sizing:border-box; }
+.actx-search svg{ position:static; left:auto; flex:none; width:14px; height:14px; }
+.search.actx-search input, .search.actx-search .input, .actx-search input{ border:0; background:transparent; box-shadow:none; outline:0; height:auto; font:inherit; font-size:12px; color:var(--text); width:100%; min-width:0; padding:0; }
+.actx-search:focus-within{ border-color:var(--accent); background:var(--over); box-shadow:0 0 0 3px var(--accent-weak); }
 .actx-actions{ margin-left:auto; display:inline-flex; gap:8px; }
 
 .actx-kpis{ display:flex; align-items:stretch; gap:0; padding:14px 0 13px; }
@@ -93,6 +95,44 @@
 .kb-card__labels{ display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; }
 .kb-card__foot{ display:flex; align-items:center; gap:8px; margin-top:9px; }
 .kb-card__est{ font-family:var(--mono); font-size:10px; color:var(--text-3); }
+
+/* ==========================================================================
+   ACT BOARD — borderless premium kanban (matches My Tasks / the Initiatives
+   kanban): floating columns with NO lane box, a tinted icon-chip header, and
+   clean .kcard cards. Drag-and-drop is preserved, with a subtle drop
+   affordance on the hovered column. Builds on the global .kanban/.kcol/.kcard.
+   ========================================================================== */
+.act-kanban{ align-items:flex-start; gap:16px; padding:2px 0 10px; }
+/* fixed-width, left-hugging columns (never stretch/balloon) — the board scrolls
+   horizontally inside .kanban when the columns exceed the width, standard kanban. */
+.act-kanban .act-kcol{ flex:none; width:264px; gap:10px; }
+.act-kanban .kcol__head{ gap:9px; padding:2px 2px 4px; }
+.act-kanban .kcol__ico{ display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:var(--r-sm); flex:0 0 auto; }
+.act-kanban .kcol__ico svg{ display:block; }
+.act-kanban .kcol__name{ max-width:186px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* the card stack — the Act tab's .actx-body owns the scroll; a modest min-height
+   keeps an empty column droppable. */
+.act-kcol__body{ display:flex; flex-direction:column; gap:9px; min-height:44px; border-radius:var(--r); transition:background .12s, box-shadow .12s; }
+.act-kcol__empty{ padding:10px 2px; font-size:11px; color:var(--text-3); }
+/* drop affordance while a card is dragged over a column */
+.act-kcol.is-over .act-kcol__body{ background:var(--accent-weak); box-shadow:inset 0 0 0 1.5px var(--accent-line); }
+
+/* premium task card — reuse the reference .kcard shell (hairline + soft hover-lift),
+   lay out the Act card content inside it. */
+.act-card{ gap:7px; padding:11px 12px; }
+.act-card[draggable="true"]{ cursor:grab; }
+.act-card[draggable="true"]:active{ cursor:grabbing; }
+.act-card.is-drag{ opacity:.45; }
+.act-card__top{ display:flex; align-items:center; gap:6px; }
+.act-card__id{ font-family:var(--mono); font-size:9.5px; color:var(--text-3); letter-spacing:.02em; }
+.act-card__t{ font-size:13px; font-weight:500; line-height:1.34; color:var(--text-strong); letter-spacing:-.01em; }
+.act-card__labels{ display:flex; flex-wrap:wrap; gap:4px; }
+.act-card__foot{ display:flex; align-items:center; gap:8px; }
+.act-card__est{ display:inline-flex; align-items:center; gap:3px; font-family:var(--mono); font-size:10px; color:var(--text-3); }
+.act-card__move{ display:inline-flex; align-items:center; justify-content:center; width:24px; height:22px; border:0; background:transparent; cursor:pointer; color:var(--text-3); border-radius:var(--r-sm); transition:background .12s, color .12s; }
+.act-card__move:hover{ background:var(--fill-2); color:var(--text-strong); }
+
 .kb-flag{ display:inline-flex; color:var(--danger); }
 .kb-block{ display:inline-flex; color:var(--warn); }
 .kb-add{ display:flex; align-items:center; justify-content:center; gap:5px; width:100%; padding:7px 8px; border:1px dashed var(--frame); background:transparent; color:var(--text-3); font:inherit; font-size:11px; cursor:pointer; margin-top:1px; }

@@ -163,7 +163,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   useEffect(() => {
     let live = true;
     listWorkspaceMembers().then((m) => { if (live) setMembers(m || []); }).catch(() => {});
-    listInitiatives().then((r) => { if (live) setInitiativeOpts((r.items || []).map((it) => ({ value: it.id, label: it.name || 'Initiative' }))); }).catch(() => {});
+    listInitiatives().then((r) => { if (live) setInitiativeOpts((r.items || []).map((it) => ({ value: it.id, label: it.name || 'Initiative', owner: it.owner || null, assignee: it.assignee || null }))); }).catch(() => {});
     return () => { live = false; };
   }, []);
   useEffect(() => { const t = setInterval(() => setNowTick(Date.now()), 60000); return () => clearInterval(t); }, []);
@@ -421,9 +421,10 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
     //  • already composing a plain event → flip it to a meeting + remount the scheduler (re-inits is_meeting on).
     //  • just browsing (no draft) → START a meeting composition so the video-meeting settings appear.
     if (scheduling) {
+      // flip a plain event to a meeting IN PLACE (no remount) — the scheduler's effect syncs its
+      // Video-meeting toggle, so the linked-initiative box + guest chips survive the add.
       if (!scheduling.is_meeting) {
         setScheduling((sc) => (sc && !sc.is_meeting ? { ...sc, is_meeting: true } : sc));
-        setSchedSeq((n) => n + 1);
       }
     } else {
       openScheduler('meeting');

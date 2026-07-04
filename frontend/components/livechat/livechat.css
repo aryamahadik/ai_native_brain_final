@@ -77,3 +77,13 @@
 
 /* prominent add-member control (DetailsRail.js AddPeople) */
 .lc-addppl { margin-top: 2px; }
+
+/* ── Details rail — tighter rhythm (reduce padding/margins around the About/members
+   text: description, Created/Visibility rows, Image, Add member, member list). Scoped
+   to .lc-rail so only the live-chat right rail is affected. ── */
+.lc-rail .rail-sec { padding: 12px 14px 10px; }
+.lc-rail .lc-acc[open] .lc-acc__h { margin-bottom: 8px; }
+.lc-rail .lc-about { margin: 0 0 6px; line-height: 1.5; }
+.lc-rail .lc-about__row { padding: 4px 0; }
+.lc-rail .lc-mem { padding: 5px 0; }
+.lc-rail .lc-addppl { margin-bottom: 8px; }

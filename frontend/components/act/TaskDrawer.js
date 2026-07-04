@@ -36,7 +36,6 @@ import {
   FLOW_META, FLOW_COLUMNS, STATUS_LABEL, PRIORITY_META, ActAvatar,
   isClosed, childrenOf, fmtDateTime,
 } from './util';
-import PeoplePicker from './PeoplePicker';
 import { Icon, useMenu, useDatePicker } from '@/components/atmos-ui';
 
 /* legal transitions per flow+status (the target statuses reachable from here). */
@@ -93,7 +92,6 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
   const [tech, setTech] = useState(t.tech || '');
   const [est, setEst] = useState(String(t.dev_hours || 0));
   const [labels, setLabels] = useState(t.labels || []);
-  const [assignOpen, setAssignOpen] = useState(false);
 
   useEffect(() => {
     setTitle(t.title || '');
@@ -103,7 +101,6 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
     setTech(t.tech || '');
     setEst(String(t.dev_hours || 0));
     setLabels(t.labels || []);
-    setAssignOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t.id]);
 
@@ -126,13 +123,23 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
     } catch (e) { toast(e.message); }
   };
 
-  /* Assign from the INLINE fit-ranked PeoplePicker (role-fit + real schedule). */
+  /* Assignee + Reporter — clean searchable member dropdowns (floating menu, not inline). */
+  const person = (c) => (c ? { id: c.id, name: c.name, email: c.email, avatar: c.avatar } : {});
   const pickAssignee = async (c) => {
-    try {
-      await api.updateTask(t.id, { assignee: c ? { id: c.id, name: c.name, email: c.email, avatar: c.avatar } : {} });
-      setAssignOpen(false); onChanged();
-    } catch (e) { toast(e.message); }
+    try { await api.updateTask(t.id, { assignee: person(c) }); onChanged(); } catch (e) { toast(e.message); }
   };
+  const pickReporter = async (c) => {
+    try { await api.updateTask(t.id, { reporter: person(c) }); onChanged(); } catch (e) { toast(e.message); }
+  };
+  const memberItems = (currentId, onPick, withUnassigned) => [
+    ...(withUnassigned ? [{ label: 'Unassigned', icon: 'user', selected: !currentId, onClick: () => onPick(null) }] : []),
+    ...(members || []).map((m) => ({
+      label: m.name || m.email || 'Member', sub: m.email || m.role || m.title, avatar: m.avatar || m.name,
+      selected: currentId === m.id, onClick: () => onPick(m),
+    })),
+  ];
+  const assignMenu = (el) => openMenu(el, memberItems(t.assignee?.id, pickAssignee, true), { search: true, placeholder: 'Assign to…' });
+  const reporterMenu = (el) => openMenu(el, memberItems(t.reporter?.id, pickReporter, false), { search: true, placeholder: 'Reporter…' });
 
   /* ---- rail menus ----------------------------------------------------------- */
   const stageMenu = (el) =>
@@ -323,9 +330,9 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
               </button>
             } />
 
-            {/* Assignee — inline fit-ranked PeoplePicker */}
+            {/* Assignee — clean searchable member dropdown (floating) */}
             <Prop icon="user" label="Assignee" value={
-              <button className="tkt-edit" onClick={() => setAssignOpen((x) => !x)}>
+              <button className="tkt-edit" onClick={(e) => assignMenu(e.currentTarget)}>
                 {t.assignee?.id
                   ? <><ActAvatar person={t.assignee} size={18} /> <span>{(t.assignee.name || '').split(' ')[0]}</span></>
                   : <span className="faint">Unassigned</span>}
@@ -333,20 +340,14 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
               </button>
             } />
 
-            {assignOpen && (
-              <div style={{ padding: '2px 12px 12px' }}>
-                <div className="mono faint" style={{ fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase', marginBottom: 2 }}>
-                  Ranked by role-fit — click to preview
-                </div>
-                <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id} onPick={pickAssignee} />
-              </div>
-            )}
-
-            {/* Reporter — read-only */}
+            {/* Reporter — editable searchable member dropdown (defaults to the creator) */}
             <Prop icon="edit" label="Reporter" value={
-              t.reporter?.name
-                ? <span className="row gap2"><ActAvatar person={t.reporter} size={18} /><span style={{ fontSize: 'var(--t-sm)' }}>{t.reporter.name}</span></span>
-                : <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>Atmos · auto</span>
+              <button className="tkt-edit" onClick={(e) => reporterMenu(e.currentTarget)}>
+                {t.reporter?.id || t.reporter?.name
+                  ? <><ActAvatar person={t.reporter} size={18} /> <span>{(t.reporter.name || '').split(' ')[0]}</span></>
+                  : <span className="faint">Unassigned</span>}
+                <Icon name="chevDown" size={11} />
+              </button>
             } />
 
             {/* Workflow · type — read-only (fixed on this board) */}

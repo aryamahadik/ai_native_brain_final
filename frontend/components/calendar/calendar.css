@@ -35,8 +35,17 @@
    It's a bounded column inside the .cal-body (which is overflow:hidden), so it must
    own its OWN scroll — otherwise its content (Meet-with list, scheduler) clips instead
    of scrolling independently of the calendar grid. */
+/* Slim while browsing (Create · mini-month · Meet-with) so the calendar grid stays wide;
+   the panel WIDENS to fit the form when the scheduler / proposal settings open
+   (`.cal-side--sched`). The topbar padding tracks this in app.css via :has(.cal-side--sched). */
+/* Browsing: the panel content fills to height (Meet-with grows), so the panel itself does
+   NOT scroll — `overflow:hidden` avoids the stray scrollbar that `overflow-y:auto` shows even
+   with no overflow (the flex-fill + shell zoom rounds a hair over). Only the scheduler form,
+   which is genuinely tall, scrolls — via `.cal-side--sched` below. A long Meet-with list still
+   scrolls inside its own growable section (see `.cal-side-grow`). */
 .cal-body > .cal-side{ width:300px; flex:0 0 300px; border-right:1px solid var(--hairline);
-  min-height:0; overflow-y:auto; }
+  min-height:0; overflow:hidden; transition:flex-basis .22s var(--ease, ease), width .22s var(--ease, ease); }
+.cal-body > .cal-side.cal-side--sched{ width:384px; flex:0 0 384px; overflow-x:hidden; overflow-y:auto; }
 .cal-side-form{ margin-top:6px; padding-top:16px; border-top:1px solid var(--hairline); }
 
 /* ── left-panel vertical rhythm (CAL2) ───────────────────────────────────────
@@ -51,8 +60,10 @@
 .cal-body > .cal-side > .cal-side-section:nth-child(3){ padding-top:14px;
   border-top:1px solid var(--hairline); }
 /* when the scheduler/detail form is open, the "Meet with" section shouldn't stretch —
-   keep the stack tight so the form sits directly beneath it. */
-.cal-body > .cal-side > .cal-side-section.cal-side-grow{ flex:1 1 auto; }
+   keep the stack tight so the form sits directly beneath it. While browsing it grows to
+   fill and, if the people list is long, scrolls INSIDE itself (so the panel never needs its
+   own scrollbar). overflow-x:hidden guards against overflow-y forcing a horizontal bar. */
+.cal-body > .cal-side > .cal-side-section.cal-side-grow{ flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; }
 
 .cal-loading-dot{ width:8px; height:8px; border-radius:50%; background:var(--accent);
   animation:cal-pulse 1s ease-in-out infinite; margin-left:2px; }
@@ -301,6 +312,10 @@
    ============================================================================ */
 .cal-datefield{ position:relative; }
 .cal-datefield-pop{ top:calc(100% + 6px); left:0; width:auto; }
+/* the date pill now lives at the top-RIGHT of the scheduler (.cal-sched-top) — anchor its
+   popover to the right edge so the mini-month opens inside the panel, not off-screen. */
+.cal-sched-top .cal-datefield-pop{ left:auto; right:0; }
+.cal-sched-top .cal-datefield .cal-sched-date{ white-space:nowrap; }
 .cal-sched-field-body{ flex:1; min-width:0; display:flex; flex-direction:column; gap:8px; }
 .cal-sched-ico{ color:var(--ink-3); flex:0 0 18px; width:18px; height:18px; }
 .cal-field--top .cal-sched-ico{ margin-top:2px; }

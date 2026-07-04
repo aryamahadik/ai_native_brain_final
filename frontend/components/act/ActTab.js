@@ -203,23 +203,6 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   ]);
 
   const setViewX = (v) => { setView(v); if (v === 'board') setLocalF((s) => ({ ...s, type: '' })); };
-  const kpiClick = (key) => {
-    if (key === 'total') { setLocalF((s) => ({ ...s, metric: '' })); setViewX('list'); return; }
-    setLocalF((s) => ({ ...s, metric: s.metric === key ? '' : key }));
-    setViewX('list');
-  };
-  const kpiCell = (key, label, value) => {
-    const on = key !== 'total' && localF.metric === key;
-    return (
-      <button type="button" className={`actx-kpi actx-kpi--btn ${on ? 'is-on' : ''}`}
-        data-kpi={key} style={{ '--kc': ACT_KPI_COLOR[key] || 'var(--text-strong)' }}
-        title={`Show ${label.toLowerCase()} in a list`} onClick={() => kpiClick(key)}>
-        <div className="actx-kpi__l">{label}</div>
-        <div className="actx-kpi__v">{value}</div>
-      </button>
-    );
-  };
-
   // ── expanded task drawer (full-pane ticket page, .tkt — reference opens it in place) ─────────
   if (sel) return (
     <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} onClose={() => setOpen(null)}
@@ -284,21 +267,6 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
               title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>
               <Icon name="rocket" size={13} />Ship it
             </Button>
-          </div>
-        </div>
-
-        <div className="actx-kpis">
-          {kpiCell('total', 'Tasks', c.total)}
-          {kpiCell('progress', 'In progress', c.progress)}
-          {kpiCell('review', 'In review', c.review)}
-          {kpiCell('bugs', 'Open bugs', c.bugs)}
-          {kpiCell('done', 'Done', `${c.done} / ${c.total}`)}
-          <div className="actx-kpi actx-kpi--prog" style={{ flex: 'none', maxWidth: 240 }}>
-            <div className="actx-kpi__l">Completion</div>
-            <div className="actx-progwrap">
-              <div className="actx-prog"><span style={{ width: `${c.pct}%` }} /></div>
-              <span className="actx-kpi__pct">{c.pct}%</span>
-            </div>
           </div>
         </div>
       </div>
