@@ -206,6 +206,34 @@ def _shape_metric(init):
     }
 
 
+def _live_owner_avatars(rows):
+    """Map each distinct owner id → the user's CURRENT avatar id (from atmos_auth users). The owner is
+    stored on the initiative at create and its avatar can be missing (older docs) or STALE (the user changed
+    their avatar later), so we resolve the live one at read time — the frontend then renders the user's real
+    chosen avatar instead of a name-seed fallback. Fail-open per id (unresolvable → keep whatever was stored).
+    Never raises."""
+    ids = set()
+    for r in rows:
+        o = r.get("owner") if isinstance(r, dict) else None
+        if isinstance(o, dict) and o.get("id"):
+            ids.add(o["id"])
+    out = {}
+    if not ids:
+        return out
+    try:
+        from auth import store as _auth_store
+    except Exception:                                                # noqa: BLE001
+        return out
+    for uid in ids:
+        try:
+            u = _auth_store.get_user_by_id(uid)
+            if u and u.get("avatar"):
+                out[uid] = u["avatar"]
+        except Exception:                                            # noqa: BLE001
+            continue
+    return out
+
+
 def build_launches(items):
     """Full Launches payload from the initiative list (skips archived).
 
@@ -220,6 +248,15 @@ def build_launches(items):
         if not m:
             continue
         (tracked if m["tracked"] else candidates).append(m)
+
+    # Overwrite each owner's avatar with the user's LIVE avatar (the stored one is missing/stale) so every
+    # owner surface — the By-owner rail, the filter chips, the cards — shows the real chosen avatar.
+    live_avatars = _live_owner_avatars(tracked + candidates)
+    if live_avatars:
+        for m in (tracked + candidates):
+            o = m.get("owner")
+            if isinstance(o, dict) and o.get("id") in live_avatars:
+                o["avatar"] = live_avatars[o["id"]]
 
     # stable, meaningful order: regressing first (needs attention), then by |delta|, then name
     def _rank(m):

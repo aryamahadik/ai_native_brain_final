@@ -40,6 +40,19 @@ except Exception:  # pragma: no cover
     _auth_store = None
     _auth_roles = None
 
+try:
+    from iam import core as _iam
+except Exception:  # pragma: no cover
+    _iam = None
+
+
+def _active_is_admin():
+    """Is the active user a platform SUPER-ADMIN (in-app god-mode)? Fail closed (False) when unresolved."""
+    try:
+        return bool(_iam) and _iam.is_platform_admin(_active_user() or {})
+    except Exception:
+        return False
+
 _TYPE = "initiatives"
 
 # Controlled vocab (matches the frontend). A new investigation-born initiative starts at 'discovered'.
@@ -99,6 +112,8 @@ def _require_perm():
     user, no active workspace) OR for INTERNAL/subprocess writes (no contextvar user) behavior is UNCHANGED."""
     if _ws_context is None or _auth_store is None or _auth_roles is None:
         return
+    if _active_is_admin():
+        return  # god-mode: a platform super-admin bypasses the role gate on every initiative mutation
     u = _active_user() or {}
     uid = u.get("id") or u.get("user_id")
     wid = _active_workspace_id()
@@ -225,13 +240,21 @@ def _owner_fields():
     email = (u.get("email") or "").strip()
     display = name or (email.split("@")[0] if email else "Someone")
     return {"id": u.get("id") or u.get("user_id") or "", "name": display, "email": email,
-            "initials": _initials(display)}
+            "avatar": u.get("avatar") or "", "initials": _initials(display)}
+
+
+def _is_reporter_of(r):
+    """Is the ACTIVE user the initiative's reporter (the fixed creator)? Drives the owner-reassign gate in the
+    UI (stamped on every shaped row — list + detail). Legacy docs (no reporter) fall back to owner == creator."""
+    me = str((_active_user() or {}).get("id") or "")
+    rep = r.get("reporter") if isinstance(r.get("reporter"), dict) else (r.get("owner") if isinstance(r.get("owner"), dict) else {})
+    return bool(me) and me == str((rep or {}).get("id") or "")
 
 
 def _norm_person(p):
-    """Normalize an assignee object from a client patch → {id,name,email,initials}. The OWNER is the
-    reporter (who created the initiative, server-derived); the ASSIGNEE is whoever it's handed to (a
-    workspace member, set by the user). Empty/missing → {} (= unassigned)."""
+    """Normalize a person object from a client patch → {id,name,email,avatar,initials}. Used to normalize a
+    REASSIGNED OWNER (the reporter hands the initiative's ownership to another workspace member). The REPORTER
+    is the fixed creator/investigator and is never patched. Empty/missing → {}."""
     if not isinstance(p, dict):
         return {}
     name = (p.get("name") or "").strip()
@@ -240,7 +263,8 @@ def _norm_person(p):
     if not (name or email or pid):
         return {}
     display = name or (email.split("@")[0] if email else "Someone")
-    return {"id": pid, "name": display, "email": email, "initials": _initials(display)}
+    return {"id": pid, "name": display, "email": email, "avatar": (p.get("avatar") or "").strip(),
+            "initials": _initials(display)}
 
 
 def _clean(v, allowed, default):
@@ -427,14 +451,26 @@ def _shape(r, detail=False, target=None):
         "confidence": r.get("confidence") or "medium",
         "confidence_pct": _int(r.get("confidence_pct")),
         "tc": r.get("tc") if isinstance(r.get("tc"), dict) else {},
+        # owner = the reassignable steward (defaults to the creator); reporter = the FIXED creator/investigator.
+        # Legacy docs (pre-reporter) have no `reporter` → fall back to `owner` (which WAS the creator). No migration.
         "owner": r.get("owner") if isinstance(r.get("owner"), dict) else {},
-        "assignee": r.get("assignee") if isinstance(r.get("assignee"), dict) else {},
+        "reporter": r.get("reporter") if isinstance(r.get("reporter"), dict)
+                    else (r.get("owner") if isinstance(r.get("owner"), dict) else {}),
+        "is_reporter": _is_reporter_of(r),   # can the viewer reassign the owner? (list + detail)
+        "is_admin": _active_is_admin(),       # platform super-admin god-mode → admin override controls (list + detail)
         "archived": bool(r.get("archived")),
         "source": r.get("source") if isinstance(r.get("source"), dict) else {},
         "snapshot": r.get("snapshot") if isinstance(r.get("snapshot"), dict) else {},
         "created_at": r.get("created_at"),
         "updated_at": r.get("updated_at"),
     }
+    # a LEAN report flag + meta so the Reports list can filter/render rows without pulling the
+    # full (heavy) report spec — the spec rides only on the DETAIL read below.
+    _rep = r.get("report") if isinstance(r.get("report"), dict) else {}
+    _rep_meta = _rep.get("meta") if isinstance(_rep.get("meta"), dict) else {}
+    out["has_report"] = bool(_rep_meta.get("generated_at"))
+    if _rep_meta:
+        out["report_meta"] = _rep_meta
     m = r.get("measure") if isinstance(r.get("measure"), dict) else {}
     if m.get("locked"):
         out["measure"] = m
@@ -484,6 +520,9 @@ def _shape(r, detail=False, target=None):
         # Measure: the derived North-Star metric (candidate, with math) + the locked state.
         out["tracking_metric"] = r.get("tracking_metric") if isinstance(r.get("tracking_metric"), dict) else {}
         out["measure"] = r.get("measure") if isinstance(r.get("measure"), dict) else {}
+        # The premium persisted Report {meta, investigation(frozen), spec}. Assembled by the
+        # `reports` package (auto-built on create, regenerable). Rides verbatim (schemaless).
+        out["report"] = r.get("report") if isinstance(r.get("report"), dict) else {}
     return out
 
 
@@ -521,8 +560,8 @@ def create_from_investigation(payload, target=None):
         "confidence_pct": d["confidence_pct"],
         # I/E/C bars: I = the full grounded signal count (== the Signals column), not the survivor subset
         "tc": {**d["tc"], "i": ident.get("signals_total") or d["tc"].get("i")},
-        "owner": _owner_fields(),
-        "assignee": {},   # unassigned at create; the user assigns a workspace member later
+        "reporter": _owner_fields(),   # FIXED creator/investigator — never reassignable
+        "owner": _owner_fields(),      # defaults to the reporter; the reporter can reassign it to another member
         "archived": False,
         "source": {
             "thread_id": (payload.get("thread_id") or "")[:120],
@@ -633,9 +672,13 @@ def find_by_thread(thread_id, target=None, detail=False):
         return None
 
 
-def update_initiative(iid, patch, target=None):
-    """Update editable meta only (name/type/category/impact/stage/archived). Returns the fresh row."""
-    _require_perm()
+def update_initiative(iid, patch, target=None, override=False):
+    """Update editable meta only (name/type/category/impact/stage/archived) + owner reassign. Returns the fresh
+    row. `override` (platform super-admin god-mode, OR the single-user/AUTH-off fail-open passed by the route)
+    bypasses the role gate AND lets the caller reassign the owner regardless of the reporter rule AND change the
+    otherwise-fixed reporter — the ONLY path that mutates reporter."""
+    if not override:
+        _require_perm()
     target = ensure_schema(target)
     existing = get_initiative(iid, target)
     if not existing:
@@ -658,9 +701,35 @@ def update_initiative(iid, patch, target=None):
         rpid, rname = _product_name((patch.get("product_id") or "").strip() or None, target)
         sets.append("product_id=:ppid"); params["ppid"] = rpid or ""
         sets.append("product_name=:ppname"); params["ppname"] = rname or ""
-    if "assignee" in patch:
-        # assign / reassign / unassign ({} clears) — normalized to {id,name,email,initials}
-        sets.append("assignee=:passignee"); params["passignee"] = _norm_person(patch.get("assignee"))
+    existing_rep = existing.get("reporter") if isinstance(existing.get("reporter"), dict) else {}
+    has_stored_reporter = bool(existing_rep.get("id"))
+    if override and "reporter" in patch:
+        # The reporter is FIXED for everyone EXCEPT a platform super-admin (override). This is the ONLY path that
+        # writes `reporter` from a client patch — never reachable for a normal user (no override).
+        new_rep = _norm_person(patch.get("reporter"))
+        if new_rep:
+            sets.append("reporter=:prep"); params["prep"] = new_rep
+            has_stored_reporter = True   # written now → don't also legacy-freeze below
+    if "owner" in patch:
+        # REASSIGN owner — ONLY the reporter (fixed creator), or a platform super-admin (override=god-mode), may
+        # hand ownership to another member. The store-level gate defends direct/subprocess calls; the route also
+        # 403s a non-reporter. Owner is never cleared to {}.
+        me = str((_active_user() or {}).get("id") or "")
+        rep_id = str(existing_rep.get("id") or (existing.get("owner") or {}).get("id") or "")   # legacy fallback: reporter==owner
+        owner_id = str((existing.get("owner") or {}).get("id") or "")
+        new_owner = _norm_person(patch.get("owner"))
+        # override (god-mode) | no identified user (single-user/AUTH-off fail-open) | caller IS the reporter or the current owner
+        if new_owner and (override or (not me) or (rep_id and me == rep_id) or (owner_id and me == owner_id)):
+            sets.append("owner=:powner"); params["powner"] = new_owner
+            # LEGACY-FREEZE: a pre-reporter doc (no stored reporter) — pin the reporter to the CURRENT owner (the
+            # original creator) BEFORE swapping the owner, so ownership can't "walk" (each new owner otherwise
+            # becoming the reporter via the read-time owner fallback). One-time; future reassigns read the frozen
+            # reporter → only the creator (or an admin) can reassign. New docs already store a real reporter.
+            if not has_stored_reporter:
+                cur_owner = _norm_person(existing.get("owner"))
+                if cur_owner:
+                    sets.append("reporter=:pfreeze"); params["pfreeze"] = cur_owner
+        # else: silently ignore — a non-reporter/non-admin can't reassign
     if not sets:
         return existing
     sets.append("updated_at=:pup")
@@ -697,6 +766,38 @@ def refresh_identify(iid, ident, clusters, validate, target=None):
         print("[initiatives] refresh_identify failed:", e)
         return None
     return get_initiative(iid, target, detail=True)
+
+
+def set_report(iid, report, target=None):
+    """Persist the initiative's premium Report (the `reports` package builds it). ONE canonical,
+    regenerable report per initiative — stored as a schemaless `report` field (the same pattern as
+    tracking_metric/measure). Serialized with the other read-modify-write mutations via _update_lock;
+    NEUTRAL SQL param (:preport) to dodge ArcadeDB reserved-word / comma-parse traps. Returns the
+    fresh DETAIL row, or None on failure."""
+    target = ensure_schema(target)
+    if not isinstance(report, dict):
+        return None
+    now = _now()
+    with _update_lock:
+        existing = get_initiative(iid, target)
+        if not existing:
+            return None
+        try:
+            _arcade(f"UPDATE {_TYPE} SET report=:preport, updated_at=:pup WHERE id=:id",
+                    {"preport": report, "pup": now, "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] set_report failed:", e)
+            return None
+    return get_initiative(iid, target, detail=True)
+
+
+def get_report(iid, target=None):
+    """Read just the stored report dict ({} if none). Detail read (report rides on detail only)."""
+    it = get_initiative(iid, target, detail=True)
+    if not it:
+        return None
+    rep = it.get("report")
+    return rep if isinstance(rep, dict) else {}
 
 
 # ── Measure: lock the investigation-derived North-Star metric + track its growth ──────

@@ -50,15 +50,31 @@ except Exception:  # pragma: no cover
     _auth_store = None
     _auth_roles = None
 
+try:
+    from iam import core as _iam
+except Exception:  # pragma: no cover
+    _iam = None
+
+
+def _act_is_admin():
+    """Is the active user a platform SUPER-ADMIN (in-app god-mode over Act)? Fail closed (False)."""
+    try:
+        return bool(_iam) and actx is not None and _iam.is_platform_admin(actx.active_user() or {})
+    except Exception:
+        return False
+
 
 def _require_act_perm():
     """ADDITIVE authz for MUTATING Act ops. The ASGI AuthMiddleware already enforces a valid session +
     an active workspace + workspace MEMBERSHIP (auth.deps.resolve drops the workspace for a non-member →
     409). This adds the ROLE/permission layer: a workspace member must hold `manage_products` to change
     Act state. Fails CLOSED (403) only when a user is actually identified and lacks the permission; when
-    auth is OFF / single-user dev (no identified user, no active workspace) behavior is UNCHANGED."""
+    auth is OFF / single-user dev (no identified user, no active workspace) behavior is UNCHANGED. A platform
+    super-admin (god-mode) bypasses the role gate."""
     if actx is None or _auth_store is None or _auth_roles is None:
         return  # auth layer unavailable → preserve open-app behavior
+    if _act_is_admin():
+        return  # god-mode: a platform super-admin may change any Act state (assignee/status/…)
     try:
         u = actx.active_user() or {}
         wid = actx.active_workspace_id()

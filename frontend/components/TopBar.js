@@ -11,7 +11,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { IconButton, Icon, Modal, Search, useMenu, useToast } from '@/components/atmos-ui';
 import { NAV_GROUPS, NAV_LABELS } from '@/components/MasterPanel';
 import { searchAll } from '@/lib/searchApi';
-import { REPORTS } from '@/lib/reportsData';
 
 // section id → its nav icon (reuses the real, valid icon names)
 const NAV_ICON = Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.icon])));
@@ -89,11 +88,6 @@ export default function TopBar({
     const secHits = (s ? items.filter((i) => i.label.toLowerCase().includes(s)) : items)
       .map((i) => ({ id: i.id, title: i.label, subtitle: 'Section', icon: i.icon, _section: i.id }));
     if (secHits.length) out.push({ entity: 'section', label: 'Go to', items: secHits.slice(0, s ? 6 : 100) });
-    if (s) {
-      const rep = REPORTS.filter((r) => (r.title || '').toLowerCase().includes(s) || (r.cat || '').toLowerCase().includes(s))
-        .slice(0, 6).map((r) => ({ id: r.id, title: r.title, subtitle: 'Report · ' + (r.cat || ''), _section: 'reports' }));
-      if (rep.length) out.push({ entity: 'report', label: 'Reports', section: 'reports', items: rep });
-    }
     return out;
   }, [q, items]);
 

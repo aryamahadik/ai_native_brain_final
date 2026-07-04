@@ -641,7 +641,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   const [fProduct, setFProduct] = useState("all");
   const [fStage, setFStage] = useState("all");
   const [fOwner, setFOwner] = useState("all");
-  const [fAssignee, setFAssignee] = useState("all");
   const [fCategory, setFCategory] = useState(null);
   const [fImpact, setFImpact] = useState(null);
   const [fAccuracy, setFAccuracy] = useState("any");
@@ -742,18 +741,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     return [...m.entries()];
   }, [items]);
 
-  // assignee filter options — union of who's actually assigned + every workspace member
-  const assignees = useMemo(() => {
-    const m = new Map();
-    (items || []).forEach((it) => {
-      const a = it.assignee || {};
-      const id = a.id || a.name;
-      if (id && !m.has(id)) m.set(id, a.name || "Someone");
-    });
-    return [...m.entries()];
-  }, [items]);
-
-  // member options the assignee picker offers, deduped by user id
+  // member options the owner-reassign picker offers, deduped by user id
   const memberOpts = useMemo(() => {
     const m = new Map();
     (members || []).forEach((u) => {
@@ -819,7 +807,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     const q = search.trim().toLowerCase();
     if (q)
       rows = rows.filter((it) =>
-        `${it.name} ${it.product_name} ${it.owner?.name || ""} ${it.assignee?.name || ""}`
+        `${it.name} ${it.product_name} ${it.owner?.name || ""} ${it.reporter?.name || ""}`
           .toLowerCase()
           .includes(q),
       );
@@ -830,12 +818,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       rows = rows.filter((it) => normStage(it.stage) === fStage);
     if (fOwner !== "all")
       rows = rows.filter((it) => (it.owner?.id || it.owner?.name) === fOwner);
-    if (fAssignee !== "all")
-      rows = rows.filter((it) =>
-        fAssignee === "none"
-          ? !(it.assignee?.id || it.assignee?.name)
-          : (it.assignee?.id || it.assignee?.name) === fAssignee,
-      );
     if (fCategory) rows = rows.filter((it) => it.category === fCategory);
     if (fImpact) rows = rows.filter((it) => it.impact === fImpact);
     if (fAccuracy === "high")
@@ -864,7 +846,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     fProduct,
     fStage,
     fOwner,
-    fAssignee,
     fCategory,
     fImpact,
     fAccuracy,
@@ -921,7 +902,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       "signals",
       "confidence_pct",
       "owner",
-      "assignee",
+      "reporter",
       "updated_at",
     ];
     const head = [
@@ -934,7 +915,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       "Signals",
       "Confidence %",
       "Owner",
-      "Assignee",
+      "Reporter",
       "Updated",
     ];
     const esc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
@@ -946,8 +927,8 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
             esc(
               c === "owner"
                 ? it.owner?.name
-                : c === "assignee"
-                  ? it.assignee?.name
+                : c === "reporter"
+                  ? it.reporter?.name
                   : it[c],
             ),
           )
@@ -1763,34 +1744,8 @@ function LRow({
       }
       items.push({ label: "", sep: true });
     }
-    items.push({
-      label: it.assignee?.id || it.assignee?.name ? "Reassign" : "Assign to",
-      icon: "team",
-      onClick: () => {},
-    });
-    if (members.length) {
-      items.pop();
-      members.forEach((u) => {
-        const on =
-          (it.assignee?.id && it.assignee.id === u.id) ||
-          (!it.assignee?.id && it.assignee?.name === u.name);
-        items.push({
-          label: u.name,
-          avatar: u.name,
-          selected: on,
-          onClick: () =>
-            onUpdate(it.id, {
-              assignee: { id: u.id, name: u.name, email: u.email },
-            }),
-        });
-      });
-      if (it.assignee?.id || it.assignee?.name) {
-        items.push({
-          label: "Unassign",
-          onClick: () => onUpdate(it.id, { assignee: {} }),
-        });
-      }
-    }
+    // Owner reassignment is NOT in this list menu — it lives INSIDE the initiative (the detail header's
+    // Owner chip), gated to the owner/reporter/admin with an avatar identity-confirmation.
     if (it.source?.thread_id) {
       items.push({
         label: "Open source investigation",
@@ -1874,7 +1829,7 @@ function LRow({
         )}
       </td>
 
-      {/* Team */}
+      {/* Team — owner (reassignable) + reporter (fixed; shown only when it differs from the owner) */}
       <td>
         <AvatarStack>
           {it.owner?.name && (
@@ -1885,10 +1840,10 @@ function LRow({
               size={20}
             />
           )}
-          {it.assignee?.name && (
+          {it.reporter?.name && it.reporter?.id !== it.owner?.id && (
             <Avatar
-              name={it.assignee.name}
-              person={it.assignee}
+              name={it.reporter.name}
+              person={it.reporter}
               members={members}
               size={20}
             />
@@ -1986,10 +1941,10 @@ function KanbanView({ rows, onOpen, members }) {
                             size={20}
                           />
                         )}
-                        {it.assignee?.name && (
+                        {it.reporter?.name && it.reporter?.id !== it.owner?.id && (
                           <Avatar
-                            name={it.assignee.name}
-                            person={it.assignee}
+                            name={it.reporter.name}
+                            person={it.reporter}
                             members={members}
                             size={20}
                           />
@@ -2204,6 +2159,18 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     };
   }, [id, initialTab]);
 
+  // Change the owner from INSIDE the initiative (the header Owner chip). Allowed for the owner / reporter /
+  // admin; the server enforces the real gate (403). Re-fetch the full detail so all fields + flags stay fresh.
+  const reassignOwner = async (owner) => {
+    try {
+      await updateInitiative(id, { owner });
+      setData(await getInitiative(id));
+      toast(`Owner changed to ${owner?.name || "the selected member"}.`);
+    } catch (e) {
+      toast(e.message || "Could not change the owner.", { type: "error" });
+    }
+  };
+
   return (
     <div className="atmos-ui iv-page iv-detail iv-detail--sidebar">
       <div className="iv-detail-shell">
@@ -2230,7 +2197,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : openCluster ? (
             <>
-              <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} />
+              <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} onReassignOwner={reassignOwner} />
               <ClusterRecordsView
                 iid={id}
                 cluster={openCluster}
@@ -2259,7 +2226,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : (
             <>
-              <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} />
+              <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} onReassignOwner={reassignOwner} />
               <div className="iv-detail-body">
                 {tab === "Overview" && (
                   <OverviewTab data={data} members={members} onGoToTab={setTab} />
@@ -2327,15 +2294,41 @@ function DhLadder({ stageIdx }) {
   );
 }
 
-function DetailHeader({ it, members, onBack, onGoToTab }) {
+function DetailHeader({ it, members, onBack, onGoToTab, onReassignOwner }) {
   const tm = TYPE_META[it.type] || TYPE_META.problem;
   const im = IMPACT_META[it.impact] || IMPACT_META.medium;
   const stageIdx = STAGES.indexOf(normStage(it.stage));
   const signals = it.signals_total || it.signals || 0;
   const conf = (it.confidence_pct || 0) / 100;
+  const openMenu = useMenu();
+  // the current OWNER, the fixed REPORTER, or a platform admin may change the owner (server re-enforces). is_owner
+  // is stamped by get_initiative_ep = owner OR reporter OR admin, so it's the single "can manage" gate.
+  const canChangeOwner = !!it.is_owner && typeof onReassignOwner === "function";
+  const [pendingOwner, setPendingOwner] = useState(null); // a picked member awaiting identity confirmation
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const pickOwner = (e) => {
+    e.stopPropagation();
+    openMenu(
+      e.currentTarget,
+      (members || []).map((u) => ({
+        label: u.name,
+        avatar: u.name,
+        selected: (it.owner?.id && it.owner.id === u.id) || (!it.owner?.id && it.owner?.name === u.name),
+        onClick: () => setPendingOwner(u),
+      })),
+    );
+  };
+  const confirmOwner = async () => {
+    if (!pendingOwner) return;
+    setConfirmBusy(true);
+    await onReassignOwner({ id: pendingOwner.id, name: pendingOwner.name, email: pendingOwner.email, avatar: pendingOwner.avatar });
+    setConfirmBusy(false);
+    setPendingOwner(null);
+  };
   const iniCode =
     it.human_id || "INI-" + String(it.id || "").replace(/\D/g, "");
   return (
+    <>
     <header className="iv-dh">
       <div className="iv-dh-top">
         <div className="iv-dh-title-col">
@@ -2369,14 +2362,35 @@ function DetailHeader({ it, members, onBack, onGoToTab }) {
             {it.owner?.name ? (
               <>
                 <span className="iv-ms-div" />
-                <span
-                  className="iv-ms-owner"
-                  title={`Owner · ${it.owner.name}`}
-                >
-                  <Avatar name={it.owner.name} person={it.owner} members={members} size={22} />
+                {canChangeOwner ? (
+                  <button type="button" className="iv-ms-owner iv-ms-owner--btn" onClick={pickOwner}
+                    title="Change owner">
+                    <Avatar name={it.owner.name} person={it.owner} members={members} size={22} />
+                    <span className="iv-ms-owner-txt">
+                      <span className="iv-ms-owner-k">Owner · change</span>
+                      <span className="iv-ms-owner-n">{it.owner.name}</span>
+                    </span>
+                    <Ic k="chevDown" size={12} />
+                  </button>
+                ) : (
+                  <span className="iv-ms-owner" title={`Owner · ${it.owner.name}`}>
+                    <Avatar name={it.owner.name} person={it.owner} members={members} size={22} />
+                    <span className="iv-ms-owner-txt">
+                      <span className="iv-ms-owner-k">Owner</span>
+                      <span className="iv-ms-owner-n">{it.owner.name}</span>
+                    </span>
+                  </span>
+                )}
+              </>
+            ) : null}
+            {it.reporter?.name ? (
+              <>
+                <span className="iv-ms-div" />
+                <span className="iv-ms-owner" title={`Reporter · ${it.reporter.name}`}>
+                  <Avatar name={it.reporter.name} person={it.reporter} members={members} size={22} />
                   <span className="iv-ms-owner-txt">
-                    <span className="iv-ms-owner-k">Owner</span>
-                    <span className="iv-ms-owner-n">{it.owner.name}</span>
+                    <span className="iv-ms-owner-k">Reporter</span>
+                    <span className="iv-ms-owner-n">{it.reporter.name}</span>
                   </span>
                 </span>
               </>
@@ -2408,6 +2422,38 @@ function DetailHeader({ it, members, onBack, onGoToTab }) {
         </div>
       </div>
     </header>
+    {pendingOwner && (
+      <Modal
+        open
+        onClose={() => !confirmBusy && setPendingOwner(null)}
+        width={440}
+        eyebrow="CONFIRM OWNER CHANGE"
+        title="Confirm the new owner"
+        footer={
+          <>
+            <Button pill onClick={() => setPendingOwner(null)} disabled={confirmBusy}>
+              Cancel
+            </Button>
+            <Button variant="primary" pill onClick={confirmOwner} disabled={confirmBusy}>
+              {confirmBusy ? "Changing…" : "Confirm change"}
+            </Button>
+          </>
+        }
+      >
+        <div className="iv-idconfirm">
+          <Avatar name={pendingOwner.name} person={pendingOwner} members={members} size={54} />
+          <div className="iv-idconfirm-who">
+            <div className="iv-idconfirm-name">{pendingOwner.name}</div>
+            {pendingOwner.email && <div className="iv-idconfirm-email">{pendingOwner.email}</div>}
+          </div>
+          <p className="iv-idconfirm-note">
+            Make <b>{pendingOwner.name}</b> the owner of &ldquo;{it.name}&rdquo;? They take over this
+            initiative. The reporter{it.reporter?.name ? ` (${it.reporter.name})` : ""} stays unchanged.
+          </p>
+        </div>
+      </Modal>
+    )}
+    </>
   );
 }
 
@@ -3460,7 +3506,9 @@ function OverviewTab({ data, members, onGoToTab }) {
               </div>
             </div>
 
-            {/* TEAM */}
+            {/* TEAM — the initiative's people (Owner + Reporter), plain display. Owner reassignment lives in the
+                detail header's Owner chip (owner/reporter/admin-gated, with an avatar confirm); this rail just
+                shows who's on the initiative. */}
             <div className="iv-ov-rail-group">
               <span className="iv-eyebrow">TEAM</span>
               {data.owner?.name && (
@@ -3472,12 +3520,12 @@ function OverviewTab({ data, members, onGoToTab }) {
                   </span>
                 </div>
               )}
-              {data.assignee?.name && (
+              {data.reporter?.name && (
                 <div className="iv-ov-person">
-                  <span className="iv-ov-person-lbl">Assignee</span>
+                  <span className="iv-ov-person-lbl">Reporter</span>
                   <span className="iv-ov-person-row">
-                    <Avatar name={data.assignee.name} person={data.assignee} members={members} size={24} />
-                    <span>{data.assignee.name}</span>
+                    <Avatar name={data.reporter.name} person={data.reporter} members={members} size={24} />
+                    <span>{data.reporter.name}</span>
                   </span>
                 </div>
               )}
@@ -3642,7 +3690,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
       if (!isSignal) setRefresh((r) => r + 1); // re-fetch the investigation page
       toast("Signal removed from the initiative.");
     } catch (e) {
-      toast(e.message || "Could not delete", { tone: "error" });
+      toast(e.message || "Could not delete", { type: "error" });
     } finally {
       setBusyDel(null);
     }

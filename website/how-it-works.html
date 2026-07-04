@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Atmos works — from connection to shipped outcome</title>
+<meta name="description" content="The end-to-end journey: connect your 18 tools, watch the company brain build itself, ask why in plain language, turn the finding into an initiative, let evidence travel on its own, and ship a proven, measured outcome.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;420;480;520;560;600;640;680;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============================ NAV ============================ -->
+<header class="nav" id="nav">
+  <div class="nav__inner">
+    <a class="nav__brand" href="index.html"><span class="brand-mark"></span>Atmos</a>
+    <nav class="nav__links">
+      <a class="nav__link is-active" href="how-it-works.html">How it works</a>
+      <a class="nav__link" href="initiatives.html">Initiatives</a>
+      <a class="nav__link" href="workspace.html">Workspace</a>
+      <a class="nav__link" href="security.html">Security</a>
+      <a class="nav__link" href="pricing.html">Pricing</a>
+    </nav>
+    <div class="nav__spacer"></div>
+    <div class="nav__right">
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme" title="Toggle light / dark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="18" height="18"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2M12 19.5v2M4.5 4.5l1.4 1.4M18.1 18.1l1.4 1.4M2.5 12h2M19.5 12h2M4.5 19.5l1.4-1.4M18.1 5.9l1.4-1.4"/></svg>
+      </button>
+      <a class="btn btn--ghost btn--sm" href="#signin">Sign in</a>
+      <a class="btn btn--primary btn--sm" href="#get-started">Get started</a>
+      <button class="nav__menu-btn" onclick="toggleMenu()" aria-label="Menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" width="22" height="22"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<!-- mobile menu -->
+<div class="msheet">
+  <div class="msheet__top">
+    <a class="nav__brand" href="index.html"><span class="brand-mark"></span>Atmos</a>
+    <button class="theme-toggle" onclick="toggleMenu()" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" width="22" height="22"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <a href="how-it-works.html">How it works</a>
+  <a href="initiatives.html">Initiatives</a>
+  <a href="workspace.html">Workspace</a>
+  <a href="security.html">Security</a>
+  <a href="pricing.html">Pricing</a>
+  <a class="btn btn--primary btn--lg" href="#get-started">Get started</a>
+</div>
+
+<main>
+
+<!-- ============================ HERO ============================ -->
+<section class="hero">
+  <div class="hero__glow"></div>
+  <div class="wrap">
+    <span class="eyebrow reveal">The end-to-end journey</span>
+    <h1 class="hero__title reveal mt-3">From connection<br>to shipped outcome.</h1>
+    <p class="hero__sub reveal">Six steps take you from eighteen disconnected tools to a proven, measured result. Connect your stack, watch the brain build itself, ask why, and let one finding turn into the plan your team ships — every hop grounded, every number carrying a receipt.</p>
+    <div class="hero__cta btn-row reveal">
+      <a class="btn btn--primary btn--lg" href="#get-started">Start free</a>
+      <a class="btn btn--ghost btn--lg" href="#investigate">Jump to the investigation&nbsp;→</a>
+    </div>
+    <p class="hero__note reveal">Connect · Resolve · Ask why · Initiate · Route · Ship &amp; measure</p>
+
+    <div class="hero__viz reveal">
+      <div class="viz viz--wide"><span class="viz__label">visual: the full journey as one horizontal track — Connect → Brain → Investigate → Initiative → Travel → Measure</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ STEP 01 — CONNECT ============================ -->
+<section class="section">
+  <div class="wrap">
+    <div class="split">
+      <div class="split__copy reveal">
+        <span class="eyebrow">Step 01 · Connect</span>
+        <h2 class="h1 balance">Plug in your eighteen tools.</h2>
+        <p class="lede">Atmos connects to the SaaS your product already runs on through an Airbyte-grade lifecycle: connect, test the credentials against the live API, choose exactly the fields you sync, then pull. A tool is connected once — that connection is shared across every workspace you own.</p>
+        <ul class="feature-list">
+          <li><span class="fl__tick">✓</span><span><b>Connect &amp; test</b> — a data-driven credentials form, then one real authenticated call to confirm the tool answers before you sync a byte.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Field selector</b> — a recursive tri-state field tree with fill-rate bars and ID / cursor / doc badges. Pick precisely the fields that matter; nothing else comes across.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Sync, disconnect, purge</b> — full lifecycle control. Disconnect keeps your data; purge forgets it in both databases, cleanly.</span></li>
+        </ul>
+        <div class="mt-4"><a class="link-arrow" href="integrations.html">See all 18 integrations</a></div>
+      </div>
+      <div class="split__media reveal">
+        <div class="viz viz--tall"><span class="viz__label">visual: the Connect &amp; Sync catalog → a detail panel → the recursive field-selection tree with fill-rate bars</span></div>
+      </div>
+    </div>
+
+    <div class="grid grid--3 mt-5">
+      <div class="card reveal">
+        <div class="card__kicker">One connection</div>
+        <div class="card__title" style="font-size:var(--t-h3)">Connect once, everywhere</div>
+        <p class="card__body">Integrations are the one thing shared across workspaces. Connect Stripe in one, and it shows connected in all of them — no re-authenticating per project.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card__kicker">Only what you choose</div>
+        <div class="card__title" style="font-size:var(--t-h3)">Sync exactly the fields</div>
+        <p class="card__body">The field tree merges what's really in your payloads with the curated schema. Documented-but-unseen fields are flagged, so you always know what you're pulling.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card__kicker">Nothing mutated</div>
+        <div class="card__title" style="font-size:var(--t-h3)">Raw payloads preserved</div>
+        <p class="card__body">The original record is stored untouched. Every later step — dedup, resolution, the graph — is traceable straight back to the raw payload it came from.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ STEP 02 — THE BRAIN BUILDS ITSELF ============================ -->
+<section class="section section--tint">
+  <div class="wrap">
+    <div class="split split--reverse">
+      <div class="split__copy reveal">
+        <span class="eyebrow">Step 02 · The brain builds itself</span>
+        <h2 class="h1 balance">Raw records become one graph.</h2>
+        <p class="lede">You don't build the graph — the pipeline does. Every synced record is cleaned and deduplicated into a Signal. Cross-tool entity resolution collapses the same customer, version, or service into one node. Topics self-organize into an umbrella → subtopic hierarchy. The result is a single, provenance-locked knowledge graph.</p>
+        <ul class="feature-list">
+          <li><span class="fl__tick">✓</span><span><b>Signals</b> — every record from every tool, deduplicated into one clean, traceable unit of evidence.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Entities</b> — "Acme Corp" in Stripe and "acme.com" in Zendesk resolve to a single node. This is the cross-tool glue.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Topics</b> — the graph discovers what belongs together — no rules typed, no folders drawn.</span></li>
+        </ul>
+        <div class="mt-4"><a class="link-arrow" href="brain.html">Go deeper on the brain</a></div>
+      </div>
+      <div class="split__media reveal">
+        <div class="viz viz--tall"><span class="viz__label">visual: raw payloads flowing → Signals → resolved Entities → self-organizing Topic hierarchy</span></div>
+      </div>
+    </div>
+
+    <div class="flow">
+      <div class="flow__row reveal">
+        <div class="flow__node"><span class="fn-k">Ingest</span><span class="fn-t">A raw payload</span><span class="fn-d">The record as the tool sent it — stored, never mutated.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Clean</span><span class="fn-t">A Signal</span><span class="fn-d">Deduplicated, normalized, and routed — the atomic unit of evidence.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Resolve</span><span class="fn-t">An Entity + a Topic</span><span class="fn-d">Same thing appears once; related signals cluster together.</span></div>
+      </div>
+    </div>
+
+    <p class="body mt-4 reveal" style="max-width:64ch"><span class="mono accent-txt">◇</span> Explore it yourself in the <b class="strong">Graph Explorer</b> — a dark/light force-directed view colored by entity type and integration, with click-to-inspect detail, or in <b class="strong">Data</b>, a full-width browser over every node with search, facets, and a row-detail drawer.</p>
+  </div>
+</section>
+
+<!-- ============================ STEP 03 — ASK WHY (INVESTIGATE) ============================ -->
+<section class="section section--ink" id="investigate">
+  <div class="wrap">
+    <div class="sec-head center reveal" style="margin-inline:auto">
+      <span class="eyebrow">Step 03 · Ask why</span>
+      <h2 class="display mt-3 balance">Ask a question.<br>Watch it investigate.</h2>
+      <p class="lede mt-3 balance" style="margin-inline:auto">Type "why are checkouts dropping?" in plain language. The Investigator decomposes the question, scopes to the right part of the graph, recalls the connected evidence, weighs competing theories through a deterministic jury, debates them, and synthesizes a cited case file — streaming its reasoning live the whole way.</p>
+    </div>
+
+    <div class="phase-track reveal">
+      <span class="pt pt--on">Decompose</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Scope</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Recall</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Jury</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Debate</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Synthesize</span>
+    </div>
+
+    <div class="split mt-5">
+      <div class="split__copy reveal">
+        <h3 class="h2 balance">Four lanes, one entry point.</h3>
+        <p class="lede mt-3">You just ask. Atmos routes the question to the right lane — a deep investigation, a fast number, a live external fact, or a multi-tool agent that chains them all in one turn.</p>
+        <div class="lanes">
+          <div class="lane"><span class="lane__mark">?</span><div><div class="lane__t">Deep investigation</div><div class="lane__d">The full R0→R11 root-cause pipeline, streamed as a live reasoning timeline.</div></div></div>
+          <div class="lane"><span class="lane__mark">#</span><div><div class="lane__t">Data lookup</div><div class="lane__d">A fresh number or slice — every count carrying its exact filter recipe.</div></div></div>
+          <div class="lane"><span class="lane__mark">↗</span><div><div class="lane__t">Web search</div><div class="lane__d">Current external facts with ranked sources and inline citations.</div></div></div>
+          <div class="lane"><span class="lane__mark">◇</span><div><div class="lane__t">Agentic</div><div class="lane__d">Chains graph, web, and visualization tools in a single turn.</div></div></div>
+        </div>
+        <div class="mt-4"><a class="link-arrow" href="investigator.html">Inside an investigation</a></div>
+      </div>
+      <div class="split__media reveal">
+        <div class="viz viz--tall"><span class="viz__label">visual: the live reasoning timeline building stage by stage, then the cited root-cause case file</span></div>
+      </div>
+    </div>
+
+    <div class="split mt-5">
+      <div class="split__media reveal">
+        <div class="receipt">
+<span class="rc-line"><span class="rc-k">question </span> <span class="rc-v">why are checkouts dropping?</span></span>
+<span class="rc-line"><span class="rc-k">root cause</span> <span class="rc-v">v2.2.1v · PromoValidationError</span></span>
+<span class="rc-line"><span class="rc-k">measured </span> <span class="rc-acc">56</span> failed promo events <span class="rc-k">(sentry)</span></span>
+<span class="rc-line"><span class="rc-k">metric   </span> conversion / (conversion + checkout_failed)</span>
+<span class="rc-line"><span class="rc-k">value    </span> <span class="rc-acc">65.1%</span>  <span class="rc-k">window</span> Apr 1 – May 31</span>
+<span class="rc-line"><span class="rc-k">confidence</span> <span class="rc-v">medium</span> <span class="rc-k">(NLI-gated, stable run-to-run)</span></span>
+<span class="rc-line"><span class="rc-k">grounded </span> <span class="rc-ok">✓ every number returns its recipe</span></span>
+        </div>
+      </div>
+      <div class="split__copy reveal">
+        <h3 class="h2 balance">Every number carries a receipt.</h3>
+        <p class="lede mt-3">The case file cites its evidence with source spans. It reports measured impact and derives a North-Star metric at the moment it finds the cause — complete with the formula and the events that fed it. Causality is computed fresh at query time, never stored as fact.</p>
+        <ul class="feature-list">
+          <li><span class="fl__tick">✓</span><span><b>It shows its work</b> — every count comes with the exact filter, the query, and a sample of matched rows.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Confidence is honest</b> — an NLI gate caps a causal claim unless the text verbatim entails it. No run-to-run flip.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>It says "I don't know"</b> — zero grounded evidence returns an honest "I have no evidence," never a fabrication.</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ STEP 04 — THE FINDING BECOMES AN INITIATIVE ============================ -->
+<section class="section">
+  <div class="wrap">
+    <div class="split">
+      <div class="split__copy reveal">
+        <span class="eyebrow">Step 04 · The finding becomes an initiative</span>
+        <h2 class="h1 balance">One click turns the answer into a plan.</h2>
+        <p class="lede">A finding shouldn't die in a chat window. Click "Generate initiative" and the case file becomes a structured initiative with a Jira-style ID <span class="id-chip">IN-n</span>, entering at Identify — seeded entirely from the real root cause, hypotheses, signals, and derived metric. Nothing is re-entered by hand.</p>
+        <ul class="feature-list">
+          <li><span class="fl__tick">✓</span><span><b>Seeded from real output</b> — problem statement, signal clusters, default solutions, and the tracking metric all come straight from the grounded investigation.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Human-readable IDs everywhere</b> — hypotheses <span class="id-chip">IN-n-H1</span>, solutions <span class="id-chip">IN-n-S1</span>, tasks <span class="id-chip">IN-n-T1</span>.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Refreshes, never duplicates</b> — re-run it on the same thread and the signals update in place.</span></li>
+        </ul>
+      </div>
+      <div class="split__media reveal">
+        <div class="viz viz--tall"><span class="viz__label">visual: the case file collapsing into a structured IN-n initiative card, opened at the Identify phase</span></div>
+      </div>
+    </div>
+
+    <div class="sec-head center reveal mt-5" style="margin-inline:auto">
+      <h3 class="h2 balance">The five-phase spine</h3>
+      <p class="lede mt-3 balance" style="margin-inline:auto">Every initiative moves through five phases, carrying its evidence the whole way.</p>
+    </div>
+
+    <div class="phase-track reveal">
+      <span class="pt pt--on">Identify</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Validate</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Decide</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Act</span><span class="pt-arrow">→</span>
+      <span class="pt pt--on">Measure</span>
+    </div>
+
+    <div class="phases">
+      <div class="phase reveal">
+        <div class="phase__num">01</div>
+        <div class="phase__name">Identify</div>
+        <div class="phase__q">What's happening?</div>
+        <ul class="phase__list">
+          <li>A written <b>problem statement</b></li>
+          <li><b>Signal clusters</b> — related vs. noise</li>
+          <li>The <b>source mix</b> by tool</li>
+        </ul>
+      </div>
+      <div class="phase reveal">
+        <div class="phase__num">02</div>
+        <div class="phase__name">Validate</div>
+        <div class="phase__q">Is the diagnosis sound?</div>
+        <ul class="phase__list">
+          <li>Confidence-scored <b>hypotheses</b></li>
+          <li>A <b>correlation ledger</b></li>
+          <li>The candidate <b>metric</b>, with math</li>
+        </ul>
+      </div>
+      <div class="phase reveal">
+        <div class="phase__num">03</div>
+        <div class="phase__name">Decide</div>
+        <div class="phase__q">What's the fix?</div>
+        <ul class="phase__list">
+          <li>AI-drafted &amp; <b>signal-born solutions</b></li>
+          <li>Evidence: <b>supports</b> or <b>contradicts</b></li>
+          <li>You pick the <b>current solution</b></li>
+        </ul>
+      </div>
+      <div class="phase reveal">
+        <div class="phase__num">04</div>
+        <div class="phase__name">Act</div>
+        <div class="phase__q">Who builds it, and when?</div>
+        <ul class="phase__list">
+          <li>An auto-decomposed <b>task board</b></li>
+          <li>A <b>Gantt engine</b> that schedules</li>
+          <li>Tasks self-advance from git</li>
+        </ul>
+      </div>
+      <div class="phase reveal">
+        <div class="phase__num">05</div>
+        <div class="phase__name">Measure</div>
+        <div class="phase__q">Did it work?</div>
+        <ul class="phase__list">
+          <li>The metric <b>locked as baseline</b></li>
+          <li><b>Snapshots</b> replay the recipe</li>
+          <li>Shipped, rolled back, or tracking</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="center mt-5 reveal">
+      <a class="btn btn--primary btn--lg" href="initiatives.html">The five phases in depth&nbsp;→</a>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ STEP 05 — EVIDENCE TRAVELS ============================ -->
+<section class="section section--tint" id="travel">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">Step 05 · Evidence travels</span>
+      <h2 class="display mt-3 balance">Work made anywhere<br>routes to the right initiative.</h2>
+      <p class="lede">The magic isn't any one tool — it's that a page, a message, or a transcript flows into the initiative it belongs to, already correlated and classified. Nobody re-enters anything.</p>
+    </div>
+
+    <div class="flow">
+      <div class="flow__row reveal">
+        <div class="flow__node"><span class="fn-k">Source</span><span class="fn-t">A page in Pages</span><span class="fn-d">You tag it to an initiative.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Becomes</span><span class="fn-t">A scored signal</span><span class="fn-d">Correlated against the problem, classified solution / statement / noise.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Lands in</span><span class="fn-t">Validate <span class="id-chip">Correlations</span></span><span class="badge-built badge-built--yes flow__badge mt-1">Built</span></div>
+      </div>
+
+      <div class="flow__row reveal">
+        <div class="flow__node"><span class="fn-k">Source</span><span class="fn-t">A Live Chat message</span><span class="fn-d">You mention an initiative.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Becomes</span><span class="fn-t">A chat signal</span><span class="fn-d">Read, correlated and classified — with the author captured.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Lands in</span><span class="fn-t">Validate <span class="id-chip">evidence</span></span><span class="badge-built badge-built--yes flow__badge mt-1">Built</span></div>
+      </div>
+
+      <div class="flow__row reveal">
+        <div class="flow__node"><span class="fn-k">Source</span><span class="fn-t">A meeting transcript</span><span class="fn-d">The meeting is linked to an initiative and ends.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Becomes</span><span class="fn-t">A transcript signal + summary page</span><span class="fn-d">Speaker-labeled, correlated, with decisions and action items.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Lands in</span><span class="fn-t">Validate + Pages</span><span class="badge-built badge-built--yes flow__badge mt-1">Built</span></div>
+      </div>
+
+      <div class="flow__row reveal">
+        <div class="flow__node"><span class="fn-k">Source</span><span class="fn-t">A solution — proposed in a meeting, message, or doc</span><span class="fn-d">The signal's text proposes a fix.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Becomes</span><span class="fn-t">A signal-born solution</span><span class="fn-d">Linked to its source, attached as supporting or contradicting evidence.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Lands in</span><span class="fn-t">Decide + hypothesis ledger</span><span class="badge-built badge-built--yes flow__badge mt-1">Built</span></div>
+      </div>
+
+      <div class="flow__row reveal">
+        <div class="flow__node"><span class="fn-k">Source</span><span class="fn-t">A finished investigation</span><span class="fn-d">You click "Generate initiative."</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Becomes</span><span class="fn-t">A new initiative <span class="id-chip">IN-n</span></span><span class="fn-d">Seeded from the real root cause, hypotheses, signals and metric.</span></div>
+        <div class="flow__arrow">→</div>
+        <div class="flow__node"><span class="fn-k">Enters at</span><span class="fn-t">Identify</span><span class="badge-built badge-built--yes flow__badge mt-1">Built</span></div>
+      </div>
+    </div>
+
+    <p class="body mt-4 reveal" style="max-width:62ch"><span class="mono" style="color:var(--warn)">Note ·</span> When a meeting is tagged to an initiative, Atmos surfaces its reporter and owner so you can bring them in. Auto-invite of the initiative owner is on the roadmap; today it's one manual add.</p>
+  </div>
+</section>
+
+<!-- ============================ STEP 06 — SHIP & MEASURE ============================ -->
+<section class="section">
+  <div class="wrap">
+    <div class="split split--reverse">
+      <div class="split__copy reveal">
+        <span class="eyebrow">Step 06 · Ship &amp; measure</span>
+        <h2 class="h1 balance">Ship the fix. Prove it worked.</h2>
+        <p class="lede">The chosen solution decomposes into tasks on an Act board, scheduled by a Gantt engine that respects capacity and dependencies. Tasks close — technical ones self-advance from git signals. Then the North-Star metric locks as an immutable baseline and grows in Measure. When it's proven, it rolls up into Launches as an outcome you can show.</p>
+        <ul class="feature-list">
+          <li><span class="fl__tick">1</span><span><b>Act</b> — the solution becomes a typed task board with a scheduling engine; work moves, blockers resolve.</span></li>
+          <li><span class="fl__tick">2</span><span><b>Measure</b> — the metric's definition and its investigation-time value freeze as a baseline; snapshots replay the exact recipe over fresh windows.</span></li>
+          <li><span class="fl__tick">3</span><span><b>Launches</b> — every tracked metric aggregates into an outcomes view: improving, regressing, or awaiting, with breakdowns by owner, impact, and product.</span></li>
+        </ul>
+        <div class="mt-4"><a class="link-arrow" href="reports.html">See reports &amp; launches</a></div>
+      </div>
+      <div class="split__media reveal">
+        <div class="viz viz--tall"><span class="viz__label">visual: task board → the metric locking as a baseline → its growth sparkline → the Launches outcomes view</span></div>
+      </div>
+    </div>
+
+    <div class="callout mt-5 reveal">
+      This is the whole loop. An investigation opens an initiative; docs, chats, and meetings feed it evidence; solutions decompose into tasks; tasks close and a metric locks; the metric flows to Launches as a proven outcome — and the initiative reads as one Living Report the entire time.
+      <cite>The through-line — from "why is this happening" to "here's what shipped."</cite>
+    </div>
+
+    <div class="btn-row mt-4 reveal">
+      <a class="btn btn--ink" href="reports.html">Inside the Living Report</a>
+    </div>
+
+    <p class="body mt-3 reveal" style="max-width:60ch"><span class="mono" style="color:var(--warn)">Note ·</span> <b class="strong">Reports</b> — consulting-grade views synthesized from an initiative or framed as a fresh question — has its UI built today; the backend wiring is a next step.</p>
+  </div>
+</section>
+
+<!-- ============================ FINAL CTA ============================ -->
+<section class="section cta-band" id="get-started">
+  <div class="wrap center">
+    <span class="eyebrow reveal">Get started</span>
+    <h2 class="display mt-3 reveal balance">Connect one tool.<br>Ask your first "why."</h2>
+    <p class="lede mt-3 reveal" style="margin-inline:auto">Walk the whole journey — see the graph build, run an investigation, and turn the answer into an initiative — in a single afternoon.</p>
+    <div class="btn-row mt-4 reveal">
+      <a class="btn btn--primary btn--lg" href="#signup">Start free</a>
+      <a class="btn btn--ghost btn--lg" href="#demo">Book a walkthrough</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- ============================ FOOTER ============================ -->
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer__grid">
+      <div class="footer__brand">
+        <a class="nav__brand" href="index.html"><span class="brand-mark"></span>Atmos</a>
+        <p class="footer__tag">The company brain for product teams. Ask why, get a cited answer, and ship the fix.</p>
+      </div>
+      <div class="footer__col">
+        <h4>Product</h4>
+        <a href="how-it-works.html">How it works</a>
+        <a href="initiatives.html">Initiatives</a>
+        <a href="workspace.html">Workspace</a>
+        <a href="reports.html">Reports &amp; Launches</a>
+        <a href="integrations.html">Integrations</a>
+      </div>
+      <div class="footer__col">
+        <h4>Platform</h4>
+        <a href="security.html">Security</a>
+        <a href="security.html#provenance">Trust &amp; provenance</a>
+        <a href="pricing.html">Pricing</a>
+        <a href="#status">Status</a>
+      </div>
+      <div class="footer__col">
+        <h4>Company</h4>
+        <a href="#about">About</a>
+        <a href="#careers">Careers</a>
+        <a href="#blog">Blog</a>
+        <a href="#contact">Contact</a>
+      </div>
+      <div class="footer__col">
+        <h4>Get started</h4>
+        <a href="#signup">Start free</a>
+        <a href="#demo">Book a demo</a>
+        <a href="#signin">Sign in</a>
+      </div>
+    </div>
+    <div class="footer__bar">
+      <span>© 2026 Atmos. All rights reserved.</span>
+      <span class="mono">Grounded in your data · Nothing invented</span>
+    </div>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>

@@ -2240,6 +2240,27 @@ html[data-theme="dark"] .iv-pill--rose {
     color: var(--a2-text3);
 }
 .iv-ms-owner-n { font-size: var(--a2-t-sm); color: var(--a2-text); font-weight: 500; }
+/* clickable Owner chip in the detail header (owner/reporter/admin can change the owner) */
+button.iv-ms-owner--btn {
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--a2-r-sm, 6px);
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+    gap: 7px;
+}
+button.iv-ms-owner--btn:hover {
+    border-color: var(--a2-line, var(--line));
+    background: color-mix(in oklab, var(--a2-canvas, var(--canvas)), var(--a2-text, var(--ink)) 5%);
+}
+button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent)); }
+/* identity-confirmation modal body (avatar + who + note) */
+.iv-idconfirm { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 4px 0 2px; }
+.iv-idconfirm-who { display: flex; flex-direction: column; gap: 2px; }
+.iv-idconfirm-name { font-size: var(--a2-t-lg, 17px); font-weight: 650; color: var(--a2-text, var(--ink)); }
+.iv-idconfirm-email { font-size: var(--a2-t-sm, 13px); color: var(--a2-text3, var(--ink-3)); font-family: var(--a2-mono, var(--font-mono)); }
+.iv-idconfirm-note { font-size: var(--a2-t-sm, 13px); color: var(--a2-text2, var(--ink-2)); line-height: 1.5; margin: 4px 0 0; max-width: 340px; }
 .iv-dh-stats { display: flex; align-items: stretch; gap: 0; flex: none; }
 .iv-dstat {
     padding: 0 18px;

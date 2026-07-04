@@ -1,99 +1,146 @@
 'use client';
-// REPORTS — downloadable cited-synthesis reports, as a flat FULL-WIDTH list of rows
-// (no subnav rail — matches atmos-react/app/(app)/reports/page.tsx exactly). A
-// right-hand .drail detail panel on row click is a kept target upgrade.
-import { useCallback, useMemo, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
+// REPORTS — the premium, downloadable Initiative Report browser. One canonical report per
+// initiative (auto-generated when the initiative is created from an investigation). This is a
+// FULL-WIDTH list of every initiative's report; a row opens the premium document reader, with
+// "Update report" (fold in the latest initiative data) and "Download PDF" (rendered fresh).
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import { toast } from '@/lib/notify';
-import { REPORTS, REPORT_AUTHORS, REPORT_TOPICS } from '@/lib/reportsData';
-import reportFixture from '../../.report-fixture.json';
+import { listInitiatives } from '@/lib/initiativesApi';
+import { getReport, regenerateReport, downloadReportPdf } from '@/lib/reportsApi';
+import ReportDocument from '@/components/reports/ReportDocument';
 import {
-  Icon, Button, IconButton, FileBadge, Avatar, Chip, Spinner, EmptyState,
-  Menu, Modal, Field, Label, Input, Select, useFileViewer,
+  Icon, Button, IconButton, FileBadge, Avatar, Chip, Spinner, EmptyState, Menu,
 } from '@/components/atmos-ui';
 
-const ReportView = dynamic(() => import('@/components/report/ReportView'), { ssr: false });
+// real confidence bands (0–100). ready ≥70, low <50.
+function confCls(pct) { return pct >= 70 ? 'ini-conf__n--ready' : pct < 50 ? 'ini-conf__n--low' : ''; }
 
-// app3 confidence bands — ready ≥7, low <5
-function confCls(c) { return c >= 7 ? 'ini-conf__n--ready' : c < 5 ? 'ini-conf__n--low' : ''; }
+const CAT_LABEL = {
+  quality: 'Quality', reliability: 'Reliability', growth: 'Growth', performance: 'Performance',
+  security: 'Security', compliance: 'Compliance', cost: 'Cost', ux: 'Experience',
+};
+const catLabel = (c) => CAT_LABEL[c] || (c ? c.charAt(0).toUpperCase() + c.slice(1) : 'General');
 
-const REPORT_CATS = REPORT_TOPICS.filter((t) => t.id !== 'all').map((t) => ({ value: t.id, label: t.label }));
-const AUTHOR_OPTIONS = Object.entries(REPORT_AUTHORS).map(([id, a]) => ({ value: id, label: a.name, avatar: a.name }));
+function whenLabel(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+  const diff = (Date.now() - d.getTime()) / 86400000;
+  if (diff < 1) return 'Today';
+  if (diff < 2) return 'Yesterday';
+  if (diff < 7) return `${Math.floor(diff)}d ago`;
+  return d.toISOString().slice(0, 10);
+}
 
 export default function ReportsPage() {
-  const openFile = useFileViewer();
-  const [selectedId, setSelectedId] = useState(null);
-  const [rows, setRows] = useState(REPORTS);
-  const [regenId, setRegenId] = useState(null);
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
   const [q, setQ] = useState('');
-  const [newOpen, setNewOpen] = useState(false);
+  const [cat, setCat] = useState('all');
+
+  const [selectedId, setSelectedId] = useState(null);
+  const [report, setReport] = useState(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [regenBusy, setRegenBusy] = useState(false);
+  const [dlBusy, setDlBusy] = useState(false);
+  const [rowRegen, setRowRegen] = useState(null);
 
   const [menuFor, setMenuFor] = useState(null);
   const menuAnchor = useRef(null);
 
+  const load = useCallback(async () => {
+    setLoading(true); setErr('');
+    try {
+      const { items: list } = await listInitiatives();
+      setItems((list || []).filter((it) => !it.archived));
+    } catch (e) {
+      setErr(e.message || 'Could not load reports');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const cats = useMemo(() => {
+    const seen = new Map();
+    items.forEach((it) => { const c = it.category || 'general'; seen.set(c, (seen.get(c) || 0) + 1); });
+    return [{ id: 'all', label: 'All reports', count: items.length },
+      ...Array.from(seen.entries()).map(([c, n]) => ({ id: c, label: catLabel(c), count: n }))];
+  }, [items]);
+
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    if (!needle) return rows;
-    return rows.filter((r) => {
-      const author = REPORT_AUTHORS[r.by]?.name || r.by;
-      return `${r.title} ${r.cat} ${author}`.toLowerCase().indexOf(needle) > -1;
+    return items.filter((it) => {
+      if (cat !== 'all' && (it.category || 'general') !== cat) return false;
+      if (!needle) return true;
+      const owner = (it.owner && it.owner.name) || '';
+      return `${it.name} ${it.human_id} ${it.category} ${owner}`.toLowerCase().indexOf(needle) > -1;
     });
-  }, [rows, q]);
+  }, [items, q, cat]);
 
-  const selected = selectedId ? rows.find((r) => r.id === selectedId) : null;
+  const openReport = useCallback(async (it) => {
+    setSelectedId(it.id); setReport(null); setReportLoading(true);
+    try {
+      const rep = await getReport(it.id);
+      setReport(rep);
+    } catch (e) {
+      toast(e.message || 'Could not open the report', { type: 'error' });
+      setSelectedId(null);
+    } finally {
+      setReportLoading(false);
+    }
+  }, []);
 
-  const regenerate = useCallback((id) => {
-    const r = rows.find((x) => x.id === id);
-    if (!r || regenId) return;
-    setRegenId(id);
-    toast(`Regenerating “${r.title}” against latest data…`);
-    setTimeout(() => {
-      setRows((prev) => prev.map((row) => {
-        if (row.id !== id) return row;
-        const conf = Math.min(9.8, Math.round((row.conf + (9 - row.conf) * 0.35) * 10) / 10);
-        toast(`“${r.title}” regenerated · confidence ${conf.toFixed(1)}/10`, { type: 'success' });
-        return { ...row, conf, when: 'Just now', fresh: true };
-      }));
-      setRegenId(null);
-    }, 1300);
-  }, [rows, regenId]);
+  const regenerate = useCallback(async (iid, fromDetail) => {
+    if (fromDetail) setRegenBusy(true); else setRowRegen(iid);
+    try {
+      const rep = await regenerateReport(iid);
+      toast('Report updated with the latest data', { type: 'success' });
+      if (selectedId === iid) setReport(rep);
+      // reflect the fresh meta + confidence in the row (confidence can shift on regenerate)
+      const m = rep.meta || {};
+      setItems((prev) => prev.map((it) => (it.id === iid
+        ? {
+            ...it, has_report: true, report_meta: m, _fresh: true,
+            confidence: m.confidence ?? it.confidence,
+            confidence_pct: typeof m.confidence_pct === 'number' ? m.confidence_pct : it.confidence_pct,
+          }
+        : it)));
+      // the "UPDATED" badge is a transient "just changed" cue — clear it after a few seconds
+      setTimeout(() => setItems((prev) => prev.map((it) => (it.id === iid ? { ...it, _fresh: false } : it))), 6000);
+    } catch (e) {
+      toast(e.message || 'Could not update the report', { type: 'error' });
+    } finally {
+      if (fromDetail) setRegenBusy(false); else setRowRegen(null);
+    }
+  }, [selectedId]);
 
-  const onDownload = (r) => toast(`Downloading ${r.title}.pdf`, { type: 'success' });
+  const download = useCallback(async (it) => {
+    setDlBusy(true);
+    toast('Rendering the PDF…');
+    try {
+      const meta = (it.report_meta) || {};
+      const fname = `${meta.human_id || it.human_id || 'report'}-report.pdf`;
+      await downloadReportPdf(it.id, fname);
+      toast('PDF downloaded', { type: 'success' });
+    } catch (e) {
+      toast(e.message || 'Could not download the PDF', { type: 'error' });
+    } finally {
+      setDlBusy(false);
+    }
+  }, []);
 
-  const openReport = (r) => {
-    const author = REPORT_AUTHORS[r.by]?.name || r.by;
-    openFile({ name: `${r.title}.pdf`, ext: r.kind, size: r.size, by: author });
-  };
+  const selected = selectedId ? items.find((r) => r.id === selectedId) : null;
 
-  const deleteReport = (id) => {
-    const r = rows.find((x) => x.id === id);
-    setRows((rs) => rs.filter((x) => x.id !== id));
-    if (selectedId === id) setSelectedId(null);
-    if (r) toast(`Deleted “${r.title}”`, { type: 'error' });
-  };
-
-  /* Synthesise a brand-new report from the modal and prepend it to the list. */
-  const addReport = (title, cat, by) => {
-    const id = 'r' + (Date.now() % 100000);
-    const rec = { id, title, conf: 6.5, by, when: 'Just now', size: '—', kind: 'pdf', cat, fresh: true };
-    setRows((rs) => [rec, ...rs]);
-    setNewOpen(false);
-    toast(`Synthesising “${title}”…`, { type: 'success' });
-  };
-
-  const onNew = () => setNewOpen(true);
-
-  const rowMenu = (id) => {
-    const r = rows.find((x) => x.id === id);
-    if (!r) return [];
-    return [
-      { label: 'Open', icon: 'eye', onClick: () => openReport(r) },
-      { label: 'Download PDF', icon: 'upload', onClick: () => onDownload(r) },
-      { label: 'Regenerate from latest', icon: 'refresh', onClick: () => regenerate(r.id) },
-      { sep: true, label: '' },
-      { label: 'Delete', icon: 'trash', danger: true, onClick: () => deleteReport(r.id) },
-    ];
-  };
+  const rowMenu = (it) => [
+    { label: 'Open', icon: 'eye', onClick: () => openReport(it) },
+    { label: 'Download PDF', icon: 'upload', onClick: () => download(it) },
+    { label: 'Update from latest', icon: 'refresh', onClick: () => regenerate(it.id, false) },
+  ];
 
   return (
     <div className="view__pad view__pad--wide">
@@ -102,199 +149,168 @@ export default function ReportsPage() {
           <div className="eyebrow">SYNTHESIS</div>
           <h1>Reports</h1>
           <div className="phead__sub">
-            <span className="num">{rows.length}</span>
-            <span>reports</span>
+            <span className="num">{items.length}</span>
+            <span>report{items.length === 1 ? '' : 's'}</span>
             <span>·</span>
-            <span>cited &amp; downloadable</span>
+            <span>auto-generated from investigations · downloadable</span>
           </div>
         </div>
-        <Button variant="accent" pill icon="spark" onClick={onNew}>New report</Button>
+        {selected && (
+          <Button variant="ghost" pill icon="chevLeft" onClick={() => { setSelectedId(null); setReport(null); }}>
+            All reports
+          </Button>
+        )}
       </div>
 
-      <div className="search" style={{ width: 300, marginBottom: 12 }}>
-        <Icon name="search" size={14} />
-        <input
-          className="input"
-          placeholder="Search reports…"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-      </div>
-
-      <div className="row gap4" style={{ alignItems: 'flex-start' }}>
-        <div className="grow" style={{ minWidth: 0, display: selected ? 'none' : undefined }}>
-              {list.length === 0 ? (
-                <EmptyState icon="chart" title="No reports found">
-                  {q ? <>No reports match “{q}”.</> : 'Nothing in this topic yet — generate a new one from an investigation.'}
-                </EmptyState>
-              ) : (
-                <table className="tbl tbl--card">
-                  <thead>
-                    <tr>
-                      <th>Report</th>
-                      <th>Confidence</th>
-                      <th>Author</th>
-                      <th>Generated</th>
-                      <th className="td-right">Size</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((r) => {
-                      const author = REPORT_AUTHORS[r.by] || { name: r.by };
-                      const busy = regenId === r.id;
-                      return (
-                        <tr
-                          key={r.id}
-                          className={selectedId === r.id ? 'tbl__row--active' : ''}
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => setSelectedId(r.id)}
-                        >
-                          <td>
-                            <div className="row gap3">
-                              <FileBadge ext={r.kind} size={30} />
-                              <div className="col">
-                                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{r.title}</span>
-                                <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>
-                                  {r.cat.toUpperCase()} · {r.kind.toUpperCase()}
-                                </span>
-                              </div>
-                            </div>
-                          </td>
-                          <td>
-                            <span className="ini-conf">
-                              <span className={`ini-conf__n ${confCls(r.conf)}`}>{r.conf.toFixed(1)}</span>
-                              <span className="faint mono" style={{ fontSize: 9 }}>R/10</span>
-                            </span>
-                          </td>
-                          <td>
-                            <span className="row gap2">
-                              <Avatar name={author.name} size="sm" />
-                              <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)' }}>{author.name.split(' ')[0]}</span>
-                            </span>
-                          </td>
-                          <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>
-                            {r.when}
-                            {r.fresh && (
-                              <> <Chip mono accent style={{ fontSize: 9, padding: '1px 5px' }}>UPDATED</Chip></>
-                            )}
-                          </td>
-                          <td className="td-right td-num muted">{r.size}</td>
-                          <td className="td-right">
-                            <div className="row gap1" style={{ justifyContent: 'flex-end' }}>
-                              <IconButton
-                                variant="ghost" size="sm"
-                                icon={busy ? <Spinner size={13} /> : 'refresh'}
-                                title={busy ? 'Regenerating…' : 'Regenerate from latest data'}
-                                disabled={busy}
-                                onClick={(e) => { e.stopPropagation(); regenerate(r.id); }}
-                              />
-                              <Button size="sm" icon="upload" onClick={(e) => { e.stopPropagation(); onDownload(r); }}>Download</Button>
-                              <IconButton
-                                variant="ghost" size="sm"
-                                icon="dots"
-                                ref={menuFor === r.id ? menuAnchor : undefined}
-                                onClick={(e) => { e.stopPropagation(); menuAnchor.current = e.currentTarget; setMenuFor(r.id); }}
-                              />
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
+      {!selected && (
+        <>
+          <div className="row gap3" style={{ alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
+            <div className="search" style={{ width: 300 }}>
+              <Icon name="search" size={14} />
+              <input className="input" placeholder="Search reports…" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
+            <div className="row gap1" style={{ flexWrap: 'wrap' }}>
+              {cats.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`chip ${cat === c.id ? 'chip--active' : ''}`}
+                  onClick={() => setCat(c.id)}
+                  style={cat === c.id ? { background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' } : undefined}
+                >
+                  {c.label} <span className="mono faint" style={{ fontSize: 9 }}>{c.count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
 
-            {selected && (
-              <div className="drail" style={{ flex: 1, minWidth: 0, position: 'static' }}>
-                <div className="drail__card">
-                  <div className="row between gap2" style={{ marginBottom: 12 }}>
-                    <Button variant="ghost" size="sm" icon="chevLeft" onClick={() => setSelectedId(null)}>All reports</Button>
-                    <div className="row gap1">
-                      <IconButton variant="ghost" size="sm" icon="refresh" title="Regenerate" onClick={() => regenerate(selected.id)} />
-                      <Button size="sm" icon="upload" onClick={() => onDownload(selected)}>Download PDF</Button>
-                    </div>
-                  </div>
-                  <h2 className="h3" style={{ marginBottom: 6 }}>{selected.title}</h2>
-                  <div className="row gap2" style={{ marginBottom: 16 }}>
-                    <Chip mono>{selected.cat}</Chip>
-                    <span className="ini-conf">
-                      <span className={`ini-conf__n ${confCls(selected.conf)}`}>{selected.conf.toFixed(1)}</span>
-                      <span className="faint mono" style={{ fontSize: 9 }}>confidence</span>
-                    </span>
-                  </div>
-                  <div className="hairline" style={{ margin: '0 0 16px' }} />
-                  <ReportView report={reportFixture} leadWithProse={false} />
-                </div>
-              </div>
-            )}
-      </div>
+          {loading ? (
+            <div className="row gap2" style={{ padding: 'var(--s-6) 0', justifyContent: 'center' }}>
+              <Spinner size={16} /> <span className="muted">Loading reports…</span>
+            </div>
+          ) : err ? (
+            <EmptyState icon="alert" title="Could not load reports">{err}</EmptyState>
+          ) : list.length === 0 ? (
+            <EmptyState icon="chart" title="No reports yet">
+              {q || cat !== 'all'
+                ? 'No reports match your filters.'
+                : 'Run an investigation in chat and generate an initiative — its report is created automatically.'}
+            </EmptyState>
+          ) : (
+            <table className="tbl tbl--card">
+              <thead>
+                <tr>
+                  <th>Report</th>
+                  <th>Confidence</th>
+                  <th>Owner</th>
+                  <th>Generated</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((it) => {
+                  const pct = it.confidence_pct || 0;
+                  const owner = (it.owner && it.owner.name) || 'Unassigned';
+                  const meta = it.report_meta || {};
+                  const busy = rowRegen === it.id;
+                  return (
+                    <tr key={it.id} style={{ cursor: 'pointer' }} onClick={() => openReport(it)}>
+                      <td>
+                        <div className="row gap3">
+                          <FileBadge ext="pdf" size={30} />
+                          <div className="col">
+                            <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{it.name}</span>
+                            <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>
+                              {it.human_id} · {catLabel(it.category).toUpperCase()}
+                              {meta.version ? ` · v${meta.version}` : ''}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="ini-conf">
+                          <span className={`ini-conf__n ${confCls(pct)}`}>{pct}</span>
+                          <span className="faint mono" style={{ fontSize: 9 }}>%</span>
+                        </span>
+                      </td>
+                      <td>
+                        <span className="row gap2">
+                          <Avatar name={owner} size="sm" />
+                          <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2, var(--ink-2))' }}>{owner.split(' ')[0]}</span>
+                        </span>
+                      </td>
+                      <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>
+                        {it.has_report ? whenLabel(meta.regenerated_at || meta.generated_at) : 'On open'}
+                        {it._fresh && <> <Chip mono accent style={{ fontSize: 9, padding: '1px 5px' }}>UPDATED</Chip></>}
+                      </td>
+                      <td className="td-right">
+                        <div className="row gap1" style={{ justifyContent: 'flex-end' }}>
+                          <IconButton
+                            variant="ghost" size="sm"
+                            icon={busy ? <Spinner size={13} /> : 'refresh'}
+                            title={busy ? 'Updating…' : 'Update from the latest data'}
+                            disabled={busy}
+                            onClick={(e) => { e.stopPropagation(); regenerate(it.id, false); }}
+                          />
+                          <Button size="sm" icon="upload" onClick={(e) => { e.stopPropagation(); download(it); }}>Download</Button>
+                          <IconButton
+                            variant="ghost" size="sm" icon="dots"
+                            onClick={(e) => { e.stopPropagation(); menuAnchor.current = e.currentTarget; setMenuFor(it.id); }}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+
+      {selected && (
+        <div className="rpt-detail">
+          <div className="row between gap2" style={{ marginBottom: 16, alignItems: 'center' }}>
+            <div className="col" style={{ minWidth: 0 }}>
+              <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{selected.human_id} · REPORT</span>
+            </div>
+            <div className="row gap1">
+              <Button
+                variant="ghost" size="sm"
+                icon={regenBusy ? <Spinner size={13} /> : 'refresh'}
+                disabled={regenBusy}
+                onClick={() => regenerate(selected.id, true)}
+              >
+                {regenBusy ? 'Updating…' : 'Update report'}
+              </Button>
+              <Button
+                variant="accent" size="sm" icon="upload"
+                disabled={dlBusy}
+                onClick={() => download(selected)}
+              >
+                {dlBusy ? 'Rendering…' : 'Download PDF'}
+              </Button>
+            </div>
+          </div>
+          {reportLoading ? (
+            <div className="row gap2" style={{ padding: 'var(--s-7) 0', justifyContent: 'center' }}>
+              <Spinner size={18} /> <span className="muted">Assembling the report…</span>
+            </div>
+          ) : report ? (
+            <ReportDocument report={report} />
+          ) : (
+            <EmptyState icon="chart" title="Report unavailable">Could not assemble this report.</EmptyState>
+          )}
+        </div>
+      )}
 
       {menuFor && (
         <Menu
           anchorRect={menuAnchor.current ? menuAnchor.current.getBoundingClientRect() : null}
-          items={rowMenu(menuFor)}
+          items={rowMenu(items.find((x) => x.id === menuFor) || {})}
           close={() => setMenuFor(null)}
         />
       )}
-
-      <NewReportModal
-        open={newOpen}
-        onClose={() => setNewOpen(false)}
-        onCreate={addReport}
-      />
     </div>
-  );
-}
-
-/* NEW REPORT — a real create modal (name, topic, author) that synthesises a fresh
-   cited report and prepends it into the list, wired to ReportsPage's addReport(). */
-function NewReportModal({ open, onClose, onCreate }) {
-  const [title, setTitle] = useState('');
-  const [cat, setCat] = useState('reliability');
-  const [by, setBy] = useState(Object.keys(REPORT_AUTHORS)[0] || 'al');
-
-  if (!open) return null;
-
-  const submit = () => {
-    onCreate(title.trim() || 'Untitled report', cat, by);
-    setTitle('');
-    setCat('reliability');
-    setBy(Object.keys(REPORT_AUTHORS)[0] || 'al');
-  };
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      eyebrow="SYNTHESIS"
-      title="New report"
-      footer={
-        <>
-          <Button pill onClick={onClose}>Cancel</Button>
-          <Button variant="accent" pill onClick={submit}>
-            <Icon name="spark" size={14} />Synthesise report
-          </Button>
-        </>
-      }
-    >
-      <div className="col gap4">
-        <Field>
-          <Label>Report title</Label>
-          <Input placeholder="e.g. Q4 checkout reliability review" value={title} onChange={(e) => setTitle(e.target.value)} />
-        </Field>
-        <div className="row gap3">
-          <Field className="grow">
-            <Label>Topic</Label>
-            <Select value={cat} onChange={setCat} options={REPORT_CATS} />
-          </Field>
-          <Field className="grow">
-            <Label>Author</Label>
-            <Select value={by} onChange={setBy} placeholder="Author" options={AUTHOR_OPTIONS} />
-          </Field>
-        </div>
-      </div>
-    </Modal>
   );
 }

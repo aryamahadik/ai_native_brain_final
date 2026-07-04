@@ -131,9 +131,6 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
   const pickAssignee = async (c) => {
     try { await api.updateTask(t.id, { assignee: person(c) }); onChanged(); } catch (e) { toast(e.message); }
   };
-  const pickReporter = async (c) => {
-    try { await api.updateTask(t.id, { reporter: person(c) }); onChanged(); } catch (e) { toast(e.message); }
-  };
   const memberItems = (currentId, onPick, withUnassigned) => [
     ...(withUnassigned ? [{ label: 'Unassigned', icon: 'user', selected: !currentId, onClick: () => onPick(null) }] : []),
     ...(members || []).map((m) => ({
@@ -142,7 +139,6 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
     })),
   ];
   const assignMenu = (el) => openMenu(el, memberItems(t.assignee?.id, pickAssignee, true), { search: true, placeholder: 'Assign to…' });
-  const reporterMenu = (el) => openMenu(el, memberItems(t.reporter?.id, pickReporter, false), { search: true, placeholder: 'Reporter…' });
 
   /* ---- rail menus ----------------------------------------------------------- */
   const stageMenu = (el) =>
@@ -341,14 +337,11 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
               </button>
             } />
 
-            {/* Reporter — editable searchable member dropdown (defaults to the creator) */}
+            {/* Reporter — FIXED (the creator); read-only. The reporter assigns the per-task Assignee above. */}
             <Prop icon="edit" label="Reporter" value={
-              <button className="tkt-edit" onClick={(e) => reporterMenu(e.currentTarget)}>
-                {t.reporter?.id || t.reporter?.name
-                  ? <><ActAvatar person={t.reporter} size={18} /> <span>{(t.reporter.name || '').split(' ')[0]}</span></>
-                  : <span className="faint">Unassigned</span>}
-                <Icon name="chevDown" size={11} />
-              </button>
+              t.reporter?.id || t.reporter?.name
+                ? <span className="row gap2"><ActAvatar person={t.reporter} size={18} /> <span>{(t.reporter.name || '').split(' ')[0]}</span></span>
+                : <span className="faint">—</span>
             } />
 
             {/* Workflow · type — read-only (fixed on this board) */}

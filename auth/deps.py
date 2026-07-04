@@ -97,6 +97,11 @@ def _public_user(user):
         "auth_provider": user.get("auth_provider") or ("password" if user.get("password_hash") else None),
         "created_at": user.get("created_at"),
         "last_login_at": user.get("last_login_at"),
+        # platform-admin identity (drives in-app god-mode + admin UI). Rides on the ctx user via the
+        # AuthMiddleware → active_user() → _me(), so any endpoint can check iam.core.is_platform_admin(_me())
+        # with NO extra query. Only super_admin gets DATA god-mode (decided in iam.core).
+        "is_admin": bool(user.get("is_admin")),
+        "admin_role": user.get("admin_role") or None,
     }
 
 

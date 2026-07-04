@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing — start free, scale by seats and data</title>
+<meta name="description" content="Start free, then scale by seats, connected integrations, signals and storage. Four tiers from Free to Enterprise — connect a tool once and share it across every workspace, with your data isolated per-workspace and every number carrying a receipt.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;420;480;520;560;600;640;680;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============================ NAV ============================ -->
+<header class="nav" id="nav">
+  <div class="nav__inner">
+    <a class="nav__brand" href="index.html"><span class="brand-mark"></span>Atmos</a>
+    <nav class="nav__links">
+      <a class="nav__link" href="how-it-works.html">How it works</a>
+      <a class="nav__link" href="initiatives.html">Initiatives</a>
+      <a class="nav__link" href="workspace.html">Workspace</a>
+      <a class="nav__link" href="security.html">Security</a>
+      <a class="nav__link is-active" href="pricing.html">Pricing</a>
+    </nav>
+    <div class="nav__spacer"></div>
+    <div class="nav__right">
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme" title="Toggle light / dark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="18" height="18"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2M12 19.5v2M4.5 4.5l1.4 1.4M18.1 18.1l1.4 1.4M2.5 12h2M19.5 12h2M4.5 19.5l1.4-1.4M18.1 5.9l1.4-1.4"/></svg>
+      </button>
+      <a class="btn btn--ghost btn--sm" href="#signin">Sign in</a>
+      <a class="btn btn--primary btn--sm" href="#get-started">Get started</a>
+      <button class="nav__menu-btn" onclick="toggleMenu()" aria-label="Menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" width="22" height="22"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<!-- mobile menu -->
+<div class="msheet">
+  <div class="msheet__top">
+    <a class="nav__brand" href="index.html"><span class="brand-mark"></span>Atmos</a>
+    <button class="theme-toggle" onclick="toggleMenu()" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" width="22" height="22"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <a href="how-it-works.html">How it works</a>
+  <a href="initiatives.html">Initiatives</a>
+  <a href="workspace.html">Workspace</a>
+  <a href="security.html">Security</a>
+  <a href="pricing.html">Pricing</a>
+  <a class="btn btn--primary btn--lg" href="#get-started">Get started</a>
+</div>
+
+<main>
+
+<!-- ============================ HERO ============================ -->
+<section class="hero">
+  <div class="hero__glow"></div>
+  <div class="wrap">
+    <span class="eyebrow reveal">Pricing</span>
+    <h1 class="hero__title reveal mt-3">Start free.<br>Scale when it's working.</h1>
+    <p class="hero__sub reveal">Begin on one workspace with a couple of tools connected and your first investigation running. Grow as your team, your integrations, and your signal volume grow — you only ever pay for what you use.</p>
+    <div class="hero__cta btn-row reveal">
+      <a class="btn btn--primary btn--lg" href="#tiers">See the plans</a>
+      <a class="btn btn--ghost btn--lg" href="how-it-works.html">See how it works&nbsp;→</a>
+    </div>
+    <p class="hero__note reveal">No credit card to start · Metered by seats, integrations, signals &amp; storage · Every number carries a receipt</p>
+  </div>
+</section>
+
+<!-- ============================ THE FOUR TIERS ============================ -->
+<section class="section" id="tiers">
+  <div class="wrap">
+    <div class="sec-head center reveal" style="margin-inline:auto">
+      <span class="eyebrow">Four tiers</span>
+      <h2 class="display mt-3 balance">Pick where you are today.</h2>
+      <p class="lede mt-3 balance" style="margin-inline:auto">Every plan is the same product — grounded, cited, provenance-locked. Higher tiers unlock more seats, more of the 18 connectors, more signal headroom, and the parts of the suite a whole team leans on.</p>
+    </div>
+
+    <div class="grid grid--4 mt-5">
+
+      <!-- FREE -->
+      <div class="card reveal">
+        <div class="card__kicker">Free</div>
+        <div class="display" style="font-size:var(--t-h1)">$0</div>
+        <p class="card__body mt-1">To feel the loop end to end. Connect a tool, ask your first "why," see the graph build.</p>
+        <div class="btn-row mt-4"><a class="btn btn--ghost" href="#get-started">Start free</a></div>
+        <ul class="feature-list">
+          <li><span class="fl__tick">✓</span><span><b>1 workspace</b>, your own isolated pair of databases.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>2 connected integrations</b> from the 18 sources.</span></li>
+          <li><span class="fl__tick">✓</span><span>A <b>capped signal budget</b> to build the brain.</span></li>
+          <li><span class="fl__tick">✓</span><span>Core <b>Chat</b> + one <b>Deep Investigation</b> lane.</span></li>
+          <li><span class="fl__tick">✓</span><span>Community support.</span></li>
+        </ul>
+      </div>
+
+      <!-- TEAM -->
+      <div class="card reveal">
+        <div class="card__kicker">Team</div>
+        <div class="display" style="font-size:var(--t-h1)">$—<span class="muted" style="font-size:var(--t-sm);font-weight:400"> /seat/mo</span></div>
+        <p class="card__body mt-1">For a product squad running the full five-phase loop across shared docs, chat and meetings.</p>
+        <div class="btn-row mt-4"><a class="btn btn--ghost" href="#get-started">Start free</a></div>
+        <ul class="feature-list">
+          <li><span class="fl__tick">✓</span><span>Everything in Free, plus <b>more seats</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>More connected integrations</b> + higher signal limits.</span></li>
+          <li><span class="fl__tick">✓</span><span>The full <b>five-phase Initiative Engine</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Pages</b>, <b>Live Chat</b> &amp; <b>Calendar</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span>Standard support.</span></li>
+        </ul>
+      </div>
+
+      <!-- BUSINESS (most popular) -->
+      <div class="card card--hover reveal" style="border-color:var(--accent-line);box-shadow:var(--shadow-pop)">
+        <span class="pill pill--accent">Most popular</span>
+        <div class="card__kicker mt-2">Business</div>
+        <div class="display" style="font-size:var(--t-h1)">$—<span class="muted" style="font-size:var(--t-sm);font-weight:400"> /seat/mo</span></div>
+        <p class="card__body mt-1">For teams shipping and proving outcomes — every tool wired in, launches tracked, roles enforced.</p>
+        <div class="btn-row mt-4"><a class="btn btn--primary" href="#get-started">Start free</a></div>
+        <ul class="feature-list">
+          <li><span class="fl__tick">✓</span><span>Everything in Team, with <b>many seats</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>All 18 integrations</b>, higher signal &amp; storage limits.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Launches</b> + <b>Reports</b> outcome views.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Roles &amp; permissions</b> matrix.</span></li>
+          <li><span class="fl__tick">✓</span><span>Priority support.</span></li>
+        </ul>
+      </div>
+
+      <!-- ENTERPRISE -->
+      <div class="card reveal">
+        <div class="card__kicker">Enterprise</div>
+        <div class="display" style="font-size:var(--t-h1)">Custom</div>
+        <p class="card__body mt-1">For scale, procurement and security review — with the admin control center and a dedicated team.</p>
+        <div class="btn-row mt-4"><a class="btn btn--ink" href="#demo">Talk to us</a></div>
+        <ul class="feature-list">
+          <li><span class="fl__tick">✓</span><span>Everything in Business, at <b>unlimited scale</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>SSO / SAML</b> posture &amp; custom security review.</span></li>
+          <li><span class="fl__tick">✓</span><span>Separate <b>Admin Control Center</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span>Dedicated support &amp; onboarding.</span></li>
+          <li><span class="fl__tick">✓</span><span><b>Invoicing</b> &amp; custom terms.</span></li>
+        </ul>
+      </div>
+
+    </div>
+
+    <p class="body mt-4 reveal center" style="max-width:70ch;margin-inline:auto"><span class="mono muted">Note ·</span> Prices shown here are illustrative placeholders for this preview. Team, Business and Enterprise pricing is finalized on request — <a class="accent-txt" href="#demo">talk to us</a> for your exact seat, integration and signal terms.</p>
+  </div>
+</section>
+
+<!-- ============================ HOW METERING WORKS ============================ -->
+<section class="section section--tint">
+  <div class="wrap">
+    <div class="sec-head center reveal" style="margin-inline:auto">
+      <span class="eyebrow">The four dimensions</span>
+      <h2 class="display mt-3 balance">You're billed on real usage.</h2>
+      <p class="lede mt-3 balance" style="margin-inline:auto">No vanity metrics. Atmos meters exactly the four things that scale with your team — and each one is a number you can see.</p>
+    </div>
+
+    <div class="grid grid--4 mt-5">
+      <div class="card reveal">
+        <div class="card__kicker">Dimension</div>
+        <div class="card__title">Seats</div>
+        <p class="card__body">The people in your workspace — the same identity that shows across Team, Pages, Live Chat and initiatives.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card__kicker">Dimension</div>
+        <div class="card__title">Integrations</div>
+        <p class="card__body">The connected sources feeding your brain. Connect a tool once and it shows connected across every workspace.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card__kicker">Dimension</div>
+        <div class="card__title">Signals</div>
+        <p class="card__body">The clean, deduplicated records in your graph — the atomic unit of evidence an investigation reasons over.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card__kicker">Dimension</div>
+        <div class="card__title">Storage</div>
+        <p class="card__body">The virtual file registry — metadata and source pointers, never the original bytes stored inline.</p>
+      </div>
+    </div>
+
+    <div class="mt-4 reveal center"><a class="link-arrow" href="how-it-works.html">See how the brain is built</a></div>
+  </div>
+</section>
+
+<!-- ============================ WHAT'S IN EACH PLAN ============================ -->
+<section class="section">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="eyebrow">What's included</span>
+      <h2 class="display mt-3 balance">Capabilities by pillar.</h2>
+      <p class="lede">The same six pillars run through every tier. Here's where each one turns on.</p>
+    </div>
+
+    <div class="grid grid--2 mt-5">
+
+      <div class="card card--pad-lg reveal">
+        <div class="card__kicker">The Company Brain</div>
+        <ul class="feature-list" style="margin-top:14px">
+          <li><span class="fl__tick">✓</span><span>Graph Explorer, Data browser &amp; data-flow walkthrough — <b>every tier</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span>2 integrations on <span class="pill">Free</span>, more on <span class="pill">Team</span>, all 18 on <span class="pill pill--accent">Business</span> &amp; <span class="pill">Enterprise</span>.</span></li>
+        </ul>
+      </div>
+
+      <div class="card card--pad-lg reveal">
+        <div class="card__kicker">The Investigator</div>
+        <ul class="feature-list" style="margin-top:14px">
+          <li><span class="fl__tick">✓</span><span>Chat + one Deep Investigation lane — <b>every tier</b>, receipts on every count.</span></li>
+          <li><span class="fl__tick">✓</span><span>Data Lookup, Web Search &amp; Agentic lanes scale with your signal budget on <span class="pill">Team</span>+.</span></li>
+        </ul>
+      </div>
+
+      <div class="card card--pad-lg reveal">
+        <div class="card__kicker">The Initiative Engine</div>
+        <ul class="feature-list" style="margin-top:14px">
+          <li><span class="fl__tick">✓</span><span>The full five-phase loop — Identify → Validate → Decide → Act → Measure — from <span class="pill">Team</span>.</span></li>
+          <li><span class="fl__tick">✓</span><span>My Tasks, task board &amp; scheduling engine included wherever initiatives run.</span></li>
+        </ul>
+      </div>
+
+      <div class="card card--pad-lg reveal">
+        <div class="card__kicker">The Connected Workspace</div>
+        <ul class="feature-list" style="margin-top:14px">
+          <li><span class="fl__tick">✓</span><span>Pages, Live Chat, Calendar &amp; Meetings from <span class="pill">Team</span>.</span></li>
+          <li><span class="fl__tick">✓</span><span>Products, Workflows editor &amp; Storage grow with the plan.</span></li>
+        </ul>
+      </div>
+
+      <div class="card card--pad-lg reveal">
+        <div class="card__kicker">The Living Report</div>
+        <ul class="feature-list" style="margin-top:14px">
+          <li><span class="fl__tick">✓</span><span>Dashboard, Inbox &amp; Activity log — <b>every tier</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span>Launches &amp; Reports from <span class="pill pill--accent">Business</span>. <span class="badge-built badge-built--partial">Reports backend next</span></span></li>
+        </ul>
+      </div>
+
+      <div class="card card--pad-lg reveal">
+        <div class="card__kicker">Security &amp; Isolation</div>
+        <ul class="feature-list" style="margin-top:14px">
+          <li><span class="fl__tick">✓</span><span>Per-workspace isolation, Argon2id + encrypted-at-rest — <b>every tier</b>.</span></li>
+          <li><span class="fl__tick">✓</span><span>Roles &amp; permissions from <span class="pill pill--accent">Business</span>; SSO/SAML posture &amp; Admin Control Center on <span class="pill">Enterprise</span>.</span></li>
+        </ul>
+      </div>
+
+    </div>
+
+    <div class="mt-4 reveal center"><a class="link-arrow" href="security.html">Read the security posture</a></div>
+  </div>
+</section>
+
+<!-- ============================ FAQ ============================ -->
+<section class="section section--ink">
+  <div class="wrap wrap--narrow">
+    <div class="sec-head center reveal" style="margin-inline:auto">
+      <span class="eyebrow">Questions</span>
+      <h2 class="display mt-3 balance">The honest answers.</h2>
+    </div>
+
+    <div class="stack mt-5">
+
+      <div class="card reveal">
+        <div class="card__title" style="font-size:var(--t-lg)">What counts as a signal?</div>
+        <p class="card__body">A signal is one clean, deduplicated record from a connected tool — a Jira issue, a Stripe charge, a Slack message — after dedup and entity resolution. It's the atomic unit of evidence your graph and investigations reason over. Raw duplicates don't count; only the survivor does.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card__title" style="font-size:var(--t-lg)">Can I connect a tool once and use it across many workspaces?</div>
+        <p class="card__body">Yes — connections are shared. Integrations are the one thing that lives above the workspace: connect Stripe or GitHub once and it shows connected in every workspace you belong to. You don't re-authenticate the same tool per workspace.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card__title" style="font-size:var(--t-lg)">Is my data isolated between workspaces?</div>
+        <p class="card__body">Completely. Each workspace is its own pair of databases. A request can never read another workspace's data, and your membership is re-checked on every call. Chat, memory and the knowledge graph all live in the active workspace's own store.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card__title" style="font-size:var(--t-lg)">Do you train on my data? Is anything invented?</div>
+        <p class="card__body">No. Atmos stores only grounded facts — each with its source text, its confidence, and which check it passed. Causality is derived fresh at query time, never baked in. When there's no evidence, it says so. Every number returns its exact filter recipe and the query that produced it.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card__title" style="font-size:var(--t-lg)">How does billing metering work?</div>
+        <p class="card__body">You're metered on four real dimensions — <b>seats</b>, <b>connected integrations</b>, <b>signals</b>, and <b>storage</b>. Each is a number you can see in Settings → Plan &amp; usage. Higher tiers raise those limits; nothing is a mystery line item.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card__title" style="font-size:var(--t-lg)">Can I start free and upgrade later?</div>
+        <p class="card__body">Yes. Free is the full loop on one workspace with two tools and a capped signal budget — enough to connect a source, run an investigation, and turn the answer into an initiative. Upgrade when your team, your tools, or your signal volume outgrows it.</p>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ============================ FINAL CTA ============================ -->
+<section class="section cta-band" id="get-started">
+  <div class="wrap center">
+    <span class="eyebrow reveal">Get started</span>
+    <h2 class="display mt-3 reveal balance">Connect one tool.<br>Ask your first "why."</h2>
+    <p class="lede mt-3 reveal" style="margin-inline:auto">Start free today. See the graph build, run an investigation, and turn the answer into an initiative — no credit card, no commitment.</p>
+    <div class="btn-row mt-4 reveal">
+      <a class="btn btn--primary btn--lg" href="#signup">Start free</a>
+      <a class="btn btn--ghost btn--lg" href="#demo">Book a walkthrough</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- ============================ FOOTER ============================ -->
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer__grid">
+      <div class="footer__brand">
+        <a class="nav__brand" href="index.html"><span class="brand-mark"></span>Atmos</a>
+        <p class="footer__tag">The company brain for product teams. Ask why, get a cited answer, and ship the fix.</p>
+      </div>
+      <div class="footer__col">
+        <h4>Product</h4>
+        <a href="how-it-works.html">How it works</a>
+        <a href="initiatives.html">Initiatives</a>
+        <a href="workspace.html">Workspace</a>
+        <a href="reports.html">Reports &amp; Launches</a>
+        <a href="integrations.html">Integrations</a>
+      </div>
+      <div class="footer__col">
+        <h4>Platform</h4>
+        <a href="security.html">Security</a>
+        <a href="security.html#provenance">Trust &amp; provenance</a>
+        <a href="pricing.html">Pricing</a>
+        <a href="#status">Status</a>
+      </div>
+      <div class="footer__col">
+        <h4>Company</h4>
+        <a href="#about">About</a>
+        <a href="#careers">Careers</a>
+        <a href="#blog">Blog</a>
+        <a href="#contact">Contact</a>
+      </div>
+      <div class="footer__col">
+        <h4>Get started</h4>
+        <a href="#signup">Start free</a>
+        <a href="#demo">Book a demo</a>
+        <a href="#signin">Sign in</a>
+      </div>
+    </div>
+    <div class="footer__bar">
+      <span>© 2026 Atmos. All rights reserved.</span>
+      <span class="mono">Grounded in your data · Nothing invented</span>
+    </div>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>

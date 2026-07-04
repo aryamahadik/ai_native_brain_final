@@ -62,6 +62,7 @@ import products  # per-workspace Product entities (container that owns a product
 import calevents  # per-workspace Calendar events (Google-Calendar-style; NOT activity-logged by design)
 import meetings  # in-app LiveKit video meetings layered on calendar events (tokens/state/inbox/transcript)
 import initiatives  # per-workspace Initiative entities (created from a completed investigation)
+import reports as _reports  # premium persisted Initiative Report (auto-built on create; regenerable; PDF export)
 import pages as pages_store  # per-workspace user-authored Notion-like pages (block tree in ArcadeDB)
 from initiatives import source_links as _source_links  # per-integration deep links for signal rows
 
@@ -209,6 +210,8 @@ def _require_workspace_member():
         return
     if not wid or not uid:
         return
+    if _is_platform_admin():
+        return   # god-mode: a platform super-admin is never blocked by workspace membership
     try:
         from auth import store as _astore
         if not _astore.get_membership(uid, wid):
@@ -957,8 +960,8 @@ def list_cal_events_ep():
 
 
 def _meeting_initiative_gate(data):
-    """When a meeting LINKS an initiative, the initiative's assignee (else owner) is auto-added as a
-    REQUIRED guest — so "schedule requires that person" holds automatically. Returns (data, error)."""
+    """When a meeting LINKS an initiative, the initiative's OWNER is auto-added as a REQUIRED guest — so
+    "schedule requires that person" holds automatically. Returns (data, error)."""
     if not (data.get("is_meeting") and (data.get("initiative_id") or "").strip()):
         data["initiative_id"] = ""
         data["initiative_name"] = ""
@@ -971,11 +974,10 @@ def _meeting_initiative_gate(data):
     if not it:
         return data, "The selected initiative no longer exists."
     data["initiative_name"] = it.get("name") or ""
-    assignee = it.get("assignee") if isinstance(it.get("assignee"), dict) else {}
-    req_person = assignee if assignee.get("id") else (it.get("owner") if isinstance(it.get("owner"), dict) else {})
+    req_person = it.get("owner") if isinstance(it.get("owner"), dict) else {}
     ruid = str((req_person or {}).get("id") or "")
     if not ruid:
-        return data, "This initiative has no owner/assignee with an account to invite — assign it first."
+        return data, "This initiative has no owner with an account to invite — assign an owner first."
     guests = [g for g in (data.get("guests") or []) if isinstance(g, dict)]
     found = next((g for g in guests if str(g.get("user_id")) == ruid), None)
     if found:
@@ -1275,6 +1277,17 @@ def _me():
 def _my_id():
     u = _me()
     return str(u.get("id") or u.get("user_id") or "")
+
+
+def _is_platform_admin():
+    """True iff the request's caller is a platform SUPER-ADMIN → in-app data god-mode (may override any
+    owner/reporter/assignee/delete in any workspace they're acting in). Reads the enriched auth ctx (is_admin +
+    admin_role now ride on _public_user). Never raises — a missing iam module / no user → False (fail closed)."""
+    try:
+        from iam import core as _iam
+        return _iam.is_platform_admin(_me())
+    except Exception:
+        return False
 
 
 def _meeting_room(eid):
@@ -2429,7 +2442,8 @@ class InitiativeUpdate(BaseModel):
     stage: str | None = None
     archived: bool | None = None
     product_id: str | None = None   # assign/change the bound product ("" to unbind)
-    assignee: dict | None = None    # assign/reassign the person it's handed to ({} to unassign)
+    owner: dict | None = None       # REASSIGN owner (reporter-only; enforced in the endpoint + store)
+    reporter: dict | None = None    # CHANGE reporter — platform super-admin ONLY (god-mode; else rejected)
 
 
 class HypothesisAnchor(BaseModel):
@@ -2506,9 +2520,19 @@ def launches_ep():
 
 
 def _is_initiative_owner(it):
-    """True iff the signed-in user owns this initiative (the only one allowed to delete its data)."""
+    """True iff the signed-in user may manage/delete this initiative's data — a platform SUPER-ADMIN (god-mode),
+    the current OWNER (steward), OR the REPORTER (fixed creator, who can reassign ownership and never loses
+    control). Legacy docs (no reporter) fall back to owner, so this stays owner-only for pre-reporter docs."""
+    if _is_platform_admin():
+        return True
     me = _my_id()
-    return bool(me) and me == str(((it or {}).get("owner") or {}).get("id") or "")
+    if not me:
+        return True   # AUTH off / single-user / internal (no identified user) → fail OPEN, mirroring _require_perm
+    it = it or {}
+    owner_id = str((it.get("owner") or {}).get("id") or "")
+    rep = it.get("reporter") if isinstance(it.get("reporter"), dict) else (it.get("owner") or {})
+    rep_id = str((rep or {}).get("id") or "")
+    return me == owner_id or me == rep_id
 
 
 def _serve_graph_filter(it, viewer_id):
@@ -2551,7 +2575,9 @@ def get_initiative_ep(iid: str):
         return {"ok": False, "error": str(e)}
     if not it:
         return {"ok": False, "error": "not found"}
-    it["is_owner"] = _is_initiative_owner(it)   # gate the per-row delete in the cluster table (owner-only)
+    it["is_owner"] = _is_initiative_owner(it)   # gate the per-row delete in the cluster table (owner/reporter/admin)
+    it["is_admin"] = _is_platform_admin()       # god-mode: drives the admin override controls in the UI
+    # it["is_reporter"] is stamped by initiatives._shape (list + detail) → drives the owner-reassign gate
     _serve_graph_filter(it, _my_id())           # cheap read filter: drop owner-pruned + restricted-not-mine nodes
     # PURE READ: the Related/Unrelated clusters + the live graph nodes were ALL computed and persisted at
     # INGEST. We just read them. The ONLY exception is a guarded ONE-TIME backfill for LEGACY signals that
@@ -3291,6 +3317,42 @@ def _build_validate_confidence(result, ident):
 _initiative_create_lock = threading.Lock()   # serialize the one-per-investigation re-check + insert (atomic)
 
 
+def _report_autobuild(iid, result, db, initiative=None):
+    """Auto-generate the initiative's premium report when it's created: a FAST deterministic
+    build (all the initiative's data, no AI prose) synchronously so the report is immediately
+    viewable in the Reports section, then an AI executive-summary enrichment (Nemotron) in the
+    BACKGROUND. Best-effort — a report failure never blocks or breaks initiative creation.
+    `db` is the workspace DB resolved in the request context (passed to the thread explicitly).
+    Returns True iff the synchronous deterministic build produced + stored a real report."""
+    built = False
+    try:
+        _rep = _reports.build_for_initiative(iid, initiative=initiative, frozen_result=result,
+                                             target=db, with_narrative=False, store=True)
+        built = bool(_rep and (_rep.get("spec") or {}).get("sections"))
+    except Exception as e:
+        print("[reports] auto-build (sync) failed:", e)
+
+    def _enrich():
+        try:
+            _reports.build_for_initiative(iid, frozen_result=result, target=db,
+                                          with_narrative=True, store=True)
+        except Exception as e:
+            print("[reports] narrative enrich failed:", e)
+    try:
+        threading.Thread(target=_enrich, daemon=True).start()
+    except Exception as e:
+        print("[reports] enrich thread spawn failed:", e)
+    return built
+
+
+def _report_regenerate_bg(iid, db):
+    """Background report regenerate (fold in the freshly-refreshed initiative state). Best-effort."""
+    try:
+        threading.Thread(target=lambda: _reports.regenerate(iid, target=db), daemon=True).start()
+    except Exception as e:
+        print("[reports] regenerate thread spawn failed:", e)
+
+
 def _maybe_refresh_existing(existing, req):
     """Re-clicking 'Generate initiative' for a thread that ALREADY produced one → REFRESH its Identify substrate
     (re-cluster from the RELEVANT subgraph signals — fixing a stale/noisy cluster set) from the freshly-posted
@@ -3308,6 +3370,9 @@ def _maybe_refresh_existing(existing, req):
                     "confidence": _build_validate_confidence(result, ident)}
         fresh = initiatives.refresh_identify(existing.get("id"), ident, clusters, validate)
         if fresh:
+            # Re-generating an existing initiative → refresh its report too (fold in the new
+            # identify/cluster state; reuses the frozen investigation half). Background.
+            _report_regenerate_bg(existing.get("id"), _auth_ctx.active_db())
             return {"ok": True, "initiative": fresh, "refreshed": True}
     except Exception as e:
         print("refresh existing identify failed:", e)
@@ -3369,6 +3434,11 @@ def create_initiative_ep(req: InitiativeCreate):
     activity.record("initiative.created", title="Created an initiative", detail=it.get("name") or "",
                     target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "",
                     meta={"product": it.get("product_name") or "", "signals": it.get("signals")})
+    # Auto-generate the premium report (all initiative data end-to-end) — sync deterministic build
+    # so it's immediately viewable in Reports, AI narrative enrichment in the background.
+    if _report_autobuild(it.get("id"), result, _auth_ctx.active_db(), initiative=it):
+        activity.record("report.generated", title="Generated a report", detail=it.get("name") or "",
+                        target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "")
     return {"ok": True, "initiative": it}
 
 
@@ -3376,13 +3446,44 @@ def create_initiative_ep(req: InitiativeCreate):
 def update_initiative_ep(iid: str, req: InitiativeUpdate):
     _require_workspace_member()   # SEC-028: only a current workspace member may mutate initiatives
     patch = {k: v for k, v in req.dict().items() if v is not None}
+    is_admin = _is_platform_admin()   # god-mode: a platform super-admin overrides the role gates below
+    # `override` bypasses the reporter/role gate for a platform super-admin (god-mode) OR when there is NO
+    # identified user (AUTH_REQUIRED=0 / single-user dev / internal write) — mirroring _require_perm's fail-open
+    # so single-user behavior is UNCHANGED (a lone user can still (re)assign owner exactly like the old assignee).
+    override = is_admin or not _my_id()
+    # The OWNER, the REPORTER (fixed creator), or a super-admin may reassign the owner. 403 anyone else before
+    # the store sees it (the store ALSO ignores a non-privileged owner patch — defense in depth).
+    if "owner" in patch and not override:
+        cur = initiatives.get_initiative(iid)
+        try:
+            from iam import core as _iam
+            allowed = _iam.can_reassign_owner(_me(), cur)
+        except Exception:                                                # noqa: BLE001
+            rep = (cur or {}).get("reporter") if isinstance((cur or {}).get("reporter"), dict) else {}
+            rep_id = str(rep.get("id") or ((cur or {}).get("owner") or {}).get("id") or "")
+            allowed = bool(rep_id and str(_my_id()) == rep_id)
+        if not allowed:
+            return {"ok": False, "error": "Only the owner, reporter, or an admin can change the owner."}
+    # The reporter is FIXED — only a platform super-admin (or single-user override) may change it.
+    if "reporter" in patch and not override:
+        return {"ok": False, "error": "The reporter is fixed and cannot be changed."}
     try:
-        it = initiatives.update_initiative(iid, patch)
+        it = initiatives.update_initiative(iid, patch, override=override)   # override lets god-mode/single-user set owner/reporter
     except Exception as e:
         print("update_initiative failed:", e)
         return {"ok": False, "error": str(e)}
     if not it:
         return {"ok": False, "error": "not found"}
+    for _field in ("owner", "reporter"):
+        if _field in patch:
+            try:
+                activity.record(f"initiative.{_field}_reassigned",
+                                title=f"{'Changed' if _field == 'reporter' else 'Reassigned'} initiative {_field}",
+                                detail=(patch.get(_field) or {}).get("name") or "",
+                                target_type="initiative", target_id=iid, target_label=it.get("name") or "",
+                                meta={"by_admin": bool(is_admin)})
+            except Exception:                                            # noqa: BLE001
+                pass
     return {"ok": True, "initiative": it}
 
 
@@ -3390,11 +3491,16 @@ def update_initiative_ep(iid: str, req: InitiativeUpdate):
 def delete_initiative_ep(iid: str):
     _require_workspace_member()   # SEC-028: only a current workspace member may delete initiatives
     label = ""
+    existing = None
     try:
         existing = initiatives.get_initiative(iid)
         label = (existing or {}).get("name", "") or ""
     except Exception:
         pass
+    # Deleting an initiative is destructive → only its OWNER, its REPORTER, or a platform super-admin may do it
+    # (was any workspace member). _is_initiative_owner already folds in owner-or-reporter + god-mode.
+    if existing is not None and not _is_initiative_owner(existing):
+        return {"ok": False, "error": "Only the initiative owner or reporter can delete it."}
     try:
         initiatives.delete_initiative(iid)
     except Exception as e:
@@ -3413,6 +3519,80 @@ def delete_initiative_ep(iid: str):
     activity.record("initiative.deleted", title="Deleted an initiative", detail=label,
                     target_type="initiative", target_id=iid, target_label=label)
     return {"ok": True}
+
+
+# ── Reports: the premium persisted Initiative Report (auto-built on create; regenerable; PDF) ──
+# ONE canonical, regenerable report per initiative (stored on the initiative doc). GET returns it
+# (building lazily if a legacy initiative never had one); regenerate folds in the CURRENT live
+# state (solution/statement clusters, hypotheses, evidence, measure readings); pdf renders it.
+@app.get("/api/initiatives/{iid}/report")
+def get_initiative_report_ep(iid: str):
+    _require_workspace_member()   # SEC: only a current workspace member may read a report
+    try:
+        rep = _reports.ensure_report(iid, target=_auth_ctx.active_db())
+    except Exception as e:
+        print("get_report failed:", e)
+        return {"ok": False, "error": str(e)}
+    if rep is None:
+        return {"ok": False, "error": "not found"}
+    return {"ok": True, "report": rep}
+
+
+@app.post("/api/initiatives/{iid}/report/regenerate")
+def regenerate_initiative_report_ep(iid: str):
+    """"Update report" — rebuild the LIVE initiative sections from the current doc state and
+    re-run the AI narrative, reusing the frozen investigation half. Returns the fresh report."""
+    _require_workspace_member()
+    try:
+        rep = _reports.regenerate(iid, target=_auth_ctx.active_db(), with_narrative=True)
+    except Exception as e:
+        print("regenerate_report failed:", e)
+        return {"ok": False, "error": str(e)}
+    if rep is None:
+        return {"ok": False, "error": "not found"}
+    _meta = rep.get("meta") or {}
+    activity.record("report.regenerated", title="Updated a report", detail=_meta.get("name") or "",
+                    target_type="initiative", target_id=iid, target_label=_meta.get("name") or "",
+                    meta={"version": _meta.get("version")})
+    return {"ok": True, "report": rep}
+
+
+@app.get("/api/initiatives/{iid}/report/pdf")
+def download_initiative_report_pdf_ep(iid: str):
+    """Render the initiative's report to a premium PDF (Playwright headless Chromium subprocess)
+    and stream it as a download. Regenerate-on-download (no stored bytes / blob cap)."""
+    from fastapi.responses import Response
+    _require_workspace_member()
+    db = _auth_ctx.active_db()
+    try:
+        rep = _reports.ensure_report(iid, target=db)
+    except Exception as e:
+        print("report pdf ensure failed:", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    if not rep or not (rep.get("spec") or {}).get("sections"):
+        raise HTTPException(status_code=404, detail="report not available")
+    try:
+        from reports import pdf as _report_pdf
+        pdf_bytes = _report_pdf.render_pdf(rep)
+        fname = _report_pdf.pdf_filename(rep)
+    except Exception as e:
+        print("report pdf render failed:", e)
+        raise HTTPException(status_code=500, detail="pdf render failed")
+    if not pdf_bytes:
+        raise HTTPException(status_code=500, detail="pdf render failed")
+    # Best-effort: index the report PDF in central Storage (metadata only; downloadable via this route).
+    try:
+        import storage as _storage
+        _storage.register(fname, source="report", source_id=iid, mime="application/pdf",
+                          size_bytes=len(pdf_bytes), content_ref=iid,
+                          meta={"initiative": iid, "human_id": (rep.get("meta") or {}).get("human_id") or ""})
+    except Exception as _se:
+        print("report storage register failed:", _se)
+    activity.record("report.downloaded", title="Downloaded a report PDF",
+                    target_type="initiative", target_id=iid,
+                    target_label=(rep.get("meta") or {}).get("name") or "")
+    return Response(content=pdf_bytes, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 # ── Measure: lock the investigation-derived North-Star metric + track its growth ────────────
@@ -4590,6 +4770,18 @@ HYP_SOL_SCALE = float(os.environ.get("HYP_SOL_SCALE", "2.5"))               # di
 INIT_SOL_BOOST_MAX = float(os.environ.get("INIT_SOL_BOOST_MAX", "15"))       # max pts the INITIATIVE overall gains
 INIT_SOL_SCALE = float(os.environ.get("INIT_SOL_SCALE", "3.0"))
 
+# ── Reverse flow: a SOLUTION aligned to a hypothesis INHERITS a confidence from that hypothesis (grounded) ─────
+# A default solution is generated FROM a specific hypothesis (from_hyp_id) — so its "worth pursuing" confidence is
+# anchored to the hypothesis's OWN verdict-scaled confidence (which rises as direct evidence bumps that hypothesis),
+# plus a small bounded boost from the solution's OWN attached signals (the "new data aligns to the solution" path).
+# These two terms are independent (the hypothesis boost from solution-clusters is NOT re-added here — those same
+# clusters are the solution's attachments, so it would double-count). An UNALIGNED solution gets NO number (honest —
+# never fabricated). All bounded by INITIATIVE_CONF_CEIL. See _attach_hyp_conf_to_solutions.
+SOL_HYP_INHERIT = float(os.environ.get("SOL_HYP_INHERIT", "0.9"))            # fraction of the aligned hypothesis's confidence a solution inherits as its base
+SOL_HYP_BASE_FLOOR = int(os.environ.get("SOL_HYP_BASE_FLOOR", "30"))         # an aligned solution never reads below this
+SOL_SUPPORT_BOOST_MAX = float(os.environ.get("SOL_SUPPORT_BOOST_MAX", "12")) # max pts a solution gains from its OWN attached (correlated) signals
+SOL_SUPPORT_SCALE = float(os.environ.get("SOL_SUPPORT_SCALE", "2.5"))
+
 
 def _sol_conf_boost(n_clusters, n_signals, max_boost, scale):
     """Bounded, diminishing corroboration boost (confidence points) from aligned solution clusters. Distinct
@@ -4755,7 +4947,7 @@ def initiative_remove_hypothesis_ep(iid: str, hid: str):
 # the starting one. New signals are classified (cheap LLM: solution vs statement/yapping) + deduped (count),
 # and a SOLUTION signal that's correlated (or PM-marked) attaches to a solution: aligns→current, contradicts
 # →another/new, neither→current — each with a 4-level worth verdict (ML cosine + AI 'how it helps' prose).
-_DEC_BUILD_VERSION = 2   # bump → rebuild solution cards (v2 carries the cluster `members` on each attachment)
+_DEC_BUILD_VERSION = 3   # bump → rebuild solution cards (v3 carries `from_hyp_id` = the grounded hypothesis link)
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
 DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")        # one-time at create → strong model OK
 DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")   # returns valid JSON with the existing call format
@@ -4859,6 +5051,9 @@ def _normalize_solutions(raw, cap=6):
             "detail": (s.get("detail") or s.get("description") or "").strip()[:1500],
             "origin": "default",
             "from_signal_id": "",
+            # GROUNDED provenance: which investigation hypothesis this solution was generated to address. Drives
+            # the Decide→Hypothesis alignment deterministically (no cosine guessing). "" when none was assigned.
+            "from_hyp_id": (str(s.get("hyp_id") or s.get("from_hyp_id") or "").strip())[:8],
             "attachments": [],
             "created_at": initiatives.store._now(),
         })
@@ -4877,40 +5072,63 @@ def _generate_default_solutions(result, problem_statement, name):
     problem = (ps.get("what") or root or query or "").strip()
     if not (problem or root or query):
         return []
-    hyps = result.get("hypotheses") if isinstance(result.get("hypotheses"), list) else []
-    hyp_lines = "\n".join(f"- {(h.get('statement') or '')[:200]}" for h in hyps[:5] if isinstance(h, dict))
+    # Normalize the hypotheses to the SAME id space _recover_hypotheses returns later (create-time
+    # hypotheses_src is _normalize_raw_hyps(result.hypotheses); the lazy-backfill passes an already-normalized
+    # list — re-normalizing is id-stable). Enumerating ids here lets each solution carry a GROUNDED from_hyp_id
+    # that matches the stored hypothesis, so Decide→alignment is deterministic (no cross-register cosine guess).
+    nhyps = _normalize_raw_hyps(result.get("hypotheses")) if isinstance(result.get("hypotheses"), list) else []
+    primary_id = (result.get("primary") or "").strip()
+    if primary_id and primary_id not in {h["id"] for h in nhyps}:
+        primary_id = ""
+    hyp_ids = {h["id"] for h in nhyps}
+    hyp_lines = "\n".join(f"- [{h['id']}] {(h.get('statement') or '')[:200]}" for h in nhyps[:5])
     sys = ("You are a senior product manager and engineer. Given a completed root-cause investigation, propose "
            "the STRONGEST, most concrete and actionable SOLUTIONS that would actually fix the issue. For EACH "
-           "solution give a crisp one-line `statement` (what to do) and a `detail` paragraph (concrete steps / "
-           "changes / who owns it). Ground every solution in the root cause and evidence — do NOT invent metrics "
-           "or facts. Return ONLY JSON: {\"solutions\":[{\"statement\":\"...\",\"detail\":\"...\"}]}. Give 3 to 5 "
-           "solutions, STRONGEST first.")
+           "solution give a crisp one-line `statement` (what to do), a `detail` paragraph (concrete steps / "
+           "changes / who owns it), and `hyp_id` = the id (e.g. H1) of the hypothesis from the list this "
+           "solution PRIMARILY addresses (use \"\" only if it addresses none). Ground every solution in the root "
+           "cause and evidence — do NOT invent metrics or facts. Return ONLY JSON: "
+           "{\"solutions\":[{\"statement\":\"...\",\"detail\":\"...\",\"hyp_id\":\"H1\"}]}. Give 3 to 5 solutions, "
+           "STRONGEST first.")
     user = f"Issue: {query}\nProblem: {problem}\nRoot cause: {root}\nHypotheses:\n{hyp_lines or '(none)'}"
     def _template_solutions():
         # Deterministic, GROUNDED fallback — used only when the LLM errors or returns nothing, so Decide is
         # never empty when the investigation gave us a root cause / hypotheses / problem to act on. Invents no
         # facts: every card is composed from the investigation's own root cause / hypothesis / problem text.
+        # Each card carries the hypothesis it addresses (from_hyp_id) so alignment is grounded end-to-end.
         cands = []
         if root:
             cands.append({"statement": f"Fix the identified root cause: {root[:140]}",
                           "detail": (f"Address the investigation's root cause head-on: {root[:800]}. "
-                                     "Assign an owner, ship the fix, and verify the affected flow recovers.")})
-        for h in hyps[:4]:
-            hs = (h.get("statement") if isinstance(h, dict) else "") or ""
-            if hs.strip():
+                                     "Assign an owner, ship the fix, and verify the affected flow recovers."),
+                          "hyp_id": primary_id or (nhyps[0]["id"] if nhyps else "")})
+        for h in nhyps[:4]:
+            hs = (h.get("statement") or "").strip()
+            if hs:
                 cands.append({"statement": f"Investigate and resolve: {hs[:140]}",
                               "detail": (f"Validate the hypothesis “{hs[:400]}” with the owning team, then "
-                                         "implement the corresponding fix and monitor the metric for recovery.")})
+                                         "implement the corresponding fix and monitor the metric for recovery."),
+                              "hyp_id": h["id"]})
         if not cands and (problem or query):
             cands.append({"statement": f"Scope and address: {(problem or query)[:140]}",
                           "detail": (f"Break down “{(problem or query)[:400]}” into concrete engineering tasks, "
-                                     "assign an owner, and define a success metric.")})
+                                     "assign an owner, and define a success metric."),
+                          "hyp_id": primary_id or (nhyps[0]["id"] if nhyps else "")})
         return _normalize_solutions(cands)
+    def _stamp_grounded(sols):
+        # Keep only real hyp ids; drop hallucinated ones. A default solution with no valid link falls back to
+        # the primary hypothesis (it was generated to fix THIS investigation → it addresses the root cause).
+        for s in sols:
+            hid = (s.get("from_hyp_id") or "").strip()
+            if hid and hid not in hyp_ids:
+                hid = ""
+            s["from_hyp_id"] = hid or primary_id or (nhyps[0]["id"] if nhyps else "")
+        return sols
     try:
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
                                max_tokens=4000, model=DECIDE_GEN_MODEL, reasoning_effort="low", seed=11)
         sols = _normalize_solutions((_parse_json_obj(out) or {}).get("solutions"))
-        return sols or _template_solutions()
+        return _stamp_grounded(sols) if sols else _template_solutions()
     except Exception as e:                                            # noqa: BLE001
         print("generate default solutions failed:", e)
         return _template_solutions()
@@ -4932,6 +5150,7 @@ def _build_initiative_solutions(it):
         cards.append({
             "id": s.get("id"), "human_id": s.get("human_id") or "", "statement": s.get("statement") or "", "detail": s.get("detail") or "",
             "origin": s.get("origin") or "default", "from_signal_id": s.get("from_signal_id") or "",
+            "from_hyp_id": s.get("from_hyp_id") or "",   # grounded link → Decide alignment (see _attach_solution_hyp_fit)
             "is_current": bool(current) and s.get("id") == current,
             "support": sum(int(a.get("count") or 1) for a in atts),
             "attachment_count": len(atts),
@@ -4959,32 +5178,99 @@ def _current_solution_cards(it):
 
 
 def _attach_solution_hyp_fit(cards, it):
-    """Decide → 'Alignment': read-only enrichment, how well each solution's statement fits EVERY hypothesis
-    from the investigation — cosine similarity in the same shared embedding space _decide_process_signal
-    already uses for signal-to-solution fit (_dec_embed/_dec_cos), just solution-vs-hypothesis instead of
-    signal-vs-solution. Adds c['hyp_fit'] = [{'id','score'}, ...] (one per hypothesis) and
-    c['best_fit_hyp_id'] (the highest-scoring hypothesis, only when it clears INITIATIVE_FIT_COSINE — a
-    genuinely unrelated solution is left unaligned rather than force-matched to its least-bad hypothesis).
-    Computed fresh on every read (like _enrich_hypothesis_investigation_evidence), NOT persisted into the
-    cached solution cards — display-only, never touches solutions_src/the write path. Never raises."""
+    """Decide → 'Alignment': read-only enrichment — WHICH hypothesis each solution addresses. Two-tier, most
+    trusted first:
+      1. GROUNDED — a default solution is generated FROM a specific hypothesis (c['from_hyp_id'], stamped at
+         create by _generate_default_solutions). That provenance IS the alignment: deterministic, embedder-free,
+         byte-stable run-to-run. This is why the old cosine-only gate left every solution unaligned (fix-prose vs
+         cause-prose rarely clears 0.55 — CLAUDE.md §6) — the grounded link sidesteps the semantic gap entirely.
+      2. COSINE FALLBACK — for signal-born / legacy solutions with no grounded link, cosine each solution vs every
+         hypothesis (the same _dec_embed/_dec_cos space). A DEFAULT solution is BY CONSTRUCTION about one of these
+         hypotheses → align to its best match above a soft FLOOR; a signal-born solution may be unrelated → stricter
+         gate. Adds c['hyp_fit']=[{id,score}] (display scores), c['best_fit_hyp_id'], c['fit_source'].
+    Computed fresh on every read, NOT persisted into the cached solution cards — display-only, never touches the
+    write path. Uses SOLUTION_HYP_FIT_* (NOT INITIATIVE_FIT_COSINE, which gates signal-routing). Never raises."""
     if not cards:
         return
     try:
         hyps, _primary = _recover_hypotheses(it)
         if not hyps:
             return
+        hyp_ids = {h["id"] for h in hyps}
+        # Tier 1 — grounded link (works even if the embedder is cold, so alignment never depends on it)
+        for c in cards:
+            grounded = (c.get("from_hyp_id") or "").strip()
+            c["best_fit_hyp_id"] = grounded if (grounded and grounded in hyp_ids) else None
+            c["fit_source"] = "grounded" if c["best_fit_hyp_id"] else None
+        # Tier 2 — cosine (for hyp_fit display on every card + fallback alignment where tier 1 found nothing)
         texts = [c.get("statement") or "" for c in cards] + [h.get("statement") or "" for h in hyps]
         vecs = _dec_embed(texts)
         if not vecs:
-            return
+            return   # embedder cold → grounded links still stand; no cosine scores to show
         sol_vecs, hyp_vecs = vecs[:len(cards)], vecs[len(cards):]
         for c, sv in zip(cards, sol_vecs):
             fit = [{"id": h["id"], "score": round(_dec_cos(sv, hv), 3)} for h, hv in zip(hyps, hyp_vecs)]
             c["hyp_fit"] = fit
+            if c.get("best_fit_hyp_id"):
+                continue   # grounded link wins — keep it
             best = max(fit, key=lambda f: f["score"]) if fit else None
-            c["best_fit_hyp_id"] = best["id"] if best and best["score"] >= INITIATIVE_FIT_COSINE else None
+            floor = SOLUTION_HYP_FIT_FLOOR if (c.get("origin") or "default") != "signal" else SOLUTION_HYP_FIT_COSINE
+            c["best_fit_hyp_id"] = best["id"] if best and best["score"] >= floor else None
+            c["fit_source"] = "cosine" if c["best_fit_hyp_id"] else None
     except Exception as e:                                            # noqa: BLE001
         print("solution hypothesis fit failed:", e)
+
+
+def _attach_hyp_conf_to_solutions(cards, it):
+    """Decide → per-solution CONFIDENCE (the reverse of _attach_solution_flow). A solution ALIGNED to a hypothesis
+    (best_fit_hyp_id) inherits confidence from TWO independent, non-overlapping terms:
+      • base = the hypothesis's OWN verdict-scaled confidence × SOL_HYP_INHERIT (from _build_initiative_hypotheses,
+        which already folds in direct evidence bumps + the verdict) — deliberately NOT the _attach_solution_flow
+        SOLUTION-CLUSTER-boosted value, because those very clusters are ALSO auto-carried as this solution's
+        attachments (below) → counting them here too would DOUBLE-COUNT one piece of evidence on both sides.
+      • own_boost = the solution's OWN attached (correlated) signals — the "new data aligns to the solution" path.
+    So signal→hypothesis→solution still rides through: a new signal either bumps the hypothesis (→ base rises via
+    evidence_for_n / the verdict) or attaches to the solution (→ own_boost rises) — each counted ONCE. A solution
+    aligned to a RULED-OUT cause gets NO floor (it can't read higher than the low cause it addresses). UNALIGNED →
+    no number (honest; never fabricated). Bounded by INITIATIVE_CONF_CEIL. Must run AFTER _attach_solution_hyp_fit.
+    Read-only over the SOLUTION cards; warms the hypotheses cache if it was cold (so Decide doesn't re-polish every
+    view). Never raises."""
+    if not cards:
+        return
+    try:
+        if not any(c.get("best_fit_hyp_id") for c in cards):
+            for c in cards:
+                c["confidence_pct"], c["band"] = None, None
+            return
+        overall, threshold = _hyp_overall(it)
+        hyp_cards, fresh, polish = _current_hypothesis_cards(it, overall, threshold)
+        if not fresh and hyp_cards:   # rebuilt a cold/stale hypotheses cache → persist it so we never re-polish
+            try:
+                initiatives.set_hypotheses(it.get("id"), hyp_cards, version=_HYP_BUILD_VERSION, polish=polish)
+            except Exception as e:                                    # noqa: BLE001
+                print("warm hypotheses cache from solutions failed:", e)
+        conf_by_hyp = {h["id"]: int(h.get("confidence_pct") or 0) for h in hyp_cards}   # OWN base, pre solution-cluster boost
+        assess_by_hyp = {h["id"]: (h.get("assessment") or "") for h in hyp_cards}
+        hi = max(int(threshold or 60), 70)
+        for c in cards:
+            hid = c.get("best_fit_hyp_id")
+            hyp_conf = conf_by_hyp.get(hid) if hid else None
+            if not hyp_conf:
+                c["confidence_pct"], c["band"] = None, None
+                continue
+            inherited = int(round(hyp_conf * SOL_HYP_INHERIT))
+            # a ruled-out cause lends no floor — its solution can't read higher than the low cause it addresses
+            base = inherited if assess_by_hyp.get(hid) == "ruled_out" else max(SOL_HYP_BASE_FLOOR, inherited)
+            # own corroboration: distinct attached signal clusters drive it, total support adds a small nudge
+            own_boost = _sol_conf_boost(int(c.get("attachment_count") or 0), int(c.get("support") or 0),
+                                        SOL_SUPPORT_BOOST_MAX, SOL_SUPPORT_SCALE)
+            pct = min(INITIATIVE_CONF_CEIL, base + own_boost)
+            c["confidence_base_pct"] = base
+            c["confidence_boost"] = pct - base
+            c["confidence_pct"] = pct
+            c["band"] = "high" if pct >= hi else "medium" if pct >= 50 else "low"
+    except Exception as e:                                            # noqa: BLE001
+        print("solution confidence-from-hypothesis failed:", e)
 
 
 def _sol_envelope(cards, it):
@@ -5085,7 +5371,8 @@ def initiative_solutions_ep(iid: str):
             initiatives.set_solutions(iid, cards, version=_DEC_BUILD_VERSION)   # cache (no stale-clock bump)
         except Exception as e:                                        # noqa: BLE001
             print("cache solutions failed:", e)
-    _attach_solution_hyp_fit(cards, it)
+    _attach_solution_hyp_fit(cards, it)          # WHICH hypothesis each solution addresses (grounded → alignment)
+    _attach_hyp_conf_to_solutions(cards, it)     # per-solution confidence inherited from its aligned hypothesis
     return _sol_envelope(cards, it)
 
 
@@ -6416,6 +6703,14 @@ INITIATIVE_ROUTE_MIN_SCORE = int(os.environ.get("INITIATIVE_ROUTE_MIN_SCORE", "5
 # scores ~0.80 (related); an off-topic "login code" chat ~0.38 (unrelated) → 0.50 cleanly separates them.
 INITIATIVE_RELATED_COSINE = float(os.environ.get("INITIATIVE_RELATED_COSINE", "0.50"))   # ≥ this = RELATED (the bucket gate)
 INITIATIVE_FIT_COSINE = float(os.environ.get("INITIATIVE_FIT_COSINE", "0.55"))            # ≥ this vs a hypothesis = BUMP it (else novel → create one)
+# Decide → 'Hypothesis alignment' fit gate — SEPARATE from INITIATIVE_FIT_COSINE (which gates signal-routing). A
+# solution is FIX/action prose; a hypothesis is CAUSE/diagnosis prose — cross-register cosine lands lower (~0.35-0.55
+# per CLAUDE.md §6), so reusing 0.55 leaves EVERY solution unaligned. The PRIMARY link is the grounded from_hyp_id
+# (deterministic, embedder-free); cosine is only the fallback for signal-born/legacy solutions. A DEFAULT solution is
+# BY CONSTRUCTION derived from one of these hypotheses, so its best-match aligns above a soft FLOOR; a signal-born
+# solution may be genuinely unrelated, so it needs the stricter gate.
+SOLUTION_HYP_FIT_FLOOR = float(os.environ.get("SOLUTION_HYP_FIT_FLOOR", "0.30"))          # default-origin solution: align to best hyp unless it's noise
+SOLUTION_HYP_FIT_COSINE = float(os.environ.get("SOLUTION_HYP_FIT_COSINE", "0.45"))        # signal-born solution: stricter gate (may be unrelated)
 # bound concurrent correlation GLM calls so a BURST of tagged signals (or a backfill) can NEVER flood the
 # AI (the user's hard constraint) — excess calls queue behind the semaphore instead of firing in parallel.
 _CORRELATE_SEM = threading.BoundedSemaphore(int(os.environ.get("INITIATIVE_CORRELATE_MAX_CONCURRENT", "4")))
@@ -12124,6 +12419,9 @@ def investigate(req: InvestigateReq):
                 _inv_env[_k] = "nvidia/nemotron-3-super-120b-a12b:free"   # read-path reasoning → Nemotron 3 Super (OpenRouter)
             _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"
             _inv_env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
+            # R12 report composer ON → result['report'] = the composed ReportSpec, which the
+            # initiative carries as the FROZEN investigation half of its premium report.
+            _inv_env["READ_SHIP_REPORT"] = "1"
             _inv_env.pop("READ_ROUTER_V2", None)
             # Runs kept dying mid-synthesis to a stray SIGINT (KeyboardInterrupt in the kimi
             # stream, worker alive, no SIGINT sender anywhere in this codebase). Shield the

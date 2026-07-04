@@ -14,6 +14,8 @@ const WORTH = {
   grey:   { color: 'var(--text-3)', label: 'neutral' },
   red:    { color: 'var(--danger)', label: 'not worth it' },
 };
+// confidence band → dot colour (mirrors HypothesesView's BAND: high=accent, medium=warn, low=muted)
+const BAND_COLOR = { high: 'var(--accent)', medium: 'var(--warn)', low: 'var(--text-3)' };
 const RELATION = {
   aligns:      { label: 'aligns',      color: 'var(--success)' },
   contradicts: { label: 'contradicts', color: 'var(--danger)' },
@@ -140,12 +142,15 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId }) {
   const isAnchored = (h) => !!h.anchored || (anchoredId != null && h.id === anchoredId);
   const fitById = {};
   for (const f of (sol.hyp_fit || [])) fitById[f.id] = f.score;
+  const hasFit = (sol.hyp_fit || []).length > 0;
   let topConfId = null, topConf = -1;
   for (const h of hyps) {
     const pct = h.confidence_pct != null ? h.confidence_pct : -1;
     if (pct > topConf) { topConf = pct; topConfId = h.id; }
   }
-  let list = hyps.filter((h) => fitById[h.id] != null);
+  // when cosine scores exist, show the hypotheses that were scored; when they don't (embedder cold / legacy
+  // card), still list every hypothesis so a GROUNDED alignment (best_fit_hyp_id) stays visible + marked BEST FIT.
+  let list = hasFit ? hyps.filter((h) => fitById[h.id] != null) : [...hyps];
   if (filter === 'anchored') list = list.filter((h) => isAnchored(h));
   list = [...list].sort((a, b) => {
     if (isAnchored(b) !== isAnchored(a)) return (isAnchored(b) ? 1 : 0) - (isAnchored(a) ? 1 : 0);
@@ -244,6 +249,15 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
             <span className="ent-code">{sol.human_id || sol.id}</span>
             {sol.is_current && <Chip mono accent>CURRENT</Chip>}
             <AlignChip sol={sol} hyps={hyps} />
+            {sol.confidence_pct != null && (
+              <>
+                <span>·</span>
+                <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
+                  <span className="dot" style={{ background: BAND_COLOR[sol.band] || 'var(--text-3)' }} />
+                  {sol.confidence_pct}% conf
+                </span>
+              </>
+            )}
             <span>Effort {effort}</span>
             <span>·</span>
             <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
@@ -370,14 +384,20 @@ function anchoredHypothesis(initiative) {
   return hyps.find((h) => h && h.anchored) || hyps[0] || null;
 }
 
-function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
+function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
   attBusy, busy, onMoveToAct, moveBusy, addBusyId }) {
   const atts = sol.attachments || [];
   const pend = pendingSignals || [];
   const tm = initiative?.tracking_metric;
   const ps = initiative?.problem_statement || {};
   const snap = initiative?.snapshot || {};
-  const hyp = anchoredHypothesis(initiative);
+  // the hypothesis THIS solution addresses (grounded best_fit), preferring the freshly-fetched cards (they
+  // carry the boosted confidence_pct); fall back to the initiative's stored hyps, then the anchored one.
+  const alignedHyp = (sol.best_fit_hyp_id
+    && ((hyps || []).find((h) => h && h.id === sol.best_fit_hyp_id)
+        || [...(initiative?.hypotheses || []), ...(initiative?.hypotheses_src || [])].find((h) => h && h.id === sol.best_fit_hyp_id)))
+    || null;
+  const hyp = alignedHyp || anchoredHypothesis(initiative);
 
   return (
     <div className="fade-in">
@@ -491,6 +511,17 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
                   <span className="metric__value" style={{ fontSize: 23 }}>{sol.support || 0}</span>
                 </div>
                 <div className="col gap1 lstat">
+                  <span className="metric__label">Confidence</span>
+                  <span className="metric__value row gap1" style={{ fontSize: 23, alignItems: 'center' }}>
+                    {sol.confidence_pct != null ? (
+                      <>
+                        <span className="dot" style={{ background: BAND_COLOR[sol.band] || 'var(--text-3)' }} />
+                        {sol.confidence_pct}%
+                      </>
+                    ) : <span className="faint" style={{ fontSize: 15 }}>unaligned</span>}
+                  </span>
+                </div>
+                <div className="col gap1 lstat">
                   <span className="metric__label">Origin</span>
                   <span className="metric__value" style={{ fontSize: 15 }}>{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
                 </div>
@@ -506,8 +537,12 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
                 : (typeof hyp.confidence === 'number' ? Math.round(hyp.confidence * 100) : null);
               return (
                 <div className="drail__card">
-                  <span className="eyebrow">ADDRESSES HYPOTHESIS</span>
+                  <span className="eyebrow">{alignedHyp ? 'ADDRESSES HYPOTHESIS' : 'RELATED HYPOTHESIS'}</span>
                   <div className="hcard" style={{ marginTop: 8, borderRadius: 0 }}>
+                    <div className="row gap1" style={{ marginBottom: 6 }}>
+                      <span className="ent-code">{hyp.human_id || hyp.id}</span>
+                      {alignedHyp && <Chip mono accent>{sol.fit_source === 'grounded' ? 'GROUNDED FIT' : 'ALIGNS'}</Chip>}
+                    </div>
                     <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{hyp.statement}</div>
                     {pct != null && (
                       <div style={{ marginTop: 10 }}>
@@ -519,6 +554,13 @@ function SolutionDetail({ sol, initiative, pendingSignals, onBack, onSelect, onR
                           <span className="bar__fill" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
                         </div>
                       </div>
+                    )}
+                    {alignedHyp && sol.confidence_pct != null && (
+                      <p className="faint" style={{ ...xs, marginTop: 8 }}>
+                        This solution inherits <b className="strong" style={{ color: 'var(--text)' }}>{sol.confidence_pct}%</b> confidence
+                        from this hypothesis{sol.confidence_boost > 0 ? ` (+${sol.confidence_boost} from its own evidence)` : ''}.
+                        As new signals corroborate the hypothesis, this rises.
+                      </p>
                     )}
                   </div>
                 </div>
@@ -705,6 +747,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
         <SolutionDetail
           sol={detailSol}
           initiative={initiative}
+          hyps={hyps}
           pendingSignals={pending[detailSol.id] || []}
           onBack={() => setDetailId(null)}
           onSelect={makeCurrent}
