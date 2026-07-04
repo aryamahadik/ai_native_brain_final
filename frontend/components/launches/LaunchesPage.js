@@ -175,8 +175,9 @@ export default function LaunchesPage({ onOpenInitiative }) {
                     <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
                       {c.kind === 'owner' ? 'Owner' : c.kind === 'product' ? 'Product' : 'Impact'}
                     </span>
+                    {/* same id + name-seed + size (20) as the subnav's by-owner avatars → one consistent avatar per user */}
                     {c.kind === 'owner' && (
-                      <RealAvatar id={c.avatar?.avatar} seed={c.label} size={18} rounded />
+                      <RealAvatar id={c.avatar?.avatar} seed={c.avatar?.name || c.label} size={20} rounded />
                     )}
                     <b className="strong">{c.label}</b>
                   </span>

@@ -116,10 +116,12 @@
 
 /* premium task card — reuse the reference .kcard shell (hairline + soft hover-lift),
    just lay out the task content inside it. */
-.mt-actx .mt-tcard { gap: 7px; padding: 11px 12px; }
+.mt-actx .mt-tcard { gap: 7px; padding: 11px 12px; overflow: hidden; }
 .mt-actx .mt-tcard__top { display: flex; align-items: center; gap: 6px; }
 .mt-actx .mt-tcard__id { font-family: var(--mono); font-size: 9.5px; color: var(--text-3); letter-spacing: .02em; }
-.mt-actx .mt-tcard__t { font-size: 13px; font-weight: 500; line-height: 1.34; color: var(--text-strong); letter-spacing: -.01em; }
+/* clamp the title to 2 lines AND reserve 2 lines of height → every card is the same size (no ballooning) */
+.mt-actx .mt-tcard__t { font-size: 13px; font-weight: 500; line-height: 1.34; color: var(--text-strong); letter-spacing: -.01em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: calc(1.34em * 2); }
 .mt-actx .mt-tcard__labels { display: flex; flex-wrap: wrap; gap: 4px; }
 .mt-actx .mt-tcard__foot { display: flex; align-items: center; gap: 8px; }
 .mt-actx .mt-tcard__est { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 10px; color: var(--text-3); }

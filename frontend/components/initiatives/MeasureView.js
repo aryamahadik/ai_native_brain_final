@@ -139,8 +139,9 @@ function MathCard({ metric }) {
   );
 }
 
-// ── interactive line sparkline (baseline + reading series) — ported from the reference Sparkline ──
-function Sparkline({ values, color, format, labels, w = 320, h = 78 }) {
+// ── interactive line sparkline. Hovering a point shows a COMPACT tooltip: the reading value + a
+// SHORT metric summary (name · formula · meta) — like a normal chart hover, NOT the full math card. ──
+function Sparkline({ values, color, format, labels, summary = null, w = 320, h = 78 }) {
   const max = Math.max(...values), min = Math.min(...values), rng = (max - min) || 1;
   const coords = values.map((v, i) => ({ x: values.length > 1 ? (i / (values.length - 1)) * w : w / 2, y: h - ((v - min) / rng) * (h - 3) - 1.5 }));
   const pts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
@@ -157,6 +158,8 @@ function Sparkline({ values, color, format, labels, w = 320, h = 78 }) {
   }
   const p = hover != null ? data[hover] : null;
   const left = p ? `${p.x * 100}%` : '0';
+  // keep the tip on-screen: flip its horizontal anchor near the edges
+  const anchor = p ? (p.x > 0.72 ? 'end' : p.x < 0.28 ? 'start' : 'mid') : 'mid';
   return (
     <div ref={ref} className={`spark${hover != null ? ' spark--on' : ''}`} onMouseMove={(e) => move(e.clientX)} onMouseLeave={() => setHover(null)}>
       <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} fill="none">
@@ -164,7 +167,16 @@ function Sparkline({ values, color, format, labels, w = 320, h = 78 }) {
       </svg>
       <span className="spark__cross" style={{ left }} />
       <span className="spark__dot" style={{ left, top: p ? `${p.y * 100}%` : 0, background: color }} />
-      <span className="spark__tip" style={{ left, top: p ? `${p.y * 100}%` : 0 }}>{p && <><b>{p.v}</b><span>{p.l}</span></>}</span>
+      <span className={`spark__tip spark__tip--${anchor}`} style={{ left, top: p ? `${p.y * 100}%` : 0 }}>
+        {p && (
+          <>
+            <span className="spark__tip-head"><b>{p.v}</b><span>{p.l}</span></span>
+            {summary && summary.name ? <span className="spark__tip-name">{summary.name}</span> : null}
+            {summary && summary.formula ? <code className="spark__tip-f">{summary.formula}</code> : null}
+            {summary && summary.meta ? <span className="spark__tip-meta">{summary.meta}</span> : null}
+          </>
+        )}
+      </span>
     </div>
   );
 }
@@ -178,10 +190,17 @@ function Spark({ baseline, snapshots, metric }) {
   const labels = pts.map((_, i) => (i === 0 ? 'baseline' : i === pts.length - 1 ? 'latest' : `reading ${i + 1}`));
   const good = true;
   const col = good ? 'var(--success)' : 'var(--danger)';
-  return <Sparkline values={values} color={col} format={disp} labels={labels} />;
+  // a SHORT hover summary of the metric — name · formula · a one-line meta (type · N · integrations · window)
+  const N = metric?.suitability?.sample_size;
+  const win = fmtWindow(metric?.window);
+  const meta = [metric?.type || 'count', (typeof N === 'number' ? `N=${N}` : null),
+    ...((metric?.scope_integrations) || []), (win ? win : null)].filter(Boolean).join(' · ');
+  const summary = metric ? { name: metric.metric_name, formula: metric.formula, meta } : null;
+  return <Sparkline values={values} color={col} format={disp} labels={labels} summary={summary} />;
 }
 
 // ── one outcome-graph card (the app3 `.lgraph` — metric + delta, sparkline, baseline→current, tag) ──
+
 function OutcomeGraphCard({ active, baseline, measure }) {
   const lower = active.direction === 'lower_better';
   const pct = active.type === 'rate' || active.type === 'percentage';
@@ -421,8 +440,8 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
               </Button>
             </div>
 
-            {/* the math (locked north star) */}
-            <MathCard metric={active} />
+            {/* the math now lives in the growth-graph HOVER overlay (OutcomeGraphCard) — the standalone
+                card was too chaotic. The graph above reveals the full formula/numerator/why on hover. */}
 
             {/* resolve */}
             <div className="row between" style={{ marginTop: 16, flexWrap: 'wrap', gap: 10 }}>

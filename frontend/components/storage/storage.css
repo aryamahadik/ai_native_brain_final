@@ -87,7 +87,7 @@
   flex:none;
   padding:14px 16px 16px;
   border-top:1px solid var(--hairline);
-  background:var(--fill);
+  background:transparent;              /* match the rail (--bg) — was --fill, a lighter box that stood out */
 }
 .stg-quota__head{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
 .stg-quota__head .strong{ color:var(--text-strong); }

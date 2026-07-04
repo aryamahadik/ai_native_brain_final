@@ -87,6 +87,7 @@ export default function MasterPanel({
   const [statusOpen, setStatusOpen] = useState(false);
   const [statusPos, setStatusPos] = useState(null);   // fixed-position coords (collapsed rail only) so the menu escapes the clip
   const statusRef = useRef(null);
+  const acctRef = useRef(null);   // the full-width account row → the status drop-up aligns to the PANEL, not the tiny avatar
   const menuRef = useRef(null);
 
   // open the status menu anchored above the avatar via FIXED positioning — works whether the rail is
@@ -97,10 +98,17 @@ export default function MasterPanel({
       const next = !s;
       if (next) {
         setDraft({ text: custom.text || '', emoji: custom.emoji || '' });
-        if (collapsed && statusRef.current) {
-          const r = statusRef.current.getBoundingClientRect();
-          setStatusPos({ left: Math.round(r.right + 12), bottom: Math.round(window.innerHeight - r.bottom - 4) });
-        } else setStatusPos(null);
+        if (statusRef.current) {
+          const r = statusRef.current.getBoundingClientRect();  // the avatar (for the collapsed rail)
+          if (collapsed) {
+            setStatusPos({ left: Math.round(r.right + 12), bottom: Math.round(window.innerHeight - r.bottom - 4), width: 244 });
+          } else {
+            // EXPANDED: align the drop-up to the ACCOUNT ROW (= the panel width) with an 8px inset each side,
+            // so it lines up flush with the master panel instead of floating off the tiny avatar.
+            const a = (acctRef.current || statusRef.current).getBoundingClientRect();
+            setStatusPos({ left: Math.round(a.left + 8), bottom: Math.round(window.innerHeight - a.top + 6), width: Math.round(a.width - 16) });
+          }
+        }
       }
       return next;
     });
@@ -315,6 +323,7 @@ export default function MasterPanel({
       {/* Footer — account row + collapse control, pinned to the base */}
       <div style={{ flex: 'none', position: 'relative' }}>
         <button
+          ref={acctRef}
           className="acct"
           style={{ width: '100%', border: 0, borderTop: '1px solid var(--hairline)', textAlign: 'left', ...(collapsed ? { justifyContent: 'center' } : null) }}
           type="button"
@@ -352,16 +361,19 @@ export default function MasterPanel({
         {/* Status menu — anchored INSIDE the panel (absolute) when expanded; popped out to the right
             (fixed coords) only on the narrow collapsed rail, which clips overflow. */}
         {statusOpen && (
-          // a CENTERED dialog (scrim + centered card) — the old absolute menu had no positioned
-          // ancestor so it opened at the top of the viewport. Click the scrim to dismiss.
-          <div className="center-modal-scrim" onMouseDown={() => setStatusOpen(false)}>
-          <div className="menu center-modal" ref={menuRef} role="menu" onMouseDown={(e) => e.stopPropagation()}>
+          // DROP-UP: a fixed-positioned menu anchored just ABOVE the avatar (statusPos computed from the
+          // avatar's rect in toggleStatus) — works from the expanded rail AND the narrow collapsed rail.
+          <div className="menu" ref={menuRef} role="menu" onClick={(e) => e.stopPropagation()}
+               style={statusPos
+                 ? { position: 'fixed', left: statusPos.left, bottom: statusPos.bottom, width: statusPos.width || 244, zIndex: 'var(--z-modal)' }
+                 : { position: 'absolute', left: 10, right: 10, bottom: '100%', marginBottom: 6, zIndex: 'var(--z-modal)' }}>
             <div className="eyebrow" style={{ padding: '9px 11px 5px' }}>Set a status</div>
             {PRESENCE_OPTIONS.map((o) => (
               <button key={o.id} type="button" className={'menu__item' + (presence === o.id ? ' menu__item--on' : '')}
                       style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
                       onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
-                <StatusDot status={o.id} size={12} ring="var(--over)" />
+                {/* small status LOGO — the presence icon in its own colour */}
+                <span style={{ color: o.color, display: 'inline-flex', flex: 'none' }}><Icon name={o.icon || 'dot'} size={14} /></span>
                 <span className="menu__item-t">{o.label}</span>
                 {presence === o.id && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}
               </button>
@@ -390,22 +402,8 @@ export default function MasterPanel({
               <button type="button" className="btn btn--sm btn--primary" onClick={saveCustom}>Save</button>
             </div>
           </div>
-          </div>
         )}
-
-        {/* Dark-mode toggle — sun in dark theme (switch to light), moon in light theme (switch to dark). */}
-        <button
-          className="nav-item"
-          style={{ width: '100%', background: 'transparent', border: 0, borderTop: '1px solid var(--hairline)', borderRadius: 0, cursor: 'pointer', height: 42, display: 'flex', alignItems: 'center', ...(collapsed ? { justifyContent: 'center', padding: 0 } : { padding: '0 14px', gap: 10 }) }}
-          onClick={() => onToggleTheme?.()}
-          aria-label="Toggle dark mode"
-          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-        >
-          <span className="nav-item__icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, flex: 'none' }}>
-            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />
-          </span>
-          {!collapsed && <span className="nav-item__label">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
-        </button>
+        {/* dark-mode toggle removed here — the global top-right toggle (TopBar) owns theme switching. */}
 
         <button
           className="nav-item"

@@ -691,35 +691,35 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
   const toggleThinking = () => onThinkingChange?.(!effOn);
   const renderModelItem = (m) => {
     const c = ctxOf(m.id);
+    const on = m.id === model;
     return (
       <button
         key={m.id}
         type="button"
         role="option"
-        aria-selected={m.id === model}
-        className={`menu__item${m.id === model ? ' menu__item--on' : ''}`}
+        aria-selected={on}
+        className={`menu__item cw-mdl-item${on ? ' menu__item--on' : ''}`}
         onClick={() => { onChange(m.id); setOpen(false); setFly(null); }}
       >
-        <span className="menu__item-t">
-          <span className="strong">{m.label}</span>
-          {m.desc ? <span className="faint" style={{ display: 'block', fontSize: 'var(--t-2xs)' }}>{m.desc}</span> : null}
+        <span className="cw-mdl-txt">
+          <span className="cw-mdl-name">{m.label}</span>
+          {m.desc ? <span className="cw-mdl-desc">{m.desc}</span> : null}
         </span>
-        {c ? <span className="menu__item-sub">{fmtTokens(c)} ctx</span> : null}
-        {m.id === model && <Icon name="check" size={14} />}
+        {c ? <span className="cw-mdl-ctx mono">{fmtTokens(c)} ctx</span> : null}
+        <span className="cw-mdl-ck">{on ? <Icon name="check" size={14} /> : null}</span>
       </button>
     );
   };
   return (
     <div className="composer__model" ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="btn btn--ghost btn--sm" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
-        <span aria-hidden="true" />
-        <span>{cur.label}</span>
+      <button type="button" className="btn btn--ghost btn--sm cw-mdl-trigger" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
+        <span className="cw-mdl-cur">{cur.label}</span>
         {/* show the model's THINKING state here (level / on / off / always) — dynamic per model. */}
         <span className="chip chip--mono">{chipLabel}</span>
         <Icon name="chevDown" size={12} />
       </button>
       {open && (
-        <div className="menu" role="listbox" style={{ position: 'absolute', bottom: '100%', right: 0, marginBottom: 6, minWidth: 260, zIndex: 40 }}>
+        <div className="menu cw-mdl-menu" role="listbox" style={{ position: 'absolute', bottom: '100%', right: 0, marginBottom: 6, width: 288, zIndex: 40 }}>
           {/* primary models (GPT-OSS · GLM) shown up top */}
           {primaryModels.map(renderModelItem)}
           <div className="menu__sep" />

@@ -121,13 +121,14 @@
 
 /* premium task card — reuse the reference .kcard shell (hairline + soft hover-lift),
    lay out the Act card content inside it. */
-.act-card{ gap:7px; padding:11px 12px; }
+.act-card{ gap:7px; padding:11px 12px; overflow:hidden; }
 .act-card[draggable="true"]{ cursor:grab; }
 .act-card[draggable="true"]:active{ cursor:grabbing; }
 .act-card.is-drag{ opacity:.45; }
 .act-card__top{ display:flex; align-items:center; gap:6px; }
 .act-card__id{ font-family:var(--mono); font-size:9.5px; color:var(--text-3); letter-spacing:.02em; }
-.act-card__t{ font-size:13px; font-weight:500; line-height:1.34; color:var(--text-strong); letter-spacing:-.01em; }
+.act-card__t{ font-size:13px; font-weight:500; line-height:1.34; color:var(--text-strong); letter-spacing:-.01em;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:calc(1.34em * 2); }
 .act-card__labels{ display:flex; flex-wrap:wrap; gap:4px; }
 .act-card__foot{ display:flex; align-items:center; gap:8px; }
 .act-card__est{ display:inline-flex; align-items:center; gap:3px; font-family:var(--mono); font-size:10px; color:var(--text-3); }

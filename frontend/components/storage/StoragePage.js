@@ -330,8 +330,9 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
               ))}
               {!isFolderView && <span className="stg-crumbs__cur">{SMART_VIEWS.find((v) => v.id === view)?.label}</span>}
             </div>
-            <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{total} item{total === 1 ? '' : 's'}</span>
             <span style={{ flex: 1 }} />
+            {/* item count sits on the RIGHT with the toolbar controls (was center-left after the crumbs) */}
+            <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{total} item{total === 1 ? '' : 's'}</span>
             <Search className="stg-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files…" />
             <Select value={sort} options={SORT_OPTS} onChange={setSort} sm search={false} />
             <div className="seg seg--box" role="tablist">

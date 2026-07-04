@@ -1,63 +1,24 @@
-/* HypothesisBoard — competing theories flowing to a cited verdict.
-   Restored from the pre-strip InvestigationViz.css (Cohere-era rules),
-   scoped to just this component's classes. Tokens resolve via the
-   legacy-token compat shim in app/styles/additions.css. */
-
-@keyframes iviz-reveal {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
+/* HypothesisBoard — competing theories + a cited verdict, rendered as PLAIN STRUCTURED TEXT
+   (no colored badges, tinted cards, left-rails or reveal animation — those made it read like an
+   "AI" widget; the user wants clean generated prose). Canonical Atmosphor tokens only. */
 
 .iviz-hyp-board { width: 100%; }
 
-.iviz-hyp-lane {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-4) var(--s-5);
-  margin-bottom: var(--s-5);
-}
+/* a simple vertical list of theories */
+.iviz-hyp-lane { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
 
-.iviz-hyp-card {
-  flex: 1 1 180px;
-  max-width: 280px;
-  padding: 0 0 0 var(--s-3);
-  border: none;
-  border-left: 3px solid var(--ink-4);
-  background: transparent;
-  font-size: var(--t-xs);
-  line-height: 1.5;
-}
+.iviz-hyp-card { border: 0; background: transparent; padding: 0; font-size: var(--t-sm); line-height: 1.55; }
+.iviz-hyp-card-top { display: flex; gap: 8px; align-items: baseline; margin-bottom: 1px; }
+.iviz-hyp-id { font-family: var(--mono); font-size: var(--t-2xs); font-weight: 600; color: var(--text-2); }
+/* the likely/possible/ruled-out label — plain muted text, no colour chip */
+.iviz-hyp-tag { font-size: var(--t-2xs); text-transform: capitalize; color: var(--text-3); }
+.iviz-hyp-card p { margin: 0; color: var(--text); }
 
-.iviz-hyp-card--likely { border-left-color: var(--success); }
-.iviz-hyp-card--possible { border-left-color: var(--warning); }
-.iviz-hyp-card--ruled_out { border-left-color: var(--ink-4); opacity: 0.55; }
-.iviz-hyp-card--primary { border-left-width: 4px; border-left-color: var(--accent); }
-
-.iviz-hyp-card-top { display: flex; gap: var(--s-2); align-items: center; margin-bottom: var(--s-1); }
-
-.iviz-hyp-id { font-weight: 700; font-size: var(--t-2xs); color: var(--accent); font-family: var(--font-mono); }
-
-.iviz-hyp-tag { font-size: 9px; text-transform: capitalize; font-weight: 600; }
-.iviz-hyp-tag--likely { color: var(--success); }
-.iviz-hyp-tag--possible { color: var(--warning); }
-.iviz-hyp-tag--ruled_out { color: var(--ink-3); }
-
-.iviz-hyp-card p { margin: 0; color: var(--ink-2); }
-.iviz-hyp-card--primary p { color: var(--ink); }
-
-.iviz-hyp-verdict { padding-top: var(--s-2); border-top: 1px solid var(--hairline); }
+/* verdict — a hairline separator + a plain "Verdict" label, no accent rail/box */
+.iviz-hyp-verdict { padding-top: 11px; margin-top: 3px; border-top: 1px solid var(--hairline); }
 .iviz-hyp-verdict-arrow { display: none; }
-
-.iviz-hyp-verdict-box { padding: 0 0 0 var(--s-3); border-left: 3px solid var(--accent); }
-
-.iviz-rc-label {
-  font-family: var(--font-mono);
-  font-size: var(--t-2xs);
-  text-transform: uppercase;
-  color: var(--ink-4);
-  letter-spacing: 0.04em;
-}
-
-.iviz-hyp-verdict-box p { margin: 6px 0 var(--s-2); font-size: var(--t-body); line-height: 1.55; color: var(--ink); letter-spacing: -0.005em; }
-
-.iviz-conf { font-size: var(--t-2xs); font-weight: 600; text-transform: capitalize; color: var(--accent); }
+.iviz-hyp-verdict-box { padding: 0; border: 0; }
+.iviz-rc-label { font-family: var(--mono); font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); }
+.iviz-hyp-verdict-box p { margin: 5px 0; font-size: var(--t-body); line-height: 1.6; color: var(--text); }
+/* confidence — plain muted text, not an accent badge */
+.iviz-conf { font-size: var(--t-2xs); text-transform: capitalize; color: var(--text-3); }

@@ -16,15 +16,15 @@ const CKEY = 'atmos_presence_custom';
 
 // `notify` = the per-status notification policy the dispatcher enforces.
 export const PRESENCE_OPTIONS = [
-  { id: 'online', label: 'Online', color: '#2fb867', dot: 'online',
+  { id: 'online', label: 'Online', color: '#2fb867', dot: 'online', icon: 'check',
     desc: 'Available — you get all notifications', notify: 'all' },
-  { id: 'away', label: 'Away', color: '#e3a91f', dot: 'idle',
+  { id: 'away', label: 'Away', color: '#e3a91f', dot: 'idle', icon: 'clock',
     desc: 'Idle — only mentions & direct messages', notify: 'mentions' },
-  { id: 'dnd', label: 'Do Not Disturb', color: '#e0484d', dot: 'dnd',
+  { id: 'dnd', label: 'Do Not Disturb', color: '#e0484d', dot: 'dnd', icon: 'minus',
     desc: 'No notifications at all', notify: 'none' },
-  { id: 'in_call', label: 'In a call', color: '#9b6ef5', dot: 'dnd',
+  { id: 'in_call', label: 'In a call', color: '#9b6ef5', dot: 'dnd', icon: 'video',
     desc: 'Busy — only an urgent meeting alert', notify: 'urgent' },
-  { id: 'invisible', label: 'Invisible', color: '#8a8a93', dot: 'offline',
+  { id: 'invisible', label: 'Invisible', color: '#8a8a93', dot: 'offline', icon: 'moon',
     desc: 'Appear offline to everyone — you still get your notifications', notify: 'all' },
 ];
 const BY_ID = Object.fromEntries(PRESENCE_OPTIONS.map((o) => [o.id, o]));
