@@ -8610,7 +8610,9 @@ def _chat_fresh_lookup_stream(query, thread_id):
             except Exception:
                 continue
             if ev.get("type") == "step" and ev.get("title"):
-                yield ("step", {"title": ev["title"], "detail": ev.get("detail")})
+                # relay the WHOLE step (kind + any structured count/breakdown fields) so the timeline
+                # renders proper icons/tool-labels + the rich count/breakdown OutBox, not a generic row.
+                yield ("step", {k: v for k, v in ev.items() if k != "type"})
             elif ev.get("type") == "progress" and ev.get("text"):   # backward-compat
                 yield ("step", {"title": ev["text"], "detail": None})
     except Exception as e:
@@ -8827,7 +8829,11 @@ def _route_once(sysp, userp, t, seed):
         out = _nvidia_complete(
             [{"role": "system", "content": sysp}, {"role": "user", "content": userp}],
             max_tokens=int(os.environ.get("CHAT_ROUTER_MAX_TOKENS", "4000")),
-            reasoning_effort=os.environ.get("CHAT_ROUTER_EFFORT", "high"), seed=seed)
+            # LATENCY: default MEDIUM (the measured accuracy/latency sweet spot) instead of high — the
+            # router runs on EVERY turn, so high effort added ~3-10s before any lane started. The
+            # concurrent K-sample vote (below, fires on non-high-confidence) preserves accuracy on the
+            # genuinely ambiguous turns. Set CHAT_ROUTER_EFFORT=high to restore max thinking.
+            reasoning_effort=os.environ.get("CHAT_ROUTER_EFFORT", "medium"), seed=seed)
         return _route_parse(out, t)
     except Exception as e:
         print("route call error:", str(e)[:80])
@@ -10576,14 +10582,16 @@ def chat_complete(req: CompleteReq):
                 "\n\n[GROUNDED DATA — just retrieved for this question; AUTHORITATIVE, use these EXACT "
                 "numbers and event types, never invent others. Answer the user's actual question by "
                 "reasoning over this data in your own words:]\n" + grounded)
+        # every early error MUST be followed by a terminal `done` (else the frontend awaits onDone forever
+        # → stuck "Thinking…", no retry — the same hang the main _ChatError path already guards against).
         if provider == "gemini" and not GEMINI_API_KEY:
-            yield sse({"type": "error", "message": "GEMINI_API_KEY is not set on the server (.env)."}); return
+            yield sse({"type": "error", "message": "GEMINI_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
         if provider == "nvidia" and not NVIDIA_API_KEY:
-            yield sse({"type": "error", "message": "NVIDIA_API_KEY is not set on the server (.env)."}); return
+            yield sse({"type": "error", "message": "NVIDIA_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
         if provider == "openrouter" and not OPENROUTER_API_KEY:
-            yield sse({"type": "error", "message": "OPENROUTER_API_KEY is not set on the server (.env)."}); return
+            yield sse({"type": "error", "message": "OPENROUTER_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
         if len(msgs) <= 1:
-            yield sse({"type": "error", "message": "empty message"}); return
+            yield sse({"type": "error", "message": "empty message"}); yield sse({"type": "done"}); return
         if not started:
             yield sse({"type": "start", "model": req.model})
             if _thought_sse:

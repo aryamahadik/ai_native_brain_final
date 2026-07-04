@@ -356,11 +356,15 @@ def answer_over(recs, query, scope_label="the scoped events", source="scoped"):
 
     # operation timeline (mirrors the dynamic engine's steps) so the chat can show HOW it answered
     _bd = (", ".join(f"{n} ({c})" for n, c in by_name[:6]) if by_name else "")
+    # steps carry a `kind` (→ timeline icon/tool label) + the count step carries STRUCTURED count/breakdown
+    # so the chat renders the rich count card + a per-type bar breakdown, not just a text line.
     steps = [
-        {"title": "Reading the scoped events", "detail": f"{len(recs):,} events · {source}"},
-        {"title": "Filtering", "detail": recipe},
-        {"title": "Counting & breaking down",
-         "detail": f"{total} event{'s' if total != 1 else ''}" + (f" · {_bd}" if _bd else "")},
+        {"kind": "scope",  "title": "Reading the scoped events", "detail": f"{len(recs):,} events · {source}"},
+        {"kind": "search", "title": "Filtering", "detail": recipe},
+        {"kind": "lk_count", "title": "Counting & breaking down",
+         "detail": f"{total} event{'s' if total != 1 else ''}" + (f" · {_bd}" if _bd else ""),
+         "count": total, "count_label": "events",
+         "breakdown": ([{"l": n, "v": c, "pct": None} for n, c in by_name] if by_name and len(by_name) > 1 else None)},
     ]
     return {
         "count": total,

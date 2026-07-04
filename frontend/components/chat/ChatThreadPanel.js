@@ -75,13 +75,13 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
         ) : null}
       </div>
 
-      <div className="subnav__body">
-        <button type="button" className="btn btn--primary" style={{ width: '100%', justifyContent: 'flex-start', margin: '2px 0 8px' }} onClick={onNew} title="New thread">
+      {/* FIXED actions — New chat + Search stay pinned while the thread list below scrolls. */}
+      <div className="subnav__actions">
+        <button type="button" className="btn btn--primary" style={{ width: '100%', justifyContent: 'flex-start' }} onClick={onNew} title="New thread">
           <Icon name="plus" size={16} />
           <span>New chat</span>
         </button>
-
-        <div className="search" style={{ display: 'flex', margin: '0 0 10px' }}>
+        <div className="search" style={{ display: 'flex', marginTop: 8 }}>
           <Icon name="search" size={13} />
           <input
             className="input"
@@ -91,7 +91,10 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
             aria-label="Search chats"
           />
         </div>
+      </div>
 
+      {/* SCROLLABLE thread list */}
+      <div className="subnav__body">
         <div className="subnav__group">Recent</div>
 
         {filtered.length === 0 ? (

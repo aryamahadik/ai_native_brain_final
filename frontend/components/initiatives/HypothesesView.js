@@ -269,7 +269,9 @@ function ConfGauge({ value, color, base, boost, threshold }) {
 // ── FactorBar — one confidence factor row (app3 rlink + .bar treatment) ─────────
 function FactorBar({ label, score, max }) {
   const pct = max ? Math.round((score / max) * 100) : 0;
-  const fill = pct >= 70 ? "var(--accent)" : pct >= 40 ? "var(--warn)" : "var(--fill-2)";
+  // low bars must use a VISIBLE colour — var(--fill-2) is the .bar TRACK colour, so a low-score fill
+  // was invisible (the "bar not filled from inside" bug). Grey (--text-3) contrasts the track.
+  const fill = pct >= 70 ? "var(--accent)" : pct >= 40 ? "var(--warn)" : "var(--text-3)";
   return (
     <div className="rlink" style={{ margin: "9px -4px 0", padding: "5px 4px" }}>
       <div className="row between" style={{ fontSize: "var(--t-xs)", color: "var(--text-2)", marginBottom: 3 }}>

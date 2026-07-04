@@ -183,7 +183,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
       if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
       // restore a chat turn's thinking (route decision + reasoning + lookup operation timeline) so the dropdown is preserved
-      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.widgets || inv.elicit || inv.citations || inv.isCodeTurn)) {
+      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.flow || inv.widgets || inv.elicit || inv.citations || inv.isCodeTurn)) {
         return { ...base, reasoning: inv.reasoning || '', routeThought: inv.routeThought || '',
                  lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs,
                  flow: inv.flow || undefined,                        // restore the interleaved think/step flow
@@ -391,6 +391,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
             patchMsg(tid, aMsg.id, (m) => ({ ...m, stages: applyEvent(m.stages, evt) }));
           } else if (evt.type === 'answer_ready' || evt.type === 'final') {
             patchMsg(tid, aMsg.id, (m) => ({ ...m, result: evt.result }));
+          } else if (evt.type === 'metric_derived') {   // the North-Star tracking-metric card, live
+            patchMsg(tid, aMsg.id, (m) => ({ ...m, result: { ...(m.result || {}), tracking_metric: evt.metric } }));
           } else if (evt.type === 'error') {
             patchMsg(tid, aMsg.id, (m) => ({ ...m, error: evt.message }));
           }
@@ -513,6 +515,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
             patchMsg(tid, aMsg.id, (m) => ({ ...m, stages: applyEvent(m.stages, evt) }));
           } else if (evt.type === 'answer_ready' || evt.type === 'final') {
             patchMsg(tid, aMsg.id, (m) => ({ ...m, result: evt.result }));
+          } else if (evt.type === 'metric_derived') {   // the North-Star tracking-metric card, live
+            patchMsg(tid, aMsg.id, (m) => ({ ...m, result: { ...(m.result || {}), tracking_metric: evt.metric } }));
           } else if (evt.type === 'error') {
             patchMsg(tid, aMsg.id, (m) => ({ ...m, error: evt.message }));
           }
@@ -537,7 +541,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       // Capture the DB row id onto each message so edit/regenerate can delete the exact rows later.
       const ures = await addMessage(tid, 'user', bodyText, null, attMeta.length ? attMeta : null);
       if (ures?.id) patchMsg(tid, userMsg.id, (m) => ({ ...m, dbId: ures.id }));
-      if (acc.trim() || accSteps.length || accWidgets.length || accElicit) {
+      if (acc.trim() || accReasoning || accRouteThought || accSteps.length || accFlow.length || accWidgets.length || accElicit || accCitations || aMsg.isCodeTurn) {
         const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit || accCitations || aMsg.isCodeTurn)
           ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
               lookupSteps: accSteps.length ? accSteps : undefined, thinkMs,
@@ -628,7 +632,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     // Scoped under `.atmos-ui` so the whole chat workspace (thread panel + view + scrape dock)
     // inherits the atmos design-system tokens/components (Path A re-skin — logic UNCHANGED).
     // `.chat` is the atmosphor flex row (subnav · main · context rail); `rail-collapsed` hides the rail.
-    <div className={`atmos-ui chat${railCollapsed ? ' rail-collapsed' : ''}`}>
+    <div className={`atmos-ui chat${railCollapsed ? ' rail-collapsed' : ''}${panelCollapsed ? ' panel-collapsed' : ''}`}>
       <ChatThreadPanel
         threads={threads}
         activeId={activeId}

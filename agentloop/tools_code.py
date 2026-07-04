@@ -797,11 +797,14 @@ def _codebase_search(args, trace):
     _md = f"{len(hits)} chunk{'s' if len(hits) != 1 else ''} in {n_files} file{'s' if n_files != 1 else ''}"
     if top.get("dense"):
         _md += " (semantic)"
+    # normalized {file,line,text} hits → the chat timeline's match OutBox (same shape as code_search)
+    _hits = [{"file": h["path"], "line": h["start"],
+              "text": ((h.get("text") or h.get("snippet") or h.get("symbol") or "")[:160])} for h in hits[:8]]
     yield {"type": "step", "step": {"kind": "code_semantic", "title": f"Semantic search · {query[:60]}",
                                     "detail": _md, "query": query, "matches": len(hits),
                                     "match_files": n_files, "path": _rel(root),
                                     "top": f"{top['path']}:{top['start']}-{top['end']}",
-                                    "score": top.get("score")}}
+                                    "score": top.get("score"), "hits": _hits}}
     trace.append(("code_semantic", f"{query!r}->{len(hits)}",
                   {"files": sorted({h["path"] for h in hits})}))
     lines = [f"Top {len(hits)} code chunk(s) for {query!r} (ranked by semantic + lexical relevance):"]

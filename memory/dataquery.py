@@ -819,10 +819,10 @@ def answer_dynamic(recs, query, scope_label="the scoped events", source="scoped"
                 "answer_text": (f"**{', '.join(mentioned)}** isn't among the integrations in "
                                 f"{scope_label} (covers: {', '.join(sorted(present))})."),
                 "block": ""}
-    steps = [{"title": "Reading the scoped events", "detail": f"{len(recs):,} events · {source}"}]
+    steps = [{"kind": "scope", "title": "Reading the scoped events", "detail": f"{len(recs):,} events · {source}"}]
 
     def _s(key, title, detail):
-        steps.append({"title": title, "detail": detail})
+        steps.append({"kind": key or "step", "title": title, "detail": detail})   # carry the KIND (icon/tool label)
         if on_step:
             on_step(key, title, detail)
 

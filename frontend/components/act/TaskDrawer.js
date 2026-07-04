@@ -21,7 +21,8 @@
 
    Every control is wired to actApi: Stage/Move → transitionTask; Assignee →
    updateTask({assignee}); Estimate/Due/Labels → updateTask; Blocked by →
-   setBlockedBy; comments → listComments/addComment; File a bug → fileBug;
+   setBlockedBy; comments → listComments/addComment; File a bug → opens the
+   CreateTaskModal form (kind='bug', parented to this task) → createTasks;
    Cancel → transitionTask('canceled'); Description/Overview/Acceptance/Technical
    → updateTask (fields the backend doesn't persist are best-effort/local).
 
@@ -37,6 +38,7 @@ import {
   isClosed, childrenOf, fmtDateTime,
 } from './util';
 import { Icon, useMenu, useDatePicker } from '@/components/atmos-ui';
+import CreateTaskModal from './CreateTaskModal';
 
 /* legal transitions per flow+status (the target statuses reachable from here). */
 const LEGAL = {
@@ -92,6 +94,7 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
   const [tech, setTech] = useState(t.tech || '');
   const [est, setEst] = useState(String(t.dev_hours || 0));
   const [labels, setLabels] = useState(t.labels || []);
+  const [bugOpen, setBugOpen] = useState(false);   // the "File a bug" create-modal (a real form popup)
 
   useEffect(() => {
     setTitle(t.title || '');
@@ -296,11 +299,9 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
             <div className="tkt-sec">
               <div className="row between" style={{ alignItems: 'center' }}>
                 <div className="eyebrow">SUB-TASKS &amp; BUGS{kids.length ? ` · ${subDone}/${kids.length}` : ''}</div>
-                {t.flow === 'tech' && (
-                  <button className="btn btn--sm btn--ghost" onClick={fileBug}>
-                    <Ic k="bug" size={12} />File a bug
-                  </button>
-                )}
+                <button className="btn btn--sm btn--ghost" onClick={() => setBugOpen(true)}>
+                  <Ic k="bug" size={12} />File a bug
+                </button>
               </div>
               {kids.length === 0 && (
                 <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>
@@ -463,14 +464,23 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
           </div>
         </aside>
       </div>
+
+      {/* File a bug → the full create-bug FORM (popup), parented to this task. Opening a form (not the
+          old one-shot auto-bounce) lets the user fill title/severity/details before it's filed. */}
+      {bugOpen && (
+        <CreateTaskModal
+          open={bugOpen}
+          onClose={() => setBugOpen(false)}
+          iid={iid}
+          kind="bug"
+          parentId={t.id}
+          members={members}
+          tasks={tasks}
+          onCreated={() => { setBugOpen(false); onChanged && onChanged(); }}
+        />
+      )}
     </div>
   );
-
-  /* ---- File a bug against this task → auto-bug loop -------------------------- */
-  async function fileBug() {
-    try { await api.fileBug(t.id, { reason: 'Reported from the drawer' }); onChanged(); toast('Sub-bug filed — parent bounced.'); }
-    catch (e) { toast(e.message); }
-  }
 }
 
 /* ------------------------------------------------------------------ atoms ---- */

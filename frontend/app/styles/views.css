@@ -56,8 +56,13 @@
 /* live typing caret at the tail of a streaming answer (replaces the 3 animated dots) */
 .type-caret{ display:inline-block; width:2px; height:1.05em; margin-left:2px; vertical-align:-2px; background:var(--accent); border-radius:1px; animation:caretBlink 1s steps(2) infinite; }
 @keyframes caretBlink{ 0%,50%{opacity:1} 50.01%,100%{opacity:0} }
+/* chat's OWN top bar (decoupled from the global .topbar so it doesn't inherit the rail cut-through
+   padding — that shifted the title). Title hugs the LEFT, the context-rail toggle hugs the far RIGHT. */
+.chat__topbar{ position:sticky; top:0; z-index:10; flex:none; height:52px; display:flex; align-items:center;
+  justify-content:space-between; gap:12px; padding:0 16px 0 20px; background:var(--ground); border-bottom:1px solid var(--hairline); }
+.chat__topbar-title{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* context-rail toggle active state (chat top bar) */
-.topbar .btn.chat-rail-on{ color:var(--accent); background:var(--accent-weak); }
+.chat__topbar .btn.chat-rail-on{ color:var(--accent); background:var(--accent-weak); }
 .msg__who{ display:flex; align-items:center; gap:8px; margin-bottom:6px; }
 .msg__avatar{ width:22px; height:22px; border-radius:6px; background:var(--ink-panel); display:flex; align-items:center; justify-content:center; flex:none; }
 .msg__avatar i{ width:9px; height:9px; background:var(--accent); transform:rotate(45deg); border-radius:1.5px; }
@@ -65,10 +70,18 @@
 .msg__name{ font-size:var(--t-xs); font-weight:600; letter-spacing:.02em; color:var(--text-3); }
 .msg__answer{ font-size:var(--t-body); line-height:1.62; color:var(--text); }
 .msg__answer b,.msg__answer strong{ color:var(--text-strong); font-weight:500; }
-.msg__actions{ display:flex; gap:2px; margin-top:9px; opacity:0; transition:opacity var(--d1); }
+/* answer toolbar — ALWAYS visible (subtle), so copy/regenerate/generate-initiative are findable
+   (Claude/ChatGPT style). It fades UP a touch on row hover but never disappears. */
+.msg__actions{ display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin-top:10px; opacity:.72; transition:opacity var(--d1); }
 .msg:hover .msg__actions{ opacity:1; }
-.msg__actions .btn{ width:24px; height:24px; color:var(--text-3); }
+/* only the ICON buttons are square 26px; the "Generate initiative" TEXT button keeps its natural
+   width (the old blanket .btn{width:24px} clipped its label into a 24px box). */
+.msg__actions .btn{ color:var(--text-3); }
 .msg__actions .btn:hover{ color:var(--text-strong); }
+.msg__actions .btn--icon{ width:26px; height:26px; }
+.msg__actions .btn:not(.btn--icon){ height:26px; padding:0 10px; gap:6px; margin-left:4px; color:var(--text-2);
+  border:1px solid var(--hairline); border-radius:var(--r-sm); white-space:nowrap; }
+.msg__actions .btn:not(.btn--icon):hover{ color:var(--accent); border-color:var(--accent-line); background:var(--accent-weak); }
 .cite{ font-family:var(--mono); font-size:9px; color:var(--text-2); background:var(--fill-2); border:1px solid var(--hairline); border-radius:3px; padding:0 4px; cursor:pointer; vertical-align:1px; margin:0 1px; transition:all var(--d1); }
 .cite:hover{ color:var(--text-strong); border-color:var(--border); }
 

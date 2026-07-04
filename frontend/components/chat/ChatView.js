@@ -287,6 +287,7 @@ const LIVE_KIND = {
   kg_breakdown:   { icon: 'chart',   tool: 'kg_breakdown' },
   kg_sample:      { icon: 'search',  tool: 'kg_sample' },
   graph:          { icon: 'layers',  tool: 'sources' },
+  funnel:         { icon: 'chart',   tool: 'funnel' },
   list:           { icon: 'chart',   tool: 'count' },
   // scrape
   scrape_search:  { icon: 'search',  tool: 'web_scrape_search' },
@@ -323,7 +324,7 @@ const _FILE_DOT = { js: '#f0db4f', mjs: '#f0db4f', cjs: '#f0db4f', jsx: '#61dafb
   rb: '#cc342d', java: '#e76f00', rs: '#dea584', html: '#e34c26', sh: '#89e051', sql: '#dad' };
 function fileDot(path) {
   const ext = String(path || '').split('.').pop().toLowerCase();
-  return _FILE_DOT[ext] || null;
+  return _FILE_DOT[ext] || 'var(--text-3)';   // unknown ext → a neutral grey dot (never no dot)
 }
 
 // deriveTitleChip — a code_* step shows an action VERB as its name + the TARGET as a mono .tcode chip
@@ -392,8 +393,10 @@ function deriveOut(s) {
   if (k === 'scrape_search' && (s.sources || []).length) {
     return { type: 'candidates', items: s.sources.slice(0, 8).map((r) => ({ title: r.title || r.domain, dom: r.domain, url: r.url, favicon: r.favicon })) };
   }
-  if (k === 'web_read' && (s.url || s.domain) && (s.quote || s.title)) {
-    return { type: 'page', dom: s.domain, favicon: s.favicon, title: s.title || s.domain, quote: s.quote || '' };
+  // web_read carries the STEP LABEL in `title` ("Reading github.com") and the real PAGE TITLE in `detail`
+  // (matching SourcesPanel). Gate on `detail`; the backend intentionally omits a body quote.
+  if (k === 'web_read' && (s.url || s.domain) && s.detail) {
+    return { type: 'page', dom: s.domain, favicon: s.favicon, title: s.detail || s.domain, quote: s.quote || '' };
   }
   if ((k === 'code_search' || k === 'code_semantic') && Array.isArray(s.hits) && s.hits.length) {
     return { type: 'matches', items: s.hits.slice(0, 8).map((h) => ({ file: `${h.file}:${h.line}`, snip: h.text })) };
@@ -416,7 +419,7 @@ function deriveOut(s) {
   if ((k === 'count' || k === 'lk_count' || k === 'kg_count') && s.count != null && (s.count_label || !s.detail)) {
     return { type: 'count', v: String(s.count), l: s.count_label || 'events', note: s.count_note };
   }
-  if ((k === 'breakdown' || k === 'classify' || k === 'kg_breakdown') && s.breakdown) {
+  if ((k === 'breakdown' || k === 'classify' || k === 'kg_breakdown' || k === 'funnel') && s.breakdown) {
     const items = Array.isArray(s.breakdown)
       ? s.breakdown.map((b) => ({ l: b.l != null ? b.l : (b.label != null ? b.label : b.name), pct: b.pct, v: String(b.v != null ? b.v : (b.value != null ? b.value : b.count)) }))
       : Object.entries(s.breakdown).map(([l, v]) => ({ l, v: String(v) }));
@@ -621,15 +624,17 @@ function Trace({ steps = [], live, liveLabel = 'Thinking…', ms, tag = '', keep
   return (
     <div className={`trace${live ? ' trace--live' : ''}`} data-trace>
       <button type="button" className="trace__head" onClick={() => setOpen((v) => !v)}>
-        <span className="trace__logo"><Icon name="spark" size={15} /></span>
+        {/* no leading logo glyph (it read as a stray "+"); the live state is shown by the LIVE meta,
+            the accent title (.trace--live), and the running step's spinner. */}
         <span className="trace__title">{live ? liveLabel : settledTitle}</span>
-        {live ? <span className="thinking"><i /><i /><i /></span> : null}
         {meta ? <span className="trace__meta">{meta}</span> : <span className="trace__meta" />}
         {!live && tag ? <span className="chip chip--mono" style={{ marginLeft: 6 }}>{tag}</span> : null}
         <Icon name="chevDown" size={14} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--d1)' }} />
       </button>
       {open && hasBody ? (
-        <div ref={bodyRef} className="trace__body" data-tracebody>
+        // when embedding `children` (investigation's RjrTimeline) they ALREADY bring their own
+        // .trace__body wrapper, so this outer wrapper stays class-less to avoid a double-nested body.
+        <div ref={bodyRef} className={children ? '' : 'trace__body'} data-tracebody>
           {route ? (
             <div className="trace__route">
               <Icon name="share" size={13} />
@@ -1625,16 +1630,19 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   return (
     <>
     <main className="chat__main">
-      <div className="topbar" style={{ position: 'sticky', top: 0, zIndex: 10 }}>
-        <div className="row gap2" style={{ alignItems: 'center' }}>
+      {/* chat's OWN topbar (class is chat-specific so it's decoupled from the global .topbar cut-through
+          padding — that padding is for the SHELL topbar to clear the thread rail; this bar is already
+          inside .chat__main, right of the rail, so it needs none). */}
+      <div className="chat__topbar">
+        <div className="row gap2" style={{ alignItems: 'center', minWidth: 0 }}>
           {panelCollapsed && (
             <IconButton size="sm" variant="ghost" onClick={onTogglePanel} title="Show chats" aria-label="Show chats">
               <Icon name="collapse" size={19} />
             </IconButton>
           )}
-          <span className="strong">{thread?.title || 'New chat'}</span>
+          <span className="strong chat__topbar-title">{thread?.title || 'New chat'}</span>
         </div>
-        <div className="row gap2">
+        <div className="row gap2" style={{ flex: 'none' }}>
           {/* context-rail toggle (theme lives in the global top bar). Highlights when the rail is open. */}
           {onToggleRail && (
             <IconButton size="sm" variant="ghost" className={railCollapsed ? '' : 'chat-rail-on'} onClick={onToggleRail}
@@ -1743,7 +1751,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               const tag = hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research'
                 : isWebTurn ? 'Web search' : isScrape ? 'Web scrape' : 'Data lookup') : '';
               // a trace shows when there are steps/reasoning to show OR we're mid-think with no answer yet.
-              const hasTrace = steps.length > 0 || (m.streaming && !m.text);
+              const hasTrace = steps.length > 0 || (m.streaming && !m.text) || (m.widgets && m.widgets.length > 0);
               return (
                 <div key={m.id} className="msg msg--ai">
                   {hasTrace ? (

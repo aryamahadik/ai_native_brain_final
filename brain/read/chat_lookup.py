@@ -37,10 +37,14 @@ def _emit(obj):
     print(_MARK + json.dumps(obj, default=str), flush=True)
 
 
-def _progress(title, detail=None):
+def _progress(title, detail=None, kind=None, **extra):
     """A live operation STEP the server relays into the chat's lookup timeline (real-time): a short
-    title + an optional detail line (the 'how it's executing' info — scope, the plan, the result)."""
-    print(json.dumps({"type": "step", "title": title, "detail": detail}), flush=True)
+    title + an optional detail line + a `kind` (maps to the timeline's LIVE_KIND → proper icon/tool
+    label). `extra` carries structured fields (count/count_label/breakdown) that render the rich
+    count card + per-type bar breakdown. Defaults kind='step' so an untagged step still renders."""
+    step = {"type": "step", "title": title, "detail": detail, "kind": kind or "step"}
+    step.update({k: v for k, v in extra.items() if v is not None})
+    print(json.dumps(step, default=str), flush=True)
 
 
 def _norm(q):
@@ -61,18 +65,18 @@ def main():
         _emit({"ok": False, "reason": "empty"})
         return
 
-    _progress("Connecting to the knowledge graph")
+    _progress("Connecting to the knowledge graph", kind="lk_understand")
     from brain.read import graph, events
     from memory import datalookup, dataquery
 
-    _progress("Loading the graph")
+    _progress("Loading the graph", kind="lk_understand")
     kg = graph.KG()
     kg.load()
     if kg.looks_empty():
         _emit({"ok": False, "reason": "kg_empty"})
         return
     _progress("Loading the graph",
-              f"{kg.stats.get('nodes', 0):,} nodes · {kg.stats.get('signals', 0):,} signals")
+              f"{kg.stats.get('nodes', 0):,} nodes · {kg.stats.get('signals', 0):,} signals", kind="lk_understand")
 
     sig = f"{kg.stats.get('nodes')}-{kg.stats.get('edges')}-{kg.stats.get('signals')}"
     cdir = Path(_os.path.expanduser("~/.cache/atmos_kg"))
@@ -133,7 +137,7 @@ def main():
     # the FULL corpus, reasoning step by step). The event engine below only handles the 7 event tools.
     _use_agent = bool(_record_named) or (_record_kw and not any(i in _ev_ints for i in _named))
     if _use_agent:
-        _progress("Searching across your integrations", "agentic multi-step lookup over all 18 tools")
+        _progress("Searching across your integrations", "agentic multi-step lookup over all 18 tools", kind="lk_search")
         from brain.read import lookup_agent
         from brain import config as _cfg
         _cfg.LOOKUP_AGENT_MAX_STEPS = max(int(getattr(_cfg, "LOOKUP_AGENT_MAX_STEPS", 4) or 4), 6)
@@ -143,12 +147,12 @@ def main():
                 self.result = None
             def stage(self, st, ti, ic, status="done", cot="", detail=None, **ex):
                 if ti and status != "running":
-                    _progress(ti, (cot or "").strip()[:170] or None)
+                    _progress(ti, (cot or "").strip()[:170] or None, kind="lk_search")
                 return {}
             def progress(self, *a, **k):
                 pass
             def note(self, t):
-                _progress("Tool call", str(t)[:180])
+                _progress("Tool call", str(t)[:180], kind="lk_search")
             def final(self, r):
                 self.result = r
             def answer_ready(self, r):
@@ -202,20 +206,20 @@ def main():
             # directly + dedup — DETERMINISTIC (no LLM topic lottery → consistent run-to-run) and
             # COMPLETE (includes the FAILURE side the funnel topic-selection kept dropping). The
             # query's outcome/name/version filters are applied afterwards by answer_over.
-            _progress("Scoping the events", f"all {', '.join(named)} events (direct)")
+            _progress("Scoping the events", f"all {', '.join(named)} events (direct)", kind="scope")
             raw = [events._record(kg, sid) for sid in event_ids]
             scope_recs = [r for r in raw if r and r.get("integration") in named]
             built = events._build_result(scope_recs, {"method": "chat-lookup integration-direct"})
             recs = built.get("scope_records") or []
-            _progress("Scoping the events", f"{len(recs):,} {', '.join(named)} events (direct, deduped)")
+            _progress("Scoping the events", f"{len(recs):,} {', '.join(named)} events (direct, deduped)", kind="scope")
         else:
             # FUNNEL: the LLM picks the funnel's topics (both success & failure sides). Non-deterministic
             # per call, so run K times CONCURRENTLY and UNION so the whole funnel is reliably covered.
-            _progress("Scanning the event topics")
+            _progress("Scanning the event topics", kind="scope")
             topics = events._event_topics(kg, set(event_ids))
             # the shared selector now K-samples + UNIONS + CACHES internally (one source of truth with
             # the investigation) → the whole funnel is reliably covered + consistent run-to-run
-            _progress("Selecting your funnel topics", "LLM picks the funnel (K-sampled + cached)")
+            _progress("Selecting your funnel topics", "LLM picks the funnel (K-sampled + cached)", kind="scope")
             selected = events._select_event_topics(query, topics, set()) or set()
             tmap = {t["tid"]: t for t in topics}
             scope = set()
@@ -228,7 +232,7 @@ def main():
             built = events._build_result([events._record(kg, sid) for sid in sorted(scope)],
                                          {"method": "chat-lookup topic-union"})
             recs = built.get("scope_records") or []
-            _progress("Selecting your funnel topics", f"{len(recs):,} events in the funnel scope")
+            _progress("Selecting your funnel topics", f"{len(recs):,} events in the funnel scope", kind="scope")
     except Exception as e:
         _emit({"ok": False, "reason": "scan_error", "err": str(e)[:160]})
         return
@@ -246,13 +250,25 @@ def main():
     if dataquery.needs_dynamic(query):
         # stream the model's PLAN + EXECUTE as live timeline steps ('how it's executing')
         ans = dataquery.answer_dynamic(recs, query, scope_label=scope_label, source="fresh",
-                                       on_step=lambda k, t, d: _progress(t, d))
+                                       on_step=lambda k, t, d: _progress(t, d, k))   # carry the step KIND through
     else:
-        _progress("Counting & breaking down", f"{len(recs):,} scoped events")
+        _progress("Counting & breaking down", f"{len(recs):,} scoped events", kind="lk_count")
         ans = datalookup.answer_over(recs, query, scope_label=scope_label, source="fresh")
     if not ans:
         _emit({"ok": False, "reason": "no_answer"})
         return
+    # enrich the LIVE 'Counting' step (merges by title on the frontend) with the computed count +
+    # per-type breakdown → the timeline renders the rich count card + a bar breakdown, not just text.
+    try:
+        _bn = ans.get("by_name") or []
+        _total = ans.get("count")
+        if _total is not None:
+            _progress("Counting & breaking down",
+                      f"{_total} event{'s' if _total != 1 else ''}", kind="lk_count",
+                      count=_total, count_label="events",
+                      breakdown=([{"l": n, "v": c} for n, c in _bn] if _bn and len(_bn) > 1 else None))
+    except Exception:
+        pass
 
     out = {"ok": True, "block": ans["block"], "answer_text": ans.get("answer_text"),
            "count": ans["count"], "recipe": ans["recipe"], "scope_size": ans["scope_size"],

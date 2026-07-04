@@ -90,7 +90,7 @@ def _h_search(args, trace):
     if not q:
         yield ("__result__", "web_scrape_search needs a `query`.")
         return
-    yield {"type": "step", "step": {"kind": "search", "title": "Searching the web", "detail": q}}
+    yield {"type": "step", "step": {"kind": "scrape_search", "title": "Searching the web", "detail": q}}
     try:
         # pass the already-gathered settings too so the server remembers them for a reliable start
         d = _post("/api/webscrape/search", {
@@ -115,7 +115,7 @@ def _h_search(args, trace):
                "question is ALREADY on screen — do NOT search again or re-ask it. Wait for the user's "
                "answer, then call web_scrape_start with include_paid set from their choice.")
         return
-    yield {"type": "step", "step": {"kind": "graph", "title": "Classified sources",
+    yield {"type": "step", "step": {"kind": "scrape_confirm", "title": "Classified sources",
                                     "detail": f"{public_count} public · {len(paid)} paid"}}
     # EMIT the paid Include/Skip question RIGHT HERE as a tappable elicit, so it ALWAYS appears the moment a
     # search completes — the agent no longer has to remember to ask it (that handoff was where the flow stalled

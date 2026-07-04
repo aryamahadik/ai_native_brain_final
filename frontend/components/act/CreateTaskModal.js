@@ -25,9 +25,9 @@
    — NO native <select>. All setX runs inside handlers; the draft is reset from
    props inside an `open`-keyed effect, never in the render body.
    ============================================================================ */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Button, Icon, Modal, Select, useToast, useMenu,
+  Button, Icon, Modal, Select, useToast, useMenu, FileBadge,
 } from '@/components/atmos-ui';
 import { createTasks } from '@/lib/actApi';
 
@@ -64,13 +64,27 @@ const LADDER_START = {
 /* techy drafts (a bug, or an Engineering task) get the Technical details field. */
 const isTechyDraft = (mode, type) => mode === 'bug' || type === 'tech';
 
+/* a local, grounded overview draft (matches the reference's aiOverviewFor mock — no server call). */
+function aiOverviewFor({ title, type, mode }) {
+  const t = (title || '').trim() || 'this item';
+  if (mode === 'bug') {
+    return `Bug: ${t}. Capture what broke, its user impact, and the exact steps to reproduce it, then `
+      + `triage it on the Bug triage workflow so the right owner can fix and verify it.`;
+  }
+  const label = (TYPE[type] && TYPE[type].label) || 'Task';
+  return `${label} task: ${t}. Define the work, the goal it moves, and how we'll know it's done, then `
+    + `route it onto the ${label} workflow to start.`;
+}
+const fileExt = (name) => (String(name || '').split('.').pop() || '').toLowerCase().slice(0, 4);
+const fmtSize = (b) => (b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+
 /* fresh draft — assignee/owner seed to the signed-in account (first member). */
 function freshDraft(mode, parent = null) {
   return {
     mode, title: '', type: 'tech',
     assignee: '', owner: '', pri: 'P3', severity: 'S2',
     est: 8, blockedBy: [], parent,
-    overview: '', desc: '', acceptance: '', tech: '',
+    overview: '', desc: '', acceptance: '', tech: '', attachments: [],
   };
 }
 
@@ -80,6 +94,7 @@ export default function CreateTaskModal({
 }) {
   const toast = useToast();
   const openMenu = useMenu();
+  const fileRef = useRef(null);
 
   const defaultMode = kind === 'bug' ? 'bug' : 'task';
 
@@ -97,6 +112,16 @@ export default function CreateTaskModal({
   }, [open]);
 
   const patch = (p) => setD((prev) => ({ ...prev, ...p }));
+
+  /* Overview · AI — compose a grounded draft locally (no server call, like the reference). */
+  const genOverview = () => patch({ overview: aiOverviewFor({ title: d.title, type: d.type, mode: d.mode }) });
+
+  /* Attachments — real file picker; store lightweight metadata (name/size/ext) on the draft. */
+  const addFiles = (files) => {
+    const next = Array.from(files || []).map((f) => ({ name: f.name, size: f.size, ext: fileExt(f.name) }));
+    if (next.length) setD((prev) => ({ ...prev, attachments: [...prev.attachments, ...next] }));
+  };
+  const removeAtt = (i) => setD((prev) => ({ ...prev, attachments: prev.attachments.filter((_, k) => k !== i) }));
 
   const techy = isTechyDraft(d.mode, d.type);
   /* start stage + workflow name follow the draft's type. */
@@ -293,12 +318,14 @@ export default function CreateTaskModal({
           </button>
         </div>
 
-        {/* Overview · AI */}
+        {/* Overview · AI — a Generate button drafts a grounded overview from the title/type. */}
         <div className="ntm-f">
-          <span className="ntm-k">Overview</span>
+          <span className="ntm-k row between">Overview · AI
+            <button type="button" className="ntm-ai" onClick={genOverview}><Icon name="spark" size={12} />Generate</button>
+          </span>
           <textarea
             className="input ntm-ta"
-            placeholder="Short summary or your own…"
+            placeholder="AI overview or your own…"
             value={d.overview}
             onChange={(e) => patch({ overview: e.target.value })}
           />
@@ -338,6 +365,31 @@ export default function CreateTaskModal({
             />
           </div>
         )}
+
+        {/* Attachments */}
+        <div className="ntm-f">
+          <span className="ntm-k row between">Attachments
+            <button type="button" className="ntm-ai" onClick={() => fileRef.current && fileRef.current.click()}>
+              <Icon name="upload" size={12} />Add file
+            </button>
+          </span>
+          <input ref={fileRef} type="file" multiple style={{ display: 'none' }}
+            onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+          {d.attachments.length ? (
+            <div className="tkt-atts">
+              {d.attachments.map((a, i) => (
+                <div key={i} className="tkt-att">
+                  <span style={{ flex: 'none' }}><FileBadge ext={a.ext} size={20} /></span>
+                  <span className="tkt-att__n">{a.name}</span>
+                  <span className="tkt-att__m mono">{fmtSize(a.size)}</span>
+                  <button type="button" className="tkt-att__x" onClick={() => removeAtt(i)}><Icon name="x" size={11} /></button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>None yet.</p>
+          )}
+        </div>
 
         {/* start note */}
         <p className="faint" style={{ fontSize: 'var(--t-xs)', lineHeight: 1.5 }}>

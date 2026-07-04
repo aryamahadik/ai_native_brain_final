@@ -729,9 +729,9 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
   return (
     <div className="fade-in">
       {sols.length > 0 && !intro.has_current && (
-        <div className="ai-statement" style={{ marginBottom: 16 }}>
-          <Icon name="spark" size={15} /> Pick your starting solution — choose the one you&apos;ll pursue with <b className="strong">Make current</b>.
-        </div>
+        <p className="faint" style={{ marginBottom: 16, fontSize: 'var(--t-sm)', lineHeight: 1.5 }}>
+          Pick your starting solution. Choose the one you&apos;ll pursue, then select Make current.
+        </p>
       )}
 
       {sols.length === 0 ? (

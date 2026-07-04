@@ -184,7 +184,7 @@ export default function MasterPanel({
           title={collapsed ? 'Expand sidebar' : `${activeName} — workspace`}
         >
           <span className="ws__tile" aria-hidden="true">
-            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={30} rounded />
+            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={34} rounded />
           </span>
           <span className="grow" style={{ minWidth: 0 }}>
             <span className="eyebrow" style={{ display: 'block' }}>Workspace</span>
@@ -196,8 +196,8 @@ export default function MasterPanel({
         {wsOpen && (
           <div className="menu ws-menu" role="menu"
             style={wsPos
-              ? { position: 'fixed', top: wsPos.top, left: wsPos.left, width: Math.max(wsPos.width, 264), zIndex: 'var(--z-modal)' }
-              : { position: 'absolute', top: 'calc(100% + 6px)', left: 0, minWidth: 264, zIndex: 'var(--z-modal)' }}>
+              ? { position: 'fixed', top: wsPos.top, left: wsPos.left, width: wsPos.width, zIndex: 'var(--z-modal)' }
+              : { position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 'var(--z-modal)' }}>
             <div className="ws-menu__head">Switch workspace</div>
             <div className="menu__list" style={{ maxHeight: 300 }}>
               {workspaces.length === 0 && (
@@ -214,8 +214,8 @@ export default function MasterPanel({
                     aria-checked={isActive}
                     onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
                   >
-                    <span aria-hidden="true" className="ws-menu__tile" style={{ width: 30, height: 30, flex: 'none' }}>
-                      <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={30} rounded />
+                    <span aria-hidden="true" className="ws-menu__tile" style={{ width: 34, height: 34, flex: 'none' }}>
+                      <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={34} rounded />
                     </span>
                     <span className="menu__item-t">
                       <span className="ws-menu__name">{w.name}</span>
@@ -352,11 +352,10 @@ export default function MasterPanel({
         {/* Status menu — anchored INSIDE the panel (absolute) when expanded; popped out to the right
             (fixed coords) only on the narrow collapsed rail, which clips overflow. */}
         {statusOpen && (
-          <div className="menu" ref={menuRef}
-               style={collapsed && statusPos
-                 ? { position: 'fixed', left: statusPos.left, bottom: statusPos.bottom, width: 236, zIndex: 'var(--z-modal)' }
-                 : { position: 'absolute', left: 10, right: 10, bottom: '100%', marginBottom: 6, width: 'auto', zIndex: 'var(--z-modal)' }}
-               role="menu" onClick={(e) => e.stopPropagation()}>
+          // a CENTERED dialog (scrim + centered card) — the old absolute menu had no positioned
+          // ancestor so it opened at the top of the viewport. Click the scrim to dismiss.
+          <div className="center-modal-scrim" onMouseDown={() => setStatusOpen(false)}>
+          <div className="menu center-modal" ref={menuRef} role="menu" onMouseDown={(e) => e.stopPropagation()}>
             <div className="eyebrow" style={{ padding: '9px 11px 5px' }}>Set a status</div>
             {PRESENCE_OPTIONS.map((o) => (
               <button key={o.id} type="button" className={'menu__item' + (presence === o.id ? ' menu__item--on' : '')}
@@ -390,6 +389,7 @@ export default function MasterPanel({
               {(custom.text || custom.emoji) ? <button type="button" className="btn btn--ghost btn--sm" onClick={clearCustom}>Clear status</button> : <span />}
               <button type="button" className="btn btn--sm btn--primary" onClick={saveCustom}>Save</button>
             </div>
+          </div>
           </div>
         )}
 

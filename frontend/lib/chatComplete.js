@@ -46,7 +46,7 @@ export async function streamChat({ messages, model, threadId, deep = false, thin
         if (!payload) continue;
         let evt;
         try { evt = JSON.parse(payload); } catch { continue; }
-        if (evt.type === 'start') onStart?.(evt.model);
+        if (evt.type === 'start') onStart?.(evt);   // pass the WHOLE start event (carries is_code for the agent/code lane)
         else if (evt.type === 'reasoning') onReasoning?.(evt.delta);
         else if (evt.type === 'route_thought') onRouteThought?.(evt.delta);   // router's decision — shown before the timeline
         else if (evt.type === 'content') onContent?.(evt.delta);

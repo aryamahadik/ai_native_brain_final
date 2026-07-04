@@ -38,7 +38,7 @@
 /* accent focus ring on the card (replaces the harsh browser-default blue outline on the button) */
 .ws button{ outline:none; }
 .ws:focus-within{ border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-weak); }
-.ws__tile{ width:30px; height:30px; flex:none; display:flex; align-items:center; justify-content:center; }
+.ws__tile{ width:34px; height:34px; flex:none; display:flex; align-items:center; justify-content:center; }
 .ws__tile svg{ display:block; }
 .ws__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); line-height:1.15; }
 .ws__plan{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); }
@@ -100,6 +100,23 @@
 .acct__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .acct__status{ font-size:var(--t-xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
+/* CENTERED overlays — a working-indicator (initiative generation) + the avatar status picker.
+   `.toast-overlay` was UNDEFINED (the loading card floated top-right); the status menu had no
+   positioned ancestor (it opened at the top). Both are now scrimmed + centered. */
+.toast-overlay, .center-modal-scrim{
+  position:fixed; inset:0; z-index:var(--z-modal, 500); display:flex; align-items:center; justify-content:center;
+  padding:24px; background:var(--scrim); animation:ov-fade var(--d2) var(--ease);
+}
+.toast-overlay > .card, .center-modal-scrim > .menu{
+  box-shadow:var(--shadow-modal); animation:ov-pop var(--d2) var(--spring, var(--ease)); }
+/* the status picker as a centered dialog (override the .menu dropdown position/animation) */
+.center-modal-scrim > .menu.center-modal{
+  position:relative; inset:auto; left:auto; right:auto; top:auto; bottom:auto; margin:0;
+  width:320px; max-width:100%; opacity:1; transform:none;
+}
+@keyframes ov-fade{ from{opacity:0} to{opacity:1} }
+@keyframes ov-pop{ from{opacity:0; transform:translateY(8px) scale(.98)} to{opacity:1; transform:none} }
+
 /* ----------------------------------------------- secondary contextual rail -- */
 .subnav{
   width:236px; flex:none; height:100%; overflow:hidden;
@@ -111,7 +128,9 @@
 .subnav__title{ display:flex; flex-direction:column; gap:1px; min-width:0; }
 .subnav__t{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); letter-spacing:-.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .subnav__sub{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.12em; color:var(--text-3); }
-.subnav__body{ flex:1; overflow-y:auto; padding:8px; }
+.subnav__body{ flex:1; min-height:0; overflow-y:auto; padding:8px; }
+/* chat thread panel: New-chat + Search are pinned (flex:none) above the scrolling list */
+.subnav__actions{ flex:none; padding:8px 8px 4px; }
 .subnav__group{ font-family:var(--mono); font-size:9px; font-weight:500; text-transform:uppercase; letter-spacing:.14em; color:var(--text-3); padding:10px 8px 4px; }
 .subitem{
   display:flex; align-items:center; gap:9px; padding:8px 9px; border-radius:var(--r-sm); cursor:pointer;
@@ -219,8 +238,10 @@
 /* Integrations: only the Connect/Detail views carry a rail (the Brain tab has none),
    so pad the bar only when a .subnav is actually present in the main column. */
 .app[data-route="integrations"] .main:has(.subnav) .topbar { padding-left:256px; }
-/* Chat: when the thread rail is collapsed there's no panel to clear — drop the inset. */
-.app[data-route="chat"] .main:has(.chat.rail-collapsed) .topbar { padding-left:20px; }
+/* Chat: only the SHELL topbar needs this inset (the thread panel rises over it). When the LEFT thread
+   panel is collapsed there's no panel to clear → drop the inset. Gated on .panel-collapsed (the LEFT
+   panel), NOT .rail-collapsed (the RIGHT context rail) — the old rule shifted the bar on the wrong toggle. */
+.app[data-route="chat"] .main:has(.chat.panel-collapsed) .topbar { padding-left:20px; }
 
 /* let the panel escape upward — these containers otherwise clip (overflow:hidden) */
 .app[data-route="products"]    .split,
@@ -465,6 +486,10 @@
 .fl-row:hover{ background:var(--hover); }
 .hyprow{ display:flex; align-items:center; gap:15px; padding:14px 16px; border-bottom:1px solid var(--hairline); cursor:pointer; transition:background var(--d1); }
 .hyprow:last-child{ border-bottom:0; }
+/* Decide wraps each solution's .hyprow in a .hyprow-wrap, so every .hyprow is its wrap's
+   ONLY (last) child → the border-bottom above is stripped from all of them. Put the divider
+   BETWEEN consecutive wraps instead so solutions are visually separated. */
+.hyplist > .hyprow-wrap + .hyprow-wrap{ border-top:1px solid var(--hairline); }
 .hyprow:hover{ background:var(--hover); }
 .hyprow__rank{ width:27px; height:27px; flex:none; display:flex; align-items:center; justify-content:center; border-radius:50%; background:var(--fill); font-family:var(--mono); font-size:var(--t-xs); color:var(--text-2); }
 .hyprow:hover .hyprow__rank{ background:var(--hover); }
