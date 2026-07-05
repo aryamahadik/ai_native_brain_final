@@ -7,7 +7,7 @@
 // The state signal reads via --danger / --warn tokens (no raw hex). Scoped under `.atmos-ui`.
 import React from 'react';
 import { DrailCard, DrailSection, MergedList, KPIs, Ring, Button, Icon } from '@/components/atmos-ui';
-import { fmtDate } from './util';
+import { fmtDate, ActAvatar } from './util';
 
 export default function RollupRail({ rollup, tasks, meta, onLaunch, onJump }) {
   const rl = rollup || {};
@@ -70,7 +70,11 @@ export default function RollupRail({ rollup, tasks, meta, onLaunch, onJump }) {
                     <span className="mono" style={{ fontSize: 'var(--t-xs)', color: 'var(--text-3)' }}>{c.ref}</span>
                     <span style={{ fontSize: 'var(--t-sm)' }}>{c.title}</span>
                   </div>
-                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{reason(c.reason)} · {c.assignee}</span>
+                  <span className="faint mono row gap1" style={{ fontSize: 'var(--t-xs)', alignItems: 'center' }}>
+                    {reason(c.reason)} ·{' '}
+                    <ActAvatar person={{ name: c.assignee, avatar: c.assignee_avatar }} size={14} />
+                    {c.assignee}
+                  </span>
                 </div>
               ))}
             </MergedList>

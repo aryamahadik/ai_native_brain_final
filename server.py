@@ -507,6 +507,13 @@ def _start_meeting_scheduler():
         print("[meetings] transcript finalize-sweep started")
     except Exception as e:
         print("[transcript-sweep] start failed:", e)
+    # the Act Sentry verifying-gate soak clock: sweeps every workspace's Verifying tech tasks, attributes
+    # ingested Sentry errors to the merged change, auto-files regressions, and advances clean windows to Done.
+    try:
+        from act import poller as _act_poller
+        _act_poller.start()
+    except Exception as e:
+        print("[act-sentry-poll] start failed:", e)
 
 
 # ── Auth + per-workspace isolation ───────────────────────────────────────────
@@ -2494,10 +2501,43 @@ class PageTagInitiatives(BaseModel):
     iids: list = []                 # initiative ids (strings) OR {id,name} objects — the page is sent to each as a signal
 
 
+def _refresh_person_avatars(rows, keys=("owner", "reporter")):
+    """Overwrite each row's person-object avatar (owner/reporter/…) with the user's LIVE avatar from atmos_auth —
+    the avatar stored on the doc goes stale when the user changes it. Fail-open per id; never raises. (Same idea
+    as initiatives/launches.py _live_owner_avatars, but covers multiple person keys in the API layer.)"""
+    ids = set()
+    for r in rows or []:
+        for k in keys:
+            p = r.get(k) if isinstance(r, dict) else None
+            if isinstance(p, dict) and p.get("id"):
+                ids.add(p["id"])
+    if not ids:
+        return
+    try:
+        from auth import store as _astore
+    except Exception:                                                    # noqa: BLE001
+        return
+    live = {}
+    for uid in ids:
+        try:
+            u = _astore.get_user_by_id(uid)
+            if u and u.get("avatar"):
+                live[uid] = u["avatar"]
+        except Exception:                                                # noqa: BLE001
+            continue
+    for r in rows or []:
+        for k in keys:
+            p = r.get(k) if isinstance(r, dict) else None
+            if isinstance(p, dict) and p.get("id") in live:
+                p["avatar"] = live[p["id"]]
+
+
 @app.get("/api/initiatives")
 def list_initiatives_ep(product_id: str | None = None):
     try:
-        return initiatives.list_with_counts(product_id=product_id)
+        data = initiatives.list_with_counts(product_id=product_id)
+        _refresh_person_avatars(data.get("items") or [])   # owner/reporter avatars stay live (not stale-on-change)
+        return data
     except Exception as e:
         print("list_initiatives failed:", e)
         return {"items": [], "counts": {"total": 0, "stale": 0, "archived": 0}}
@@ -5980,7 +6020,7 @@ def _me_min():
     parts = name.split()
     initials = ((parts[0][:1] if parts else "") + (parts[1][:1] if len(parts) > 1 else "")).upper() or "?"
     return {"id": str(u.get("id") or u.get("user_id") or ""), "name": name,
-            "email": u.get("email") or "", "initials": initials}
+            "email": u.get("email") or "", "avatar": u.get("avatar") or "", "initials": initials}
 
 
 def _blocks_text(blocks, cap=4000):
@@ -7269,13 +7309,22 @@ def initiative_post_message_ep(iid: str, body: dict):
     if not text:
         return {"ok": False, "error": "empty message"}
     user_id = body.get("user_id") or "anon"
-    user_name = body.get("user_name") or "Anonymous"
+    # resolve the poster's real name + avatar from the auth store (the client sends only user_id) so the
+    # discussion renders the user's chosen DiceBear avatar, not a name-seeded fallback.
+    _poster = {}
+    try:
+        from auth import store as _astore
+        _poster = (_astore.get_user_by_id(user_id) if user_id and user_id != "anon" else (_me() or {})) or {}
+    except Exception:                                                    # noqa: BLE001
+        _poster = _me() or {}
+    user_name = body.get("user_name") or _poster.get("name") or "Anonymous"
     import time as _time
     import datetime as _dt
     msg = {
         "id": f"dm_{len(_initiative_messages.get(iid, []))}_{_time.time():.0f}",
         "user_id": user_id,
         "user_name": user_name,
+        "user_avatar": _poster.get("avatar") or "",
         "text": text[:2000],
         "created_at": _dt.datetime.utcnow().isoformat() + "Z",
     }

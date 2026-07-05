@@ -12,6 +12,7 @@ import PeoplePicker from './PeoplePicker';
 import {
   FLOW_META, PRIORITY_META, PHASE_META, PHASE_OF, PHASE_ORDER, priToTag,
   STATUS_LABEL, ActAvatar, isClosed,
+  taskWorkflow, wfPhaseOf, wfLabel, phaseOfTask, isTaskClosed,
 } from './util';
 import { ActEmpty } from './BoardView';
 
@@ -28,11 +29,13 @@ function ActPrioTag({ priority }) {
     </span>
   );
 }
-function ActStagePill({ t }) {
-  const ph = PHASE_OF(t.status);
+function ActStagePill({ t, wfBy, workflows }) {
+  const w = taskWorkflow(t, wfBy, workflows);
+  const ph = w ? wfPhaseOf(w, t.status) : PHASE_OF(t.status);
+  const lbl = w ? wfLabel(w, t.status) : (STATUS_LABEL[t.status] || t.status);
   return (
     <span className="spill">
-      <span className="spill__dot" style={{ background: PHASE_META[ph].color }} />{STATUS_LABEL[t.status] || t.status}
+      <span className="spill__dot" style={{ background: (PHASE_META[ph] || PHASE_META.progress).color }} />{lbl}
     </span>
   );
 }
@@ -44,26 +47,25 @@ const isBlocked = (t) => (t.blocked_by || []).length > 0
   || (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress');
 
 const PRI_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
-function compareTasks(a, b) {
-  return (
-    PHASE_ORDER.indexOf(PHASE_OF(a.status)) - PHASE_ORDER.indexOf(PHASE_OF(b.status))
-    || (PRI_RANK[a.priority] ?? 2) - (PRI_RANK[b.priority] ?? 2)
-    || ((a.human_id || a.id) > (b.human_id || b.id) ? 1 : -1)
-  );
-}
+// comparator bound to the workflows so phase ordering respects each task's own workflow.
+const cmpBy = (wfBy, workflows) => (a, b) => (
+  PHASE_ORDER.indexOf(phaseOfTask(a, wfBy, workflows)) - PHASE_ORDER.indexOf(phaseOfTask(b, wfBy, workflows))
+  || (PRI_RANK[a.priority] ?? 2) - (PRI_RANK[b.priority] ?? 2)
+  || ((a.human_id || a.id) > (b.human_id || b.id) ? 1 : -1)
+);
 
-export default function PlanTable({ iid, view = 'plan', tasks, allTasks, members, onChanged, onComputed, onOpen }) {
-  if (view === 'list') return <ActListView tasks={tasks} onOpen={onOpen} />;
-  if (view === 'table') return <ActTableView tasks={tasks} onOpen={onOpen} />;
+export default function PlanTable({ iid, view = 'plan', tasks, allTasks, members, workflows, wfBy, onChanged, onComputed, onOpen }) {
+  if (view === 'list') return <ActListView tasks={tasks} wfBy={wfBy} workflows={workflows} onOpen={onOpen} />;
+  if (view === 'table') return <ActTableView tasks={tasks} wfBy={wfBy} workflows={workflows} onOpen={onOpen} />;
   return <PlanEditor iid={iid} tasks={allTasks || tasks} members={members} onChanged={onChanged} onComputed={onComputed} />;
 }
 
 // ---- LIST — grouped by phase (reference ActListView) --------------------------------------------
-function ActListView({ tasks, onOpen }) {
+function ActListView({ tasks, wfBy, workflows, onOpen }) {
   const top = tasks.filter((t) => !t.parent_id);
   if (!top.length) return <ActEmpty />;
   const groups = PHASE_ORDER
-    .map((k) => [PHASE_META[k].label, top.filter((t) => PHASE_OF(t.status) === k), PHASE_META[k].color])
+    .map((k) => [PHASE_META[k].label, top.filter((t) => phaseOfTask(t, wfBy, workflows) === k), PHASE_META[k].color])
     .filter((g) => g[1].length);
   return (
     <div className="lst">
@@ -76,8 +78,8 @@ function ActListView({ tasks, onOpen }) {
         <span className="lst-c-due">Hours</span>
       </div>
       {groups.map((g, gi) => {
-        const rows = g[1].slice().sort(compareTasks);
-        const doneN = rows.filter(isClosed).length;
+        const rows = g[1].slice().sort(cmpBy(wfBy, workflows));
+        const doneN = rows.filter((t) => isTaskClosed(t, wfBy, workflows)).length;
         return (
           <div key={gi} className="lst-group">
             <div className="lst-group__h">
@@ -86,21 +88,21 @@ function ActListView({ tasks, onOpen }) {
               <span className="lst-group__n">{rows.length}</span>
               <span className="lst-group__pct faint mono">{doneN}/{rows.length} done</span>
             </div>
-            {rows.map((t) => <ActListRow key={t.id} t={t} onOpen={onOpen} />)}
+            {rows.map((t) => <ActListRow key={t.id} t={t} wfBy={wfBy} workflows={workflows} onOpen={onOpen} />)}
           </div>
         );
       })}
     </div>
   );
 }
-function ActListRow({ t, onOpen }) {
+function ActListRow({ t, wfBy, workflows, onOpen }) {
   const bug = isBug(t);
   return (
     <div className="lst-row" data-open={t.id} onClick={() => onOpen && onOpen(t.id)}>
       <span className="lst-c-title">
         <span className="lst-id">{t.human_id || t.task_ref || t.id}</span>
         <ActTypeChip flow={t.flow} bug={bug} />
-        <span className={`lst-title ${isClosed(t) ? 'lst-title--done' : ''}`}>
+        <span className={`lst-title ${isTaskClosed(t, wfBy, workflows) ? 'lst-title--done' : ''}`}>
           {bug && <><span className="kb-flag"><Icon name="flag" size={10} /></span>{' '}</>}
           {t.title}
         </span>
@@ -113,7 +115,7 @@ function ActListRow({ t, onOpen }) {
           : <span className="faint" style={{ fontSize: 11 }}>Unassigned</span>}
       </span>
       <span className="lst-c-pri"><ActPrioTag priority={t.priority} /></span>
-      <span className="lst-c-st"><ActStagePill t={t} /></span>
+      <span className="lst-c-st"><ActStagePill t={t} wfBy={wfBy} workflows={workflows} /></span>
       <span className="lst-c-est mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</span>
       <span className="lst-c-due mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</span>
     </div>
@@ -121,10 +123,10 @@ function ActListRow({ t, onOpen }) {
 }
 
 // ---- TABLE — flat grid (reference ActTableView) -------------------------------------------------
-function ActTableView({ tasks, onOpen }) {
+function ActTableView({ tasks, wfBy, workflows, onOpen }) {
   const top = tasks.filter((t) => !t.parent_id);
   if (!top.length) return <ActEmpty />;
-  const rows = top.slice().sort(compareTasks);
+  const rows = top.slice().sort(cmpBy(wfBy, workflows));
   return (
     <div className="atbl">
       <table>
@@ -142,7 +144,7 @@ function ActTableView({ tasks, onOpen }) {
                 <td className="mono atbl-id">{t.human_id || t.task_ref || t.id}</td>
                 <td className="atbl-t">
                   {bug && <><span className="kb-flag"><Icon name="flag" size={10} /></span>{' '}</>}
-                  <span className={isClosed(t) ? 'lst-title--done' : ''}>{t.title}</span>
+                  <span className={isTaskClosed(t, wfBy, workflows) ? 'lst-title--done' : ''}>{t.title}</span>
                 </td>
                 <td><ActTypeChip flow={t.flow} bug={bug} /></td>
                 <td>
@@ -151,7 +153,7 @@ function ActTableView({ tasks, onOpen }) {
                     : <span className="faint" style={{ fontSize: 11 }}>Unassigned</span>}
                 </td>
                 <td><ActPrioTag priority={t.priority} /></td>
-                <td><ActStagePill t={t} /></td>
+                <td><ActStagePill t={t} wfBy={wfBy} workflows={workflows} /></td>
                 <td className="ar mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</td>
               </tr>
             );

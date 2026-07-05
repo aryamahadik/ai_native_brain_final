@@ -284,3 +284,27 @@
 /* ── database modal backdrop — the block already inline-styles this; declared
    here too so it survives even if the inline style is ever dropped ── */
 .modal-scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 1200; }
+
+/* ── @mention chips (mentionRender.js): the avatar shows the mentioned user's REAL DiceBear avatar
+   (data-URI background), a subtle accent-tinted pill, and the accent name. Previously unstyled. ── */
+.pg-mc {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px 0 2px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--accent, #ff6300) 12%, transparent);
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.pg-mc-av {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  border-radius: 50%;
+  background-size: cover;
+  background-position: center;
+  vertical-align: middle;
+  flex: none;
+}
+.pg-mc-nm { font-weight: 550; color: var(--accent, #ff6300); }

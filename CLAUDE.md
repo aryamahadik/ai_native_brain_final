@@ -1842,6 +1842,106 @@ closes the gaps that made it "sparse, unstable, pulling anything, not in a good 
   the project's shared EmbeddingGemma), a real `TodoWrite` tool (vs prose plan), an `Explore` subagent for
   context-economy breadth.
 
+## 0ah. ACT — REAL-SENTRY VERIFYING GATE (Jira-grade regression detection, BUILT 2026-07-04)
+
+The Act "Verifying" gate now REUSES the workspace's already-ingested Sentry data to attribute production
+errors to a merged tech task and auto-file regression sub-bugs — Jira-style (merge ≠ done; soak, then close
+or reopen-with-bug). Was a mock "Sentry fires" button; now a real attribution engine + soak poller + premium
+UI. Design from a 30-agent map/research Workflow + a 6-agent focused research pass + a 19-agent adversarial
+review (13 findings, 10 fixed).
+
+**`act/sentry_gate.py` (NEW) — the matcher.** READS `signal_clean` (integration='sentry', in the workspace
+**KG** DB) ONLY via `brain.arcade.query_on(active_kg_db(),…)` — NEVER bare `arcade.query()`/`evidence_tools`
+(those hit the process-global atmos_kg → wrong workspace; the load-bearing isolation rule). `structured_fields`
+is a JSON STRING → parse+flatten in Python (inlined pure helpers, only depends on brain.arcade). **Weighted
+scoring** per issue: task_ref(.50)·commit(.45)·release==version(.35)·version-in-text(.30)·service-token(.15)·
+deploy-window(.20)·regressed-substatus(.12)·unhandled(.10)·volume+many_users(.05). **Tiers:** strong≥0.60 (+a
+strong ANCHOR) → auto-file · medium≥0.35 → review (one-click) · weak≥0.15 → surface · else ignore. **KEY
+CORRECTNESS CHOICE — the DEPLOY ANCHOR:** the soak/pre-existing window is pinned to the ACTUAL deploy (the
+matching Sentry release's `dateReleased` → git.merged_at → gate.entered_at), so attribution is relative to the
+deploy AND backfilled/imported error data (May-dated demo corpus) still matches a task merged "now". **Hard
+vetoes:** resolved/ignored/muted (human-adjudicated); pre-existing (firstSeen < deploy anchor − grace) UNLESS an
+explicit reference (task_ref/commit/version/release) attributes it. **Anti-storm:** dedup raw rows by Sentry
+issue id (re-syncs can't inflate counts) → group by fingerprint (title|culprit) → cap auto-files at MAX_FILE(3),
+overflow→review. Word-BOUNDED task_ref/version matching (an unanchored `act-4f9a2` must NOT match inside
+`contact-4f9a2001`). LINKAGE requirement: severity alone (unhandled+volume) never surfaces on a task.
+`bare-release stub (commitCount 0)` caps a strong at medium (no code evidence). Verified live on atmos_kg: the
+checkout task → PromoValidationError strong 1.0 (occ 21 → 1 issue, 7267 events, 150 users) auto-files; an
+unrelated/no-anchor task → nothing.
+
+**`act/engine.py` — `run_sentry_scan(tid)`** (the entrypoint both the poller + endpoint call): serialized per
+task by a `_scan_lock` (poller tick vs on-demand click can't double-file); resolves `kg_db=active_kg_db()`;
+`evaluate_task(kg_db, task, filed_fingerprints=…)`; stamps the gate; files each FRESH strong via the EXISTING
+`file_bug_and_bounce` auto-bug loop (reuses it verbatim — parent bounces out of Verifying); rich `_bug_body`
+receipt (culprit·events·users·occurrences·attribution signals·Sentry link). `_open_gate` stamps the deploy
+anchor AND CARRIES `filed_fingerprints` across a ripple-up re-entry (a fixed issue is never auto-filed twice —
+it surfaces as `already_filed` instead). `record_filed_fingerprint(tid, fp)` shares the ledger with the manual
+"File as bug" path. **`act/store.py` `_empty_gate`** extended: `sentry.{merged_at,scanned_at,anchor_at,
+anchor_source,connected,distinct,candidates,filed_fingerprints}` (schemaless, INSERT-CONTENT, no reserved-word
+risk). **`act/poller.py` (NEW)** = the soak clock: a daemon thread (spawned from server.py's startup hook, like
+`_finalize_sweep_loop`) sweeping every workspace's Verifying tech tasks every `ACT_SENTRY_POLL_SEC`(300),
+re-binding `auth.context.set_active` per workspace (fresh thread doesn't inherit contextvars) + reset in finally,
+MIN_RESCAN throttle, skips a tick on auth-DB enumeration failure (never mis-scans the global DB). Endpoint **`POST
+/api/act/tasks/{tid}/sentry-check`** ("Scan Sentry now"). `BugIn` gained `tie`/`fingerprint`/`sentry` so a
+manually-filed card records its fingerprint + renders the receipt.
+
+**Frontend — the "best UI" (`TaskDrawer.js` DevPanel + `BoardView.js` GateBadge + `actApi.sentryCheck` + act.css
+`dev-*`, tokens-only).** A readable pipeline replacing 3 flat gate rows: a **STEPPER** (Branch→PR→Merged→Verify→
+Done, done=check/current=pulsing-accent/pending-grey), a glanceable **ROLLUP** line (GitHub 3-state grammar), git/
+release chips, **check-rows** (CI/Error-watch/QA, colored dot+status), a live **soak countdown** (1s tick only
+while watching), **matched-error cards** (title·culprit·events·users·confidence pill·"View in Sentry"·"File as
+bug"/"Bug filed"), and honest **"Sentry not connected"** state. Board cards show a live **GateBadge** (Verifying/
+N to review/Regression/Verified) the 8s cockpit poll refreshes. The old simulate buttons survive in a collapsed
+`<details>` demo seam. Knobs: `ACT_SENTRY_*` (WATCH_HOURS/POLL_SEC/MIN_RESCAN_SEC/STRONG/MEDIUM/WEAK/MAX_FILE/
+W_*/WINDOW_GRACE_MIN/POLL_ENABLED). **Real Sentry data lives per-workspace in `active_kg_db().signal_clean`** (the
+global atmos_kg has 60 issues/20 releases); a blank workspace honestly shows "not connected" until synced.
+
+## 0ai. ACT — JIRA-STYLE GITHUB DEVELOPMENT PANEL (real branch/commit/PR/build + Sentry commit-wire, BUILT 2026-07-04)
+
+The task Development panel is now the exact Jira dev panel, wired to REAL GitHub via the connected PAT:
+**Open in coding tool · Create branch · N commits · N pull requests [MERGED] · N builds failing [Fix] ·
+Merge**. Design from a 13-agent research/map/synth Workflow + an 8-finding adversarial review (all fixed).
+
+**`act/github_dev.py` (NEW) — the GitHub REST service.** Reads the connected PAT via the canonical
+`ingest.engine._load_integration_auth("github")` (decrypts; direct-read fallback) — creds are GLOBAL
+(integrations are workspace-shared, §0x). Every call goes through `_gh()` (httpx, **api.github.com ONLY**,
+SSRF-guarded via `ingest.live_fetch.assert_request_url_safe`, never-raises → `{ok,status,data,error}`).
+Functions: `create_branch` (GET base ref sha → POST git/refs; 422→link-existing) · `track_branch`
+(commits via `/commits?sha=`, PRs via `/pulls?head=owner:branch&state=all`, builds via `/commits/{sha}/
+check-runs`) · `merge_branch` (find/open a PR → PUT `/pulls/{n}/merge`, else direct POST `/merges`; base
+selectable) · `list_repos` (push-able repos for the picker) · `sanitize_ref`/`task_repo`/`parse_repo`.
+**VERIFIED LIVE** against the connected account (`aryamahadik`, full `repo` scope): created a real branch,
+tracked 30 real commits, merged/deleted — all working. The two MUTATING ops are user-button-triggered only.
+
+**Endpoints (`act/api_routes.py`):** `POST github/create-branch` (real branch or demo-stamp; **resets the
+per-branch git fields** so a new branch never inherits a prior branch's commits/PR/merge state) · `refresh`
+(stamps commits/PRs/checks + legacy pr scalars; a FAILED sub-fetch returns None → keeps prior data, never
+wipes) · `link` (attach existing) · `merge` (→ advances to Verifying → opens the Sentry gate) · `GET
+github/repos`. **`_advance_to_role(tid, role)`** replaced a hardcoded ladder: it resolves the task's
+governing workflow (`workflow_resolve.resolve_for_task`) and walks FORWARD by semantic ROLE
+(start<active<review<merged<verifying<done) passing `workflow=` — so a CUSTOM product workflow (renamed/
+re-edged states) advances correctly, and it reports the REAL outcome (merge returns `verifying:false` +
+a note if the workflow didn't reach a verifying state, instead of a blind ok:true).
+
+**`_empty_git` (store.py)** extended (additive/schemaless): `repo_full_name` (the structured owner/repo
+identity) · `base_branch` · `branch_url` · `provider` · `commits[]` · `pull_requests[]` · `checks{}` ·
+`dev_synced_at` · `demo`. **Sentry commit-wire (`sentry_gate.py`):** the commit match now extracts hex
+SHAs from the issue text and matches **prefix-either-direction** against the task's branch commit SHAs
+(`git.commits[].sha` + `merge_sha`/`commit_sha`) → `W_COMMIT` (strong, commit-confirmed). Guard: only
+GENUINELY-hex tokens (≥1 a-f letter) are candidates, so a pure-decimal timestamp/order-id can NEVER
+false-match a SHA prefix. **`act/sentry_push.py` (NEW, flag-gated `ACT_SENTRY_PUSH_COMMITS`, default OFF):**
+best-effort `set_commits` release-association fired from `_open_gate` (an outward write to a real Sentry
+org — the read-side commit match works without it).
+
+**Frontend (`TaskDrawer.js` DevPanel → DevRows):** the 5 Jira rows + a **CreateBranchDialog** (repo picker
+via `useMenu` — no raw `<select>`, editable `<type>/<task_ref>-<slug>` name + base) + commit/PR popovers
+(outside-click close) + **Merge → main** button (confirm) + demo/degrade + a header Refresh + auto-refresh
+on open. The Sentry verifying-gate section stays BELOW. `actApi.js` +listRepos/createBranch/refreshGithub/
+linkBranch/mergeBranch; `icons.js` +commit/pr/merge/build/external/plusbranch; `act.css` `dev-row*`/`dev-pop`/
+`dev-dlg*` (tokens only). Builds clean (24/24). **The full loop:** create branch → commits/PRs auto-track →
+Merge → Verifying → Sentry reads the merged commits → catches the bug → files it on the task. Knobs
+`ACT_GH_*`. Demo/degrade when GitHub isn't connected (mirrors the simulate seam) so it never hard-breaks.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

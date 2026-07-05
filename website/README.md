@@ -9,6 +9,8 @@ self-contained deliverable you can open, edit, and host anywhere.
 | File | What it is |
 |------|-----------|
 | `CONTENT_STRATEGY.md` | **Read this first.** The full IA + naming + framing + copy strategy for every page, the product glossary, the connective-flow map, the voice guide, and an honesty ledger (built vs. roadmap). |
+| `WEBSITE_FULL_CONTENT.md` | **The complete copy of the whole site** — every heading, subhead, body line, card, flow, receipt, button and visual caption, in reading order, page by page. Hand this to a designer/Claude to redesign with the real words in hand. |
+| `WEBSITE_CONTENT_MAP.md` | The structural map — every page's sections in order (purpose, components, visual slots, links) + a reverse matrix of where each product concept lives across the site. |
 | `index.html` | The home / landing page — the whole story in one scroll. The canonical design + voice reference. |
 | `how-it-works.html` | The end-to-end journey, in six numbered chapters. |
 | `initiatives.html` | Deep dive on the five-phase engine (Identify → Validate → Decide → Act → Measure). |

@@ -2312,7 +2312,8 @@ function DetailHeader({ it, members, onBack, onGoToTab, onReassignOwner }) {
       e.currentTarget,
       (members || []).map((u) => ({
         label: u.name,
-        avatar: u.name,
+        avatarId: u.avatar,
+        avatarSeed: u.email || u.name,
         selected: (it.owner?.id && it.owner.id === u.id) || (!it.owner?.id && it.owner?.name === u.name),
         onClick: () => setPendingOwner(u),
       })),

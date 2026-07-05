@@ -1,39 +1,50 @@
 'use client';
 
 /* ============================================================================
-   AVATARS — 100 high-quality character avatars, imported from DiceBear
-   (https://dicebear.com, open-source). Rendered LOCALLY as SVG (no runtime
-   network calls), deterministic per id. We spread 100 ids across several
-   illustrated + flat-colorful styles so you get real variety — illustrated
-   people AND playful flat characters/robots — each in a soft colored tile.
+   AVATARS — premium character avatars, rendered LOCALLY as SVG (no runtime
+   network calls), deterministic per id.
 
-   Style credits (per DiceBear's collection licenses):
-     • lorelei, notionists, open-peeps  — CC0 1.0
-     • big-smile, bottts, avataaars      — Free for personal & commercial use (Pablo Stanley / Ashley Seo)
-     • adventurer (Lisa Wischofsky), fun-emoji (Davis Uche) — CC BY 4.0
+   This is the NEW premium bundle (2026-07-04). The previous set mixed robots
+   (bottts), emoji faces (fun-emoji) and a kiddie style (big-smile). Those are
+   GONE. The new catalog is a curated set of 9 top-tier human-illustration
+   styles, every avatar carrying a hand-picked skin tone from a full, evenly
+   spaced range (light → deep) so the whole 100-id set is genuinely diverse,
+   over subtle premium two-tone gradient tiles.
+
+   Curated styles (all CC0 / free-for-commercial illustrated PEOPLE):
+     • personas    — Draftbit          flat, modern, editorial
+     • notionists  — Zoish             Notion-style hand-drawn
+     • adventurer  — Lisa Wischofsky   warm illustrated
+     • lorelei     — Lisa Wischofsky   elegant line art
+     • micah        — Micah Lanier      clean flat
+     • open-peeps  — Pablo Stanley     expressive hand-drawn
+     • avataaars   — Pablo Stanley     classic vector
+     • big-ears    — Pablo Stanley     soft & friendly
+     • dylan        — DiceBear          bold modern
    See CREDITS below.
 
-   Public API is UNCHANGED from the previous hand-built version, so every caller
-   (onboarding · settings · sidebar) keeps working:
-     AVATAR_IDS · AVATAR_COUNT
+   Public API is UNCHANGED, so every caller (onboarding · settings · sidebar ·
+   team · livechat · mentions) keeps working:
+     AVATAR_IDS · AVATAR_COUNT · CREDITS
      <Avatar id seed size rounded />  → an SVG-in-<span> React element
-     avatarIdForSeed(seed) · resolveAvatarId(id, seed)
+     avatarIdForSeed(seed) · resolveAvatarId(id, seed) · avatarSvgString(id, seed)
    ============================================================================ */
 
 import { createAvatar } from '@dicebear/core';
 import {
-  lorelei, notionists, openPeeps, bigSmile, bottts, avataaars, adventurer, funEmoji,
+  personas, notionists, adventurer, lorelei, micah, openPeeps, avataaars, bigEars, dylan,
 } from '@dicebear/collection';
 
 export const CREDITS = [
-  { style: 'lorelei',    author: 'Lisa Wischofsky', license: 'CC0 1.0' },
+  { style: 'personas',   author: 'Draftbit',        license: 'CC0 1.0' },
   { style: 'notionists', author: 'Zoish',           license: 'CC0 1.0' },
-  { style: 'open-peeps', author: 'Pablo Stanley',   license: 'CC0 1.0' },
-  { style: 'big-smile',  author: 'Ashley Seo',      license: 'Free for personal and commercial use' },
-  { style: 'bottts',     author: 'Pablo Stanley',   license: 'Free for personal and commercial use' },
-  { style: 'avataaars',  author: 'Pablo Stanley',   license: 'Free for personal and commercial use' },
   { style: 'adventurer', author: 'Lisa Wischofsky', license: 'CC BY 4.0' },
-  { style: 'fun-emoji',  author: 'Davis Uche',      license: 'CC BY 4.0' },
+  { style: 'lorelei',    author: 'Lisa Wischofsky', license: 'CC0 1.0' },
+  { style: 'micah',      author: 'Micah Lanier',    license: 'CC BY 4.0' },
+  { style: 'open-peeps', author: 'Pablo Stanley',   license: 'CC0 1.0' },
+  { style: 'avataaars',  author: 'Pablo Stanley',   license: 'Free for personal and commercial use' },
+  { style: 'big-ears',   author: 'Pablo Stanley',   license: 'Free for personal and commercial use' },
+  { style: 'dylan',      author: 'DiceBear',        license: 'CC0 1.0' },
 ];
 
 // ── deterministic hash (for seed-derived defaults) ──────────────────────────
@@ -44,23 +55,95 @@ function hashStr(s) {
   return h >>> 0;
 }
 
-// Interleave illustrated + flat styles so neighbours in the picker look distinct.
+// Interleave the 9 premium illustration styles so neighbours in the picker look
+// distinct. (No robots / emoji / kiddie styles — professional & premium only.)
 const STYLES = [
-  { key: 'lorelei',    style: lorelei },
-  { key: 'bigSmile',   style: bigSmile },
+  { key: 'personas',   style: personas },
   { key: 'notionists', style: notionists },
-  { key: 'bottts',     style: bottts },
-  { key: 'openPeeps',  style: openPeeps },
-  { key: 'funEmoji',   style: funEmoji },
   { key: 'adventurer', style: adventurer },
+  { key: 'micah',      style: micah },
+  { key: 'openPeeps',  style: openPeeps },
+  { key: 'lorelei',    style: lorelei },
   { key: 'avataaars',  style: avataaars },
+  { key: 'bigEars',    style: bigEars },
+  { key: 'dylan',      style: dylan },
 ];
 
-// Soft, premium tile colours (hex without '#') — the character carries the pop.
-const BG = [
-  'ffd5dc', 'c0e8ff', 'd3f7e0', 'ffe9b3', 'e9d5ff', 'ffd8a8', 'b2f2bb', 'a5d8ff',
-  'fcc2d7', 'c5f6fa', 'ffec99', 'd8f5a2', 'eebefa', 'bac8ff', 'ffc9c9', '96f2d7',
+// Full, evenly-spaced human skin-tone range (hex without '#'), light → deep.
+// One tone is forced per avatar so the WHOLE set spans every tone, not a random
+// clump. Line-art styles (lorelei/notionists) simply ignore what they don't use.
+const SKIN = [
+  'f7d7bd', 'f0c19a', 'e7ac80', 'd9955f', 'c67d4a', 'a9663b', '8c5230', '6f3f26', '583019', '3f2415',
 ];
+
+// Diverse, natural hair colours (+ a couple of stylish greys) — forced per avatar.
+const HAIR = [
+  '1a1512', '2c1b18', '3d2a1e', '4a312c', '6b4423', '7a4a2b', 'a55728', 'b58143',
+  'c9873f', 'd9b382', 'c0392b', '8d8d8d', 'e8e1e1',
+];
+
+// Premium two-tone gradient tiles — a light → slightly-deeper shade of ONE hue
+// family each, so the tile reads calm/expensive and the character carries the
+// pop. 20 hues spanning the wheel.
+const BG = [
+  ['ffe3ec', 'ffbcd2'], ['ffd9e2', 'ff9fba'], ['ffe4d6', 'ffc0a4'], ['ffecd2', 'ffcf9c'],
+  ['fff3cf', 'ffdd8a'], ['fbf4cb', 'f1e39a'], ['eaf6cf', 'cfeb9c'], ['d9f8e6', 'a9f0c6'],
+  ['d0f4de', '9be6bd'], ['d0f4f6', '99e3ea'], ['d8edff', 'a7d3ff'], ['dde9ff', 'b0cbff'],
+  ['e2e4ff', 'bfc4ff'], ['eadfff', 'cebcff'], ['f1ddff', 'd9b6ff'],
+  ['f7ddfb', 'edbdf6'], ['ffddf2', 'ffb3e0'], ['e6ebf3', 'c8d2e2'], ['f0ebe3', 'dccfbf'],
+  ['e6efe0', 'c8dcbc'],
+];
+
+// Diagonal gradient angles, decorrelated from bg/style so the grid stays lively.
+const ROT = [20, 45, 70, 115, 135, 160, 200, 225, 315];
+
+// Per-style diversity + a light curation to keep every face professional/premium:
+//  • forced skin tone (skinColor / baseColor — styles use the key they support)
+//  • forced hair colour where the style has hair
+//  • trimmed a few "joke" variants (pacifier mouths, crying eyes, medical masks,
+//    sad/angry moods) so a profile picture never reads as a gag.
+// Each style receives ONLY the keys it actually supports (cross-style enum values
+// would silently fall back to defaults — this keeps the curation intentional).
+function styleOpts(key, skin, hair) {
+  switch (key) {
+    case 'personas':
+      return {
+        skinColor: [skin], hairColor: [hair],
+        mouth: ['smile', 'bigSmile', 'smirk', 'lips'],
+        hair: ['long', 'sideShave', 'shortCombover', 'curlyHighTop', 'bobCut', 'curly',
+          'pigtails', 'curlyBun', 'buzzcut', 'bobBangs', 'cap', 'bunUndercut', 'fade',
+          'beanie', 'straightBun', 'extraLong', 'shortComboverChops', 'mohawk'],
+      };
+    case 'adventurer':
+      return {
+        skinColor: [skin], hairColor: [hair],
+        // friendly smiles/neutrals only — drops the tongue-out, sick, grimace & shout variants
+        mouth: ['variant01', 'variant02', 'variant04', 'variant05', 'variant06', 'variant08',
+          'variant09', 'variant10', 'variant19', 'variant20', 'variant21', 'variant22',
+          'variant23', 'variant25', 'variant26', 'variant27', 'variant28', 'variant29', 'variant30'],
+      };
+    case 'avataaars':
+      return {
+        skinColor: [skin], hairColor: [hair],
+        eyes: ['default', 'happy', 'side', 'squint', 'surprised', 'wink'],
+        mouth: ['default', 'smile', 'serious', 'twinkle'],
+      };
+    case 'openPeeps':
+      return {
+        skinColor: [skin], maskProbability: 0,
+        face: ['calm', 'smile', 'smileBig', 'smileLOL', 'smileTeethGap', 'cheeky',
+          'lovingGrin1', 'lovingGrin2', 'serious', 'explaining', 'awe', 'blank'],
+      };
+    case 'micah':
+      return { baseColor: [skin], hairColor: [hair] };
+    case 'dylan':
+      return { skinColor: [skin], hairColor: [hair], mood: ['happy', 'neutral', 'superHappy', 'hopeful'] };
+    case 'notionists':
+      return {}; // elegant line art — variety comes from the seed
+    default: // lorelei · bigEars
+      return { skinColor: [skin], hairColor: [hair] };
+  }
+}
 
 // ── catalog ──────────────────────────────────────────────────────────────────
 export const AVATAR_COUNT = 100;
@@ -73,10 +156,20 @@ function indexOfId(id) {
   return n >= 0 && n < AVATAR_COUNT ? n : -1;
 }
 
+// Coprime-ish multipliers vs each array length so a style's neighbours differ in
+// skin, hair, background and angle — the 100 ids cycle through rich combinations.
 function specFor(i) {
   const s = STYLES[i % STYLES.length];
-  const bg = BG[(i * 5) % BG.length];      // 5 ⟂ 16 → backgrounds decorrelate from style
-  return { style: s.style, key: s.key, bg, seed: `${s.key}-${i}` };
+  return {
+    style: s.style,
+    key: s.key,
+    bg: BG[(i * 7) % BG.length],
+    rot: ROT[(i * 4) % ROT.length],
+    skin: SKIN[(i * 3) % SKIN.length],
+    hair: HAIR[(i * 7) % HAIR.length],
+    // distinct, high-entropy seed per id → a distinct character even within one style
+    seed: `atmos::${s.key}::${i * 37 + 11}`,
+  };
 }
 
 // DiceBear stamps a fixed internal id ("viewboxMask", etc.); identical across
@@ -106,8 +199,15 @@ function svgFor(id) {
   const hit = _cache.get(id);
   if (hit) return hit;
   const i = indexOfId(id);
-  const { style, bg, seed } = specFor(i);
-  let svg = createAvatar(style, { seed, backgroundColor: [bg], backgroundType: ['solid'], radius: 0 }).toString();
+  const { style, key, bg, rot, skin, hair, seed } = specFor(i);
+  let svg = createAvatar(style, {
+    seed,
+    ...styleOpts(key, skin, hair),
+    backgroundColor: bg,
+    backgroundType: ['gradientLinear'],
+    backgroundRotation: [rot],
+    radius: 0,
+  }).toString();
   svg = fillSvg(namespaceIds(svg, id));
   _cache.set(id, svg);
   return svg;

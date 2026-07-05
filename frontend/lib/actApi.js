@@ -72,13 +72,37 @@ export async function setBlockedBy(tid, blocked_by) {
 }
 
 // Move a task along its flow. Returns { ok, task, events } — ok=false (events explain) on an illegal move.
-export async function transitionTask(tid, to) {
-  return call(`/api/act/tasks/${encodeURIComponent(tid)}/transition`, { method: 'POST', body: { to } });
+export async function transitionTask(tid, to, force = false) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/transition`, { method: 'POST', body: { to, force } });
 }
 
 // Drive the Verifying gate: { ci?, sentry?, qa_result?, tester? }. Returns { ok, task, outcome }.
 export async function verifyTask(tid, body) {
   return call(`/api/act/tasks/${encodeURIComponent(tid)}/verify`, { method: 'POST', body });
+}
+
+// Run the REAL-Sentry error scan for a Verifying tech task ("Scan Sentry now"): attributes ingested
+// Sentry errors to this task's merged change, auto-files a strong regression, and returns the matched
+// -error cards. Returns { ok, task, outcome, candidates, connected }.
+export async function sentryCheck(tid) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/sentry-check`, { method: 'POST' });
+}
+
+// ── GitHub Development panel (Jira parity): create branch · refresh commits/PRs/builds · link · merge ──
+export async function listRepos() {
+  return call('/api/act/github/repos');
+}
+export async function createBranch(tid, body) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/github/create-branch`, { method: 'POST', body });
+}
+export async function refreshGithub(tid) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/github/refresh`, { method: 'POST' });
+}
+export async function linkBranch(tid, body) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/github/link`, { method: 'POST', body });
+}
+export async function mergeBranch(tid, body) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/github/merge`, { method: 'POST', body: body || {} });
 }
 
 // File a bug by hand against a task → auto-bug loop (assign to its assignee, bounce the parent).
@@ -183,7 +207,8 @@ export async function mirrorEvent(tid) {
 
 export default {
   getCockpit, startAct, setActMeta, launchAct, draftTasks, listTasks, createTasks, updateTask, deleteTask,
-  setBlockedBy, transitionTask, verifyTask, fileBug, listComments, addComment, rankPeople, earliestStart,
+  setBlockedBy, transitionTask, verifyTask, sentryCheck, fileBug, listComments, addComment, rankPeople, earliestStart,
+  listRepos, createBranch, refreshGithub, linkBranch, mergeBranch,
   schedule, getGantt, getTriage, getMyTasks, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,
   moveToAct, getTask, getPersonAvailability, getOverallocation, mirrorEvent,
 };

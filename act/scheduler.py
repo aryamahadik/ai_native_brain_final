@@ -120,16 +120,26 @@ def advance_hours(start_dt, hours, busy):
 
 
 # ── task helpers ─────────────────────────────────────────────────────────────────
+# done/running are detected via the CAT band (status_cat ∈ todo|active|done) so a custom workflow whose
+# Done/active states have arbitrary ids works too; the literal built-in ids remain a fallback.
+def _is_done(t):
+    return t.get("status_cat") == "done" or t.get("status") == "done"
+
+
+def _is_running(t):
+    return t.get("status_cat") == "active" or t.get("status") in RUNNING
+
+
 def _is_closed(t):
-    return t.get("status") == "done" or "canceled" in (t.get("cross_flags") or [])
+    return _is_done(t) or "canceled" in (t.get("cross_flags") or [])
 
 
 def _eff_hours(t):
     dev = float(t.get("dev_hours") or 0)
     act = float(t.get("actual_hours") or 0)
-    if t.get("status") in RUNNING:
+    if _is_running(t):
         return max(dev, act)         # in-flight grows the bar when it overruns
-    if t.get("status") == "done" and act > 0:
+    if _is_done(t) and act > 0:
         return act
     return dev
 
@@ -210,7 +220,7 @@ def compute_color(t, est, end, dep_end, person_free, skipped, by_id):
                                 "child": pre_cause.get("child")}))
     # 5. GREEN TRAILING — early finish
     actual_end = _parse(sched.get("actual_end"))
-    if t.get("status") == "done" and actual_end and actual_end < end:
+    if _is_done(t) and actual_end and actual_end < end:
         stripes.append(("green", {"kind": "early"}))
     # 6. ORANGE — OOO / weekend / festival pushed remaining hours forward
     if any(k in ("ooo", "festival", "weekend") for (_, _, k) in skipped):
@@ -285,6 +295,7 @@ def critical_chain(tasks):
         cause = (cur.get("sched") or {}).get("cause") or {}
         chain.append({"id": cur["id"], "ref": cur.get("task_ref"), "title": cur.get("title"),
                       "assignee": (cur.get("assignee") or {}).get("name") or "Unassigned",
+                      "assignee_avatar": (cur.get("assignee") or {}).get("avatar") or "",
                       "reason": cause.get("kind") or "latest"})
         nxt = None
         if cause.get("kind") == "blocked" and cause.get("blocker_id") in by_id:

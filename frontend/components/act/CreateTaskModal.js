@@ -90,7 +90,7 @@ function freshDraft(mode, parent = null) {
 
 export default function CreateTaskModal({
   iid, open, onClose, kind = 'task', lockMode = false,
-  parentId = null, members = [], tasks = [], onCreated,
+  parentId = null, members = [], tasks = [], workflow = null, workflows = [], onCreated,
 }) {
   const toast = useToast();
   const openMenu = useMenu();
@@ -124,9 +124,18 @@ export default function CreateTaskModal({
   const removeAtt = (i) => setD((prev) => ({ ...prev, attachments: prev.attachments.filter((_, k) => k !== i) }));
 
   const techy = isTechyDraft(d.mode, d.type);
-  /* start stage + workflow name follow the draft's type. */
-  const startStage = d.mode === 'bug' ? LADDER_START.bug : LADDER_START[d.type];
-  const wfName = d.mode === 'bug' ? TYPE.bug.label : TYPE[d.type].label;
+  /* the WORKFLOW this new task will land on: the current custom-tag board if one is selected, else the
+     active workflow matching the chosen type (Engineering/Design/Content/Bug), else the current board.
+     The task binds to it (workflow_id) and starts on its initial state. */
+  const chosenType = d.mode === 'bug' ? 'bug' : d.type;
+  const targetWf = (workflow && workflow.type === 'custom')
+    ? workflow
+    : ((workflows || []).find((w) => (w.type || '') === chosenType) || workflow || null);
+  const wfInitialId = targetWf ? (targetWf.initial || (targetWf.stages && targetWf.stages[0] && targetWf.stages[0].id) || '') : '';
+  const startStage = targetWf
+    ? (((targetWf.stages || []).find((s) => s.id === wfInitialId) || {}).name || LADDER_START[d.type] || 'To Do')
+    : (d.mode === 'bug' ? LADDER_START.bug : LADDER_START[d.type]);
+  const wfName = targetWf ? targetWf.name : (d.mode === 'bug' ? TYPE.bug.label : TYPE[d.type].label);
 
   /* ---- option sets for the Selects ------------------------------------------ */
   const typeOpts = ['tech', 'design', 'nontech'].map((k) => ({
@@ -139,7 +148,7 @@ export default function CreateTaskModal({
     value: p, label: `${p} · ${PRIO[p].label}`, dot: PRIO[p].color,
   }));
   const memberOpts = members.map((m) => ({
-    value: m.id, label: m.name || m.email || m.id, avatar: m.name || m.email || m.id,
+    value: m.id, label: m.name || m.email || m.id, avatarId: m.avatar, avatarSeed: m.email || m.name,
   }));
 
   /* parent (bug only) + blocked-by menus, scoped to this initiative's tasks. */
@@ -195,6 +204,8 @@ export default function CreateTaskModal({
     };
     if (isBug && d.parent) row.parent_id = d.parent;
     if (parentId) row.parent_id = parentId;
+    // bind to the resolved workflow so the task lands on the right board's initial column.
+    if (targetWf) { row.workflow_id = targetWf.id; if (wfInitialId) row.status = wfInitialId; }
     try {
       const r = await createTasks(iid, [row]);
       const created = (r && r.tasks) ? r.tasks.slice(-1)[0] : null;

@@ -11,8 +11,9 @@ import { listInitiatives } from '@/lib/initiativesApi';
 import { getReport, regenerateReport, downloadReportPdf } from '@/lib/reportsApi';
 import ReportDocument from '@/components/reports/ReportDocument';
 import {
-  Icon, Button, IconButton, FileBadge, Avatar, Chip, Spinner, EmptyState, Menu,
+  Icon, Button, IconButton, FileBadge, Chip, Spinner, EmptyState, Menu,
 } from '@/components/atmos-ui';
+import { Avatar as RealAvatar } from '@/lib/avatars';
 
 // real confidence bands (0–100). ready ≥70, low <50.
 function confCls(pct) { return pct >= 70 ? 'ini-conf__n--ready' : pct < 50 ? 'ini-conf__n--low' : ''; }
@@ -235,7 +236,7 @@ export default function ReportsPage() {
                       </td>
                       <td>
                         <span className="row gap2">
-                          <Avatar name={owner} size="sm" />
+                          <RealAvatar id={it.owner?.avatar} seed={it.owner?.email || owner} size={22} rounded style={{ borderRadius: '50%' }} title={owner} />
                           <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2, var(--ink-2))' }}>{owner.split(' ')[0]}</span>
                         </span>
                       </td>

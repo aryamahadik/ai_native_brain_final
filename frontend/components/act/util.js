@@ -96,3 +96,83 @@ export function buildTree(tasks) {
 export function childrenOf(tid, tasks) {
   return tasks.filter((t) => t.parent_id === tid);
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// WORKFLOW-DRIVEN board model. The Act board/table/list columns + legal moves + phase
+// colors now derive from the initiative's governing WORKFLOW (cockpit.workflows), NOT the
+// hardcoded FLOW_META above (which remains only the type-chip color + a fallback). A workflow
+// = { id, name, type, tag, official, active, initial, stages:[{id,name,cat,role,x,y}],
+// transitions:[{src,dst}] }. The three built-in flows arrive in this exact shape too.
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+// role/cat → universal phase (drives column dot colors + list grouping). verifying reads as
+// "review" (info blue) to preserve the existing look.
+const ROLE_PHASE = { start: 'todo', active: 'progress', review: 'review', merged: 'progress', verifying: 'review', done: 'done' };
+export const catToPhase = (cat) => (cat === 'todo' ? 'todo' : cat === 'done' ? 'done' : 'progress');
+
+export function wfStateMap(wf) {
+  const m = {};
+  (wf?.stages || []).forEach((s) => { m[s.id] = s; });
+  return m;
+}
+
+export function wfInitial(wf) {
+  return wf?.initial || (wf?.stages && wf.stages[0] && wf.stages[0].id) || 'todo';
+}
+
+// columns in a sensible left→right order: primary = category band (To Do → Active → Done), secondary =
+// authored order within the band. This is ROBUST to back-arrows (in_progress→todo, done→verifying, …),
+// which a longest-path rank would let inflate the early nodes and flip the board (To Do ends up on the
+// right). The initial state is forced first so a workflow whose start isn't a "todo"-cat still leads.
+const CAT_ORDER = { todo: 0, active: 1, done: 2 };
+export function wfColumns(wf) {
+  const stages = wf?.stages || [];
+  if (!stages.length) return [];
+  const initial = wfInitial(wf);
+  return stages
+    .map((s, i) => ({ id: s.id, c: CAT_ORDER[s.cat] ?? 1, i, init: s.id === initial ? 0 : 1 }))
+    .sort((a, b) => a.init - b.init || a.c - b.c || a.i - b.i)
+    .map((o) => o.id);
+}
+
+export const wfNext = (wf, from) => (wf?.transitions || []).filter((e) => e.src === from).map((e) => e.dst);
+export const wfIsLegal = (wf, frm, to) => (wf?.transitions || []).some((e) => e.src === frm && e.dst === to);
+export const wfLabel = (wf, sid) => { const s = wfStateMap(wf)[sid]; return s ? s.name : (STATUS_LABEL[sid] || sid); };
+export const wfPhaseOf = (wf, sid) => {
+  const s = wfStateMap(wf)[sid];
+  if (!s) return PHASE_OF(sid);
+  return (s.role && ROLE_PHASE[s.role]) || catToPhase(s.cat);
+};
+export function wfDoneStates(wf) {
+  return new Set((wf?.stages || []).filter((s) => s.role === 'done' || s.cat === 'done').map((s) => s.id));
+}
+export const wfHasState = (wf, sid) => !!wfStateMap(wf)[sid];
+
+// a column that advances automatically from git/Sentry (locked on the board) — only built-in tech's
+// role-tagged states carry auto behavior; custom workflows are fully manual.
+const AUTO_ROLES = new Set(['review', 'merged', 'verifying']);
+export function wfAutoStates(wf) {
+  if (!wf?.builtin && wf?.type !== 'tech') return new Set();
+  return new Set((wf?.stages || []).filter((s) => AUTO_ROLES.has(s.role)).map((s) => s.id));
+}
+
+// build an id→workflow map + per-task resolvers (used across the cockpit KPIs + views).
+export function wfById(workflows) {
+  const m = {};
+  (workflows || []).forEach((w) => { m[w.id] = w; });
+  return m;
+}
+export function taskWorkflow(t, byId, workflows) {
+  if (t.workflow_id && byId[t.workflow_id]) return byId[t.workflow_id];
+  const flow = t.flow || 'tech';
+  return (workflows || []).find((w) => (w.type || '') === flow) || (workflows || [])[0] || null;
+}
+export function phaseOfTask(t, byId, workflows) {
+  const w = taskWorkflow(t, byId, workflows);
+  return w ? wfPhaseOf(w, t.status) : PHASE_OF(t.status);
+}
+export function isTaskClosed(t, byId, workflows) {
+  if ((t.cross_flags || []).includes('canceled')) return true;
+  const w = taskWorkflow(t, byId, workflows);
+  return w ? wfDoneStates(w).has(t.status) : isClosed(t);
+}

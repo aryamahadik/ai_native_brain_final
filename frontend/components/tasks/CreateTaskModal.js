@@ -47,7 +47,7 @@ export default function CreateTaskModal({
 
   const iniOpts = iniList.map((x) => ({ value: x.id, label: `${x.code} · ${x.name}`, dot: x.color }));
   const typeOpts = Object.keys(FLOW_META).map((k) => ({ value: k, label: FLOW_META[k].label, dot: FLOW_META[k].color }));
-  const memberOpts = members.map((m) => ({ value: m.id, label: m.name || m.email || m.id, avatar: m.name || m.email || m.id }));
+  const memberOpts = members.map((m) => ({ value: m.id, label: m.name || m.email || m.id, avatarId: m.avatar, avatarSeed: m.email || m.name }));
 
   const create = async () => {
     if (!ini || !title.trim() || busy) return;

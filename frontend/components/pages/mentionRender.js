@@ -13,7 +13,7 @@ export function mentionsHtml(text, members) {
       const m = sorted.find((mm) => rest.startsWith(mm.name) && (() => { const a = rest[mm.name.length]; return a === undefined || /[\s.,!?;:)]/.test(a); })());
       if (m) {
         const uri = `data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(m.avatar, m.email || m.id))}`;
-        const av = `<span class="pg-mc-av"></span>`;
+        const av = `<span class="pg-mc-av" style="background-image:url('${uri}')"></span>`;
         html += `<span class="pg-mc" contenteditable="false" data-uid="${esc(m.id)}" title="${esc(m.email || m.name)}">${av}<span class="pg-mc-nm">@${esc(m.name)}</span></span>`;
         i += 1 + m.name.length;
         continue;

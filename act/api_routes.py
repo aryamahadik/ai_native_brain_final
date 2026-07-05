@@ -17,7 +17,12 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from . import store, engine, scheduler, flows, drafting, people, autostate, availability, calendar_sync, gantt_v7
+from . import store, engine, scheduler, flows, drafting, people, autostate, availability, calendar_sync, gantt_v7, workflow_resolve
+
+try:
+    from . import github_dev
+except Exception:  # pragma: no cover — GitHub dev-panel degrades to the manual seam if unavailable
+    github_dev = None
 
 try:
     from auth import context as actx
@@ -145,6 +150,14 @@ def _cascade(iid, meta):
 # and persists the result (status→done|failed). The frontend polls until status leaves 'analyzing'.
 _NVIDIA_URL = os.environ.get("NVIDIA_CHAT_URL", "https://integrate.api.nvidia.com/v1/chat/completions")
 _NVIDIA_KEY = os.environ.get("NVIDIA_API_KEY", "")
+# The AI TASK PLAN (classify flow + decompose the chosen solution into tasks) runs on NVIDIA Nemotron 3 Super
+# via OpenRouter (1M context, fast MoE) — the old gpt-oss-120b @ medium-reasoning was the slow part. Reasoning
+# defaults to LOW so the structured plan stays snappy; swap the model via ACT_PLAN_MODEL, effort via
+# ACT_PLAN_REASONING (low|medium|high|off). Drop the ':free' suffix for the paid tier (higher RPS/lower latency).
+_OPENROUTER_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
+_OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+_ACT_PLAN_MODEL = os.environ.get("ACT_PLAN_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+_ACT_PLAN_REASONING = os.environ.get("ACT_PLAN_REASONING", "low")
 _CODE_TOOLS = ["code_search", "read_file", "list_dir", "find_files", "code_outline"]
 # WHICH codebase the analysis runs against. Default = this app's own repo (CODE_AGENT_ROOT). Set ACT_CODE_REPO
 # (a https github/gitlab/… URL → the agent clones it; OR an absolute local path) to point the analysis at the
@@ -208,18 +221,35 @@ def _is_rate_limited(exc):
     return code == 429 or (isinstance(code, int) and 500 <= code < 600)
 
 
-def _llm(messages, max_tokens=800, model="openai/gpt-oss-120b", retries=4):
-    """One non-streaming NVIDIA chat call (replicated here so act/ never imports server → no circular import).
-    Retries a FEW times on a 429 / transient 5xx so a momentary rate-limit doesn't blow up a sync call; a SUSTAINED
-    limit still raises (the async code-analysis pipeline then waits it out and retries the whole run)."""
+def _is_openrouter_model(model):
+    """An org/model slug served by OpenRouter (Nemotron) rather than NVIDIA-hosted (gpt-oss/kimi/minimax/glm)."""
+    m = (model or "").lower()
+    return "nemotron" in m or m.endswith(":free")
+
+
+def _llm(messages, max_tokens=800, model=None, retries=4, reasoning=None):
+    """One non-streaming chat call for the AI TASK PLAN (classify/decompose). DEFAULT model = Nemotron 3 Super
+    via OpenRouter (fast, 1M ctx); an NVIDIA-hosted slug still routes to integrate.api.nvidia.com. Replicated
+    here so act/ never imports server → no circular import. Retries a FEW times on a 429 / transient 5xx so a
+    momentary rate-limit doesn't blow up a sync call; a SUSTAINED limit still raises."""
+    model = model or _ACT_PLAN_MODEL
+    is_or = _is_openrouter_model(model)
+    url = _OPENROUTER_URL if is_or else _NVIDIA_URL
+    key = _OPENROUTER_KEY if is_or else _NVIDIA_KEY
+    eff = (reasoning if reasoning is not None else (_ACT_PLAN_REASONING if is_or else "medium")) or ""
     body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1.0,
-            "max_tokens": max_tokens, "stream": False, "reasoning_effort": "medium"}
-    headers = {"Authorization": f"Bearer {_NVIDIA_KEY}", "Content-Type": "application/json"}
+            "max_tokens": max_tokens, "stream": False}
+    if is_or:
+        if eff.lower() not in ("", "off", "none"):
+            body["reasoning"] = {"effort": eff}          # OpenRouter reasoning format — low = fast
+    else:
+        body["reasoning_effort"] = eff or "medium"       # NVIDIA gpt-oss format
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     last = None
     for attempt in range(max(1, retries)):
         try:
-            with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=75.0, write=10.0, pool=10.0)) as c:
-                r = c.post(_NVIDIA_URL, headers=headers, json=body)
+            with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=10.0)) as c:
+                r = c.post(url, headers=headers, json=body)
                 if r.status_code == 429 or 500 <= r.status_code < 600:
                     last = RuntimeError(f"HTTP {r.status_code}: {r.text[:160]}")
                     if attempt < retries - 1:
@@ -242,7 +272,7 @@ def _classify_flow(statement, solution):
     """LLM flow-type classification (the keyword heuristic misses UI tasks like 'disable the Apply Pay button').
     'tech' = needs CODE changes; 'design' = visual/UX; 'nontech' = process/comms/docs. Returns '' on error so the
     caller falls back to the heuristic draft flow. ONE short call — the user expects an LLM in task creation."""
-    if not _NVIDIA_KEY:
+    if not (_OPENROUTER_KEY if _is_openrouter_model(_ACT_PLAN_MODEL) else _NVIDIA_KEY):
         return ""
     txt = f"{statement}\n{(solution or {}).get('detail', '')}"[:1200]
     sys = ("Classify a product task into ONE flow. 'tech' = needs CODE changes (UI buttons/components, styling, "
@@ -648,6 +678,7 @@ class BulkTasksIn(BaseModel):
 
 class TransitionIn(BaseModel):
     to: str = ""
+    force: bool = False        # manual override — skip the normal flow (e.g. skip the dev/verify ceremony)
 
 
 class BlockedByIn(BaseModel):
@@ -665,6 +696,25 @@ class BugIn(BaseModel):
     title: str | None = ""
     reason: str | None = ""
     issue_url: str | None = ""
+    tie: str | None = "none"           # attribution tie (commit/release/reference/time) for the receipt
+    fingerprint: str | None = ""       # the Sentry logical-issue fingerprint → shared dedup ledger
+    sentry: dict | None = None         # the matched-error receipt card → rich bug body
+
+
+class CreateBranchIn(BaseModel):
+    repo_full_name: str | None = ""    # "owner/repo" — overrides the resolved repo (from the picker)
+    branch_name: str | None = ""       # editable; defaults to <type>/<task_ref>-<slug>
+    base_branch: str | None = ""       # source branch to cut from (defaults to the repo default)
+
+
+class LinkBranchIn(BaseModel):
+    repo_full_name: str | None = ""
+    branch: str = ""
+
+
+class MergeIn(BaseModel):
+    base_branch: str | None = ""       # target to merge INTO (defaults to the repo default branch)
+    method: str | None = "merge"       # merge|squash|rebase
 
 
 class CommentIn(BaseModel):
@@ -720,12 +770,56 @@ def _proposals(iid, it=None, sol=None, tasks=None, meta=None):
     return out
 
 
+def _reconcile_task_workflows(iid, tasks):
+    """Bind every task to its governing workflow and — after a workflow SWAP or edit — carry it over:
+      • a task pinned to a swapped-OUT workflow re-binds to the active workflow of the SAME tag (so it
+        follows the swap onto the new board, not stranded on the hidden official);
+      • its status heals onto the new workflow PRESERVING the column (same cat band / position — an
+        'In Progress' task stays in an active column, never dumped to the start).
+    `all_wfs` includes the inactive/superseded workflows so we can read the task's OLD state semantics.
+    Persists only what changed (idempotent → no poll churn). Returns the active board workflows."""
+    all_wfs, wfs = workflow_resolve.resolve_board(iid)
+    all_by_id = {w.get("id"): w for w in all_wfs}
+    board_by_id = {w.get("id"): w for w in wfs}
+    for t in tasks:
+        changed = False
+        old_wid = (t.get("workflow_id") or "").strip()
+        old_wf = all_by_id.get(old_wid) if old_wid else None
+        wid = workflow_resolve.task_workflow_id(t, wfs, all_wfs)
+        if old_wid != (wid or ""):
+            t["workflow_id"] = wid
+            changed = True
+        wf = board_by_id.get(wid)
+        st = t.get("status") or ""
+        if wf and st and "canceled" not in (t.get("cross_flags") or []) and not flows.wf_has_state(wf, st):
+            healed = workflow_resolve.heal_status(wf, st, old_wf)   # preserve the column across the change
+            if healed != st:
+                t["status"] = healed
+                st = healed
+                changed = True
+        # keep the cat band (todo/active/done) in sync so the scheduler/Gantt detect done/running on a
+        # cat-only custom workflow (whose Done state isn't the literal "done").
+        if wf:
+            _s = flows.wf_state(wf, st)
+            cat = (_s.get("cat") if _s else None) or "todo"
+            if (t.get("status_cat") or "") != cat:
+                t["status_cat"] = cat
+                changed = True
+        if changed:
+            try:
+                store.persist_task(t)
+            except Exception as e:                 # never let a heal break a read
+                print("[act] workflow reconcile persist failed:", e)
+    return wfs
+
+
 def _cockpit(iid):
     it = store.read_initiative(iid)
     if not it:
         return None
     meta = store.get_meta(iid)
     tasks = store.list_tasks(iid)
+    wfs = _reconcile_task_workflows(iid, tasks)
     sol = store.chosen_solution(iid)
     rollup = (meta or {}).get("rollup") or {}
     person_ids = [(t.get("assignee") or {}).get("id") for t in tasks if (t.get("assignee") or {}).get("id")]
@@ -737,6 +831,9 @@ def _cockpit(iid):
         "initiative": {"id": it["id"], "name": it["name"], "stage": it["stage"],
                        "confidence_pct": it.get("confidence_pct")},
         "meta": meta, "tasks": tasks, "solution": sol, "rollup": rollup,
+        # `workflows` = the board's governing workflows (the product's active set, or the built-in flows when
+        # the initiative has no product). The board/table/list derive their columns + legal moves from these.
+        "workflows": wfs,
         "flows": flows.flow_spec(), "region_warning": warn, "proposals": [],
         # v7 day-index render model (one row/task, 6-state per-day segments) for the Gantt.
         # `meta` is None until Act is started — pass {} so a fresh initiative renders an empty frame
@@ -1062,6 +1159,10 @@ def register(app):
         _reporter = ({"id": _c.get("id"), "name": _c.get("name") or _c.get("email") or "",
                       "email": _c.get("email") or "", "avatar": _c.get("avatar") or ""}
                      if _c.get("id") else None)
+        # AI-generated tasks are tech/design/nontech only → they bind to the ACTIVE workflow of that tag (the
+        # official board, or a custom one SWAPPED in for it) and start on its initial state. They NEVER land on
+        # a custom-tag (manual) board — that binding is impossible since the AI produces no custom-typed tasks.
+        board_wfs = workflow_resolve.board_workflows(iid)
         rows = []
         for r in (req.tasks or []):
             r = dict(r)
@@ -1069,6 +1170,12 @@ def register(app):
                 r["reporter"] = _reporter
             for k in ("priority", "label", "version"):   # cascade mirror at create (read-only thereafter)
                 r[k] = meta.get(k)
+            if not (r.get("workflow_id") or "").strip():
+                gw = workflow_resolve.active_for_flow(board_wfs, r.get("flow") or "tech")
+                if gw:
+                    r["workflow_id"] = gw.get("id")
+                    if not (r.get("status") or "").strip():
+                        r["status"] = flows.wf_initial(gw)
             # a TECHNICAL task carries code_analysis=analyzing → the pipeline runs after create (async)
             if r.get("flow") == "tech" and agentloop is not None:
                 r["code_analysis"] = {"status": "analyzing", "grounded_issues": [], "located": [], "summary": "",
@@ -1184,7 +1291,7 @@ def register(app):
     @app.post("/api/act/tasks/{tid}/transition")
     def act_transition(tid: str, req: TransitionIn):
         _require_act_perm(); _verify_act_task(tid)
-        fresh, events = engine.apply_transition(tid, req.to, actor=_me(), auto=False)
+        fresh, events = engine.apply_transition(tid, req.to, actor=_me(), auto=False, force=bool(req.force))
         ok = not any(e.get("kind") in ("illegal", "blocked_by_child", "not_found") for e in (events or []))
         _log("act.status_changed", title=f"Moved a task to {flows.STATUS_LABEL.get(req.to, req.to)}",
              target_type="initiative", target_id=(fresh or {}).get("initiative_id", ""))
@@ -1197,13 +1304,218 @@ def register(app):
                                            qa_result=req.qa_result, tester=req.tester, actor=_me())
         return {"ok": True, "task": fresh, "outcome": outcome}
 
+    @app.post("/api/act/tasks/{tid}/sentry-check")
+    def act_sentry_check(tid: str):
+        """On-demand REAL-Sentry scan for a Verifying tech task — the "Scan Sentry now" button. Attributes
+        ingested Sentry errors to this task's merged change (workspace KG, read-only), auto-files a sub-bug
+        for a strong regression, and returns the gate's matched-error cards. Same core the poller runs."""
+        _require_act_perm(); _verify_act_task(tid)
+        fresh, outcome = engine.run_sentry_scan(tid, actor=_me())
+        g = ((fresh or {}).get("gate") or {}).get("sentry") or {}
+        _log("act.sentry_checked", title="Ran a Sentry error scan",
+             target_type="initiative", target_id=(fresh or {}).get("initiative_id", ""))
+        return {"ok": True, "task": fresh, "outcome": outcome,
+                "candidates": g.get("candidates") or [], "connected": g.get("connected")}
+
+    # ── GitHub Development panel (Jira parity): create-branch · refresh · link · merge · repos ──────
+    def _stamp_git(t, **kw):
+        g = t.setdefault("git", store._empty_git())
+        for k in store._empty_git():          # ensure the new keys exist on old-shape git dicts
+            g.setdefault(k, store._empty_git()[k])
+        g.update({k: v for k, v in kw.items() if v is not None})
+        return g
+
+    def _dominant_pr(prs):
+        """Jira lozenge priority: OPEN > MERGED > CLOSED → (url, state, number) for the legacy scalars."""
+        if not prs:
+            return "", "", 0
+        order = {"open": 0, "merged": 1, "closed": 2}
+        p = sorted(prs, key=lambda x: order.get(x.get("state"), 3))[0]
+        return p.get("url") or "", p.get("state") or "", p.get("number") or 0
+
+    _ROLE_RANK = {"start": 0, "active": 1, "review": 2, "merged": 3, "verifying": 4, "done": 5}
+
+    def _advance_to_role(tid, target_role):
+        """Advance a task FORWARD to the first state whose semantic role == `target_role`, walking its
+        RESOLVED workflow's legal transitions and passing workflow= so a CUSTOM product workflow (renamed/
+        re-edged states) advances correctly — not the hardcoded built-in tech ladder. Only moves forward
+        (never backward), stops if a hop is illegal. Returns (task, reached_bool) so the caller reports the
+        REAL outcome instead of a blind ok:true."""
+        target = _ROLE_RANK.get(target_role, 9)
+        try:
+            fresh = store.get_task(tid)
+            wf = workflow_resolve.resolve_for_task(fresh)
+        except Exception:
+            return store.get_task(tid), False
+        for _hop in range(12):                              # bounded (no infinite loop on a cyclic workflow)
+            cur = fresh.get("status")
+            rc = _ROLE_RANK.get(flows.wf_role(wf, cur), 9)
+            if rc >= target:                                # already at/past the target role → done
+                return fresh, rc == target
+            fwd = sorted((_ROLE_RANK.get(flows.wf_role(wf, n), 9), n)
+                         for n in flows.wf_next_states(wf, cur)
+                         if rc < _ROLE_RANK.get(flows.wf_role(wf, n), 9) <= target)
+            if not fwd:
+                return fresh, False                         # no legal forward hop toward the target
+            nxt = fwd[-1][1]                                 # the legal next state closest to the target
+            f2, events = engine.apply_transition(tid, nxt, actor=_me(), auto=True, workflow=wf)
+            if not f2 or any(e.get("kind") in ("illegal", "blocked_by_child", "not_found") for e in (events or [])):
+                return fresh, False
+            fresh = f2
+        return fresh, _ROLE_RANK.get(flows.wf_role(wf, fresh.get("status")), 9) >= target
+
+    @app.get("/api/act/github/repos")
+    def act_github_repos():
+        """The connected account's push-able repos — powers the Create-branch repo picker."""
+        _require_act_perm()
+        repos = github_dev.list_repos() if github_dev else []
+        return {"ok": True, "connected": bool(github_dev and github_dev.connected()), "repos": repos}
+
+    @app.post("/api/act/tasks/{tid}/github/create-branch")
+    def act_github_create_branch(tid: str, req: CreateBranchIn):
+        """Create a branch on GitHub linked to this task (Jira "Create branch"). Advances Todo→In Progress.
+        Degrades to a demo stamp when GitHub isn't connected so the flow never hard-breaks."""
+        _require_act_perm(); _verify_act_task(tid)
+        t = store.get_task(tid)
+        if not t:
+            return {"ok": False, "error": "not_found"}
+        owner = repo = None
+        if req.repo_full_name and github_dev:
+            owner, repo = github_dev.parse_repo(req.repo_full_name)
+        if not (owner and repo) and github_dev:
+            owner, repo = github_dev.task_repo(t, store.read_initiative(t.get("initiative_id")))
+        name = github_dev.sanitize_ref(req.branch_name or github_dev.suggest_branch(t)) if github_dev else ""
+        if not name:
+            return {"ok": False, "error": "invalid_branch_name"}
+        demo = False
+        if github_dev and github_dev.connected() and owner and repo:
+            res = github_dev.create_branch(owner, repo, name, req.base_branch or None)
+            if not res.get("ok"):
+                return {"ok": False, "error": res.get("error") or "create_failed",
+                        "status": res.get("status"), "branch": name, "repo": f"{owner}/{repo}"}
+            branch_url, base = res.get("url"), res.get("base")
+        else:                                                        # DEMO seam — stamp locally, no GitHub call
+            demo = True
+            base = req.base_branch or "main"
+            branch_url = f"https://github.com/{owner}/{repo}/tree/{name}" if (owner and repo) else ""
+        empty = store._empty_git()
+        _stamp_git(t, branch=name, base_branch=base, branch_url=branch_url,
+                   repo_full_name=(f"{owner}/{repo}" if owner and repo else ""),
+                   repo=(f"{owner}/{repo}" if owner and repo else t.get("git", {}).get("repo")),
+                   integration="github", provider="github", demo=demo,
+                   # RESET per-branch lifecycle fields — a NEW branch must not inherit a prior branch's
+                   # commits / PRs / builds / merged state (would show a stale Merged panel).
+                   commits=[], pull_requests=[], checks=empty["checks"], commit_sha="", merge_sha="",
+                   merged_at="", pr_url="", pr_state="", pr_number=0, dev_synced_at="")
+        store.persist_task(t)
+        _advance_to_role(tid, "active")     # leave the start state (todo→in-progress-equivalent) if needed
+        _log("act.branch_created", title="Created a branch",
+             target_type="initiative", target_id=t.get("initiative_id", ""))
+        return {"ok": True, "task": store.get_task(tid), "branch": name, "url": branch_url, "demo": demo}
+
+    @app.post("/api/act/tasks/{tid}/github/refresh")
+    def act_github_refresh(tid: str):
+        """Pull the branch's live commits / pull-requests / CI builds from GitHub and stamp them on the task."""
+        _require_act_perm(); _verify_act_task(tid)
+        t = store.get_task(tid)
+        if not t:
+            return {"ok": False, "error": "not_found"}
+        g = t.get("git") or {}
+        branch = g.get("branch")
+        owner, repo = (github_dev.task_repo(t, store.read_initiative(t.get("initiative_id"))) if github_dev else (None, None))
+        if not (github_dev and github_dev.connected() and owner and repo and branch):
+            return {"ok": True, "task": t, "demo": True, "connected": bool(github_dev and github_dev.connected())}
+        tr = github_dev.track_branch(owner, repo, branch)
+        if not tr.get("ok"):
+            return {"ok": True, "task": t, "error": tr.get("error")}
+        # a sub-fetch that FAILED returns None (vs [] / {} = genuinely empty) → pass None so _stamp_git keeps
+        # the previously-synced value instead of wiping it on a transient GitHub error.
+        commits, pulls, checks = tr.get("commits"), tr.get("pull_requests"), tr.get("checks")
+        stamp = {"branch_url": tr.get("branch_url"), "dev_synced_at": store._now(), "demo": False}
+        if commits is not None:
+            stamp["commits"] = commits
+            if commits:
+                stamp["commit_sha"] = commits[0].get("sha")
+        if pulls is not None:
+            stamp["pull_requests"] = pulls
+            pr_url, pr_state, pr_num = _dominant_pr(pulls)
+            stamp.update(pr_url=pr_url or g.get("pr_url"), pr_state=pr_state or g.get("pr_state"),
+                         pr_number=pr_num or g.get("pr_number"))
+        if checks is not None:
+            stamp["checks"] = checks
+            stamp["ci_available"] = bool(checks.get("total"))
+        _stamp_git(t, **stamp)
+        store.persist_task(t)
+        return {"ok": True, "task": store.get_task(tid), "connected": True,
+                "counts": {"commits": len(commits or []), "prs": len(pulls or []),
+                           "failing": (checks or {}).get("failing", 0)}}
+
+    @app.post("/api/act/tasks/{tid}/github/link")
+    def act_github_link(tid: str, req: LinkBranchIn):
+        """Attach an EXISTING branch (repo + branch) to this task, then refresh its dev data."""
+        _require_act_perm(); _verify_act_task(tid)
+        t = store.get_task(tid)
+        if not t or not req.branch:
+            return {"ok": False, "error": "bad_request"}
+        owner, repo = (github_dev.parse_repo(req.repo_full_name) if github_dev else (None, None))
+        empty = store._empty_git()
+        _stamp_git(t, branch=github_dev.sanitize_ref(req.branch) if github_dev else req.branch,
+                   repo_full_name=(f"{owner}/{repo}" if owner and repo else ""),
+                   repo=(f"{owner}/{repo}" if owner and repo else t.get("git", {}).get("repo")),
+                   branch_url=(f"https://github.com/{owner}/{repo}/tree/{req.branch}" if owner and repo else ""),
+                   integration="github", provider="github", demo=False,
+                   commits=[], pull_requests=[], checks=empty["checks"], commit_sha="", merge_sha="",
+                   merged_at="", pr_url="", pr_state="", pr_number=0, dev_synced_at="")
+        store.persist_task(t)
+        _advance_to_role(tid, "active")
+        return act_github_refresh(tid)
+
+    @app.post("/api/act/tasks/{tid}/github/merge")
+    def act_github_merge(tid: str, req: MergeIn):
+        """Merge the task's branch into its base (Jira/GitHub "Merge"). On success, advances the task to
+        Verifying — which opens the Sentry gate + pushes the merged commits to Sentry (set_commits)."""
+        _require_act_perm(); _verify_act_task(tid)
+        t = store.get_task(tid)
+        if not t:
+            return {"ok": False, "error": "not_found"}
+        g = t.get("git") or {}
+        branch = g.get("branch")
+        owner, repo = (github_dev.task_repo(t, store.read_initiative(t.get("initiative_id"))) if github_dev else (None, None))
+        if not (github_dev and github_dev.connected() and owner and repo and branch):
+            return {"ok": False, "error": "not_connected_or_no_branch"}
+        res = github_dev.merge_branch(owner, repo, branch, req.base_branch or None,
+                                      title=(t.get("title") or f"Merge {branch}"),
+                                      method=req.method or "merge")
+        if not res.get("ok"):
+            return {"ok": False, "error": res.get("error") or "merge_failed", "status": res.get("status")}
+        _stamp_git(t, merge_sha=res.get("merge_sha") or "", merged_at=store._now(),
+                   pr_url=res.get("pr_url") or g.get("pr_url"),
+                   pr_number=res.get("pr_number") or g.get("pr_number"), pr_state="merged")
+        store.persist_task(t)
+        fresh, reached = _advance_to_role(tid, "verifying")   # → Verifying opens the Sentry gate + set_commits
+        _log("act.branch_merged", title="Merged a branch",
+             target_type="initiative", target_id=t.get("initiative_id", ""))
+        return {"ok": True, "task": store.get_task(tid), "merge_sha": res.get("merge_sha"),
+                "pr_url": res.get("pr_url"), "base": res.get("base"),
+                "status": (fresh or {}).get("status"), "verifying": reached,
+                "note": ("" if reached else "Merged on GitHub, but this task's workflow didn't reach a "
+                         "Verifying state — the Sentry gate won't open automatically.")}
+
     @app.post("/api/act/tasks/{tid}/bug")
     def act_manual_bug(tid: str, req: BugIn):
         _require_act_perm(); _verify_act_task(tid)
-        bug, parent = engine.file_bug_and_bounce(
-            tid, source="Human", actor=_me(),
-            evidence={"title": req.title or "", "reason": req.reason or "Reported by a teammate",
-                      "issue_url": req.issue_url or "", "tie": "none"})
+        # a bug filed from a Sentry matched-error card: record its fingerprint in the shared dedup ledger
+        # FIRST (so a later auto-scan won't re-file the same logical issue) then file with the rich receipt.
+        if (req.fingerprint or "").strip():
+            try:
+                engine.record_filed_fingerprint(tid, req.fingerprint)
+            except Exception:
+                pass
+        ev = {"title": req.title or "", "reason": req.reason or "Reported by a teammate",
+              "issue_url": req.issue_url or "", "tie": req.tie or "none"}
+        if isinstance(req.sentry, dict) and req.sentry:
+            ev["sentry"] = req.sentry
+        bug, parent = engine.file_bug_and_bounce(tid, source="Human", actor=_me(), evidence=ev)
         if not bug:
             return {"ok": False, "error": "not_found"}
         _log("act.bug_filed", title="Filed a bug", target_type="initiative",

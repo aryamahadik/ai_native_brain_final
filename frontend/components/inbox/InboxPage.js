@@ -9,7 +9,7 @@ import {
 import * as livechatApi from '@/lib/livechatApi';
 import {
   SubnavShell, SubnavGroup, SubItem,
-  Button, Avatar, BrandLogo, Gauge, Spark,
+  Button, BrandLogo, Gauge, Spark,
   EmptyState, Skeleton, Icon, Textarea,
 } from '@/components/atmos-ui';
 import { Avatar as RealAvatar } from '@/lib/avatars';
@@ -304,7 +304,7 @@ function TaskHero({ n }) {
         <div className="nprop">
           <span className="nprop__k">Assignee</span>
           <span className="nprop__v row gap1" style={{ alignItems: 'center' }}>
-            {m.assignee ? <><Avatar name={m.assignee} size="xs" /><span>{m.assignee}</span></> : <span>—</span>}
+            {m.assignee ? <><RealAvatar id={m.assignee_avatar} seed={m.assignee} size={18} rounded style={{ borderRadius: '50%' }} /><span>{m.assignee}</span></> : <span>—</span>}
           </span>
         </div>
         <div className="nprop"><span className="nprop__k">Due</span><span className="nprop__v mono">{m.due || '—'}</span></div>

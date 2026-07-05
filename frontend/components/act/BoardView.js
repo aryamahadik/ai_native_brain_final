@@ -6,8 +6,8 @@
 import React, { useMemo, useState } from 'react';
 import { toast } from '@/lib/notify';
 import {
-  AUTO_COLUMNS, STATUS_LABEL, FLOW_META, PRIORITY_META, PHASE_META, PHASE_OF, PHASE_ORDER,
-  priToTag, isClosed, childrenOf,
+  FLOW_META, PRIORITY_META, PHASE_META, PHASE_ORDER, priToTag, isClosed, childrenOf,
+  wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, taskWorkflow,
 } from './util';
 import { Icon, Menu } from '@/components/atmos-ui';
 
@@ -27,61 +27,107 @@ function ActPrioTag({ priority }) {
 const ActLabels = ({ labels }) => (labels && labels.length
   ? labels.map((l) => <span key={l} className="lbl">{l}</span>) : null);
 
+// live gate badge on a Verifying tech card — reflects the Sentry gate state (poller/scan writes it back).
+function GateBadge({ t }) {
+  if (t.status !== 'verifying' || t.flow !== 'tech') return null;
+  const sen = (t.gate || {}).sentry || {};
+  const review = (sen.candidates || []).filter((c) => c.tier === 'medium').length;
+  let color = 'var(--accent)'; let text = 'Verifying';
+  if (sen.state === 'fired') { color = 'var(--danger)'; text = 'Regression'; }
+  else if (review) { color = 'var(--warn)'; text = `${review} to review`; }
+  else if (sen.state === 'clean') { color = 'var(--success)'; text = 'Verified'; }
+  return (
+    <span className="spill" title="Sentry verifying gate">
+      <span className="spill__dot" style={{ background: color }} />{text}
+    </span>
+  );
+}
+
 const isBug = (t) => t.kind === 'subbug';
 const isBlocked = (t) => (t.blocked_by || []).length > 0
   || (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress');
 
 // board sort — by phase, then priority, then id (reference compareTickets).
 const PRI_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
-function compareTasks(a, b) {
-  return (
-    PHASE_ORDER.indexOf(PHASE_OF(a.status)) - PHASE_ORDER.indexOf(PHASE_OF(b.status))
-    || (PRI_RANK[a.priority] ?? 2) - (PRI_RANK[b.priority] ?? 2)
-    || ((a.human_id || a.id) > (b.human_id || b.id) ? 1 : -1)
-  );
-}
 
 // column header icon per universal phase (mirrors the My Tasks / Initiatives kanban icon chips).
 const PHASE_ICON = { todo: 'clock', progress: 'spark', review: 'search', done: 'check' };
 
-export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition }) {
+export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, onOpen, onTransition }) {
   const [drag, setDrag] = useState(null);
   const [overCol, setOverCol] = useState(null);    // column being drag-hovered → drop affordance
   const [moveMenu, setMoveMenu] = useState(null);   // { rect, id }
   const tree = allTasks || tasks;
-  const cols = FLOW_META[flow]?.columns || FLOW_META.tech.columns;
-  const auto = AUTO_COLUMNS[flow] || new Set();
-  const meta = FLOW_META[flow] || FLOW_META.tech;
+  const wf = workflow || null;
+  const cols = useMemo(() => wfColumns(wf), [wf]);         // ordered state ids = the columns
+  const auto = useMemo(() => wfAutoStates(wf), [wf]);      // git-advanced (locked) columns
+  const initial = wfInitial(wf);
 
-  const inType = useMemo(() => tasks.filter((t) => !t.parent_id && t.flow === flow), [tasks, flow]);
+  // tasks that belong to THIS workflow's board (explicit workflow_id, else flow→tag match).
+  const inType = useMemo(
+    () => tasks.filter((t) => !t.parent_id && wf && (taskWorkflow(t, wfBy, workflows) || {}).id === wf.id),
+    [tasks, wf, wfBy, workflows],
+  );
+
+  const cmp = (a, b) => (
+    PHASE_ORDER.indexOf(wfPhaseOf(wf, a.status)) - PHASE_ORDER.indexOf(wfPhaseOf(wf, b.status))
+    || (PRI_RANK[a.priority] ?? 2) - (PRI_RANK[b.priority] ?? 2)
+    || ((a.human_id || a.id) > (b.human_id || b.id) ? 1 : -1)
+  );
+  // a status that isn't one of THIS workflow's columns (a just-swapped task the backend heal hasn't
+  // rewritten yet) drops into the first column of its PHASE band — preserving To Do/Active/Done rather
+  // than always snapping to the start.
+  const colForUnknown = (status) => {
+    const ph = wfPhaseOf(wf, status);
+    return cols.find((c) => wfPhaseOf(wf, c) === ph) || initial;
+  };
   const byCol = useMemo(() => {
     const m = {}; cols.forEach((c) => { m[c] = []; });
     inType.forEach((t) => {
       const canceled = (t.cross_flags || []).includes('canceled');
-      const k = canceled ? null : (m[t.status] ? t.status : 'todo');
-      if (k) m[k].push(t);
+      const k = canceled ? null : (m[t.status] ? t.status : colForUnknown(t.status));
+      if (k && m[k]) m[k].push(t);
     });
-    Object.keys(m).forEach((k) => m[k].sort(compareTasks));
+    Object.keys(m).forEach((k) => m[k].sort(cmp));
     return m;
-  }, [inType, cols]);
+  }, [inType, cols, initial]);   // eslint-disable-line
 
   const move = (id, to) => {
     const t = tree.find((x) => x.id === id); if (!t || t.status === to) return;
-    if (auto.has(to)) { toast(`“${STATUS_LABEL[to]}” is set automatically when a PR ${to === 'merged' ? 'merges' : 'opens'}.`); return; }
-    if (auto.has(t.status) && to !== 'canceled') { toast('This column advances from git — drop only To Do / Cancel.'); return; }
+    if (auto.has(to)) { toast(`“${wfLabel(wf, to)}” advances automatically from git.`); return; }
+    if (auto.has(t.status) && to !== 'canceled' && !wfIsLegal(wf, t.status, to)) {
+      toast('This column advances from git — move only along an allowed path.'); return;
+    }
+    if (to !== 'canceled' && !wfIsLegal(wf, t.status, to)) {
+      toast(`Not an allowed move on ${wf?.name || 'this workflow'}.`); return;
+    }
     onTransition(id, to);
   };
   const endDrag = () => { setDrag(null); setOverCol(null); };
   const drop = (to) => { const t = drag; endDrag(); if (!t) return; move(t.id, to); };
 
   if (!tasks.length) return <ActEmpty />;
-
-  if (inType.length === 0) {
+  if (!wf || !cols.length) {
     return (
       <div className="actx-empty" style={{ flex: 1 }}>
         <div className="actx-empty__i"><Icon name="grid" size={22} /></div>
-        <h3>No {meta.label.toLowerCase()} tickets</h3>
-        <p className="muted">Switch the workflow above, or create a task on this workflow.</p>
+        <h3>No workflow selected</h3>
+        <p className="muted">Pick a workflow above to see its board.</p>
+      </div>
+    );
+  }
+
+  if (inType.length === 0) {
+    const manual = (wf.type || '') === 'custom';   // a custom-tag board — AI never populates it
+    return (
+      <div className="actx-empty" style={{ flex: 1 }}>
+        <div className="actx-empty__i"><Icon name="grid" size={22} /></div>
+        <h3>No tickets on {wf.name}</h3>
+        <p className="muted">
+          {manual
+            ? 'This is a manual board — the AI won’t add tasks here. Use “New task” to add them yourself.'
+            : 'Switch the workflow above, or create a task on this workflow.'}
+        </p>
       </div>
     );
   }
@@ -90,8 +136,9 @@ export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition 
     <>
       <div className="kanban act-kanban">
         {cols.map((c) => {
-          const ph = PHASE_OF(c);
+          const ph = wfPhaseOf(wf, c);
           const items = byCol[c] || [];
+          const label = wfLabel(wf, c);
           return (
             <div key={c} className={`kcol act-kcol ${overCol === c ? 'is-over' : ''}`}
               onDragOver={(e) => { e.preventDefault(); if (drag && overCol !== c) setOverCol(c); }}
@@ -101,14 +148,14 @@ export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition 
                 <span className="kcol__ico" style={{ color: PHASE_META[ph].color }}>
                   <Icon name={PHASE_ICON[ph]} size={14} />
                 </span>
-                <span className="kcol__name" title={STATUS_LABEL[c] || c}>{STATUS_LABEL[c] || c}</span>
+                <span className="kcol__name" title={label}>{label}</span>
                 <span className="kcol__n">{items.length}</span>
               </div>
               <div className="act-kcol__body">
                 {items.length
                   ? items.map((t) => (
                     <ActBoardCard key={t.id} t={t} tree={tree} onOpen={onOpen}
-                      draggable={!auto.has(t.status) || c === 'todo'}
+                      draggable={!auto.has(t.status)}
                       dragging={!!drag && drag.id === t.id}
                       onDragStart={() => setDrag(t)}
                       onDragEnd={endDrag}
@@ -120,13 +167,14 @@ export default function BoardView({ tasks, allTasks, flow, onOpen, onTransition 
           );
         })}
       </div>
-      {moveMenu && (
-        <Menu anchorRect={moveMenu.rect} close={() => setMoveMenu(null)}
-          items={cols.map((c) => ({
-            label: STATUS_LABEL[c] || c, dot: PHASE_META[PHASE_OF(c)].color,
-            onClick: () => move(moveMenu.id, c),
-          }))} />
-      )}
+      {moveMenu && (() => {
+        const t = tree.find((x) => x.id === moveMenu.id);
+        const targets = t ? wfNext(wf, t.status).filter((to) => !auto.has(to)) : [];
+        const items = targets.length
+          ? targets.map((to) => ({ label: wfLabel(wf, to), dot: PHASE_META[wfPhaseOf(wf, to)].color, onClick: () => move(moveMenu.id, to) }))
+          : [{ label: 'No available moves', sub: 'This state has no outgoing arrow' }];
+        return <Menu anchorRect={moveMenu.rect} close={() => setMoveMenu(null)} items={items} />;
+      })()}
     </>
   );
 }
@@ -150,6 +198,7 @@ export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart
         <ActPrioTag priority={t.priority} />
         {t.dev_hours ? <span className="act-card__est"><Icon name="clock" size={10} />{t.dev_hours}h</span> : null}
         {openBugs > 0 && <span className="lbl"><Icon name="flag" size={10} /> {openBugs}</span>}
+        <GateBadge t={t} />
         <span className="grow" />
         <button className="act-card__move" title="Move to…"
           onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>

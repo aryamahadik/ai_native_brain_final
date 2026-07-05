@@ -66,7 +66,7 @@ def _organizer_fields():
     name = (u.get("name") or "").strip()
     email = (u.get("email") or "").strip()
     return {"id": u.get("id") or u.get("user_id") or "", "name": name or (email.split("@")[0] if email else "Someone"),
-            "email": email}
+            "email": email, "avatar": u.get("avatar") or ""}
 
 
 def _now():
@@ -121,9 +121,10 @@ def _norm_guests(raw):
                 uid = str(g.get("user_id") or "").strip()[:80]
                 email = (g.get("email") or "").strip()[:200]
                 name = (g.get("name") or "").strip()[:160]
+                avatar = str(g.get("avatar") or "").strip()[:16]   # keep the member's chosen avatar id if the picker sent it
                 role = g.get("role") if g.get("role") in ("required", "guest") else "guest"
                 if uid or email or name:
-                    out.append({"user_id": uid, "email": email, "name": name, "role": role})
+                    out.append({"user_id": uid, "email": email, "name": name, "role": role, "avatar": avatar})
             elif isinstance(g, str) and g.strip():
                 out.append({"user_id": "", "email": g.strip()[:200], "name": "", "role": "guest"})
     return out

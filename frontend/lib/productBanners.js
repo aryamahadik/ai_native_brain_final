@@ -170,6 +170,153 @@ const PATTERNS = [
   },
 ];
 
+/* ============================================================================
+   PREMIUM BANNERS (Codex-style) — soft, dreamy, frosted-glass AURORA meshes.
+   ----------------------------------------------------------------------------
+   The look from the reference: several large colour orbs melted together by a
+   heavy Gaussian blur into a smooth gradient mesh, lifted by a light bloom and
+   a whisper of film grain. Distinct, luxurious, and calm — nothing like the
+   graphic pb-set patterns above. id = `px1`…`pxN`, deterministic per id.
+   ============================================================================ */
+
+// deterministic PRNG (mulberry-ish) for organic-but-stable orb placement
+function _lcg(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+// Each premium palette: { name, base (light/dark wash), orbs[] (mesh colours),
+// bloom (soft light-source colour), dark? (dark canvas → glow instead of wash) }.
+const PREMIUM = [
+  { name: 'Codex Iris',     base: '#eef1ff', orbs: ['#8ba4ff', '#a78bfa', '#f0abfc', '#bfdbfe', '#c4b5fd'], bloom: '#ffffff' },
+  { name: 'Periwinkle',     base: '#eef2ff', orbs: ['#a5b4fc', '#818cf8', '#c084fc', '#f9a8d4', '#93c5fd'], bloom: '#ffffff' },
+  { name: 'Aurora Teal',    base: '#e6fbf6', orbs: ['#5eead4', '#34d399', '#38bdf8', '#a7f3d0', '#67e8f9'], bloom: '#ffffff' },
+  { name: 'Sunrise Coral',  base: '#fff1ec', orbs: ['#fca5a5', '#fda4af', '#fdba74', '#f9a8d4', '#fecaca'], bloom: '#fff7ed' },
+  { name: 'Lavender Haze',  base: '#f5f0ff', orbs: ['#c4b5fd', '#d8b4fe', '#f0abfc', '#e9d5ff', '#a5b4fc'], bloom: '#ffffff' },
+  { name: 'Arctic Ice',     base: '#eef6ff', orbs: ['#bae6fd', '#93c5fd', '#a5f3fc', '#e0f2fe', '#c7d2fe'], bloom: '#ffffff' },
+  { name: 'Ember Glow',     base: '#fff0e8', orbs: ['#fdba74', '#fb923c', '#f472b6', '#fca5a5', '#fcd34d'], bloom: '#fff7ed' },
+  { name: 'Deep Space',     base: '#0b1020', orbs: ['#4f46e5', '#7c3aed', '#0ea5e9', '#db2777', '#6366f1'], bloom: '#a5b4fc', dark: true },
+  { name: 'Rose Quartz',    base: '#fff0f4', orbs: ['#fbcfe8', '#f9a8d4', '#fda4af', '#fecdd3', '#f5d0fe'], bloom: '#ffffff' },
+  { name: 'Mint Cream',     base: '#ecfdf5', orbs: ['#a7f3d0', '#6ee7b7', '#5eead4', '#bbf7d0', '#99f6e4'], bloom: '#ffffff' },
+  { name: 'Nebula',         base: '#12081f', orbs: ['#c026d3', '#7c3aed', '#2563eb', '#db2777', '#a855f7'], bloom: '#f0abfc', dark: true },
+  { name: 'Golden Hour',    base: '#fff7e8', orbs: ['#fcd34d', '#fbbf24', '#fb923c', '#f9a8d4', '#fde68a'], bloom: '#fffbeb' },
+  { name: 'Cotton Candy',   base: '#fef2ff', orbs: ['#93c5fd', '#f9a8d4', '#c4b5fd', '#a5f3fc', '#fbcfe8'], bloom: '#ffffff' },
+  { name: 'Twilight',       base: '#eef1fb', orbs: ['#6366f1', '#8b5cf6', '#ec4899', '#38bdf8', '#818cf8'], bloom: '#ffffff' },
+  { name: 'Blush Petal',    base: '#fff4f2', orbs: ['#fecdd3', '#fbcfe8', '#fed7aa', '#f5d0fe', '#fecaca'], bloom: '#ffffff' },
+  { name: 'Ocean Deep',     base: '#041225', orbs: ['#0ea5e9', '#2563eb', '#06b6d4', '#3b82f6', '#22d3ee'], bloom: '#7dd3fc', dark: true },
+  { name: 'Grape Soda',     base: '#f6f0ff', orbs: ['#c084fc', '#a78bfa', '#818cf8', '#e879f9', '#d8b4fe'], bloom: '#ffffff' },
+  { name: 'Peach Fizz',     base: '#fff3ea', orbs: ['#fdba74', '#fca5a5', '#fcd34d', '#fbcfe8', '#fed7aa'], bloom: '#fffbeb' },
+  { name: 'Graphite Glow',  base: '#0e1116', orbs: ['#64748b', '#818cf8', '#22d3ee', '#a78bfa', '#94a3b8'], bloom: '#cbd5e1', dark: true },
+  { name: 'Coral Reef',     base: '#ecfeff', orbs: ['#5eead4', '#22d3ee', '#f472b6', '#93c5fd', '#67e8f9'], bloom: '#ffffff' },
+  { name: 'Amethyst',       base: '#f4f0ff', orbs: ['#a78bfa', '#8b5cf6', '#c4b5fd', '#d8b4fe', '#818cf8'], bloom: '#ffffff' },
+  { name: 'Sky Bloom',      base: '#eff6ff', orbs: ['#93c5fd', '#60a5fa', '#a5f3fc', '#c4b5fd', '#bae6fd'], bloom: '#ffffff' },
+  { name: 'Flamingo',       base: '#fff0f5', orbs: ['#f9a8d4', '#f472b6', '#fb7185', '#fdba74', '#f5d0fe'], bloom: '#ffffff' },
+  { name: 'Seafoam',        base: '#eefdf6', orbs: ['#6ee7b7', '#5eead4', '#38bdf8', '#a7f3d0', '#99f6e4'], bloom: '#ffffff' },
+  { name: 'Cosmic Berry',   base: '#150a1e', orbs: ['#db2777', '#7c3aed', '#e11d48', '#8b5cf6', '#f43f5e'], bloom: '#f9a8d4', dark: true },
+  { name: 'Honeydew',       base: '#f7fee7', orbs: ['#bef264', '#a3e635', '#86efac', '#fde68a', '#d9f99d'], bloom: '#ffffff' },
+  { name: 'Iris Bloom',     base: '#eceafe', orbs: ['#818cf8', '#a78bfa', '#f0abfc', '#60a5fa', '#c4b5fd'], bloom: '#ffffff' },
+  { name: 'Sunset Bay',     base: '#fff2ec', orbs: ['#fb923c', '#f472b6', '#c084fc', '#fca5a5', '#fdba74'], bloom: '#fff7ed' },
+  { name: 'Frost Violet',   base: '#f2f2ff', orbs: ['#c7d2fe', '#ddd6fe', '#f5d0fe', '#bfdbfe', '#e9d5ff'], bloom: '#ffffff' },
+  { name: 'Midnight Aurora', base: '#061018', orbs: ['#22d3ee', '#34d399', '#818cf8', '#0ea5e9', '#5eead4'], bloom: '#6ee7b7', dark: true },
+];
+
+export const PREMIUM_BANNER_COUNT = PREMIUM.length;
+export const PREMIUM_BANNERS = Array.from({ length: PREMIUM_BANNER_COUNT }, (_, i) => `px${i + 1}`);
+
+function premiumIndexOfId(id) {
+  const m = /^px(\d+)$/.exec(String(id || ''));
+  if (!m) return -1;
+  const n = parseInt(m[1], 10) - 1;
+  return n >= 0 && n < PREMIUM_BANNER_COUNT ? n : -1;
+}
+export function isPremiumBannerId(id) { return premiumIndexOfId(id) >= 0; }
+
+// friendly name for a premium id (used as the picker tooltip)
+export function premiumBannerName(id) {
+  const i = premiumIndexOfId(id);
+  return i < 0 ? '' : PREMIUM[i].name;
+}
+
+// Deterministic, evenly-spread colour orbs for palette index `i`. Anchored on a
+// loose sweep across the canvas (so colours distribute) + seeded jitter, then a
+// heavy blur (in the SVG) melts them into a smooth mesh.
+const _pxCache = new Map();
+function premiumOrbs(i) {
+  const hit = _pxCache.get(i);
+  if (hit) return hit;
+  const pal = PREMIUM[i];
+  const rnd = _lcg(9973 + i * 2246822519);
+  // anchor sweep — an S-curve of soft light sources across the 320×120 field
+  const anchors = [[46, 30], [128, 78], [214, 26], [292, 74], [92, 104], [256, 100]];
+  const count = 5 + (i % 2); // 5 or 6 orbs
+  const orbs = [];
+  for (let k = 0; k < count; k++) {
+    const a = anchors[k % anchors.length];
+    orbs.push({
+      cx: a[0] + (rnd() - 0.5) * 74,
+      cy: a[1] + (rnd() - 0.5) * 46,
+      rx: 92 + rnd() * 76,
+      ry: 74 + rnd() * 54,
+      color: pal.orbs[(k + (i % pal.orbs.length)) % pal.orbs.length],
+      op: (pal.dark ? 0.72 : 0.64) + rnd() * 0.26,
+    });
+  }
+  _pxCache.set(i, orbs);
+  return orbs;
+}
+
+/** A premium Codex-style hero banner (frosted aurora mesh) as an <svg>.
+ *  `id` = px1…pxN. Fills its container; boxy corners applied by the box/CSS. */
+export function PremiumBanner({ id, width, height, className, style, title }) {
+  const i = premiumIndexOfId(id);
+  if (i < 0) return null;
+  const pal = PREMIUM[i];
+  const orbs = premiumOrbs(i);
+  const blurId = `pxb-${id}`, grainId = `pxn-${id}`, bloomId = `pxbl-${id}`;
+  const dims = {};
+  if (width != null) dims.width = width;
+  if (height != null) dims.height = height;
+  return (
+    <svg className={className} style={style} {...dims} viewBox={`0 0 ${W} ${H}`}
+         preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg"
+         role="img" aria-label={title || pal.name || 'Product banner'}>
+      {title ? <title>{title}</title> : null}
+      <defs>
+        {/* the frosted-glass melt — a big blur over the colour orbs */}
+        <filter id={blurId} x="-30%" y="-30%" width="160%" height="160%" colorInterpolationFilters="sRGB">
+          <feGaussianBlur stdDeviation="26" />
+        </filter>
+        {/* a whisper of film grain for premium texture */}
+        <filter id={grainId} x="0" y="0" width="100%" height="100%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" result="n" />
+          <feColorMatrix in="n" type="matrix"
+            values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.5 0" />
+        </filter>
+        {/* soft top-light bloom */}
+        <radialGradient id={bloomId} cx="0.32" cy="0.1" r="0.9">
+          <stop offset="0" stopColor={pal.bloom} stopOpacity={pal.dark ? 0.5 : 0.7} />
+          <stop offset="0.55" stopColor={pal.bloom} stopOpacity={pal.dark ? 0.14 : 0.18} />
+          <stop offset="1" stopColor={pal.bloom} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+
+      {/* base wash — always fills the edges (blur can't reach them) */}
+      <rect x="0" y="0" width={W} height={H} fill={pal.base} />
+      {/* the aurora mesh */}
+      <g filter={`url(#${blurId})`}>
+        {orbs.map((o, k) => (
+          <ellipse key={k} cx={o.cx} cy={o.cy} rx={o.rx} ry={o.ry} fill={o.color} opacity={o.op} />
+        ))}
+      </g>
+      {/* light bloom + gentle darken at the base for depth */}
+      <rect x="0" y="0" width={W} height={H} fill={`url(#${bloomId})`} />
+      {pal.dark ? null : <rect x="0" y="0" width={W} height={H} fill="#ffffff" opacity="0.05" />}
+      {/* film grain */}
+      <rect x="0" y="0" width={W} height={H} filter={`url(#${grainId})`} opacity={pal.dark ? 0.06 : 0.045} />
+    </svg>
+  );
+}
+
 // ── catalog ──────────────────────────────────────────────────────────────────
 export const PRODUCT_BANNER_COUNT = 32;
 export const PRODUCT_BANNERS = Array.from({ length: PRODUCT_BANNER_COUNT }, (_, i) => `pb${i + 1}`);
@@ -181,7 +328,8 @@ function indexOfId(id) {
   return n >= 0 && n < PRODUCT_BANNER_COUNT ? n : -1;
 }
 
-export function isProductBannerId(id) { return indexOfId(id) >= 0; }
+// A valid banner id is either a premium (px…) or a generated-pattern (pb…) id.
+export function isProductBannerId(id) { return premiumIndexOfId(id) >= 0 || indexOfId(id) >= 0; }
 
 // Gradient advances per banner (period 32); the decorative pattern cycles
 // through the 12 builders with a +5 offset so every (gradient, pattern) pair
@@ -214,6 +362,10 @@ const DIRS = [
 /** A wide product hero banner (rich gradient + decorative pattern) as an <svg>.
  *  `id` = pb1…pb32. Fills its container; boxy corners applied by the box/CSS. */
 export function ProductBanner({ id, width, height, className, style, title }) {
+  // premium (px…) ids render the frosted aurora mesh; pb… fall through to the pattern art.
+  if (premiumIndexOfId(id) >= 0) {
+    return <PremiumBanner id={id} width={width} height={height} className={className} style={style} title={title} />;
+  }
   const i = indexOfId(id);
   if (i < 0) return null;
   const { grad, angle } = specFor(i);

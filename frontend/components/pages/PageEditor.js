@@ -896,7 +896,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             {/* who created this page */}
             {page?.owner?.name ? (
               <span className="pg-creator" title={`Created by ${page.owner.name}`}>
-                <Avatar id={(members.find((m) => String(m.id) === String(page.owner.id)) || {}).avatar} seed={page.owner.email || page.owner.name} size={22} />
+                <Avatar id={(members.find((m) => String(m.id) === String(page.owner.id)) || {}).avatar || page.owner.avatar} seed={page.owner.email || page.owner.name} size={22} />
                 <span className="pg-creator__nm">{page.owner.name}</span>
               </span>
             ) : null}

@@ -8,16 +8,13 @@ import PlanTable from './PlanTable';
 import BoardView from './BoardView';
 import TaskDrawer from './TaskDrawer';
 import CreateTaskModal from './CreateTaskModal';
-import { FLOW_META, PRIORITY_META, PHASE_OF, priToTag, isClosed } from './util';
+import { FLOW_META, PRIORITY_META, priToTag, wfById, taskWorkflow, phaseOfTask, isTaskClosed } from './util';
 import { Button, Icon, Menu, EmptyState, Skeleton } from '@/components/atmos-ui';
 
 // Ported to the atmos-react reference Act board (Board · List · Table) — pixel-perfect against
 // app/styles/act.css (.actx / .actx-head / .actx-kpis / .kb / .lst / .atbl). Wired to the live Act
 // backend: getCockpit for tasks, transitionTask for card moves, createTasks for New task / New bug,
 // updateTask for edits, and clicking a card/row opens the existing TaskDrawer.
-
-// the workflow whose stages become the board columns (reference ACT.board) — our flows.
-const BOARD_TYPES = ['tech', 'design', 'nontech'];
 
 // KPI accent colors (reference ACT_KPI_COLOR).
 const ACT_KPI_COLOR = {
@@ -37,7 +34,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
   const [view, setView] = useState('board');
-  const [board, setBoard] = useState('tech');   // board mode is scoped to ONE workflow — its stages are the columns
+  const [board, setBoard] = useState('');   // board mode is scoped to ONE workflow (its id) — its states are the columns
   const [q, setQ] = useState('');
   const [localF, setLocalF] = useState({ type: '', pri: '', metric: '' });
   const [open, setOpen] = useState(null);
@@ -88,25 +85,38 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   }, [cock?.started, cock?.tasks?.length]);
 
   const tasks = cock?.tasks || [];
+  // the initiative's governing WORKFLOWS (product's active set, or the built-in flows). The board columns,
+  // legal moves + phase colors all derive from these instead of the old hardcoded 3-flow FLOW_META.
+  const workflows = cock?.workflows || [];
+  const wfBy = useMemo(() => wfById(workflows), [workflows]);
+  const selectedWf = workflows.find((w) => w.id === board) || workflows[0] || null;
+  const boardTaskCount = (w) => tasks.filter((t) => isTop(t) && (taskWorkflow(t, wfBy, workflows) || {}).id === w.id).length;
+
+  // default the board to the workflow with the most tickets once the cockpit arrives.
+  useEffect(() => {
+    if (!workflows.length || workflows.some((w) => w.id === board)) return;
+    const best = [...workflows].sort((a, b) => boardTaskCount(b) - boardTaskCount(a))[0];
+    if (best) setBoard(best.id);
+  }, [workflows, board]);   // eslint-disable-line
 
   // KPI counts — over BOARD tickets (top-level only), not sub-tasks (reference `c`).
   const c = useMemo(() => {
     const list = tasks.filter(isTop);
     const total = list.length;
-    const done = list.filter(isClosed).length;
-    const progress = list.filter((t) => PHASE_OF(t.status) === 'progress').length;
-    const review = list.filter((t) => PHASE_OF(t.status) === 'review').length;
+    const done = list.filter((t) => isTaskClosed(t, wfBy, workflows)).length;
+    const progress = list.filter((t) => phaseOfTask(t, wfBy, workflows) === 'progress').length;
+    const review = list.filter((t) => phaseOfTask(t, wfBy, workflows) === 'review').length;
     // open bugs = child bugs not yet closed (reference counts open bug tickets)
-    const bugs = tasks.filter((t) => isBug(t) && !isClosed(t)).length;
+    const bugs = tasks.filter((t) => isBug(t) && !isTaskClosed(t, wfBy, workflows)).length;
     return { total, done, progress, review, bugs, pct: total ? Math.round((done / total) * 100) : 0 };
-  }, [tasks]);
+  }, [tasks, wfBy, workflows]);
 
   // metric predicates (reference ACT_METRICS).
   const metricTest = {
-    progress: (t) => PHASE_OF(t.status) === 'progress',
-    review: (t) => PHASE_OF(t.status) === 'review',
-    bugs: (t) => isBug(t) && !isClosed(t),
-    done: (t) => isClosed(t),
+    progress: (t) => phaseOfTask(t, wfBy, workflows) === 'progress',
+    review: (t) => phaseOfTask(t, wfBy, workflows) === 'review',
+    bugs: (t) => isBug(t) && !isTaskClosed(t, wfBy, workflows),
+    done: (t) => isTaskClosed(t, wfBy, workflows),
   };
 
   const visible = useMemo(() => {
@@ -170,11 +180,12 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const openMenu = (el, items) => setMenu({ rect: el.getBoundingClientRect(), items });
   const closeMenu = () => setMenu(null);
 
-  // board mode → pick the WORKFLOW whose stages become the columns.
-  const boardMenu = (el) => openMenu(el, BOARD_TYPES.map((k) => ({
-    label: FLOW_META[k].label,
-    sub: `${(FLOW_META[k].columns || []).length} stages · ${tasks.filter((t) => t.flow === k && isTop(t)).length} tasks`,
-    dot: FLOW_META[k].color, selected: board === k, onClick: () => setBoard(k),
+  // board mode → pick the WORKFLOW whose states become the columns (the product's editable workflows).
+  const wfColor = (w) => (FLOW_META[w.type] || FLOW_META.tech).color;
+  const boardMenu = (el) => openMenu(el, workflows.map((w) => ({
+    label: w.name,
+    sub: `${(w.stages || []).length} states · ${boardTaskCount(w)} tasks`,
+    dot: wfColor(w), selected: board === w.id, onClick: () => setBoard(w.id),
   })));
   const typeMenu = (el) => openMenu(el, [
     { label: 'All types', selected: !localF.type, onClick: () => setLocalF((s) => ({ ...s, type: '' })) },
@@ -205,13 +216,16 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const setViewX = (v) => { setView(v); if (v === 'board') setLocalF((s) => ({ ...s, type: '' })); };
   // ── expanded task drawer (full-pane ticket page, .tkt — reference opens it in place) ─────────
   if (sel) return (
-    <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} onClose={() => setOpen(null)}
+    <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members}
+      workflow={taskWorkflow(sel, wfBy, workflows)} onClose={() => setOpen(null)}
+      onOpen={(id) => setOpen(id)}
       onChanged={(closed) => { if (closed) setOpen(null); load(); }} />
   );
 
   return (
     <div className="actx fade-in">
       <CreateTaskModal iid={iid} open={!!create} kind={create || 'task'} members={members} tasks={tasks}
+        workflow={selectedWf} workflows={workflows}
         onClose={() => setCreate(null)}
         onCreated={(nt) => { setCreate(null); load(); if (nt && nt.id) setOpen(nt.id); }} />
       <div className="actx-head">
@@ -228,10 +242,10 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
           </div>
           <div className="actx-filters">
             {view === 'board' ? (
-              <button className="actx-fbtn is-sel" data-filter="wf" title="Workflow — its stages are the board columns"
+              <button className="actx-fbtn is-sel" data-filter="wf" title="Workflow — its states are the board columns"
                 onClick={(e) => boardMenu(e.currentTarget)}>
-                <span className="tchip" style={{ '--tc': FLOW_META[board].color }}>{FLOW_META[board].short}</span>
-                {FLOW_META[board].label}<Icon name="chevDown" size={10} />
+                {selectedWf && <span className="tchip" style={{ '--tc': wfColor(selectedWf) }}>{(FLOW_META[selectedWf.type] || FLOW_META.tech).short}</span>}
+                {selectedWf ? selectedWf.name : 'Workflow'}<Icon name="chevDown" size={10} />
               </button>
             ) : (
               <button className={`actx-fbtn ${localF.type ? 'is-on' : ''}`} data-filter="type" onClick={(e) => typeMenu(e.currentTarget)}>
@@ -273,12 +287,12 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
       <div className="actx-body">
         {view === 'plan'
-          ? <PlanTable iid={iid} view="plan" tasks={visible} allTasks={tasks} members={members} onChanged={load} onOpen={(id) => setOpen(id)} />
+          ? <PlanTable iid={iid} view="plan" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} onChanged={load} onOpen={(id) => setOpen(id)} />
           : view === 'list'
-            ? <PlanTable iid={iid} view="list" tasks={visible} allTasks={tasks} members={members} onChanged={load} onOpen={(id) => setOpen(id)} />
+            ? <PlanTable iid={iid} view="list" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} onChanged={load} onOpen={(id) => setOpen(id)} />
             : view === 'table'
-              ? <PlanTable iid={iid} view="table" tasks={visible} allTasks={tasks} members={members} onChanged={load} onOpen={(id) => setOpen(id)} />
-              : <BoardView tasks={visible} allTasks={tasks} flow={board} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
+              ? <PlanTable iid={iid} view="table" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} onChanged={load} onOpen={(id) => setOpen(id)} />
+              : <BoardView tasks={visible} allTasks={tasks} workflow={selectedWf} wfBy={wfBy} workflows={workflows} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
       </div>
 
       {menu && <Menu anchorRect={menu.rect} items={menu.items} close={closeMenu} />}

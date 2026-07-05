@@ -139,62 +139,133 @@ def _clean_health(h):
     return h if h in _HEALTHS else "healthy"
 
 
-# ── per-product WORKFLOWS (the Settings → Workflows editor) ─────────────────────
-# A workflow = {id, name, type, icon, desc, stages:[{id, name, cat, next:[stage ids]}]}.
-# cat ∈ todo|active|done drives the state dot; `next` holds the forward links (can branch).
+# ── per-product WORKFLOWS (the Settings → Workflows canvas editor) ───────────────
+# A workflow = {id, name, type(=tag class), tag, icon, desc, official, active, initial,
+#   stages:[{id, name, cat, role, x, y, next:[...]}], transitions:[{id, src, dst}]}.
+# cat ∈ todo|active|done drives the state dot; role ∈ start|active|review|merged|verifying|done
+# is the semantic hook the Act engine keys on; `transitions` are the directed arrows the user
+# draws on the canvas (one-way; a reverse edge is a separate entry). `next[]` is a DERIVED mirror
+# of transitions kept in sync so the read-only FlowDiagram + any legacy reader still work.
 _WF_TYPES = ("tech", "design", "nontech", "bug", "custom")
 _WF_CATS = ("todo", "active", "done")
-_WF_MAX = 16          # workflows per product
-_WF_STAGE_MAX = 14    # states per workflow
+_WF_ROLES = ("start", "active", "review", "merged", "verifying", "done", "none")
+_WF_MAX = 24          # workflows per product
+_WF_STAGE_MAX = 20    # states per workflow
+
+_WF_DEFAULT_META = {"tech": ("eng", "Engineering", "layers"),
+                    "design": ("design", "Design", "spark"),
+                    "nontech": ("content", "Content", "file")}
+# canonical predefined OFFICIAL workflow ids — always present, never deletable (the template/default library).
+_OFFICIAL_IDS = {"eng", "design", "content", "bug"}
+_WF_DESC = {"tech": "Code work — branch to merge, gated by review and QA.",
+            "design": "Design work — explore, review, approve, hand off.",
+            "nontech": "Docs, comms and other non-engineering deliverables."}
 
 
-def _wf_stage(sid, name, cat, nxt=None):
-    return {"id": sid, "name": name, "cat": cat, "next": list(nxt or [])}
+def _wf_stage(sid, name, cat, nxt=None, role="", x=0, y=0):
+    return {"id": sid, "name": name, "cat": cat, "role": role, "x": x, "y": y, "next": list(nxt or [])}
 
 
-def _wf_lin(stages):
-    for i in range(len(stages) - 1):
-        stages[i]["next"] = [stages[i + 1]["id"]]
-    if stages:
-        stages[-1]["next"] = []
-    return stages
+def _wf_edges(stages):
+    """Directed edges derived from each stage's next[] (used to seed transitions on the built-ins)."""
+    out = []
+    for s in stages:
+        for d in (s.get("next") or []):
+            out.append({"id": f"{s['id']}__{d}", "src": s["id"], "dst": d, "auto": None})
+    return out
+
+
+def _bug_triage_wf():
+    stages = [_wf_stage("triage", "Triage", "todo", ["investigating"], "start", 40, 140),
+              _wf_stage("investigating", "Investigating", "active", ["fixing"], "active", 230, 140),
+              _wf_stage("fixing", "Fixing", "active", ["verifying"], "active", 420, 140),
+              _wf_stage("verifying", "Verifying", "active", ["done"], "verifying", 610, 140),
+              _wf_stage("done", "Closed", "done", [], "done", 800, 140)]
+    return {"id": "bug", "name": "Bug triage", "type": "bug", "tag": "Bug", "icon": "warn",
+            "desc": "Defects — triage, investigate, fix, verify.", "official": True, "active": True,
+            "builtin": False, "initial": "triage", "stages": stages, "transitions": _wf_edges(stages)}
+
+
+def _custom_example_wf():
+    stages = [_wf_stage("intake", "Intake", "todo", ["review", "fast"], "start", 40, 140),
+              _wf_stage("review", "Review", "active", ["done"], "active", 250, 60),
+              _wf_stage("fast", "Fast-track", "active", ["done"], "active", 250, 220),
+              _wf_stage("done", "Done", "done", [], "done", 470, 140)]
+    return {"id": "cust", "name": "Custom workflow", "type": "custom", "tag": "Custom", "icon": "share",
+            "desc": "Branching flow — Intake fans out to Review or Fast-track, both land at Done.",
+            "official": False, "active": True, "builtin": False, "initial": "intake",
+            "stages": stages, "transitions": _wf_edges(stages)}
+
+
+def _fallback_default_workflows():
+    """Used only if act.flows can't be imported (should never happen in a live request)."""
+    tech = [_wf_stage("todo", "To Do", "todo", ["in_progress"], "start", 40, 140),
+            _wf_stage("in_progress", "In Progress", "active", ["in_review", "done"], "active", 230, 140),
+            _wf_stage("in_review", "In Review", "active", ["done"], "review", 420, 140),
+            _wf_stage("done", "Done", "done", [], "done", 610, 140)]
+    return [{"id": "eng", "name": "Engineering", "type": "tech", "tag": "Engineering", "icon": "layers",
+             "desc": _WF_DESC["tech"], "official": True, "active": True, "builtin": False,
+             "initial": "todo", "stages": tech, "transitions": _wf_edges(tech)}]
 
 
 def default_workflows():
-    """The starter set every product opens with (mirrors the Act flow vocabulary)."""
-    return [
-        {"id": "eng", "name": "Engineering", "type": "tech", "icon": "layers",
-         "desc": "Code work — branch to merge, gated by review and QA.",
-         "stages": _wf_lin([_wf_stage("backlog", "Backlog", "todo"), _wf_stage("progress", "In Progress", "active"),
-                            _wf_stage("review", "In Review", "active"), _wf_stage("qa", "QA", "active"),
-                            _wf_stage("done", "Done", "done")])},
-        {"id": "design", "name": "Design", "type": "design", "icon": "spark",
-         "desc": "Design work — explore, review, approve, hand off.",
-         "stages": _wf_lin([_wf_stage("backlog", "Backlog", "todo"), _wf_stage("designing", "Designing", "active"),
-                            _wf_stage("review", "Review", "active"), _wf_stage("approved", "Approved", "active"),
-                            _wf_stage("done", "Done", "done")])},
-        {"id": "content", "name": "Content", "type": "nontech", "icon": "file",
-         "desc": "Docs, comms and other non-engineering deliverables.",
-         "stages": _wf_lin([_wf_stage("todo", "To Do", "todo"), _wf_stage("draft", "Drafting", "active"),
-                            _wf_stage("review", "Review", "active"), _wf_stage("published", "Published", "done")])},
-        {"id": "bug", "name": "Bug triage", "type": "bug", "icon": "warn",
-         "desc": "Defects — triage, investigate, fix, verify.",
-         "stages": _wf_lin([_wf_stage("triage", "Triage", "todo"), _wf_stage("investigating", "Investigating", "active"),
-                            _wf_stage("fixing", "Fixing", "active"), _wf_stage("verifying", "Verifying", "active"),
-                            _wf_stage("closed", "Closed", "done")])},
-        {"id": "cust", "name": "Custom workflow", "type": "custom", "icon": "share",
-         "desc": "Branching flow — Intake fans out to Review or Fast-track, both land at Done.",
-         "stages": [_wf_stage("intake", "Intake", "todo", ["review", "fast"]),
-                    _wf_stage("review", "Review", "active", ["done"]),
-                    _wf_stage("fast", "Fast-track", "active", ["done"]),
-                    _wf_stage("done", "Done", "done")]},
-    ]
+    """The starter set every product opens with. The Engineering / Design / Content flows MIRROR the Act
+    engine's built-in flows 1:1 (identical state ids + roles + transitions) so existing tasks stay valid
+    and the git / QA automation keeps firing; Bug triage + a branching Custom example round out the set."""
+    out = []
+    try:
+        from act import flows as _af
+        base = _af.builtin_workflows()
+    except Exception:
+        base = []
+    for wf in base:
+        wid, nm, ic = _WF_DEFAULT_META.get(wf.get("type"), (wf.get("type"), wf.get("name"), wf.get("icon", "share")))
+        out.append({**wf, "id": wid, "name": nm, "icon": ic, "tag": nm, "official": True,
+                    "active": True, "builtin": False, "desc": _WF_DESC.get(wf.get("type"), "")})
+    if not out:
+        out = _fallback_default_workflows()
+    out.append(_bug_triage_wf())
+    out.append(_custom_example_wf())
+    return out
+
+
+def _wf_num(v, lo=0, hi=6000):
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return 0
+    return max(lo, min(hi, round(n, 1)))
+
+
+def _dedupe_active(wfs):
+    """Enforce ONE active workflow per binding key — the swap invariant. Built-in types (tech/design/
+    nontech/bug) bind one board each; custom-tagged workflows bind per distinct tag (independent boards).
+    Also GUARANTEES each built-in tag that has any workflow keeps at least one active (prefer the official),
+    so the Act board for that tag can never be stranded with all workflows deactivated."""
+    seen = set()
+    for w in wfs:
+        t = (w.get("type") or "").lower()
+        key = t if t in ("tech", "design", "nontech", "bug") else ("custom:" + (w.get("tag") or w.get("id") or "").lower())
+        if w.get("active"):
+            if key in seen:
+                w["active"] = False
+            else:
+                seen.add(key)
+    groups = {}
+    for w in wfs:
+        t = (w.get("type") or "").lower()
+        if t in ("tech", "design", "nontech", "bug"):
+            groups.setdefault(t, []).append(w)
+    for group in groups.values():
+        if not any(w.get("active") for w in group):
+            (next((w for w in group if w.get("official")), group[0]))["active"] = True
 
 
 def _norm_workflows(raw):
-    """Validate/clean a client-sent workflow list. Returns the cleaned list, or None when the
-    input isn't a usable workflow list (caller falls back to existing/defaults). Caps sizes,
-    coerces cat to the vocabulary, and drops `next` links that point at unknown stages."""
+    """Validate/clean a client-sent workflow list. Returns the cleaned list, or None when the input isn't a
+    usable workflow list (caller falls back to existing/defaults). Caps sizes, coerces cat/role to the
+    vocabulary, validates transition endpoints, derives `next[]` from transitions, and enforces one active
+    workflow per binding key."""
     if not isinstance(raw, list) or not raw:
         return None
     out = []
@@ -202,37 +273,120 @@ def _norm_workflows(raw):
         if not isinstance(wf, dict):
             continue
         stages_in = wf.get("stages")
-        if not isinstance(stages_in, list) or len(stages_in) < 2:
+        if not isinstance(stages_in, list) or len(stages_in) < 1:
             continue
-        stages = []
+        stages, seen_ids = [], set()
         for s in stages_in[:_WF_STAGE_MAX]:
             if not isinstance(s, dict):
                 continue
             sid = str(s.get("id") or "").strip()[:40]
-            if not sid:
+            if not sid or sid in seen_ids:
                 continue
+            seen_ids.add(sid)
             cat = str(s.get("cat") or "").strip().lower()
+            role = str(s.get("role") or "").strip().lower()
             stages.append({
                 "id": sid,
                 "name": (str(s.get("name") or "").strip() or "State")[:60],
                 "cat": cat if cat in _WF_CATS else "active",
-                "next": [str(n) for n in (s.get("next") or []) if isinstance(n, (str, int))][:6],
+                "role": role if role in _WF_ROLES else "",
+                "x": _wf_num(s.get("x")), "y": _wf_num(s.get("y")),
+                "next": [],   # derived from transitions below
             })
-        if len(stages) < 2:
+        if not stages:
             continue
         ids = {s["id"] for s in stages}
+        # transitions: prefer explicit `transitions[]`, else fall back to legacy stages[].next
+        edges, eseen = [], set()
+        raw_edges = wf.get("transitions")
+        if isinstance(raw_edges, list) and raw_edges:
+            for e in raw_edges[: _WF_STAGE_MAX * _WF_STAGE_MAX]:
+                if not isinstance(e, dict):
+                    continue
+                src = str(e.get("src") or "").strip()[:40]
+                dst = str(e.get("dst") or "").strip()[:40]
+                if src in ids and dst in ids and src != dst and (src, dst) not in eseen:
+                    eseen.add((src, dst))
+                    edges.append({"id": (str(e.get("id") or f"{src}__{dst}"))[:90], "src": src, "dst": dst, "auto": None})
+        else:
+            for s in stages_in[:_WF_STAGE_MAX]:
+                if not isinstance(s, dict):
+                    continue
+                sid = str(s.get("id") or "").strip()[:40]
+                for n in (s.get("next") or []):
+                    dst = str(n).strip()[:40]
+                    if sid in ids and dst in ids and sid != dst and (sid, dst) not in eseen:
+                        eseen.add((sid, dst))
+                        edges.append({"id": f"{sid}__{dst}", "src": sid, "dst": dst, "auto": None})
+        # derive the next[] mirror onto stages (keeps FlowDiagram + legacy readers working)
+        nxt = {}
+        for e in edges:
+            nxt.setdefault(e["src"], []).append(e["dst"])
         for s in stages:
-            s["next"] = [n for n in s["next"] if n in ids and n != s["id"]]
+            s["next"] = nxt.get(s["id"], [])
+        initial = str(wf.get("initial") or "").strip()[:40]
+        if initial not in ids:
+            initial = stages[0]["id"]
+        wid = (str(wf.get("id") or "").strip() or f"wf_{uuid.uuid4().hex[:8]}")[:40]
         wtype = str(wf.get("type") or "").strip().lower()
+        wtype = wtype if wtype in _WF_TYPES else "custom"
+        # the Engineering (tech) tag is RESERVED for the locked official Engineering (id 'eng') — its git/
+        # Sentry/auto-bug engine can't be user-driven. Any OTHER workflow claiming tech is coerced to custom,
+        # so a user can only build custom workflows for Design / Content / Bug (or a manual custom tag).
+        if wtype == "tech" and wid != "eng":
+            wtype = "custom"
+        tag = (str(wf.get("tag") or "").strip() or (str(wf.get("name") or "").strip()) or wtype)[:40]
         out.append({
-            "id": (str(wf.get("id") or "").strip() or f"wf_{uuid.uuid4().hex[:8]}")[:40],
+            "id": wid,
             "name": (str(wf.get("name") or "").strip() or "Workflow")[:80],
-            "type": wtype if wtype in _WF_TYPES else "custom",
+            "type": wtype,
+            "tag": tag,
             "icon": str(wf.get("icon") or "share").strip()[:24],
             "desc": str(wf.get("desc") or "").strip()[:300],
+            # the canonical predefined ids are ALWAYS official (non-deletable) even on older rows that never
+            # stored the flag — the official set is the always-present template/default library.
+            "official": bool(wf.get("official")) or wid in _OFFICIAL_IDS,
+            "active": wf.get("active") is not False,
+            "initial": initial,
             "stages": stages,
+            "transitions": edges,
         })
-    return out or None
+    if not out:
+        return None
+    _ensure_officials(out)     # a client can never drop a predefined official — re-inject any that are missing
+    _canonicalize_locked(out)  # the LOCKED Engineering is always the canonical engine-aligned flow
+    _dedupe_active(out)
+    return out
+
+
+def _canonicalize_locked(wfs):
+    """The Engineering workflow (id 'eng') is LOCKED — the git/PR/merge/Verifying-gate/auto-bug + Sentry engine
+    is hardwired to its exact states, so the tech/Engineering board can NEVER be edited OR swapped: 'eng' is
+    always the canonical engine-aligned flow AND always the ACTIVE tech board. A user may still create a
+    custom workflow tagged 'tech', but it can never govern engineering tasks (forced inactive) — only Content /
+    Design / Bug (and custom tags) are swappable/dynamic. Existing tasks on a superseded tech workflow realign
+    to Engineering via the cockpit's role/cat-preserving heal."""
+    canon = next((d for d in default_workflows() if d.get("id") == "eng"), None)
+    if not canon:
+        return wfs
+    for i, w in enumerate(wfs):
+        if w.get("id") == "eng":
+            wfs[i] = {**canon, "active": True}                 # Engineering is ALWAYS the active tech board
+    for w in wfs:
+        if w.get("id") != "eng" and (w.get("type") or "").lower() == "tech":
+            w["active"] = False                                # no custom tech workflow can replace Engineering
+    return wfs
+
+
+def _ensure_officials(wfs):
+    """Guarantee every predefined OFFICIAL workflow is present (they're the always-there defaults/templates).
+    A save that omits one (or a legacy row that never had it) gets it re-injected — preserving the user's
+    customs + active flags. New officials are added inactive so they never silently steal an active swap."""
+    have = {w.get("id") for w in wfs}
+    for d in default_workflows():
+        if d.get("official") and d.get("id") not in have:
+            wfs.append({**d})   # keep its default active flag; _dedupe_active resolves any swap conflict
+    return wfs
 
 
 def _shape(r):

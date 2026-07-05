@@ -125,7 +125,8 @@ def _owner_fields():
     name = (u.get("name") or "").strip()
     email = (u.get("email") or "").strip()
     display = name or (email.split("@")[0] if email else "Someone")
-    return {"id": u.get("id") or u.get("user_id") or "", "name": display, "email": email, "initials": _initials(display)}
+    return {"id": u.get("id") or u.get("user_id") or "", "name": display, "email": email,
+            "avatar": u.get("avatar") or "", "initials": _initials(display)}
 
 
 # ── block normalization (the SOURCE OF TRUTH shape; every block gets a stable id) ────────────────────

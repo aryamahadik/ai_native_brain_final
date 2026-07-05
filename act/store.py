@@ -318,7 +318,14 @@ def new_task_doc(iid, fields, target=None):
         "title": (fields.get("title") or "Untitled task").strip()[:240],
         "description": (fields.get("description") or "").strip()[:6000],
         "flow": flow,
+        # workflow_id = the product workflow this task's board is bound to ("" = resolve by flow→tag at
+        # read time; carried explicitly for custom-tag boards + so a tag SWAP can remap this exact task).
+        "workflow_id": (fields.get("workflow_id") or "").strip()[:40],
         "status": fields.get("status") or "todo",
+        # the status's category band (todo|active|done) — the CAT-ONLY status model. Lets the scheduler +
+        # engine detect done/running WITHOUT knowing a custom workflow's arbitrary state ids (a custom Done
+        # state is a generated id, not the literal "done"). Kept in sync on every transition + reconcile.
+        "status_cat": fields.get("status_cat") or "todo",
         "cross_flags": fields.get("cross_flags") if isinstance(fields.get("cross_flags"), list) else [],
         "priority": fields.get("priority") or "medium",
         "label": fields.get("label") or "",
@@ -372,13 +379,26 @@ def _num(v, d=0):
 def _empty_git():
     return {"branch": "", "pr_url": "", "pr_number": 0, "pr_state": "", "commit_sha": "",
             "merge_sha": "", "merged_at": "", "reviewers": [], "integration": "", "repo": "",
-            "ci_available": False}
+            "ci_available": False,
+            # ── Jira-style Development-panel extension (act/github_dev) — all ADDITIVE + schemaless.
+            # repo_full_name is the load-bearing structured "owner/repo" identity; commits[] is what the
+            # Sentry gate reads as suspect-commits (commit-confirmed attribution). An old 11-key git dict
+            # still loads fine (every reader uses .get with a default).
+            "provider": "github", "repo_full_name": "", "base_branch": "", "branch_url": "",
+            "commits": [], "pull_requests": [], "dev_synced_at": "", "demo": False,
+            "checks": {"failing": 0, "total": 0, "passing": 0, "pending": 0, "url": ""}}
 
 
 def _empty_gate():
     return {"entered_at": "", "window_until": "",
             "ci": {"state": "unknown", "run_id": "", "checked_at": ""},
-            "sentry": {"state": "watching", "issue_url": "", "fired_at": "", "tie": "none"},
+            # sentry: the REAL error-watch (act/sentry_gate). `candidates` = medium/weak matched-error cards
+            # to surface; `filed_fingerprints` = dedup of already-auto-filed logical issues; `connected` =
+            # whether the workspace has ingested Sentry data (None until first scan); anchor_* = the deploy
+            # the soak window is pinned to. Schemaless — round-trips through INSERT CONTENT (no reserved-word risk).
+            "sentry": {"state": "watching", "issue_url": "", "fired_at": "", "tie": "none",
+                       "merged_at": "", "scanned_at": "", "anchor_at": "", "anchor_source": "",
+                       "connected": None, "distinct": 0, "candidates": [], "filed_fingerprints": []},
             "qa": {"required": False, "tester": {}, "result": "pending", "at": ""},
             "bounced": False}
 

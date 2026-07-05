@@ -336,6 +336,156 @@
 /* Development panel: the primary action buttons are white with a black border. */
 .tkt-props--dev .btn--primary{ background:var(--field); border-color:var(--text-strong); color:var(--text-strong); }
 .tkt-props--dev .btn--primary:hover{ background:var(--hover-2); border-color:var(--text-strong); filter:none; }
+.tkt-props--dev .tkt-props__h svg{ opacity:.7; }
+
+/* ── Development pipeline TRACK — premium minimal (Branch → PR → Merged → Verify → Done) ─────── */
+.dev-track{ display:flex; align-items:flex-start; padding:16px 18px 6px; }
+.dev-node{ display:flex; flex-direction:column; align-items:center; gap:8px; flex:none; }
+.dev-node__dot{ width:11px; height:11px; border-radius:99px; display:inline-flex; align-items:center; justify-content:center;
+  border:1.5px solid var(--border); background:var(--bg); color:#fff; box-sizing:border-box; transition:all .25s ease; }
+.dev-node__label{ font-size:9.5px; letter-spacing:.01em; color:var(--text-3); white-space:nowrap; transition:color .25s; }
+.dev-node--done .dev-node__dot{ background:var(--accent); border-color:var(--accent); }
+.dev-node--done .dev-node__label{ color:var(--text-2); }
+.dev-node--now .dev-node__dot{ width:12px; height:12px; border-width:2px; border-color:var(--accent); background:var(--bg);
+  box-shadow:0 0 0 3px color-mix(in oklab, var(--accent) 13%, transparent); }
+.dev-node--now .dev-node__label{ color:var(--accent); font-weight:600; }
+/* the connecting rail between nodes — thin, fills with accent up to the reached point */
+.dev-seg{ flex:1; height:1.5px; min-width:12px; margin:5px 4px 0; background:var(--hairline); border-radius:2px; transition:background .25s; }
+.dev-seg.is-done{ background:color-mix(in oklab, var(--accent) 55%, var(--hairline)); }
+
+/* ── the ONE master action button + ▾ dropdown — SOLID accent CTA (like "Move to Act"), small + boxy rectangle ── */
+.dev-master{ display:flex; align-items:stretch; gap:0; margin:11px 14px; }
+.dev-master__btn{ flex:1; display:inline-flex; align-items:center; justify-content:center; gap:7px; height:28px; padding:0 12px;
+  font:inherit; font-size:12px; font-weight:600; letter-spacing:-.01em; color:var(--on-accent); background:var(--accent);
+  border:1px solid var(--accent); border-radius:3px 0 0 3px; cursor:pointer; transition:filter .15s; }
+.dev-master__btn:only-child{ border-radius:3px; }
+.dev-master__btn:hover:not(:disabled){ filter:brightness(1.06); }
+.dev-master__btn:disabled{ color:var(--text-3); background:var(--fill); border-color:var(--border); cursor:default; filter:none; }
+.dev-master__more{ display:inline-flex; align-items:center; justify-content:center; width:28px; flex:none; height:28px;
+  color:var(--on-accent); background:var(--accent); border:1px solid var(--accent);
+  border-left:1px solid color-mix(in oklab, #000 16%, var(--accent)); border-radius:0 3px 3px 0; cursor:pointer; transition:filter .15s; }
+.dev-master__more:hover:not(:disabled){ filter:brightness(1.06); }
+.dev-master__more:disabled{ color:var(--text-3); background:var(--fill); border-color:var(--border); border-left-color:var(--border); cursor:default; }
+.dev-rows__hint--lead{ padding:12px 14px 4px; }
+.tkt-sub--open:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+.tkt-sub--open:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+
+/* ── glanceable ROLLUP line (GitHub 3-state grammar) ────────────────────────────────────────── */
+.dev-roll{ display:flex; align-items:center; gap:8px; margin:8px 14px 4px; padding:8px 11px; font-size:12px; font-weight:600;
+  border:1px solid var(--hairline); border-left-width:3px; background:var(--bg); border-radius:0 6px 6px 0; }
+.dev-roll svg{ flex:none; }
+.dev-roll--ok{ border-left-color:var(--success); color:var(--success); background:color-mix(in oklab, var(--success) 7%, var(--bg)); }
+.dev-roll--wait{ border-left-color:var(--accent); color:var(--accent); background:color-mix(in oklab, var(--accent) 7%, var(--bg)); }
+.dev-roll--bad{ border-left-color:var(--danger); color:var(--danger); background:color-mix(in oklab, var(--danger) 8%, var(--bg)); }
+.dev-roll--idle{ border-left-color:var(--text-3); color:var(--text-2); }
+
+/* ── verification gate: check-rows ──────────────────────────────────────────────────────────── */
+.dev-gate{ border-top:1px solid var(--border); }
+.dev-gate__h{ padding:11px 14px 4px; font-family:var(--mono); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--text-3); }
+.dev-checks{ display:flex; flex-direction:column; padding:0 14px 6px; }
+.dev-check{ display:flex; align-items:center; gap:8px; padding:6px 0; font-size:12.5px; color:var(--text); border-bottom:1px solid var(--hairline); }
+.dev-check:last-child{ border-bottom:0; }
+.dev-check svg{ color:var(--text-3); flex:none; }
+.dev-check__dot{ width:7px; height:7px; border-radius:99px; flex:none; }
+.dev-check__dot--ok{ background:var(--success); }
+.dev-check__dot--bad{ background:var(--danger); }
+.dev-check__dot--wait{ background:var(--warn); }
+.dev-check__dot--idle{ background:var(--text-3); }
+.dev-check__name{ font-weight:600; }
+.dev-check__req{ font-family:var(--mono); font-size:8.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--text-3); border:1px solid var(--hairline); padding:1px 4px; border-radius:3px; }
+.dev-check__txt{ margin-left:auto; color:var(--text-2); text-align:right; }
+.dev-check__det{ color:var(--text-3); }
+
+/* ── soak countdown card ────────────────────────────────────────────────────────────────────── */
+.dev-soak{ margin:2px 14px 12px; padding:11px 12px; border:1px solid var(--hairline); border-radius:7px; background:var(--bg); }
+.dev-soak__top{ display:flex; align-items:center; gap:7px; font-size:12px; color:var(--text); }
+.dev-soak__top svg{ color:var(--accent); flex:none; }
+.dev-soak__left{ margin-left:auto; font-family:var(--mono); font-size:11px; color:var(--accent); font-weight:600; }
+.dev-soak__bar{ height:6px; border-radius:99px; background:var(--fill); overflow:hidden; margin:9px 0 8px; }
+.dev-soak__fill{ display:block; height:100%; background:var(--accent); border-radius:99px; transition:width .6s ease; }
+.dev-soak__hint{ font-size:11px; line-height:1.5; color:var(--text-3); }
+
+/* ── matched-error cards ────────────────────────────────────────────────────────────────────── */
+.dev-empty{ display:flex; gap:9px; align-items:flex-start; margin:2px 14px 12px; padding:11px 12px; background:var(--bg); border:1px dashed var(--border); border-radius:7px; font-size:11.5px; line-height:1.55; color:var(--text-2); }
+.dev-empty svg{ color:var(--text-3); flex:none; margin-top:1px; }
+.dev-errs{ padding:0 14px 8px; }
+.dev-errs__h{ font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--text-3); margin:2px 0 8px; }
+.dev-err{ border:1px solid var(--hairline); border-left-width:3px; border-radius:0 7px 7px 0; padding:9px 11px; margin-bottom:8px; background:var(--bg); }
+.dev-err--strong{ border-left-color:var(--danger); }
+.dev-err--review{ border-left-color:var(--warn); }
+.dev-err--weak{ border-left-color:var(--text-3); }
+.dev-err__top{ display:flex; align-items:flex-start; gap:8px; }
+.dev-err__ttl{ font-size:12.5px; font-weight:600; color:var(--text); line-height:1.35; }
+.dev-err__meta{ font-size:11px; color:var(--text-2); margin-top:4px; }
+.dev-err__meta code{ font-family:var(--mono); font-size:10.5px; color:var(--text); background:var(--fill); padding:1px 5px; border-radius:4px; }
+.dev-err__sig{ font-size:10px; color:var(--text-3); margin-top:4px; font-style:italic; }
+.dev-err__foot{ display:flex; align-items:center; gap:10px; margin-top:8px; }
+.dev-err__lnk{ display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--accent); text-decoration:none; }
+.dev-err__lnk:hover{ text-decoration:underline; }
+.dev-err__filed{ display:inline-flex; align-items:center; gap:4px; margin-left:auto; font-size:11px; color:var(--success); }
+.dev-err__foot .btn--sm{ margin-left:auto; }
+.dev-pill{ margin-left:auto; flex:none; font-family:var(--mono); font-size:9.5px; letter-spacing:.04em; text-transform:uppercase; padding:2px 7px; border-radius:99px; white-space:nowrap; }
+.dev-pill--strong{ background:color-mix(in oklab, var(--danger) 14%, var(--bg)); color:var(--danger); }
+.dev-pill--review{ background:color-mix(in oklab, var(--warn) 16%, var(--bg)); color:var(--warn); }
+.dev-pill--weak{ background:var(--fill); color:var(--text-3); }
+
+/* ── the collapsed demo seam ───────────────────────────────────────────────────────────────── */
+.dev-demo{ border-top:1px solid var(--hairline); }
+.dev-demo>summary{ list-style:none; cursor:pointer; padding:9px 14px; font-family:var(--mono); font-size:9.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--text-3); }
+.dev-demo>summary::-webkit-details-marker{ display:none; }
+.dev-demo>summary:hover{ color:var(--text-2); }
+.dev-demo[open]>summary{ color:var(--text-2); }
+
+/* ── Jira Development rows (Open-in-tool · Create branch · commits · PRs · builds · Merge) ─────── */
+.tkt-props--dev .tkt-props__h{ justify-content:space-between; }
+.dev-h-refresh{ display:inline-flex; align-items:center; gap:4px; border:1px solid var(--hairline); background:var(--bg); color:var(--text-2); font:inherit; font-size:10px; text-transform:none; letter-spacing:0; padding:2px 7px; border-radius:6px; cursor:pointer; }
+.dev-h-refresh:hover{ color:var(--text); border-color:var(--border); }
+.dev-h-refresh:disabled{ opacity:.55; cursor:default; }
+
+.dev-rows{ display:flex; flex-direction:column; }
+.dev-cta{ display:inline-flex; align-items:center; justify-content:center; gap:7px; margin:12px 14px 6px; padding:9px 12px; border:1px solid var(--accent); background:color-mix(in oklab, var(--accent) 8%, var(--bg)); color:var(--accent); font:inherit; font-size:13px; font-weight:600; border-radius:7px; cursor:pointer; }
+.dev-cta:hover{ background:color-mix(in oklab, var(--accent) 14%, var(--bg)); }
+.dev-cta:disabled{ opacity:.55; cursor:default; }
+.dev-rows__hint{ padding:0 14px 8px; font-size:11px; line-height:1.5; color:var(--text-3); }
+.dev-skip{ display:block; margin:0 14px 12px; padding:0; background:none; border:0; font:inherit; font-size:11.5px; color:var(--text-2); cursor:pointer; text-align:left; text-decoration:underline; text-underline-offset:2px; }
+.dev-skip:hover{ color:var(--accent); }
+
+.dev-row{ position:relative; display:flex; align-items:center; gap:9px; padding:9px 14px; border-bottom:1px solid var(--hairline); font-size:12.5px; color:var(--text); }
+.dev-row:last-of-type{ border-bottom:0; }
+.dev-row__ic{ color:var(--text-3); flex:none; }
+.dev-row__main{ display:flex; align-items:center; gap:8px; flex:1; min-width:0; background:none; border:0; padding:0; margin:0; font:inherit; color:inherit; text-align:left; cursor:pointer; text-decoration:none; }
+a.dev-row__main:hover .dev-row__label, button.dev-row__main:hover .dev-row__label{ color:var(--accent); }
+.dev-row__label{ font-weight:500; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dev-row__sub{ font-size:11px; color:var(--text-3); flex:none; }
+.dev-row__badge{ flex:none; font-family:var(--mono); font-size:8.5px; letter-spacing:.05em; padding:2px 6px; border-radius:4px; background:var(--fill); color:var(--text-3); }
+.dev-row__badge--merged{ background:color-mix(in oklab, var(--success) 16%, var(--bg)); color:var(--success); }
+.dev-row__badge--open{ background:color-mix(in oklab, var(--accent) 14%, var(--bg)); color:var(--accent); }
+.dev-row__badge--closed{ background:var(--fill); color:var(--text-3); }
+.dev-row__badge--fail{ background:color-mix(in oklab, var(--danger) 15%, var(--bg)); color:var(--danger); }
+.dev-row__fix{ display:inline-flex; align-items:center; gap:4px; flex:none; font-size:11px; font-weight:600; color:var(--danger); text-decoration:none; border:1px solid color-mix(in oklab, var(--danger) 30%, var(--border)); padding:2px 8px; border-radius:6px; }
+.dev-row__fix:hover{ background:color-mix(in oklab, var(--danger) 10%, var(--bg)); }
+
+.dev-pop{ position:absolute; top:100%; left:12px; right:12px; z-index:20; margin-top:2px; background:var(--bg-elev, var(--bg)); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 26px rgba(0,0,0,.18); overflow:hidden; max-height:280px; overflow-y:auto; }
+.dev-pop__it{ display:flex; align-items:center; gap:8px; width:100%; box-sizing:border-box; padding:7px 11px; font:inherit; font-size:11.5px; color:var(--text); text-decoration:none; text-align:left; background:none; border:0; border-bottom:1px solid var(--hairline); cursor:pointer; }
+.dev-pop__it:last-child{ border-bottom:0; }
+.dev-pop__it:hover{ background:var(--fill); }
+.dev-pop__sha{ flex:none; font-size:10.5px; color:var(--text-3); }
+.dev-pop__msg{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.dev-rows__acts{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:11px 14px; border-top:1px solid var(--border); }
+.dev-merged{ display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--success); font-weight:600; }
+
+/* create-branch dialog */
+.dev-dlg-back{ position:fixed; inset:0; z-index:120; background:rgba(0,0,0,.42); display:flex; align-items:center; justify-content:center; padding:20px; }
+.dev-dlg{ width:min(440px,100%); background:var(--bg-elev, var(--bg)); border:1px solid var(--border); border-radius:12px; padding:18px; box-shadow:0 20px 60px rgba(0,0,0,.3); }
+.dev-dlg__h{ display:flex; align-items:center; gap:8px; font-size:15px; font-weight:650; color:var(--text); margin-bottom:14px; }
+.dev-dlg__h svg{ color:var(--accent); }
+.dev-dlg__l{ display:block; font-family:var(--mono); font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--text-3); margin:10px 0 5px; }
+.dev-dlg__in, .dev-dlg__sel{ width:100%; box-sizing:border-box; padding:8px 11px; border:1px solid var(--border); border-radius:7px; background:var(--bg); color:var(--text); font:inherit; font-size:13px; }
+.dev-dlg__in:focus{ outline:none; border-color:var(--accent); }
+.dev-dlg__sel{ display:flex; align-items:center; justify-content:space-between; cursor:pointer; text-align:left; }
+.dev-dlg__sel:hover{ border-color:var(--accent); }
+.dev-dlg__acts{ display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
 
 /* ---- create modal: Task/Bug segment, textareas, inline AI button ---- */
 .ntm-seg{ display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; align-self:flex-start; }

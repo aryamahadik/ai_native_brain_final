@@ -18,7 +18,7 @@ export default function FilterBar({ tasks, members, value, onChange }) {
   const set = (patch) => onChange({ ...f, ...patch });
   const active = !!(f.assignee || f.flow || f.status || f.openBug || f.blocked);
   const assigneeOpts = [{ value: '', label: 'Anyone' }, { value: '__un', label: 'Unassigned' }]
-    .concat((members || []).map((m) => ({ value: m.id, label: m.name, avatar: m.name })));
+    .concat((members || []).map((m) => ({ value: m.id, label: m.name, avatarId: m.avatar, avatarSeed: m.email || m.name })));
   const flowOpts = [{ value: '', label: 'Any flow' }].concat(
     Object.keys(FLOW_META).map((k) => ({ value: k, label: FLOW_META[k].label, dot: FLOW_META[k].color })));
   const statusOpts = [{ value: '', label: 'Any status' }].concat(

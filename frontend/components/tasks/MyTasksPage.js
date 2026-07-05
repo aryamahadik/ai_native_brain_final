@@ -6,7 +6,7 @@ import { getMyTasks } from '@/lib/actApi';
 import { teamApi } from '@/lib/teamApi';
 import { FLOW_META, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate } from '@/components/act/util';
 import {
-  SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Avatar, Icon,
+  SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Icon,
   Spinner, Button, EmptyState, useMenu,
 } from '@/components/atmos-ui';
 import './mytasks.css';
@@ -366,7 +366,7 @@ export default function MyTasksPage({ onOpenTask }) {
               <div className="eyebrow">PER-PERSON QUEUE · ALL INITIATIVES</div>
               <h1>My tasks</h1>
               <div className="phead__sub">
-                {me.id ? <Avatar name={me.name || me.email || '?'} size="sm" src={me.avatar ? `https://api.dicebear.com/9.x/micah/svg?seed=${encodeURIComponent(me.name || me.email || '?')}` : undefined} /> : null}
+                {me.id ? <ActAvatar person={me} size={22} /> : null}
                 <span className="strong">{me.name || 'You'}</span><span>·</span>
                 <span className="num">{counts.total}</span><span>task{counts.total === 1 ? '' : 's'} across</span>
                 <span className="num">{iniList.length}</span><span>initiative{iniList.length === 1 ? '' : 's'}</span>

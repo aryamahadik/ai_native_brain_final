@@ -6,6 +6,7 @@
 import React from 'react';
 import Icon from '../Icon';
 import Avatar from '../primitives/Avatar';
+import { Avatar as RealAvatar } from '@/lib/avatars';
 
 export function SubnavShell({ title, sub, actions, foot, className = '', children, ...rest }) {
   return (
@@ -27,10 +28,12 @@ export function SubnavGroup({ children }) {
   return <div className="subnav__group">{children}</div>;
 }
 
-export function SubItem({ label, icon, avatar, meta, badge, badgeAccent = false, active = false, className = '', ...rest }) {
+export function SubItem({ label, icon, avatar, avatarId, avatarSeed, meta, badge, badgeAccent = false, active = false, className = '', ...rest }) {
+  const hasReal = avatarId !== undefined && avatarId !== null;
   return (
     <div className={['subitem', active && 'subitem--active', className].filter(Boolean).join(' ')} {...rest}>
-      {avatar ? <span className="subitem__icon"><Avatar name={avatar} size="sm" /></span>
+      {hasReal ? <span className="subitem__icon"><RealAvatar id={avatarId} seed={avatarSeed || avatar || label} size={20} rounded style={{ borderRadius: '50%' }} /></span>
+        : avatar ? <span className="subitem__icon"><Avatar name={avatar} size="sm" /></span>
         : icon ? <span className="subitem__icon"><Icon name={icon} size={16} /></span> : null}
       <span className="subitem__main">
         <span className="subitem__t">{label}</span>

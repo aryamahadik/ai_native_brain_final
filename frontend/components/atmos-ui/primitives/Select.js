@@ -19,7 +19,8 @@ export default function Select({
   const open = (e) => {
     const useSearch = search != null ? search : options.length >= 6;
     openMenu(e.currentTarget, options.map((op) => ({
-      label: op.label, sub: op.sub, avatar: op.avatar, brand: op.brand, dot: op.dot, icon: op.icon,
+      label: op.label, sub: op.sub, avatar: op.avatar, avatarId: op.avatarId, avatarSeed: op.avatarSeed,
+      brand: op.brand, dot: op.dot, icon: op.icon,
       selected: op.value === value,
       onClick: () => onChange && onChange(op.value),
     })), { search: useSearch, placeholder: searchPlaceholder || `Search ${String(placeholder || 'options').toLowerCase()}…` });

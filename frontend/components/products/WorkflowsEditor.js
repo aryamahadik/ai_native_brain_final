@@ -17,8 +17,9 @@
 
 import { useEffect, useState } from 'react';
 import { setProductWorkflows } from '@/lib/productsApi';
-import { toast } from '@/lib/notify';
+import { toast, confirmDialog } from '@/lib/notify';
 import { SegmentedControl, Button, IconButton, Select, Chip, Icon } from '@/components/atmos-ui';
+import WorkflowCanvas from './WorkflowCanvas';
 import './workflows.css';
 
 export const WF_TYPE = {
@@ -29,28 +30,40 @@ export const WF_TYPE = {
   custom:  { label: 'Custom',      short: 'Custom',   color: 'var(--warn)' },
 };
 const WF_CAT = { todo: 'var(--text-3)', active: 'var(--accent)', done: 'var(--success)' };
-const WF_CAT_LABEL = { todo: 'To do', active: 'Active', done: 'Done' };
 const rid = (p) => `${p}_${Math.random().toString(36).slice(2, 9)}`;
-const wfStage = (name, cat) => ({ id: rid('st'), name, cat, next: [] });
-const wfLin = (stages) => { stages.forEach((s, i) => { s.next = i < stages.length - 1 ? [stages[i + 1].id] : []; }); return stages; };
 const wfCopy = (tp) => {
   const map = {};
-  const stages = tp.stages.map((s) => { const ns = { id: rid('st'), name: s.name, cat: s.cat, next: [] }; map[s.id] = ns.id; return ns; });
-  stages.forEach((ns, i) => { ns.next = (tp.stages[i].next || []).map((n) => map[n]).filter(Boolean); });
-  return { id: rid('wf'), name: tp.name, type: tp.type, icon: tp.icon, desc: tp.desc, stages };
+  const stages = (tp.stages || []).map((s) => {
+    const ns = { id: rid('st'), name: s.name, cat: s.cat, role: s.role || '', x: s.x, y: s.y, next: [] };
+    map[s.id] = ns.id; return ns;
+  });
+  const srcEdges = (tp.transitions && tp.transitions.length)
+    ? tp.transitions
+    : (tp.stages || []).flatMap((s) => (s.next || []).map((d) => ({ src: s.id, dst: d })));
+  const transitions = [];
+  srcEdges.forEach((e) => { const src = map[e.src], dst = map[e.dst]; if (src && dst) transitions.push({ id: `${src}__${dst}`, src, dst }); });
+  stages.forEach((ns) => { ns.next = transitions.filter((e) => e.src === ns.id).map((e) => e.dst); });
+  const initial = map[tp.initial] || (stages[0] && stages[0].id) || '';
+  // a duplicate is a CUSTOM workflow — the tech tag is reserved for the locked official Engineering, so a
+  // copy of it becomes a custom flow (the user can re-tag it Design/Content/Bug to swap that board).
+  const type = (tp.type === 'tech') ? 'custom' : tp.type;
+  const tag = (tp.type === 'tech') ? (tp.name || 'Custom') : (tp.tag || tp.name);
+  return { id: rid('wf'), name: tp.name, type, tag, icon: tp.icon, desc: tp.desc,
+    official: false, active: true, initial, stages, transitions };
+};
+
+/* a brand-new workflow — one node, ready for the canvas. */
+const newBlankWf = () => {
+  const sid = rid('st');
+  return {
+    id: rid('wf'), name: 'New workflow', type: 'custom', tag: 'New workflow', icon: 'share',
+    desc: 'A custom flow.', official: false, active: true, initial: sid,
+    stages: [{ id: sid, name: 'To Do', cat: 'todo', role: 'start', x: 90, y: 150, next: [] }],
+    transitions: [],
+  };
 };
 const st0 = (id, name, cat, nxt) => ({ id, name, cat, next: nxt || [] });
 const linT = (stages) => { stages.forEach((s, i) => { s.next = i < stages.length - 1 ? [stages[i + 1].id] : []; }); return stages; };
-const WF_TEMPLATES = [
-  { id: 'launch', name: 'Marketing launch', type: 'nontech', icon: 'rocket', desc: 'GTM / launch checklist.',
-    stages: linT([st0('planned', 'Planned', 'todo'), st0('progress', 'In Progress', 'active'), st0('review', 'Review', 'active'), st0('scheduled', 'Scheduled', 'active'), st0('live', 'Live', 'done')]) },
-  { id: 'research', name: 'Research', type: 'custom', icon: 'eye', desc: 'Discovery, interviews and synthesis.',
-    stages: linT([st0('queued', 'Queued', 'todo'), st0('running', 'Running', 'active'), st0('synthesis', 'Synthesis', 'active'), st0('shared', 'Shared', 'done')]) },
-  { id: 'data', name: 'Data / Analytics', type: 'tech', icon: 'chart', desc: 'Instrumentation, models and dashboards.',
-    stages: linT([st0('backlog', 'Backlog', 'todo'), st0('building', 'Building', 'active'), st0('validating', 'Validating', 'active'), st0('shipped', 'Shipped', 'done')]) },
-  { id: 'ops', name: 'Ops / Approvals', type: 'nontech', icon: 'check', desc: 'Cross-functional approvals & rollout.',
-    stages: linT([st0('requested', 'Requested', 'todo'), st0('inreview', 'In Review', 'active'), st0('approved', 'Approved', 'active'), st0('done', 'Done', 'done')]) },
-];
 const WF_OFFICIAL = [
   { id: 'off-ivda', name: 'Atmos IVDA', type: 'custom', icon: 'target', desc: 'The canonical Identify → Validate → Decide → Act flow Atmos is built around.',
     stages: linT([st0('identify', 'Identify', 'todo'), st0('validate', 'Validate', 'active'), st0('decide', 'Decide', 'active'), st0('act', 'Act', 'active'), st0('shipped', 'Shipped', 'done')]) },
@@ -152,17 +165,23 @@ function WfCard({ wf, action, official }) {
   );
 }
 
+// the four BUILT-IN tags are AI-populated + exclusive (exactly one active each — the official or a custom
+// replacement). Any other tag (type 'custom') is a MANUAL board — the AI never generates tasks onto it.
+const BUILTIN_TAGS = ['tech', 'design', 'nontech', 'bug'];
+const isBuiltinTag = (w) => BUILTIN_TAGS.includes((w.type || '').toLowerCase());
+// the OFFICIAL Engineering (tech) workflow is LOCKED — the git → PR → merge → Verifying-gate → auto-bug +
+// Sentry engine is hardwired to its exact states, so it can't be edited or deleted. Everything else —
+// including a user's own custom tech workflow — is fully editable/dynamic.
+const isLocked = (w) => !!w.official && (w.type || '').toLowerCase() === 'tech';
+const _bindKey = (w) => (isBuiltinTag(w) ? (w.type || '').toLowerCase() : `custom:${(w.tag || w.id || '').toLowerCase()}`);
+const tagLabelOf = (w) => (WF_TYPE[w.type] || {}).label || w.tag || w.type;
+
 export default function WorkflowsEditor({ product, onProductUpdated }) {
   const [wfs, setWfs] = useState(() => JSON.parse(JSON.stringify(product.workflows || [])));
-  const [sub, setSub] = useState('flows');       // flows | templates | official
-  const [dotMenu, setDotMenu] = useState('');    // `${wfId}|${stageId}` — the open cat picker
+  const [sub, setSub] = useState('flows');       // flows | official
+  const [editing, setEditing] = useState(null);  // wf id open in the drag-to-connect canvas
   const [saveState, setSaveState] = useState(''); // '' | saving | saved | error
   useEffect(() => { setWfs(JSON.parse(JSON.stringify(product.workflows || []))); }, [product.id]); // eslint-disable-line
-  useEffect(() => {
-    const close = () => setDotMenu('');
-    if (dotMenu) { document.addEventListener('click', close); return () => document.removeEventListener('click', close); }
-    return undefined;
-  }, [dotMenu]);
 
   /* every commit persists the WHOLE set — the backend validates + returns the fresh product */
   const persist = async (next) => {
@@ -178,17 +197,50 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
   const edit = (fn) => setWfs((cur) => { const next = JSON.parse(JSON.stringify(cur)); fn(next); return next; });
   const wfOf = (arr, id) => arr.find((x) => x.id === id);
 
-  const addLibrary = (tp, label) => { mutate((next) => next.push(wfCopy(tp))); toast(`${tp.name} ${label}`, { type: 'success' }); setSub('flows'); };
+  const addLibrary = (tp) => { const copy = wfCopy(tp); mutate((next) => next.push(copy)); toast(`${tp.name} added — edit it on the canvas`, { type: 'success' }); setSub('flows'); setEditing(copy.id); };
+  const createNew = () => { const w = newBlankWf(); mutate((next) => next.push(w)); setEditing(w.id); };
+  /* the canvas hands back the whole edited workflow → swap it into the set + persist. */
+  const onCanvasChange = (nextWf) => mutate((n) => { const i = n.findIndex((x) => x.id === nextWf.id); if (i >= 0) n[i] = nextWf; else n.push(nextWf); });
+  /* SWAP — make THIS workflow the ACTIVE one for its tag; the others sharing the tag go inactive.
+     For a BUILT-IN tag (Engineering/Design/Content/Bug) this REPLACES the official board and re-routes AI-
+     generated tasks, so we confirm first. A custom tag is its own board — no replacement, just activate. */
+  const applyActive = (wf) => mutate((n) => {
+    const target = wfOf(n, wf.id); if (!target) return;
+    const tk = _bindKey(target);
+    n.forEach((w) => { if (_bindKey(w) === tk) w.active = (w.id === wf.id); });
+    toast(`“${target.name}” is now the active ${tagLabelOf(target)} workflow`, { type: 'success' });
+  });
+  const setActive = async (wf) => {
+    if ((wf.type || '').toLowerCase() === 'tech') {
+      toast('Engineering is the protected git/Sentry flow — it can’t be swapped. Use Content, Design or Bug triage.', { type: 'warn' });
+      return;
+    }
+    if (isBuiltinTag(wf)) {
+      const label = tagLabelOf(wf);
+      const prev = wfs.find((w) => w.id !== wf.id && _bindKey(w) === _bindKey(wf) && w.active !== false);
+      const ok = await confirmDialog(
+        `New ${label} tasks — including ones the AI generates from an investigation — will flow through “${wf.name}”, `
+        + `and existing ${label} tasks are remapped onto it.${prev ? ` This replaces “${prev.name}”, which stays saved so you can switch back anytime.` : ''}`,
+        { title: `Make “${wf.name}” the active ${label} workflow?`, confirmLabel: 'Make active' },
+      );
+      if (!ok) return;
+    }
+    applyActive(wf);
+  };
 
-  const TYPE_OPTS = Object.keys(WF_TYPE).map((tk) => ({ value: tk, label: WF_TYPE[tk].label, dot: WF_TYPE[tk].color }));
+  // custom workflows can be tagged Design / Content / Bug / Custom only — the Engineering (tech) tag is
+  // RESERVED for the locked official Engineering (its git/Sentry/auto-bug engine can't be user-driven).
+  const TYPE_OPTS = ['design', 'nontech', 'bug', 'custom'].map((tk) => ({ value: tk, label: WF_TYPE[tk].label, dot: WF_TYPE[tk].color }));
+  const editingWf = editing ? wfOf(wfs, editing) : null;
 
   return (
     <div className="wfm">
+      {editingWf && <WorkflowCanvas workflow={editingWf} official={isLocked(editingWf)} onChange={onCanvasChange} onClose={() => setEditing(null)} />}
       <div className="row gap3" style={{ alignItems: 'center', marginBottom: 16 }}>
         <SegmentedControl
           value={sub}
           onChange={setSub}
-          options={[{ value: 'flows', label: 'Workflows' }, { value: 'templates', label: 'Templates' }, { value: 'official', label: 'Official' }]}
+          options={[{ value: 'flows', label: 'Workflows' }, { value: 'official', label: 'Official' }]}
         />
         <span className="grow" />
         {saveState === 'saving' && <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>Saving…</span>}
@@ -196,23 +248,12 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
         {saveState === 'error' && <span className="mono" style={{ fontSize: 'var(--t-xs)', color: 'var(--danger)' }}>Save failed</span>}
       </div>
 
-      {sub === 'templates' && (
-        <div className="col gap3">
-          <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>Starter workflows you can drop into <b className="strong">{product.name}</b> — each is copied in as a fully editable flow.</p>
-          {WF_TEMPLATES.map((tp) => (
-            <WfCard key={tp.id} wf={tp} action={
-              <Button size="sm" icon="plus" onClick={() => addLibrary(tp, 'added')}>Add</Button>
-            } />
-          ))}
-        </div>
-      )}
-
       {sub === 'official' && (
         <div className="col gap3">
-          <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>Workflows <b className="strong">officially published by your company</b> — vetted, standard flows any team can adopt. Add one and it becomes a fully editable copy.</p>
+          <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>Workflows <b className="strong">officially published by your company</b> — vetted, standard flows any team can adopt. Use one and it becomes a fully editable copy on the canvas.</p>
           {WF_OFFICIAL.map((tp) => (
             <WfCard key={tp.id} wf={tp} official action={
-              <Button size="sm" icon="plus" onClick={() => addLibrary(tp, 'adopted')}>Use</Button>
+              <Button size="sm" icon="plus" onClick={() => addLibrary(tp)}>Use</Button>
             } />
           ))}
         </div>
@@ -220,6 +261,9 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
 
       {sub === 'flows' && (
         <>
+          <p className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>
+            A workflow is the set of rules a task’s status flows through — its states become the board columns, its arrows the allowed moves. <b className="strong">Engineering is fixed</b> (its git → Sentry → auto-bug engine can’t change). <b className="strong">Design, Content and Bug</b> can be replaced with a custom workflow — <b className="strong">Set active</b> and the Act board follows its flow, with the AI routing its generated tasks there. A <b className="strong">custom tag</b> is a manual board — you add tasks yourself.
+          </p>
           <div className="col gap3">
             {wfs.map((wf) => (
               <div key={wf.id} className="wfm-card">
@@ -231,80 +275,65 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
                     onChange={(e) => edit((n) => { wfOf(n, wf.id).name = e.target.value; })}
                     onBlur={() => mutate((n) => { const w = wfOf(n, wf.id); w.name = (w.name || '').trim() || 'Workflow'; })}
                   />
-                  <Select
-                    sm
-                    value={wf.type}
-                    options={TYPE_OPTS}
-                    onChange={(tk) => mutate((n) => { wfOf(n, wf.id).type = tk; })}
-                  />
-                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{wf.stages.length} states</span>
+                  {isLocked(wf)
+                    ? <Chip mono>{WF_TYPE.tech.label}</Chip>
+                    : (
+                      <Select
+                        sm
+                        value={['design', 'nontech', 'bug', 'custom'].includes(wf.type) ? wf.type : 'custom'}
+                        options={TYPE_OPTS}
+                        onChange={(tk) => mutate((n) => { const w = wfOf(n, wf.id); w.type = tk; if (['design', 'nontech', 'bug'].includes(tk)) w.tag = WF_TYPE[tk].label; })}
+                      />
+                    )}
+                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{(wf.stages || []).length} states</span>
+                  {isBuiltinTag(wf)
+                    ? <Chip mono>{tagLabelOf(wf)} · AI</Chip>
+                    : <Chip mono>Manual</Chip>}
+                  {/* Engineering (tech) is never swappable — only Content/Design/Bug (& custom tags) can be set active */}
+                  {wf.active
+                    ? <Chip mono accent><Icon name="check" size={11} /> Active</Chip>
+                    : (isBuiltinTag(wf) && (wf.type || '').toLowerCase() !== 'tech')
+                      ? <Button size="sm" variant="ghost" onClick={() => setActive(wf)}>Set active</Button>
+                      : null}
+                  {isLocked(wf)
+                    ? <Chip mono><Icon name="lock" size={10} /> Locked</Chip>
+                    : wf.official ? <Chip mono>Predefined</Chip> : null}
+                  <span className="grow" />
                   <span className="row gap1">
-                    <IconButton variant="ghost" size="sm" icon="copy" title="Duplicate"
-                      onClick={() => mutate((n) => { n.push({ ...wfCopy(wf), name: `${wf.name} copy` }); })} />
-                    <IconButton variant="ghost" size="sm" icon="trash" title="Delete"
-                      onClick={() => {
-                        if (wfs.length <= 1) { toast('Keep at least one workflow'); return; }
-                        mutate((n) => { const i = n.findIndex((x) => x.id === wf.id); n.splice(i, 1); });
-                      }} />
+                    <Button size="sm" icon={isLocked(wf) ? 'eye' : 'edit'} onClick={() => setEditing(wf.id)}>{isLocked(wf) ? 'View' : 'Edit'}</Button>
+                    <IconButton variant="ghost" size="sm" icon="copy" title={isLocked(wf) ? 'Duplicate to a custom, editable copy' : 'Duplicate'}
+                      onClick={() => { const c = { ...wfCopy(wf), name: `${wf.name} copy`, active: false }; mutate((n) => n.push(c)); toast(`“${wf.name}” copied — edit the copy on the canvas`, { type: 'success' }); setEditing(c.id); }} />
+                    {/* the Engineering (tech) official is locked; every other workflow is deletable except the
+                        always-present predefined defaults (Design/Content/Bug) */}
+                    {!wf.official && (
+                      <IconButton variant="ghost" size="sm" icon="trash" title="Delete"
+                        onClick={() => {
+                          if ((wfs.filter((x) => !x.official)).length <= 0) { toast('Nothing to delete'); return; }
+                          mutate((n) => { const i = n.findIndex((x) => x.id === wf.id); n.splice(i, 1); });
+                        }} />
+                    )}
                   </span>
                 </div>
-                <div className="wfm-states">
-                  {wf.stages.map((s) => (
-                    <span key={s.id} className="wfm-state">
-                      <span className="wfm-state__dotwrap">
-                        <button
-                          type="button"
-                          className="wfm-state__dot"
-                          style={{ '--wfm-cat': WF_CAT[s.cat] || WF_CAT.active }}
-                          title={`State kind: ${WF_CAT_LABEL[s.cat] || 'Active'}`}
-                          onClick={(e) => { e.stopPropagation(); setDotMenu(dotMenu === `${wf.id}|${s.id}` ? '' : `${wf.id}|${s.id}`); }}
-                        />
-                        {dotMenu === `${wf.id}|${s.id}` && (
-                          <span className="wfm-state__menu" onClick={(e) => e.stopPropagation()}>
-                            {Object.keys(WF_CAT).map((cc) => (
-                              <button key={cc} type="button" className="wfm-state__menuitem"
-                                onClick={() => { setDotMenu(''); mutate((n) => { const ss = wfOf(n, wf.id).stages.find((x) => x.id === s.id); ss.cat = cc; }); }}>
-                                <span className="wfm-state__dot wfm-state__dot--sm" style={{ '--wfm-cat': WF_CAT[cc] }} />{WF_CAT_LABEL[cc]}
-                              </button>
-                            ))}
-                          </span>
-                        )}
-                      </span>
-                      <input
-                        className="wfm-state__input"
-                        value={s.name}
-                        size={Math.max(4, s.name.length)}
-                        onChange={(e) => edit((n) => { const ss = wfOf(n, wf.id).stages.find((x) => x.id === s.id); ss.name = e.target.value; })}
-                        onBlur={() => mutate((n) => { const ss = wfOf(n, wf.id).stages.find((x) => x.id === s.id); ss.name = (ss.name || '').trim() || 'State'; })}
-                      />
-                      <button
-                        type="button"
-                        className="wfm-state__x"
-                        title="Remove state"
-                        onClick={() => {
-                          if (wf.stages.length <= 2) { toast('A workflow needs at least 2 states'); return; }
-                          mutate((n) => { const w = wfOf(n, wf.id); const i = w.stages.findIndex((x) => x.id === s.id); w.stages.forEach((x) => { x.next = (x.next || []).filter((nx) => nx !== s.id); }); w.stages.splice(i, 1); wfLin(w.stages); });
-                        }}
-                      >
-                        <Icon name="x" size={11} />
-                      </button>
-                    </span>
-                  ))}
-                  <button
-                    type="button"
-                    className="wfm-state__add"
-                    onClick={() => mutate((n) => { const w = wfOf(n, wf.id); w.stages.splice(w.stages.length - 1, 0, wfStage('New state', 'active')); wfLin(w.stages); })}
-                  >
-                    <Icon name="plus" size={12} /> Add state
-                  </button>
+                <p className="faint" style={{ fontSize: 'var(--t-xs)', margin: '8px 0 0', display: 'flex', gap: 5, alignItems: 'center' }}>
+                  <Icon name={isLocked(wf) ? 'lock' : 'info'} size={11} />
+                  {isLocked(wf)
+                    ? 'Locked — the git → PR → merge → Verifying gate → auto-bug + Sentry engine is wired to these exact states, so Engineering can’t be edited or deleted. Duplicate it to build an editable custom flow.'
+                    : (wf.type || '').toLowerCase() === 'tech'
+                      ? 'Engineering is the protected git/Sentry flow and can’t be replaced — a tech-tagged workflow won’t govern engineering tasks. Retag it Content, Design or Bug to use it as a board.'
+                      : !isBuiltinTag(wf)
+                        ? 'Manual board — add tasks yourself; the AI won’t generate tasks here. Tag it Design/Content/Bug + Set active to have it govern that team’s board.'
+                        : wf.active
+                          ? `Editable — AI-generated ${tagLabelOf(wf)} tasks land on this board, and it’s the one shown in Act.`
+                          : `Editable — Set active to make this the ${tagLabelOf(wf)} board; AI ${tagLabelOf(wf)} tasks route here.`}
+                </p>
+                <div onClick={() => setEditing(wf.id)} role="button" tabIndex={0} title="Open the canvas editor" style={{ marginTop: 12, cursor: 'pointer' }}>
+                  <FlowDiagram wf={wf} />
                 </div>
-                <div style={{ marginTop: 12 }}><FlowDiagram wf={wf} /></div>
               </div>
             ))}
           </div>
           <div className="row gap2" style={{ marginTop: 14 }}>
-            <Button icon="plus" onClick={() => setSub('templates')}>Add from template</Button>
-            <Button icon="plus" onClick={() => mutate((n) => { n.push({ id: rid('wf'), name: 'Custom workflow', type: 'custom', icon: 'share', desc: 'A custom flow.', stages: wfLin([wfStage('To Do', 'todo'), wfStage('In Progress', 'active'), wfStage('Done', 'done')]) }); })}>New workflow</Button>
+            <Button icon="plus" variant="accent" onClick={createNew}>New workflow</Button>
           </div>
         </>
       )}

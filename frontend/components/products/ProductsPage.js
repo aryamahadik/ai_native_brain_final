@@ -34,7 +34,7 @@ import { teamApi } from '@/lib/teamApi';
 import { authApi } from '@/lib/authApi';
 import { confirmDialog } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
-import { PRODUCT_BANNERS, ProductBanner, isProductBannerId } from '@/lib/productBanners';
+import { PRODUCT_BANNERS, PREMIUM_BANNERS, ProductBanner, isProductBannerId, isPremiumBannerId, premiumBannerName } from '@/lib/productBanners';
 import {
   Button, IconButton, Select, Field, Input, Textarea, Search,
   SubnavShell, SubnavGroup, SubItem, Tabs,
@@ -88,6 +88,10 @@ const healthOf = (p) => HEALTH[p.health] || HEALTH.healthy;
 function Avatar({ name, avatar, size = 24 }) {
   return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name} style={{ borderRadius: '50%' }} />;
 }
+
+// resolve a free-text product owner name → the matching workspace member's chosen avatar id (or '' → seed-fallback)
+const ownerAvatarFor = (owner, team) =>
+  (team || []).find((m) => (m.name || '').trim().toLowerCase() === (owner || '').trim().toLowerCase())?.avatar || '';
 
 // Health = a neutral status marker with a state dot (success = healthy, warn = at-risk).
 function HealthChip({ product }) {
@@ -210,35 +214,53 @@ function ProductArt({ product, kind, banner = false }) {
   );
 }
 
-/* ── Banner picker — scrollable grid of ProductBanner thumbnails + a
-   "Default (generated art)" option (id ''). Used in create + Settings. ── */
+/* ── Banner picker — a "Default art" option (id '') plus two labeled sections:
+   PREMIUM (Codex-style frosted aurora meshes, featured first) and PATTERNS (the
+   generated graphic set). Used in create + Settings. ── */
+function BannerCell({ id, on, onChange, label }) {
+  return (
+    <button
+      type="button"
+      className={`pban-cell${on ? ' pban-cell--on' : ''}`}
+      role="option" aria-selected={on}
+      title={label || id} onClick={() => onChange(id)}
+    >
+      <ProductBanner id={id} />
+      {on && <span className="pban-cell__check"><Icon name="check" size={11} /></span>}
+    </button>
+  );
+}
+
 function BannerPicker({ value, onChange }) {
   return (
-    <div className="pban-grid" role="listbox" aria-label="Product banner">
-      <button
-        type="button"
-        className={`pban-cell pban-cell--default${!isProductBannerId(value) ? ' pban-cell--on' : ''}`}
-        role="option" aria-selected={!isProductBannerId(value)}
-        onClick={() => onChange('')}
-      >
-        {!isProductBannerId(value) && <span className="pban-cell__check"><Icon name="check" size={11} /></span>}
-        <Icon name="grid" size={16} />
-        <span className="pban-cell__lbl">Default art</span>
-      </button>
-      {PRODUCT_BANNERS.map((id) => {
-        const on = value === id;
-        return (
-          <button
-            key={id} type="button"
-            className={`pban-cell${on ? ' pban-cell--on' : ''}`}
-            role="option" aria-selected={on}
-            title={id} onClick={() => onChange(id)}
-          >
-            <ProductBanner id={id} />
-            {on && <span className="pban-cell__check"><Icon name="check" size={11} /></span>}
-          </button>
-        );
-      })}
+    <div className="pban-picker">
+      {/* Default (generated art) — id '' */}
+      <div className="pban-grid" role="listbox" aria-label="Product banner">
+        <button
+          type="button"
+          className={`pban-cell pban-cell--default${!isProductBannerId(value) ? ' pban-cell--on' : ''}`}
+          role="option" aria-selected={!isProductBannerId(value)}
+          onClick={() => onChange('')}
+        >
+          {!isProductBannerId(value) && <span className="pban-cell__check"><Icon name="check" size={11} /></span>}
+          <Icon name="grid" size={16} />
+          <span className="pban-cell__lbl">Default art</span>
+        </button>
+      </div>
+
+      <div className="pban-section"><span className="pban-section__lbl">Premium</span><span className="pban-section__hint">frosted aurora</span></div>
+      <div className="pban-grid" role="listbox" aria-label="Premium banners">
+        {PREMIUM_BANNERS.map((id) => (
+          <BannerCell key={id} id={id} on={value === id} onChange={onChange} label={premiumBannerName(id)} />
+        ))}
+      </div>
+
+      <div className="pban-section"><span className="pban-section__lbl">Patterns</span></div>
+      <div className="pban-grid" role="listbox" aria-label="Pattern banners">
+        {PRODUCT_BANNERS.map((id) => (
+          <BannerCell key={id} id={id} on={value === id} onChange={onChange} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -371,7 +393,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
           <SubnavGroup>Owners</SubnavGroup>
           {owners.map((o) => (
             <SubItem
-              key={o.name} avatar={o.name} label={o.name} badge={o.count}
+              key={o.name} avatarId={o.avatar || ''} avatarSeed={o.name} label={o.name} badge={o.count}
               active={isActive('owner', o.name)}
               onClick={() => { setFilter({ type: 'owner', value: o.name }); setSel(null); }}
             />
@@ -492,7 +514,7 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack
           <div className="phead__sub">
             <HealthChip product={product} />
             <span>·</span>
-            <span className="row gap2"><Avatar name={product.owner || 'Unassigned'} size={20} /> owner {product.owner || 'Unassigned'}</span>
+            <span className="row gap2"><Avatar name={product.owner || 'Unassigned'} avatar={ownerAvatarFor(product.owner, team)} size={20} /> owner {product.owner || 'Unassigned'}</span>
           </div>
           {product.description ? (
             <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 8, maxWidth: 560 }}>{product.description}</p>
@@ -741,7 +763,7 @@ function MembersPane({ product, team, onNavigate }) {
         {product.owner ? (
           <div className="set-row">
             <div className="row gap3" style={{ minWidth: 0 }}>
-              <Avatar name={product.owner} size={30} />
+              <Avatar name={product.owner} avatar={ownerAvatarFor(product.owner, team)} size={30} />
               <div className="col gap1" style={{ minWidth: 0 }}>
                 <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{product.owner}</span>
                 <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Product owner</span>

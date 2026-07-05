@@ -29,13 +29,14 @@
    NO setState during render: every setX runs in a handler or the t.id-keyed
    resync effect. Export signature is FIXED — ActTab imports this unchanged.
    ============================================================================ */
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Ic } from './icons';
 import api from '@/lib/actApi';
 import {
   FLOW_META, FLOW_COLUMNS, STATUS_LABEL, PRIORITY_META, ActAvatar,
   isClosed, childrenOf, fmtDateTime,
+  wfColumns, wfAutoStates, wfNext, wfLabel, wfDoneStates,
 } from './util';
 import { Icon, useMenu, useDatePicker } from '@/components/atmos-ui';
 import CreateTaskModal from './CreateTaskModal';
@@ -66,19 +67,24 @@ const LABEL_POOL = ['checkout', 'caching', 'mobile', 'billing', 'infra', 'copy',
 const isTechy = (t) => t.flow === 'tech';
 
 /* --------------------------------------------------------------------------- */
-export default function TaskDrawer({ iid, task, tasks, members, onClose, onChanged }) {
+export default function TaskDrawer({ iid, task, tasks, members, workflow, onClose, onOpen, onChanged }) {
   const t = task;
+  const wf = workflow || null;   // the WORKFLOW governing this task (its states = the stage ladder)
   const fm = FLOW_META[t.flow] || FLOW_META.tech;
   const pm = PRIORITY_META[t.priority] || PRIORITY_META.medium;
-  const ladder = FLOW_COLUMNS[t.flow] || FLOW_COLUMNS.tech;
-  const auto = AUTO[t.flow] || new Set();
-  const legal = (LEGAL[t.flow] || LEGAL.tech)[t.status] || [];
+  // stage ladder + legal moves + auto columns derive from the workflow; fall back to the built-in maps.
+  const ladder = wf ? wfColumns(wf) : (FLOW_COLUMNS[t.flow] || FLOW_COLUMNS.tech);
+  const auto = wf ? wfAutoStates(wf) : (AUTO[t.flow] || new Set());
+  const legal = wf ? wfNext(wf, t.status) : ((LEGAL[t.flow] || LEGAL.tech)[t.status] || []);
+  const doneSet = wf ? wfDoneStates(wf) : new Set(['done']);
+  const stLabel = (s) => (wf ? wfLabel(wf, s) : (STATUS_LABEL[s] || s));
+  const isDoneState = (s) => doneSet.has(s);
   const canceled = (t.cross_flags || []).includes('canceled');
-  const done = t.status === 'done';
+  const done = isDoneState(t.status);
   const techy = isTechy(t);
   const kids = childrenOf(t.id, tasks);
   const subDone = kids.filter(isClosed).length;
-  const wfName = fm.label;
+  const wfName = wf ? wf.name : fm.label;
   const kind = t.kind === 'subbug' ? 'SUB-BUG' : 'TASK';
 
   const openMenu = useMenu();
@@ -113,15 +119,26 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
     catch (e) { toast(e.message); }
   }, [t.id, onChanged]);
 
-  /* ---- stage / transition --------------------------------------------------- */
-  const move = async (to) => {
+  /* ---- stage / transition ----------------------------------------------------
+     A normal move follows the flow. If it isn't a legal step (e.g. jumping a tech task straight to Done,
+     skipping branch/merge/verify), we OFFER a manual override — "skip the normal flow?" — and force it.
+     This is the escape hatch: you're never trapped in the dev ceremony; you can just track the task. */
+  const move = async (to, force = false) => {
     if (to === 'canceled') {
       const ok = await confirmDialog('Cancel this task?', { confirmLabel: 'Cancel task', danger: true });
       if (!ok) return;
     }
     try {
-      const r = await api.transitionTask(t.id, to);
-      if (!r.ok) { toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'That move isn’t allowed.'); }
+      const r = await api.transitionTask(t.id, to, force);
+      if (!r.ok) {
+        const illegal = (r.events || []).some((e) => e.kind === 'illegal');
+        if (illegal && !force) {
+          const ok = await confirmDialog(`Skip the normal flow and move this task straight to “${stLabel(to)}”? (bypasses branch / merge / verification)`, { confirmLabel: `Skip → ${stLabel(to)}` });
+          if (ok) return move(to, true);
+          return;
+        }
+        toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'That move isn’t allowed.');
+      }
       onChanged();
     } catch (e) { toast(e.message); }
   };
@@ -134,7 +151,7 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
   const memberItems = (currentId, onPick, withUnassigned) => [
     ...(withUnassigned ? [{ label: 'Unassigned', icon: 'user', selected: !currentId, onClick: () => onPick(null) }] : []),
     ...(members || []).map((m) => ({
-      label: m.name || m.email || 'Member', sub: m.email || m.role || m.title, avatar: m.avatar || m.name,
+      label: m.name || m.email || 'Member', sub: m.email || m.role || m.title, avatarId: m.avatar, avatarSeed: m.email || m.name,
       selected: currentId === m.id, onClick: () => onPick(m),
     })),
   ];
@@ -143,7 +160,7 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
   /* ---- rail menus ----------------------------------------------------------- */
   const stageMenu = (el) =>
     openMenu(el, ladder.map((s) => ({
-      label: STATUS_LABEL[s], dot: s === t.status ? fm.color : 'var(--text-3)', selected: s === t.status,
+      label: stLabel(s), dot: s === t.status ? fm.color : 'var(--text-3)', selected: s === t.status,
       sub: auto.has(s) ? 'auto' : undefined,
       onClick: () => { if (s !== t.status) move(s); },
     })));
@@ -221,7 +238,7 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
         <span className="grow" />
         <span className="status">
           <span className="dot" style={{ background: canceled ? 'var(--text-3)' : done ? 'var(--success)' : fm.color }} />
-          {canceled ? 'Canceled' : STATUS_LABEL[t.status]}
+          {canceled ? 'Canceled' : stLabel(t.status)}
         </span>
       </div>
 
@@ -304,7 +321,7 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
                   No sub-bugs. A regression in Verifying auto-files one here.
                 </p>
               )}
-              {kids.map((c) => <SubBugRow key={c.id} node={c} tasks={tasks} depth={0} />)}
+              {kids.map((c) => <SubBugRow key={c.id} node={c} tasks={tasks} depth={0} onOpen={onOpen} />)}
             </div>
           </div>
 
@@ -323,7 +340,7 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
             <Prop icon="check" label="Stage" value={
               <button className="tkt-edit" onClick={(e) => stageMenu(e.currentTarget)}>
                 <span className="spill__dot" style={{ background: canceled ? 'var(--text-3)' : done ? 'var(--success)' : fm.color }} />
-                {canceled ? 'Canceled' : STATUS_LABEL[t.status]}<Icon name="chevDown" size={11} />
+                {canceled ? 'Canceled' : stLabel(t.status)}<Icon name="chevDown" size={11} />
               </button>
             } />
 
@@ -401,22 +418,23 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
             } />
           </div>
 
-          {/* DEV BOX — tech tasks only. Git / auto-state + the Verifying gate. */}
-          {techy && !canceled && <div className="tkt-props tkt-props--dev" style={{ marginTop: 12 }}>
-            <div className="tkt-props__h">Development</div>
-            <GitPanel t={t} onChanged={onChanged} />
-            {t.status === 'verifying' && <VerifyPanel t={t} onChanged={onChanged} />}
-          </div>}
+          {/* DEV BOX — tech tasks only: the branch→PR→merge→verify→done pipeline + the REAL Sentry gate. */}
+          {techy && !canceled && <DevPanel t={t} tasks={tasks} onOpen={onOpen} onSkip={() => move('done')}
+            onMove={move} statusMoves={legal.filter((s) => s !== 'canceled' && s !== t.status).map((s) => ({ to: s, label: stLabel(s) }))}
+            onChanged={onChanged} />}
 
-          {/* rail actions — Move to <next> + Cancel / Reopen + Delete */}
+          {/* rail actions — Cancel / Reopen + Delete. For a TECH task the DEVELOPMENT panel above is the
+              single source of forward progression (Create branch → Merge → gate) — so the redundant/
+              confusing "Move to <next>" / "Advance…" status dropdown is hidden here (it duplicated the
+              Merge → main button). Non-tech / design flows (which have no Development panel) keep it. */}
           <div className="tkt-acts">
-            {!canceled && (() => {
+            {!canceled && !techy && (() => {
               const nexts = legal.filter((s) => s !== 'canceled');
               if (nexts.length === 1) {
                 return (
                   <button className="btn btn--sm btn--primary" style={{ justifyContent: 'center' }}
                     onClick={() => move(nexts[0])}>
-                    <Icon name="arrowR" size={13} />Move to {STATUS_LABEL[nexts[0]]}
+                    <Icon name="arrowR" size={13} />Move to {stLabel(nexts[0])}
                   </button>
                 );
               }
@@ -424,18 +442,14 @@ export default function TaskDrawer({ iid, task, tasks, members, onClose, onChang
                 return (
                   <button className="btn btn--sm btn--primary" style={{ justifyContent: 'center' }}
                     onClick={(e) => openMenu(e.currentTarget, nexts.map((s) => ({
-                      label: 'Move to ' + STATUS_LABEL[s], dot: s === 'done' ? 'var(--success)' : fm.color,
+                      label: 'Move to ' + stLabel(s), dot: isDoneState(s) ? 'var(--success)' : fm.color,
                       onClick: () => move(s),
                     })))}>
                     <Icon name="arrowR" size={13} />Advance…
                   </button>
                 );
               }
-              return (
-                <button className="btn btn--sm" disabled style={{ justifyContent: 'center' }}>
-                  <Icon name="check" size={13} />Final state
-                </button>
-              );
+              return null;
             })()}
 
             {canceled ? (
@@ -503,12 +517,15 @@ function RichSec({ eyebrow, value, onChange, onBlur, placeholder, action }) {
 }
 
 /* Sub-bug tree row (recursive) — real child tasks, read-only rows. */
-function SubBugRow({ node, tasks, depth }) {
+function SubBugRow({ node, tasks, depth, onOpen }) {
   const kids = childrenOf(node.id, tasks);
   const closed = isClosed(node);
   return (
     <>
-      <div className="tkt-sub" style={{ marginLeft: depth * 16 }}>
+      <div className={`tkt-sub${onOpen ? ' tkt-sub--open' : ''}`} style={{ marginLeft: depth * 16 }}
+        role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined}
+        onClick={onOpen ? () => onOpen(node.id) : undefined}
+        onKeyDown={onOpen ? (e) => { if (e.key === 'Enter') onOpen(node.id); } : undefined}>
         <span className="tkt-sub__ic" style={{ color: closed ? 'var(--success)' : (node.kind === 'subbug' ? 'var(--danger)' : 'var(--text-3)') }}>
           <Ic k={closed ? 'check' : node.kind === 'subbug' ? 'bug' : 'dot'} size={12} />
         </span>
@@ -520,82 +537,513 @@ function SubBugRow({ node, tasks, depth }) {
         </span>
         {node.assignee?.id && <ActAvatar person={node.assignee} size={15} />}
       </div>
-      {kids.map((k) => <SubBugRow key={k.id} node={k} tasks={tasks} depth={depth + 1} />)}
+      {kids.map((k) => <SubBugRow key={k.id} node={k} tasks={tasks} depth={depth + 1} onOpen={onOpen} />)}
     </>
   );
 }
 
-/* Development · Git & auto-state — real t.git + the manual incoming-event seam. */
-function GitPanel({ t, onChanged }) {
+/* ── DEVELOPMENT — branch→PR→merge→verify→done pipeline + the REAL Sentry verifying gate ──────────
+   A readable, glanceable panel: a stepper, a one-line rollup, git links, the gate check-rows, a live
+   soak countdown, and the matched-error cards from the Sentry attribution engine (act/sentry_gate). */
+const DEV_LADDER = ['todo', 'in_progress', 'in_review', 'merged', 'verifying', 'done'];
+const DEV_STEPS = [
+  { key: 'branch', label: 'Branch', at: 'in_progress' },
+  { key: 'pr', label: 'PR', at: 'in_review' },
+  { key: 'merged', label: 'Merged', at: 'merged' },
+  { key: 'verify', label: 'Verify', at: 'verifying' },
+  { key: 'done', label: 'Done', at: 'done' },
+];
+
+function _tms(s) { if (!s) return 0; const d = new Date(s.length <= 10 ? `${s}T00:00:00` : s).getTime(); return isNaN(d) ? 0 : d; }
+function _msLeft(g, now) { const e = _tms(g.window_until); return e ? Math.max(0, e - now) : 0; }
+function _fmtLeft(ms) {
+  const m = Math.floor(ms / 60000), h = Math.floor(m / 60);
+  if (h >= 1) return `${h}h ${m % 60}m`;
+  if (m >= 1) return `${m}m`;
+  return `${Math.max(0, Math.floor(ms / 1000))}s`;
+}
+
+function DevPanel({ t, tasks, onOpen, onSkip, onMove, statusMoves, onChanged }) {
+  const g = t.gate || {}, sen = g.sentry || {}, git = t.git || {};
+  const verifying = t.status === 'verifying';
+  const [busy, setBusy] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+  const [refreshing, setRefreshing] = useState(false);
+  const [dlg, setDlg] = useState(false);
+
+  // live 1s tick only while actively watching → the soak countdown stays honest without polling the server
+  useEffect(() => {
+    if (!verifying || sen.state !== 'watching') return undefined;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [verifying, sen.state]);
+
+  // pull live GitHub state once when a branch exists but was never synced (drawer open)
+  useEffect(() => {
+    if (git.branch && !git.dev_synced_at && !git.demo) {
+      setRefreshing(true);
+      api.refreshGithub(t.id).then(() => onChanged()).catch(() => {}).finally(() => setRefreshing(false));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t.id, git.branch]);
+
+  const run = async (key, fn) => {
+    setBusy(key);
+    try { await fn(); onChanged(); } catch (e) { toast(e.message); } finally { setBusy(''); }
+  };
+  const verify = (body) => run('verify', () => api.verifyTask(t.id, body));
+  const scan = () => run('scan', () => api.sentryCheck(t.id));
+  const refresh = () => run('refresh', () => api.refreshGithub(t.id));
+  const merge = async () => {
+    if (!(await confirmDialog(`Merge “${git.branch}” → ${git.base_branch || 'main'}? This merges the branch on GitHub and moves the task to Verifying.`, { confirmLabel: 'Merge' }))) return;
+    run('merge', () => api.mergeBranch(t.id, {}));
+  };
+
+  return (
+    <div className="tkt-props tkt-props--dev" style={{ marginTop: 12 }}>
+      <div className="tkt-props__h"><Ic k="branch" size={13} />Development</div>
+      <DevStepper status={t.status} />
+      <DevRollup t={t} now={now} />
+      <DevRows t={t} tasks={tasks} onOpen={onOpen} onNewBranch={() => setDlg(true)} />
+      {verifying && <GateBody t={t} now={now} onChanged={onChanged} />}
+      <DevMaster t={t} busy={busy} refreshing={refreshing} merge={merge} verify={verify} scan={scan}
+        refresh={refresh} onSkip={onSkip} onNewBranch={() => setDlg(true)} onMove={onMove} statusMoves={statusMoves} />
+      <DemoSeam t={t} onChanged={onChanged} />
+      {dlg && <CreateBranchDialog t={t} onClose={() => setDlg(false)} onChanged={onChanged} />}
+    </div>
+  );
+}
+
+/* premium minimal progress track — a hairline rail with refined nodes; the current node has a soft accent ring. */
+function DevStepper({ status }) {
+  const cur = DEV_LADDER.indexOf(status);
+  return (
+    <div className="dev-track">
+      {DEV_STEPS.map((s, i) => {
+        const idx = DEV_LADDER.indexOf(s.at);
+        const state = cur > idx ? 'done' : cur === idx ? (s.at === 'done' ? 'done' : 'now') : 'todo';
+        return (
+          <React.Fragment key={s.key}>
+            {i > 0 && <span className={`dev-seg${cur >= idx ? ' is-done' : ''}`} />}
+            <div className={`dev-node dev-node--${state}`}>
+              <span className="dev-node__dot">{state === 'done' ? <Ic k="check" size={9} /> : null}</span>
+              <span className="dev-node__label">{s.label}</span>
+            </div>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+function _rollup(t, now) {
+  const g = t.gate || {}, sen = g.sentry || {}, sched = t.sched || {};
+  // a regression bounced the task out of Verifying → say so + the next step (not the vague "not yet verified").
+  if ((g.bounced || sched.cause?.kind === 'regression') && !['verifying', 'done'].includes(t.status)) {
+    const ref = sched.cause?.child_ref;
+    return { tone: 'bad', ic: 'warn', text: `Regression — fix bug${ref ? ` ${ref}` : ''}, then it re-verifies automatically` };
+  }
+  if (t.status === 'done') return { tone: 'ok', ic: 'check', text: 'Done — verified clean' };
+  if (t.status !== 'verifying') return { tone: 'idle', ic: 'clock', text: 'Not yet in verification' };
+  if (sen.state === 'fired') return { tone: 'bad', ic: 'warn', text: 'Regression detected — bug filed' };
+  const review = (sen.candidates || []).filter((c) => c.tier === 'medium').length;
+  if (review) return { tone: 'wait', ic: 'warn', text: `${review} possible error${review > 1 ? 's' : ''} to review` };
+  if (sen.connected === false) return { tone: 'idle', ic: 'shield', text: 'Sentry not connected' };
+  const left = _msLeft(g, now);
+  if (sen.state === 'watching' && left > 0) return { tone: 'wait', ic: 'shield', text: `Watching for regressions · ${_fmtLeft(left)} left` };
+  return { tone: 'ok', ic: 'check', text: 'No new errors — clear to ship' };
+}
+function DevRollup({ t, now }) {
+  const r = _rollup(t, now);
+  return <div className={`dev-roll dev-roll--${r.tone}`}><Ic k={r.ic} size={13} /><span>{r.text}</span></div>;
+}
+
+/* The ONE master action button + a ▾ dropdown holding every other action for the stage. GitHub-style
+   split button — the primary is the obvious "move this forward", the caret reveals the rest. */
+function DevMaster({ t, busy, refreshing, merge, verify, scan, refresh, onSkip, onNewBranch, onMove, statusMoves }) {
+  const openMenu = useMenu();
+  const g = t.git || {}, qa = (t.gate || {}).qa || {};
+  const hasBranch = !!g.branch;
+  const merged = g.pr_state === 'merged' || ['merged', 'verifying', 'done'].includes(t.status);
+  const canMerge = hasBranch && !merged && ['in_progress', 'in_review', 'merged'].includes(t.status);
+  const verifying = t.status === 'verifying';
+  const done = t.status === 'done';
+
+  // PRIMARY (master) action — one per stage
+  let primary;
+  if (done) primary = { label: 'Done', ic: 'check', disabled: true };
+  else if (verifying) primary = { label: 'Mark clear → Done', ic: 'check', key: 'verify', on: () => verify({ ci: 'pass', sentry: 'clean', qa_result: qa.required ? 'pass' : undefined }) };
+  else if (canMerge) primary = { label: `Merge → ${g.base_branch || 'main'}`, ic: 'merge', key: 'merge', on: merge };
+  else if (!hasBranch) primary = { label: 'Create branch', ic: 'plusbranch', on: onNewBranch };
+  else primary = { label: 'Skip → Done', ic: 'check', on: onSkip };
+
+  // SECONDARY actions → the ▾ menu. Only the two verify-stage checks live here; status MOVES are NOT here
+  // (they're in the details Stage dropdown, so no duplication).
+  const sec = [];
+  if (verifying) {
+    sec.push({ label: refreshing ? 'Scanning…' : 'Scan Sentry now', icon: 'spark', onClick: scan });
+    sec.push({ label: 'Report a bug', icon: 'flag', onClick: () => verify({ qa_result: 'fail' }) });
+  }
+
+  return (
+    <div className="dev-master">
+      <button className="dev-master__btn" disabled={!!busy || primary.disabled} onClick={primary.on}>
+        <Ic k={primary.ic} size={13} />{busy && busy === primary.key ? 'Working…' : primary.label}
+      </button>
+      {sec.length > 0 && (
+        <button className="dev-master__more" disabled={!!busy} aria-label="More actions"
+          onClick={(e) => openMenu(e.currentTarget, sec)}><Ic k="caret" size={14} /></button>
+      )}
+    </div>
+  );
+}
+
+/* ── Jira "Development" rows: Open-in-tool · Create branch · N commits · N pull requests · N builds ─── */
+function _rel(s) {
+  if (!s) return '';
+  const d = new Date(s).getTime(); if (isNaN(d)) return '';
+  const sec = Math.floor((Date.now() - d) / 1000);
+  if (sec < 60) return 'just now';
+  const m = Math.floor(sec / 60); if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`;
+  const dd = Math.floor(h / 24); if (dd < 30) return `${dd}d ago`;
+  const mo = Math.floor(dd / 30); if (mo < 12) return `${mo} month${mo === 1 ? '' : 's'} ago`;
+  return `${Math.floor(mo / 12)}y ago`;
+}
+function _openTools(repoFull, branch) {
+  if (!repoFull || !branch) return [];
+  const b = encodeURIComponent(branch);
+  return [
+    { label: 'github.dev', url: `https://github.dev/${repoFull}/tree/${b}` },
+    { label: 'VS Code (vscode.dev)', url: `https://vscode.dev/github/${repoFull}/tree/${b}` },
+    { label: 'Codespaces', url: `https://codespaces.new/${repoFull}/tree/${b}` },
+  ];
+}
+function _prBadge(prs) {
+  if (prs.some((p) => p.state === 'open')) return 'open';
+  if (prs.some((p) => p.merged || p.state === 'merged')) return 'merged';
+  return 'closed';
+}
+
+function DevRows({ t, tasks, onOpen, onNewBranch }) {
   const g = t.git || {};
+  const [pop, setPop] = useState('');
+  const rootRef = useRef(null);
+  const bugs = childrenOf(t.id, tasks || []).filter((k) => k.kind === 'subbug');
+  const openBugs = bugs.filter((b) => !isClosed(b));
+  // close an open row popover on any outside click (Open-in-tool / commits / PRs / bugs)
+  useEffect(() => {
+    if (!pop) return undefined;
+    const onDoc = (e) => { if (rootRef.current && !rootRef.current.contains(e.target)) setPop(''); };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [pop]);
+  const hasBranch = !!g.branch;
+  const commits = g.commits || [];
+  const prs = g.pull_requests || [];
+  const checks = g.checks || {};
+  const repoFull = g.repo_full_name || g.repo || '';
+
+  if (!hasBranch) {
+    return (
+      <div className="dev-rows">
+        <div className="dev-rows__hint dev-rows__hint--lead">Link a GitHub branch to <b className="strong">{t.task_ref}</b> to track its commits, PRs &amp; builds here — or skip it and just track the task. The button below is your one action.</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="dev-rows" ref={rootRef}>
+      {/* Open in coding tool */}
+      <div className="dev-row">
+        <Ic k="external" size={13} className="dev-row__ic" />
+        <button className="dev-row__main" onClick={() => setPop(pop === 'open' ? '' : 'open')}>
+          <span className="dev-row__label">Open in coding tool</span><Ic k="chevron" size={11} />
+        </button>
+        {pop === 'open' && (
+          <div className="dev-pop">
+            {_openTools(repoFull, g.branch).map((o) => (
+              <a key={o.label} className="dev-pop__it" href={o.url} target="_blank" rel="noreferrer" onClick={() => setPop('')}>{o.label}</a>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Branch */}
+      <div className="dev-row">
+        <Ic k="branch" size={13} className="dev-row__ic" />
+        <a className="dev-row__main" href={g.branch_url || '#'} target="_blank" rel="noreferrer">
+          <span className="dev-row__label mono">{g.branch}</span>
+        </a>
+        {g.demo && <span className="dev-row__badge dev-row__badge--closed">demo</span>}
+      </div>
+
+      {/* N commits */}
+      <div className="dev-row">
+        <Ic k="commit" size={13} className="dev-row__ic" />
+        <button className="dev-row__main" onClick={() => commits.length && setPop(pop === 'commits' ? '' : 'commits')}>
+          <span className="dev-row__label">{commits.length} commit{commits.length === 1 ? '' : 's'}</span>
+          {commits[0]?.date && <span className="dev-row__sub">{_rel(commits[0].date)}</span>}
+        </button>
+        {pop === 'commits' && commits.length > 0 && (
+          <div className="dev-pop">
+            {commits.slice(0, 15).map((c, i) => (
+              <a key={c.sha || i} className="dev-pop__it" href={c.url || '#'} target="_blank" rel="noreferrer">
+                <span className="mono dev-pop__sha">{c.short || (c.sha || '').slice(0, 7)}</span>
+                <span className="dev-pop__msg">{c.message}</span>
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* N pull requests + state */}
+      <div className="dev-row">
+        <Ic k="pr" size={13} className="dev-row__ic" />
+        <button className="dev-row__main" onClick={() => prs.length && setPop(pop === 'prs' ? '' : 'prs')}>
+          <span className="dev-row__label">{prs.length} pull request{prs.length === 1 ? '' : 's'}</span>
+          {prs.length > 0 && <span className={`dev-row__badge dev-row__badge--${_prBadge(prs)}`}>{_prBadge(prs).toUpperCase()}</span>}
+        </button>
+        {pop === 'prs' && prs.length > 0 && (
+          <div className="dev-pop">
+            {prs.map((p) => (
+              <a key={p.number} className="dev-pop__it" href={p.url || '#'} target="_blank" rel="noreferrer">
+                <span className="mono dev-pop__sha">#{p.number}</span>
+                <span className="dev-pop__msg">{p.title}</span>
+                <span className={`dev-row__badge dev-row__badge--${p.state}`}>{(p.state || '').toUpperCase()}</span>
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* N builds failing + Fix */}
+      {(checks.total > 0 || checks.failing > 0) && (
+        <div className="dev-row">
+          <Ic k="build" size={13} className="dev-row__ic" />
+          <span className="dev-row__main">
+            <span className={`dev-check__dot dev-check__dot--${checks.failing > 0 ? 'bad' : checks.pending ? 'wait' : 'ok'}`} />
+            <span className="dev-row__label">{checks.failing > 0 ? `${checks.failing} build${checks.failing === 1 ? '' : 's'} failing`
+              : checks.pending ? `${checks.pending} build${checks.pending === 1 ? '' : 's'} running` : 'All builds passing'}</span>
+          </span>
+          {checks.failing > 0 && checks.url && <a className="dev-row__fix" href={checks.url} target="_blank" rel="noreferrer"><Ic k="warn" size={11} />Fix</a>}
+        </div>
+      )}
+
+      {/* N bugs — the regressions/bugs to fix (auto-filed by the Sentry gate + manual). Click → popover list. */}
+      {bugs.length > 0 && (
+        <div className="dev-row">
+          <Ic k="bug" size={13} className="dev-row__ic" />
+          <button className="dev-row__main" onClick={() => setPop(pop === 'bugs' ? '' : 'bugs')}>
+            <span className={`dev-check__dot dev-check__dot--${openBugs.length > 0 ? 'bad' : 'ok'}`} />
+            <span className="dev-row__label">{bugs.length} bug{bugs.length === 1 ? '' : 's'}</span>
+            {openBugs.length > 0 && <span className="dev-row__badge dev-row__badge--fail">{openBugs.length} to fix</span>}
+            <Ic k="chevron" size={11} />
+          </button>
+          {pop === 'bugs' && (
+            <div className="dev-pop">
+              {bugs.map((b) => (
+                <button key={b.id} className="dev-pop__it" onClick={() => { setPop(''); onOpen && onOpen(b.id); }}>
+                  <span className={`dev-check__dot dev-check__dot--${isClosed(b) ? 'ok' : 'bad'}`} style={{ flex: 'none' }} />
+                  <span className="mono dev-pop__sha">{b.human_id || b.task_ref}</span>
+                  <span className="dev-pop__msg">{b.title}</span>
+                  <span className={`dev-row__badge dev-row__badge--${isClosed(b) ? 'merged' : 'open'}`}>{isClosed(b) ? 'FIXED' : (STATUS_LABEL[b.status] || 'OPEN')}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {g.demo && <div className="dev-empty" style={{ margin: '10px 14px 4px' }}><Ic k="external" size={14} /><span>Demo — connect GitHub with write access for live branch / commit / build data.</span></div>}
+    </div>
+  );
+}
+
+function CreateBranchDialog({ t, onClose, onChanged }) {
+  const openMenu = useMenu();
+  const g = t.git || {};
+  const [repos, setRepos] = useState(null);
+  const [repo, setRepo] = useState(g.repo_full_name || g.repo || '');
+  const [base, setBase] = useState(g.base_branch || 'main');
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [connected, setConnected] = useState(true);
+
+  useEffect(() => {
+    const kind = t.kind === 'subbug' ? 'bug' : 'feat';
+    const ref = (t.task_ref || t.human_id || 'task').toLowerCase();
+    const slug = (t.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+    setName(`${kind}/${ref}${slug ? `-${slug}` : ''}`);
+    api.listRepos().then((r) => {
+      setRepos(r.repos || []); setConnected(!!r.connected);
+      if (!repo && (r.repos || []).length) { setRepo(r.repos[0].full_name); setBase(r.repos[0].default_branch || 'main'); }
+    }).catch(() => setRepos([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pickRepo = (el) => openMenu(el, (repos || []).map((r) => ({
+    label: r.full_name, sub: `default: ${r.default_branch}`, selected: r.full_name === repo,
+    onClick: () => { setRepo(r.full_name); setBase(r.default_branch || 'main'); },
+  })), { search: true, placeholder: 'Search repositories…' });
+
+  const create = async () => {
+    setBusy(true);
+    try {
+      // the backend links an already-existing branch and returns ok:true, so a plain create covers both.
+      const r = await api.createBranch(t.id, { repo_full_name: repo, branch_name: name, base_branch: base });
+      if (!r.ok) { toast(r.error || 'Could not create the branch'); setBusy(false); return; }
+      onChanged(); onClose();
+    } catch (e) { toast(e.message); setBusy(false); }
+  };
+
+  return (
+    <div className="dev-dlg-back" onClick={onClose}>
+      <div className="dev-dlg" onClick={(e) => e.stopPropagation()}>
+        <div className="dev-dlg__h"><Ic k="plusbranch" size={15} />Create branch</div>
+        {!connected && <div className="dev-empty" style={{ margin: '0 0 10px' }}><Ic k="external" size={14} /><span>GitHub isn’t connected — this creates a <b className="strong">demo</b> branch. Connect GitHub for a real one.</span></div>}
+        <label className="dev-dlg__l">Repository</label>
+        <button className="dev-dlg__sel" onClick={(e) => pickRepo(e.currentTarget)}>
+          <span className={repo ? 'mono' : 'faint'}>{repo || (repos === null ? 'Loading…' : 'Select a repository')}</span><Ic k="chevron" size={12} />
+        </button>
+        <label className="dev-dlg__l">Branch name</label>
+        <input className="dev-dlg__in mono" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
+        <label className="dev-dlg__l">Create from</label>
+        <input className="dev-dlg__in mono" value={base} onChange={(e) => setBase(e.target.value)} placeholder="main" spellCheck={false} />
+        <div className="dev-dlg__acts">
+          <button className="btn btn--sm btn--ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn--sm btn--accent" onClick={create} disabled={busy || !name.trim()}>{busy ? 'Creating…' : 'Create branch'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GateBody({ t, now, onChanged }) {
+  const g = t.gate || {}, sen = g.sentry || {}, ci = g.ci || {}, qa = g.qa || {};
+  const cands = sen.candidates || [];
+  const notConnected = sen.connected === false;
+  const left = _msLeft(g, now);
+
+  const ciTxt = ci.state === 'unknown' ? 'Not connected — Sentry-only' : (ci.state || 'pending');
+  const ciTone = ci.state === 'pass' ? 'ok' : ci.state === 'fail' ? 'bad' : ci.state === 'unknown' ? 'idle' : 'wait';
+  const senTxt = notConnected ? 'Sentry not connected'
+    : sen.state === 'fired' ? 'Regression filed'
+    : sen.state === 'clean' ? 'No new errors'
+    : left > 0 ? `Watching · ${_fmtLeft(left)} left` : 'Window elapsed — clear';
+  const senTone = notConnected ? 'idle' : sen.state === 'fired' ? 'bad' : sen.state === 'clean' ? 'ok' : 'wait';
+
+  return (
+    <div className="dev-gate">
+      <div className="dev-gate__h">Verification gate</div>
+      <div className="dev-checks">
+        <CheckRow ic="shield" name="CI" tone={ciTone} text={ciTxt} required />
+        <CheckRow ic="warn" name="Error watch" tone={senTone} text={senTxt} required
+          detail={sen.scanned_at ? `scanned ${fmtDateTime(sen.scanned_at)}` : ''} />
+        {qa.required && <CheckRow ic="user" name="QA sign-off" tone={qa.result === 'pass' ? 'ok' : qa.result === 'fail' ? 'bad' : 'wait'}
+          text={qa.result === 'pass' ? 'Passed' : qa.result === 'fail' ? 'Failed' : 'Awaiting tester'} required />}
+      </div>
+
+      {notConnected
+        ? <div className="dev-empty"><Ic k="shield" size={14} /><span>Connect <b className="strong">Sentry</b> for this workspace to catch regressions automatically during the soak window.</span></div>
+        : sen.state === 'watching' && left >= 0 && <SoakCard g={g} sen={sen} now={now} left={left} />}
+
+      {cands.length > 0 && (
+        <div className="dev-errs">
+          <div className="dev-errs__h">{cands.length} matched error{cands.length > 1 ? 's' : ''}</div>
+          {cands.map((c, i) => <ErrorCard key={c.signal_id || c.fingerprint || i} c={c} t={t} onChanged={onChanged} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CheckRow({ ic, name, tone, text, detail, required }) {
+  return (
+    <div className="dev-check">
+      <span className={`dev-check__dot dev-check__dot--${tone}`} />
+      <Ic k={ic} size={12} />
+      <b className="dev-check__name">{name}</b>
+      {required && <span className="dev-check__req">required</span>}
+      <span className="dev-check__txt">{text}{detail ? <span className="dev-check__det"> · {detail}</span> : null}</span>
+    </div>
+  );
+}
+
+function SoakCard({ g, sen, now, left }) {
+  const start = _tms(sen.anchor_at || sen.merged_at || g.entered_at);
+  const end = _tms(g.window_until);
+  const total = end && start ? end - start : 0;
+  const pct = total ? Math.max(0, Math.min(100, Math.round(((now - start) / total) * 100))) : 0;
+  return (
+    <div className="dev-soak">
+      <div className="dev-soak__top">
+        <Ic k="clock" size={13} /><b>Soak window</b>
+        <span className="dev-soak__left">{left > 0 ? `${_fmtLeft(left)} left` : 'complete'}</span>
+      </div>
+      <div className="dev-soak__bar"><span className="dev-soak__fill" style={{ width: `${pct}%` }} /></div>
+      <div className="dev-soak__hint">Auto-marks <b className="strong">Done</b> if it stays clean; a regression auto-files a bug &amp; bounces this task.</div>
+    </div>
+  );
+}
+
+function ErrorCard({ c, t, onChanged }) {
+  const [busy, setBusy] = useState(false);
+  const file = async () => {
+    setBusy(true);
+    try {
+      await api.fileBug(t.id, { title: c.title, reason: `Filed from the Sentry gate — ${c.culprit || 'matched error'}.`, issue_url: c.permalink || '', tie: c.tie || 'time', fingerprint: c.fingerprint || '', sentry: c });
+      onChanged();
+    } catch (e) { toast(e.message); } finally { setBusy(false); }
+  };
+  const stats = [
+    (c.total_count != null ? `${c.total_count} events` : (c.count != null ? `${c.count} events` : '')),
+    (c.user_count ? `${c.user_count} users` : ''),
+    (c.occurrences > 1 ? `${c.occurrences} occurrences` : ''),
+  ].filter(Boolean).join(' · ');
+  const tierClass = c.tier === 'medium' ? 'review' : c.tier === 'strong' ? 'strong' : 'weak';
+  return (
+    <div className={`dev-err dev-err--${tierClass}`}>
+      <div className="dev-err__top">
+        <span className="dev-err__ttl">{c.title || c.culprit || 'Error'}</span>
+        <span className={`dev-pill dev-pill--${tierClass}`}>{Math.round((c.score || 0) * 100)}% {c.tier === 'medium' ? 'review' : c.tier}</span>
+      </div>
+      {(c.culprit || stats) && <div className="dev-err__meta">{c.culprit ? <code>{c.culprit}</code> : null}{c.culprit && stats ? ' · ' : ''}{stats}</div>}
+      {(c.matched_keys || []).length > 0 && <div className="dev-err__sig">why: {(c.matched_keys || []).join(', ')}</div>}
+      <div className="dev-err__foot">
+        {c.permalink && <a className="dev-err__lnk" href={c.permalink} target="_blank" rel="noreferrer"><Ic k="link" size={11} />View in Sentry</a>}
+        {c.already_filed
+          ? <span className="dev-err__filed"><Ic k="check" size={11} />Bug filed</span>
+          : c.tier === 'medium' && <button className="btn btn--sm btn--danger" disabled={busy} onClick={file}><Ic k="bug" size={11} />{busy ? 'Filing…' : 'File as bug'}</button>}
+      </div>
+    </div>
+  );
+}
+
+/* The DEMO seam — the original simulate-events buttons, collapsed. The real path is the Sentry gate above. */
+function DemoSeam({ t, onChanged }) {
   const ev = async (kind, payload) => {
     try { const r = await api.hook(kind, { task_id: t.id, ref: t.task_ref, ...payload }); if (!r.ok) toast(r.reason || 'No match'); onChanged(); }
     catch (e) { toast(e.message); }
   };
+  // A REAL branch means real GitHub owns the git lifecycle (Create branch / Merge → main). Showing the demo
+  // git buttons (Branch pushed / PR opened / PR merged) alongside them = two merge paths = confusing. So with
+  // a real branch, the demo seam ONLY offers "Simulate a Sentry error" — the one thing you can't do without
+  // real error data. Without a real branch (GitHub not connected) it keeps the full git simulation.
+  const realBranch = !!((t.git || {}).branch && !(t.git || {}).demo);
+  const btns = [];
+  if (!realBranch && t.status === 'todo') btns.push(['branch', { branch: `feat/${t.task_ref}` }, 'Branch pushed']);
+  if (!realBranch && t.status === 'in_progress') btns.push(['pr_open', { pr_url: '#', pr_number: 1 }, 'PR opened']);
+  if (!realBranch && t.status === 'in_review') btns.push(['pr_merge', { merge_sha: 'abc123' }, 'PR merged']);
+  if (t.status === 'verifying') btns.push(['sentry', { title: 'Sentry error', tie: 'time' }, 'Simulate a Sentry error']);
+  if (!btns.length) return null;
   return (
-    <>
-      <div className="dev-meta">
-        {g.branch
-          ? <div className="dev-meta__row">
-              <span className="dev-meta__k"><Ic k="branch" size={12} />Branch</span>
-              <span className="dev-meta__v"><span className="dev-chip dev-chip--wrap"><span className="dev-chip__dot" style={{ background: 'var(--accent)' }} />{g.branch}</span></span>
-            </div>
-          : <div className="dev-meta__row">
-              <span className="dev-meta__k"><Ic k="branch" size={12} />Branch</span>
-              <span className="dev-meta__v faint" style={{ fontSize: 'var(--t-xs)' }}>Branch/PR with <b className="strong">{t.task_ref}</b> in the name to auto-link.</span>
-            </div>}
-        {g.pr_url && (
-          <div className="dev-meta__row">
-            <span className="dev-meta__k"><Ic k="link" size={12} />Pull request</span>
-            <span className="dev-meta__v"><span className="dev-chip"><span className="dev-chip__dot" style={{ background: g.pr_state === 'merged' ? 'var(--success)' : 'var(--accent)' }} />PR {g.pr_state}</span></span>
-          </div>
-        )}
+    <details className="dev-demo">
+      <summary>{realBranch ? 'Testing · simulate a Sentry error (no real error data)' : 'Demo · simulate incoming git / Sentry events'}</summary>
+      <div className="row gap2 wrap" style={{ padding: '4px 14px 12px' }}>
+        {btns.map(([k, p, label]) => <button key={label} className="btn btn--sm" onClick={() => ev(k, p)}>{label}</button>)}
       </div>
-      <div className="tkt-acts" style={{ margin: 0, padding: '12px 14px', borderTop: '1px solid var(--border)' }}>
-        <div className="mono faint" style={{ fontSize: 9.5, letterSpacing: '.08em', textTransform: 'uppercase', marginBottom: 2 }}>Simulate incoming events (data wire — open)</div>
-        <div className="row gap2 wrap">
-          {t.status === 'todo' && <button className="btn btn--sm" onClick={() => ev('branch', { branch: `feat/${t.task_ref}` })}>Branch pushed</button>}
-          {t.status === 'in_progress' && <button className="btn btn--sm" onClick={() => ev('pr_open', { pr_url: '#', pr_number: 1 })}>PR opened</button>}
-          {t.status === 'in_review' && <button className="btn btn--sm" onClick={() => ev('pr_merge', { merge_sha: 'abc123' })}>PR merged</button>}
-          {t.status === 'verifying' && <button className="btn btn--sm btn--danger" onClick={() => ev('sentry', { title: 'Sentry error', tie: 'time' })}>Sentry fires</button>}
-        </div>
-      </div>
-    </>
-  );
-}
-
-/* Development · Verifying gate — CI / error-window / QA, driven by verifyTask. */
-function VerifyPanel({ t, onChanged }) {
-  const g = t.gate || {};
-  const run = async (body) => { try { await api.verifyTask(t.id, body); onChanged(); } catch (e) { toast(e.message); } };
-  const ciState = g.ci?.state || 'unknown';
-  return (
-    <div className="tkt-acts" style={{ margin: 0, padding: '12px 14px', borderTop: '1px solid var(--border)' }}>
-      <div className="mono faint" style={{ fontSize: 9.5, letterSpacing: '.08em', textTransform: 'uppercase', marginBottom: 2 }}>Verifying gate</div>
-      <div className="col gap2">
-        <GateRow label="CI" state={ciState === 'unknown' ? 'CI not connected — Sentry-only' : ciState}
-          tone={ciState === 'pass' ? 'ok' : ciState === 'fail' ? 'bad' : 'wait'} />
-        <GateRow label="Error window" state={g.sentry?.state === 'fired' ? 'errors fired' : g.sentry?.state === 'clean' ? 'clean' : `watching · until ${fmtDateTime(g.window_until)}`}
-          tone={g.sentry?.state === 'fired' ? 'bad' : g.sentry?.state === 'clean' ? 'ok' : 'wait'} />
-        {g.qa?.required && <GateRow label="QA" state={g.qa.result === 'pass' ? 'passed' : g.qa.result === 'fail' ? 'failed' : 'awaiting tester'}
-          tone={g.qa.result === 'pass' ? 'ok' : g.qa.result === 'fail' ? 'bad' : 'wait'} />}
-      </div>
-      <div className="row gap2 wrap" style={{ marginTop: 11 }}>
-        <button className="btn btn--sm btn--accent" onClick={() => run({ ci: 'pass', sentry: 'clean', qa_result: g.qa?.required ? 'pass' : undefined })}><Icon name="check" size={12} />Mark clear → Done</button>
-        <button className="btn btn--sm btn--danger" onClick={() => run({ qa_result: 'fail' })}><Icon name="flag" size={12} />QA Fail → bug</button>
-        <button className="btn btn--sm" onClick={() => run({})}><Icon name="refresh" size={12} />Recheck</button>
-      </div>
-    </div>
-  );
-}
-function GateRow({ label, state, tone }) {
-  const c = tone === 'ok' ? 'var(--success)' : tone === 'bad' ? 'var(--danger)' : 'var(--warn)';
-  return (
-    <div className="row gap2" style={{ alignItems: 'center', fontSize: 'var(--t-sm)' }}>
-      <span className="dot" style={{ background: c }} />
-      <b className="strong" style={{ minWidth: 90 }}>{label}</b>
-      <span className="muted">{state}</span>
-    </div>
+    </details>
   );
 }
 

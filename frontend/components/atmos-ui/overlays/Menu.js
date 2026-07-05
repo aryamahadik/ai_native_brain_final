@@ -12,13 +12,18 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import Icon from '../Icon';
 import Avatar from '../primitives/Avatar';
+import { Avatar as RealAvatar } from '@/lib/avatars';
 import BrandLogo from '../primitives/BrandLogo';
 import { useAtmos } from '../AtmosProvider';
 import { positionAnchored } from '../overlayPosition';
 
-// leading visual — avatar ▸ brand ▸ dot ▸ icon
+// leading visual — real-user avatar ▸ (name-seed) avatar ▸ brand ▸ dot ▸ icon
 export function ItemVisual({ it }) {
   if (!it) return null;
+  // a REAL workspace user: render their chosen DiceBear avatar (aN id). Detect a user option by avatarId being
+  // PRESENT (even '' / null) or an avatarSeed → RealAvatar seed-falls-back so an avatar-less member still shows an
+  // avatar (never a blank), matching Subnav's SubItem. Non-user options (no avatarId + no avatarSeed) fall through.
+  if (it.avatarId !== undefined || it.avatarSeed) return <RealAvatar id={it.avatarId} seed={it.avatarSeed || it.avatar || it.label} size={20} rounded style={{ borderRadius: '50%' }} />;
   if (it.avatar) return <Avatar name={it.avatar} size="sm" />;
   if (it.brand) return <BrandLogo name={it.brand} size={16} />;
   if (it.dot) return <span className="menu__dot" style={{ background: it.dot }} />;
