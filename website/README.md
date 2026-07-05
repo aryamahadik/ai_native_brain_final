@@ -8,9 +8,10 @@ self-contained deliverable you can open, edit, and host anywhere.
 
 | File | What it is |
 |------|-----------|
-| `CONTENT_STRATEGY.md` | **Read this first.** The full IA + naming + framing + copy strategy for every page, the product glossary, the connective-flow map, the voice guide, and an honesty ledger (built vs. roadmap). |
-| `WEBSITE_FULL_CONTENT.md` | **The complete copy of the whole site** — every heading, subhead, body line, card, flow, receipt, button and visual caption, in reading order, page by page. Hand this to a designer/Claude to redesign with the real words in hand. |
-| `WEBSITE_CONTENT_MAP.md` | The structural map — every page's sections in order (purpose, components, visual slots, links) + a reverse matrix of where each product concept lives across the site. |
+| `ATMOS_WEBSITE_CONTENT.md` | **⭐ CURRENT — read/hand-off this one.** The complete copy for the full expanded 17-page site (Home · How it works · Workflow · AI Brain · Integrations · External Scraping · Virtual Meet · Pages · Live Chat · Tickets · Beliefs · Founding team · Security & Compliance · Pricing · Docs · Book a demo · Contact). Every page names the tool it replaces; all real text; visuals as labeled placeholders. |
+| `CONTENT_STRATEGY.md` | The IA + naming + framing + voice + honesty ledger (written for the original 10-page cut; still the reference for voice + the glossary). |
+| `WEBSITE_FULL_CONTENT.md` | Full copy of the earlier 10-page HTML site (superseded by `ATMOS_WEBSITE_CONTENT.md` for the new structure; kept for reference). |
+| `WEBSITE_CONTENT_MAP.md` | Structural map of the earlier 10-page HTML site (section order, components, visual slots, concept→page matrix). |
 | `index.html` | The home / landing page — the whole story in one scroll. The canonical design + voice reference. |
 | `how-it-works.html` | The end-to-end journey, in six numbered chapters. |
 | `initiatives.html` | Deep dive on the five-phase engine (Identify → Validate → Decide → Act → Measure). |

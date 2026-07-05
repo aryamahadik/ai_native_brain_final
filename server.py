@@ -3542,10 +3542,20 @@ def delete_initiative_ep(iid: str):
     if existing is not None and not _is_initiative_owner(existing):
         return {"ok": False, "error": "Only the initiative owner or reporter can delete it."}
     try:
-        initiatives.delete_initiative(iid)
+        ok = initiatives.delete_initiative(iid)
     except Exception as e:
         print("delete_initiative failed:", e)
         return {"ok": False, "error": str(e)}
+    # VERIFY the delete actually removed the doc. delete_initiative() catches its own errors and returns a
+    # BOOL, so a silent non-delete (False, or a DB quirk that leaves the row) previously still reported ok:true
+    # → the frontend dropped the initiative optimistically while the DB kept it, and its Launches candidate +
+    # Act tasks lingered under a "deleted" initiative. Surface the failure instead so the client can retry.
+    try:
+        still_there = initiatives.get_initiative(iid) is not None
+    except Exception:
+        still_there = False
+    if ok is False or still_there:
+        return {"ok": False, "error": "Could not delete the initiative — please try again."}
     # CASCADE: remove the initiative's Act footprint (tasks + comments + meta) — otherwise its
     # tasks are orphaned and keep surfacing in cross-initiative views (My tasks / triage) under
     # a dead initiative id. Best-effort: the initiative delete above already succeeded.
