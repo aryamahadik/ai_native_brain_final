@@ -460,23 +460,26 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
             if kind == "reasoning":
                 yield {"type": "reasoning", "delta": data}
             elif kind == "content":
+                # STREAMING-ORDER FIX: do NOT emit content deltas LIVE inside a round that may still emit
+                # tool_calls. A model that narrates prose THEN calls a tool would otherwise stream that
+                # narration as the ANSWER before its tool steps appear (the "answer text shows before the
+                # reasoning/steps finish" glitch). Instead BUFFER all content and classify at round-end:
+                # a round that ends WITH tool calls → the text was pre-tool narration (emitted as `reasoning`
+                # below, so it lands in the timeline BEFORE the steps); a round with NO tool calls → the text
+                # IS the answer (emitted as `content` via _emit_answer). The model's REASONING channel still
+                # streams live (above), so the turn stays lively.
                 if first is None and data.strip():
                     head = data.lstrip()
                     first = head[0]
                     # leaked tool call '{', leaked dashboard HTML '<', OR a leaked TEXT tool call
-                    # (MiniMax `<invoke …>`/`]<]minimax[>[`, `<function=…>`, `<tool_call>`) → buffer it
                     suspect = (first in "{<") or bool(_LEAK_HEAD_RX.search(head[:48]))
-                # MID-STREAM leak: some models (MiniMax M2) emit PROSE first, then leak a tool call as text.
-                # Head-only detection misses it → the markup streams straight to the user. Catch it the moment
-                # a leak signature appears: stream the clean prose BEFORE it, then BUFFER from the leak onward
-                # (the buffered block is salvaged into a real tool call + stripped below → it EXECUTES instead
-                # of polluting the answer).
+                # MID-STREAM leak salvage (unchanged intent): split clean prose from a leaked tool call so the
+                # leak goes to `buf` (salvaged into a real call below) and the clean prose to `live`.
                 if not suspect and not code_mode:
                     _mm = _LEAK_MID_RX.search(data)
                     if _mm:                                  # leak starts inside THIS delta
                         if _mm.start() > 0:
                             live.append(data[:_mm.start()])
-                            yield {"type": "content", "delta": data[:_mm.start()]}
                         buf.append(data[_mm.start():])
                         suspect = True
                         continue
@@ -487,8 +490,7 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 if suspect or code_mode:
                     buf.append(data)             # BUFFER — suspect JSON/HTML, OR a code DRAFT pending self-check
                 else:
-                    live.append(data)
-                    yield {"type": "content", "delta": data}
+                    live.append(data)            # BUFFER (not streamed live) — classified at round-end
             elif kind == "tool_calls":
                 calls = data
         buffered, streamed = "".join(buf).strip(), "".join(live).strip()
@@ -497,6 +499,11 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
         if not calls and buffered and (suspect or _LEAK_HEAD_RX.search(buffered)):
             calls = _salvage_leaked(buffered)
         if calls:
+            # Any CLEAN prose the model emitted BEFORE deciding to call tools is pre-tool narration/thinking
+            # — surface it as REASONING (it lands in the timeline BEFORE the tool steps), NEVER as answer
+            # content. This is the other half of the streaming-order fix.
+            if streamed:
+                yield {"type": "reasoning", "delta": streamed}
             results = []
             for _ci, c in enumerate(calls):
                 _sid = f"{_turn}_{_ci}"                 # stable per-CALL id → its start+complete steps pair,
@@ -568,7 +575,10 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                     break
                 yield from _emit_answer(cleaned)
                 return
-            return                               # non-suspect: already streamed live → just finish
+            # non-suspect terminal round (no tool calls): the buffered content IS the answer. It was NOT
+            # streamed live (streaming-order fix), so emit it now — it renders AFTER the timeline, in order.
+            yield from _emit_answer(final)
+            return
         break                                    # empty / leaked-JSON → guaranteed synthesis below
 
     # GUARANTEE a clean prose answer (RETRY once if the model returns EMPTY — reasoning ate the budget).

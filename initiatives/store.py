@@ -432,8 +432,21 @@ def derive_identify(result, thread_id=None):
         source_mix = [{"integration": m.get("integration"), "total": _int(m.get("total")),
                        "success": _int(m.get("success")), "failure": _int(m.get("failure"))}
                       for m in (bio or [])[:12] if isinstance(m, dict) and m.get("integration")]
+    # the MEASURED-EVENT scope (backs tc.e "Events measured") — the full per-event records the
+    # investigation counted. Persist their signal ids (== kg node ids, capped) so the "Events measured"
+    # number can deep-link to exactly those event signals in the Data section.
+    ev_recs = events.get("scope_records")
+    if not (isinstance(ev_recs, list) and ev_recs):
+        ev_recs = _read_scope_cache(thread_id)
+    event_ids, _eseen = [], set()
+    for r in (ev_recs or []):
+        if isinstance(r, dict):
+            rid = str(r.get("id") or "")
+            if rid and rid not in _eseen:
+                _eseen.add(rid)
+                event_ids.append(rid)
     return {"signals_list": signals, "signals_total": signals_total, "source_mix": source_mix,
-            "cluster_signals": cluster_signals}
+            "cluster_signals": cluster_signals, "event_signal_ids": event_ids[:5000]}
 
 
 def _shape(r, detail=False, target=None):
@@ -448,8 +461,17 @@ def _shape(r, detail=False, target=None):
         "impact": r.get("impact") or "medium",
         "stage": _norm_stage(r.get("stage") or "identify"),
         "signals": _int(r.get("signals")),
+        # the full scoped count rides on the LIST too (not just detail) so the table can show the SAME
+        # number as the detail page (which reads `signals_total || signals`) — keeps the two views in lockstep.
+        "signals_total": _int(r.get("signals_total")),
         "confidence": r.get("confidence") or "medium",
         "confidence_pct": _int(r.get("confidence_pct")),
+        # the MATERIALIZED effective confidence (base + aligned-solution boost) the detail route last
+        # computed + persisted. The list reads this cheaply so the table shows the SAME number the
+        # detail page shows — without re-running the heavy boost math per row (see set_effective_confidence).
+        "confidence_pct_effective": _int(r.get("confidence_pct_effective")),
+        "confidence_solution_boost": _int(r.get("confidence_solution_boost")),
+        "confidence_base_pct": _int(r.get("confidence_base_pct")) or _int(r.get("confidence_pct")),
         "tc": r.get("tc") if isinstance(r.get("tc"), dict) else {},
         # owner = the reassignable steward (defaults to the creator); reporter = the FIXED creator/investigator.
         # Legacy docs (pre-reporter) have no `reporter` → fall back to `owner` (which WAS the creator). No migration.
@@ -484,7 +506,9 @@ def _shape(r, detail=False, target=None):
         out["clusters"] = r.get("clusters") if isinstance(r.get("clusters"), list) else []
         out["source_mix"] = r.get("source_mix") if isinstance(r.get("source_mix"), list) else []
         out["signals_list"] = r.get("signals_list") if isinstance(r.get("signals_list"), list) else []
-        out["signals_total"] = _int(r.get("signals_total"))
+        # measured-event scope ids (backs the "Events measured" → Data deep-link)
+        out["event_signal_ids"] = r.get("event_signal_ids") if isinstance(r.get("event_signal_ids"), list) else []
+        # signals_total is now emitted for BOTH list + detail (see the always-block above)
         out["validate"] = r.get("validate") if isinstance(r.get("validate"), dict) else {}
         # Validate → Hypotheses: the AI-touched + confidence-scored cards (built/cached on first view,
         # carries each card's anchor toggle) + the raw investigation hypotheses captured at create time.
@@ -590,6 +614,8 @@ def create_from_investigation(payload, target=None):
         "signals_list": ident.get("signals_list") or [],
         "source_mix": ident.get("source_mix") or [],
         "signals_total": ident.get("signals_total") or 0,
+        # the measured-event scope ids (backs the clickable "Events measured" → Data deep-link)
+        "event_signal_ids": ident.get("event_signal_ids") if isinstance(ident.get("event_signal_ids"), list) else [],
         # R-Metric: the North-Star tracking metric the investigation DERIVED at query time
         # (full math + the value computed then = the candidate Measure baseline). Schemaless;
         # rides verbatim from result → initiative → the Measure lock. {} when none was derivable.
@@ -649,6 +675,25 @@ def get_initiative(iid, target=None, detail=False):
     except Exception as e:
         print("[initiatives] get failed:", e)
         return None
+
+
+def set_effective_confidence(iid, base_pct, eff_pct, boost, target=None):
+    """MATERIALIZE the response-only solution-corroboration boost so the LEAN list can show the SAME
+    effective confidence the detail page computes — WITHOUT re-running the heavy solution-cluster build
+    (DB reads + embedding) per row on every list load. Called from the detail route (which freshly labels
+    + boosts) only when the value actually CHANGES. Deliberately does NOT touch updated_at: the list is
+    ORDER BY updated_at DESC and stale-detection reads it, so a read-time materialization must never
+    reorder or un-stale a row. The base `confidence_pct` is never overwritten → no compounding.
+    Best-effort; never raises into the request."""
+    try:
+        target = ensure_schema(target)
+        _arcade(
+            f"UPDATE {_TYPE} SET confidence_pct_effective=:pe, confidence_base_pct=:pb, "
+            f"confidence_solution_boost=:pbo WHERE id=:id",
+            {"pe": _int(eff_pct), "pb": _int(base_pct), "pbo": _int(boost), "id": iid},
+            target, kind="command")
+    except Exception as e:                                            # noqa: BLE001
+        print("[initiatives] set_effective_confidence failed:", e)
 
 
 def find_by_thread(thread_id, target=None, detail=False):
@@ -758,10 +803,11 @@ def refresh_identify(iid, ident, clusters, validate, target=None):
               "psl": ident.get("signals_list") if isinstance(ident.get("signals_list"), list) else [],
               "pst": _int(ident.get("signals_total")),
               "psm": ident.get("source_mix") if isinstance(ident.get("source_mix"), list) else [],
+              "pesi": ident.get("event_signal_ids") if isinstance(ident.get("event_signal_ids"), list) else [],
               "pval": validate if isinstance(validate, dict) else {}}
     try:
         _arcade(f"UPDATE {_TYPE} SET clusters=:pcl, signals_list=:psl, signals_total=:pst, source_mix=:psm, "
-                f"validate=:pval, updated_at=:pup WHERE id=:id", params, target, kind="command")
+                f"event_signal_ids=:pesi, validate=:pval, updated_at=:pup WHERE id=:id", params, target, kind="command")
     except Exception as e:
         print("[initiatives] refresh_identify failed:", e)
         return None

@@ -2536,7 +2536,15 @@ def _refresh_person_avatars(rows, keys=("owner", "reporter")):
 def list_initiatives_ep(product_id: str | None = None):
     try:
         data = initiatives.list_with_counts(product_id=product_id)
-        _refresh_person_avatars(data.get("items") or [])   # owner/reporter avatars stay live (not stale-on-change)
+        items = data.get("items") or []
+        _refresh_person_avatars(items)                      # owner/reporter avatars stay live (not stale-on-change)
+        # The TABLE shows the SAME confidence the DETAIL page shows: the detail route MATERIALIZES the
+        # effective (base + solution boost) confidence onto the row, so here we just read that cheap
+        # stored value — no per-row solution-cluster rebuild / embedding on this frequently-hit lean route.
+        for it in items:
+            eff = it.get("confidence_pct_effective")
+            if eff:
+                it["confidence_pct"] = eff
         return data
     except Exception as e:
         print("list_initiatives failed:", e)
@@ -2635,18 +2643,17 @@ def get_initiative_ep(iid: str):
         _maybe_label_signals(iid, it)            # one-time Decide dedup+classify so the records "Solution?" column fills in
     except Exception:                            # noqa: BLE001
         pass
-    try:                                         # WHOLE-INITIATIVE confidence rises with aligned solution clusters
-        _cbase, _ceff, _cboost = _initiative_overall_eff(it)   # computed fresh (response-only — never persisted/compounded)
-        if _cboost > 0:
-            it["confidence_base_pct"] = _cbase
-            it["confidence_solution_boost"] = _cboost
-            it["confidence_pct"] = _ceff
-            _v = it.get("validate") if isinstance(it.get("validate"), dict) else None
-            if isinstance(_v, dict) and isinstance(_v.get("confidence"), dict):
-                _v["confidence"]["overall_base"] = _v["confidence"].get("overall")
-                _v["confidence"]["overall"] = _ceff
-    except Exception as e:                       # noqa: BLE001
-        print("initiative confidence boost failed:", e)
+    # WHOLE-INITIATIVE confidence rises with aligned solution clusters. Compute it FRESH here (the
+    # labels were just persisted above by _maybe_label_signals) and MATERIALIZE it change-only so the
+    # lean list can show the SAME number cheaply — never re-running this heavy math per row. The persist
+    # does NOT bump updated_at (would reorder the list / un-stale the row).
+    _cbase, _ceff, _cboost = _apply_effective_confidence(it)
+    try:
+        if _si(it.get("confidence_pct_effective")) != _ceff:   # persist only when the number actually changed
+            initiatives.set_effective_confidence(it.get("id"), _cbase, _ceff, _cboost)
+            it["confidence_pct_effective"] = _ceff
+    except Exception as _me:                     # noqa: BLE001
+        print("materialize effective confidence failed:", _me)
     return {"ok": True, "initiative": it}
 
 
@@ -3314,20 +3321,32 @@ def _build_validate_confidence(result, ident):
                       if isinstance(s, dict) and s.get("integration"))
         integ_counts = [{"slug": k, "count": v} for k, v in _c.most_common()]
 
-    def f(key, label, frac, mx, detail, fstats, integrations=None):
+    # node ids that BACK each factor → let the Validate factor bars deep-link into the Data section
+    # (the clickable-signals feature). signal_id == kg_nodes.node_id, so these are valid /api/data node_ids.
+    _cs_ids = [str(s.get("id")) for s in (ident.get("cluster_signals") or [])
+               if isinstance(s, dict) and s.get("id")]
+    _sg_nodes_list = sg.get("nodes") if isinstance(sg.get("nodes"), list) else []
+    _sg_signal_ids = [str(n.get("id")) for n in _sg_nodes_list
+                      if isinstance(n, dict) and n.get("type") == "signal" and n.get("id")]
+    _sg_all_ids = [str(n.get("id")) for n in _sg_nodes_list if isinstance(n, dict) and n.get("id")]
+
+    def f(key, label, frac, mx, detail, fstats, integrations=None, node_ids=None):
         return {"key": key, "label": label,
                 "score": int(round(max(0.0, min(1.0, frac)) * mx)), "max": mx,
-                "detail": detail, "stats": fstats, "integrations": integrations or []}
+                "detail": detail, "stats": fstats, "integrations": integrations or [],
+                "node_ids": (node_ids or [])[:5000]}
 
     factors = [
         f("evidence_volume", "Evidence volume", total_sig / 200.0, 25,
           f"{total_sig} grounded signal(s) cluster around this problem. The score fills toward a 200-signal "
           f"target — more independent evidence means higher confidence.",
-          [{"k": "Signals", "v": total_sig}, {"k": "Full-score target", "v": 200}]),
+          [{"k": "Signals", "v": total_sig}, {"k": "Full-score target", "v": 200}],
+          node_ids=_cs_ids),
         f("source_diversity", "Source diversity", n_integ / 6.0, 15,
           f"Evidence spans {n_integ} integration(s). A problem corroborated across many tools is stronger than "
           f"one seen in a single source. Full score at 6+ sources.",
-          [{"k": "Sources", "v": n_integ}, {"k": "Full-score target", "v": 6}], integrations=integ_counts),
+          [{"k": "Sources", "v": n_integ}, {"k": "Full-score target", "v": 6}],
+          integrations=integ_counts, node_ids=_cs_ids),
         f("grounding_strength", "Grounding strength", gr, 25,
           f"{entail}/{checked} of the answer's claims were NLI-verified as entailed by their cited sources "
           f"({int(round(gr * 100))}% grounded) — the core anti-hallucination check.",
@@ -3341,12 +3360,14 @@ def _build_validate_confidence(result, ident):
         f("internal_corroboration", "Internal corroboration", surv / 50.0, 10,
           f"{surv} record(s) survived the node-jury — each independently judged relevant AND grounded. More "
           f"survivors means more independent corroboration. Full score at 50.",
-          [{"k": "Jury survivors", "v": surv}, {"k": "Full-score target", "v": 50}]),
+          [{"k": "Jury survivors", "v": surv}, {"k": "Full-score target", "v": 50}],
+          node_ids=_sg_signal_ids),
         f("graph_connectivity", "Graph connectivity", sg_edges / 40.0, 10,
           f"The evidence subgraph has {sg_edges} grounded link(s) across {sg_nodes} records (shared entities, "
           f"references, measured similarity). A densely-connected web beats scattered points. Full score at 40.",
           [{"k": "Graph links", "v": sg_edges}, {"k": "Records", "v": sg_nodes},
-           {"k": "Full-score target", "v": 40}]),
+           {"k": "Full-score target", "v": 40}],
+          node_ids=_sg_all_ids),
     ]
     earned, possible = sum(x["score"] for x in factors), sum(x["max"] for x in factors)
     overall = int(round(earned / possible * 100)) if possible else 0
@@ -4858,6 +4879,30 @@ def _initiative_overall_eff(it):
     tot_n = sum(int(f.get("count") or 1) for f in fitted)
     boost = _sol_conf_boost(tot_k, tot_n, INIT_SOL_BOOST_MAX, INIT_SOL_SCALE)
     return int(base or 0), min(INITIATIVE_CONF_CEIL, int(base or 0) + boost), boost
+
+
+def _apply_effective_confidence(it):
+    """Compute the effective confidence = base grounded verdict + a bounded boost from aligned solution
+    clusters, and layer it onto `it` in place (only mutates the displayed number when a boost applies).
+    Computed FRESH from the base each call — NEVER from the effective (no compounding). Returns
+    (base, eff, boost) so the caller can MATERIALIZE it (see initiatives.set_effective_confidence) — the
+    detail route persists it so the lean list can show the SAME number without re-running this heavy
+    math per row. Pure read (the persist is the caller's job); never raises."""
+    try:
+        base, eff, boost = _initiative_overall_eff(it)
+        if boost > 0:
+            it["confidence_base_pct"] = base
+            it["confidence_solution_boost"] = boost
+            it["confidence_pct"] = eff
+            v = it.get("validate") if isinstance(it.get("validate"), dict) else None
+            if isinstance(v, dict) and isinstance(v.get("confidence"), dict):
+                v["confidence"]["overall_base"] = v["confidence"].get("overall")
+                v["confidence"]["overall"] = eff
+        return base, eff, boost
+    except Exception as e:                                            # noqa: BLE001
+        print("initiative confidence boost failed:", e)
+        b = _si(it.get("confidence_pct"))
+        return b, b, 0
 
 
 def _attach_solution_flow(it, cards, threshold=60):
@@ -8309,6 +8354,15 @@ CHAT_SYSTEM_PROMPT = (
 # scrape, visualize, deep_investigate, AND code analysis). Set CHAT_AGENT_LANE=0 to fall back to the
 # legacy 4-lane chat (router can't emit 'agent'/'scrape', no worker spawns).
 CHAT_AGENT_LANE = os.environ.get("CHAT_AGENT_LANE", "1") == "1"
+# ALWAYS-AGENTIC CHAT (the single-loop redesign): when ON, the pre-turn ROUTER is SKIPPED — every turn
+# (except the 3 deterministic short-circuits: an attached file, a manual lane BUTTON, a mid-scrape phase)
+# enters ONE agentloop.run() with the full tool set (tool_choice=auto). The model itself decides, in a
+# loop, whether to just chat, look up data (dynamic multi-source SQL, no embedder), web-search, delegate a
+# deep investigation, or analyze the codebase — Hermes/Claude-Code/Codex style. Default OFF → the legacy
+# router + 6-lane dispatch is byte-identical for instant rollback. Implies the agent lane.
+CHAT_ALWAYS_AGENTIC = os.environ.get("CHAT_ALWAYS_AGENTIC", "1") == "1"   # DEFAULT ON — the single agentic loop IS the chat
+if CHAT_ALWAYS_AGENTIC:
+    CHAT_AGENT_LANE = True
 # CODE GROUNDING GATE (Phase 5/6): after a CODE turn, verify every cited path:line against what the tools
 # actually read (agentloop/code_verify). SERVER-LEVEL + code-turn-only (the trace must contain code_*
 # tools) → loop.py is untouched, so web/lookup/investigation/scrape/chat are byte-identical. Default ON in
@@ -8321,6 +8375,9 @@ CODE_VERIFY_LOG_ONLY = os.environ.get("CODE_VERIFY_LOG_ONLY", "0") == "1"   # EN
 # to disable (each call spawns the heavyweight investigate_all subprocess alongside the KG worker).
 AGENT_DEEP_INVESTIGATE = os.environ.get("AGENT_DEEP_INVESTIGATE", "1") == "1"
 AGENT_DEEP_INVESTIGATE_MAX_SEC = float(os.environ.get("AGENT_DEEP_INVESTIGATE_MAX_SEC", "600"))
+# After the investigation's answer is ready, drain a little longer to catch the north-star `metric_derived`
+# event (emitted right after answer_ready) — then stop (don't wait out the slow viz stages). Knob.
+AGENT_DEEP_ANSWER_GRACE_SEC = float(os.environ.get("AGENT_DEEP_ANSWER_GRACE_SEC", "25"))
 AGENT_KG_WORKER_PORT = int(os.environ.get("AGENT_KG_WORKER_PORT", "8011"))
 AGENT_KG_WORKER_BOOT_SEC = float(os.environ.get("AGENT_KG_WORKER_BOOT_SEC", "90"))
 
@@ -9607,6 +9664,34 @@ def _worker_db_ok(health, want):
     return str(reported) == str(want)
 
 
+_KG_WORKER_DEP_FILES = [PROJECT_ROOT / "brain" / "read" / "kg_worker.py",
+                        PROJECT_ROOT / "brain" / "read" / "evidence_tools.py",
+                        PROJECT_ROOT / "brain" / "read" / "lookup_tools.py"]
+
+
+def _kg_worker_code_sig():
+    """The SAME fingerprint kg_worker.py computes for /health (mtime+size of the worker + its tool deps),
+    so we can detect a worker running STALE code (a long-lived subprocess doesn't hot-reload) and respawn
+    it — otherwise a fix to kg_who_is / evidence_tools / lookup_tools never reaches the running worker."""
+    parts = []
+    for f in _KG_WORKER_DEP_FILES:
+        try:
+            st = f.stat()
+            parts.append(f"{f.name}:{int(st.st_mtime)}:{st.st_size}")
+        except Exception:
+            parts.append(f"{getattr(f, 'name', f)}:0")
+    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:12]
+
+
+def _worker_code_ok(health):
+    """True iff the worker's reported code_sig matches the current on-disk code. A worker with NO code_sig
+    (a pre-fingerprint build) is treated as STALE → forced to respawn once, so this fix self-applies."""
+    reported = health.get("code_sig")
+    if not reported:
+        return False
+    return str(reported) == _kg_worker_code_sig()
+
+
 def _kill_kg_worker():
     """Stop the worker — this process's handle (SIGKILL) AND any reload-survived one via the pidfile.
     The pidfile PID is SIGTERM'd ONLY when a worker is actually healthy on the port, so a stale pidfile
@@ -9649,13 +9734,13 @@ def _kg_worker_url():
             # SEC-007: verify the worker's /health-reported db actually matches `want` before reuse
             # (a hot-reload-survived worker may have loaded a DIFFERENT workspace KG than our dict thinks).
             _hp = _kg_worker_probe(_KG_WORKER["url"]) if _KG_WORKER.get("url") else None
-            if _hp and _worker_db_ok(_hp, want):
+            if _hp and _worker_db_ok(_hp, want) and _worker_code_ok(_hp):
                 return _KG_WORKER["url"]
             _hp = _kg_worker_probe(url)         # reuse a worker that survived a server hot-reload
-            if _hp and _worker_db_ok(_hp, want):
+            if _hp and _worker_db_ok(_hp, want) and _worker_code_ok(_hp):
                 _KG_WORKER["url"] = url
                 return url
-            if _hp is not None:                 # alive but serving the WRONG db → kill + respawn for `want`
+            if _hp is not None:                 # alive but WRONG db OR STALE code → kill + respawn for `want`
                 _kill_kg_worker()
         else:
             _kill_kg_worker()                   # different (or unknown) workspace KG → never reuse
@@ -9792,6 +9877,20 @@ def _ensure_agent_bound():
                             "description": "Optional filter (a name, category, or 'connected'/'available')."}},
                         "required": []},
             handler=_search_integration_registry_handler)
+        agentloop.registry.register(
+            "platform_lookup",
+            description=("Look up PLATFORM / WORKSPACE state — how many integrations are CONNECTED and each "
+                         "one's last sync, ingested-data volume, when the AI Brain last ran + what it built, "
+                         "when the last web scrape ran, workspace members / plan / name, the user's "
+                         "INITIATIVES (roadmap items + their stage/confidence), and their INBOX (unread + "
+                         "recent items). Use for ANY question ABOUT THE PRODUCT / WORKSPACE itself or the "
+                         "user's initiatives or inbox — this is NOT a slice of their event/record data (use "
+                         "the kg_* / data_lookup tools for that)."),
+            parameters={"type": "object",
+                        "properties": {"query": {"type": "string",
+                            "description": "Optional focus (e.g. 'initiatives', 'inbox', 'mixpanel sync')."}},
+                        "required": []},
+            handler=_platform_lookup_handler)
         if AGENT_DEEP_INVESTIGATE:                         # register the in-chat deep investigation tool
             agentloop.registry.register(
                 "deep_investigate",
@@ -9839,7 +9938,7 @@ def _deep_investigate_handler(args, trace):
         yield ("__result__", "deep_investigate needs a 'query' — the why / root-cause question to investigate.")
         return
     tid = _AGENT_TURN.get("thread_id")
-    yield {"type": "step", "step": {"kind": "graph", "title": "Deep investigation", "detail": q[:140]}}
+    yield {"type": "step", "step": {"kind": "graph", "title": "Deep investigation", "detail": q[:140], "sid": "inv_intro"}}
     # SAME spawn env as /api/investigate: pin the read-path models so a stale shell export can't route
     # to a dead model and stall the run; ignore SIGINT; scope to atmos_kg + this thread.
     env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(tid or ""), "READ_SERVER_SPAWN": "1"}
@@ -9850,6 +9949,7 @@ def _deep_investigate_handler(args, trace):
     env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
     env.pop("READ_ROUTER_V2", None)
     proc, result, seen = None, None, set()
+    _ar_deadline = 0                                       # set once the answer is ready → short grace to catch the metric
     try:
         proc = subprocess.Popen([BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", q],
                                 cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -9858,6 +9958,8 @@ def _deep_investigate_handler(args, trace):
         for line in iter(proc.stdout.readline, ''):
             if time.time() > deadline:
                 break
+            if _ar_deadline and time.time() > _ar_deadline:
+                break                                      # got the answer; don't wait out the slow viz stages
             line = line.strip()
             if not line:
                 continue
@@ -9870,14 +9972,39 @@ def _deep_investigate_handler(args, trace):
             etype = ev.get("type")
             if etype == "stage":
                 key = ev.get("stage")
-                if key and key not in seen:                # one clean timeline line per RJR stage
-                    seen.add(key)
-                    yield {"type": "step", "step": {"kind": "graph",
-                           "title": ev.get("title") or key, "detail": (ev.get("cot") or "")[:160]}}
-            elif etype in ("answer_ready", "final"):
+                if key:
+                    # DISTINCT sid PER STAGE (mirrors tools_web's _wsid): the loop tags every step of ONE
+                    # tool call with the SAME sid, so without this the frontend MERGED all RJR stages into
+                    # ONE row → the investigation looked "stuck checking the name". `sid=inv_<stage>` is the
+                    # same for a stage's running→done (so it updates IN PLACE) but distinct ACROSS stages
+                    # (so each stage is its own progressing row). Dedup by (stage,status) so a stage yields
+                    # at most once per status, and forward its own icon so stages render distinctly.
+                    _status = ev.get("status") or ev.get("state") or ""
+                    _sk = f"{key}::{_status}"
+                    if _sk not in seen:
+                        seen.add(_sk)
+                        yield {"type": "step", "step": {"kind": "graph", "sid": f"inv_{key}",
+                               "title": ev.get("title") or key, "detail": (ev.get("cot") or "")[:160],
+                               "icon": ev.get("icon"),
+                               "state": ("err" if _status in ("error", "err") else None)}}
+            elif etype == "metric_derived":
+                # the north-star tracking metric is emitted RIGHT AFTER answer_ready — forward it as an SSE
+                # event (the frontend renders the metric card) + carry it on the result for persistence, then
+                # stop (we have the answer + the metric; the remaining viz stages aren't needed by the agent).
+                _m = ev.get("metric")
+                if _m:
+                    if isinstance(result, dict):
+                        result["tracking_metric"] = _m
+                    yield {"type": "metric_derived", "metric": _m}
+                break
+            elif etype == "final":
+                result = ev.get("result") or result
+                break
+            elif etype == "answer_ready":
                 result = ev.get("result") or result
                 if result and result.get("answer"):
-                    break                                  # answer ready → skip the viz stages (agent needs only text)
+                    # DON'T break — drain a little longer so the metric_derived event (next) is forwarded.
+                    _ar_deadline = time.time() + AGENT_DEEP_ANSWER_GRACE_SEC
     except GeneratorExit:                                  # client STOP/disconnect → kill the subprocess
         if proc and proc.poll() is None:
             try:
@@ -9994,17 +10121,52 @@ def _search_integration_registry_handler(args, trace):
     yield ("__result__", f"Integrations ({len(rows)}):\n" + "\n".join(rows))
 
 
+def _platform_lookup_handler(args, trace):
+    """Agent tool: the PLATFORM / WORKSPACE data lookup — connected integrations + last sync, ingested-data
+    counts, AI-Brain status, workspace members/plan/name, the user's INITIATIVES, and their INBOX. NOT the
+    user's event/record data (that's kg_* / data_lookup). Reads the live platform state in THIS request's
+    auth context (the contextvar is set), so it's correctly workspace-scoped."""
+    focus = (args.get("query") or "").strip()
+    yield {"type": "step", "step": {"kind": "graph", "title": "Platform lookup",
+                                    "detail": focus or "workspace · integrations · initiatives · inbox"}}
+    parts = []
+    try:
+        parts.append(_platform_knowledge_block())
+    except Exception as e:                                  # noqa: BLE001
+        parts.append(f"[platform state unavailable: {type(e).__name__}]")
+    try:
+        _ic = _initiatives_chat_context(_AGENT_TURN.get("thread_id"), query=focus)
+        if _ic:
+            parts.append(_ic)
+    except Exception as e:                                  # noqa: BLE001
+        print("platform_lookup initiatives error:", e)
+    try:
+        _uid = (_auth_ctx.active_user() or {}).get("id")
+        if _uid:
+            _n = meetings.store.inbox_unread_count(_uid)
+            _items = (meetings.store.list_inbox(_uid) or [])[:8]
+            _lines = [f"[INBOX] {_n} unread; {len(_items)} recent item(s):"]
+            for _it in _items:
+                _t = re.sub(r"\s+", " ", str(_it.get("title") or _it.get("kind") or "item"))[:90]
+                _lines.append(f"  - {_t}")
+            parts.append("\n".join(_lines))
+    except Exception as e:                                  # noqa: BLE001
+        print("platform_lookup inbox error:", e)
+    trace.append(("platform_lookup", f"{len(parts)} section(s)"))
+    yield ("__result__", "\n\n".join(p for p in parts if p) or "No platform state available right now.")
+
+
 def _agent_tool_names():
     """Which registered tools the agent lane exposes this turn (filtered to what's actually registered)."""
     import agentloop
     reg = agentloop.registry
     names = ["kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
-             "distinct_field_values", "kg_search_records", "kg_multi_search", "kg_who_is"]
+             "distinct_field_values", "kg_search_records", "kg_multi_search", "data_lookup", "kg_who_is"]
     if webtool.web_enabled():
         names += ["web_search", "read_page"]
     names += ["conversation_search", "recent_chats",
               "show_widget", "ask_user_input", "write_artifact", "read_artifact",
-              "search_integration_registry", "read_skill", "memory_search", "memory_write",
+              "search_integration_registry", "platform_lookup", "read_skill", "memory_search", "memory_write",
               # CODEBASE ANALYSIS — Claude Code's exact tool model (NO embeddings, NO bespoke heuristics):
               # Grep (code_search = ripgrep), Glob (find_files), Read (read_file), Bash (run_bash, read-only),
               # plus clone a GitHub repo / switch back to the local project. Definitions, references and
@@ -10013,18 +10175,28 @@ def _agent_tool_names():
               "code_search", "find_files", "read_file", "run_bash",
               "codebase_search", "repo_map", "list_dir", "code_outline", "trace_calls",
               "find_definition", "find_references",
-              # AI WEB SCRAPING (chat-driven): search→classify, start, status, stop, query the scraped corpus
-              "web_scrape_search", "web_scrape_start", "web_scrape_status", "web_scrape_stop",
-              "external_scrape_search"]
+              # SCRAPE CONTROL/READ only — the agent can CHECK/STOP an existing (force-triggered) scrape and
+              # QUERY the scraped corpus, but it CANNOT INITIATE one. Web scraping is user-triggered via the
+              # chat-bar "AI Web scraping" option (the deterministic orchestrator), NEVER auto-started by the
+              # agent — so web_scrape_search / web_scrape_start are deliberately NOT exposed here.
+              "web_scrape_status", "web_scrape_stop", "external_scrape_search"]
     if AGENT_DEEP_INVESTIGATE:
         names += ["deep_investigate"]
     out = [n for n in names if reg.has(n)]
-    # While a scrape is ALREADY RUNNING the agent must NOT be able to start/search a duplicate — drop those
-    # tools so a "what's the status?" turn (e.g. after a page reload) can only CHECK/stop the running scrape,
-    # never kick off a second one. The live view stays in the ScrapeDock; the running task keeps going.
-    if _WEBSCRAPE.get("status") == "running":
-        out = [n for n in out if n not in ("web_scrape_start", "web_scrape_search")]
     return out
+
+
+# Cheap CODE-INTENT heuristic — ONLY decides whether to inject the heavy code-analysis prompt discipline
+# (prompt composition), never which lane/tool runs (the loop still has every tool + decides). Err toward
+# NOT matching a data question ("how many gdrive files" is data, not code): a false negative just uses the
+# short code pointer (graceful); a false positive only adds harmless code guidance.
+_CODE_INTENT_RX = re.compile(
+    r"(\bcodebase\b|\bcode ?base\b|\bsource code\b|\bthe code\b|\bin the code\b|\bour code\b|\byour code\b|"
+    r"\brepo\b|\brepository\b|github\.com|gitlab\.com|\.(?:js|jsx|ts|tsx|py|css|go|rs|java|rb|php|cpp|sql)\b|"
+    r"\bfunction\b|\bclass\b|\bmethod\b|\bimplement(?:ed|ation)?\b|\brefactor\b|\bstack ?trace\b|\btraceback\b|"
+    r"\bcompile\b|\bclone (?:the )?repo\b|where is .{0,40}(?:defined|implemented|in the code)|"
+    r"what'?s wrong with the .{0,30}(?:code|button|function|component)|trace .{0,30}(?:call|error|to its source))",
+    re.I)
 
 
 _VISUAL_RX = re.compile(
@@ -10170,7 +10342,15 @@ def _build_agent_msgs(msgs, last_user, thread_id, forced_pref=None):
             extra_parts.append(mem)
     except Exception as e:
         print("agent recall error:", e)
-    sysp = agentloop.prompts.assemble(lane="agentic", extra=("\n\n".join(extra_parts) or None))
+    # Platform/product-state + initiatives + inbox are NOT injected into the prompt — they are the
+    # `platform_lookup` TOOL (timeline-visible + citable, and keeps the system prompt lean so a weak model
+    # stays focused on the CURRENT turn). The DECIDE block tells the loop to call platform_lookup for those.
+    # The heavy code-analysis discipline (with its "reason out loud" verbosity) is included ONLY when the
+    # message looks like a CODE question — otherwise it bloats the prompt + fights "think briefly" on every
+    # plain turn (a cheap heuristic for PROMPT COMPOSITION only; the loop still has all tools + decides).
+    _is_code = bool(_CODE_INTENT_RX.search(last_user or ""))
+    sysp = agentloop.prompts.assemble(blocks=agentloop.prompts.agentic_blocks(_is_code),
+                                      extra=("\n\n".join(extra_parts) or None))
     if _wants_visual(last_user):
         # The user explicitly asked to SEE a visual → make the show_widget call mandatory this turn
         # (gpt-oss otherwise often answers with a plain markdown table). Emphasis only, not routing.
@@ -10571,6 +10751,13 @@ def chat_complete(req: CompleteReq):
                  "forced_pref": _pref,
                  "thought": f"(You selected the {_forced} button — the router is bypassed and this turn "
                             f"is forced to the {_forced} lane.)"}
+    elif CHAT_ALWAYS_AGENTIC:
+        # ALWAYS-AGENTIC: skip the pre-turn router entirely — this turn enters the single tool-calling loop,
+        # which reasons and decides FOR ITSELF (per message, in a loop) to chit-chat, look up data, web-search,
+        # delegate a deep investigation, or analyze the codebase. No lane is pre-committed; "chat" = the loop
+        # choosing to call no tool. This is the Hermes/Claude-Code/Codex architecture.
+        route = {"intent": "agent", "query": last, "scope": "fresh", "reason": False,
+                 "confidence": "high", "thought": ""}
     else:
         route = _route_chat_turn(msgs, last, req.thread_id)
     # HARD OVERRIDE: an explicit VISUAL request ("build/show me a dashboard/chart/graph", incl. a
@@ -10601,12 +10788,15 @@ def chat_complete(req: CompleteReq):
         route_agent = True
 
     # THINKING POLICY (per-lane): the WORK lanes — data lookup, web search, AI web scraping + the agent,
-    # and the deep investigation — ALWAYS reason with thinking ON at HIGH effort (bounded by the model's
-    # caps; a no-op for a model that can't think), so the user sees the model reason through the task.
-    # PLAIN CHAT keeps the chat-bar choice applied above. (Investigation runs its own always-high pinned
-    # pipeline, so forcing here is harmless — its chat spec isn't used; we include it for consistency.)
+    # and the deep investigation — reason with thinking ON so the user sees the model work through the task.
+    # Under ALWAYS-AGENTIC every turn (incl. a trivial 'hi') runs through the loop, so forcing HIGH on all of
+    # them is wasteful + slower + flakier on the free tier; MEDIUM is the measured sweet spot — deliberate
+    # enough to pick the right tools, fast + steady enough to feel live. The legacy per-lane work path keeps
+    # HIGH. Knob CHAT_AGENTIC_EFFORT.
+    _agentic_effort = os.environ.get("CHAT_AGENTIC_EFFORT", "medium")
     if route_investigation or is_dl or route_web or route_agent:
-        spec = _apply_thinking(req.model, spec, True, "high")
+        spec = _apply_thinking(req.model, spec, True,
+                               _agentic_effort if (CHAT_ALWAYS_AGENTIC and route_agent) else "high")
 
     # ── Activity log: the AI chat section is INTENTIONALLY NOT logged (no per-turn entries). The only
     # chat-originated event recorded is creating an initiative (logged in the initiatives endpoint).
@@ -10850,6 +11040,7 @@ def chat_complete(req: CompleteReq):
             threading.Thread(target=_kg_worker_url, daemon=True).start()  # pre-warm worker while the model reasons
             cancel_ev = webtool.cancel.register(req.thread_id)
             a_acc, a_trace, got, agent_gen, errored, widget_seen = [], [], False, None, False, False
+            _cites, _cite_seen = [], set()      # ordered web sources → a `citations` SSE (clean [n] chips)
             elicit_seen = False                            # did the agent ask the user a question this turn?
             last_data = None                               # last structured tool table (for the dashboard fallback)
             stopped = False                                # the USER pressed STOP — distinct from the finally's
@@ -10860,8 +11051,13 @@ def chat_complete(req: CompleteReq):
                 _code_spec = _code_lane_spec(route, req.model, spec)   # stabilize code turns on a strong model
                 if _code_spec is not spec and _code_spec.get("id") != spec.get("id"):
                     print(f"[agent] code turn: model {req.model} -> {CODE_AGENT_MODEL} (stable code lane)", flush=True)
-                # A code turn gets a DEEPER step budget (trace/explain needs more than a lookup); 0 = default.
-                _code_budget = CODE_AGENT_MAX_TURNS if bool(route.get("is_code_turn")) and CODE_AGENT_MAX_TURNS else None
+                # A code turn gets a DEEPER step budget (trace/explain needs more than a lookup). Under
+                # ALWAYS-AGENTIC every turn is a potential multi-tool chain (data → web → investigate → code),
+                # so give the loop that deeper budget by default — it stops the moment it has an answer, so a
+                # higher cap never slows a simple turn, it only gives a complex one room. 0/None = loop default.
+                _code_budget = (CODE_AGENT_MAX_TURNS
+                                if (CHAT_ALWAYS_AGENTIC or bool(route.get("is_code_turn"))) and CODE_AGENT_MAX_TURNS
+                                else None)
                 agent_gen = agentloop.run(_code_spec, a_msgs, tool_names=_agent_tool_names(),
                                           trace=a_trace, cancel_fn=cancel_ev.is_set,
                                           max_turns=_code_budget)
@@ -10875,6 +11071,17 @@ def chat_complete(req: CompleteReq):
                         widget_seen = True
                     if et == "elicit":
                         elicit_seen = True
+                    # accumulate web sources (in order, deduped by url) so we can emit a `citations` array
+                    # → the model's plain [n] markers render as clean clickable source chips (rank 1).
+                    if et == "step" and isinstance(ev.get("step"), dict) and ev["step"].get("kind") == "web_sources":
+                        for _s in (ev["step"].get("sources") or []):
+                            _u = (_s or {}).get("url")
+                            if _u and _u not in _cite_seen:
+                                _cite_seen.add(_u)
+                                _cites.append({"n": len(_cites) + 1, "url": _u,
+                                               "title": _s.get("title") or _u,
+                                               "domain": _s.get("domain") or "",
+                                               "favicon": _s.get("favicon") or ""})
                     if et == "agent_data":                 # structured records from a search tool — capture,
                         if isinstance(ev.get("data"), dict) and ev["data"].get("rows"):
                             last_data = ev["data"]          # don't relay (internal); used by the fallback
@@ -10899,6 +11106,10 @@ def chat_complete(req: CompleteReq):
             # A 429 is the NVIDIA free-tier rate limit (the agent lane makes several model calls per turn);
             # surface a CLEAR, specific retry message instead of a silent hang — even if some partial
             # content streamed before the failure. Never message on a user STOP.
+            # emit the collected web sources as a citations array so the answer's [n] markers become clean
+            # clickable chips (the frontend onCitations → m.citations → CitationChip is already wired).
+            if _cites and got and not stopped:
+                yield sse({"type": "citations", "citations": _cites})
             _rate_limited = errored and "429" in (locals().get("err_msg") or "")
             if not stopped:                                # NOT the finally's cancel() (which set cancel_ev)
                 if _rate_limited:

@@ -155,6 +155,10 @@ input,select,textarea{font-family:inherit;}
 }
 .btn:hover{background:var(--hover); border-color:var(--frame);}
 .btn:active{transform:translateY(.5px);}
+/* no glowing colored focus ring — a mouse-clicked button (e.g. an open dropdown trigger) shows
+   nothing; keyboard focus shows a quiet NEUTRAL ring for a11y, never the blue browser default. */
+.btn:focus{outline:none;}
+.btn:focus-visible{outline:none; box-shadow:0 0 0 2px var(--frame);}
 .btn svg{width:14px; height:14px; flex:none;}
 .btn--primary{background:var(--accent); color:var(--on-accent); border-color:var(--accent);}
 .btn--primary:hover{filter:brightness(1.08); background:var(--accent);}
@@ -211,7 +215,7 @@ input,select,textarea{font-family:inherit;}
 }
 .textarea{height:auto; padding:9px 11px; line-height:1.5; resize:vertical;}
 .input::placeholder,.textarea::placeholder{color:var(--text-3);}
-.input:focus,.select:focus,.textarea:focus{outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-weak);}
+.input:focus,.select:focus,.textarea:focus{outline:none; border-color:var(--frame); box-shadow:none;}
 .select{appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239a948c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 9px center; padding-right:28px;}
 /* search field with leading icon */
 .search{position:relative; display:inline-flex; align-items:center;}
@@ -219,7 +223,7 @@ input,select,textarea{font-family:inherit;}
 .search .input{padding-left:30px;}
 /* search bars = clean Jira-style box: soft fill, subtle border, accent focus ring */
 .search .input{ border:1px solid var(--border); border-radius:var(--r-sm); background:var(--fill); box-shadow:none; }
-.search .input:focus{ border-color:var(--accent); background:var(--over); box-shadow:0 0 0 3px var(--accent-weak); }
+.search .input:focus{ border-color:var(--frame); background:var(--over); box-shadow:none; }
 /* inside a modal (command palette), search fills the width and reads as the hero input */
 .modal .search{ display:flex; width:100%; }
 .modal .search .input{ height:44px; font-size:15px; padding-left:38px; border-radius:var(--r); }
@@ -380,7 +384,10 @@ input,select,textarea{font-family:inherit;}
   opacity:0; transform:translateY(-4px); animation:menu-in var(--d1) var(--ease) forwards;
 }
 @keyframes menu-in{to{opacity:1; transform:translateY(0);}}
-.menu__item{display:flex; align-items:center; gap:9px; padding:7px 9px; border-radius:var(--r-sm); font-size:var(--t-sm); color:var(--text); cursor:pointer;}
+/* width:100% is REQUIRED — a menu item is a <button>, and form controls shrink-to-fit even when
+   display:flex, so without it the row (and its hover/active highlight) only covers its content
+   width, leaving the rest of a wider menu box empty ("the container is half"). */
+.menu__item{display:flex; align-items:center; gap:9px; width:100%; box-sizing:border-box; padding:7px 9px; border-radius:var(--r-sm); font-size:var(--t-sm); color:var(--text); cursor:pointer;}
 .menu__item:hover{background:var(--hover);}
 .menu__item svg{width:14px; height:14px; color:var(--text-3);}
 .menu__item--danger{color:var(--danger);} .menu__item--danger svg{color:var(--danger);}

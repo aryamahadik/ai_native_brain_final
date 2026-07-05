@@ -42,31 +42,83 @@
 .chat__scroll{ flex:1; min-height:0; overflow-y:auto; padding:26px 0 120px; }
 .chat__col{ max-width:720px; margin:0 auto; padding:0 28px; }
 .chat__composer{ position:absolute; left:0; right:0; bottom:0; z-index:5; background:var(--ground); padding:14px 0 18px; }
+/* NEW-CHAT home: the bar flows INLINE, centered with the greeting + starter cards (Claude landing),
+   instead of being yanked to the bottom by the absolute default. */
+.chat__composer--home{ position:static; left:auto; right:auto; bottom:auto; z-index:auto; background:transparent; padding:0; }
+/* home scroll: symmetric padding so the greeting + bar + cards group centers truly (the 120px bottom
+   pad in the base rule only existed to clear the absolute-docked composer, which home doesn't use). */
+.chat__scroll--home{ padding:26px 0; }
+/* home composer: strip the composer's OWN max-width/margin/padding so its left edge lines up with the
+   greeting + "Start with" (all at the .chat__col inset), and make the bar noticeably BIGGER. */
+.chat__composer--home .composer{ max-width:none; margin:0; padding:0; }
+.chat__composer--home .composer__box{ padding:16px 18px; border-radius:20px; }
+.chat__composer--home .composer textarea{ font-size:16px; line-height:1.55; min-height:32px; }
+.chat__composer--home .composer textarea::placeholder{ font-size:16px; }
 .composer{ max-width:720px; margin:0 auto; padding:0 28px; }
-.composer__box{ border:1px solid var(--border); border-radius:var(--r-lg); background:var(--fill); padding:10px 12px; transition:border-color var(--d1),box-shadow var(--d1); }
-.composer__box:focus-within{ border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-weak); }
-.composer textarea{ width:100%; border:0; background:transparent; resize:none; color:var(--text); font-size:var(--t-body); line-height:1.5; outline:none; max-height:160px; }
+.composer__box{ position:relative; border:1px solid var(--border); border-radius:16px; background:var(--fill); padding:12px 14px; transition:border-color var(--d1),box-shadow var(--d1); }
+.composer__box:focus-within{ border-color:var(--frame); box-shadow:none; }
+.composer textarea{ width:100%; border:0; background:transparent; resize:none; color:var(--text); font-size:14.5px; line-height:1.5; outline:none; max-height:160px; }
 .composer__bar{ display:flex; align-items:center; gap:6px; margin-top:8px; }
 
 /* ── model picker dropdown — clean 2-line rows (name + description), with the ctx tag + check
    top-aligned to the name line. The old markup stuffed a 2-line block into .menu__item-t (nowrap
    + ellipsis, single-line) → the text mis-clipped/mis-aligned. These scoped rules fix it. */
-.cw-mdl-trigger .cw-mdl-cur{ font-weight:500; color:var(--text-strong); max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.cw-mdl-menu{ padding:5px; }
-.cw-mdl-menu .menu__item{ align-items:center; }
-.cw-mdl-menu .cw-mdl-item{ align-items:flex-start; gap:10px; padding:8px 9px; }
-.cw-mdl-txt{ flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
-.cw-mdl-name{ font-weight:500; color:var(--text-strong); line-height:1.35; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.cw-mdl-desc{ font-size:var(--t-2xs); line-height:1.42; color:var(--text-3); white-space:normal; }
-.cw-mdl-ctx{ flex:none; font-size:9px; color:var(--text-3); margin-top:2px; white-space:nowrap; }
-.cw-mdl-ck{ flex:none; width:14px; height:14px; margin-top:2px; display:inline-flex; align-items:center; justify-content:center; }
+/* ONE clean trigger box (model · thinking · chevron), a single hairline border — no nested chip. */
+.cw-mdl-trigger{ display:inline-flex; align-items:center; gap:8px; height:28px; padding:0 8px 0 11px; border:1px solid var(--hairline); border-radius:var(--r-sm); background:var(--fill); color:var(--text-2); font-size:var(--t-xs); cursor:pointer; transition:border-color var(--d1), background var(--d1); }
+.cw-mdl-trigger:hover{ border-color:var(--frame); background:var(--over); }
+.cw-mdl-trigger:focus{ outline:none; }
+.cw-mdl-trigger:focus-visible{ outline:none; border-color:var(--frame); box-shadow:0 0 0 2px var(--hairline); }
+.cw-mdl-trigger[disabled]{ opacity:.5; pointer-events:none; }
+.cw-mdl-trigger .cw-mdl-cur{ font-weight:500; color:var(--text-strong); max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cw-mdl-tsep{ flex:none; width:1px; height:14px; background:var(--hairline); }
+.cw-mdl-think{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); white-space:nowrap; }
+.cw-mdl-trigger > svg{ flex:none; color:var(--text-3); }
+/* Model menu = the SAME rounded drop-up box as the "+" menu, just with no logo. Single-line rows:
+   bold name · inline muted description · ctx · check. (No overflow:hidden — the effort / More-models
+   flyouts open to the SIDE and would be clipped.) */
+/* NO fixed width — the JSX sets left:0 AND right:0 so it spans the FULL composer bar (like the "+" menu). */
+.cw-mdl-menu{ padding:0; border-radius:14px; }
+/* ALL models in one scrollable list; the Thinking control is a fixed footer below (GPT-style). */
+.cw-mdl-list{ padding:5px; max-height:296px; overflow-y:auto; }
+.cw-mdl-foot{ padding:5px; border-top:1px solid var(--hairline); }
+/* effort options expand INLINE (indented) under "Thinking effort" — no side-flyout to mis-position. */
+.cw-mdl-effort{ margin:2px 4px 0; padding:3px; border-radius:9px; background:color-mix(in oklab, var(--fill) 60%, transparent); }
+.cw-mdl-item{ align-items:center; gap:10px; padding:6px 11px; border-radius:9px; }
+.cw-mdl-name{ flex:none; font-weight:600; color:var(--text-strong); font-size:var(--t-sm); white-space:nowrap; }
+.cw-mdl-desc{ flex:1 1 auto; min-width:0; color:var(--text-3); font-size:var(--t-xs); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cw-mdl-ctx{ flex:none; font-size:9px; color:var(--text-3); white-space:nowrap; }
+.cw-mdl-ck{ flex:none; width:14px; height:14px; display:inline-flex; align-items:center; justify-content:center; }
 .cw-mdl-ck svg{ width:14px; height:14px; color:var(--accent); }
+/* round the model menu's inner control rows to match */
+.cw-mdl-menu .menu__item{ border-radius:9px; padding:7px 11px; }
+/* the composer "+" tools menu (Attach · lanes · Deep research · scraping) — content-sized rows:
+   icon · label · check, tight padding, label on one line (never clipped, never a fixed-wide box). */
+/* ChatGPT-style "+" DROP-UP: spans the full composer bar (left:0/right:0 anchored to .composer__box),
+   rounded, a scrollable tool LIST + a bottom SEARCH field. icon · bold label · inline muted desc · check. */
+.cw-plus-wrap{ display:inline-flex; }
+/* NO fixed width — the JSX sets left:0 AND right:0 so it spans the FULL composer bar (GPT). */
+.cw-plus-menu{ padding:0; border-radius:14px; overflow:hidden; }
+.cw-plus-list{ padding:5px; max-height:320px; overflow-y:auto; }
+.cw-tool-item{ align-items:center; gap:10px; padding:6px 10px; border-radius:9px; }
+.cw-tool-ic{ flex:none; width:20px; height:20px; display:inline-flex; align-items:center; justify-content:center; color:var(--text-2); }
+.cw-tool-ic svg{ width:18px; height:18px; }
+.cw-tool-label{ flex:none; font-weight:600; color:var(--text-strong); font-size:var(--t-sm); white-space:nowrap; }
+.cw-tool-desc{ flex:1 1 auto; min-width:0; color:var(--text-3); font-size:var(--t-xs); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cw-tool-ck{ flex:none; width:14px; height:14px; display:inline-flex; align-items:center; justify-content:center; }
+.cw-tool-ck svg{ color:var(--accent); }
+/* tighter dividers in these compact menus (the global 5px margin adds noticeable height ×2) */
+.cw-plus-menu .menu__sep, .cw-mdl-menu .menu__sep{ margin:3px 0; }
+.cw-plus-search{ display:flex; align-items:center; gap:9px; padding:9px 12px; border-top:1px solid var(--hairline); }
+.cw-plus-search > svg{ flex:none; color:var(--text-3); }
+.cw-plus-search input{ flex:1; min-width:0; border:0; background:transparent; outline:none; font-size:var(--t-sm); color:var(--text); font-family:var(--sans); }
+.cw-plus-search input::placeholder{ color:var(--text-3); }
+.cw-plus-empty{ padding:16px; text-align:center; color:var(--text-3); font-size:var(--t-sm); }
 
 /* messages */
 .msg{ margin-bottom:26px; }
 /* user turns hug the RIGHT (Claude/ChatGPT); assistant turns run full-width on the left */
 .msg--user{ display:flex; flex-direction:column; align-items:flex-end; text-align:left; }
-.msg--user .msg__bubble{ display:inline-block; background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r-lg); padding:10px 14px; font-size:var(--t-body); color:var(--text); max-width:82%; white-space:pre-wrap; word-break:break-word; }
+.msg--user .msg__bubble{ display:inline-block; background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r-lg); padding:11px 15px; font-size:14.5px; color:var(--text); max-width:82%; white-space:pre-wrap; word-break:break-word; }
 /* live typing caret at the tail of a streaming answer (replaces the 3 animated dots) */
 .type-caret{ display:inline-block; width:2px; height:1.05em; margin-left:2px; vertical-align:-2px; background:var(--accent); border-radius:1px; animation:caretBlink 1s steps(2) infinite; }
 @keyframes caretBlink{ 0%,50%{opacity:1} 50.01%,100%{opacity:0} }
@@ -82,7 +134,7 @@
 .msg__avatar i{ width:9px; height:9px; background:var(--accent); transform:rotate(45deg); border-radius:1.5px; }
 /* logo removed (Claude-style) — a quiet name label above the response, not a bold header */
 .msg__name{ font-size:var(--t-xs); font-weight:600; letter-spacing:.02em; color:var(--text-3); }
-.msg__answer{ font-size:var(--t-body); line-height:1.62; color:var(--text); }
+.msg__answer{ font-size:14.5px; line-height:1.66; color:var(--text); }
 .msg__answer b,.msg__answer strong{ color:var(--text-strong); font-weight:500; }
 /* answer toolbar — ALWAYS visible (subtle), so copy/regenerate/generate-initiative are findable
    (Claude/ChatGPT style). It fades UP a touch on row hover but never disappears. */
@@ -99,6 +151,17 @@
 .cite{ font-family:var(--mono); font-size:9px; color:var(--text-2); background:var(--fill-2); border:1px solid var(--hairline); border-radius:3px; padding:0 4px; cursor:pointer; vertical-align:1px; margin:0 1px; transition:all var(--d1); }
 .cite:hover{ color:var(--text-strong); border-color:var(--border); }
 
+/* north-star tracking metric card (in-loop deep_investigate) — quiet, premium, tokenized */
+.cw-metric{ margin-top:12px; border:1px solid var(--hairline); border-left:2px solid var(--accent); border-radius:var(--r-sm);
+  background:var(--over); padding:11px 13px; }
+.cw-metric__eyebrow{ font-family:var(--mono); font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--text-3); }
+.cw-metric__row{ display:flex; align-items:baseline; gap:10px; margin-top:5px; }
+.cw-metric__name{ font-weight:600; color:var(--text-strong); font-size:var(--t-sm); }
+.cw-metric__val{ margin-left:auto; font-family:var(--mono); font-weight:600; color:var(--accent); font-size:var(--t-sm); }
+.cw-metric__def{ font-size:var(--t-xs); color:var(--text-2); line-height:1.5; margin-top:5px; }
+.cw-metric__formula{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); margin-top:5px;
+  background:var(--fill-2); border-radius:4px; padding:4px 7px; overflow-x:auto; white-space:nowrap; }
+
 /* the AGENTIC REASONING TIMELINE — boxless, narrow, premium neutral icons */
 .trace{ margin:2px 0 16px; }
 .trace__head{ display:flex; align-items:center; gap:8px; padding:4px 0 8px; cursor:pointer; user-select:none; color:var(--text-2); }
@@ -108,6 +171,11 @@
 .trace__meta{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); margin-left:auto; }
 .trace__head > svg:last-child{ width:13px; height:13px; color:var(--text-3); }
 .trace__body{ padding:2px 0 0 1px; }
+/* Keep the timeline a BOUNDED box, not an ever-growing wall down the page ("goes on and on"): while LIVE
+   it's a short auto-scrolling window (the JS pins it to the newest step, Claude-Code style); expanded-after-
+   done it scrolls within a taller cap. Collapsed (default when settled) it shows nothing until toggled. */
+.trace--live .trace__body{ max-height:264px; overflow-y:auto; }
+.trace:not(.trace--live) .trace__body{ max-height:440px; overflow-y:auto; }
 .tstep{ display:flex; gap:11px; }
 .tstep__rail{ display:flex; flex-direction:column; align-items:center; flex:none; width:20px; }
 .tstep__dot{ width:20px; height:20px; border-radius:50%; background:transparent; border:0; display:flex; align-items:center; justify-content:center; color:var(--text-3); flex:none; transition:color var(--d2); }
@@ -122,6 +190,9 @@
 .tstep__tool{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); }
 .tstep__ms{ font-family:var(--mono); font-size:9px; color:var(--text-3); margin-left:auto; }
 .tstep__detail{ font-size:var(--t-xs); color:var(--text-2); margin-top:2px; line-height:1.5; }
+/* reasoning rows: cap each SETTLED chain-of-thought segment to a few lines so a verbose model can't stack
+   walls of near-duplicate CoT (the currently-RUNNING row is left un-clamped so live thinking flows). */
+.tstep--reason:not(.tstep--run) .tstep__detail{ display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
 .tstep__out{ margin-top:7px; display:flex; flex-direction:column; gap:6px; }
 .subitem__check{ display:flex; color:var(--text-3); flex:none; }
 .subitem__check svg{ width:13px; height:13px; }
@@ -228,12 +299,27 @@
 .ro-fav{ width:15px; height:15px; border-radius:3px; flex:none; }
 .ro-result__t{ color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ro-result__u{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); margin-left:auto; flex:none; }
+/* CLEAN clickable source card (web_sources) — Claude-web-search style: one bordered box, each source a
+   clickable row (favicon · page title · domain), + a "+N more" footer. */
+.ro-srcs{ margin-top:6px; border:1px solid var(--hairline); border-radius:var(--r-sm); background:var(--over); overflow:hidden; }
+.ro-src{ display:flex; align-items:center; gap:9px; padding:7px 11px; font-size:var(--t-xs); text-decoration:none; color:var(--text); }
+.ro-src + .ro-src{ border-top:1px solid var(--hairline); }
+.ro-src:hover{ background:var(--hover); }
+.ro-src .ro-fav{ width:15px; height:15px; flex:none; }
+.ro-src__t{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); }
+.ro-src:hover .ro-src__t{ color:var(--text-strong); }
+.ro-src__u{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); flex:none; max-width:42%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ro-src__more{ padding:5px 11px; font-size:var(--t-2xs); color:var(--text-3); border-top:1px solid var(--hairline); background:var(--fill-2,transparent); }
 
 /* read_page — the closed page + grounded quote */
-.ro-page{ padding:0; }
-.ro-page__h{ display:flex; align-items:center; gap:8px; padding:8px 11px; font-size:var(--t-xs); color:var(--text); border-bottom:1px solid var(--hairline); }
-.ro-page__u{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); margin-left:auto; }
-.ro-page__q{ margin:0; padding:9px 12px; font-size:var(--t-xs); line-height:1.55; color:var(--text-2); border-left:2px solid var(--accent-line); }
+/* read page = ONE clean clickable card (favicon · title · domain), matching the source rows */
+.ro-page{ display:flex; align-items:center; gap:9px; margin-top:6px; padding:7px 11px; border:1px solid var(--hairline);
+  border-radius:var(--r-sm); background:var(--over); font-size:var(--t-xs); text-decoration:none; color:var(--text); }
+.ro-page:hover{ background:var(--hover); }
+.ro-page .ro-fav{ width:15px; height:15px; flex:none; }
+.ro-page__t{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); }
+.ro-page:hover .ro-page__t{ color:var(--text-strong); }
+.ro-page__u{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); flex:none; max-width:42%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 /* lookup filters — structured predicates */
 .ro-filters{ display:flex; flex-wrap:wrap; gap:6px; padding:9px 11px; border:1px solid var(--hairline); }
@@ -551,7 +637,7 @@
 .lc__faces .avatar{ border:1.5px solid var(--bg); }
 /* composer comes alive on focus */
 .lc__composer .composer__box{ border:1px solid var(--border); transition:border-color var(--d1),box-shadow var(--d1); }
-.lc__composer .composer__box:focus-within{ border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-weak); }
+.lc__composer .composer__box:focus-within{ border-color:var(--frame); box-shadow:none; }
 
 /* presence dot */
 .pres{ width:8px; height:8px; border-radius:50%; flex:none; }
@@ -1471,7 +1557,7 @@
 .cal-gtag{font-size:9px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-4);}
 .cal-gsearch{position:relative;}
 .cal-gsearch-in{width:100%;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink);border-radius:var(--r-sm);padding:8px 10px;font-size:var(--t-sm);font-family:inherit;}
-.cal-gsearch-in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-weak);}
+.cal-gsearch-in:focus{outline:none;border-color:var(--frame);box-shadow:none;}
 .cal-gresults{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:var(--z-dropdown);background:var(--canvas);border:1px solid var(--hairline);box-shadow:var(--shadow-pop);max-height:208px;overflow-y:auto;border-radius:0;}
 .cal-gresult{display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;color:var(--ink);padding:7px 9px;cursor:pointer;text-align:left;}
 .cal-gresult:hover{background:var(--pearl);}

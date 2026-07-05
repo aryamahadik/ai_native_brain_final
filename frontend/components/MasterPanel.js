@@ -161,7 +161,6 @@ export default function MasterPanel({
   // component owns its own root, so the same widths/visibility are applied inline when collapsed —
   // same visual contract, self-contained.
   const railStyle = collapsed ? { width: 64 } : undefined;
-  const hideWhenCollapsed = collapsed ? { display: 'none' } : undefined;
 
   return (
     <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'} style={railStyle}>
@@ -174,11 +173,12 @@ export default function MasterPanel({
           : <AtmosphorLogo height={24} />}
       </div>
 
-      {/* Workspace switcher — a boxy bordered card; the chevron opens the dropdown */}
-      <div className="ws" ref={wsRef} style={hideWhenCollapsed}>
+      {/* Workspace switcher — a boxy bordered card; the chevron opens the dropdown.
+          Collapsed rail → keep ONLY the workspace logo, centered (click still expands). */}
+      <div className="ws" ref={wsRef} style={collapsed ? { justifyContent: 'center', padding: '6px 4px', margin: '0 6px 8px' } : undefined}>
         <button
           className="row gap2"
-          style={{ width: '100%', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left', alignItems: 'center' }}
+          style={{ width: '100%', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left', alignItems: 'center', ...(collapsed ? { justifyContent: 'center' } : null) }}
           onClick={() => {
             if (collapsed) { toggle(); return; }
             if (!wsOpen && wsRef.current) {
@@ -192,14 +192,14 @@ export default function MasterPanel({
           title={collapsed ? 'Expand sidebar' : `${activeName} — workspace`}
         >
           <span className="ws__tile" aria-hidden="true">
-            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={34} rounded />
+            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={40} rounded />
           </span>
-          <span className="grow" style={{ minWidth: 0 }}>
+          <span className="grow" style={{ minWidth: 0, ...(collapsed ? { display: 'none' } : null) }}>
             <span className="eyebrow" style={{ display: 'block' }}>Workspace</span>
             <span className="ws__name" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeName}</span>
             <span className="ws__plan">{roleLabel}</span>
           </span>
-          <span className="ws__chev"><Icon name="chevDown" size={14} /></span>
+          <span className="ws__chev" style={collapsed ? { display: 'none' } : undefined}><Icon name="chevDown" size={14} /></span>
         </button>
         {wsOpen && (
           <div className="menu ws-menu" role="menu"
@@ -222,8 +222,8 @@ export default function MasterPanel({
                     aria-checked={isActive}
                     onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
                   >
-                    <span aria-hidden="true" className="ws-menu__tile" style={{ width: 34, height: 34, flex: 'none' }}>
-                      <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={34} rounded />
+                    <span aria-hidden="true" className="ws-menu__tile" style={{ width: 40, height: 40, flex: 'none' }}>
+                      <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={40} rounded />
                     </span>
                     <span className="menu__item-t">
                       <span className="ws-menu__name">{w.name}</span>

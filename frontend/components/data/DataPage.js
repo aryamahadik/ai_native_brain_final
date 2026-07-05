@@ -119,6 +119,9 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   const [searchQ, setSearchQ] = useState('');
   const [pmFilters, setPmFilters] = useState(emptyPmFilters());
   const [nodeIds, setNodeIds] = useState([]);
+  // A deep-link may also scope by category (integration/stream/entity-type/route/node-type) instead of,
+  // or in addition to, an explicit node-id set — e.g. an initiative's "source diversity" or a metric side.
+  const [scopeFilters, setScopeFilters] = useState(null);
   const [scopeLabel, setScopeLabel] = useState('');
   const [sort, setSort] = useState('label');
   const [page, setPage] = useState(1);
@@ -146,8 +149,30 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   useEffect(() => {
     if (!openFilters) return;
     setSectionTab(openFilters.tab === 'scraped' ? 'scrapes' : 'nodes');
-    if (Array.isArray(openFilters.nodeIds)) setNodeIds(openFilters.nodeIds);
-    setScopeLabel(openFilters.title ? `Cluster · ${openFilters.title}` : 'Filtered from an initiative');
+    // accept both key styles (the cluster path uses camelCase nodeIds; the ⌘K path uses snake_case node_ids)
+    const ids = Array.isArray(openFilters.nodeIds) ? openFilters.nodeIds
+      : Array.isArray(openFilters.node_ids) ? openFilters.node_ids : null;
+    setNodeIds(ids ? ids.map(String).filter(Boolean) : []);   // a new deep-link fully REPLACES the scope
+    const asArr = (v) => Array.isArray(v) ? v.map(String).filter(Boolean) : (v ? [String(v)] : []);
+    const sf = {
+      integrations: asArr(openFilters.integrations),
+      streams: asArr(openFilters.streams),
+      entityTypes: asArr(openFilters.entityTypes || openFilters.entity_types),
+      nodeTypes: asArr(openFilters.nodeTypes || openFilters.node_types),
+      routes: asArr(openFilters.routes || openFilters.route),
+    };
+    const anySf = sf.integrations.length || sf.streams.length || sf.entityTypes.length || sf.nodeTypes.length || sf.routes.length;
+    setScopeFilters(anySf ? sf : null);
+    if (typeof openFilters.q === 'string' && openFilters.q) { setSearchInput(openFilters.q); setSearchQ(openFilters.q); }
+    // a meaningful scope label (title if provided, else describe the filter dimensions)
+    const parts = [];
+    if (ids && ids.length) parts.push(`${ids.length} signal${ids.length === 1 ? '' : 's'}`);
+    if (sf.integrations.length) parts.push(sf.integrations.join(', '));
+    if (sf.streams.length) parts.push(sf.streams.join(', '));
+    if (sf.entityTypes.length) parts.push(sf.entityTypes.join(', '));
+    if (sf.nodeTypes.length) parts.push(sf.nodeTypes.join(', '));
+    if (sf.routes.length) parts.push(`route ${sf.routes.join(', ')}`);
+    setScopeLabel(openFilters.title || (parts.length ? parts.join(' · ') : 'an initiative'));
     setPage(1);
     onConsumeOpen?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -160,9 +185,14 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
     const poolSize = Math.min(facets?.totals?.nodes ?? 2000, 5000);
     getDataRows({
       nodeIds, q: searchQ, page: 1, pageSize: poolSize, sort,
+      integrations: scopeFilters?.integrations || [],
+      streams: scopeFilters?.streams || [],
+      entityTypes: scopeFilters?.entityTypes || [],
+      routes: scopeFilters?.routes || [],
+      nodeType: (scopeFilters?.nodeTypes || []).join(','),
     }).then((d) => { if (live) { setData(d); setLoading(false); } });
     return () => { live = false; };
-  }, [sectionTab, nodeIds, searchQ, sort, facets?.totals?.nodes]);
+  }, [sectionTab, nodeIds, scopeFilters, searchQ, sort, facets?.totals?.nodes]);
 
   const loadScraped = useCallback(() => {
     setScrapedLoading(true);
@@ -197,12 +227,20 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
   // Stable arrays for the graph — inline pmSourcesToSlugs/pmTypesToNodeTypes created new refs every
   // render and retriggered DataGraphView's fetch effect in a loop (stutter / constant reload).
   const graphIntegrations = useMemo(
-    () => pmSourcesToSlugs(pmFilters.source, enrichedPool),
-    [pmFilters.source, enrichedPool],
+    () => {
+      const base = pmSourcesToSlugs(pmFilters.source, enrichedPool);
+      const scoped = scopeFilters?.integrations || [];
+      return Array.from(new Set([...base, ...scoped]));   // honor a deep-link's integration scope in the graph too
+    },
+    [pmFilters.source, enrichedPool, scopeFilters],
   );
   const graphNodeTypes = useMemo(
-    () => pmTypesToNodeTypes(pmFilters.type),
-    [pmFilters.type],
+    () => {
+      const base = pmTypesToNodeTypes(pmFilters.type);
+      const scoped = scopeFilters?.nodeTypes || [];
+      return Array.from(new Set([...base, ...scoped]));
+    },
+    [pmFilters.type, scopeFilters],
   );
 
   const pmActiveCount = Object.values(pmFilters).reduce((s, arr) => s + (arr?.length || 0), 0);
@@ -222,7 +260,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
     setPage(1);
   };
 
-  const clearScope = () => { setNodeIds([]); setScopeLabel(''); setPage(1); };
+  const clearScope = () => { setNodeIds([]); setScopeFilters(null); setScopeLabel(''); setPage(1); };
 
   const openRow = useCallback(async (id) => {
     setScrapedSel(null); setSelected(id); setDetail(null); setDetailLoading(true);
@@ -292,7 +330,17 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
                 <Icon name="filter" size={14} />
                 <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Filtered from</span>
                 <b className="strong">{scopeLabel}</b>
-                <Chip mono>{nodeIds.length} SIGNAL{nodeIds.length === 1 ? '' : 'S'}</Chip>
+                {nodeIds.length > 0 && (
+                  <Chip mono>{nodeIds.length} SIGNAL{nodeIds.length === 1 ? '' : 'S'}</Chip>
+                )}
+                {(scopeFilters?.integrations || []).map((s) => <Chip key={`i-${s}`} mono>{s}</Chip>)}
+                {(scopeFilters?.streams || []).map((s) => <Chip key={`s-${s}`} mono>{s}</Chip>)}
+                {(scopeFilters?.entityTypes || []).map((s) => <Chip key={`e-${s}`} mono>{s}</Chip>)}
+                {(scopeFilters?.nodeTypes || []).map((s) => <Chip key={`n-${s}`} mono>{s}</Chip>)}
+                {(scopeFilters?.routes || []).map((s) => <Chip key={`r-${s}`} mono>route {s}</Chip>)}
+                {nodeIds.length === 0 && !scopeFilters && (
+                  <Chip mono>{total} RECORD{total === 1 ? '' : 'S'}</Chip>
+                )}
               </span>
               <span className="row gap2">
                 <Button variant="accent" size="sm" icon="share" onClick={() => setView('graph')}>See in graph</Button>

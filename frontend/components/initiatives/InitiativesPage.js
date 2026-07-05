@@ -25,6 +25,7 @@ import DiscussionTab from "./DiscussionTab";
 import ActivityTab from "./ActivityTab";
 import InitiativeSidebar from "./InitiativeSidebar";
 import ActTab from "@/components/act/ActTab";
+import { openDataFilter, dataLinkProps, hasDataFilter, allSignalIds, clusterNodeIds, kgSignalIds } from "./dataLink";
 import {
   Button,
   IconButton,
@@ -1599,13 +1600,41 @@ function Row({
   );
 }
 
+// Fixed, resolution-independent column grid — one source of truth for BOTH the header and every
+// row so the columns line up exactly at any width (the widths govern the whole <table> via <col>).
+const LI_COLS = [
+  ["initiative", "26%"],
+  ["type", "8%"],
+  ["category", "9%"],
+  ["impact", "7%"],
+  ["product", "9%"],
+  ["phase", "7%"],
+  ["signals", "7%"],
+  ["confidence", "11%"],
+  ["team", "6%"],
+  ["updated", "7%"],
+  ["actions", "3%"],
+];
+function LIColgroup() {
+  return (
+    <colgroup>
+      {LI_COLS.map(([k, w]) => (
+        <col key={k} style={{ width: w }} />
+      ))}
+    </colgroup>
+  );
+}
 function LIThead() {
   return (
     <thead>
       <tr>
-        <th style={{ width: "34%" }}>Initiative</th>
+        <th>Initiative</th>
+        <th className="iv-c-type">Type</th>
+        <th className="iv-c-cat">Category</th>
+        <th className="iv-c-impact">Impact</th>
+        <th className="iv-c-prod">Product</th>
         <th>Phase</th>
-        <th className="td-right">Signals</th>
+        <th className="iv-c-sig">Signals</th>
         <th>Confidence</th>
         <th>Team</th>
         <th>Updated</th>
@@ -1626,8 +1655,9 @@ function LTableView({
 }) {
   const [archOpen, setArchOpen] = useState(false);
   return (
-    <div>
+    <div className="iv-ltbl-scroll">
       <table className="tbl ini-tbl">
+        <LIColgroup />
         <LIThead />
         <tbody>
           {rows.map((it) => (
@@ -1660,6 +1690,7 @@ function LTableView({
 
           {archOpen && (
             <table className="tbl ini-tbl" style={{ marginTop: 8, opacity: 0.7 }}>
+              <LIColgroup />
               <tbody>
                 {archivedRows.map((it) => (
                   <LRow
@@ -1696,6 +1727,7 @@ function LRow({
   const openMenu = useMenu();
   const tm = TYPE_META[it.type] || TYPE_META.problem;
   const cm = CATEGORY_META[it.category] || CATEGORY_META.quality;
+  const im = IMPACT_META[it.impact] || IMPACT_META.medium;
   const stage = normStage(it.stage);
   const sm = STAGE_META[stage];
   const stageIdx = Math.max(0, STAGES.indexOf(stage));
@@ -1773,29 +1805,60 @@ function LRow({
       style={dimmed ? { opacity: 0.75 } : undefined}
       onClick={() => onOpen(it.id)}
     >
-      {/* Initiative — name + mono meta line (code · dot · type · category · product) */}
+      {/* Initiative — name + code (type · category · product now have their own columns) */}
       <td>
         <div className="ini-name">
-          <span className="ini-name__t">{it.name}</span>
+          <span className="ini-name__t" title={it.name}>
+            {it.name}
+          </span>
           <span className="ini-name__m">
             {it.human_id && <span className="ent-code">{it.human_id}</span>}
-            <span
-              className={`dot ${isProblem ? "dot--danger" : "dot--info"}`}
-            />
-            <span>{tm.label}</span>
-            <span>·</span>
-            <span>{cm.label}</span>
-            {it.product_name && (
-              <>
-                <span>·</span>
-                <span>{it.product_name}</span>
-              </>
-            )}
             {isInitiativeStale(it) && (
               <span className="dot dot--warn" title="Stale" />
             )}
           </span>
         </div>
+      </td>
+
+      {/* Type — problem / opportunity */}
+      <td className="iv-c-type">
+        <span className="iv-celltag" title={tm.label}>
+          <span className={`dot ${isProblem ? "dot--danger" : "dot--info"}`} />
+          <span className="iv-celltag__t">{tm.label}</span>
+        </span>
+      </td>
+
+      {/* Category */}
+      <td className="iv-c-cat">
+        <span className="iv-celltag" title={cm.label}>
+          {cm.icon && <Ic k={cm.icon} size={12} />}
+          <span className="iv-celltag__t">{cm.label}</span>
+        </span>
+      </td>
+
+      {/* Impact — the 3-bar logo + label (same visual as the detail header) */}
+      <td className="iv-c-impact">
+        <span className="iv-celltag" title={`${im.label} impact`}>
+          <ImpactBars impact={it.impact} />
+          <span className="iv-celltag__t">{im.label}</span>
+        </span>
+      </td>
+
+      {/* Product — a dedicated column; unbound initiatives read "Unknown product" */}
+      <td className="iv-c-prod">
+        {it.product_name ? (
+          <span className="iv-celltag" title={it.product_name}>
+            <span
+              className="iv-pdot"
+              style={{
+                background: colorFor(it.product_id || it.product_name),
+              }}
+            />
+            <span className="iv-celltag__t">{it.product_name}</span>
+          </span>
+        ) : (
+          <span className="faint">Unknown product</span>
+        )}
       </td>
 
       {/* Phase — ladder motif (done/current segments) + mono stage label */}
@@ -1808,9 +1871,11 @@ function LRow({
         </div>
       </td>
 
-      {/* Signals */}
-      <td className="td-right td-num muted">
-        {(it.signals ?? 0).toLocaleString()}
+      {/* Signals — same count the detail page shows (signals_total || signals); left-aligned so the
+          header label and the number line up (the old td-right header was overridden to the left by the
+          table's base thead rule, leaving them misaligned). */}
+      <td className="iv-c-sig td-num muted">
+        {(it.signals_total || it.signals || 0).toLocaleString()}
       </td>
 
       {/* Confidence — number then bar */}
@@ -2412,7 +2477,9 @@ function DetailHeader({ it, members, onBack, onGoToTab, onReassignOwner }) {
           </button>
           <div className="iv-dstat">
             <span className="iv-dstat-l">Confidence</span>
-            <span className="iv-dstat-v iv-dstat-v--accent">{conf.toFixed(2)}</span>
+            <span className="iv-dstat-v iv-dstat-v--accent">
+              {it.confidence_pct ? conf.toFixed(2) : "—"}
+            </span>
           </div>
           <div className="iv-dstat">
             <span className="iv-dstat-l">Phase</span>
@@ -2500,18 +2567,13 @@ function IdentifyTab({ data, onOpenCluster }) {
   const [phase, setPhase] = useState("pre");
   const [kind, setKind] = useState("solution");
   const openInData = (c) => {
-    window.dispatchEvent(
-      new CustomEvent("atmos-open-data-filter", {
-        detail: {
-          tab: "signal",
-          nodeIds: c.signal_ids || [],
-          integrations: (c.source_mix || [])
-            .map((m) => m.integration)
-            .filter(Boolean),
-          title: c.title || "Signal cluster",
-        },
-      }),
-    );
+    // node_ids is the exact, complete member set — do NOT also AND an integration filter (a member with a
+    // null/other integration would be silently dropped now that DataPage honors the integrations key).
+    openDataFilter({
+      tab: "signal",
+      nodeIds: kgSignalIds(c.signal_ids || []),
+      title: c.title || "Signal cluster",
+    });
   };
   const sourceMix = data.source_mix || [];
   const sourceCount = sourceMix.length;
@@ -2531,6 +2593,12 @@ function IdentifyTab({ data, onOpenCluster }) {
   // keep stats counts; display ALL clusters (no filter tab)
   const solutionClusters = clusters.filter((c) => c.kind !== "statement");
   const statementClusters = clusters.filter((c) => c.kind === "statement");
+
+  // ── SIGNAL SUMMARY tiles → Data deep-links (exact backing signal ids per tile) ──
+  const capturedFilter = { nodeIds: allSignalIds(data), title: "Captured signals" };
+  const clustersFilter = { nodeIds: clusterNodeIds(clusters), title: "Clustered signals" };
+  const validateFilter = { nodeIds: clusterNodeIds(solutionClusters), title: "Signals → Validate" };
+  const statementsFilter = { nodeIds: clusterNodeIds(statementClusters), title: "Statement signals" };
 
   return (
     <div className="iv-idgrid">
@@ -2738,21 +2806,21 @@ function IdentifyTab({ data, onOpenCluster }) {
         <section className="iv-idrail-card">
           <span className="iv-id-eyebrow2">SIGNAL SUMMARY</span>
           <div className="iv-idstats-grid">
-            <div className="iv-idstat-cell">
+            <div className={`iv-idstat-cell ${hasDataFilter(capturedFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(capturedFilter)}>
               <span className="iv-idstat-cell-l">Captured</span>
               <span className="iv-idstat-cell-v">{total.toLocaleString()}</span>
             </div>
-            <div className="iv-idstat-cell">
+            <div className={`iv-idstat-cell ${hasDataFilter(clustersFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(clustersFilter)}>
               <span className="iv-idstat-cell-l">Clusters</span>
               <span className="iv-idstat-cell-v">{clusters.length}</span>
             </div>
-            <div className="iv-idstat-cell">
+            <div className={`iv-idstat-cell ${hasDataFilter(validateFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(validateFilter)}>
               <span className="iv-idstat-cell-l">→ Validate</span>
               <span className="iv-idstat-cell-v">
                 {solutionClusters.length}
               </span>
             </div>
-            <div className="iv-idstat-cell">
+            <div className={`iv-idstat-cell ${hasDataFilter(statementsFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(statementsFilter)}>
               <span className="iv-idstat-cell-l">Statements</span>
               <span className="iv-idstat-cell-v">
                 {statementClusters.length}
@@ -3316,6 +3384,19 @@ function OverviewTab({ data, members, onGoToTab }) {
   // events from TC
   const totalSignals = data.signals_total || data.signals || 0;
 
+  // ── Clickable → Data deep-links: map each number to its EXACT backing KG signal ids ──
+  const allSig = allSignalIds(data);                            // union of cluster signal_ids (fallback: signals_list)
+  const eventIds = kgSignalIds(data.event_signal_ids || []);    // the measured-event scope
+  const internalFilter = { nodeIds: allSig, title: "Internal signals" };
+  const eventsFilter = { nodeIds: eventIds, title: "Events measured" };
+  const signalsFilter = { nodeIds: allSig, title: "All signals" };
+  // jump-to-pane (non-Data) affordance for the intra-initiative counts
+  const navProps = (tab) => ({
+    role: "button", tabIndex: 0, style: { cursor: "pointer" },
+    onClick: () => onGoToTab(tab),
+    onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onGoToTab(tab); } },
+  });
+
   // gauge helper (simple arc)
   const Gauge = ({ pct, size = 120 }) => {
     const p = Math.max(0, Math.min(100, pct || 0));
@@ -3361,13 +3442,13 @@ function OverviewTab({ data, members, onGoToTab }) {
       {/* ── KPI row (evidence volume + stage) ── */}
       <div className="iv-ov-kpis">
         {tcI > 0 && (
-          <div className="iv-ov-kpi">
+          <div className={`iv-ov-kpi ${hasDataFilter(internalFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(internalFilter)}>
             <span className="iv-ov-kpi-l">Internal signals</span>
             <span className="iv-ov-kpi-v">{tcI.toLocaleString()}</span>
           </div>
         )}
         {tcE > 0 && (
-          <div className="iv-ov-kpi">
+          <div className={`iv-ov-kpi ${hasDataFilter(eventsFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(eventsFilter)}>
             <span className="iv-ov-kpi-l">Events measured</span>
             <span className="iv-ov-kpi-v">{tcE.toLocaleString()}</span>
           </div>
@@ -3488,19 +3569,19 @@ function OverviewTab({ data, members, onGoToTab }) {
             <div className="iv-ov-rail-group">
               <span className="iv-eyebrow">THE FLOW SO FAR</span>
               <div className="iv-ov-stats">
-                <div className="iv-ov-stat">
+                <div className={`iv-ov-stat ${hasDataFilter(signalsFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(signalsFilter)}>
                   <span className="iv-ov-stat-l">Signals <Ic k="arrowR" size={10} /></span>
                   <span className="iv-ov-stat-v">{totalSignals.toLocaleString()}</span>
                 </div>
-                <div className="iv-ov-stat">
+                <div className="iv-ov-stat" {...navProps("Validate")}>
                   <span className="iv-ov-stat-l">Hypotheses <Ic k="arrowR" size={10} /></span>
                   <span className="iv-ov-stat-v">{hypotheses.length}</span>
                 </div>
-                <div className="iv-ov-stat">
+                <div className="iv-ov-stat" {...navProps("Validate")}>
                   <span className="iv-ov-stat-l">Correlations <Ic k="arrowR" size={10} /></span>
                   <span className="iv-ov-stat-v">{correlations.length}</span>
                 </div>
-                <div className="iv-ov-stat">
+                <div className="iv-ov-stat" {...navProps("Decide")}>
                   <span className="iv-ov-stat-l">Solutions <Ic k="arrowR" size={10} /></span>
                   <span className="iv-ov-stat-v">{solutions.length}</span>
                 </div>

@@ -60,9 +60,11 @@
 .cw-meter-prow { border-radius: var(--r-sm); }
 .cw-meter-phead { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: var(--r-sm); text-align: left; }
 .cw-meter-phead:hover { background: var(--hover); }
-.cw-meter-pname { flex: 1; font-size: var(--t-xs); font-weight: 600; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cw-meter-pscope { font-size: 10px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
-.cw-meter-ptok { font-size: var(--t-2xs); color: var(--accent); font-variant-numeric: tabular-nums; }
+/* name takes the FULL remaining width (min-width:0 lets it ellipsize inside the flex row); the
+   scope + token meta are flex:none so they pin right instead of floating and starving the name. */
+.cw-meter-pname { flex: 1 1 auto; min-width: 0; font-size: var(--t-xs); font-weight: 600; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cw-meter-pscope { flex: none; font-size: 10px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.cw-meter-ptok { flex: none; font-size: var(--t-2xs); color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cw-meter-ptext {
   margin: 2px 4px 8px; padding: 10px; border-radius: var(--r-sm);
   background: var(--bg); border: 1px solid var(--hairline);

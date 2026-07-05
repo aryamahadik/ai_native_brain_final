@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import { useRef, useEffect, useState, useMemo, useCallback, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
@@ -134,8 +134,9 @@ function SourcesPanel({ sources, onClose }) {
   // Rendering into <body> makes the panel truly viewport-fixed, so the header + ✕ are always visible.
   return createPortal(
     <aside ref={ref} className="split__rail split__rail--wide" role="dialog" aria-label="Sources"
-      style={{ position: 'fixed', top: topOffset, right: 0, bottom: 0, zIndex: 80, background: 'var(--ground)' }}>
-      <div className="rail-top">
+      style={{ position: 'fixed', top: topOffset, right: 0, bottom: 0, zIndex: 80, background: 'var(--ground)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {/* header is pinned (flex:none) so the Sources title + close ✕ stay fixed while the list scrolls below */}
+      <div className="rail-top" style={{ flex: 'none' }}>
         <span className="row gap2">
           <span className="eyebrow">Sources</span>
           <span className="chip chip--mono">{sources.length}</span>
@@ -144,7 +145,7 @@ function SourcesPanel({ sources, onClose }) {
           <Icon name="x" size={15} />
         </IconButton>
       </div>
-      <div className="col gap2" style={{ padding: '10px 14px 24px', overflowY: 'auto' }}>
+      <div className="col gap2" style={{ padding: '10px 14px 24px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
         {sources.map((s, i) => (
           <a key={`${s.url || s.domain}-${i}`} href={s.url} target="_blank" rel="noopener noreferrer" className="tres"
             style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
@@ -247,9 +248,9 @@ function UserBubble({ m, onEdit, canEdit }) {
 // renders the reason/skill rail muted (.tstep--reason).
 const LIVE_KIND = {
   route:          { icon: 'share',   tool: 'router' },
-  reason:         { icon: 'spark',   tool: 'reasoning', soft: true },
-  think:          { icon: 'spark',   tool: 'reasoning', soft: true },
-  // data lookup
+  reason:         { icon: 'ai',      tool: 'reasoning', soft: true },   // AI sparkle = the model thinking
+  think:          { icon: 'ai',      tool: 'reasoning', soft: true },
+  // data lookup (their connected records/events)
   scope:          { icon: 'filter',  tool: '_understand' },
   lk_understand:  { icon: 'filter',  tool: '_understand' },
   search:         { icon: 'search',  tool: 'search_records' },
@@ -259,62 +260,88 @@ const LIVE_KIND = {
   classify:       { icon: 'chart',   tool: 'classify' },
   breakdown:      { icon: 'chart',   tool: 'breakdown' },
   retrieve:       { icon: 'search',  tool: 'search_records' },
-  sample:         { icon: 'search',  tool: 'sample' },
-  // web
+  sample:         { icon: 'eye',     tool: 'sample' },                  // peek at real records
+  distinct_field_values: { icon: 'db', tool: 'distinct_values' },
+  field_index:    { icon: 'db',      tool: 'field_index' },
+  // web  — search = magnifier, sources found = globe, read a page = document
   web_query:      { icon: 'search',  tool: 'web_search' },
-  web_sources:    { icon: 'layers',  tool: 'sources' },
+  web_sources:    { icon: 'globe',   tool: 'sources' },
   web_read:       { icon: 'file',    tool: 'read_page' },
   web_factcheck:  { icon: 'check',   tool: 'fact_check' },
   // deep research
-  deep_plan:      { icon: 'layers',  tool: 'plan' },
-  deep_finding:   { icon: 'spark',   tool: 'finding' },
+  deep_plan:      { icon: 'target',  tool: 'plan' },
+  deep_finding:   { icon: 'star',    tool: 'finding' },
   deep_round:     { icon: 'search',  tool: 'research_wave' },
-  deep_reflect:   { icon: 'check',   tool: 'lead_review' },
+  deep_reflect:   { icon: 'eye',     tool: 'lead_review' },
   // code analysis
   code_search:    { icon: 'search',  tool: 'grep' },
   code_find:      { icon: 'search',  tool: 'glob' },
   code_read:      { icon: 'file',    tool: 'read' },
   code_outline:   { icon: 'grid',    tool: 'outline' },
-  code_list:      { icon: 'layers',  tool: 'list_dir' },
-  code_bash:      { icon: 'db',      tool: 'run_bash' },
-  code_clone:     { icon: 'upload',  tool: 'clone_repo' },
-  code_trace:     { icon: 'share',   tool: 'trace' },
+  code_list:      { icon: 'grid',    tool: 'list_dir' },
+  code_bash:      { icon: 'bolt',    tool: 'run_bash' },                // execute a command
+  code_clone:     { icon: 'copy',    tool: 'clone_repo' },              // clone = copy a repo
+  code_trace:     { icon: 'share',   tool: 'trace' },                   // call graph
   code_semantic:  { icon: 'star',    tool: 'codebase_search' },
   // agent / kg tools
   agent:          { icon: 'bolt',    tool: 'tool_call' },
   tool:           { icon: 'bolt',    tool: 'tool_call' },
   kg_count:       { icon: 'chart',   tool: 'kg_count' },
   kg_breakdown:   { icon: 'chart',   tool: 'kg_breakdown' },
-  kg_sample:      { icon: 'search',  tool: 'kg_sample' },
-  graph:          { icon: 'layers',  tool: 'sources' },
+  kg_sample:      { icon: 'eye',     tool: 'kg_sample' },
+  kg_classify:    { icon: 'chart',   tool: 'kg_classify' },
+  kg_search_records: { icon: 'search', tool: 'kg_search_records' },
+  kg_who_is:      { icon: 'users',   tool: 'kg_who_is' },               // a person lookup
+  data_lookup:    { icon: 'db',      tool: 'data_lookup' },
+  graph:          { icon: 'node',    tool: 'knowledge_graph' },         // KG / investigation / platform
   funnel:         { icon: 'chart',   tool: 'funnel' },
   list:           { icon: 'chart',   tool: 'count' },
+  platform_lookup:{ icon: 'grid',    tool: 'platform_lookup' },
   // scrape
   scrape_search:  { icon: 'search',  tool: 'web_scrape_search' },
-  scrape_target:  { icon: 'file',    tool: 'target' },
-  scrape_confirm: { icon: 'globe',   tool: 'confirm_gate' },
+  scrape_target:  { icon: 'target',  tool: 'target' },
+  scrape_confirm: { icon: 'check',   tool: 'confirm_gate' },
   // memory / skill / file / widget / elicit / selfcheck / error
-  memory_recall:  { icon: 'refresh', tool: 'memory_search' },
-  memory_search:  { icon: 'refresh', tool: 'memory_search' },
+  memory_recall:  { icon: 'archive', tool: 'memory_search' },           // memory = archive/store
+  memory_search:  { icon: 'archive', tool: 'memory_search' },
   memory_write:   { icon: 'archive', tool: 'memory_write' },
   file_ocr:       { icon: 'file',    tool: 'ocr_extract' },
-  widget:         { icon: 'grid',    tool: 'show_widget' },
+  widget:         { icon: 'chart',   tool: 'show_widget' },             // a dashboard/chart
   elicit:         { icon: 'help',    tool: 'ask_user_input' },
-  skill:          { icon: 'file',    tool: 'read_skill', soft: true },
-  selfcheck:      { icon: 'refresh', tool: 'self_verify', soft: true },
+  skill:          { icon: 'star',    tool: 'read_skill', soft: true },  // a playbook
+  selfcheck:      { icon: 'check',   tool: 'self_verify', soft: true },
   error:          { icon: 'flag',    tool: 'tool_error' },
 };
 function kindIconFallback(s) {
   const t = (s.title || '').toLowerCase();
-  if (/read|reading|page|source/.test(t)) return 'file';
-  if (/graph|connect|loading|knowledge/.test(t)) return 'share';
-  if (/scop|scan|select|filter|funnel/.test(t)) return 'filter';
-  if (/count|break|retriev|tally|total/.test(t)) return 'chart';
-  if (/search|plan|tool|look|integration|composed/.test(t)) return 'search';
+  if (/read|reading|page|open|file|doc/.test(t)) return 'file';
+  if (/web|url|site|source|link|search the web/.test(t)) return 'globe';
+  if (/graph|knowledge|entity|node|connect/.test(t)) return 'node';
+  if (/who is|person|people|teammate|user/.test(t)) return 'users';
+  if (/memory|recall|remember/.test(t)) return 'archive';
+  if (/scop|scan|select|filter|funnel|narrow/.test(t)) return 'filter';
+  if (/count|break|tally|total|number|chart|dashboard|metric/.test(t)) return 'chart';
+  if (/plan|angle|step/.test(t)) return 'target';
+  if (/search|find|look|grep|retriev|integration/.test(t)) return 'search';
+  if (/think|reason|consider/.test(t)) return 'ai';
   return 'dots';
 }
+// RJR investigation stages carry their OWN semantic icon slug (em.stage(…, icon, …)) → map to a real icon
+// so each stage row reads distinctly (decompose=share, jury=gavel/check, hypothesize=lightbulb, …).
+const INV_ICON = {
+  clock: 'clock', brain: 'ai', database: 'db', split: 'share', target: 'target', lightbulb: 'star',
+  network: 'node', 'share-nodes': 'node', gavel: 'check', 'magnifying-glass': 'search', 'bar-chart': 'chart',
+  ruler: 'chart', calculator: 'chart', 'scale-balanced': 'chart', 'file-pen': 'edit', 'file-lines': 'file',
+  compass: 'target', 'compass-expand': 'target', users: 'users', 'user-group': 'users', check: 'check',
+  'circle-check': 'check', flag: 'flag', 'triangle-exclamation': 'flag', star: 'star', search: 'search',
+};
 function liveKind(s) {
   const k = s.kind || '';
+  // a step can carry an explicit semantic icon slug (RJR investigation stages) → prefer it so distinct
+  // stages get distinct icons instead of every 'graph' step sharing one.
+  if (s.icon && INV_ICON[s.icon]) {
+    return { icon: INV_ICON[s.icon], tool: (LIVE_KIND[k] && LIVE_KIND[k].tool) || 'investigate' };
+  }
   return LIVE_KIND[k] || { icon: kindIconFallback(s), tool: (k || 'step').toLowerCase() };
 }
 
@@ -388,15 +415,17 @@ function deriveOut(s) {
   const k = s.kind || '';
   if (s.state === 'err' && (s.detail || s.error)) return { type: 'err', msg: s.detail || s.error, note: s.note };
   if ((k === 'web_sources' || k === 'web_query') && (s.sources || []).length) {
-    return { type: 'results', items: s.sources.slice(0, 8).map((r) => ({ title: r.title || r.domain, dom: r.domain, url: r.url, favicon: r.favicon })) };
+    return { type: 'results', items: s.sources.slice(0, 5).map((r) => ({ title: r.title || r.domain, dom: r.domain, url: r.url, favicon: r.favicon })), more: Math.max(0, (s.sources || []).length - 5) };
   }
   if (k === 'scrape_search' && (s.sources || []).length) {
     return { type: 'candidates', items: s.sources.slice(0, 8).map((r) => ({ title: r.title || r.domain, dom: r.domain, url: r.url, favicon: r.favicon })) };
   }
   // web_read carries the STEP LABEL in `title` ("Reading github.com") and the real PAGE TITLE in `detail`
   // (matching SourcesPanel). Gate on `detail`; the backend intentionally omits a body quote.
-  if (k === 'web_read' && (s.url || s.domain) && s.detail) {
-    return { type: 'page', dom: s.domain, favicon: s.favicon, title: s.detail || s.domain, quote: s.quote || '' };
+  if (k === 'web_read' && (s.url || s.domain)) {
+    // clean title: the page's real title if present (not a raw URL), else the domain — never dump the URL
+    const t = (s.detail && s.detail !== s.url && !/^https?:\/\//i.test(s.detail)) ? s.detail : (s.domain || 'page');
+    return { type: 'page', dom: s.domain || '', favicon: s.favicon, url: s.url || '', title: t };
   }
   if ((k === 'code_search' || k === 'code_semantic') && Array.isArray(s.hits) && s.hits.length) {
     return { type: 'matches', items: s.hits.slice(0, 8).map((h) => ({ file: `${h.file}:${h.line}`, snip: h.text })) };
@@ -442,10 +471,24 @@ const RoHead = ({ icon, label }) => (
 function OutBox({ o }) {
   if (!o) return null;
   switch (o.type) {
-    case 'results': case 'candidates':
+    case 'results':
+      // Clean CLICKABLE source card (Claude web-search style): one bordered box, each source a clickable
+      // ROW with favicon + page title + domain. Capped, with a "+N more" footer.
+      return (
+        <div className="ro ro-srcs">
+          {o.items.map((r, i) => (
+            <a key={i} className="ro-src" href={r.url} target="_blank" rel="noopener noreferrer">
+              <Favicon src={r.favicon} domain={r.dom} />
+              <span className="ro-src__t">{r.title}</span>
+              {r.title !== r.dom ? <span className="ro-src__u">{r.dom}</span> : null}
+            </a>
+          ))}
+          {o.more ? <div className="ro-src__more">+{o.more} more source{o.more === 1 ? '' : 's'}</div> : null}
+        </div>
+      );
+    case 'candidates':
       return (
         <div className="ro ro-results">
-          {o.type === 'results' && o.label ? <RoHead icon="search" label={o.label} /> : null}
           {o.items.map((r, i) => (
             <a key={i} className="ro-result" href={r.url} target="_blank" rel="noopener noreferrer">
               <Favicon src={r.favicon} domain={r.dom} />
@@ -455,11 +498,13 @@ function OutBox({ o }) {
         </div>
       );
     case 'page':
+      // a single CLEAN clickable card for a read page: favicon · page title · domain (matches the source card)
       return (
-        <div className="ro ro-page">
-          <div className="ro-page__h"><Favicon src={o.favicon} domain={o.dom} />{o.title || o.dom}<span className="ro-page__u">{o.dom}</span></div>
-          {o.quote ? <p className="ro-page__q">“{o.quote}”</p> : null}
-        </div>
+        <a className="ro ro-page" href={o.url || undefined} target={o.url ? '_blank' : undefined} rel="noopener noreferrer">
+          <Favicon src={o.favicon} domain={o.dom} />
+          <span className="ro-page__t">{o.title || o.dom}</span>
+          {o.dom && o.title !== o.dom ? <span className="ro-page__u">{o.dom}</span> : null}
+        </a>
       );
     case 'filters':
       return <div className="ro ro-filters">{o.items.map((f, i) => <span key={i} className="ro-filter"><b>{f.k}</b>{f.v}</span>)}</div>;
@@ -535,9 +580,8 @@ function StepRow({ s, running }) {
   // don't double-render a detail that already became a badge or an OutBox
   const detail = (out || badges.length) ? null : (s.detail || s.d);
   const ms = s.ms != null ? s.ms : (typeof s.t === 'number' && s.t < 1000 ? s.t * 1000 : null);
-  const srcs = s.kind === 'web_sources' && (s.sources || []).length
-    ? s.sources.slice(0, 6).map((r) => ({ dom: r.domain, favicon: r.favicon }))
-    : (s.kind === 'web_read' && s.domain ? [{ dom: s.domain, favicon: s.favicon }] : null);
+  // web sources + read PAGES are rendered by their OutBox cards ('results' / 'page') — never the bare
+  // tsrcs strip (that was the DUPLICATE domain list on both web_sources AND web_read).
   // a soft reason row shows the reasoning prose as its title (italic via CSS), no tool/ms chrome
   if (kd.soft && s.kind !== 'skill' && s.kind !== 'selfcheck') {
     return (
@@ -562,7 +606,6 @@ function StepRow({ s, running }) {
           <span className="tstep__ms">{ms ? `${(ms / 1000).toFixed(1)}s` : ''}</span>
         </div>
         {detail ? <div className="tstep__detail">{inlineBold(detail)}</div> : null}
-        {srcs ? <div className="tsrcs">{srcs.map((r, i) => <span key={i} className="tsrc"><Favicon src={r.favicon} domain={r.dom} />{r.dom}</span>)}</div> : null}
         {(s.choices || []).map((g, gi) => <div key={gi} className="tchoices">{g.map((c, ci) => <span key={ci} className={`tchoice${c.sel ? ' tchoice--sel' : ''}`}>{c.label}</span>)}</div>)}
         {s.widget ? (
           <div className="twidget">
@@ -597,12 +640,33 @@ function buildSteps(m) {
       if (it.kind === 'think') { const t = (it.text || '').trim(); if (t) steps.push({ kind: 'reason', title: t }); }
       else if (it.kind === 'step' && it.step) steps.push(it.step);
     }
-    return steps;
+    return coalesceSteps(steps);
   }
   for (const s of (m.lookupSteps || [])) steps.push(s);
   const reasonTxt = (m.reasoning || '').trim();
   if (reasonTxt) steps.push({ kind: 'reason', title: reasonTxt });
-  return steps;
+  return coalesceSteps(steps);
+}
+
+// Collapse redundant/noisy rows so the timeline reads cleanly (Perplexity/Claude-Code style):
+//  • a `web_query` row is redundant once its `web_sources` (same query) arrives — the sources row already
+//    shows the query + a compact source strip, so drop the bare query row → ONE row per search.
+//  • collapse a run of consecutive identical `reason` bursts (a verbose model re-narrating the same
+//    framing each round) into one, so the thinking doesn't stack into a wall.
+function coalesceSteps(steps) {
+  const srcQ = new Set(steps.filter((s) => s.kind === 'web_sources').map((s) => (s.query || s.title || '').trim()));
+  const out = [];
+  for (const s of steps) {
+    if (s.kind === 'web_query' && srcQ.has((s.query || s.title || '').trim())) continue;   // its sources row covers it
+    const prev = out[out.length - 1];
+    if (s.kind === 'reason' && prev && prev.kind === 'reason') {
+      const a = (prev.title || '').trim().slice(0, 60).toLowerCase();
+      const b = (s.title || '').trim().slice(0, 60).toLowerCase();
+      if (a && a === b) continue;                                    // exact repeat opener → skip the dup
+    }
+    out.push(s);
+  }
+  return out;
 }
 
 // The boxless reasoning timeline — settled: "Reasoned across N steps" + "X.Xs · N STEPS" (collapsible);
@@ -680,6 +744,8 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
   const cur = CHAT_MODELS.find((m) => m.id === model) || CHAT_MODELS[0];
   const primaryModels = CHAT_MODELS.filter((m) => m.primary);
   const moreModels = CHAT_MODELS.filter((m) => !m.primary);
+  // ALL models in ONE list (GPT-style) — primary first, then the rest; no "More models" side-flyout.
+  const allModels = [...primaryModels, ...moreModels];
   // THINKING capability for the selected model (from server meta) → which controls to show + the
   // EFFECTIVE state (the user's choice, or the model's default when un-set/null).
   const caps = (models || []).find((x) => x.id === model)?.thinking
@@ -706,43 +772,49 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
         className={`menu__item cw-mdl-item${on ? ' menu__item--on' : ''}`}
         onClick={() => { onChange(m.id); setOpen(false); setFly(null); }}
       >
-        <span className="cw-mdl-txt">
-          <span className="cw-mdl-name">{m.label}</span>
-          {m.desc ? <span className="cw-mdl-desc">{m.desc}</span> : null}
-        </span>
+        <span className="cw-mdl-name">{m.label}</span>
+        {m.desc ? <span className="cw-mdl-desc">{m.desc}</span> : null}
         {c ? <span className="cw-mdl-ctx mono">{fmtTokens(c)} ctx</span> : null}
         <span className="cw-mdl-ck">{on ? <Icon name="check" size={14} /> : null}</span>
       </button>
     );
   };
+  // NOTE: .composer__model is STATIC on purpose — so the model menu anchors to .composer__box (opens
+  // ABOVE the whole bar), not to this small trigger wrapper (which put the menu ON TOP of the bar).
   return (
-    <div className="composer__model" ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="btn btn--ghost btn--sm cw-mdl-trigger" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
+    <div className="composer__model" ref={ref} style={{ position: 'static' }}>
+      {/* ONE unified trigger box: model name · subtle divider · thinking state · chevron — no separate
+          bordered chip (that read as two overlapping boxes with too many borders). */}
+      <button type="button" className="cw-mdl-trigger" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
         <span className="cw-mdl-cur">{cur.label}</span>
-        {/* show the model's THINKING state here (level / on / off / always) — dynamic per model. */}
-        <span className="chip chip--mono">{chipLabel}</span>
+        <span className="cw-mdl-tsep" aria-hidden="true" />
+        {/* the model's THINKING state (level / on / off / always) — dynamic per model, plain mono text. */}
+        <span className="cw-mdl-think mono">{chipLabel}</span>
         <Icon name="chevDown" size={12} />
       </button>
       {open && (
-        <div className="menu cw-mdl-menu" role="listbox" style={{ position: 'absolute', bottom: '100%', right: 0, marginBottom: 6, width: 288, zIndex: 40 }}>
-          {/* primary models (GPT-OSS · GLM) shown up top */}
-          {primaryModels.map(renderModelItem)}
-          <div className="menu__sep" />
-
+        <div className="menu cw-mdl-menu" role="listbox" style={{ position: 'absolute', bottom: '100%', left: 0, right: 0, marginBottom: 6, zIndex: 40 }}>
+          {/* ALL models in ONE scrollable list (GPT-style) — no primary/more split, no side flyout. */}
+          <div className="cw-mdl-list">
+            {allModels.map(renderModelItem)}
+          </div>
+          <div className="cw-mdl-foot">
           {/* THINKING — dynamic per the SELECTED model's real capability (from server meta):
                · graded levels (gpt-oss/gemini) → an Effort flyout (+ on/off toggle if the model allows off)
                · binary (kimi/glm/minimax)      → a single on/off toggle row
                · always-on (step)               → a static "Always on" row (no control) */}
           {(caps.levels || []).length > 0 ? (
-            <div style={{ position: 'relative' }}>
+            <div>
               <button type="button" className="menu__item" aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
                 <span>Thinking effort</span><span className="grow" />
                 <span className="mono faint">{caps.can_off && !effOn ? 'Off' : levelLabel(effLevel)}</span>
-                <Icon name="chevRight" size={13} />
+                <Icon name={fly === 'effort' ? 'chevDown' : 'chevRight'} size={13} />
               </button>
+              {/* effort options expand INLINE below the row (not a side-flyout — that mis-positioned on a
+                  full-width menu / "opened a little down"). */}
               {fly === 'effort' && (
-                <div ref={flyRef} className="menu" role="menu" style={{ position: 'absolute', top: flyShift, [flyLeft ? 'right' : 'left']: '100%', marginLeft: flyLeft ? 0 : 6, marginRight: flyLeft ? 6 : 0, minWidth: 240, zIndex: 41 }}>
-                  <div className="faint" style={{ padding: '8px 10px', fontSize: 'var(--t-2xs)' }}>Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
+                <div className="cw-mdl-effort" role="menu">
+                  <div className="faint" style={{ padding: '2px 9px 6px', fontSize: 'var(--t-2xs)' }}>Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
                   {levelOpts.map((e) => (
                     <button key={e.id} type="button" role="menuitemradio" aria-checked={effOn && effLevel === e.id}
                       className="menu__item" onClick={() => { pickLevel(e.id); setFly(null); setOpen(false); }}>
@@ -753,7 +825,6 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
                       {effOn && effLevel === e.id && <Icon name="check" size={13} />}
                     </button>
                   ))}
-                  <div className="menu__sep" />
                   {caps.can_off ? (
                     <div className="row between" style={{ padding: '7px 9px' }}>
                       <span className="col">
@@ -787,20 +858,6 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
               <span>Thinking</span><span className="grow" /><span className="faint">Always on</span>
             </div>
           )}
-
-          <div className="menu__sep" />
-
-          {/* More models — opens a flyout to the RIGHT with the rest of the models. */}
-          <div style={{ position: 'relative' }}>
-            <button type="button" className="menu__item" aria-haspopup="menu" aria-expanded={fly === 'models'} onClick={() => setFly((f) => (f === 'models' ? null : 'models'))}>
-              <span>More models</span><span className="grow" />
-              <Icon name="chevRight" size={13} />
-            </button>
-            {fly === 'models' && (
-              <div ref={flyRef} className="menu" role="menu" style={{ position: 'absolute', top: flyShift, [flyLeft ? 'right' : 'left']: '100%', marginLeft: flyLeft ? 0 : 6, marginRight: flyLeft ? 6 : 0, minWidth: 260, maxHeight: 320, overflowY: 'auto', zIndex: 41 }}>
-                {moreModels.map(renderModelItem)}
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -1249,45 +1306,108 @@ function SlashMenu({ items, active, onPick }) {
   );
 }
 
+// ChatGPT-style colored tool logos — inline SVG so each carries its own brand color like GPT's
+// plus-menu icons (neutral paperclip · blue globe · blue telescope · colored marks).
+const LOGOS = {
+  attach: (
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+      <path d="M17.8 9.3l-7.7 7.7a3 3 0 0 1-4.3-4.3l8-8a1.9 1.9 0 0 1 2.7 2.7l-8 8a.8.8 0 0 1-1.1-1.1l7.2-7.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  web: (
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.4" stroke="#4a8bf0" strokeWidth="1.5" />
+      <path d="M3.6 12h16.8M12 3.6c2.6 2.4 2.6 14.4 0 16.8M12 3.6c-2.6 2.4-2.6 14.4 0 16.8" stroke="#4a8bf0" strokeWidth="1.3" />
+    </svg>
+  ),
+  research: (
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+      <path d="M3.8 14.4l8.6-3.9 1.7 3.8-8.6 3.9z" fill="#4a8bf0" />
+      <path d="M12.9 10l3.4-1.5 1.4 3.2-3.4 1.5z" fill="#3877dd" />
+      <path d="M6.6 17.2l1.6 3.4M9.6 16l1.4 4.6" stroke="#4a8bf0" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  ),
+  investigate: (
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+      <circle cx="10.5" cy="10.5" r="6" stroke="#6a5cff" strokeWidth="1.6" />
+      <circle cx="10.5" cy="10.5" r="2.3" fill="#6a5cff" />
+      <path d="m15 15 4.4 4.4" stroke="#6a5cff" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  ),
+  data: (
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+      <path d="M5 20V13M10 20V5M15 20v-8M20 20V8" stroke="#12a594" strokeWidth="1.9" strokeLinecap="round" />
+    </svg>
+  ),
+  scrape: (
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+      <circle cx="6" cy="7" r="2.1" stroke="#9b5cf0" strokeWidth="1.5" />
+      <circle cx="18" cy="7" r="2.1" stroke="#9b5cf0" strokeWidth="1.5" />
+      <circle cx="12" cy="17" r="2.1" stroke="#9b5cf0" strokeWidth="1.5" />
+      <path d="M7.7 8.7l3 6.6M16.3 8.7l-3 6.6M8 7h8" stroke="#9b5cf0" strokeWidth="1.4" />
+    </svg>
+  ),
+};
+
 // "+" tools dropdown in the composer (Attach file · lanes · Deep research · AI Web scraping). All tools
 // live IN the menu; the SELECTED one renders as a pill at the bottom of the bar (see ToolChip below).
 function PlusMenu({ deepResearch, setDeepResearch, scrape, setScrape, forceLane, setForceLane, onAttach, disabled }) {
   const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
   const ref = useRef(null);
+  const searchRef = useRef(null);
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) { setQ(''); return undefined; }
     const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const onEsc = (e) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onEsc);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onEsc); };
   }, [open]);
-  const Item = ({ icon, label, on, onClick }) => (
-    <button type="button" role="menuitem" className={`menu__item${on ? ' menu__item--on' : ''}`} onClick={onClick}>
-      <Icon name={icon} size={15} />
-      <span className="menu__item-t">{label}</span>
-      {on ? <Icon name="check" size={14} /> : null}
-    </button>
-  );
   // ONE tool at a time: picking a lane clears deep/scrape (and re-clicking the active lane turns it off);
   // turning on deep/scrape clears the forced lane. So at most one of the five is ever active.
-  const pickLane = (lane) => { setForceLane((c) => (c === lane ? null : lane)); setDeepResearch(false); setScrape(false); };
-  const toggleDeep = () => setDeepResearch((v) => { const nv = !v; if (nv) { setForceLane(null); setScrape(false); } return nv; });
-  const toggleScrape = () => setScrape((v) => { const nv = !v; if (nv) { setForceLane(null); setDeepResearch(false); } return nv; });
+  // every tool selection CLOSES the menu (GPT behavior) — pick a lane / toggle deep / toggle scrape.
+  const pickLane = (lane) => { setForceLane((c) => (c === lane ? null : lane)); setDeepResearch(false); setScrape(false); setOpen(false); };
+  const toggleDeep = () => { setDeepResearch((v) => { const nv = !v; if (nv) { setForceLane(null); setScrape(false); } return nv; }); setOpen(false); };
+  const toggleScrape = () => { setScrape((v) => { const nv = !v; if (nv) { setForceLane(null); setDeepResearch(false); } return nv; }); setOpen(false); };
+  // tool catalog (data-driven so the bottom search can filter it, ChatGPT-style). `grp` groups rows so
+  // separators only show when NOT searching.
+  const tools = [
+    { grp: 0, logo: LOGOS.attach, label: 'Attach file', desc: 'Upload from computer', on: false, run: () => { onAttach(); setOpen(false); } },
+    { grp: 1, logo: LOGOS.investigate, label: 'Investigation', desc: 'Deep root-cause over your data', on: forceLane === 'investigation', run: () => pickLane('investigation') },
+    { grp: 1, logo: LOGOS.data, label: 'Data lookup', desc: 'Pull a number or slice', on: forceLane === 'lookup', run: () => pickLane('lookup') },
+    { grp: 1, logo: LOGOS.web, label: 'Web search', desc: 'Find real-time news & info', on: forceLane === 'web', run: () => pickLane('web') },
+    { grp: 2, logo: LOGOS.research, label: 'Deep research', desc: 'Get a detailed report', on: deepResearch, run: toggleDeep },
+    { grp: 2, logo: LOGOS.scrape, label: 'AI Web scraping', desc: 'Scrape sites for live data', on: scrape, run: toggleScrape },
+  ];
+  const norm = q.trim().toLowerCase();
+  const shown = tools.filter((t) => !norm || t.label.toLowerCase().includes(norm) || t.desc.toLowerCase().includes(norm));
+  // ChatGPT-style row: icon · bold label · inline muted description, active tools get a trailing check.
+  const Row = (t, i) => (
+    <Fragment key={t.label}>
+      {!norm && i > 0 && t.grp !== shown[i - 1].grp ? <div className="menu__sep" /> : null}
+      <button type="button" role="menuitem" className={`menu__item cw-tool-item${t.on ? ' menu__item--on' : ''}`} onClick={t.run}>
+        <span className="cw-tool-ic">{t.logo}</span>
+        <span className="cw-tool-label">{t.label}</span>
+        <span className="cw-tool-desc">{t.desc}</span>
+        <span className="cw-tool-ck">{t.on ? <Icon name="check" size={14} /> : null}</span>
+      </button>
+    </Fragment>
+  );
   return (
-    <div style={{ position: 'relative' }} ref={ref}>
+    <div className="cw-plus-wrap" ref={ref}>
       <IconButton size="sm" variant="ghost" onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled} aria-label="Add files and tools" title="Add files and tools">
         <Icon name="plus" size={16} />
       </IconButton>
       {open && (
-        <div className="menu" role="menu" style={{ position: 'absolute', bottom: '100%', left: 0, marginBottom: 6, minWidth: 220, zIndex: 40 }}>
-          <Item label="Attach file" on={false} onClick={() => { onAttach(); setOpen(false); }} icon="upload" />
-          <div className="menu__sep" />
-          {/* Pick a lane past the auto-router (one at a time). Use when the router mis-picks. */}
-          <Item label="Investigation" on={forceLane === 'investigation'} onClick={() => pickLane('investigation')} icon="target" />
-          <Item label="Data lookup" on={forceLane === 'lookup'} onClick={() => pickLane('lookup')} icon="chart" />
-          <Item label="Web search" on={forceLane === 'web'} onClick={() => pickLane('web')} icon="globe" />
-          <div className="menu__sep" />
-          <Item label="Deep research" on={deepResearch} onClick={toggleDeep} icon="target" />
-          <Item label="AI Web scraping" on={scrape} onClick={toggleScrape} icon="node" />
+        <div className="menu cw-plus-menu" role="menu" style={{ position: 'absolute', left: 0, right: 0, bottom: '100%', marginBottom: 8, zIndex: 40 }}>
+          <div className="cw-plus-list">
+            {shown.length ? shown.map(Row) : <div className="cw-plus-empty">No matching tools</div>}
+          </div>
+          <div className="cw-plus-search">
+            <Icon name="search" size={15} />
+            <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type to search plugins, files &amp; skills" aria-label="Search tools" />
+          </div>
         </div>
       )}
     </div>
@@ -1326,7 +1446,7 @@ function RailSection({ title, chip, children }) {
   );
 }
 
-function ContextRail({ onCollapse, onAsk }) {
+function ContextRail({ onAsk }) {
   const [sources, setSources] = useState(null);   // real connected integrations, or null while loading
   useEffect(() => {
     let live = true;
@@ -1342,11 +1462,9 @@ function ContextRail({ onCollapse, onAsk }) {
   const list = sources || [];
   return (
     <aside className="split__rail" id="chatrail" aria-label="Context">
+      {/* single open/close control lives in the chat topbar (the panelRight toggle) — no duplicate in-rail button */}
       <div className="rail-top">
         <span className="eyebrow">Context</span>
-        <IconButton size="sm" variant="ghost" title="Collapse panel" aria-label="Collapse panel" onClick={onCollapse}>
-          <Icon name="chevRight" size={15} />
-        </IconButton>
       </div>
 
       <RailSection title="Connected sources" chip={<span className="chip chip--mono">{list.length}</span>}>
@@ -1378,6 +1496,23 @@ function ContextRail({ onCollapse, onAsk }) {
         ))}
       </RailSection>
     </aside>
+  );
+}
+
+// North-star tracking metric surfaced by an in-loop deep_investigate — a compact card under the answer.
+function TrackingMetricCard({ metric }) {
+  if (!metric) return null;
+  const val = metric.value_display || (metric.value != null ? String(metric.value) : '');
+  return (
+    <div className="cw-metric">
+      <div className="cw-metric__eyebrow">North-star metric</div>
+      <div className="cw-metric__row">
+        <span className="cw-metric__name">{metric.name || 'Tracking metric'}</span>
+        {val ? <span className="cw-metric__val">{val}</span> : null}
+      </div>
+      {metric.definition ? <div className="cw-metric__def">{metric.definition}</div> : null}
+      {metric.formula ? <div className="cw-metric__formula">{metric.formula}</div> : null}
+    </div>
   );
 }
 
@@ -1539,7 +1674,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
     && (lastMsg.elicit.questions || []).length && !lastMsg.elicit.answered && !lastMsg.streaming)
     ? lastMsg : null;
   const composerEl = (
-    <div className="chat__composer">
+    <div className={`chat__composer${home ? ' chat__composer--home' : ''}`}>
       {activeElicit && (
         <div className="composer" style={{ marginBottom: 10 }}>
           <ElicitCard elicit={activeElicit.elicit} busy={busy} spent={false}
@@ -1660,7 +1795,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       </div>
 
       {home ? (
-        <div className="chat__scroll" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div className="chat__scroll chat__scroll--home" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div className="chat__col" style={{ width: '100%' }}>
             <div style={{ marginBottom: 18 }}>
               <h1 className="h1" suppressHydrationWarning>
@@ -1718,7 +1853,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                 return (
                   <div key={m.id} className="msg msg--ai">
                     <Trace live={!!m.streaming} ms={m.thinkMs || secs * 1000} liveLabel="Investigating…" tag="Investigation">
-                      {m.reasoning ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginBottom: 8 }}>{m.reasoning}</div> : null}
+                      {m.reasoning ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginBottom: 8, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{m.reasoning}</div> : null}
                       <RjrTimeline stages={m.stages || []} live={!!m.streaming} />
                       {!m.streaming && m.result ? <RjrDetails result={m.result} /> : null}
                     </Trace>
@@ -1785,6 +1920,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                       ))}
                     </div>
                   ) : null}
+                  {/* north-star metric from an in-loop deep_investigate — a compact card under the answer */}
+                  {m.trackingMetric ? <TrackingMetricCard metric={m.trackingMetric} /> : null}
                   {/* the LIVE (last, unanswered) elicit is docked ABOVE the composer (Claude-Code style);
                       an ANSWERED one is recorded by the user's reply message, so it's not echoed here. Only
                       an ABANDONED question (a non-last turn that was never answered) shows inline as history. */}
@@ -1812,7 +1949,6 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         Collapse is driven by the `.chat.rail-collapsed .split__rail` rule; asking prefills the composer. */}
     {onToggleRail ? (
       <ContextRail
-        onCollapse={onToggleRail}
         onAsk={(q) => { setDraft(q); requestAnimationFrame(() => taRef.current?.focus()); }} />
     ) : null}
     </>

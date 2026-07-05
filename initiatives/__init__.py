@@ -12,6 +12,7 @@ from .store import (  # noqa: F401
     get_initiative,
     find_by_thread,
     update_initiative,
+    set_effective_confidence,
     refresh_identify,
     set_report,
     get_report,

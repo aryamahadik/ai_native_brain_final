@@ -19,8 +19,21 @@ import { useState, useRef } from 'react';
 import { lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, EmptyState, Icon, DrailCard, DrailSection } from '@/components/atmos-ui';
+import { DataLink, hasDataFilter } from './dataLink';
 
 const xs = { fontSize: 'var(--t-xs)' };
+
+// A metric side (numerator/denominator) → its Data filter. The metric carries a breakdown RECIPE
+// (integration + field dim + values + window), not signal ids, and /api/data has no field-value/window
+// filter — so the honest drill is the source INTEGRATION('s) records. The scope banner shows the real count.
+function metricSideFilter(side, metric, label) {
+  if (!side) return {};
+  const integ = (side.recipe && side.recipe.integration) || side.integration;
+  const integs = integ ? [integ] : ((metric && metric.scope_integrations) || []);
+  const filter = { title: label };
+  if (integs.length) filter.integrations = integs.filter(Boolean);
+  return filter;
+}
 
 // suitability / confidence / status → neutral ink tones (orange reserved for the hero + primary CTA)
 const SUIT = {
@@ -97,26 +110,42 @@ function MathCard({ metric }) {
       <div style={{ margin: '10px 0' }}><code className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>{metric.formula}</code></div>
 
       <div className="kpis" style={{ marginTop: 4 }}>
-        <div className="kpi">
-          <span className="kpi__l">Numerator</span>
-          <span className="kpi__v">{metric.numerator?.count}</span>
-          <div className="faint" style={xs}>{(metric.numerator?.events || []).join(' + ')}</div>
-          <Receipt side={metric.numerator} />
-        </div>
-        {metric.denominator ? (
-          <div className="kpi">
-            <span className="kpi__l">Denominator</span>
-            <span className="kpi__v">{metric.denominator?.count}</span>
-            <div className="faint" style={xs}>{(metric.denominator?.events || []).join(' + ')}</div>
-            <Receipt side={metric.denominator} />
-          </div>
-        ) : (
-          <div className="kpi">
-            <span className="kpi__l">Type</span>
-            <span className="kpi__v">count</span>
-            <div className="faint" style={xs}>a volume metric (no denominator)</div>
-          </div>
-        )}
+        {(() => {
+          const numFilter = metricSideFilter(metric.numerator, metric, `${metric.metric_name} · numerator`);
+          const denFilter = metricSideFilter(metric.denominator, metric, `${metric.metric_name} · denominator`);
+          return (
+            <>
+              <div className="kpi">
+                <span className="kpi__l">Numerator</span>
+                <span className="kpi__v">
+                  {hasDataFilter(numFilter)
+                    ? <DataLink filter={numFilter} className="iv-datalink--num">{metric.numerator?.count}</DataLink>
+                    : metric.numerator?.count}
+                </span>
+                <div className="faint" style={xs}>{(metric.numerator?.events || []).join(' + ')}</div>
+                <Receipt side={metric.numerator} />
+              </div>
+              {metric.denominator ? (
+                <div className="kpi">
+                  <span className="kpi__l">Denominator</span>
+                  <span className="kpi__v">
+                    {hasDataFilter(denFilter)
+                      ? <DataLink filter={denFilter} className="iv-datalink--num">{metric.denominator?.count}</DataLink>
+                      : metric.denominator?.count}
+                  </span>
+                  <div className="faint" style={xs}>{(metric.denominator?.events || []).join(' + ')}</div>
+                  <Receipt side={metric.denominator} />
+                </div>
+              ) : (
+                <div className="kpi">
+                  <span className="kpi__l">Type</span>
+                  <span className="kpi__v">count</span>
+                  <div className="faint" style={xs}>a volume metric (no denominator)</div>
+                </div>
+              )}
+            </>
+          );
+        })()}
       </div>
 
       {metric.derivation_reasoning && (

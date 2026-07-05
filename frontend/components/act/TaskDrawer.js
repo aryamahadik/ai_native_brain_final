@@ -40,6 +40,7 @@ import {
 } from './util';
 import { Icon, useMenu, useDatePicker } from '@/components/atmos-ui';
 import CreateTaskModal from './CreateTaskModal';
+import { openDataFilter, kgSignalIds } from '@/components/initiatives/dataLink';
 
 /* legal transitions per flow+status (the target statuses reachable from here). */
 const LEGAL = {
@@ -1012,6 +1013,14 @@ function ErrorCard({ c, t, onChanged }) {
       {(c.matched_keys || []).length > 0 && <div className="dev-err__sig">why: {(c.matched_keys || []).join(', ')}</div>}
       <div className="dev-err__foot">
         {c.permalink && <a className="dev-err__lnk" href={c.permalink} target="_blank" rel="noreferrer"><Ic k="link" size={11} />View in Sentry</a>}
+        {kgSignalIds(c.signal_ids || []).length > 0 && (
+          <button
+            type="button"
+            className="dev-err__lnk"
+            style={{ background: 'none', border: 0, cursor: 'pointer', font: 'inherit' }}
+            onClick={() => openDataFilter({ nodeIds: kgSignalIds(c.signal_ids || []), title: `Sentry · ${c.title || c.culprit || 'error'}` })}
+          ><Ic k="link" size={11} />View in Data</button>
+        )}
         {c.already_filed
           ? <span className="dev-err__filed"><Ic k="check" size={11} />Bug filed</span>
           : c.tier === 'medium' && <button className="btn btn--sm btn--danger" disabled={busy} onClick={file}><Ic k="bug" size={11} />{busy ? 'Filing…' : 'File as bug'}</button>}

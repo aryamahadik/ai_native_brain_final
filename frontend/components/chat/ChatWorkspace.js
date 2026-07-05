@@ -183,12 +183,13 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
       if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
       // restore a chat turn's thinking (route decision + reasoning + lookup operation timeline) so the dropdown is preserved
-      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.flow || inv.widgets || inv.elicit || inv.citations || inv.isCodeTurn)) {
+      if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.flow || inv.widgets || inv.elicit || inv.citations || inv.trackingMetric || inv.isCodeTurn)) {
         return { ...base, reasoning: inv.reasoning || '', routeThought: inv.routeThought || '',
                  lookupSteps: inv.lookupSteps || undefined, thinkMs: inv.thinkMs,
                  flow: inv.flow || undefined,                        // restore the interleaved think/step flow
                  widgets: inv.widgets || undefined, elicit: inv.elicit || undefined,
                  citations: inv.citations || undefined,
+                 trackingMetric: inv.trackingMetric || undefined,      // restore the in-loop deep_investigate metric
                  isCodeTurn: inv.isCodeTurn || undefined };            // restore the code-turn label flag
       }
       return base;
@@ -418,6 +419,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     let accWidgets = [];       // model-authored dashboards (upsert by id) — persisted on done
     let accElicit = null;      // the elicitation payload (full replace; single-use)
     let accCitations = null;   // ordered web citation set ([n] → lean source chips) — persisted on done
+    let accMetric = null;      // north-star tracking metric from an in-loop deep_investigate — persisted on done
     // LATENCY (render): the answer streams token-by-token; patching state on EVERY delta re-rendered the
     // whole thread tree and re-parsed the growing markdown each token (O(n^2) — felt janky/slow on long
     // answers). Coalesce token flushes to ONE animation frame: the text stays live but React reconciles
@@ -494,6 +496,11 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         patchMsg(tid, aMsg.id, (m) => ({ ...m, elicit: accElicit }));
       },
       // ordered web citation set ([n] → lean inline source chips) — full replace, not a thinking event
+      onMetric: (metric) => {   // deep_investigate ran inside the agent loop → its north-star metric card
+        if (!metric) return;
+        accMetric = metric;
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, trackingMetric: metric }));
+      },
       onCitations: (c) => {
         accCitations = Array.isArray(c) ? c : null;
         patchMsg(tid, aMsg.id, (m) => ({ ...m, citations: accCitations }));
@@ -552,13 +559,14 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       // Capture the DB row id onto each message so edit/regenerate can delete the exact rows later.
       const ures = await addMessage(tid, 'user', bodyText, null, attMeta.length ? attMeta : null);
       if (ures?.id) patchMsg(tid, userMsg.id, (m) => ({ ...m, dbId: ures.id }));
-      if (acc.trim() || accReasoning || accRouteThought || accSteps.length || accFlow.length || accWidgets.length || accElicit || accCitations || aMsg.isCodeTurn) {
-        const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit || accCitations || aMsg.isCodeTurn)
+      if (acc.trim() || accReasoning || accRouteThought || accSteps.length || accFlow.length || accWidgets.length || accElicit || accCitations || accMetric || aMsg.isCodeTurn) {
+        const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit || accCitations || accMetric || aMsg.isCodeTurn)
           ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
               lookupSteps: accSteps.length ? accSteps : undefined, thinkMs,
               flow: accFlow.length ? accFlow : undefined,            // interleaved think/step order (code turns)
               widgets: accWidgets.length ? accWidgets : undefined, elicit: accElicit || undefined,
               citations: accCitations || undefined,                  // lean inline source chips
+              trackingMetric: accMetric || undefined,                // in-loop deep_investigate north-star metric
               isCodeTurn: aMsg.isCodeTurn || undefined }             // persist the code-turn label flag
           : null;
         const ares = await addMessage(tid, 'assistant', acc, render);

@@ -28,9 +28,26 @@ import {
   EmptyState,
   Skeleton,
 } from "@/components/atmos-ui";
+import { dataLinkProps, hasDataFilter, allSignalIds, kgSignalIds } from "./dataLink";
 
 const xs = { fontSize: "var(--t-xs)" };
 const BAND = { high: "var(--success)", medium: "var(--warn)", low: "var(--text-3)" };
+
+// A confidence factor → its exact backing Data filter. The backend now stamps node_ids on the
+// signal-backed factors; older initiatives fall back to the initiative's full scoped signal set.
+const _FACTOR_FALLBACK = new Set(["evidence_volume", "internal_corroboration", "graph_connectivity"]);
+function factorFilter(f, data) {
+  if (!f) return {};
+  let nodeIds = kgSignalIds(f.node_ids || []);
+  if (!nodeIds.length && _FACTOR_FALLBACK.has(f.key)) nodeIds = allSignalIds(data);
+  const filter = { title: f.label };
+  if (nodeIds.length) filter.nodeIds = nodeIds;
+  else if (f.key === "source_diversity") {
+    const integs = (f.integrations || []).map((x) => (x && (x.slug || x)) || "").filter(Boolean);
+    if (integs.length) filter.integrations = integs;
+  }
+  return filter;   // grounding_strength / outcome_signal resolve to no browsable set → stays inert
+}
 const STATUS_BADGE = {
   likely: { label: "Likely", color: "var(--success)" },
   possible: { label: "Possible", color: "var(--warn)" },
@@ -267,13 +284,19 @@ function ConfGauge({ value, color, base, boost, threshold }) {
 }
 
 // ── FactorBar — one confidence factor row (app3 rlink + .bar treatment) ─────────
-function FactorBar({ label, score, max }) {
+function FactorBar({ label, score, max, filter }) {
   const pct = max ? Math.round((score / max) * 100) : 0;
   // low bars must use a VISIBLE colour — var(--fill-2) is the .bar TRACK colour, so a low-score fill
   // was invisible (the "bar not filled from inside" bug). Grey (--text-3) contrasts the track.
   const fill = pct >= 70 ? "var(--accent)" : pct >= 40 ? "var(--warn)" : "var(--text-3)";
+  const clickable = hasDataFilter(filter);
+  const linkProps = clickable ? dataLinkProps(filter, { title: `View ${label} signals in the Data section` }) : {};
   return (
-    <div className="rlink" style={{ margin: "9px -4px 0", padding: "5px 4px" }}>
+    <div
+      className={`rlink ${clickable ? "iv-datalink" : ""}`}
+      style={{ margin: "9px -4px 0", padding: "5px 4px" }}
+      {...linkProps}
+    >
       <div className="row between" style={{ fontSize: "var(--t-xs)", color: "var(--text-2)", marginBottom: 3 }}>
         <span title={FACTOR_INFO[label] || label}>{label}</span>
         <span className="mono">
@@ -975,6 +998,7 @@ function HypDetail({
   validate,
   intro,
   iid,
+  data,
   onBack,
   onHypsUpdate,
 }) {
@@ -1190,7 +1214,7 @@ function HypDetail({
                 <span className="eyebrow">CONFIDENCE FACTORS</span>
                 <div>
                   {factors.map((f, i) => (
-                    <FactorBar key={i} label={f.label} score={f.score} max={f.max} />
+                    <FactorBar key={i} label={f.label} score={f.score} max={f.max} filter={factorFilter(f, data)} />
                   ))}
                 </div>
               </div>
@@ -1200,14 +1224,25 @@ function HypDetail({
             <div className="drail__card">
               <span className="eyebrow">EVIDENCE</span>
               <div className="statgrid">
-                <div className="col gap1 lstat">
-                  <span className="metric__label">INVEST · SUPPORT</span>
-                  <span className="metric__value" style={{ fontSize: 20 }}>{invSup}</span>
-                </div>
-                <div className="col gap1 lstat">
-                  <span className="metric__label">INVEST · AGAINST</span>
-                  <span className="metric__value" style={{ fontSize: 20 }}>{invCtr}</span>
-                </div>
+                {(() => {
+                  // INVEST evidence rows carry a resolved KG node_id (investigation subgraph/fact refs) →
+                  // clickable to Data. LIVE evidence rows are captured `if_…` signals (not in the KG) → inert.
+                  const invForFilter = { nodeIds: kgSignalIds(invFor.map((i) => i && i.node_id)), title: `${h.human_id || "Hypothesis"} · supporting evidence` };
+                  const invAgainstFilter = { nodeIds: kgSignalIds(invAgainst.map((i) => i && i.node_id)), title: `${h.human_id || "Hypothesis"} · counter-evidence` };
+                  const sc = hasDataFilter(invForFilter), ac = hasDataFilter(invAgainstFilter);
+                  return (
+                    <>
+                      <div className={`col gap1 lstat ${sc ? "iv-datalink" : ""}`} {...(sc ? dataLinkProps(invForFilter) : {})}>
+                        <span className="metric__label">INVEST · SUPPORT</span>
+                        <span className="metric__value" style={{ fontSize: 20 }}>{invSup}</span>
+                      </div>
+                      <div className={`col gap1 lstat ${ac ? "iv-datalink" : ""}`} {...(ac ? dataLinkProps(invAgainstFilter) : {})}>
+                        <span className="metric__label">INVEST · AGAINST</span>
+                        <span className="metric__value" style={{ fontSize: 20 }}>{invCtr}</span>
+                      </div>
+                    </>
+                  );
+                })()}
                 <div className="col gap1 lstat">
                   <span className="metric__label">LIVE · SUPPORT</span>
                   <span className="metric__value" style={{ fontSize: 20 }}>{supporting.length}</span>
@@ -1319,6 +1354,7 @@ export default function HypothesesView({ iid, data }) {
           validate={validate}
           intro={intro}
           iid={iid}
+          data={data}
           onBack={() => setHypDetail(null)}
           onHypsUpdate={(fresh) => {
             if (fresh && fresh.hypotheses) setHypsData(fresh);

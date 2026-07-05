@@ -15,7 +15,7 @@ export default function AttachmentRow({ file = {}, tag, className = '', onClick,
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text-strong)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{file.name || children}</div>
       </div>
-      {tag && <span className="mono faint" style={{ fontSize: 'var(--t-2xs)' }}>{tag}</span>}
+      {tag && <span className="mono faint" style={{ fontSize: 'var(--t-2xs)', flex: 'none', whiteSpace: 'nowrap' }}>{tag}</span>}
     </div>
   );
 }

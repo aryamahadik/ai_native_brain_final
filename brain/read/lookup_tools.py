@@ -355,6 +355,48 @@ def multi_integration_search(kg, *, keywords=None, semantic_query=None, field_fi
             "integration_counts": {g["integration"]: g["count"] for g in groups}}
 
 
+def multi_source_search(kg, *, specs=None, total_limit=None):
+    """PER-SOURCE dynamic lookup: run ONE search_records PER spec, each with its OWN integration, filters,
+    stream, sort and LIMIT — so 'top 5 jira + top 3 zendesk' is a SINGLE call with INDEPENDENT depths per
+    tool (the gap the single-scalar `per_integration` of multi_integration_search can't express). Pure
+    SQL/keyword retrieval — NO embedder (semantic_query is never honored here; hot-path embedding lock)."""
+    specs = specs or []
+    groups, merged = [], []
+    for sp in specs:
+        if not isinstance(sp, dict):
+            continue
+        ix = sp.get("integration") or sp.get("tool")
+        if not ix:
+            continue
+        try:
+            lim = int(sp.get("limit") or config.LOOKUP_PER_INTEGRATION)
+        except Exception:
+            lim = config.LOOKUP_PER_INTEGRATION
+        r = search_records(
+            kg,
+            integrations=[ix],
+            keywords=sp.get("keywords"),
+            semantic_query=None,                     # hot-path embedding lock — keyword/field SQL only
+            field_filters=sp.get("field_filters"),
+            stream=sp.get("stream"),
+            since=sp.get("since"), until=sp.get("until"),
+            sort=(sp.get("sort") or "latest"),
+            limit=lim,
+        )
+        ix_norm = _norm1(kg, ix) or ix
+        groups.append({"integration": ix_norm, "count": r["total"],
+                       "returned": len(r["records"]), "limit": lim, "records": r["records"]})
+        merged.extend(r["records"])
+    if total_limit:
+        try:
+            merged = merged[:int(total_limit)]
+        except Exception:
+            pass
+    return {"groups": groups, "merged": merged,
+            "grand_total": sum(g["count"] for g in groups),
+            "per_source": {g["integration"]: g["count"] for g in groups}}
+
+
 def get_record(kg, signal_id):
     """Full detail for one record (everything in _record + full structured_fields, facts,
     mentioned entities). Mirrors the /api/graph/node payload so the frontend panel works."""

@@ -144,9 +144,10 @@ def _esc(s):
 
 
 def _like_escape(s):
-    # Escape the LIKE wildcards (% and _) and the escape char itself so a caller-supplied value is
-    # matched LITERALLY when bound as a parameter. Pair with `... LIKE :p ESCAPE '\\'` in the SQL.
-    return str(s).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    # ArcadeDB's SQL parser REJECTS a `LIKE … ESCAPE '\'` clause (HTTP 500 — verified live), so we can't
+    # backslash-escape wildcards. Instead STRIP the LIKE wildcards (% and _) and any backslash from the
+    # caller value, so a stray one can't act as a wildcard and no ESCAPE clause is needed.
+    return str(s).replace("%", "").replace("_", "").replace("\\", "")
 
 
 def _pair_like(key, val):
@@ -282,13 +283,13 @@ def topics(text, top_n=8):
     lim = int(top_n)
     rows = arcade.query(
         "SELECT node_id, node_type, label, properties FROM kg_nodes "
-        f"WHERE (node_type='topic' OR node_type='umbrella') AND label.toLowerCase() LIKE :t ESCAPE '\\' LIMIT {lim}",
+        f"WHERE (node_type='topic' OR node_type='umbrella') AND label.toLowerCase() LIKE :t LIMIT {lim}",
         {"t": "%" + _like_escape(t) + "%"})
     if not rows:
         words = [w for w in re.findall(r"[a-z0-9]{4,}", t)][:4]
         if words:
             params = {f"w{i}": "%" + _like_escape(w) + "%" for i, w in enumerate(words)}
-            ors = " OR ".join(f"label.toLowerCase() LIKE :w{i} ESCAPE '\\'" for i in range(len(words)))
+            ors = " OR ".join(f"label.toLowerCase() LIKE :w{i}" for i in range(len(words)))
             rows = arcade.query("SELECT node_id, node_type, label, properties FROM kg_nodes "
                                 f"WHERE (node_type='topic' OR node_type='umbrella') AND ({ors}) LIMIT {lim}", params)
     return {"ok": True, "tool": "topics", "rows": [{"id": r.get("node_id"), "type": r.get("node_type"),

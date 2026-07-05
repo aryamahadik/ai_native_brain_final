@@ -277,11 +277,16 @@ function buildComponents(theme, highlight, cites) {
 // removing them is safe; it mirrors the backend's _strip_tool_markup for the rare fragment that slips
 // through live streaming before the loop's mid-stream detector catches it.
 function stripLeak(t) {
-  if (!t || (!t.includes(']<]') && !/<tool_call>/i.test(t))) return t || '';
+  if (!t || (!t.includes(']<]') && !/<tool_call>/i.test(t) && !t.includes('【'))) return t || '';
   return t
     .replace(/\]<\]\w+\[>\[/g, '')                      // ]<]minimax[>[ separator artifact
     .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')  // a complete leaked tool-call block
     .replace(/<tool_call>[\s\S]*$/i, '')                // an unclosed (still-streaming) leaked block
+    // leaked NATIVE citation-annotation glyphs (Nemotron/browser-tool style 【web_search†L1-L4】) — the
+    // model is told to cite as a plain [n]; any 【…】 marker is never legitimate prose, so strip it so it
+    // never renders as ugly literal text (belt-and-suspenders on top of the [n] prompt contract).
+    .replace(/【[^】]*†[^】]*】/g, '')   // 【…†…】 annotation form
+    .replace(/【[^】]*】/g, '')                    // any other 【…】 form
     .trimEnd();
 }
 

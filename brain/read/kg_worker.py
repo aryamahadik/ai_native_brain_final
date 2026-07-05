@@ -22,11 +22,31 @@ numbers). `steps` = timeline events the server relays into the chat UI. `receipt
 receipt for audit. Every number comes from the EXISTING tools verbatim — zero new analytics here.
 """
 import atexit
+import hashlib
 import hmac
 import json
 import os
+import pathlib
 import signal
 import threading
+
+
+def _code_sig():
+    """A cheap fingerprint of this worker's own source + its direct tool deps (mtime+size, no content read).
+    Surfaced in /health so the SERVER can detect a STALE worker — one still running OLD code after a code
+    edit (the worker is a long-lived subprocess that does NOT hot-reload) — and force a respawn."""
+    parts = []
+    here = pathlib.Path(__file__).resolve().parent
+    for f in ("kg_worker.py", "evidence_tools.py", "lookup_tools.py"):
+        try:
+            st = (here / f).stat()
+            parts.append(f"{f}:{int(st.st_mtime)}:{st.st_size}")
+        except Exception:
+            parts.append(f"{f}:0")
+    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:12]
+
+
+CODE_SIG = _code_sig()
 
 _PIDFILE = os.path.expanduser("~/.cache/atmos_kg/kg_worker.pid")
 # The workspace KG database this worker is bound to (BRAIN_DB; defaults to atmos_kg). Surfaced in
@@ -265,6 +285,28 @@ def _h_multi_search(args):
     return "\n".join(lines), steps, counts, _records_table(merged)
 
 
+def _h_data_lookup(args):
+    """PER-SOURCE dynamic lookup: one search PER spec, each with its OWN integration/filters/limit/sort —
+    so 'top 5 jira + top 3 zendesk' is ONE call with independent depths. Pure SQL/keyword, NO embedder."""
+    specs = args.get("specs") or []
+    r = lookup_tools.multi_source_search(KG, specs=specs, total_limit=args.get("total_limit"))
+    groups = r.get("groups", [])
+    grand = r.get("grand_total", 0)
+    lines = [f"{len(groups)} source(s) — grand total {grand} matching:"]
+    for g in groups:
+        lines.append(f"  {g['integration']}: {g['count']} match, showing top {g.get('returned', 0)}"
+                     + (f" (limit {g['limit']})" if g.get('limit') else ""))
+    for g in groups:
+        if g.get("records"):
+            lines.append(f"— {g['integration']} —")
+            lines += [_rec_line(x) for x in g["records"]]
+    steps = [{"kind": "graph", "title": "Per-source lookup",
+              "detail": ", ".join(f"{g['integration']}×{g.get('returned', 0)}" for g in groups) or "no sources"}]
+    receipt = {"per_source": r.get("per_source"), "grand_total": grand,
+               "specs": [{"integration": g["integration"], "limit": g.get("limit")} for g in groups]}
+    return "\n".join(lines), steps, receipt, _records_table(r.get("merged", [])[:50])
+
+
 def _h_who_is(args):
     """Resolve a PERSON (or company/service) IN THE WORKSPACE to their KG entity and return the REAL
     work items connected to them — the records they're assigned_to / reported_by / own / are mentioned
@@ -274,18 +316,20 @@ def _h_who_is(args):
     name = (args.get("name") or args.get("entity") or args.get("person") or "").strip()
     if not name:
         return "who_is needs a `name`.", [{"kind": "tool", "title": "who_is", "detail": "missing name"}], None, None
-    # Bind caller values as query parameters (no f-string interpolation). LIKE wildcards are escaped so
-    # the name is matched literally; ESCAPE declares the escape char to ArcadeDB.
-    like = "%" + name.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    # Bind caller values as query parameters (no f-string interpolation). ArcadeDB's SQL parser REJECTS a
+    # `LIKE … ESCAPE '\'` clause (HTTP 500 "token recognition error at ''\'") — verified live — so we do NOT
+    # use ESCAPE. Instead we STRIP the LIKE wildcards (%/_) from the name (real names never contain them) so
+    # a stray one can't act as a wildcard, then wrap in %…% for a contains-match.
+    like = "%" + name.lower().replace("%", "").replace("_", "").replace("\\", "") + "%"
     ents = arcade.query(
         "SELECT node_id, label, entity_type FROM kg_nodes WHERE node_type='entity' "
-        "AND label.toLowerCase() LIKE :name ESCAPE '\\' ORDER BY entity_type LIMIT 6", {"name": like})
+        "AND label.toLowerCase() LIKE :name ORDER BY entity_type LIMIT 6", {"name": like})
     person = next((e for e in ents if e.get("entity_type") == "person"), None) or (ents[0] if ents else None)
     if not person:
-        msg = (f"No entity named '{name}' exists in the knowledge graph — they are not a person/company in "
-               f"the connected workspace. Do NOT fabricate their work; tell the user there's no record of "
-               f"them (and that this isn't a public-web identity lookup).")
-        return msg, [{"kind": "search", "title": "Looking up person", "detail": f"'{name}' — not found"}], \
+        msg = (f"No entity named '{name}' exists in the connected workspace knowledge graph — not a known "
+               f"teammate/company/service here. Do NOT fabricate their work. If the user likely meant a "
+               f"PUBLIC / EXTERNAL person, your next step is web_search('{name}').")
+        return msg, [{"kind": "search", "title": "Looking up person", "detail": f"'{name}' — not in workspace"}], \
             {"name": name, "found": False}, None
     edges = arcade.query(
         "SELECT predicate, source_signal_id FROM kg_edges "
@@ -309,10 +353,26 @@ def _h_who_is(args):
                 continue
             rows.append({"rel": pred_by.get(s["signal_id"], "linked"),
                          "src": f"{s.get('integration')}/{s.get('stream')}", "text": txt})
-    lines = [f"PERSON '{person['label']}' (entity_type={person.get('entity_type')}) — connected in the KG to "
-             f"{len(rows)} content-bearing work item(s), scoped by assigned_to/reported_by/owns/mentions "
-             f"edges (what they ACTUALLY work on, not a keyword match). Reason over these to answer:"]
-    for r in rows[:30]:
+    # HUB GUARD: an entity connected to a large, topically-scattered set of items (>= HUB_ITEMS) is almost
+    # always a frequent-mention or the workspace OWNER — NOT a meaningful person-IDENTITY match. Say so, so
+    # the model doesn't present a pile of tickets as "who is X" and instead web_searches for a real identity
+    # (esp. for an external 'who is <name> <place>' question).
+    _HUB_ITEMS = 15
+    _is_hub = len(rows) >= _HUB_ITEMS
+    if _is_hub:
+        lines = [f"'{person['label']}' matches a KG entity that is connected to {len(rows)} loosely-related "
+                 f"work items across MANY topics — this looks like a frequent mention or the workspace "
+                 f"OWNER's own name, NOT a clear person identity. This does NOT tell you WHO they are. If the "
+                 f"user is asking who a specific (likely EXTERNAL) person is, web_search their name instead. "
+                 f"Do NOT dump these tickets as a 'who is' answer. A few examples of the mentions:"]
+        _cap = 5
+    else:
+        lines = [f"PERSON '{person['label']}' (entity_type={person.get('entity_type')}) — connected in the KG "
+                 f"to {len(rows)} content-bearing work item(s) via assigned_to/reported_by/owns/mentions edges. "
+                 f"For 'who is', give a BRIEF who-they-are; only list items if the user asked what they're "
+                 f"working ON. Items:"]
+        _cap = 8
+    for r in rows[:_cap]:
         lines.append(f"  • [{r['src']}] ({r['rel']}) {r['text'][:140]}")
     if not rows:
         lines.append("  (entity exists but has no content-bearing connected work items.)")
@@ -334,6 +394,7 @@ _HANDLERS = {
     "distinct_field_values": _h_distinct,
     "kg_search_records": _h_search_records,
     "kg_multi_search": _h_multi_search,
+    "data_lookup": _h_data_lookup,
     "kg_who_is": _h_who_is,
 }
 
@@ -349,7 +410,8 @@ def _make_app():
         if not _auth_ok(request):
             return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
         # `db` lets the server verify this worker is bound to the workspace KG it expects.
-        return {"ok": KG is not None, "sig": SIG, "embed_ready": EMBED_READY, "db": _DB_NAME}
+        return {"ok": KG is not None, "sig": SIG, "embed_ready": EMBED_READY, "db": _DB_NAME,
+                "code_sig": CODE_SIG}                 # server compares → respawns a stale worker on mismatch
 
     # SYNC endpoint (not async): FastAPI runs it in a threadpool, so the blocking KG/arcade work +
     # the threading.Lock here serialize tool calls WITHOUT blocking the event loop (an async def
@@ -379,8 +441,12 @@ def _make_app():
             return {"ok": True, "result": result, "steps": steps, "receipt": receipt,
                     "data": data, "error": None}
         except Exception as e:                # a tool error must return cleanly, never 500 the loop
+            # ALWAYS surface a visible step for the FAILED attempt so a crashing tool isn't INVISIBLE in
+            # the timeline (the user couldn't see kg_who_is being tried when it 500'd on the SQL bug).
             return {"ok": False, "result": f"{name} failed: {type(e).__name__}: {str(e)[:200]}",
-                    "steps": [], "receipt": None, "data": None, "error": str(e)[:300]}
+                    "steps": [{"kind": "graph", "title": name, "state": "err",
+                               "detail": f"error: {type(e).__name__}"}],
+                    "receipt": None, "data": None, "error": str(e)[:300]}
 
     # ── /embed — batch text → L2-normalized EmbeddingGemma vectors (same 768-d space as the KG).
     # Reused by the codebase semantic index (brain/code/index.py) so the chat server (.venv, no torch)

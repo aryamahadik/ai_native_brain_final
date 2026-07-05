@@ -6,6 +6,7 @@ import { getSolutions, getHypotheses, selectSolution, removeSolution, removeSolu
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
+import { dataLinkProps, hasDataFilter, kgSignalIds } from './dataLink';
 
 // ── data colours (kept as tokens — the worth scale + relation carry meaning) ──
 const WORTH = {
@@ -399,6 +400,15 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelec
     || null;
   const hyp = alignedHyp || anchoredHypothesis(initiative);
 
+  // Solution evidence → Data deep-link. Attachments/members are a MIX of KG signal ids and captured
+  // `if_…` file ids; kgSignalIds keeps only the browsable KG ones (else the stat stays inert).
+  const solSignalIds = kgSignalIds([
+    ...atts.map((a) => a && a.signal_id),
+    ...atts.flatMap((a) => (a && a.members ? a.members.map((m) => m && m.signal_id) : [])),
+  ]);
+  const solFilter = { nodeIds: solSignalIds, title: `${sol.human_id || 'Solution'} · evidence` };
+  const solClickable = hasDataFilter(solFilter);
+
   return (
     <div className="fade-in">
       <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} style={{ marginBottom: 14, paddingLeft: 6 }}>All solutions</Button>
@@ -502,11 +512,11 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelec
             <div className="drail__card">
               <span className="eyebrow">AT A GLANCE</span>
               <div className="statgrid">
-                <div className="col gap1 lstat">
+                <div className={`col gap1 lstat ${solClickable ? 'iv-datalink' : ''}`} {...(solClickable ? dataLinkProps(solFilter) : {})}>
                   <span className="metric__label">Signals</span>
                   <span className="metric__value" style={{ fontSize: 23 }}>{atts.length}</span>
                 </div>
-                <div className="col gap1 lstat">
+                <div className={`col gap1 lstat ${solClickable ? 'iv-datalink' : ''}`} {...(solClickable ? dataLinkProps(solFilter) : {})}>
                   <span className="metric__label">Support</span>
                   <span className="metric__value" style={{ fontSize: 23 }}>{sol.support || 0}</span>
                 </div>

@@ -52,10 +52,16 @@ def _make_handler(name):
     def handler(args, trace):
         url = _safe(_WORKER_URL_FN)
         if not url:
+            # visible step so the attempt isn't INVISIBLE in the timeline (loop philosophy §0k)
+            yield {"type": "step", "step": {"kind": "graph", "title": name, "detail": "data worker unavailable"}}
             yield ("__result__", f"[TOOL ERROR] `{name}` is unavailable (the KG data worker isn't "
                                  f"running). This is a system failure, NOT data — tell the user the "
                                  f"lookup failed; do not cite it as a number or guess one.")
             return
+        # HOT-PATH EMBEDDING LOCK (M4): semantic_query is NOT in any exposed schema, but strip it
+        # defensively so a model that leaks it can never trigger lookup_tools' ~1GB embedder.
+        if isinstance(args, dict) and "semantic_query" in args:
+            args = {k: v for k, v in args.items() if k != "semantic_query"}
         import httpx
         try:
             resp = httpx.post(f"{url}/tool/{name}",
@@ -166,14 +172,16 @@ def register_all():
 
     registry.register(
         "kg_search_records",
-        description=("Search records in one or more integrations by keywords / semantic query / field "
-                     "filters / time window, sorted by relevance|latest|oldest. Returns matching "
-                     "records + the total. Use for specific records (jira tickets, slack messages, files)."),
+        description=("Search records in one or more integrations by keywords / field filters / time "
+                     "window, sorted by relevance|latest|oldest. Returns matching records + the total. "
+                     "Use for specific records (jira tickets, slack messages, files)."),
         parameters={"type": "object",
                     "properties": {
                         "integrations": {"type": "array", "items": {"type": "string"}},
                         "keywords": {"type": "array", "items": {"type": "string"}},
-                        "semantic_query": {"type": "string"},
+                        # semantic_query intentionally NOT exposed — it triggers the ~1GB embedder
+                        # (lookup_tools.embed), which must never run on the chat hot path (M4). The
+                        # keyword + field-filter SQL path is the only lookup surface here.
                         "field_filters": {"type": "object"},
                         "stream": {"type": "string"},
                         "since": {"type": "string"}, "until": {"type": "string"},
@@ -191,7 +199,7 @@ def register_all():
                     "properties": {
                         "integrations": {"type": "array", "items": {"type": "string"}},
                         "keywords": {"type": "array", "items": {"type": "string"}},
-                        "semantic_query": {"type": "string"},
+                        # semantic_query intentionally NOT exposed (hot-path embedding lock — see kg_search_records)
                         "field_filters": {"type": "object"},
                         "per_integration": {"type": "integer"},
                         "total_limit": {"type": "integer"},
@@ -199,6 +207,33 @@ def register_all():
                         "since": {"type": "string"}, "until": {"type": "string"}},
                     "required": []},
         handler=_make_handler("kg_multi_search"))
+
+    registry.register(
+        "data_lookup",
+        description=("DYNAMIC multi-source record lookup: request DIFFERENT depths + DIFFERENT filters PER "
+                     "integration in ONE call. Use this for 'top 5 jira tickets AND top 3 zendesk tickets', "
+                     "'latest 10 slack messages from #eng + newest 5 notion pages', or any query that wants "
+                     "an INDEPENDENT limit/filter/sort per tool. Each spec runs its own keyword + field + "
+                     "time filter and its own limit; returns per-source counts, the returned records, and a "
+                     "grand total. Prefer this over kg_multi_search when the per-tool limits differ. Pure "
+                     "SQL/keyword — never guess field keys, learn them from kg_sample/field_index first."),
+        parameters={"type": "object",
+                    "properties": {
+                        "specs": {"type": "array", "items": {
+                            "type": "object",
+                            "properties": {
+                                "integration": {"type": "string", "description": "the integration slug, e.g. 'jira'"},
+                                "keywords": {"type": "array", "items": {"type": "string"}},
+                                "field_filters": {"type": "object",
+                                                  "description": "exact field=value pairs (REAL keys from kg_sample/field_index)"},
+                                "stream": {"type": "string"},
+                                "since": {"type": "string"}, "until": {"type": "string"},
+                                "sort": {"type": "string", "enum": ["relevance", "latest", "oldest"]},
+                                "limit": {"type": "integer", "description": "how many records from THIS source"}},
+                            "required": ["integration"]}},
+                        "total_limit": {"type": "integer", "description": "optional cap on the merged list"}},
+                    "required": ["specs"]},
+        handler=_make_handler("data_lookup"))
 
     registry.register(
         "kg_who_is",

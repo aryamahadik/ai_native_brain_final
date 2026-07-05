@@ -37,9 +37,9 @@
 .ws:hover{ background:var(--hover); border-color:var(--border); }
 /* accent focus ring on the card (replaces the harsh browser-default blue outline on the button) */
 .ws button{ outline:none; }
-.ws:focus-within{ border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-weak); }
-.ws__tile{ width:34px; height:34px; flex:none; display:flex; align-items:center; justify-content:center; }
-.ws__tile svg{ display:block; }
+.ws:focus-within{ border-color:var(--frame); box-shadow:none; }
+.ws__tile{ width:40px; height:40px; flex:none; display:flex; align-items:center; justify-content:center; }
+.ws__tile svg{ display:block; width:40px; height:40px; }
 .ws__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); line-height:1.15; }
 .ws__plan{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); }
 .ws__chev{ margin-left:auto; color:var(--text-3); display:flex; transition:color var(--d1); }
@@ -52,8 +52,8 @@
 .ws-menu .menu__item{ align-items:center; gap:10px; padding:8px 9px; border-radius:var(--r); transition:background var(--d1), color var(--d1); }
 .ws-menu .menu__item:hover{ background:var(--hover); }
 .ws-menu .menu__item--on, .ws-menu .menu__item--on:hover{ background:var(--accent-weak); }
-.ws-menu__tile{ display:flex; align-items:center; justify-content:center; flex:none; }
-.ws-menu__tile svg{ display:block; }
+.ws-menu__tile{ width:40px; height:40px; flex:none; display:flex; align-items:center; justify-content:center; }
+.ws-menu__tile svg{ display:block; width:40px; height:40px; }
 /* the workspace entry — name on its own line (never crowded/truncated), tag + slug beneath it */
 .ws-menu .menu__item-t{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
 .ws-menu__name{ display:block; min-width:0; font-size:var(--t-sm); font-weight:600; color:var(--text-strong); line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

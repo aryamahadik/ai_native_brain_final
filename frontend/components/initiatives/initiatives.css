@@ -480,6 +480,45 @@ html[data-theme="dark"] .iv-page {
 .iv-kpi--link { cursor: pointer; transition: background var(--a2-d1) ease; }
 .iv-kpi--link:hover { background: var(--a2-hover2); }
 
+/* ── Clickable → Data-section deep-links ─────────────────────────────────────
+   Any initiative number/signal that resolves to real KG records is made clickable
+   (via dataLinkProps / <DataLink>) and redirects to the Data section, filtered.
+   Base affordance: cursor + hover accent + focus ring. Inert numbers get no class. */
+.iv-datalink {
+    cursor: pointer;
+    border-radius: 8px;
+    transition: color var(--a2-d1) ease, background var(--a2-d1) ease, box-shadow var(--a2-d1) ease;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.iv-datalink:hover { background: var(--a2-hover2); }
+.iv-datalink:focus-visible {
+    box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px color-mix(in oklab, var(--accent) 50%, transparent);
+}
+/* the VALUE turns accent on hover across every pane that renders one */
+.iv-datalink:hover .iv-ov-kpi-v,
+.iv-datalink:hover .iv-idstat-cell-v,
+.iv-datalink:hover .iv-ov-stat-v,
+.iv-datalink:hover .iv-src-count,
+.iv-datalink.iv-datalink--num:hover,
+.iv-datalink:hover > .iv-datalink--num { color: var(--accent); }
+/* inline value links (numbers inside a row) reveal a small "open in Data" caret on hover */
+.iv-datalink--num { position: relative; cursor: pointer; border-radius: 6px; transition: color var(--a2-d1) ease; }
+.iv-datalink--num::after {
+    content: "↗";
+    font-size: .72em;
+    margin-left: .28em;
+    opacity: 0;
+    color: var(--accent);
+    transition: opacity var(--a2-d1) ease;
+}
+.iv-datalink--num:hover::after,
+.iv-datalink--num:focus-visible::after { opacity: .85; }
+.iv-datalink--num:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px color-mix(in oklab, var(--accent) 50%, transparent);
+}
+
 /* causal chain */
 .iv-chain { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .iv-chain-node {
@@ -11092,6 +11131,70 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-list-root .ini-tbl tbody tr:last-child td {
     border-bottom: 0;
 }
+
+/* ── List table: dedicated Type / Category / Product columns + aligned Signals ──────────────────
+   The crammed "code · type · category · product" meta line under each name was split out into its
+   own columns. These are scoped to .iv-list-root so the DETAIL views are untouched. */
+.iv-list-root .iv-ltbl-scroll { overflow-x: auto; }        /* scroll safety now the table has more columns */
+
+/* FIXED grid: the <colgroup> (LI_COLS) governs every column, so the header and all rows line up
+   EXACTLY at any width — columns scale proportionally on wide screens and the wrapper scrolls only
+   when the viewport is narrower than the comfortable minimum (small laptops scroll rather than crush). */
+.iv-list-root .ini-tbl { table-layout: fixed; min-width: 1040px; }
+/* tighten the mono header tracking so wide labels (CONFIDENCE / UPDATED / SIGNALS) sit inside their
+   numeric columns without clipping at the minimum width. */
+.iv-list-root .ini-tbl thead th { letter-spacing: 0.05em; }
+/* the initiative title is a SINGLE line, truncated with a right-edge ellipsis — so every row is the
+   SAME standard height (a long name can't wrap into a taller row); the full name is on hover (title
+   attr). This keeps the whole list a uniform, even rhythm. */
+.iv-list-root .ini-name { min-width: 0; }
+.iv-list-root .ini-name__t {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+
+/* every cell clips its own overflow so a long value can never bleed into the next column + break the
+   grid; the meta cells keep their tag on one line (truncates cleanly inside its fixed column). */
+.iv-list-root .ini-tbl tbody td,
+.iv-list-root .ini-tbl thead th { overflow: hidden; }
+.iv-list-root .ini-tbl .iv-celltag { max-width: 100%; }
+
+/* the meta columns stay compact + on one line */
+.iv-list-root .ini-tbl .iv-c-type,
+.iv-list-root .ini-tbl .iv-c-cat,
+.iv-list-root .ini-tbl .iv-c-impact,
+.iv-list-root .ini-tbl .iv-c-prod,
+.iv-list-root .ini-tbl .iv-c-sig { white-space: nowrap; }
+
+/* a small inline tag for the Type / Category / Impact / Product cells */
+.iv-list-root .ini-tbl .iv-celltag {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: var(--t-sm); color: var(--text-2); white-space: nowrap;
+}
+.iv-list-root .ini-tbl .iv-pdot {
+    width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block;
+}
+/* the label text truncates with an ellipsis inside its fixed column (rather than a hard mid-word clip)
+   when a value is unusually long — the dot/icon/bars stay put, only the text ellipsizes. */
+.iv-list-root .ini-tbl .iv-celltag { min-width: 0; }
+.iv-list-root .ini-tbl .iv-celltag__t {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+
+/* Impact — reuse the detail header's 3-bar logo (ImpactBars). Its base rules paint from the
+   --a2-* bridge tokens, which are scoped to .iv-page (the DETAIL view) and are NOT defined in the
+   list view — so here we repaint the bars from the GLOBAL, theme-adaptive tokens. Scoped to
+   .iv-list-root so the detail header is untouched. */
+.iv-list-root .iv-ms-bars i { background: var(--frame); }
+.iv-list-root .iv-ms-bars--low i.on { background: var(--text-3); }
+.iv-list-root .iv-ms-bars--medium i.on { background: var(--accent); }
+.iv-list-root .iv-ms-bars--high i.on { background: var(--danger); }
+
+/* Signals — header label AND the number both left-aligned so they line up. The old <th class="td-right">
+   was overridden back to the left by the base ".tbl thead th / .ini-tbl thead th { text-align:left }"
+   rule (higher specificity than .td-right), while the number cell was right-aligned → visibly out of
+   line. Left-aligning both fixes it. */
+.iv-list-root .ini-tbl thead th.iv-c-sig,
+.iv-list-root .ini-tbl tbody td.iv-c-sig { text-align: left; }
 
 /* ── New-initiative: AI/manual choice + premium manual form ─────────────────── */
 .iv-choicelist { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 4px; }
