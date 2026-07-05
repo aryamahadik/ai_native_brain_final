@@ -10,7 +10,7 @@ export const CHAT_MODELS = [
   { id: 'minimax-m3', label: 'MiniMax M3', desc: 'Largest context for long inputs' },
   { id: 'step-3.7-flash', label: 'Step 3.7 Flash', desc: '256K context · fast reasoning' },
   { id: 'gemma-4-31b', label: 'Gemma 4 31B (free)', desc: 'OpenRouter · Google · thinking + effort' },
-  { id: 'nemotron-3-super', label: 'Nemotron 3 Super 120B (free)', desc: 'OpenRouter · NVIDIA · 1M · thinking' },
+  { id: 'nemotron-3-super', label: 'Nemotron 3 Super 120B (free)', desc: 'OpenRouter · NVIDIA · 1M · thinking', primary: true },
   { id: 'laguna-xs2', label: 'Laguna XS.2 (free)', desc: 'OpenRouter · Poolside · 256K · thinking' },
 ];
 
@@ -22,4 +22,8 @@ export const EFFORT_LEVELS = [
   { id: 'max', label: 'Max', info: true },
 ];
 
-export const DEFAULT_MODEL = CHAT_MODELS[0].id;
+// Default to the working OpenRouter Nemotron: NVIDIA's `integrate.api.nvidia.com` endpoint (which serves
+// gpt-oss/kimi/glm/minimax/step) is currently unreliable, so a new user gets a model that answers. The
+// server ALSO transparently remaps any saved nvidia-provider pick onto Nemotron while NVIDIA is down
+// (server.py _resolve_chat_model), so existing users' chats work too.
+export const DEFAULT_MODEL = 'nemotron-3-super';

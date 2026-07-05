@@ -1,7 +1,12 @@
 'use client';
-// ReportDocument — the premium ON-SCREEN report reader. Renders the FULL persisted ReportSpec
-// (every section open, in document order) with a JPMorgan/Morgan-Stanley-style cover header,
-// reusing the exact block renderers ReportView uses (so the screen matches the downloadable PDF).
+// ReportDocument — the premium ON-SCREEN report reader for the standalone Reports section.
+// Premium cover header (JPMorgan/Morgan-Stanley style) + the report body rendered by its LAYER:
+// the narrative sections (executive summary · verdict · TL;DR · problem · metric · how-it-connects ·
+// hypotheses · solutions · actions — layer 1) render OPEN, while the heavy reference detail (the
+// 40-event timeline, evidence table, impact charts, ruled-out, caveats, sources, appendix — layer 2/3)
+// collapses into quiet accordions the reader expands. This is the section author's intended structure;
+// the previous build force-opened EVERY section, which is what turned the report into a wall.
+// (The downloadable PDF is a separate server render — unchanged.)
 
 import dynamic from 'next/dynamic';
 
@@ -85,7 +90,8 @@ export default function ReportDocument({ report }) {
         </div>
       </header>
 
-      {/* the full report — every section rendered open, in document order */}
+      {/* the report body — each section renders per its own layer (narrative open, heavy detail
+          collapsed). NO blanket forceOpen: that is what turned it into a wall of everything expanded. */}
       <div className="rdoc__body">
         {sections.length === 0 ? (
           <div className="muted" style={{ fontSize: 'var(--t-sm)', padding: 'var(--s-4) 0' }}>
@@ -100,7 +106,6 @@ export default function ReportDocument({ report }) {
               onOpenCitation={undefined}
               onAction={noop}
               index={i}
-              forceOpen
             />
           ))
         )}

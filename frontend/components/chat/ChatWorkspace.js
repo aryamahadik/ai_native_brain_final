@@ -418,6 +418,18 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     let accWidgets = [];       // model-authored dashboards (upsert by id) — persisted on done
     let accElicit = null;      // the elicitation payload (full replace; single-use)
     let accCitations = null;   // ordered web citation set ([n] → lean source chips) — persisted on done
+    // LATENCY (render): the answer streams token-by-token; patching state on EVERY delta re-rendered the
+    // whole thread tree and re-parsed the growing markdown each token (O(n^2) — felt janky/slow on long
+    // answers). Coalesce token flushes to ONE animation frame: the text stays live but React reconciles
+    // ≤~60×/s instead of per-token. `acc` is the source of truth, so no delta is ever lost.
+    let rafId = null;
+    const flushText = () => {
+      rafId = null;
+      const secs = genStart ? (Date.now() - genStart) / 1000 : 0;
+      const tps = secs >= 0.4 ? Math.round((acc.length / 4) / secs) : null;
+      patchMsg(tid, aMsg.id, (m) => ({ ...m, text: acc, thinkMs, tokPerSec: tps }));
+    };
+    const cancelFlush = () => { if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; } };
     await streamChat({
       model,
       messages: history,
@@ -490,11 +502,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; // thinking ends when the answer begins
         if (!genStart) genStart = Date.now();
         acc += d;
-        // live generation speed (tokens/sec). Tokens ≈ chars/4 (standard English heuristic); skip the
-        // first ~0.4s so the number isn't noisy.
-        const secs = (Date.now() - genStart) / 1000;
-        const tps = secs >= 0.4 ? Math.round((acc.length / 4) / secs) : null;
-        patchMsg(tid, aMsg.id, (m) => ({ ...m, text: (m.text || '') + d, thinkMs, tokPerSec: tps }));
+        // batch the visual update to the next animation frame (flushText computes the live tokens/sec too).
+        if (rafId == null) rafId = requestAnimationFrame(flushText);
       },
       onError: (msg) => patchMsg(tid, aMsg.id, (m) => ({ ...m, error: msg })),
       onDone: () => { if (thinkStart && !thinkMs) thinkMs = Date.now() - thinkStart; },
@@ -503,6 +512,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     // ESCALATION → run the deep investigation in place of the chat reply (the investigator persists
     // both turns itself, so we don't addMessage here — avoiding a double user save).
     if (routedTo && routedTo.to === 'investigation' && !signal.aborted) {
+      cancelFlush();   // drop any pending token flush — this turn becomes an investigation
       patchMsg(tid, aMsg.id, (m) => ({ ...m, kind: 'investigation', stages: [], result: null,
         lookupSteps: undefined, text: '', startedAt: Date.now(), streaming: true }));
       await runInvestigation({
@@ -531,10 +541,11 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     // normal CHAT finalize — persist user + assistant (with its thinking) so the thread reloads intact.
     // On a user STOP, keep the partial visible (handleStop already cleared streaming/busy) but do NOT
     // persist it as a completed turn.
+    cancelFlush();   // no stale animation-frame flush after we finalize the message
     const _gs = genStart ? (Date.now() - genStart) / 1000 : 0;
     const finalTps = (_gs >= 0.2 && acc) ? Math.round((acc.length / 4) / _gs) : undefined;
     patchMsg(tid, aMsg.id, (m) => ({ ...m, streaming: false, thinkMs, tokPerSec: finalTps ?? m.tokPerSec,
-      text: m.text || (m.error ? `⚠️ ${m.error}` : '') }));
+      text: acc || (m.error ? `⚠️ ${m.error}` : m.text || '') }));
     if (!signal.aborted) {
       // SERIALIZE the two saves (user THEN assistant). Firing them concurrently made ArcadeDB 503
       // one of them → a dropped user turn. Sequential + the retrying addMessage = both always persist.

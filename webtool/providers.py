@@ -296,13 +296,20 @@ def worker_spec():
 
 
 def decision_spec():
-    """Stronger NVIDIA reasoning model for the agentic SEARCH DECISIONS (query planning + read
-    selection + 'enough?') — the small worker is too permissive for these. Bulk search/read still use
-    the worker. Falls back to the worker spec if no NVIDIA key is configured."""
+    """Stronger reasoning model for the agentic SEARCH DECISIONS (query planning + read selection +
+    'enough?') — the small worker is too permissive for these. Bulk search/read still use the worker.
+    The provider is inferred from the model slug: a ':free'/'openrouter/' slug → OpenRouter (the default
+    is Nemotron since NVIDIA's endpoint is down); otherwise NVIDIA. Falls back to the worker spec if the
+    required key isn't configured."""
     import os
+    m = str(config.DECISION_MODEL or "")
+    if m.endswith(":free") or m.startswith("openrouter/"):
+        if config.OPENROUTER_API_KEY:
+            return {"provider": "openrouter", "id": m, "max_tokens": config.MAX_TOKENS_OUT, "extra": {}}
+        return worker_spec()
     if not os.environ.get("NVIDIA_API_KEY"):
         return worker_spec()
-    return {"provider": "nvidia", "id": config.DECISION_MODEL, "max_tokens": config.MAX_TOKENS_OUT, "extra": {}}
+    return {"provider": "nvidia", "id": m, "max_tokens": config.MAX_TOKENS_OUT, "extra": {}}
 
 
 # ── Gemini (native) ────────────────────────────────────────────────────────────────────────

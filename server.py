@@ -8360,7 +8360,36 @@ CHAT_MODELS = {
     "laguna-xs2":            {"provider": "openrouter", "id": "poolside/laguna-xs.2:free",
                               "max_tokens": int(os.environ.get("CHAT_LAGUNA_MAX", "32768")), "extra": {}},
 }
-DEFAULT_CHAT_MODEL = "gpt-oss-120b"
+DEFAULT_CHAT_MODEL = "nemotron-3-super"
+# NVIDIA's free `integrate.api.nvidia.com` endpoint is currently unreliable — it read-times-out on EVERY
+# call (verified 2026-07-05). That silently broke the CHAT lane: the intent ROUTER (which used NVIDIA
+# gpt-oss) hung → fell back to plain `chat`, so dynamic routing died and lanes only worked when the user
+# FORCED them; and the plain-chat answer (default gpt-oss) stalled. OpenRouter (Nemotron 3 Super) works
+# (verified ~2-4s, correct routing). So while NVIDIA is down we transparently remap any nvidia-provider
+# CHAT model onto a working OpenRouter model. Flip CHAT_NVIDIA_ENABLED=1 to restore NVIDIA once it recovers.
+CHAT_NVIDIA_ENABLED = os.environ.get("CHAT_NVIDIA_ENABLED", "0") == "1"
+CHAT_OPENROUTER_FALLBACK = os.environ.get("CHAT_OPENROUTER_FALLBACK", "nemotron-3-super")
+# THE ROUTER model — the pre-turn intent classifier ran on NVIDIA gpt-oss (now dead → every turn fell back
+# to plain chat). Point it at the working OpenRouter Nemotron; the ':free' slug auto-routes through
+# _nvidia_complete's OpenRouter branch. Verified: correct lanes (hi→chat, weather→web, counts→lookup,
+# why→investigation), valid JSON, ~2-4s. Knob CHAT_ROUTER_MODEL.
+CHAT_ROUTER_MODEL = os.environ.get("CHAT_ROUTER_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+
+
+def _resolve_chat_model(name):
+    """Map a chat-model key → (working_key, spec). While NVIDIA is disabled (CHAT_NVIDIA_ENABLED=0), an
+    nvidia-provider model transparently falls back to a working OpenRouter model, so the chat NEVER hits the
+    dead endpoint — regardless of the user's saved model pick. Non-NVIDIA picks (gemini / openrouter) pass
+    through unchanged. Unknown key → the default model."""
+    spec = CHAT_MODELS.get(name) or CHAT_MODELS[DEFAULT_CHAT_MODEL]
+    if name not in CHAT_MODELS:
+        name = DEFAULT_CHAT_MODEL
+    if not CHAT_NVIDIA_ENABLED and spec.get("provider") == "nvidia":
+        fb = CHAT_OPENROUTER_FALLBACK
+        fspec = CHAT_MODELS.get(fb)
+        if fspec and fspec.get("provider") != "nvidia":
+            return fb, fspec
+    return name, spec
 # CODE-LANE MODEL STABILIZER — the user's complaint "models behaving differently, pulling anything, not
 # stable" is largely the agent lane running on whatever model they picked, and each model's tool-calling
 # quirks produce a different flailing flow. These models do NATIVE function-calling cleanly and reliably
@@ -8368,7 +8397,7 @@ DEFAULT_CHAT_MODEL = "gpt-oss-120b"
 # budget. When the user is on a WEAK-for-code model, a code turn silently swaps to a STRONG one (default
 # gpt-oss-120b) so the code-analysis FLOW is stable regardless of the chat model. Respect the user's pick
 # for strong models; override only for the weak ones. Both are knobs.
-CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "gpt-oss-120b")          # the stable code-lane model
+CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "nemotron-3-super")      # the stable code-lane model (NVIDIA gpt-oss is down)
 CODE_AGENT_FORCE = os.environ.get("CODE_AGENT_FORCE", "0") == "1"              # always override (even strong picks)
 # A code-analysis turn (trace a flow, find a bug, explain a system) legitimately needs MORE tool steps
 # than a quick lookup — the agentloop default MAX_TURNS=14 is "sparse" for a deep trace. Bump the budget
@@ -8982,7 +9011,7 @@ def _chat_fresh_lookup_stream(query, thread_id):
     yield ("answer", answer)
 
 
-def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reasoning_effort="low", seed=None, extra=None):
+def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reasoning_effort="low", seed=None, extra=None, timeout=None):
     """One non-streaming completion — NVIDIA by default, OR OpenRouter when `model` is an OpenRouter-only slug.
     An OpenRouter slug is marked either by the explicit 'openrouter/' prefix OR a ':free' tier suffix (the
     Nemotron initiative model 'nvidia/nemotron-3-super-120b-a12b:free' is OpenRouter-only — the NVIDIA endpoint
@@ -9019,7 +9048,11 @@ def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reas
     # NVIDIA keeps its original single-shot behavior (attempts=1) so no NVIDIA hot path changes.
     attempts = 3 if is_openrouter else 1
     last_err = None
-    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=10.0)) as c:
+    # LATENCY: a caller can pass a tighter read timeout so a slow/hung endpoint FAST-FAILS instead of
+    # stalling the whole turn (the router uses this — it blocks time-to-first-token and already
+    # safe-defaults to 'chat' on failure). Default keeps the original 90s for every existing caller.
+    _read = float(timeout) if timeout else 90.0
+    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=_read, write=10.0, pool=10.0)) as c:
         for _i in range(attempts):
             try:
                 r = c.post(url, headers=headers, json=body)
@@ -9182,12 +9215,18 @@ def _route_once(sysp, userp, t, seed):
     try:
         out = _nvidia_complete(
             [{"role": "system", "content": sysp}, {"role": "user", "content": userp}],
-            max_tokens=int(os.environ.get("CHAT_ROUTER_MAX_TOKENS", "4000")),
-            # LATENCY: default MEDIUM (the measured accuracy/latency sweet spot) instead of high — the
-            # router runs on EVERY turn, so high effort added ~3-10s before any lane started. The
-            # concurrent K-sample vote (below, fires on non-high-confidence) preserves accuracy on the
-            # genuinely ambiguous turns. Set CHAT_ROUTER_EFFORT=high to restore max thinking.
-            reasoning_effort=os.environ.get("CHAT_ROUTER_EFFORT", "medium"), seed=seed)
+            # the router runs on the WORKING OpenRouter Nemotron (NVIDIA gpt-oss is down). Verified router
+            # output is small (~220 tokens incl. ~150 reasoning), so this cap is comfortable headroom.
+            model=CHAT_ROUTER_MODEL,
+            max_tokens=int(os.environ.get("CHAT_ROUTER_MAX_TOKENS", "1500")),
+            # MEDIUM reasoning is the measured accuracy/latency sweet spot; the concurrent K-sample vote
+            # (below, fires on LOW-confidence) covers the genuinely ambiguous turns. CHAT_ROUTER_EFFORT=high
+            # restores max thinking.
+            reasoning_effort=os.environ.get("CHAT_ROUTER_EFFORT", "medium"), seed=seed,
+            # a short classification shouldn't wait 90s; on timeout the router safe-defaults to 'chat'. 30s
+            # absorbs an occasional free-tier lag (observed up to ~14s) without a false timeout. Knob
+            # CHAT_ROUTER_TIMEOUT.
+            timeout=float(os.environ.get("CHAT_ROUTER_TIMEOUT", "30")))
         return _route_parse(out, t)
     except Exception as e:
         print("route call error:", str(e)[:80])
@@ -9500,9 +9539,12 @@ def _route_chat_turn(msgs, last_user, thread_id):
     if d is None:
         return {"intent": "chat", "query": t, "scope": "fresh", "reason": False,
                 "thought": "", "confidence": "low"}
-    # K-SAMPLE MAJORITY VOTE — only when the model isn't highly confident (clear turns stay one fast
-    # call). Concurrent samples are majority-voted on (intent, scope) to average out hosted jitter.
-    if d["confidence"] != "high" and os.environ.get("READ_ROUTE_VOTE", "1") == "1":
+    # K-SAMPLE MAJORITY VOTE — only on GENUINELY-AMBIGUOUS turns (confidence 'low'). Previously this
+    # fired on anything != 'high', but 'medium' just means "took real judgment" (and unparsed confidence
+    # DEFAULTS to 'medium'), so a large share of ordinary turns paid 2 EXTRA concurrent router calls
+    # before the first token. 'low' is the truly-uncertain bucket; the decision cache still stabilizes
+    # repeats within a conversation, and the hard turns are still voted. Knob READ_ROUTE_VOTE.
+    if d["confidence"] == "low" and os.environ.get("READ_ROUTE_VOTE", "1") == "1":
         ballots = [d] + [x for x in _route_vote(sys, user, t, int(os.environ.get("READ_ROUTE_VOTE_K", "3")) - 1) if x]
         if len(ballots) > 1:
             from collections import Counter
@@ -10168,6 +10210,10 @@ def _pf_ts(iso) -> str:
         return str(iso)[:16].replace("T", " ")
 
 
+_PLATFORM_STATE_CACHE = {}                 # {workspace_id: (ts, text)} — TTL cache of the platform snapshot
+_PLATFORM_STATE_LOCK = threading.Lock()
+
+
 def _platform_knowledge_block() -> str:
     """A live, COMPREHENSIVE [PLATFORM STATE] snapshot the chat lane reasons over to answer ANY question
     ABOUT THE PRODUCT / PLATFORM ITSELF — how many integrations are connected, the LAST SYNC DATE of a
@@ -10181,6 +10227,23 @@ def _platform_knowledge_block() -> str:
     (shared across workspaces); ingested-data counts + the AI Brain status come from the ACTIVE workspace's
     KG; workspace identity + members come from the auth DB; activity from the workspace DB. Every section is
     independently guarded — a failure in one never breaks another or the turn."""
+    # LATENCY: this snapshot fires ~13 SERIAL ArcadeDB round-trips and ran on EVERY chat turn, blocking
+    # time-to-first-token. Its inputs (connections, KG counts, brain status, members) move on the order of
+    # minutes, so a short PER-WORKSPACE TTL cache makes the staleness invisible while removing the per-turn
+    # cost. Keyed by the active workspace id (read in the request context here, so isolation is preserved).
+    # Knob PLATFORM_STATE_TTL (seconds; 0 disables). A brain-run / connect / sync is a chat-turn-independent
+    # event; ~45s staleness on "how many integrations are connected" is imperceptible.
+    _pw = None
+    try:
+        _pw = _auth_ctx.active_workspace_id()
+    except Exception:
+        _pw = None
+    _ttl = float(os.environ.get("PLATFORM_STATE_TTL", "45"))
+    if _ttl > 0:
+        with _PLATFORM_STATE_LOCK:
+            _hit = _PLATFORM_STATE_CACHE.get(_pw)
+        if _hit and (time.time() - _hit[0]) < _ttl:
+            return _hit[1]
     lines = []
     AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
     # ── Workspace identity + TEAM MEMBERS / who has access (auth DB) ──────────────────────────────
@@ -10353,12 +10416,16 @@ def _platform_knowledge_block() -> str:
     lines.append("- What you can do here: answer from context/knowledge, look up exact counts/lists/"
                  "breakdowns of the connected data, run deep root-cause investigations over the knowledge "
                  "graph, search the live web, scrape the web into a corpus, and build dashboards/visuals.")
-    return ("[PLATFORM STATE — live, authoritative facts about THIS product and workspace. Answer ANY "
+    _out = ("[PLATFORM STATE — live, authoritative facts about THIS product and workspace. Answer ANY "
             "question about the platform itself (a specific integration's last sync date, how many are "
             "connected, per-integration record counts, ingested data, the AI Brain, web scraping, the "
             "workspace/members, recent activity, what you can do) DIRECTLY from these facts. Read the "
             "specific line that matches the question. Do NOT run a data lookup for these — they are here.]\n"
             + "\n".join(lines))
+    if _ttl > 0:
+        with _PLATFORM_STATE_LOCK:
+            _PLATFORM_STATE_CACHE[_pw] = (time.time(), _out)
+    return _out
 
 
 @app.post("/api/chat/complete")
@@ -10390,7 +10457,10 @@ def chat_complete(req: CompleteReq):
                 yield sse({"type": "done"})
             return StreamingResponse(_gen_seat_blocked(), media_type="text/event-stream",
                                      headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-    spec = CHAT_MODELS.get(req.model) or CHAT_MODELS[DEFAULT_CHAT_MODEL]
+    # Resolve the picked model to a WORKING one — while NVIDIA is down, an nvidia-provider pick (incl. a
+    # saved gpt-oss/kimi/glm choice in the user's localStorage) transparently falls back to OpenRouter so
+    # the answer never hits the dead endpoint. req.model is updated so the `start` SSE reports the real model.
+    req.model, spec = _resolve_chat_model(req.model)
     # THINKING POLICY. The chat-bar thinking/effort choice governs PLAIN CHIT-CHAT only. The "work"
     # lanes — data lookup, web search, deep web research, AI web scraping, and the agent — are FORCED to
     # reason with thinking ON at HIGH effort below (so the user always SEES the model think through the

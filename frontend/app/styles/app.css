@@ -575,16 +575,20 @@
 .ev-block__head:hover .ev-block__chev{ color:var(--text); }
 .ev-block__chev{ flex:none; display:inline-flex; color:var(--text-3); transition:transform var(--d2); }
 .ev-block__chev.open{ transform:rotate(180deg); }
-.ev-block__body{ display:flex; flex-direction:column; gap:22px; padding-top:4px; }
+.ev-block__body{ display:flex; flex-direction:column; gap:14px; padding-top:4px; }
 .ev-block__body[hidden]{ display:none; }
-.ev-sec{ display:flex; flex-direction:column; gap:12px; }
-.ev-sec__head{ display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding-bottom:9px; border-bottom:1px solid var(--hairline); }
+.ev-sec{ display:flex; flex-direction:column; gap:6px; }
+.ev-sec__head{ display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding-bottom:8px; border-bottom:1px solid var(--hairline); }
 .ev-sec__head .eyebrow{ margin-bottom:0; color:var(--text-strong); }
 .ev-sec__sub{ font-size:var(--t-xs); color:var(--text-3); }
 .ev-seg{ flex:none; }
 .ev-seg .seg__item{ font-size:var(--t-xs); }
 .ev-seg__n{ font-family:var(--mono); font-size:9px; opacity:.65; margin-left:6px; }
 .ev-note{ margin:2px 0 0; font-size:var(--t-xs); line-height:1.5; color:var(--text-3); }
+/* Evidence rows: the section head already draws the separating rule, so the first
+   row must NOT add its own top border (that stacked into a double underline). */
+.ev-sec .att-row{ padding:7px 0; }
+.ev-sec .att-row:first-child{ border-top:none; }
 .att-row{ display:flex; align-items:center; gap:10px; padding:8px 0; cursor:pointer; border-top:1px solid var(--hairline); }
 .att-row:hover .att-row__t{ color:var(--text-strong); }
 .att-row__lead{ flex:none; display:flex; }

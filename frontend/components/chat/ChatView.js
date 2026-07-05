@@ -584,9 +584,14 @@ function StepRow({ s, running }) {
 function buildSteps(m) {
   const steps = [];
   const routeTxt = (m.routeThought || '').trim();
-  if (routeTxt) steps.push({ kind: 'route', title: routeTxt });
   const flow = Array.isArray(m.flow) ? m.flow : null;
   const flowHasContent = flow && flow.some((x) => x && (x.kind === 'step' || (x.text && x.text.trim())));
+  // Does this turn actually RUN a tool (a lookup/web/code/agent step)? The router's routing rationale is
+  // only useful as a PREAMBLE to such an operation. On a PLAIN CHAT turn (no tools) it's redundant with the
+  // model's own reasoning and reads as a confusing SECOND "reasoning" block (the "2 reasoning on hi" bug),
+  // so show it ONLY when there are tool steps.
+  const hasTools = (flow && flow.some((x) => x && x.kind === 'step')) || ((m.lookupSteps || []).length > 0);
+  if (routeTxt && hasTools) steps.push({ kind: 'route', title: routeTxt });
   if (flowHasContent) {
     for (const it of flow) {
       if (it.kind === 'think') { const t = (it.text || '').trim(); if (t) steps.push({ kind: 'reason', title: t }); }

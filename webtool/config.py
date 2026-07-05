@@ -132,7 +132,10 @@ WORKER_MODEL = os.environ.get("READ_WEB_WORKER_MODEL", "mistral-small-2506")
 # stronger reasoning model than the small worker — mistral-small plans only one query and selects
 # "all + enough", which is exactly the shallow behaviour. These are just 1-2 quick calls per round;
 # the BULK search/read/extract still run on the worker (keeps cost/throughput on mistral as intended).
-DECISION_MODEL = os.environ.get("READ_WEB_DECISION_MODEL", "openai/gpt-oss-120b")
+# NVIDIA gpt-oss (integrate.api.nvidia.com) is currently dead → the web-search DECISIONS (plan/select/
+# enough?) hung and web search failed. Point at the working OpenRouter Nemotron (a ':free'/'openrouter/'
+# slug tells decision_spec() to use the openrouter provider). Knob READ_WEB_DECISION_MODEL.
+DECISION_MODEL = os.environ.get("READ_WEB_DECISION_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
 DECISION_EFFORT = os.environ.get("READ_WEB_DECISION_EFFORT", "low")
 WORKER_TEMPERATURE = float(os.environ.get("READ_WEB_WORKER_TEMP", "0.2"))  # low → grounded, no drift
 MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL", "https://api.mistral.ai/v1/chat/completions")
