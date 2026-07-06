@@ -303,10 +303,11 @@ def notify(user_id, kind, *, meeting_id="", title="", body="", workspace_id=None
         print("[meetings] notify failed:", e)
 
 
-def list_inbox(user_id, limit=80, target=None):
+def list_inbox(user_id, limit=80, target=None, archived=False):
     target = ensure_schema(target)
     try:
-        rows = _arcade(f"SELECT FROM {_INBOX} WHERE user_id=:u AND (archived IS NULL OR archived=false) "
+        cond = "archived=true" if archived else "(archived IS NULL OR archived=false)"
+        rows = _arcade(f"SELECT FROM {_INBOX} WHERE user_id=:u AND {cond} "
                        f"ORDER BY created_at DESC LIMIT {int(limit)}",
                        {"u": str(user_id)}, target)
         return [_inbox_row(r) for r in rows]
@@ -397,6 +398,27 @@ def archive_inbox(user_id, ids, target=None):
         return True
     except Exception as e:
         print("[meetings] archive_inbox failed:", e)
+        return False
+
+
+def unarchive_inbox(user_id, ids, target=None):
+    target = ensure_schema(target)
+    if not ids:
+        return False
+    try:
+        capped = list(ids[:200])
+        params = {"u": str(user_id)}
+        keys = []
+        for n, i in enumerate(capped):
+            k = f"id{n}"
+            params[k] = str(i)
+            keys.append(f":{k}")
+        inlist = ", ".join(keys)
+        _arcade(f"UPDATE {_INBOX} SET archived=false WHERE user_id=:u AND id IN [{inlist}]",
+                params, target, kind="command")
+        return True
+    except Exception as e:
+        print("[meetings] unarchive_inbox failed:", e)
         return False
 
 

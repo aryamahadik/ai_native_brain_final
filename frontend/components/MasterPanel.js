@@ -321,6 +321,10 @@ export default function MasterPanel({
                 >
                   <span className="nav-item__icon">
                     <Icon name={item.icon} size={16} />
+                    {/* collapsed rail — the count can't fit, so show a small accent dot instead */}
+                    {item.badge && reviewCount > 0 && collapsed && (
+                      <span className="nav-item__dot" aria-label={`${reviewCount} unread`} />
+                    )}
                   </span>
                   {!collapsed && <span className="nav-item__label">{item.label}</span>}
                   {item.badge && reviewCount > 0 && !collapsed && (

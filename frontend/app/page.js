@@ -313,6 +313,18 @@ export default function App() {
     return () => window.removeEventListener('atmos-open-livechat', h);
   }, []);
 
+  // The AI-chat context rail's initiative rows deep-link straight into that initiative's detail.
+  useEffect(() => {
+    const h = (e) => {
+      const d = (e && e.detail) || {};
+      if (!d.id) return;
+      setInitiativeDeepLink({ id: d.id, ...(d.tab ? { tab: d.tab } : {}) });
+      setActiveSection('initiatives');
+    };
+    window.addEventListener('atmos-open-initiative', h);
+    return () => window.removeEventListener('atmos-open-initiative', h);
+  }, []);
+
   // Command-palette (⌘K) entity open — routes each search hit to its section's deep-link.
   const openEntity = (sec, deep = {}, item) => {
     if (sec === 'initiatives') { setInitiativeDeepLink({ id: deep.id }); setActiveSection('initiatives'); return; }
@@ -345,7 +357,9 @@ export default function App() {
     return undefined;
   }, [entered, session?.user?.id]);
 
-  // Live Inbox unread count → the sidebar badge (was hardcoded). Polls on focus + every 45s.
+  // Live Inbox unread count → the sidebar badge (was hardcoded). Polls on focus + every 45s, and
+  // refreshes IMMEDIATELY when the Inbox reads/archives/deletes (via the `atmos-inbox-changed` event)
+  // so the count stays in sync instead of lagging behind the poll.
   const [inboxCount, setInboxCount] = useState(0);
   useEffect(() => {
     if (!activeWorkspaceId) { setInboxCount(0); return undefined; }
@@ -354,8 +368,13 @@ export default function App() {
     tick();
     const onFocus = () => { if (document.visibilityState !== 'hidden') tick(); };
     window.addEventListener('focus', onFocus);
+    window.addEventListener('atmos-inbox-changed', tick);
     const t = setInterval(onFocus, 45000);
-    return () => { alive = false; clearInterval(t); window.removeEventListener('focus', onFocus); };
+    return () => {
+      alive = false; clearInterval(t);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('atmos-inbox-changed', tick);
+    };
   }, [activeWorkspaceId]);
 
   // Sections that render their OWN full-height layout (their own `.main` + `.view` + header/command

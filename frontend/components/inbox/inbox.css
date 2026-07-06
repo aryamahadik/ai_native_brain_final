@@ -1,10 +1,122 @@
-/* Inbox — scoped additions only. Everything else (.inbox-split/.inbox-list-col/
-   .subnav/.nread/.nhero/.textarea/…) is real atmosphor.css/app.css/views.css —
-   see app/styles/*.css. This file exists solely for the mention reply composer,
-   which has no reference-CSS counterpart (the pre-strip original used bare
-   `.col.gap2` + the real `.textarea` class with an inline margin; this makes
-   that spacing a real, reusable, namespaced class instead of an inline style). */
+/* ============================================================================
+   INBOX — premium notification center (nx* namespace).
+   List column: day-grouped rows with real actor avatars / brand logos + a
+   type-glyph badge, hover quick-actions, an All·Unread segmented control.
+   Reading pane: toolbar + editorial header + defined hero cards.
+   Tokens only — the Atmosphor design contract (app/styles/tokens.css).
+   The shell classes (.inbox-split / .inbox-list-col / .nread-wrap / .swipe /
+   .nmedal / hero internals) still come from app/styles — this skins the rest.
+   ========================================================================== */
 
-.inbox-reply{
-  margin-bottom:16px;
-}
+/* ── list column header ─────────────────────────────────────────────────── */
+.nxl-head{ flex:none; display:flex; flex-direction:column; gap:9px; padding:14px 14px 11px; border-bottom:1px solid var(--hairline); background:var(--bg); }
+.nxl-titlerow{ display:flex; align-items:center; gap:8px; min-width:0; }
+.nxl-title{ font-size:16px; font-weight:600; letter-spacing:-.02em; color:var(--text-strong); margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nxl-count{ font-family:var(--mono); font-size:10px; font-weight:600; letter-spacing:.04em; color:var(--accent); background:var(--accent-weak); border-radius:var(--r-pill); padding:2px 7px; flex:none; }
+.nxl-count--zero{ display:inline-flex; align-items:center; gap:4px; color:var(--success); background:var(--success-weak); }
+
+.nxl-search{ display:flex; align-items:center; gap:8px; height:30px; padding:0 9px; border:1px solid var(--border); border-radius:var(--r); background:var(--field); color:var(--text-3); transition:border-color var(--d1), box-shadow var(--d1); }
+.nxl-search:focus-within{ border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-weak); color:var(--text-2); }
+.nxl-search input{ flex:1; min-width:0; border:0; background:none; outline:none; color:var(--text); font:inherit; font-size:var(--t-sm); }
+.nxl-search input::placeholder{ color:var(--text-3); }
+.nxl-search__clear{ display:inline-flex; border:0; background:none; color:var(--text-3); cursor:pointer; padding:2px; border-radius:var(--r-xs); }
+.nxl-search__clear:hover{ color:var(--text); background:var(--fill-2); }
+
+.nxl-seg{ display:flex; gap:2px; background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r); padding:2px; }
+.nxl-seg__item{ flex:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; height:24px; border:0; background:none; border-radius:var(--r-sm); font:inherit; font-size:var(--t-xs); font-weight:500; color:var(--text-2); cursor:pointer; transition:background var(--d1), color var(--d1); }
+.nxl-seg__item:hover{ color:var(--text); }
+.nxl-seg__item--on{ background:var(--bg); color:var(--text-strong); box-shadow:var(--shadow-sm); }
+.nxl-seg__n{ font-family:var(--mono); font-size:9.5px; color:var(--text-3); }
+.nxl-seg__n--accent{ color:var(--accent); font-weight:700; }
+
+/* ── day groups (sticky editorial dividers) ─────────────────────────────── */
+.nxl-day{ position:sticky; top:0; z-index:2; display:flex; align-items:center; padding:9px 16px 6px; background:color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter:blur(6px); }
+.nxl-day span{ font-family:var(--mono); font-size:9.5px; font-weight:600; letter-spacing:.11em; text-transform:uppercase; color:var(--text-3); }
+
+/* ── list row ───────────────────────────────────────────────────────────── */
+.nxi{ position:relative; display:flex; gap:11px; padding:11px 14px; background:var(--bg); cursor:pointer; touch-action:pan-y; user-select:none; transition:background var(--d1); }
+.nxi:hover{ background:var(--hover-2); }
+.nxi--unread{ background:color-mix(in srgb, var(--accent-weak) 20%, var(--bg)); }
+.nxi--active{ background:var(--accent-weak); }
+
+/* lead visual — avatar / brand logo / type medallion + overlaid type badge */
+.nxi-lead{ position:relative; flex:none; display:inline-flex; align-items:center; justify-content:center; margin-top:1px; }
+.nxi-logo{ display:inline-flex; align-items:center; justify-content:center; width:100%; height:100%; border-radius:10px; background:var(--over); border:1px solid var(--border); box-shadow:var(--shadow-sm); }
+.nxi-typemedal{ width:100%; height:100%; border-radius:10px; }
+.nxi-badge{ position:absolute; right:-4px; bottom:-4px; width:15px; height:15px; border-radius:5px; display:grid; place-items:center; background:var(--fill-2); color:var(--text-2); box-shadow:0 0 0 2px var(--bg); }
+.nxi-badge--accent{ background:var(--accent); color:var(--on-accent); }
+.nxi-badge--warn{ background:var(--warn); color:#fff; }
+.nxi-badge--success{ background:var(--success); color:#fff; }
+.nxi-badge--danger{ background:var(--danger); color:#fff; }
+.nxi-badge--neutral{ background:var(--ink-panel); color:var(--on-panel); }
+
+.nxi__body{ flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+.nxi__top{ display:flex; align-items:center; gap:7px; min-width:0; min-height:22px; }
+.nxi__dot{ width:7px; height:7px; border-radius:50%; background:var(--accent); flex:none; }
+.nxi__title{ flex:1; min-width:0; font-size:var(--t-sm); font-weight:500; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nxi--unread .nxi__title{ font-weight:650; color:var(--text-strong); }
+.nxi__when{ flex:none; font-family:var(--mono); font-size:9px; color:var(--text-3); }
+.nxi__preview{ font-size:var(--t-xs); color:var(--text-2); line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; }
+.nxi__meta{ display:flex; align-items:center; gap:7px; min-width:0; margin-top:2px; }
+.nxi__tag{ font-family:var(--mono); font-size:8.5px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; padding:1.5px 6px; border-radius:var(--r-pill); background:var(--fill-2); color:var(--text-2); flex:none; }
+.nxi__tag--accent{ background:var(--accent-weak); color:var(--accent); }
+.nxi__tag--warn{ background:var(--warn-weak); color:var(--warn); }
+.nxi__tag--success{ background:var(--success-weak); color:var(--success); }
+.nxi__tag--danger{ background:var(--danger-weak); color:var(--danger); }
+.nxi__from{ font-size:var(--t-2xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nxi__init{ display:inline-flex; align-items:center; gap:3px; font-size:var(--t-2xs); color:var(--text-3); background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r-pill); padding:1px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+
+/* hover quick actions replace the timestamp (email-client style) */
+.nxi__quick{ display:none; align-items:center; gap:2px; flex:none; }
+.nxi:hover .nxi__quick{ display:inline-flex; }
+.nxi:hover .nxi__when{ display:none; }
+.nxi__qbtn{ display:grid; place-items:center; width:22px; height:22px; border:0; border-radius:var(--r-sm); background:none; color:var(--text-3); cursor:pointer; transition:background var(--d1), color var(--d1); }
+.nxi__qbtn:hover{ background:var(--fill-2); color:var(--text); }
+.nxi__qbtn--danger:hover{ background:var(--danger-weak); color:var(--danger); }
+
+/* ── list skeleton + empty ──────────────────────────────────────────────── */
+.nxl-skel{ padding:12px 14px; display:flex; flex-direction:column; gap:16px; }
+.nxl-skel__row{ display:flex; gap:11px; align-items:center; }
+.nxl-skel__lines{ flex:1; display:flex; flex-direction:column; gap:7px; }
+.nxl-empty{ display:flex; flex-direction:column; align-items:center; gap:5px; padding:56px 24px; text-align:center; }
+.nxl-empty__ring{ width:40px; height:40px; border-radius:12px; display:grid; place-items:center; background:var(--fill); border:1px solid var(--hairline); color:var(--text-3); margin-bottom:5px; }
+.nxl-empty__t{ font-size:var(--t-sm); font-weight:550; color:var(--text-strong); }
+.nxl-empty__s{ font-size:var(--t-xs); color:var(--text-3); }
+
+/* ── reading pane ───────────────────────────────────────────────────────── */
+.nread-wrap .nread-col{ max-width:640px; }
+
+.nxr{ display:flex; flex-direction:column; }
+.nxr__bar{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding-bottom:12px; border-bottom:1px solid var(--hairline); margin-bottom:18px; }
+.nxr__crumb{ display:inline-flex; align-items:center; gap:8px; min-width:0; }
+.nxr__crumb-medal{ width:24px; height:24px; border-radius:7px; flex:none; }
+.nxr__crumb-label{ font-size:var(--t-sm); font-weight:600; color:var(--text-strong); flex:none; }
+.nxr__crumb-sep{ color:var(--text-3); flex:none; }
+.nxr__crumb-when{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); white-space:nowrap; }
+.nxr__tools{ display:inline-flex; align-items:center; gap:2px; flex:none; }
+.nxr__tool-danger:hover{ color:var(--danger); background:var(--danger-weak); }
+
+.nxr__head{ margin-bottom:16px; }
+.nxr__title{ font-size:22px; font-weight:600; letter-spacing:-.025em; line-height:1.25; color:var(--text-strong); margin:0 0 9px; }
+.nxr__meta{ display:flex; align-items:center; gap:8px; min-width:0; }
+.nxr__actor{ font-size:var(--t-sm); font-weight:550; color:var(--text); flex:none; }
+.nxr__sep{ color:var(--text-3); flex:none; }
+.nxr__srcline{ font-size:var(--t-xs); color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+
+/* hero cards get real definition (border + elev ground + soft shadow) */
+.nxr .nhero{ margin-bottom:14px; border:1px solid var(--border); background:var(--bg-elev); border-radius:var(--r-xl); box-shadow:var(--shadow-sm); }
+.nxr .nquote__body{ background:var(--bg); }
+.nxr .nhero--risk{ background:color-mix(in srgb, var(--danger) 6%, var(--bg-elev)); border-color:color-mix(in srgb, var(--danger) 26%, transparent); }
+.nxr .nrouted{ margin-bottom:14px; border:1px dashed var(--accent-line); background:color-mix(in srgb, var(--accent-weak) 45%, var(--bg)); border-radius:var(--r-xl); }
+
+.nxr__tags{ margin-bottom:14px; }
+.nxr__cta{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding-top:2px; }
+.nxr__hint{ font-size:var(--t-2xs); color:var(--text-3); margin-top:16px; padding-top:12px; border-top:1px solid var(--hairline); }
+
+.nxr-empty{ display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; text-align:center; min-height:52vh; }
+.nxr-empty__ring{ width:52px; height:52px; border-radius:16px; display:grid; place-items:center; background:var(--fill); border:1px solid var(--hairline); color:var(--text-3); margin-bottom:3px; }
+.nxr-empty h3{ font-size:16px; font-weight:600; color:var(--text-strong); margin:0; }
+.nxr-empty p{ font-size:var(--t-sm); color:var(--text-2); max-width:360px; margin:0; line-height:1.5; }
+
+/* mention reply composer (kept from the previous design) */
+.inbox-reply{ margin-bottom:16px; }

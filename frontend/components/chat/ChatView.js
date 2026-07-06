@@ -15,6 +15,8 @@ import { VizPanel } from '@/components/InvestigationViz';
 // primary CTA, empty-state, eyebrows, mono instruments) compose from atmos-ui.
 import { IconButton, Icon, BrandLogo } from '@/components/atmos-ui';
 import { getCatalog } from '@/lib/integrationsApi';
+import { getGraphMeta } from '@/lib/graphApi';
+import { listInitiatives } from '@/lib/initiativesApi';
 
 function fmtThought(ms) {
   const s = Math.max(1, Math.round((ms || 0) / 1000));
@@ -1426,11 +1428,12 @@ function ToolChip({ icon, label, onClear }) {
   );
 }
 
-// ── Persistent right-hand CONTEXT rail (ported from atmos-react chat/page.tsx <Rail/>) ─────────────
-// Always-visible aside (`.split__rail`) with collapsible sections. CONNECTED SOURCES is wired to REAL
-// data (getCatalog() — the workspace's connected integrations), not the reference mock. SUGGESTED
-// FOLLOW-UPS reuses the STARTERS prompts and prefills the composer. Collapse hides it via the
-// `.chat.rail-collapsed .split__rail` rule (views.css).
+// ── Persistent right-hand CONTEXT rail — live workspace intelligence, not filler. ──────────────────
+// Four working sections: THIS CONVERSATION (the active thread's grounded state — last case file's
+// confidence / root cause / metric, derived client-side), KNOWLEDGE GRAPH (live /api/graph/meta pulse
+// + jump to Graph/Data), INITIATIVES (live list — click deep-links into the initiative), and
+// CONNECTED SOURCES (real brand logos + record counts; click asks about that tool). Collapse hides it
+// via the `.chat.rail-collapsed .split__rail` rule (views.css).
 function RailSection({ title, chip, children }) {
   return (
     <details className="rail-sec" open>
@@ -1446,8 +1449,21 @@ function RailSection({ title, chip, children }) {
   );
 }
 
-function ContextRail({ onAsk }) {
-  const [sources, setSources] = useState(null);   // real connected integrations, or null while loading
+const fmtK = (n) => {
+  const v = Number(n || 0);
+  return v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}K` : String(v);
+};
+// stage palette — mirrors InitiativesPage STAGE_META so chat + initiatives read the same
+const RAIL_STAGE = {
+  identify: '#5b6ee1', validate: '#0e8a9b', decide: '#7a5bd8', act: '#b8862f', measure: '#2f9e6b',
+};
+
+function ContextRail({ onAsk, onNavigate, thread }) {
+  const [sources, setSources] = useState(null);   // connected integrations, null while loading
+  const [kg, setKg] = useState(null);             // /api/graph/meta — live KG pulse
+  const [inits, setInits] = useState(null);       // live initiatives
+  const [refreshedAt, setRefreshedAt] = useState(0);
+
   useEffect(() => {
     let live = true;
     getCatalog()
@@ -1457,43 +1473,182 @@ function ContextRail({ onAsk }) {
         setSources(all.filter((i) => i.has_credentials || i.status === 'connected'));
       })
       .catch(() => { if (live) setSources([]); });
+    getGraphMeta()
+      .then((m) => { if (live) setKg(m && m.totals ? m : { totals: null }); })
+      .catch(() => { if (live) setKg({ totals: null }); });
+    listInitiatives()
+      .then((r) => { if (live) setInits((r.items || []).filter((x) => !x.archived)); })
+      .catch(() => { if (live) setInits([]); });
     return () => { live = false; };
-  }, []);
+  }, [refreshedAt]);
+
+  // What THIS thread has established — zero-cost client-side digest of its messages.
+  const digest = useMemo(() => {
+    const msgs = (thread && thread.messages) || [];
+    let questions = 0, invs = 0, tools = 0, lastInv = null;
+    msgs.forEach((m) => {
+      if (m.role === 'user') { questions += 1; return; }
+      if (m.kind === 'investigation') { invs += 1; if (m.result) lastInv = m.result; return; }
+      if ((m.lookupSteps && m.lookupSteps.length) || (m.flow && m.flow.length)) tools += 1;
+    });
+    let topHyp = null;
+    if (lastInv && Array.isArray(lastInv.hypotheses) && lastInv.hypotheses.length) {
+      const rank = { high: 0, medium: 1, low: 2 };
+      topHyp = [...lastInv.hypotheses].sort((a, b) => (rank[a.assessment] ?? 3) - (rank[b.assessment] ?? 3))[0];
+    }
+    return { questions, invs, tools, lastInv, topHyp };
+  }, [thread]);
+
   const list = sources || [];
+  const totals = kg && kg.totals;
+  const topicCount = useMemo(() => {
+    if (!kg || !Array.isArray(kg.node_types)) return 0;
+    return kg.node_types
+      .filter((t) => t.type === 'topic' || t.type === 'umbrella')
+      .reduce((s, t) => s + (t.count || 0), 0);
+  }, [kg]);
+  const openInitiative = (id) => {
+    try { window.dispatchEvent(new CustomEvent('atmos-open-initiative', { detail: { id } })); } catch { /* noop */ }
+  };
+  const tm = digest.lastInv && digest.lastInv.tracking_metric;
+  const tmName = tm && (tm.metric_name || tm.name);
+  const CONF_TONE = { high: 'success', medium: 'warn', low: 'danger' };
+
   return (
     <aside className="split__rail" id="chatrail" aria-label="Context">
       {/* single open/close control lives in the chat topbar (the panelRight toggle) — no duplicate in-rail button */}
       <div className="rail-top">
         <span className="eyebrow">Context</span>
+        <button type="button" className="ctxr-refresh" title="Refresh context" aria-label="Refresh context" onClick={() => setRefreshedAt(Date.now())}>
+          <Icon name="refresh" size={12} />
+        </button>
       </div>
 
-      <RailSection title="Connected sources" chip={<span className="chip chip--mono">{list.length}</span>}>
-        {sources === null ? (
-          <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '4px' }}>Loading…</div>
-        ) : list.length === 0 ? (
-          <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '4px' }}>No sources connected yet.</div>
-        ) : list.map((s) => (
-          <div key={s.slug || s.name} className="src-row" title={s.name}
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 4px', margin: '0 -4px', borderRadius: 'var(--r-sm)' }}>
-            <BrandLogo name={s.slug || s.name} size={18} />
-            <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
-            <span className="status" style={{ marginLeft: 'auto', fontSize: 9, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <span className="dot dot--success" />
-              {s.raw_count ? <span className="mono">{s.raw_count}</span> : 'live'}
-            </span>
+      {/* ── THIS CONVERSATION — the grounded state of the active thread ── */}
+      <RailSection
+        title="This conversation"
+        chip={digest.invs ? <span className="chip chip--mono">{digest.invs} case file{digest.invs === 1 ? '' : 's'}</span> : null}
+      >
+        {digest.lastInv ? (
+          <div className="ctxr-case">
+            <div className="ctxr-case__head">
+              <span className={`ctxr-conf ctxr-conf--${CONF_TONE[digest.lastInv.confidence] || 'muted'}`}>
+                <span className="ctxr-conf__dot" />{digest.lastInv.confidence || 'n/a'} confidence
+              </span>
+              {digest.lastInv.events && digest.lastInv.events.total_events ? (
+                <span className="ctxr-case__n">{digest.lastInv.events.total_events} events</span>
+              ) : null}
+            </div>
+            {digest.topHyp ? <p className="ctxr-case__hyp">{digest.topHyp.statement}</p> : null}
+            {tmName ? (
+              <div className="ctxr-metric" title={tm.definition || ''}>
+                <span className="ctxr-metric__ico"><Icon name="chart" size={11} /></span>
+                <span className="ctxr-metric__name">{tmName}</span>
+                {tm.value_display ? <span className="ctxr-metric__v">{tm.value_display}</span> : null}
+              </div>
+            ) : null}
           </div>
-        ))}
+        ) : (
+          <div className="ctxr-quiet">
+            {digest.questions > 0
+              ? 'No case file yet in this thread — ask a “why” question to open an investigation.'
+              : 'A fresh thread. Everything the AI establishes here shows up in this panel.'}
+          </div>
+        )}
+        <div className="ctxr-counters">
+          <span><b>{digest.questions}</b> question{digest.questions === 1 ? '' : 's'}</span>
+          <span><b>{digest.invs}</b> investigation{digest.invs === 1 ? '' : 's'}</span>
+          <span><b>{digest.tools}</b> tool run{digest.tools === 1 ? '' : 's'}</span>
+        </div>
       </RailSection>
 
-      <RailSection title="Suggested follow-ups">
-        {STARTERS.map((s) => (
-          <button key={s.label} type="button" className="suggest__card" onClick={() => onAsk(s.prompt)}
-            style={{ marginBottom: 8, display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer' }}>
-            <span className="row gap2" style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', alignItems: 'center' }}>
-              <Icon name="arrowR" size={13} />{s.label}
-            </span>
-          </button>
-        ))}
+      {/* ── KNOWLEDGE GRAPH — the live brain answers are grounded in ── */}
+      <RailSection title="Knowledge graph" chip={totals ? <span className="chip chip--mono">{fmtK(totals.nodes)} nodes</span> : null}>
+        {kg === null ? (
+          <div className="ctxr-quiet">Loading…</div>
+        ) : totals && totals.nodes > 0 ? (
+          <>
+            <div className="ctxr-kg">
+              <div className="ctxr-kg__cell"><b>{fmtK(totals.signals)}</b><span>signals</span></div>
+              <div className="ctxr-kg__cell"><b>{fmtK(totals.entities)}</b><span>entities</span></div>
+              <div className="ctxr-kg__cell"><b>{fmtK(topicCount)}</b><span>topics</span></div>
+              <div className="ctxr-kg__cell"><b>{fmtK(totals.edges)}</b><span>links</span></div>
+            </div>
+            <div className="ctxr-actions">
+              <button type="button" className="ctxr-act" onClick={() => onNavigate && onNavigate('graph')}>
+                <Icon name="node" size={12} />Explore graph
+              </button>
+              <button type="button" className="ctxr-act" onClick={() => onNavigate && onNavigate('data')}>
+                <Icon name="db" size={12} />Browse data
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="ctxr-quiet">The graph is empty — run the AI Brain from Integrations to build it.</div>
+        )}
+      </RailSection>
+
+      {/* ── INITIATIVES — jump from a chat finding straight into the work ── */}
+      <RailSection title="Initiatives" chip={inits && inits.length ? <span className="chip chip--mono">{inits.length}</span> : null}>
+        {inits === null ? (
+          <div className="ctxr-quiet">Loading…</div>
+        ) : inits.length === 0 ? (
+          <div className="ctxr-quiet">None yet — a finished investigation becomes one in a click.</div>
+        ) : (
+          <>
+            {inits.slice(0, 4).map((it) => {
+              const stage = String(it.stage || 'identify').toLowerCase();
+              const col = RAIL_STAGE[stage] || 'var(--text-3)';
+              const pct = it.confidence_pct != null ? Math.round(it.confidence_pct) : null;
+              return (
+                <button key={it.id} type="button" className="ctxr-init" onClick={() => openInitiative(it.id)} title={it.name}>
+                  <span className="ctxr-init__top">
+                    <span className="ctxr-init__dot" style={{ background: col }} />
+                    <span className="ctxr-init__name">{it.name || 'Untitled initiative'}</span>
+                    {pct != null ? <span className="ctxr-init__conf">{pct}%</span> : null}
+                  </span>
+                  <span className="ctxr-init__sub">
+                    <span className="ctxr-init__stage" style={{ color: col }}>{stage}</span>
+                    {it.human_id ? <span className="ctxr-init__id">{it.human_id}</span> : null}
+                    <span className="ctxr-init__bar"><span style={{ width: `${Math.max(3, pct || 0)}%`, background: col }} /></span>
+                  </span>
+                </button>
+              );
+            })}
+            <button type="button" className="ctxr-more" onClick={() => onNavigate && onNavigate('initiatives')}>
+              View all initiatives<Icon name="arrowR" size={12} />
+            </button>
+          </>
+        )}
+      </RailSection>
+
+      {/* ── CONNECTED SOURCES — what the AI can reach; click to ask about one ── */}
+      <RailSection title="Connected sources" chip={<span className="chip chip--mono">{list.length}</span>}>
+        {sources === null ? (
+          <div className="ctxr-quiet">Loading…</div>
+        ) : list.length === 0 ? (
+          <div className="ctxr-quiet">No sources connected yet.</div>
+        ) : (
+          <>
+            {list.map((s) => (
+              <button
+                key={s.slug || s.name} type="button" className="ctxr-src"
+                title={`Ask what changed in ${s.name}`}
+                onClick={() => onAsk(`What changed in ${s.name} recently?`)}
+              >
+                <BrandLogo name={s.slug || s.name} size={18} />
+                <span className="ctxr-src__name">{s.name}</span>
+                <span className="ctxr-src__meta">
+                  <span className="dot dot--success" />
+                  {s.raw_count ? <span className="ctxr-src__n">{fmtK(s.raw_count)}</span> : 'live'}
+                </span>
+              </button>
+            ))}
+            <button type="button" className="ctxr-more" onClick={() => onNavigate && onNavigate('integrations')}>
+              Manage sources<Icon name="arrowR" size={12} />
+            </button>
+          </>
+        )}
       </RailSection>
     </aside>
   );
@@ -1516,7 +1671,7 @@ function TrackingMetricCard({ metric }) {
   );
 }
 
-export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, railCollapsed = false, onToggleRail, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, userName, onElicitAnswered, onInvestigateProduct, onGenerateInitiative }) {
+export default function ChatView({ thread, loading, busy, model, onModelChange, thinking = null, effort = null, onThinkingChange, onEffortChange, panelCollapsed, onTogglePanel, railCollapsed = false, onToggleRail, onSend, onStop, onRegenerate, onEditResend, feedback = {}, onFeedback, meter, models, theme, onToggleTheme, userName, onElicitAnswered, onInvestigateProduct, onGenerateInitiative, onNavigate }) {
   const messages = thread?.messages || [];
   // a widget click or an elicit choice feeds the SAME composer send path (just a normal chat turn)
   const sendFollowUp = useCallback((text) => {
@@ -1962,6 +2117,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         Collapse is driven by the `.chat.rail-collapsed .split__rail` rule; asking prefills the composer. */}
     {onToggleRail ? (
       <ContextRail
+        thread={thread}
+        onNavigate={onNavigate}
         onAsk={(q) => { setDraft(q); requestAnimationFrame(() => taRef.current?.focus()); }} />
     ) : null}
     </>

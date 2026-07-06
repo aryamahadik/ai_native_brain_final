@@ -3,14 +3,14 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toast } from '@/lib/notify';
 import {
-  listInbox, markInboxRead, markInboxUnread, archiveInbox, deleteInbox,
+  listInbox, markInboxRead, markInboxUnread, archiveInbox, unarchiveInbox, deleteInbox,
   openMeeting, openInCalendar,
 } from '@/lib/meetingsApi';
 import * as livechatApi from '@/lib/livechatApi';
 import {
   SubnavShell, SubnavGroup, SubItem,
-  Button, BrandLogo, Gauge, Spark,
-  EmptyState, Skeleton, Icon, Textarea,
+  Button, IconButton, BrandLogo, Gauge, Spark,
+  Skeleton, Icon, Textarea,
 } from '@/components/atmos-ui';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import './inbox.css';
@@ -46,6 +46,7 @@ function categoryOf(kind) {
 const VIEW_FILTERS = [
   { id: 'all', label: 'All', icon: 'inbox' },
   { id: 'unread', label: 'Unread', icon: 'spark', accent: true },
+  { id: 'archived', label: 'Archived', icon: 'archive' },
 ];
 
 const CAT_FILTERS = [
@@ -97,16 +98,57 @@ function ActorAvatar({ n, size = 32 }) {
   return <SystemAvatar size={size} />;
 }
 
-// tinted medallion
-function Medal({ type, size = 'md' }) {
-  const cls = `nmedal nmedal--${type.tint || 'neutral'}${size === 'lg' ? ' nhead__medal' : size === 'xs' ? ' nmedal--xs' : ''}`;
-  return <span className={cls}><Icon name={type.icon} size={size === 'lg' ? 20 : 15} /></span>;
+// ── list-row lead visual: WHO/WHAT sent it (person avatar · integration brand logo ·
+//    tinted type medallion) with a small type-glyph badge overlaid (Slack-style) ──
+function LeadVisual({ n, size = 36 }) {
+  const t = resolveType(n.kind);
+  const m = n.meta || {};
+  let core = null;
+  let badged = true;
+  if (t.cat === 'integration' && (m.tool || n.title)) {
+    core = <span className="nxi-logo"><BrandLogo name={m.tool || n.title} size={Math.round(size * 0.55)} /></span>;
+  } else if (!isSystem(n.kind) && hasPerson(n.actor)) {
+    core = <PersonAvatar person={n.actor} size={size} />;
+  } else {
+    core = <span className={`nxi-typemedal nmedal nmedal--${t.tint}`}><Icon name={t.icon} size={16} /></span>;
+    badged = false; // the medallion IS the type glyph — no duplicate badge
+  }
+  return (
+    <span className="nxi-lead" style={{ width: size, height: size }}>
+      {core}
+      {badged ? <span className={`nxi-badge nxi-badge--${t.tint}`}><Icon name={t.icon} size={9} /></span> : null}
+    </span>
+  );
+}
+
+// ── day grouping for the list (Today / Yesterday / date) ──
+function dayLabel(ts) {
+  if (!ts) return 'Earlier';
+  const d = new Date(ts.includes('Z') || ts.includes('+') ? ts : `${ts}Z`);
+  if (Number.isNaN(d.getTime())) return 'Earlier';
+  const now = new Date();
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (d >= midnight) return 'Today';
+  if (d >= new Date(midnight.getTime() - 86400000)) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function groupByDay(list) {
+  const groups = [];
+  let cur = null;
+  list.forEach((n) => {
+    const label = dayLabel(n.created_at);
+    if (!cur || cur.label !== label) { cur = { label, items: [] }; groups.push(cur); }
+    cur.items.push(n);
+  });
+  return groups;
 }
 
 // ── list row (swipe LEFT = archive, RIGHT = delete — ported from the reference
-//    ItemRow's pointer-drag gesture; a plain click/tap still selects) ──────────
-function InboxItemRow({ n, active, onClick, onSwipe }) {
+//    ItemRow's pointer-drag gesture; a plain click/tap still selects). Hover shows
+//    quick actions (archive / delete) over the timestamp, email-client style. ────
+function InboxItemRow({ n, active, onClick, onSwipe, archived = false }) {
   const t = resolveType(n.kind);
+  const m = n.meta || {};
   const itemRef = useRef(null);
   const bgARef = useRef(null);
   const bgDRef = useRef(null);
@@ -141,29 +183,51 @@ function InboxItemRow({ n, active, onClick, onSwipe }) {
     const item = itemRef.current, bgA = bgARef.current, bgD = bgDRef.current;
     item.style.transition = '';
     if (Math.abs(d.dx) < 6) { onClick(); return; }
-    if (d.dx < -TH) { item.style.transform = 'translateX(-110%)'; setTimeout(() => onSwipe('archive'), 130); }
+    if (d.dx < -TH) { item.style.transform = 'translateX(-110%)'; setTimeout(() => onSwipe(archived ? 'unarchive' : 'archive'), 130); }
     else if (d.dx > TH) { item.style.transform = 'translateX(110%)'; setTimeout(() => onSwipe('delete'), 130); }
     else { item.style.transform = 'translateX(0)'; bgA.style.opacity = '0'; bgD.style.opacity = '0'; }
   };
 
+  // quick actions must not start the drag gesture or select the row
+  const quick = (action) => (e) => { e.stopPropagation(); onSwipe(action); };
+  const stop = (e) => e.stopPropagation();
+
+  const actorName = hasPerson(n.actor) ? n.actor.name : null;
+  const initName = m.initiative_name;
+
+  const primaryAction = archived ? 'unarchive' : 'archive';
   return (
     <div className="swipe" data-swipe={n.id}>
-      <div ref={bgARef} className="swipe__bg swipe__bg--archive"><Icon name="archive" size={16} /><span>Archive</span></div>
+      <div ref={bgARef} className="swipe__bg swipe__bg--archive">
+        <Icon name={archived ? 'refresh' : 'archive'} size={16} /><span>{archived ? 'Restore' : 'Archive'}</span>
+      </div>
       <div ref={bgDRef} className="swipe__bg swipe__bg--delete"><span>Delete</span><Icon name="trash" size={16} /></div>
       <div
         ref={itemRef}
-        className={`inbox-item ${!n.read ? 'inbox-item--unread' : ''} ${active ? 'inbox-item--active' : ''}`}
+        className={`nxi ${!n.read ? 'nxi--unread' : ''} ${active ? 'nxi--active' : ''}`}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd} onPointerCancel={onEnd}
       >
-        <span className={`inbox-item__icon nmedal nmedal--${t.tint}`}><Icon name={t.icon} size={15} /></span>
-        <div className="inbox-item__body">
-          <div className="inbox-item__top">
-            {!n.read ? <span className="dot dot--accent" /> : null}
-            <span className={`ntag ntag--${t.tint}`}>{t.label}</span>
-            <span className="inbox-item__when">{relTime(n.created_at)}</span>
+        <LeadVisual n={n} />
+        <div className="nxi__body">
+          <div className="nxi__top">
+            {!n.read ? <span className="nxi__dot" aria-label="Unread" /> : null}
+            <span className="nxi__title">{n.title || t.label}</span>
+            <span className="nxi__when">{relTime(n.created_at)}</span>
+            <span className="nxi__quick" onPointerDown={stop}>
+              <button type="button" className="nxi__qbtn" title={archived ? 'Restore' : 'Archive'} aria-label={archived ? 'Restore' : 'Archive'} onClick={quick(primaryAction)}>
+                <Icon name={archived ? 'refresh' : 'archive'} size={13} />
+              </button>
+              <button type="button" className="nxi__qbtn nxi__qbtn--danger" title="Delete" aria-label="Delete" onClick={quick('delete')}>
+                <Icon name="trash" size={13} />
+              </button>
+            </span>
           </div>
-          <div className="inbox-item__t" style={{ marginTop: 3 }}>{n.title || t.label}</div>
-          {n.body ? <div className="inbox-item__sub">{n.body}</div> : null}
+          {n.body ? <div className="nxi__preview">{n.body}</div> : null}
+          <div className="nxi__meta">
+            <span className={`nxi__tag nxi__tag--${t.tint}`}>{t.label}</span>
+            {actorName ? <span className="nxi__from">{actorName}</span> : null}
+            {initName ? <span className="nxi__init"><Icon name="target" size={9} />{initName}</span> : null}
+          </div>
         </div>
       </div>
     </div>
@@ -406,14 +470,14 @@ function RoutedCard({ initiativeId, initiativeName, onOpen }) {
 function ReadingPane({
   n, reply, onReplyChange, onReplySend, replyBusy,
   onOpenInitiative, onOpenCalendar, onOpenLiveChat, onNavigate, onJoin,
-  onMarkUnread, onArchive, onDelete,
+  onMarkUnread, onArchive, onUnarchive, onDelete, archivedView = false,
 }) {
   if (!n) {
     return (
-      <div className="empty">
-        <div className="empty__icon"><Icon name="inbox" size={22} /></div>
-        <h3 style={{ fontSize: 16 }}>Inbox zero</h3>
-        <p>Nothing selected in this folder.</p>
+      <div className="nxr-empty fade-in">
+        <span className="nxr-empty__ring"><Icon name="inbox" size={22} /></span>
+        <h3>Inbox zero</h3>
+        <p>Nothing selected in this folder — signals, mentions, decisions and meeting notes land here as your workspace works.</p>
       </div>
     );
   }
@@ -447,19 +511,43 @@ function ReadingPane({
   }
 
   return (
-    <div className="fade-in nread">
-      <div className="nhead">
-        <Medal type={t} size="lg" />
-        <div className="nhead__main">
-          <div className="row gap2" style={{ alignItems: 'center' }}>
-            <span className="eyebrow">{t.label.toUpperCase()}</span>
-            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{relTime(n.created_at)} ago</span>
-          </div>
-          <h1 className="nhead__title">{n.title || t.label}</h1>
-          <div className="row gap2 nhead__src">
-            <ActorAvatar n={n} size={18} />
-            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{hasPerson(n.actor) ? n.actor.name : 'Atmos'} · {n.body}</span>
-          </div>
+    <div className="fade-in nxr">
+      {/* toolbar — category crumb left, item actions right (email-client style) */}
+      <div className="nxr__bar">
+        <span className="nxr__crumb">
+          <span className={`nxr__crumb-medal nmedal nmedal--${t.tint}`}><Icon name={t.icon} size={12} /></span>
+          <span className="nxr__crumb-label">{t.label}</span>
+          <span className="nxr__crumb-sep" aria-hidden="true">·</span>
+          <span className="nxr__crumb-when">{relTime(n.created_at)} ago</span>
+        </span>
+        <div className="nxr__tools">
+          <IconButton variant="ghost" size="sm" title="Copy link" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>
+            <Icon name="copy" size={14} />
+          </IconButton>
+          {archivedView ? (
+            <IconButton variant="ghost" size="sm" title="Restore to inbox" onClick={onUnarchive}><Icon name="refresh" size={14} /></IconButton>
+          ) : (
+            <>
+              <IconButton variant="ghost" size="sm" title="Mark unread" onClick={onMarkUnread}><Icon name="mail" size={14} /></IconButton>
+              <IconButton variant="ghost" size="sm" title="Archive" onClick={onArchive}><Icon name="archive" size={14} /></IconButton>
+            </>
+          )}
+          <IconButton variant="ghost" size="sm" title="Delete" className="nxr__tool-danger" onClick={onDelete}><Icon name="trash" size={14} /></IconButton>
+        </div>
+      </div>
+
+      {/* header — title + who/where line */}
+      <div className="nxr__head">
+        <h1 className="nxr__title">{n.title || t.label}</h1>
+        <div className="nxr__meta">
+          <ActorAvatar n={n} size={22} />
+          <span className="nxr__actor">{hasPerson(n.actor) ? n.actor.name : 'Atmos'}</span>
+          {n.body ? (
+            <>
+              <span className="nxr__sep" aria-hidden="true">·</span>
+              <span className="nxr__srcline">{n.body}</span>
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -467,12 +555,13 @@ function ReadingPane({
       <RoutedCard initiativeId={initId} initiativeName={initName} onOpen={onOpenInitiative} />
 
       {tags.length ? (
-        <div className="row gap2 nread__tags">
+        <div className="row gap2 nxr__tags">
           {tags.map((tg) => <span key={tg} className="chip chip--mono">{String(tg).toUpperCase()}</span>)}
         </div>
       ) : null}
 
-      <div className="nread__foot">
+      {/* primary next-step actions for this notification type */}
+      <div className="nxr__cta">
         {cat === 'meeting' && m.page_id ? (
           <Button variant="accent" pill icon="file" onClick={() => onOpenInitiative(initId, 'Identify')}>Open summary</Button>
         ) : null}
@@ -503,14 +592,12 @@ function ReadingPane({
         {n.joinable ? (
           <Button variant="accent" pill icon="video" onClick={onJoin}>Join meeting</Button>
         ) : null}
-
-        <span className="grow" />
-        <Button variant="ghost" size="sm" icon="share" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>Share</Button>
-        <Button variant="ghost" size="sm" onClick={onMarkUnread}>Mark unread</Button>
-        <Button variant="ghost" size="sm" icon="archive" onClick={onArchive}>Archive</Button>
-        <Button variant="danger" size="sm" icon="trash" onClick={onDelete}>Delete</Button>
       </div>
-      <div className="nread__hint faint">Select a notification to review it · Archive keeps it, Delete removes it</div>
+      <div className="nxr__hint">
+        {archivedView
+          ? 'Swipe a row left to restore, right to delete · Restore returns it to your inbox'
+          : 'Swipe a row left to archive, right to delete · Archive keeps it, Delete removes it'}
+      </div>
     </div>
   );
 }
@@ -521,7 +608,8 @@ export default function InboxPage({
   onOpenLiveChat,
   onNavigate,
 }) {
-  const [items, setItems] = useState(null);
+  const [items, setItems] = useState(null);            // active (non-archived) items
+  const [archivedItems, setArchivedItems] = useState(null); // the archived bin
   const [selId, setSelId] = useState(null);
   const [filter, setFilter] = useState('all');
   const [q, setQ] = useState('');
@@ -529,6 +617,14 @@ export default function InboxPage({
   const [reply, setReply] = useState('');
   const [replyBusy, setReplyBusy] = useState(false);
   const aliveRef = useRef(true);
+
+  const viewingArchived = filter === 'archived';
+
+  // Keep the MasterPanel inbox badge in sync — dispatched after every read/archive/delete so the
+  // sidebar count updates immediately instead of waiting for its 45s poll (page.js listens for this).
+  const emitChanged = useCallback(() => {
+    try { window.dispatchEvent(new Event('atmos-inbox-changed')); } catch { /* noop */ }
+  }, []);
 
   const load = useCallback(async (showBusy) => {
     if (showBusy) setBusy(true);
@@ -542,37 +638,51 @@ export default function InboxPage({
     }
   }, []);
 
+  const loadArchived = useCallback(async () => {
+    try {
+      const d = await listInbox(true);
+      if (aliveRef.current) setArchivedItems(d.items || []);
+    } catch {
+      if (aliveRef.current) setArchivedItems((p) => p || []);
+    }
+  }, []);
+
   useEffect(() => {
     aliveRef.current = true;
     load(false);
+    loadArchived();
     const t = setInterval(() => load(false), 20000);
     return () => { aliveRef.current = false; clearInterval(t); };
-  }, [load]);
+  }, [load, loadArchived]);
 
-  const all = items || [];
+  const activeAll = items || [];
+  const archivedAll = archivedItems || [];
+  const all = viewingArchived ? archivedAll : activeAll;   // the displayed list
 
   const counts = useMemo(() => {
-    const c = { all: all.length, unread: 0 };
+    const c = { all: activeAll.length, unread: 0, archived: archivedAll.length };
     CAT_FILTERS.forEach((f) => { c[f.id] = 0; });
-    all.forEach((n) => {
+    activeAll.forEach((n) => {
       if (!n.read) c.unread += 1;
       const cat = categoryOf(n.kind);
       if (c[cat] != null) c[cat] += 1;
     });
     return c;
-  }, [all]);
+  }, [activeAll, archivedAll]);
 
   const filtered = useMemo(() => {
     let list = all;
-    if (filter === 'unread') list = list.filter((n) => !n.read);
-    else if (filter !== 'all') list = list.filter((n) => categoryOf(n.kind) === filter);
+    if (!viewingArchived) {
+      if (filter === 'unread') list = list.filter((n) => !n.read);
+      else if (filter !== 'all') list = list.filter((n) => categoryOf(n.kind) === filter);
+    }
     const term = q.trim().toLowerCase();
     if (term) {
       list = list.filter((n) =>
         `${n.title} ${n.body} ${(n.actor && n.actor.name) || ''} ${(n.meeting && n.meeting.title) || ''}`.toLowerCase().includes(term));
     }
     return list;
-  }, [all, filter, q]);
+  }, [all, filter, q, viewingArchived]);
 
   useEffect(() => {
     if (selId && !all.some((n) => n.id === selId)) setSelId(null);
@@ -589,55 +699,80 @@ export default function InboxPage({
 
   const select = (n) => {
     setSelId(n.id);
-    if (!n.read) {
+    if (!viewingArchived && !n.read) {
       setItems((prev) => (prev || []).map((x) => (x.id === n.id ? { ...x, read: true } : x)));
       markInboxRead([n.id]);
+      emitChanged();
     }
   };
 
   const markAll = () => {
     setItems((prev) => (prev || []).map((x) => ({ ...x, read: true })));
     markInboxRead();
+    emitChanged();
   };
 
   const handleMarkUnread = async () => {
     if (!selected) return;
     setItems((prev) => (prev || []).map((x) => (x.id === selected.id ? { ...x, read: false } : x)));
     await markInboxUnread([selected.id]);
+    emitChanged();
   };
 
   const handleArchive = async () => {
     if (!selected) return;
-    const id = selected.id;
-    setItems((prev) => (prev || []).filter((x) => x.id !== id));
+    const it = selected;
+    setItems((prev) => (prev || []).filter((x) => x.id !== it.id));
+    setArchivedItems((prev) => [{ ...it, archived: true }, ...(prev || []).filter((x) => x.id !== it.id)]);
     setSelId(null);
-    await archiveInbox([id]);
+    await archiveInbox([it.id]);
+    emitChanged();
     toast('Archived', { kind: 'success' });
+  };
+
+  const handleUnarchive = async () => {
+    if (!selected) return;
+    const it = selected;
+    setArchivedItems((prev) => (prev || []).filter((x) => x.id !== it.id));
+    setSelId(null);
+    await unarchiveInbox([it.id]);
+    load(false);          // pull the restored item back into the active list
+    emitChanged();
+    toast('Restored to inbox', { kind: 'success' });
   };
 
   const handleDelete = async () => {
     if (!selected) return;
     const id = selected.id;
     setItems((prev) => (prev || []).filter((x) => x.id !== id));
+    setArchivedItems((prev) => (prev || []).filter((x) => x.id !== id));
     setSelId(null);
     await deleteInbox([id]);
+    emitChanged();
     toast('Deleted', { kind: 'danger' });
   };
 
-  // swipe-to-archive/delete on a list row (LEFT = archive, RIGHT = delete) —
-  // ported from the reference's doSwipe; works for any row, selected or not.
+  // swipe on a list row (LEFT = archive / restore, RIGHT = delete) — works for any row.
   const doSwipe = useCallback((n, action) => {
     const id = n.id;
-    setItems((prev) => (prev || []).filter((x) => x.id !== id));
     if (selId === id) setSelId(null);
     if (action === 'archive') {
+      setItems((prev) => (prev || []).filter((x) => x.id !== id));
+      setArchivedItems((prev) => [{ ...n, archived: true }, ...(prev || []).filter((x) => x.id !== id)]);
       archiveInbox([id]);
       toast(`Archived · ${n.title || resolveType(n.kind).label}`, { kind: 'success' });
+    } else if (action === 'unarchive') {
+      setArchivedItems((prev) => (prev || []).filter((x) => x.id !== id));
+      unarchiveInbox([id]).then(() => load(false));
+      toast(`Restored · ${n.title || resolveType(n.kind).label}`, { kind: 'success' });
     } else {
+      setItems((prev) => (prev || []).filter((x) => x.id !== id));
+      setArchivedItems((prev) => (prev || []).filter((x) => x.id !== id));
       deleteInbox([id]);
       toast(`Deleted · ${n.title || resolveType(n.kind).label}`, { kind: 'danger' });
     }
-  }, [selId]);
+    emitChanged();
+  }, [selId, emitChanged, load]);
 
   const handleReplySend = async () => {
     if (!selected || categoryOf(selected.kind) !== 'mention') return;
@@ -678,7 +813,7 @@ export default function InboxPage({
             key={f.id}
             icon={f.icon}
             label={f.label}
-            badge={f.id === 'all' ? counts.all : counts.unread}
+            badge={f.id === 'all' ? counts.all : f.id === 'archived' ? counts.archived : counts.unread}
             badgeAccent={f.accent && counts.unread > 0}
             active={filter === f.id}
             onClick={() => { setFilter(f.id); setSelId(null); }}
@@ -698,27 +833,89 @@ export default function InboxPage({
       </SubnavShell>
 
       <div className="inbox-list-col">
-        {/* search sits at the very top (the old "ALL · Inbox" heading is gone); Mark-all-read rides alongside */}
-        <div className="inbox-list-col__search row gap2" style={{ alignItems: 'center' }}>
-          <span className="input input--sm row gap2" style={{ alignItems: 'center', flex: 1, minWidth: 0 }}>
+        {/* list header — folder + live unread count, search, All·Unread segmented control */}
+        <div className="nxl-head">
+          <div className="nxl-titlerow">
+            <h2 className="nxl-title">{folderLabel === 'All' || folderLabel === 'Unread' ? 'Inbox' : folderLabel}</h2>
+            {viewingArchived ? (
+              <span className="nxl-count nxl-count--zero"><Icon name="archive" size={10} />{counts.archived} archived</span>
+            ) : counts.unread > 0 ? (
+              <span className="nxl-count">{counts.unread} new</span>
+            ) : (
+              <span className="nxl-count nxl-count--zero"><Icon name="check" size={10} />caught up</span>
+            )}
+            <span className="grow" />
+            {!viewingArchived && (
+              <IconButton variant="ghost" size="sm" title="Mark all read" disabled={!counts.unread} onClick={markAll}>
+                <Icon name="check" size={14} />
+              </IconButton>
+            )}
+          </div>
+          <div className="nxl-search">
             <Icon name="search" size={13} />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search inbox"
-              style={{ border: 0, background: 'none', outline: 'none', flex: 1, minWidth: 0, color: 'inherit', font: 'inherit' }}
+              placeholder="Search notifications…"
+              aria-label="Search inbox"
             />
-          </span>
-          <Button size="sm" variant="ghost" icon="check" disabled={!counts.unread} onClick={markAll} title="Mark all read">Mark all read</Button>
+            {q ? (
+              <button type="button" className="nxl-search__clear" aria-label="Clear search" onClick={() => setQ('')}>
+                <Icon name="x" size={11} />
+              </button>
+            ) : null}
+          </div>
+          <div className="nxl-seg" role="tablist" aria-label="View">
+            <button
+              type="button" role="tab" aria-selected={filter === 'all'}
+              className={`nxl-seg__item${filter === 'all' ? ' nxl-seg__item--on' : ''}`}
+              onClick={() => { setFilter('all'); setSelId(null); }}
+            >
+              All <span className="nxl-seg__n">{counts.all}</span>
+            </button>
+            <button
+              type="button" role="tab" aria-selected={filter === 'unread'}
+              className={`nxl-seg__item${filter === 'unread' ? ' nxl-seg__item--on' : ''}`}
+              onClick={() => { setFilter('unread'); setSelId(null); }}
+            >
+              Unread <span className={`nxl-seg__n${counts.unread ? ' nxl-seg__n--accent' : ''}`}>{counts.unread}</span>
+            </button>
+            <button
+              type="button" role="tab" aria-selected={filter === 'archived'}
+              className={`nxl-seg__item${filter === 'archived' ? ' nxl-seg__item--on' : ''}`}
+              onClick={() => { setFilter('archived'); setSelId(null); }}
+            >
+              Archived <span className="nxl-seg__n">{counts.archived}</span>
+            </button>
+          </div>
         </div>
         <div className="inbox-list-col__scroll">
-          {items === null ? (
-            [...Array(6)].map((_, i) => <Skeleton key={i} height={64} style={{ margin: '8px 16px' }} />)
+          {(viewingArchived ? archivedItems : items) === null ? (
+            <div className="nxl-skel">
+              {[...Array(6)].map((_, i) => (
+                <div key={i} className="nxl-skel__row">
+                  <Skeleton width={36} height={36} style={{ borderRadius: 10, flex: 'none' }} />
+                  <div className="nxl-skel__lines">
+                    <Skeleton width="72%" height={12} />
+                    <Skeleton width="48%" height={10} />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : filtered.length === 0 ? (
-            <EmptyState icon="inbox" style={{ padding: '48px 24px' }}>Nothing in {folderLabel.toLowerCase()}.</EmptyState>
+            <div className="nxl-empty">
+              <span className="nxl-empty__ring"><Icon name={viewingArchived ? 'archive' : 'inbox'} size={18} /></span>
+              <div className="nxl-empty__t">{viewingArchived ? 'No archived notifications' : `Nothing in ${folderLabel.toLowerCase()}`}</div>
+              <div className="nxl-empty__s">{viewingArchived ? 'Archived items you keep will show up here.' : 'New notifications land here in real time.'}</div>
+            </div>
           ) : (
-            filtered.map((n) => (
-              <InboxItemRow key={n.id} n={n} active={n.id === selId} onClick={() => select(n)} onSwipe={(a) => doSwipe(n, a)} />
+            groupByDay(filtered).map((g) => (
+              <div key={g.label} className="nxl-group">
+                <div className="nxl-day"><span>{g.label}</span></div>
+                {g.items.map((n) => (
+                  <InboxItemRow key={n.id} n={n} active={n.id === selId} archived={viewingArchived} onClick={() => select(n)} onSwipe={(a) => doSwipe(n, a)} />
+                ))}
+              </div>
             ))
           )}
         </div>
@@ -738,7 +935,9 @@ export default function InboxPage({
             onJoin={() => selected?.meeting_id && openMeeting(selected.meeting_id)}
             onMarkUnread={handleMarkUnread}
             onArchive={handleArchive}
+            onUnarchive={handleUnarchive}
             onDelete={handleDelete}
+            archivedView={viewingArchived}
           />
         </div>
       </div>

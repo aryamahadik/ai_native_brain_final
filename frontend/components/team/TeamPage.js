@@ -21,18 +21,20 @@ const fmtDate = (iso) => {
 };
 
 function Avatar({ name, email, avatar, size = 36, userId }) {
-  // canonical DiceBear avatar (same as the rest of the app); seed-derived when no id picked yet
-  const art = <RealAvatar id={avatar} seed={email || name} size={size} rounded title={name || email} />;
+  // canonical DiceBear avatar (same as the rest of the app); CIRCULAR so the corner presence dot nests
+  // cleanly on the edge (a dot on a rounded-square corner reads as detached / misaligned).
+  const art = <RealAvatar id={avatar} seed={email || name} size={size} rounded={false} style={{ borderRadius: '50%' }} title={name || email} />;
   if (!userId) return art;   // an invited (not-yet-joined) email has no user → not clickable
   const open = (e) => { e.stopPropagation(); openUserProfile({ id: userId, name, email, avatar }); };
+  // StatusDot positions ITSELF absolutely at the avatar's bottom-right (relative to this wrapper), so it
+  // must NOT be wrapped in another absolute span (that double-positioning made it float off the corner).
+  // `ring` matches the table-row surface (--over) so the presence badge reads as sitting ON the avatar.
   return (
-    <span className="row" style={{ position: 'relative', display: 'inline-flex', cursor: 'pointer' }}
+    <span className="tm-avatar" style={{ position: 'relative', display: 'inline-flex', flex: 'none', cursor: 'pointer' }}
           role="button" tabIndex={0} title={name || email}
           onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } }}>
       {art}
-      <span style={{ position: 'absolute', right: -1, bottom: -1 }}>
-        <StatusDot userId={userId} size={Math.max(9, Math.round(size * 0.32))} />
-      </span>
+      <StatusDot userId={userId} size={Math.max(8, Math.round(size * 0.3))} ring="var(--over)" />
     </span>
   );
 }

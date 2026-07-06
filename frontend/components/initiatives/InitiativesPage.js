@@ -774,10 +774,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     () => (items || []).filter((it) => !it.archived),
     [items],
   );
-  const archivedAll = useMemo(
-    () => (items || []).filter((it) => it.archived),
-    [items],
-  );
   const sbStaleCnt = useMemo(
     () => nonArchivedAll.filter(isInitiativeStale).length,
     [nonArchivedAll],
@@ -1166,7 +1162,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
           {view === "table" && (
             <LTableView
               rows={filtered}
-              archivedRows={!showArchived ? archivedAll : []}
               products={productOpts}
               members={memberOpts}
               onUpdate={onUpdate}
@@ -1645,7 +1640,6 @@ function LIThead() {
 }
 function LTableView({
   rows,
-  archivedRows = [],
   products,
   members,
   onUpdate,
@@ -1653,7 +1647,7 @@ function LTableView({
   onOpen,
   onOpenSource,
 }) {
-  const [archOpen, setArchOpen] = useState(false);
+  // Archived initiatives are viewed via the sidebar's "Archived" filter — no inline bin here.
   return (
     <div className="iv-ltbl-scroll">
       <table className="tbl ini-tbl">
@@ -1674,42 +1668,6 @@ function LTableView({
           ))}
         </tbody>
       </table>
-
-      {archivedRows.length > 0 && (
-        <div style={{ marginTop: 16 }}>
-          <button
-            className="btn btn--ghost btn--sm"
-            onClick={() => setArchOpen((o) => !o)}
-          >
-            <Ic k="archive" size={13} />
-            Archived
-            <span className="chip mono" style={{ marginLeft: 6 }}>
-              {archivedRows.length}
-            </span>
-          </button>
-
-          {archOpen && (
-            <table className="tbl ini-tbl" style={{ marginTop: 8, opacity: 0.7 }}>
-              <LIColgroup />
-              <tbody>
-                {archivedRows.map((it) => (
-                  <LRow
-                    key={it.id}
-                    it={it}
-                    products={products}
-                    members={members}
-                    onUpdate={onUpdate}
-                    onDelete={onDelete}
-                    onOpen={onOpen}
-                    onOpenSource={onOpenSource}
-                    dimmed
-                  />
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -3296,12 +3254,19 @@ function initiativeMetrics(data) {
           ctx = "vs baseline";
         }
       }
+      // trend series for the inline spark: baseline reading (if any) + every snapshot value
+      const spark = [];
+      const baseV = slot && slot.baseline ? Number(slot.baseline.value) : NaN;
+      if (Number.isFinite(baseV)) spark.push(baseV);
+      snaps.forEach((s) => { const v = Number(s && s.value); if (Number.isFinite(v)) spark.push(v); });
       const pending = m.role === "external" && m.value == null && !(last && last.value_display);
       return { role: m.role || "northstar", slot_id: m.slot_id, name: m.metric_name,
         value: pending ? "—" : (value || "—"), delta, dir, ctx, external: m.role === "external", pending,
-        definition: m.definition || "" };
+        definition: m.definition || "", spark, locked: !!slot, readings: snaps.length,
+        lowerBetter: lower };
     });
 }
+
 
 function MetricStrip({ metrics }) {
   const EYE = { northstar: "North star", supporting: "Supporting", external: "External" };
@@ -3309,10 +3274,9 @@ function MetricStrip({ metrics }) {
     return (
       <div className="iv-ov-metrics">
         <div className="iv-ov-metric iv-ov-metric--ns iv-ov-metric--empty">
-          <span className="iv-ov-metric-eye"><Ic k="star" size={11} /> North star</span>
-          <span className="iv-ov-metric-name">Tracking metric</span>
+          <span className="iv-ov-metric-eye"><span className="iv-ov-metric-role">North star</span> · Tracking metric</span>
           <span className="iv-ov-metric-v">—</span>
-          <span className="iv-ov-metric-sub">Derived during investigation</span>
+          <span className="iv-ov-metric-sub">Derived automatically during the investigation</span>
         </div>
       </div>
     );
@@ -3326,21 +3290,19 @@ function MetricStrip({ metrics }) {
           className={`iv-ov-metric${m.role === "northstar" ? " iv-ov-metric--ns" : ""}${m.external ? " iv-ov-metric--ext" : ""}`}
         >
           <span className="iv-ov-metric-eye">
-            {m.role === "northstar" ? <Ic k="star" size={11} /> : m.external ? <Ic k="external" size={11} /> : null}
-            {EYE[m.role] || "Metric"}
+            <span className="iv-ov-metric-role">{EYE[m.role] || "Metric"}</span> · {m.name}
           </span>
-          <span className="iv-ov-metric-name">{m.name}</span>
           <span className="iv-ov-metric-v">{m.value}</span>
           {m.pending ? (
             <span className="iv-ov-metric-sub">Awaiting external data</span>
           ) : m.delta ? (
             <span className={`iv-ov-metric-d iv-ov-metric-d--${m.dir || "neutral"}`}>
-              <Ic k={/^\s*[-−↓]/.test(String(m.delta)) ? "down" : "up"} size={10} />
-              {String(m.delta).trim()}
-              {m.ctx ? <span className="iv-ov-metric-ctx">{m.ctx}</span> : null}
+              {String(m.delta).trim()}{m.ctx ? ` ${m.ctx}` : ""}
             </span>
           ) : (
-            <span className="iv-ov-metric-sub">Baseline</span>
+            <span className="iv-ov-metric-sub">
+              {m.locked ? "Baseline locked — awaiting the next reading" : "Value at investigation time"}
+            </span>
           )}
         </div>
       ))}
@@ -3350,15 +3312,11 @@ function MetricStrip({ metrics }) {
 
 // ── Overview tab — mirrors frontend_map paneOverview layout (KPI row + main col + right rail) ──
 function OverviewTab({ data, members, onGoToTab }) {
-  const sm = STAGE_META[normStage(data.stage)];
-
   // The metric SET (north-star + supporting + external) renders via <MetricStrip> / initiativeMetrics(data).
 
-  // TC snapshot
+  // TC snapshot — Events measured (tcE) is surfaced in the rail's "flow so far" list.
   const tc = data.tc || {};
-  const tcI = Number(tc.i || 0);
   const tcE = Number(tc.e || 0);
-  const tcC = Number(tc.c || 0);
 
   // problem statement
   const ps = data.problem_statement || {};
@@ -3386,9 +3344,19 @@ function OverviewTab({ data, members, onGoToTab }) {
 
   // ── Clickable → Data deep-links: map each number to its EXACT backing KG signal ids ──
   const allSig = allSignalIds(data);                            // union of cluster signal_ids (fallback: signals_list)
-  const eventIds = kgSignalIds(data.event_signal_ids || []);    // the measured-event scope
-  const internalFilter = { nodeIds: allSig, title: "Internal signals" };
-  const eventsFilter = { nodeIds: eventIds, title: "Events measured" };
+  const eventIds = kgSignalIds(data.event_signal_ids || []);    // the measured-event scope (exact, when captured)
+  // "Events measured" → prefer the exact captured event ids; else fall back to the initiative's
+  // integrations' TELEMETRY (route S = structured events; record signals like jira issues are route
+  // H/T and drop out) so the number still opens the relevant event records in Data (older initiatives
+  // never persisted the per-event id list — the investigation's scope cache had aged out).
+  const eventIntegrations = (data.source_mix || [])
+    .map((m) => m.integration)
+    .filter(Boolean);
+  const eventsFilter = eventIds.length
+    ? { nodeIds: eventIds, title: "Events measured" }
+    : eventIntegrations.length
+      ? { integrations: eventIntegrations, route: "S", title: "Events measured" }
+      : {};
   const signalsFilter = { nodeIds: allSig, title: "All signals" };
   // jump-to-pane (non-Data) affordance for the intra-initiative counts
   const navProps = (tab) => ({
@@ -3438,35 +3406,6 @@ function OverviewTab({ data, members, onGoToTab }) {
     <div className="iv-ov">
       {/* ── Metric SET strip: north-star + supporting + external (derived during investigation) ── */}
       <MetricStrip metrics={initiativeMetrics(data)} />
-
-      {/* ── KPI row (evidence volume + stage) ── */}
-      <div className="iv-ov-kpis">
-        {tcI > 0 && (
-          <div className={`iv-ov-kpi ${hasDataFilter(internalFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(internalFilter)}>
-            <span className="iv-ov-kpi-l">Internal signals</span>
-            <span className="iv-ov-kpi-v">{tcI.toLocaleString()}</span>
-          </div>
-        )}
-        {tcE > 0 && (
-          <div className={`iv-ov-kpi ${hasDataFilter(eventsFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(eventsFilter)}>
-            <span className="iv-ov-kpi-l">Events measured</span>
-            <span className="iv-ov-kpi-v">{tcE.toLocaleString()}</span>
-          </div>
-        )}
-        {tcC > 0 && (
-          <div className="iv-ov-kpi">
-            <span className="iv-ov-kpi-l">Confidence</span>
-            <span className="iv-ov-kpi-v">{tcC}%</span>
-          </div>
-        )}
-        <div className="iv-ov-kpi">
-          <span className="iv-ov-kpi-l">Stage</span>
-          <span className="iv-ov-kpi-v iv-ov-kpi-v--stage">
-            <span className="iv-dot" style={{ background: sm.color }} />
-            {sm.label}
-          </span>
-        </div>
-      </div>
 
       {/* ── Main grid ── */}
       <div className="iv-ov-grid">
@@ -3573,6 +3512,12 @@ function OverviewTab({ data, members, onGoToTab }) {
                   <span className="iv-ov-stat-l">Signals <Ic k="arrowR" size={10} /></span>
                   <span className="iv-ov-stat-v">{totalSignals.toLocaleString()}</span>
                 </div>
+                {tcE > 0 && (
+                  <div className={`iv-ov-stat ${hasDataFilter(eventsFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(eventsFilter)}>
+                    <span className="iv-ov-stat-l">Events measured <Ic k="arrowR" size={10} /></span>
+                    <span className="iv-ov-stat-v">{tcE.toLocaleString()}</span>
+                  </div>
+                )}
                 <div className="iv-ov-stat" {...navProps("Validate")}>
                   <span className="iv-ov-stat-l">Hypotheses <Ic k="arrowR" size={10} /></span>
                   <span className="iv-ov-stat-v">{hypotheses.length}</span>

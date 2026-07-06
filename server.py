@@ -1813,11 +1813,11 @@ def _enrich_inbox_items(items):
 
 
 @app.get("/api/inbox")
-def inbox_list_ep():
+def inbox_list_ep(archived: bool = False):
     uid = _my_id()
     if not uid:
         return {"ok": True, "items": [], "unread": 0}
-    items = _enrich_inbox_items(meetings.store.list_inbox(uid))
+    items = _enrich_inbox_items(meetings.store.list_inbox(uid, archived=archived))
     return {"ok": True, "items": items, "unread": meetings.store.inbox_unread_count(uid)}
 
 
@@ -1856,6 +1856,14 @@ def inbox_archive_ep(req: InboxIdsIn):
     uid = _my_id()
     if uid and req.ids:
         meetings.store.archive_inbox(uid, req.ids)
+    return {"ok": True}
+
+
+@app.post("/api/inbox/unarchive")
+def inbox_unarchive_ep(req: InboxIdsIn):
+    uid = _my_id()
+    if uid and req.ids:
+        meetings.store.unarchive_inbox(uid, req.ids)
     return {"ok": True}
 
 

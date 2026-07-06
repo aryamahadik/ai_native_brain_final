@@ -691,6 +691,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
           m.elicit ? { ...m, elicit: { ...m.elicit, answered: value } } : m))}
         onInvestigateProduct={handleInvestigateProduct}
         onGenerateInitiative={handleGenerateInitiative}
+        onNavigate={onNavigate}
       />
       {/* live AI-web-scrape view: a background-task chip + a right-docked panel (Claude-Code style) */}
       <ScrapeDock />

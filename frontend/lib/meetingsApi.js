@@ -103,8 +103,8 @@ export async function listWorkspaceMembers() {
 }
 
 // Inbox notifications.
-export async function listInbox() {
-  const d = await call('/api/inbox');
+export async function listInbox(archived = false) {
+  const d = await call(`/api/inbox${archived ? '?archived=1' : ''}`);
   return { items: (d && d.items) || [], unread: (d && d.unread) || 0 };
 }
 export async function inboxUnread() {
@@ -121,6 +121,10 @@ export async function markInboxUnread(ids) {
 export async function archiveInbox(ids) {
   if (!ids?.length) return;
   await call('/api/inbox/archive', { method: 'POST', body: { ids } });
+}
+export async function unarchiveInbox(ids) {
+  if (!ids?.length) return;
+  await call('/api/inbox/unarchive', { method: 'POST', body: { ids } });
 }
 export async function deleteInbox(ids) {
   if (!ids?.length) return;
