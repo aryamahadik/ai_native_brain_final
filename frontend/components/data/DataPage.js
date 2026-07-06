@@ -283,6 +283,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
     return Object.entries(map).map(([host, count]) => ({ host, count })).sort((a, b) => b.count - a.count);
   }, [scraped]);
 
+  const isGraphView = sectionTab === 'nodes' && view === 'graph';
   const tableRows = sectionTab === 'nodes'
     ? filteredNodes.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
     : [];
@@ -323,7 +324,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
         />
 
       <div className="split__main">
-        <div className="view__pad view__pad--wide" style={{ paddingBottom: 0 }}>
+        <div className={`view__pad view__pad--wide${isGraphView ? ' data-pad' : ''}`} style={{ paddingBottom: 0 }}>
           {scopeLabel && sectionTab === 'nodes' && (
             <div className="ctxbar" style={{ marginBottom: 10 }}>
               <span className="row gap2">
@@ -452,7 +453,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
             </div>
           )}
 
-          <div>
+          <div className={isGraphView ? 'data-viewbody--graph' : undefined}>
             {sectionTab === 'nodes' && view === 'graph' ? (
               <DataGraphView
                 integrations={graphIntegrations}

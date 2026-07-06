@@ -10,6 +10,13 @@
 @keyframes dg-fadeInUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes dg-slide-in { from { transform: translateX(14px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 
+/* ── graph view fills the remaining pane height (no bottom gap) ─────────────────
+   The Data pane's .view__pad is normally a block, so the graph's flex:1 never had a
+   sized parent to fill → it rendered short, leaving space below. In GRAPH view only
+   (classes gated by isGraphView), make the pad + body wrapper flex-fill .split__main. */
+.data-pad { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.data-viewbody--graph { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+
 /* ── wrapper + canvas ─────────────────────────────────────────────────────── */
 .data-graph { position: relative; flex: 1; min-height: 0; display: flex; }
 .data-graph-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; }

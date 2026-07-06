@@ -1557,6 +1557,10 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   // the Sources panel is scoped to the CURRENT thread — close it when the user switches threads (its
   // contents belong to a specific turn, so it shouldn't linger over a different conversation).
   useEffect(() => { setSrcPanel(null); }, [thread?.id]);
+  // same for the "jump to bottom" button: it's driven by scroll POSITION, which is meaningless on a
+  // brand-new/different thread (nothing scrolled yet) — without this it could carry over `true` from
+  // wherever the user had scrolled to in the PREVIOUS chat and flash on the new one before any scroll.
+  useEffect(() => { stickRef.current = true; setShowJump(false); }, [thread?.id]);
   const fileRef = useRef(null);                              // hidden <input type=file> for Attach file
   const fileIdRef = useRef(0);                               // stable per-chip id
   const [files, setFiles] = useState([]);                    // attachments: {id,name,size,status,text,tokens,chars,truncated,error}
@@ -1694,9 +1698,9 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       )}
       {!home && showJump && (
-        <button className="btn btn--icon btn--ghost" style={{ position: 'absolute', top: -44, left: '50%', transform: 'translateX(-50%)', background: 'var(--over)', border: '1px solid var(--hairline)', boxShadow: 'var(--shadow-pop)' }}
+        <button className="btn btn--icon btn--sm btn--ghost" style={{ position: 'absolute', top: -34, left: '50%', transform: 'translateX(-50%)', background: 'var(--over)', border: '1px solid var(--hairline)', borderRadius: '50%', boxShadow: 'var(--shadow-pop)' }}
           onClick={scrollToBottom} title="Scroll to bottom" aria-label="Scroll to bottom">
-          <Icon name="arrowDn" size={16} />
+          <Icon name="arrowDn" size={13} />
         </button>
       )}
       <div className="composer">
@@ -1832,6 +1836,13 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
         </div>
       ) : (
         <>
+          {/* the composer renders INSIDE this same scrolling container, as a sticky-bottom sibling of
+              .chat__col (see below) — NOT a separate position:absolute box outside it. Two independently
+              centered boxes (one measured against .chat__scroll's scrollbar-adjusted width, the other
+              against .chat__main's full width) drift apart by the scrollbar's width whenever one is
+              present — invisible on a trackpad (macOS overlay scrollbar, ~0px) but a visible few-pixel
+              misalignment on a mouse-driven big monitor (classic scrollbar, ~15-17px). Sharing ONE parent
+              makes the two boxes provably identical, on every platform/zoom/monitor. */}
           <div className="chat__scroll" ref={scrollRef} onScroll={onScroll} style={{ position: 'relative' }}>
             {loading ? (
               <div className="chat__col row gap2" style={{ color: 'var(--text-3)', padding: '20px 0' }}><span className="tspin" aria-hidden="true" />Loading…</div>
@@ -1939,8 +1950,10 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
             })}
               </div>
             )}
+            {/* sticky-bottom, INSIDE .chat__scroll — a true sibling of .chat__col, sharing its exact
+                (scrollbar-adjusted) content width. See the note above .chat__scroll for why. */}
+            {composerEl}
           </div>
-          {composerEl}
         </>
       )}
       {srcPanel ? <SourcesPanel key={srcPanel.id} sources={srcPanel.sources} onClose={() => setSrcPanel(null)} /> : null}

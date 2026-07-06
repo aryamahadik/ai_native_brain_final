@@ -7,6 +7,7 @@
 .cw-md p { margin: 0 0 12px; }
 .cw-md h1, .cw-md h2, .cw-md h3, .cw-md h4, .cw-md h5, .cw-md h6 {
   margin: 22px 0 10px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; color: var(--ink);
+  min-width: 0; overflow-wrap: anywhere; word-break: break-word;
 }
 .cw-md h1 { font-size: 1.5em; }
 .cw-md h2 { font-size: 1.3em; }

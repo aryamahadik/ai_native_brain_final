@@ -39,14 +39,23 @@
 /* ============================= CHAT ======================================== */
 .chat{ display:flex; height:calc(var(--vh100) - 52px); min-height:0; }
 .chat__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; position:relative; }
-.chat__scroll{ flex:1; min-height:0; overflow-y:auto; padding:26px 0 120px; }
-.chat__col{ max-width:720px; margin:0 auto; padding:0 28px; }
-.chat__composer{ position:absolute; left:0; right:0; bottom:0; z-index:5; background:var(--ground); padding:14px 0 18px; }
+/* no bottom padding reserve needed — the STICKY composer (below) occupies its own space in normal
+   flow, so the scroll area never needs a guessed/measured clearance amount. */
+.chat__scroll{ flex:1; min-height:0; overflow-y:auto; padding:26px 0 0; }
+.chat__col{ max-width:640px; margin:0 auto; padding:0 28px; }
+/* STICKY, not absolute — and rendered INSIDE .chat__scroll as a sibling of .chat__col (ChatView.js), so
+   it shares the EXACT SAME content-box width as the messages (both affected identically by the scroll
+   container's own scrollbar, if any). An absolute box outside the scroll container measures against a
+   DIFFERENT (wider, scrollbar-unaware) parent — a real, platform-dependent misalignment (invisible with
+   macOS trackpad overlay scrollbars, visible as a few-px drift with a mouse's classic scrollbar on an
+   external/big monitor). Sticky also means no JS-measured height/scroll-padding hack is needed — it
+   reserves its own space in flow, so the last message sits with a small, CONSTANT gap above it (Claude-
+   style), never a large guessed reserve. */
+.chat__composer{ position:sticky; bottom:0; z-index:5; background:var(--ground); padding:10px 0 16px; }
 /* NEW-CHAT home: the bar flows INLINE, centered with the greeting + starter cards (Claude landing),
-   instead of being yanked to the bottom by the absolute default. */
-.chat__composer--home{ position:static; left:auto; right:auto; bottom:auto; z-index:auto; background:transparent; padding:0; }
-/* home scroll: symmetric padding so the greeting + bar + cards group centers truly (the 120px bottom
-   pad in the base rule only existed to clear the absolute-docked composer, which home doesn't use). */
+   instead of sticking to the bottom. */
+.chat__composer--home{ position:static; bottom:auto; z-index:auto; background:transparent; padding:0; }
+/* home scroll: symmetric padding so the greeting + bar + cards group centers truly. */
 .chat__scroll--home{ padding:26px 0; }
 /* home composer: strip the composer's OWN max-width/margin/padding so its left edge lines up with the
    greeting + "Start with" (all at the .chat__col inset), and make the bar noticeably BIGGER. */
@@ -54,7 +63,7 @@
 .chat__composer--home .composer__box{ padding:16px 18px; border-radius:20px; }
 .chat__composer--home .composer textarea{ font-size:16px; line-height:1.55; min-height:32px; }
 .chat__composer--home .composer textarea::placeholder{ font-size:16px; }
-.composer{ max-width:720px; margin:0 auto; padding:0 28px; }
+.composer{ max-width:640px; margin:0 auto; padding:0 28px; }
 .composer__box{ position:relative; border:1px solid var(--border); border-radius:16px; background:var(--fill); padding:12px 14px; transition:border-color var(--d1),box-shadow var(--d1); }
 .composer__box:focus-within{ border-color:var(--frame); box-shadow:none; }
 .composer textarea{ width:100%; border:0; background:transparent; resize:none; color:var(--text); font-size:14.5px; line-height:1.5; outline:none; max-height:160px; }
@@ -116,6 +125,15 @@
 
 /* messages */
 .msg{ margin-bottom:26px; }
+/* the LAST message hugs the composer — no trailing 26px gap above the bar (the scroll already reserves
+   exactly the bar's height + a small clearance). */
+.chat__col .msg:last-child{ margin-bottom:0; }
+/* keep every chat turn WITHIN the column — wide code blocks / tables scroll inside their own box and
+   never push the message wider than the composer bar. (min-width:0 lets the flex chain shrink.) */
+.chat__col{ min-width:0; }
+.msg, .msg__answer, .cw-md, .trace, .trace__body, .tstep, .tstep__body, .tstep__out, .ro{ min-width:0; max-width:100%; }
+.cw-code, .cw-code-plain, .ro-code, .ro-code__b{ max-width:100%; }
+.trace__body, .msg__answer{ overflow-x:clip; }
 /* user turns hug the RIGHT (Claude/ChatGPT); assistant turns run full-width on the left */
 .msg--user{ display:flex; flex-direction:column; align-items:flex-end; text-align:left; }
 .msg--user .msg__bubble{ display:inline-block; background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r-lg); padding:11px 15px; font-size:14.5px; color:var(--text); max-width:82%; white-space:pre-wrap; word-break:break-word; }
@@ -134,7 +152,7 @@
 .msg__avatar i{ width:9px; height:9px; background:var(--accent); transform:rotate(45deg); border-radius:1.5px; }
 /* logo removed (Claude-style) — a quiet name label above the response, not a bold header */
 .msg__name{ font-size:var(--t-xs); font-weight:600; letter-spacing:.02em; color:var(--text-3); }
-.msg__answer{ font-size:14.5px; line-height:1.66; color:var(--text); }
+.msg__answer{ font-size:14.5px; line-height:1.66; color:var(--text); min-width:0; overflow-wrap:break-word; word-break:break-word; }
 .msg__answer b,.msg__answer strong{ color:var(--text-strong); font-weight:500; }
 /* answer toolbar — ALWAYS visible (subtle), so copy/regenerate/generate-initiative are findable
    (Claude/ChatGPT style). It fades UP a touch on row hover but never disappears. */

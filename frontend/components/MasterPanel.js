@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Avatar } from '@/lib/avatars';
 import { AtmosphorLogo, AtmosphorMark } from '@/components/AtmosphorLogo';
-import { Icon } from '@/components/atmos-ui';
+import { Icon, useAtmos } from '@/components/atmos-ui';
 import StatusDot from '@/components/StatusDot';
 import { confirmDialog } from '@/lib/notify';
 import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS,
@@ -73,6 +73,16 @@ export default function MasterPanel({
   theme = 'dark',
   onToggleTheme,
 }) {
+  // The rail's ancestor `.app` applies an adaptive `zoom` (0.8 on a MacBook-size viewport → up to 1.0 on
+  // a big monitor, see AtmosProvider.computeAutoZoom). getBoundingClientRect() already returns POST-ZOOM
+  // (true screen) pixels — but a position:fixed dropdown built from those coordinates and rendered as a
+  // plain DOM child here is STILL inside the zoomed `.app` subtree, so the ambient zoom scales it AGAIN
+  // (a double-zoom). At zoom≈1 (a big external monitor) the error vanishes; at zoom≈0.8 (a MacBook) it's
+  // a real, visible offset — measured live: a menu meant to land at left:8/width:182 actually rendered at
+  // left:6/width:146. Dividing every JS-computed coordinate by the CURRENT zoom exactly cancels the
+  // ambient re-zoom, so the dropdown lands pixel-true regardless of viewport/zoom.
+  let _zoom = 1;
+  try { _zoom = useAtmos().zoom || 1; } catch { /* no provider in some standalone usage — no correction */ }
   const _hidden = new Set(hiddenSections);
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null;
   const activeName = activeWorkspace?.name || 'Workspace';
@@ -101,12 +111,14 @@ export default function MasterPanel({
         if (statusRef.current) {
           const r = statusRef.current.getBoundingClientRect();  // the avatar (for the collapsed rail)
           if (collapsed) {
-            setStatusPos({ left: Math.round(r.right + 12), bottom: Math.round(window.innerHeight - r.bottom - 4), width: 244 });
+            // divide by _zoom to cancel the ambient re-zoom this fixed box inherits from `.app` (see the
+            // note above _zoom's declaration) — without it the popover drifts off the panel on a MacBook.
+            setStatusPos({ left: Math.round((r.right + 12) / _zoom), bottom: Math.round((window.innerHeight - r.bottom - 4) / _zoom), width: Math.round(244 / _zoom) });
           } else {
             // EXPANDED: align the drop-up to the ACCOUNT ROW (= the panel width) with an 8px inset each side,
             // so it lines up flush with the master panel instead of floating off the tiny avatar.
             const a = (acctRef.current || statusRef.current).getBoundingClientRect();
-            setStatusPos({ left: Math.round(a.left + 8), bottom: Math.round(window.innerHeight - a.top + 6), width: Math.round(a.width - 16) });
+            setStatusPos({ left: Math.round((a.left + 8) / _zoom), bottom: Math.round((window.innerHeight - a.top + 6) / _zoom), width: Math.round((a.width - 16) / _zoom) });
           }
         }
       }
@@ -183,7 +195,9 @@ export default function MasterPanel({
             if (collapsed) { toggle(); return; }
             if (!wsOpen && wsRef.current) {
               const r = wsRef.current.getBoundingClientRect();
-              setWsPos({ left: Math.round(r.left), top: Math.round(r.bottom + 6), width: Math.round(r.width) });
+              // /_zoom cancels the ambient re-zoom (see _zoom's declaration above) — otherwise this
+              // dropdown drifts off the workspace card on any viewport where zoom isn't exactly 1.
+              setWsPos({ left: Math.round(r.left / _zoom), top: Math.round((r.bottom + 6) / _zoom), width: Math.round(r.width / _zoom) });
             }
             setWsOpen((o) => !o);
           }}
