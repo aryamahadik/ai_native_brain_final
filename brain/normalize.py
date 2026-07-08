@@ -155,6 +155,3 @@ def structured_summary(payload):
     return _WS.sub(" ", text).strip().lower()
 
 
-def embed_text(payload):
-    """Best text to embed for a record: its content, else a structured summary."""
-    return normalized_text(payload) or structured_summary(payload)

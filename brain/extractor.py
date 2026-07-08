@@ -61,19 +61,6 @@ def _pair(item):
     return None, None
 
 
-def extract(text):
-    """Return {'entities': {type: [names]}, 'triples': [{head, head_type, predicate, tail, tail_type}]}.
-    Empty/garbage text -> empty result (never raises on bad input)."""
-    text = (text or "").strip()
-    if not text:
-        return {"entities": {}, "triples": []}
-    text = text[:config.GLINER_MAX_CHARS]
-    m = get_model()
-    ner = m.extract_entities(text, list(config.ENTITY_TYPES), threshold=config.NER_THRESHOLD)
-    ner = (ner or {}).get("entities", {}) if isinstance(ner, dict) else {}
-    rel = m.extract_relations(text, list(config.RELATION_TYPES), threshold=config.RE_THRESHOLD)
-    rel = (rel or {}).get("relation_extraction", {}) if isinstance(rel, dict) else {}
-    return _postprocess(ner, rel)
 
 
 def extract_many(texts, batch_size=None):

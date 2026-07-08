@@ -192,7 +192,6 @@ def main():
         # an EXISTENCE check naming an integration ("does mixpanel have shipping events") scopes to
         # the INTEGRATION (then checks the event type) — NOT the type's funnel topics, so the answer
         # is "mixpanel has 0 shipping events" not "shipping isn't in mixpanel's scope".
-        exists_q = bool(dataquery._EXISTS_RX.search(query))
         # A NAMED integration ALWAYS scopes DIRECT (all of that tool's events, both outcomes) — never
         # the funnel TOPIC path, which is outcome-BIASED (a "successful events" query picks only the
         # success-side topics → 118, missing the 62 failures → a follow-up for failures sees 0). Direct

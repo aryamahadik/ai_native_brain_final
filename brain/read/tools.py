@@ -168,8 +168,6 @@ def neighbors(kg, nid, edge_type=None, limit=20):
     return out
 
 
-def rank_relevant(kg, seeds, top_n=50):
-    return ppr_mod.run_ppr(kg, seeds, top_n)
 
 
 if __name__ == "__main__":

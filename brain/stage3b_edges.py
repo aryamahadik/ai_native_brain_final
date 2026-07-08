@@ -26,7 +26,6 @@ from . import arcade, config
 from .read.graph import _to_dt, _collect_scalars, _TS_PRIORITY
 
 _REF_RE = re.compile(r"(?:pr\s*#?\s*\d+|#\d+|[a-z]{2,6}-\d+|\b[0-9a-f]{7,40}\b)", re.I)
-WEAK_EDGE_TYPES = ("TEMPORAL_NEAR", "REFERENCES", "SIMILAR_TO")
 
 
 def now_iso():

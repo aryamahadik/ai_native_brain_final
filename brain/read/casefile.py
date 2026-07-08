@@ -156,26 +156,6 @@ def derive_ruled_out(hypotheses, primary_id):
 
 
 # ── 4. reasoner-selected, tagged timeline rows ───────────────────────────────────
-def select_timeline(rows, case_file):
-    """Rows the reasoner actually used — cited refs ∪ classified refs — tagged with the
-    classification. Pre-trigger/falsifier rows are always kept (doctrine 14.2.3). Falls
-    back to ALL rows when the contract names <2 of them (panel must never vanish)."""
-    rows = list(rows or [])
-    cf = case_file or {}
-    classes = cf.get("ref_classes") or {}
-    used = set(cf.get("refs_used") or []) | set(classes)
-    if not used:
-        return rows, False
-    keep = []
-    for r in rows:
-        ref = r.get("ref")
-        if ref in used:
-            r = dict(r)
-            r["tag"] = classes.get(ref) or "cited"
-            keep.append(r)
-    if len(keep) < 2:
-        return rows, False              # contract too thin — show everything, untagged
-    return keep, True
 
 
 # ── 4b. timeline rows built DIRECTLY from the cited refs' facts ──────────────────

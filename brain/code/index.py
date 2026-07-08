@@ -512,10 +512,6 @@ class CodeIndex:
                 break
         return out
 
-    def file_count(self):
-        if not self._built:
-            self.build()
-        return len({c["path"] for c in self.chunks})
 
 
 # ── module-level cache (one index per root, reused across turns) ────────────────────────────────

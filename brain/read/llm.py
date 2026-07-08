@@ -650,7 +650,3 @@ def judge_batch(prompts, *, model=None, votes=None, system=None, json_mode=True,
                 LAST_JURY_STATS[k] = v
 
 
-def health_check(model=None):
-    """Tiny live call to confirm a model + key work. Returns the reply text."""
-    return complete("Reply with exactly: ok", model=model or config.JURY_MODEL,
-                    max_tokens=8)

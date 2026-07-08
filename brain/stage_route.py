@@ -72,8 +72,6 @@ T_KEYS = frozenset({"text", "message", "body", "comment", "content", "note"})
 TEXT_MIN_WORDS = 4
 TEXT_RATIO = 0.45   # text bytes / payload bytes ≥ this -> text-dominant
 
-ROUTE_IN = None  # routes every survivor regardless of pipeline_status
-STATUS_DONE = "clean"
 
 
 def _payload_obj(structured_fields):

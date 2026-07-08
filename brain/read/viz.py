@@ -14,24 +14,6 @@ def _clean(s, n=56):
     return s if len(s) <= n else s[: n - 1].rsplit(" ", 1)[0] + "…"
 
 
-def _timeline_events(kg, rows, limit=24, ref_to_id=None):
-    out = []
-    for r in rows[:limit]:
-        if not r.get("time") or r["time"] in ("time-unknown", None):
-            continue
-        # pack timeline rows carry ref but no node id — recover it so rows are clickable
-        nid = r.get("id") or (ref_to_id or {}).get(r.get("ref"))
-        n = kg.get(nid) or {} if nid else {}
-        out.append({
-            "id": nid,
-            "time": r["time"],
-            "label": _clean(r.get("label") or "", 90),
-            "source": r.get("source") or n.get("integration") or "?",
-            "ref": r.get("ref"),
-            "tag": r.get("tag"),                 # reasoner classification (Phase 1 / FIX 1)
-            "integration": n.get("integration"),
-        })
-    return out
 
 
 def _chains_to_graph(chains, kg, pack):
@@ -252,9 +234,6 @@ def opening_cot(query, planned):
     return f"{hook} {plan}"
 
 
-def progress_cot(opening, step_label, done, total):
-    """Live step line while each chart is assembled."""
-    return f"{opening}\n\n→ **{step_label}** ({done}/{total})"
 
 
 def step_running_cot(opening, tool, step_label, step, total):
@@ -444,81 +423,3 @@ def build_all_visualizations(kg, query, evidence_pack, result, on_stage=None):
     return visualizations
 
 
-def plan_visualizations(kg, query, evidence_pack, result, on_progress=None):
-    """Return ordered list of viz panels grounded in this investigation's data."""
-    ctx = _query_context(query)
-    pack = evidence_pack or {}
-    vizs = []
-    steps = []
-
-    def tick(label):
-        steps.append(label)
-        if on_progress:
-            on_progress(len(steps), max(len(steps) + 2, 6))
-
-    # 'timeline' (Timeline — what happened when) TABLE removed by request (legacy planner) —
-    # pure AI text + graphs; the chronology is narrated in the model's prose, not a template.
-    chains = pack.get("graph_chains") or []
-    flow_nodes, flow_links = _chains_to_graph(chains, kg, pack)
-    flow_blocks, flow_edges = _chains_to_blocks(chains, kg, pack)
-    if flow_blocks and flow_edges:
-        tick("flow")
-        vizs.append({
-            "id": "causal_flow",
-            "type": "flow",
-            "title": "Causal chain — how records link",
-            "reason": "Grounded graph paths connect deploy → symptom → user impact.",
-            "data": {
-                "blocks": flow_blocks,
-                "edges": flow_edges,
-                "nodes": flow_nodes,
-                "links": flow_links,
-            },
-        })
-
-    events = result.get("events")
-    if events and events.get("total_events"):
-        tick("impact")
-        title = "Measured impact"
-        if ctx["checkout"]:
-            title = "Checkout impact (telemetry)"
-        elif ctx["quality"]:
-            title = "Production impact (scoped telemetry)"
-        vizs.append({
-            "id": "impact",
-            "type": "impact",
-            "title": title,
-            "reason": "Real event counts from scoped telemetry — not estimates.",
-            "data": _impact_viz_data(events),
-        })
-
-    subgraph = result.get("subgraph") or {}
-    sg_nodes, sg_links = _subgraph_viz_data(subgraph)
-    if len(sg_nodes) >= 3 and sg_links:
-        tick("graph")
-        vizs.append({
-            "id": "evidence_graph",
-            "type": "graph",
-            "title": "Evidence network",
-            "reason": f"{len(sg_nodes)} grounded records and how they connect in the KG.",
-            "data": {"nodes": sg_nodes, "links": sg_links},
-        })
-
-    hyps = result.get("hypotheses") or []
-    if len(hyps) >= 2:
-        tick("hypotheses")
-        vizs.append({
-            "id": "hypotheses",
-            "type": "hypotheses",
-            "title": "Theories tested",
-            "reason": "Competing explanations the jury scored — one wins, others ruled out.",
-            "data": _hypothesis_viz_data(hyps, {
-                "root_cause": result.get("root_cause"),
-                "confidence": result.get("confidence"),
-                "primary": result.get("primary"),
-            }),
-        })
-
-    # Cap panels so the chat stays readable
-    cap = getattr(config, "VIZ_MAX_PANELS", 5)
-    return vizs[:cap]

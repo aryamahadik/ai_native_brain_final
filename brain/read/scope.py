@@ -67,10 +67,6 @@ _INT_ALIASES = {"google drive": "gdrive", "g drive": "gdrive", "microsoft teams"
                 "ms teams": "teams", "google docs": "gdrive"}
 
 
-def _named_integration(query):
-    """Back-compat single-tool view: the FIRST tool the query names, else None."""
-    named = _named_integrations(query)
-    return named[0] if named else None
 
 
 def _ambiguous_ok(slug, query, q_lower):
@@ -115,8 +111,6 @@ def _named_integrations(query, available=None):
     return out
 
 
-def _embed(text):
-    return embedder.embed([text])[0]
 
 
 def _members(kg, topic_id):

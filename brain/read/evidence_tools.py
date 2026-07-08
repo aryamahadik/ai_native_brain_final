@@ -391,11 +391,3 @@ def classify_events(filters, intent=None):
     return out
 
 
-def entity_neighbors(entity_id, limit=200):
-    rows = arcade.query(
-        "SELECT outV().node_id as a, inV().node_id as b, edge_type FROM kg_edges "
-        f"WHERE outV().node_id=:eid OR inV().node_id=:eid LIMIT {int(limit)}",
-        {"eid": str(entity_id)})
-    out = [{"id": (r["b"] if r.get("a") == entity_id else r.get("a")), "edge": r.get("edge_type")}
-           for r in rows if r.get("a") or r.get("b")]
-    return {"ok": True, "tool": "entity_neighbors", "rows": out, "recipe": {"entity": entity_id}}

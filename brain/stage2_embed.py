@@ -27,7 +27,6 @@ import math
 
 from . import arcade, config, embedder, enrich
 
-STAGE = "stage2_embed"
 
 
 def reset():

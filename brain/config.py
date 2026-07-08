@@ -239,7 +239,6 @@ ENTITY_NODE_TYPES = frozenset({
     "company", "person", "customer", "product", "feature", "service",
     "version", "bug", "incident", "commit", "event", "metric", "file",
 })
-PROPERTY_TYPES = frozenset({"status", "money", "datetime", "external_id"})
 
 # ── Stage 2.V · fact-check (NLI grounding) ────────────────────────────────────
 # DeBERTa-v3 MNLI (cached): clf(f"{premise}</s>{hypothesis}", top_k=None) ->
@@ -372,7 +371,6 @@ TOPIC_ENTITY_PROPAGATE = True    # structured signals inherit a topic via their 
 # we refuse to attach by geometry unless the signal has real, multi-word text. This kills the
 # "topic full of unrelated stubs" failure while keeping coverage honest + grounded.
 TOPIC_NOISE_RESCUE_COSINE = 0.56 # a text signal HDBSCAN dropped to noise rejoins nearest leaf if cos ≥ this
-TOPIC_POPULATE_COSINE = 0.55     # any other signal joins nearest leaf by geometry if cos ≥ this
 TOPIC_POPULATE_MIN_WORDS = 3     # geometry needs ≥ this many words of REAL normalized_text
 TOPIC_POPULATE_MIN_TEXT_LEN = 12 # …AND ≥ this many chars of normalized_text. Geometry attaches a
                                  # signal to its nearest topic by EMBEDDING distance; a contentless
@@ -408,8 +406,6 @@ TOPIC_LABEL_KEYWORDS = 6         # c-TF-IDF keywords per topic (free label)
 # FELL). The prompt forbids ever calling a problem a success. gpt-oss-120b for accuracy
 # (naming is low-volume + one-time); batched. Falls back to the c-TF-IDF keyword label for
 # any topic the LLM doesn't name (missing key / parse error) — never crashes.
-TOPIC_NAME_MODEL = os.environ.get("BRAIN_TOPIC_NAME_MODEL", GPTOSS_MODEL)
-TOPIC_NAME_BATCH = int(os.environ.get("BRAIN_TOPIC_NAME_BATCH", "12"))
 TOPIC_MIN_TEXT_LEN = 10          # a signal needs ≥ this many chars of normalized_text to seed discovery
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -688,7 +684,6 @@ THINK_MAX_TOKENS = int(os.environ.get("READ_THINK_MAX_TOKENS", "300"))
 # synthesis as a ground-truth reference the final answer must not contradict, and is
 # persisted with the message so the reasoning ledger lives in the thread's memory.
 READ_STAGE_DIGEST = os.environ.get("READ_STAGE_DIGEST", "1") not in ("0", "false", "")
-STAGE_DIGEST_MAX_TOKENS = int(os.environ.get("READ_STAGE_DIGEST_MAX_TOKENS", "80"))
 
 # ── Detective synthesis (R10) — full dossier → gpt-oss-120b ──
 EVIDENCE_PACK_TOP_K = int(os.environ.get("READ_EVIDENCE_TOP_K", "30"))
