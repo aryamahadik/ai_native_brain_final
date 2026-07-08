@@ -6,6 +6,7 @@ import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
 import ContextMeter from './ContextMeter';
 import { fmtTokens } from '@/lib/chatMeta';
+import { safeHref } from '@/lib/safeHref';
 import { extractFile, fileKind, shortFileName } from '@/lib/chatFiles';
 import { RjrTimeline, RjrDetails } from '@/components/Investigation';
 import { VizPanel } from '@/components/InvestigationViz';
@@ -149,7 +150,7 @@ function SourcesPanel({ sources, onClose }) {
       </div>
       <div className="col gap2" style={{ padding: '10px 14px 24px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
         {sources.map((s, i) => (
-          <a key={`${s.url || s.domain}-${i}`} href={s.url} target="_blank" rel="noopener noreferrer" className="tres"
+          <a key={`${s.url || s.domain}-${i}`} href={safeHref(s.url)} target="_blank" rel="noopener noreferrer" className="tres"
             style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
             <div className="row gap2" style={{ alignItems: 'center' }}>
               <Favicon src={s.favicon} domain={s.domain} />
@@ -479,7 +480,7 @@ function OutBox({ o }) {
       return (
         <div className="ro ro-srcs">
           {o.items.map((r, i) => (
-            <a key={i} className="ro-src" href={r.url} target="_blank" rel="noopener noreferrer">
+            <a key={i} className="ro-src" href={safeHref(r.url)} target="_blank" rel="noopener noreferrer">
               <Favicon src={r.favicon} domain={r.dom} />
               <span className="ro-src__t">{r.title}</span>
               {r.title !== r.dom ? <span className="ro-src__u">{r.dom}</span> : null}
@@ -492,7 +493,7 @@ function OutBox({ o }) {
       return (
         <div className="ro ro-results">
           {o.items.map((r, i) => (
-            <a key={i} className="ro-result" href={r.url} target="_blank" rel="noopener noreferrer">
+            <a key={i} className="ro-result" href={safeHref(r.url)} target="_blank" rel="noopener noreferrer">
               <Favicon src={r.favicon} domain={r.dom} />
               <span className="ro-result__t">{r.title}</span><span className="ro-result__u">{r.dom}</span>
             </a>
@@ -502,7 +503,7 @@ function OutBox({ o }) {
     case 'page':
       // a single CLEAN clickable card for a read page: favicon · page title · domain (matches the source card)
       return (
-        <a className="ro ro-page" href={o.url || undefined} target={o.url ? '_blank' : undefined} rel="noopener noreferrer">
+        <a className="ro ro-page" href={safeHref(o.url)} target={o.url ? '_blank' : undefined} rel="noopener noreferrer">
           <Favicon src={o.favicon} domain={o.dom} />
           <span className="ro-page__t">{o.title || o.dom}</span>
           {o.dom && o.title !== o.dom ? <span className="ro-page__u">{o.dom}</span> : null}

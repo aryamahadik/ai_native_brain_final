@@ -1,5 +1,7 @@
 'use client';
 
+import { safeHref } from '@/lib/safeHref';
+
 /*
   ScrapeDock — a Claude-Code-style live view of an AI web scrape, mounted once in the chat root.
 
@@ -50,7 +52,7 @@ function ItemCard({ it }) {
   const text = (it.text || it.body || it.content || it.review || '').trim();
   return (
     <a className="ro-result" style={{ display: 'block', textDecoration: 'none', padding: '9px 11px', borderTop: '1px solid var(--hairline)' }}
-      href={it._url || undefined} target="_blank" rel="noopener noreferrer">
+      href={safeHref(it._url)} target="_blank" rel="noopener noreferrer">
       <div className="row between" style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
         <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text)', fontWeight: 500 }}>{title || (text ? trim(text, 60) : 'Item')}</span>
         {dom && <span className="mono" style={{ fontSize: 9, color: 'var(--text-3)', flex: 'none' }}>{dom}</span>}

@@ -7,6 +7,7 @@ import remarkBreaks from 'remark-breaks';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import './ChatMarkdown.css';
+import { safeHref } from '@/lib/safeHref';
 
 // Premium markdown renderer for chat answers: full GFM (tables, lists, task lists,
 // strikethrough, autolinks) + soft line breaks preserved (so a data lookup's single-newline
@@ -189,7 +190,7 @@ function CitationChip({ nums, cites }) {
   const primary = items[0];
   const extra = items.length - 1;
   return (
-    <a className="cw-cite" href={primary.url} target="_blank" rel="noopener noreferrer"
+    <a className="cw-cite" href={safeHref(primary.url)} target="_blank" rel="noopener noreferrer"
        title={primary.title || primary.url}>
       {primary.favicon
         ? <img className="cw-cite-fav" src={primary.favicon} alt="" loading="lazy"
