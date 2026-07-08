@@ -359,13 +359,10 @@ def list_notes(user_id):
             for r in rows]
 
 
-def delete_note(note_id, user_id=None):
-    """Delete a note. When user_id is given, scope the delete to that user (prevents deleting another
-    user's note by guessing/replaying its id)."""
-    if user_id:
-        db.ac("DELETE FROM admin_notes WHERE id=:id AND user_id=:u", {"id": note_id, "u": user_id})
-    else:
-        db.ac("DELETE FROM admin_notes WHERE id=:id", {"id": note_id})
+def delete_note(note_id, user_id):
+    """Delete a note, ALWAYS scoped to its owning user (prevents deleting another user's note by
+    guessing/replaying its id). user_id is REQUIRED — there is no unscoped delete path."""
+    db.ac("DELETE FROM admin_notes WHERE id=:id AND user_id=:u", {"id": note_id, "u": user_id})
     return True
 
 

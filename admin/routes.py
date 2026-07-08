@@ -425,6 +425,8 @@ def set_admin(user_id: str, req: AdminReq, request: Request,
               admin=Depends(deps.require_perm("manage_admins")), _rl=_ADMIN_MUTATE_RL):
     if not auth_store.get_user_by_id(user_id):
         return _err(404, "User not found")
+    g = _guard_target_admin(admin, user_id, action="grant or revoke admin for")
+    if g: return g
     if user_id == admin["id"] and not req.is_admin:
         return _err(400, "You can't remove your own admin access.")
     store.set_admin(user_id, is_admin=req.is_admin, admin_role=req.admin_role)

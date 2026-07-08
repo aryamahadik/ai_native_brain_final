@@ -11641,7 +11641,8 @@ def brain_status():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "small": SMALL_MODEL, "medium": MEDIUM_MODEL, "has_key": bool(API_KEY)}
+    # Public, unauthenticated liveness probe — MUST NOT leak model/config recon to anonymous callers.
+    return {"ok": True}
 
 
 # ── KG Graph explorer (reads atmos_kg) ───────────────────────────────────────

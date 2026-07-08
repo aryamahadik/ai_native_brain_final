@@ -22,7 +22,12 @@ def _smtp_configured():
 
 
 def _is_production():
-    return os.environ.get("ENV", "").lower() in ("production", "prod")
+    # Fail closed: treat the instance as production if EITHER canonical env var says so. ATMOS_ENV is
+    # the project-wide production flag (enforced for the ArcadeDB password); ENV is the legacy one. A
+    # cloud deploy that sets only ATMOS_ENV must NOT be able to hand out dev reset/invite/email-change
+    # tokens in the API response (that would be an unauthenticated account-takeover path).
+    return (os.environ.get("ATMOS_ENV", "").strip().lower() in ("production", "prod")
+            or os.environ.get("ENV", "").strip().lower() in ("production", "prod"))
 
 
 def dev_links_enabled():
@@ -30,7 +35,7 @@ def dev_links_enabled():
     non-production with no mailer configured — so a prod build can never hand an attacker a token."""
     if _is_production():
         if not _smtp_configured():
-            print("[auth.email] WARNING: ENV=production but no SMTP configured — reset/confirm "
+            print("[auth.email] WARNING: production but no SMTP configured — reset/confirm "
                   "emails cannot be delivered and dev links are DISABLED. Configure SMTP_*.")
         return False
     return not _smtp_configured()
