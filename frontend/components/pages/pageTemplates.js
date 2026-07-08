@@ -81,4 +81,3 @@ export const PAGE_TEMPLATES = [
   },
 ];
 
-export function templateById(id) { return PAGE_TEMPLATES.find((t) => t.id === id) || PAGE_TEMPLATES[0]; }

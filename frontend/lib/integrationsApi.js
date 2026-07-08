@@ -21,8 +21,6 @@ export const getStreamFields = (slug, stream, sample) =>
   getJSON(`/api/integrations/${slug}/streams/${stream}/fields${sample ? `?sample=${sample}` : ''}`);
 export const saveStreamSelection = (slug, stream, body) =>
   postJSON(`/api/integrations/${slug}/streams/${stream}/selection`, body);
-export const saveBulkSelection = (slug, body) =>
-  postJSON(`/api/integrations/${slug}/selection`, body);
 export const syncIntegration = (slug, body) =>
   postJSON(`/api/integrations/${slug}/sync`, body);
 export const getSyncStatus = (slug) => getJSON(`/api/integrations/${slug}/sync/status`);

@@ -71,9 +71,3 @@ export function getStoredAccent() {
 }
 
 /** Clear back to the design system's default accent. */
-export function resetAccent() {
-  if (typeof document === 'undefined') return;
-  const root = document.documentElement.style;
-  ['--accent', '--accent-2', '--accent-weak', '--accent-line', '--on-accent'].forEach((k) => root.removeProperty(k));
-  try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
-}

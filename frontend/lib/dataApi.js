@@ -56,4 +56,4 @@ export async function getScrapedData() {
   }
 }
 
-export { getGraphNode, getGraph, getGraphMeta } from './graphApi';
+export { getGraphNode, getGraph } from './graphApi';

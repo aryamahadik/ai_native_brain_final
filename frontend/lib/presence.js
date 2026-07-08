@@ -43,7 +43,6 @@ export function getCustomStatus() {
   if (typeof window === 'undefined') return { text: '', emoji: '' };
   try { return JSON.parse(localStorage.getItem(CKEY) || '{}') || {}; } catch { return {}; }
 }
-export function presenceMeta(id) { return BY_ID[id] || BY_ID.online; }
 // the coarse dot the realtime (Live chat WS) layer understands: online|idle|dnd|offline
 export function coarsePresence(id) { return (BY_ID[id] || BY_ID.online).dot; }
 export function notifyPolicy(id) { return (BY_ID[id || getPresence()] || BY_ID.online).notify; }

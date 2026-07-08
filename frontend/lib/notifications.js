@@ -56,12 +56,6 @@ export function setNotifPref(id, value) {
   return next;
 }
 
-export function onNotifPrefs(cb) {
-  if (typeof window === 'undefined') return () => {};
-  const h = (e) => cb((e && e.detail) || getNotifPrefs());
-  window.addEventListener('atmos-notif-prefs-change', h);
-  return () => window.removeEventListener('atmos-notif-prefs-change', h);
-}
 
 export function desktopPermission() {
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';

@@ -248,16 +248,6 @@ export async function getOrCreateDevice() {
 }
 
 /** Returns the stored public JWK for this device, or null if none exists. */
-export async function myPublicJwk() {
-  if (!e2eeSupported() || !hasWindow() || !window.indexedDB) return null;
-  try {
-    const db = await openDb();
-    const jwk = await idbGet(db, PUB_KEY);
-    return jwk || null;
-  } catch (e) {
-    return null;
-  }
-}
 
 async function myPrivateKey() {
   const db = await openDb();
