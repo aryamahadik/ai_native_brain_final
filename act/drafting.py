@@ -36,58 +36,6 @@ def _hours_meta(flow, n_integrations=0):
                "label": "Estimate — no similar past tasks yet"}
 
 
-def draft_tasks(initiative, solution, *, llm=None):
-    """Return a list of draft task dicts: {title, flow, rationale, dev_hours, dev_hours_meta, derived_from}.
-    Deterministic + grounded. `llm` is an OPEN SEAM (unused in v1)."""
-    stmt = (solution or {}).get("statement") or initiative.get("name") or "the chosen solution"
-    detail = (solution or {}).get("detail") or ""
-    snap = initiative.get("snapshot") if isinstance(initiative.get("snapshot"), dict) else {}
-    integrations = snap.get("integrations") if isinstance(snap.get("integrations"), list) else []
-    n_int = len(integrations)
-    blob = f"{stmt} {detail}"
-    wants_design = bool(_DESIGN_HINT.search(blob))
-    is_tech = bool(_TECH_HINT.search(blob)) or n_int > 0
-
-    short = _trim(stmt, 70)
-    steps = []
-    # 1. scope / spec (non-tech)
-    h, m = _hours_meta("nontech")
-    steps.append({"title": f"Scope & spec: {short}", "flow": "nontech",
-                  "rationale": "Define acceptance criteria for the chosen solution before building.",
-                  "dev_hours": h, "dev_hours_meta": m, "derived_from": "solution"})
-    # 2. design (only if the solution touches UI/UX)
-    if wants_design:
-        h, m = _hours_meta("design")
-        steps.append({"title": f"Design: {short}", "flow": "design",
-                      "rationale": "The solution involves a UI/UX change.",
-                      "dev_hours": h, "dev_hours_meta": m, "derived_from": "solution"})
-    # 3. implement (tech)
-    h, m = _hours_meta("tech", n_int)
-    steps.append({"title": f"Implement: {short}", "flow": "tech",
-                  "rationale": "Build the chosen solution" + (f" across {n_int} integration(s)." if n_int else "."),
-                  "dev_hours": h, "dev_hours_meta": m, "derived_from": "solution"})
-    # 4. tests / QA (tech)
-    h, m = _hours_meta("tech")
-    steps.append({"title": "Add tests & QA", "flow": "tech",
-                  "rationale": "Cover the change with tests so the Verifying gate can confirm it.",
-                  "dev_hours": h, "dev_hours_meta": m, "derived_from": "default"})
-    # 5. deploy & verify (tech)
-    h, m = _hours_meta("tech")
-    steps.append({"title": "Deploy & verify", "flow": "tech",
-                  "rationale": "Ship and watch the verify window (CI + error window).",
-                  "dev_hours": h, "dev_hours_meta": m, "derived_from": "default"})
-    # 6. comms / docs (non-tech)
-    h, m = _hours_meta("nontech")
-    steps.append({"title": "Update docs & communicate", "flow": "nontech",
-                  "rationale": "Close the loop with stakeholders once shipped.",
-                  "dev_hours": h, "dev_hours_meta": m, "derived_from": "default"})
-
-    # set positions so the wizard keeps order
-    for i, s in enumerate(steps):
-        s["position_hint"] = i
-    return {"tasks": steps, "from_solution": (solution or {}).get("id") or "",
-            "note": "AI-suggested scaffold from your chosen solution — edit, add, or remove freely."}
-
 
 # ── new-signal → proposed task (a signal attached to the chosen solution DURING Act) ──────────────────
 _STOP = {"the", "and", "for", "with", "this", "that", "from", "into", "your", "you", "are", "was", "will",

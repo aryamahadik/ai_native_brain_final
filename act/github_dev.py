@@ -310,6 +310,3 @@ def merge_branch(owner, repo, branch, base=None, *, title=None, method="merge"):
     return {"ok": False, "error": dm["error"] or "merge failed", "status": dm["status"]}
 
 
-def open_in_tool_url(owner, repo, branch):
-    """github.dev web-VS-Code deep link for the branch (the 'Open in coding tool' row)."""
-    return f"https://github.dev/{owner}/{repo}/tree/{branch}"

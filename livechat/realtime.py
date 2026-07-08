@@ -62,9 +62,6 @@ class Manager:
             self.conns.pop(conn.workspace_id, None)
             self._status.pop(conn.workspace_id, None)
 
-    def is_user_online(self, workspace_id, user_id):
-        return bool(self.conns.get(workspace_id, {}).get(user_id))
-
     def online_users(self, workspace_id):
         st = self._status.get(workspace_id, {})
         return [{"id": uid, "status": st.get(uid, "online")}

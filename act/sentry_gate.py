@@ -168,9 +168,6 @@ def _esc_val(s):
     return "".join(ch for ch in out if ch >= " ").strip()
 
 
-def _tokens(s):
-    return {t for t in _TOKEN_RX.findall((s or "").lower()) if len(t) >= 4 and t not in _STOP}
-
 
 def _bounded(needle, haystack):
     """True iff `needle` occurs in `haystack` on alnum boundaries — NOT inside a larger token. Prevents

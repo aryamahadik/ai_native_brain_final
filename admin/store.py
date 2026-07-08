@@ -231,12 +231,6 @@ def set_account_plan(user_id, plan_key, *, status="active", trial_ends_at=None, 
     return bstore.get_subscription(user_id)
 
 
-def set_subscription_status(user_id, status):
-    sub = bstore.get_subscription(user_id)
-    if not sub:
-        return None
-    return set_account_plan(user_id, sub.get("plan"), status=status)
-
 
 # ── account status (ban / suspend / activate) ────────────────────────────────
 VALID_STATUSES = ("active", "suspended", "banned")

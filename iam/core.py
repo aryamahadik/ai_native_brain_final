@@ -66,7 +66,3 @@ def can_change_reporter(actor, resource):
     return is_platform_admin(actor)
 
 
-def can_delete_initiative(actor, resource):
-    """Delete an initiative: its owner, its reporter, or a platform super-admin."""
-    aid = (actor or {}).get("id")
-    return is_platform_admin(actor) or is_owner(aid, resource) or is_reporter(aid, resource)

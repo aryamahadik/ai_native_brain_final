@@ -26,46 +26,6 @@ _TIMEOUT = 120
 _STATUS_TONE = {"running": "accent", "done": "ok", "stopped": "warn", "error": "bad", "idle": ""}
 
 
-def _widget(spec):
-    """A premium dashboard widget event (same shape as show_widget's `spec` kind)."""
-    wid = "ws_" + hashlib.sha1(repr(spec).encode("utf-8", "ignore")).hexdigest()[:12]
-    return {"type": "widget", "widget": {"id": wid, "title": spec.get("title") or "Web scrape",
-                                         "kind": "spec", "spec": spec}}
-
-
-def _status_spec(s, r):
-    """Build the live-status dashboard spec from /status + /result."""
-    status = s.get("status") or "idle"
-    items = r.get("items") or []
-    n_items, n_pages = r.get("item_count", len(items)), r.get("page_count", 0)
-    # items per source domain → bars (top 8)
-    by_dom = {}
-    for it in items:
-        host = _hosts([it.get("_url", "")], 1)[0] if it.get("_url") else "?"
-        by_dom[host] = by_dom.get(host, 0) + 1
-    bars = [{"label": d, "value": c, "tone": "ok"}
-            for d, c in sorted(by_dom.items(), key=lambda x: -x[1])[:8]]
-    # recent activity → table
-    logs = s.get("logs") or []
-    recent = [l for l in logs if any(k in l for k in ("Navigating", "Extracting", "extracted", "Skipping",
-              "IRRELEVANT", "Duplicate", "DUPLICATE", "Searching", "After AI filter", "COMPLETE", "bypass"))][-7:]
-    rows = [[(l.split("  ", 1)[-1] if "  " in l else l)[:90]] for l in recent] or [["(starting…)"]]
-    label = {"running": "Scraping live", "done": "Scrape complete", "stopped": "Scrape stopped",
-             "error": "Scrape error", "idle": "Idle"}.get(status, status)
-    return {
-        "title": f"🌐 Web scrape — {s.get('query') or ''}".strip(),
-        "subtitle": label,
-        "kpis": [
-            {"label": "Status", "value": status.upper(), "tone": _STATUS_TONE.get(status, "")},
-            {"label": "Items extracted", "value": n_items, "tone": "ok" if n_items else ""},
-            {"label": "Pages scraped", "value": n_pages},
-            {"label": "Sources", "value": len(by_dom)},
-        ],
-        "bars": bars,
-        "table": {"columns": ["Recent activity"], "rows": rows},
-        "note": ("Live — say “status” for an update or “stop the web search” to halt." if status == "running"
-                 else "Search the collected data with external_scrape_search."),
-    }
 
 
 def _auth_headers():

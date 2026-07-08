@@ -517,11 +517,6 @@ class CodeIndex:
             self.build()
         return len({c["path"] for c in self.chunks})
 
-    def chunk_count(self):
-        if not self._built:
-            self.build()
-        return len(self.chunks)
-
 
 # ── module-level cache (one index per root, reused across turns) ────────────────────────────────
 _INDEXES = {}

@@ -68,26 +68,8 @@ def _best(rows):
 
 
 # ── micro-tool 1: exact node-id lookup ──────────────────────────────────────
-def lookup_node(handle, node_id, version=None):
-    ensure_schema()
-    v = version if version is not None else _latest_version(handle)
-    if v is None:
-        return None
-    rows = arcade("SELECT ref, node_id, quote, ts, source, kind FROM casefile_refs "
-                  "WHERE handle=:h AND version=:v AND node_id=:n", {"h": handle, "v": int(v), "n": str(node_id)})
-    return _best(rows)
-
 
 # ── micro-tool 2: exact evidence-ref (F#/E#) lookup ─────────────────────────
-def lookup_evidence(handle, ref, version=None):
-    ensure_schema()
-    v = version if version is not None else _latest_version(handle)
-    if v is None:
-        return None
-    rows = arcade("SELECT ref, node_id, quote, ts, source, kind FROM casefile_refs "
-                  "WHERE handle=:h AND version=:v AND ref=:r", {"h": handle, "v": int(v), "r": str(ref)})
-    return _best(rows)
-
 
 # ── micro-tool 3: section lookup (reads the artifact directly) ──────────────
 _SECTIONS = ("answer", "root_cause", "evidence_chain", "ruled_out", "counter_evidence", "timeline")
@@ -113,18 +95,3 @@ def _section_text(payload, section):
     return ""
 
 
-def lookup_section(handle, section, version=None):
-    ensure_schema()
-    if version is not None:
-        rows = arcade("SELECT payload FROM casefile_artifacts WHERE handle=:h AND version=:v LIMIT 1",
-                      {"h": handle, "v": int(version)})
-    else:
-        rows = arcade("SELECT payload FROM casefile_artifacts WHERE handle=:h ORDER BY version DESC LIMIT 1",
-                      {"h": handle})
-    if not rows:
-        return None
-    try:
-        payload = json.loads(rows[0].get("payload") or "{}")
-    except Exception:
-        payload = {}
-    return _section_text(payload, section) or None

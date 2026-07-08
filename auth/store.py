@@ -476,11 +476,6 @@ def update_workspace_meta(workspace_id, name=None, description=None, logo=None):
     db.ac(f"UPDATE workspaces SET {', '.join(sets)} WHERE id = :wid", params)
 
 
-def set_default_seat(workspace_id, seat_type):
-    """The seat type new members get when they join via the generic invite CODE (schemaless column)."""
-    db.ac("UPDATE workspaces SET default_seat = :seat WHERE id = :id",
-          {"seat": seat_type, "id": workspace_id})
-
 
 def set_join_defaults(workspace_id, role, seat_type):
     """Set BOTH the default role + seat that new members get when they join via the invite CODE."""

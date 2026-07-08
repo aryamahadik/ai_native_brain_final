@@ -73,14 +73,6 @@ def _run(query):
     return investigate_all.run(query, stream=False)
 
 
-def _diff(a, b):
-    """Per-field differences between two signatures ({} == identical)."""
-    out = {}
-    for k in sorted(set(a) | set(b)):
-        if a.get(k) != b.get(k):
-            out[k] = {"baseline": a.get(k), "current": b.get(k)}
-    return out
-
 
 _SURV_RATIO = 2.0          # n_survivors may vary within [1/r, r] of baseline before it's a regression
 _CONF_ORDER = {"high": 3, "medium": 2, "low": 1, "none": 0, None: 0}

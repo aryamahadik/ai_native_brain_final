@@ -159,14 +159,6 @@ class ChannelIn(BaseModel):
     archived: bool | None = None
 
 
-class MediaIn(BaseModel):
-    url: str = ""
-    preview: str = ""
-    width: int = 0
-    height: int = 0
-    name: str = ""
-    id: str = ""
-
 
 class MessageIn(BaseModel):
     scope: str = "channel"            # 'channel' | 'room'

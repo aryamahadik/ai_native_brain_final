@@ -189,12 +189,3 @@ def verify_citations(answer_text, trace, active_root):
         return True, [], {"error": f"{type(e).__name__}: {e}"}
 
 
-def broken_nudge(broken):
-    """The ONE bounded re-nudge text listing the INVALID citations to fix."""
-    lines = ["Your draft answer cites code that does NOT match what the tools returned:"]
-    for b in broken[:8]:
-        lines.append(f"  • {b['citation']} — {b['reason']}")
-    lines.append("Cite ONLY file:line references that appear in a read_file / code_search result above. "
-                 "Re-read the file to get the right path/line, or rewrite the answer to avoid the bad "
-                 "citation. Do NOT invent file paths or line numbers.")
-    return "\n".join(lines)

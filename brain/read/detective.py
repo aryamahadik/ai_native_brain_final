@@ -433,68 +433,7 @@ def _pick_key_beats(beats, query, max_beats=None):
     return picked[:max_beats]
 
 
-def _fmt_beat_line(f, role=None):
-    """Single concise timeline bullet."""
-    ref = f.get("ref") or "F?"
-    t = f.get("time")
-    body = _fact_body(f)
-    prefix = f"**{role}** — " if role else ""
-    if t:
-        return f"{prefix}@{t}: {body} ({ref})"
-    return f"{prefix}{body} ({ref})"
 
-
-def _role_for_beat(f, idx, kind, prev_kind):
-    if idx == 0:
-        return "Early signal"
-    if kind == "pr":
-        return "Code change"
-    if kind == "deploy" and prev_kind != "deploy":
-        return "Deploy"
-    if kind == "incident":
-        return "Customer reports"
-    if kind == "error":
-        return "Error signature"
-    if kind == "metric":
-        return "Impact metric"
-    if kind == "confirm":
-        return "Corroboration"
-    return None
-
-
-def _compact_telemetry_block(pack):
-    """Short bullet list from event scan — not ten E-fact sentences."""
-    scan = pack.get("event_scan")
-    ef = {e["ref"]: e["ref"] for e in (pack.get("event_facts") or [])}
-    if not scan:
-        lines = []
-        for e in (pack.get("event_facts") or [])[:4]:
-            line = (e.get("line") or "").strip().rstrip(".")
-            if line:
-                lines.append(f"- {line} ({e['ref']})")
-        return "\n".join(lines)
-
-    lines = []
-    e2 = "E2" if any(e["ref"] == "E2" for e in pack.get("event_facts") or []) else "E?"
-    if scan.get("failure_actor_count"):
-        lines.append(
-            f"- **{scan['failure_actor_count']} users** experienced a failed event ({e2})"
-        )
-    for i, v in enumerate(scan.get("version_breakdown") or []):
-        ref = f"E{3 + i}" if i < 4 else "E?"
-        cls = v.get("classified_total", v["failure"] + v["success"])
-        lines.append(
-            f"- **{v['version']}**: {v['failure_pct']}% failure "
-            f"({v['failure']}/{v['total']} version-tagged, {cls} classified) ({ref})"
-        )
-    for i, err in enumerate(scan.get("top_errors") or []):
-        ref = f"E{5 + i}" if i < 3 else "E?"
-        lines.append(f"- **{err['message']}** seen {err['count']}× ({ref})")
-    top_ev = (scan.get("by_event_name") or [])[:1]
-    for row in top_ev:
-        ref = "E7" if len(pack.get("event_facts") or []) >= 7 else "E?"
-        lines.append(f"- Event **{row['key']}**: {row['count']} occurrences ({ref})")
-    return "\n".join(lines[:5])
 
 
 def format_readable_time(iso_or_dt):
@@ -686,10 +625,6 @@ def build_expanded_narrative(pack, query, root_cause):
     parts += ["", "## Verdict", "", f"{rc}."]
     return "\n".join(parts)
 
-
-def build_chronological_narrative(pack, root_cause=None, query=""):
-    """Alias — expanded prose (deterministic fallback)."""
-    return build_expanded_narrative(pack, query, root_cause or "")
 
 
 def build_evidence_chain_from_pack(pack, query=""):

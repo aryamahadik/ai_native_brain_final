@@ -112,25 +112,6 @@ def decrypt(value):
         return ""
 
 
-def encrypt_fields(d, fields):
-    """Return a shallow copy of dict `d` with the named secret `fields` encrypted (others intact)."""
-    if not isinstance(d, dict):
-        return d
-    out = dict(d)
-    for f in fields:
-        if f in out and isinstance(out[f], str):
-            out[f] = encrypt(out[f])
-    return out
-
-
-def decrypt_fields(d, fields):
-    if not isinstance(d, dict):
-        return d
-    out = dict(d)
-    for f in fields:
-        if f in out and isinstance(out[f], str):
-            out[f] = decrypt(out[f])
-    return out
 
 
 def available():

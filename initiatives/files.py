@@ -437,14 +437,6 @@ def delete_file(initiative_id, fid, target=None):
         return False
 
 
-def count_files(initiative_id, target=None):
-    target = ensure_schema(target)
-    try:
-        rows = _arcade(f"SELECT count(*) as c FROM {_TYPE} WHERE initiative_id=:iid", {"iid": initiative_id}, target)
-        return int((rows[0] or {}).get("c") or 0) if rows else 0
-    except Exception:
-        return 0
-
 
 # ── correlation verdict + PM mark-as-evidence (Validate → Evidence) ───────────────────────────────────
 def set_correlation(initiative_id, fid, correlation, target=None):

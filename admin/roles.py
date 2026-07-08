@@ -84,8 +84,3 @@ def can(role, permission):
     return permission in permissions_for(role)
 
 
-def role_meta(role):
-    for r in ADMIN_ROLES:
-        if r["key"] == role:
-            return r
-    return ADMIN_ROLES[3]   # support

@@ -397,19 +397,6 @@ def multi_source_search(kg, *, specs=None, total_limit=None):
             "per_source": {g["integration"]: g["count"] for g in groups}}
 
 
-def get_record(kg, signal_id):
-    """Full detail for one record (everything in _record + full structured_fields, facts,
-    mentioned entities). Mirrors the /api/graph/node payload so the frontend panel works."""
-    s = kg.signals.get(signal_id)
-    if not s:
-        return None
-    rec = _record(kg, signal_id)
-    rec["structured_fields"] = s.get("structured_fields") if isinstance(s.get("structured_fields"), dict) else {}
-    rec["facts"] = [{"predicate": f.get("predicate"), "value": f.get("value")}
-                    for f in (kg.facts.get(signal_id) or [])]
-    rec["entities"] = sorted({kg.label(nbr) for nbr, _e in kg.neighbors(signal_id, ["MENTIONS", "REL_"])})
-    return rec
-
 
 def list_streams(kg, integration):
     """Streams + counts + filterable fields for one integration (schema discovery)."""

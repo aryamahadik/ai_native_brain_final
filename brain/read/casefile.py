@@ -179,29 +179,6 @@ def select_timeline(rows, case_file):
 
 
 # ── 4b. timeline rows built DIRECTLY from the cited refs' facts ──────────────────
-def contract_timeline_rows(pack, case_file):
-    """Primary One-Brain timeline: one row per cited/classified F-ref, sourced from the
-    evidence pack's FACTS (each fact carries its own timestamp) — NOT from the pre-capped
-    oldest-first pack['timeline'], whose cap can exclude the very records the answer cites.
-    Returns (rows_sorted_by_time, True) or ([], False) when fewer than 2 rows resolve."""
-    cf = case_file or {}
-    classes = cf.get("ref_classes") or {}
-    want, seen = [], set()
-    for ref in list(cf.get("refs_used") or []) + sorted(classes):
-        if ref.startswith("F") and ref not in seen:
-            seen.add(ref)
-            want.append(ref)
-    facts_by_ref = {f.get("ref"): f for f in (pack or {}).get("facts") or []}
-    rows = []
-    for ref in want:
-        f = facts_by_ref.get(ref)
-        if not f or not f.get("time"):
-            continue
-        rows.append({"ref": ref, "time": str(f["time"])[:19], "source": f.get("source"),
-                     "label": f.get("label"), "tag": classes.get(ref) or "cited"})
-    rows.sort(key=lambda r: r["time"])
-    return (rows, True) if len(rows) >= 2 else ([], False)
-
 
 # ── 5. arithmetic post-check on the final answer ────────────────────────────────
 # two phrasing shapes: "X of Y ... Z%"  and  "Of Y ..., X failed ... Z%"

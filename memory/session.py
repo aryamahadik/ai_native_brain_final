@@ -29,25 +29,6 @@ def _turns(thread_id, order="ASC", limit=None):
     return [{"role": r.get("role"), "text": r.get("text") or ""} for r in rows]
 
 
-def recent_turns(thread_id, limit=None):
-    """The working window — the most recent `limit` turns, oldest-first."""
-    if not thread_id:
-        return []
-    ensure_schema()
-    rows = _turns(thread_id, order="DESC", limit=limit or SESSION_TURNS)
-    rows.reverse()
-    return rows
-
-
-def turn_count(thread_id):
-    if not thread_id:
-        return 0
-    try:
-        rows = arcade("SELECT count(*) AS c FROM chat_messages WHERE conversation_id=:c",
-                      {"c": thread_id})
-        return int(rows[0].get("c", 0)) if rows else 0
-    except Exception:
-        return 0
 
 
 def maybe_compact(thread_id):

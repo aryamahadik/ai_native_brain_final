@@ -103,11 +103,6 @@ def ledger_record(handle, version, node_ids, confidence):
            kind="command")
 
 
-def ledger_history(handle):
-    ensure_schema()
-    return arcade("SELECT version, node_ids, confidence, created_at FROM casefile_ledger "
-                  "WHERE handle=:h ORDER BY created_at ASC", {"h": handle})
-
 
 # ── the public entry: ground a follow-up against the thread's active case file ──
 def ground_followup(thread_id, query):
@@ -133,24 +128,4 @@ def ground_followup(thread_id, query):
 
 
 # ── informational checks (never a hard block) ───────────────────────────────
-def grounding_signal(answer, spans):
-    """Coarse embedding overlap of the answer with the injected spans. Informational only."""
-    if not embed.ready() or not (answer or "").strip() or not spans:
-        return None
-    av = embed.embed(answer[:2000])
-    sv = embed.embed(" ".join(s.get("quote") or "" for s in spans)[:4000])
-    return round(embed.cosine(av, sv), 3)
 
-
-def asserts_ruled_out(answer, grounded):
-    """Ruled-out hypotheses the answer appears to assert (embedding match). Informational."""
-    ro = (grounded or {}).get("ruled_out") or []
-    if not ro or not embed.ready() or not (answer or "").strip():
-        return []
-    av = embed.embed(answer[:2000])
-    hits = []
-    for r in ro:
-        h = r.get("hypothesis") if isinstance(r, dict) else None
-        if h and embed.cosine(av, embed.embed(h)) >= 0.6:
-            hits.append(h[:90])
-    return hits

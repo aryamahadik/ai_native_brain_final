@@ -38,9 +38,6 @@ def _premise_for(ref, pack, kg):
     return " ".join(parts)[:1000]
 
 
-def _downgrade(conf):
-    return {"high": "medium", "medium": "low", "low": "low"}.get(conf, "low")
-
 
 def _nli_gate_chain(chain, pack, kg):
     valid = set(pack["ref_to_id"]) | set(pack.get("event_premise") or {})

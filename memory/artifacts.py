@@ -83,23 +83,3 @@ def read_artifact(handle, version=None):
     return r
 
 
-def list_artifacts(thread_id, limit=50):
-    """Recent artifacts for a thread (newest first) — id/handle/type/title/version, no content."""
-    ensure_schema()
-    try:
-        rows = arcade("SELECT handle, type, title, version, created_at FROM agent_artifacts "
-                      "WHERE thread_id=:t LIMIT 400", {"t": thread_id or ""}) or []
-    except Exception:
-        return []
-    rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
-    # dedup by handle keeping the newest
-    seen, out = set(), []
-    for r in rows:
-        h = r.get("handle")
-        if h in seen:
-            continue
-        seen.add(h)
-        out.append(r)
-        if len(out) >= limit:
-            break
-    return out

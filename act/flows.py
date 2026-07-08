@@ -68,20 +68,8 @@ LEGAL = {
 RUNNING = {"in_progress", "in_review", "merged", "verifying"}
 
 
-def columns_for(flow):
-    return COLUMNS.get(flow, COLUMNS["tech"])
 
 
-def is_legal(flow, frm, to):
-    return to in LEGAL.get(flow, {}).get(frm, set())
-
-
-def is_auto(flow, frm, to):
-    return (frm, to) in AUTO_TRANSITIONS.get(flow, {})
-
-
-def terminal_for(flow):
-    return "done"
 
 
 def flow_spec():
