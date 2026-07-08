@@ -174,14 +174,18 @@ def stream_summaries(slug):
     """Lightweight per-stream summary for the integration overview (no full field trees)."""
     out = []
     ov_all = so.load().get(slug, {})
+    # One GROUP BY instead of one count(*) per stream (was N round-trips per detail-page load).
+    counts = {}
+    try:
+        for row in arcade.query(
+                "SELECT stream, count(*) as c FROM integration_raw WHERE integration = :i GROUP BY stream",
+                {"i": slug}):
+            counts[row.get("stream")] = row.get("c") or 0
+    except Exception:
+        counts = {}
     for r in _catalog_streams(slug):
         st = r["stream"]
-        try:
-            tot = arcade.query(
-                "SELECT count(*) as c FROM integration_raw WHERE integration = :i AND stream = :s",
-                {"i": slug, "s": st})[0]["c"]
-        except Exception:
-            tot = 0
+        tot = counts.get(st, 0)   # streams absent from the result → 0 (same as the old per-stream fallback)
         ov = ov_all.get(st, {})
         out.append({
             "stream": st, "display_name": r.get("display_name") or st,

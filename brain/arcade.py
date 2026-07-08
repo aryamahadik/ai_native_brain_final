@@ -179,9 +179,12 @@ class BatchWriter:
         try:
             sqlscript, merged = self._render(buf)
             script(sqlscript, merged or None)
-        except ArcadeError:
+        except ArcadeError as _batch_err:
             # the batch is atomic, so nothing applied — re-run individually. A genuinely bad
             # statement raises loudly (strict) or is skipped+counted (tolerant); the rest apply.
+            # Visibility: a systematic failure here silently degrades writes ~len(buf)x (batch → serial).
+            print(f"[arcade] BatchWriter: batch of {len(buf)} statements failed, falling back to "
+                  f"per-statement writes (~{len(buf)}x slower) — {_batch_err}")
             for sql, params in buf:
                 try:
                     command(sql, params or None)

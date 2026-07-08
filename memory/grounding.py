@@ -23,8 +23,11 @@ import numpy as np
 from . import embed, casefile
 from .store import arcade, ensure_schema, now, SPAN_BUDGET
 
-# in-process cache of a version's ref-quote embeddings: (handle, version) -> (rows, matrix)
+# in-process cache of a version's ref-quote embeddings: (handle, version) -> (rows, matrix).
+# Bounded (FIFO) so a long-lived process can't grow it without limit across many case files;
+# eviction just means recomputing those embeddings on next access (behavior-preserving).
 _emb_cache = {}
+_EMB_CACHE_MAX = 256
 
 
 def _ref_rows(handle, version):
@@ -38,6 +41,8 @@ def _ref_embeddings(handle, version):
         return _emb_cache[key]
     rows = [r for r in _ref_rows(handle, version) if (r.get("quote") or "").strip()]
     mat = embed.embed_many([r["quote"] for r in rows]) if rows else None
+    if len(_emb_cache) >= _EMB_CACHE_MAX:
+        _emb_cache.pop(next(iter(_emb_cache)))   # evict oldest (dict keeps insertion order, py3.7+)
     _emb_cache[key] = (rows, mat)
     return rows, mat
 

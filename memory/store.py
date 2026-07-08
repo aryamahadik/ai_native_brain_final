@@ -88,6 +88,20 @@ def now():
 
 
 # ── DB client ────────────────────────────────────────────────────────────────
+_CLIENT = None
+
+
+def _pooled_client():
+    """One shared, connection-pooled httpx client, reused across chat turns, daemon remember_turn
+    threads and threadpool readers (httpx's sync Client is thread-safe). Avoids a fresh TCP+TLS
+    handshake on every DB call — recall_context alone fires 5+ per turn."""
+    global _CLIENT
+    if _CLIENT is None:
+        _CLIENT = httpx.Client(auth=ARCADE_AUTH, timeout=30,
+                               limits=httpx.Limits(max_connections=20, max_keepalive_connections=10))
+    return _CLIENT
+
+
 def arcade(sql, params=None, kind="query", db=None):
     """Run one SQL statement against the chat DB (or `db`). kind='command' for writes."""
     body = {"command": sql, "language": "sql"}
@@ -95,7 +109,7 @@ def arcade(sql, params=None, kind="query", db=None):
         body["params"] = params
     verb = "command" if kind == "command" else "query"
     target = db or _active_db() or ARCADE_DB   # the active workspace's DB, else global atmos
-    r = httpx.post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body, auth=ARCADE_AUTH, timeout=30)
+    r = _pooled_client().post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body)
     r.raise_for_status()
     return r.json().get("result", [])
 
