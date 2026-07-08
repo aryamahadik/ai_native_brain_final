@@ -196,13 +196,3 @@ def discover(integration, stream, sample=None, cursor_field=None, primary_key=No
             "total_records": total_records, "fields": fields}
 
 
-def flatten_paths(fields, prefix=""):
-    """Field tree -> flat dotted leaf+branch paths (for selection persistence/projection)."""
-    out = []
-    for f in fields:
-        out.append(f["path"])
-        if f.get("children"):
-            out.extend(flatten_paths(f["children"]))
-        if f.get("element") and f["element"].get("children"):
-            out.extend(flatten_paths(f["element"]["children"]))
-    return out

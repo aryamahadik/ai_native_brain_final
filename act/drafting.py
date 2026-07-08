@@ -16,9 +16,6 @@ _DESIGN_HINT = re.compile(r"\b(design|ui|ux|mockup|wireframe|layout|visual|proto
 _TECH_HINT = re.compile(r"\b(api|endpoint|bug|fix|deploy|service|code|schema|migration|query|backend|frontend|refactor|integration)\b", re.I)
 
 
-def _trim(s, n=80):
-    s = (s or "").strip()
-    return (s[: n - 1] + "…") if len(s) > n else s
 
 
 def _heur_hours(flow, n_integrations=0, is_likely=False):

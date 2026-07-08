@@ -50,8 +50,6 @@ _INIT = "initiatives"
 # ── controlled vocab (mirrors act/flows.py) ──────────────────────────────────────
 FLOWS = ("tech", "nontech", "design")
 PRIORITIES = ("low", "medium", "high", "critical")
-PLAN_STATUS = ("draft", "building", "scheduled", "executing", "shipped")
-KINDS = ("task", "subbug")
 
 
 def _active_db():
