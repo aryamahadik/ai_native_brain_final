@@ -22,17 +22,6 @@ def _wsid():
 
 
 # ── result formatting (what the model sees) — verbatim from webtool/agent.py ──────────────────
-def _fmt_search(res):
-    q = res.get("query", "")
-    if not res.get("ok") or not res.get("results"):
-        return (f"web_search({q!r}) returned no usable results "
-                f"(error: {res.get('error')}). Do NOT fabricate — tell the user you couldn't find "
-                f"reliable current information on this.")
-    lines = [f"web_search results for {q!r} ({res['count']}):"]
-    for i, r in enumerate(res["results"], 1):
-        lines.append(f"[{i}] {r['title']} — {r['domain']}\n    {r['url']}\n    {r['snippet']}")
-    lines.append("(To read a full page for more detail, call read_page(url).)")
-    return "\n".join(lines)
 
 
 import re as _re

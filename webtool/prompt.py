@@ -35,11 +35,6 @@ FACTCHECK_SYSTEM = (
 
 
 # The 18 connected SaaS sources whose data lives in Atmosphor's knowledge graph (NOT the web).
-INTERNAL_TOOLS = (
-    "jira", "linear", "github", "gitlab", "zendesk", "intercom", "slack", "teams",
-    "notion", "confluence", "figma", "google drive", "gdrive", "stripe", "amplitude",
-    "mixpanel", "posthog", "datadog", "sentry",
-)
 
 WEB_SYSTEM = (
     "\n\n────────────────────────────\n"

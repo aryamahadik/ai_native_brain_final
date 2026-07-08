@@ -28,8 +28,6 @@ def register(name, *, description, parameters, handler):
     _REGISTRY[name] = {"description": description, "parameters": parameters, "handler": handler}
 
 
-def unregister(name):
-    _REGISTRY.pop(name, None)
 
 
 def has(name):

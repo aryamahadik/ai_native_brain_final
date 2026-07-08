@@ -69,12 +69,8 @@ ANSWER_SOURCES = _flag("READ_WEB_ANSWER_SOURCES", "0")
 # ── Deep research (the parallel-agent mode, toggled in the chat bar) ──────────────────────
 DEEP_ENABLED = _flag("READ_WEB_DEEP_ENABLED", "1")
 DEEP_TRACKS = int(os.environ.get("READ_WEB_DEEP_TRACKS", "10"))         # # of parallel research agents
-DEEP_RESULTS_PER_Q = int(os.environ.get("READ_WEB_DEEP_RESULTS", "6"))  # search results per agent query
 DEEP_READ_PER_TRACK = int(os.environ.get("READ_WEB_DEEP_READ", "2"))    # pages each agent actually reads
-DEEP_QUERIES_PER_TRACK = int(os.environ.get("READ_WEB_DEEP_QUERIES", "2"))  # search queries each agent runs
 DEEP_LLM_CONCURRENCY = int(os.environ.get("READ_WEB_DEEP_LLM_CONCURRENCY", "4"))  # max concurrent model calls (free-tier safe)
-DEEP_SYNTH_MAX_TOKENS = int(os.environ.get("READ_WEB_DEEP_SYNTH_MAX_TOKENS", "8000"))
-DEEP_EXTRACT_MAX_TOKENS = int(os.environ.get("READ_WEB_DEEP_EXTRACT_MAX_TOKENS", "1200"))
 DEEP_TRACK_TIMEOUT = float(os.environ.get("READ_WEB_DEEP_TRACK_TIMEOUT", "120"))  # per-agent wall clock
 # ── Iterative LEAD wave loop (the fix that makes deep > normal): plan → wave of agentic subagents →
 # LEAD reviews the findings ledger → if gaps remain, a GAP-TARGETED next wave → … → synthesize ─────

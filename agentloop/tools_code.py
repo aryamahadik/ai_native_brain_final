@@ -229,7 +229,6 @@ def _code_search(args, trace):
     # `def \w+` all work as the model expects. `literal=true` (or regex=false) searches a special-char
     # string literally; an INVALID regex falls back to a literal search automatically (never errors out).
     literal = bool(args.get("literal") or args.get("fixed")) or args.get("regex") is False
-    use_regex = not literal
     word = bool(args.get("word"))                                       # whole-word match (kills substring noise)
     ftype = (args.get("file_type") or "").strip().lstrip(".").lower()    # scope to one extension, e.g. 'py'
     context = max(0, min(int(args.get("context") if args.get("context") is not None else 2), 6))

@@ -88,18 +88,6 @@ def rerank(query, results, top_k=None):
     return ranked + tail
 
 
-def rerank_pairs(query, texts):
-    """Score a list of raw texts against the query → list of floats (for ad-hoc use, e.g. chunk selection).
-    Fail-open: returns zeros on any error."""
-    if not query or not texts or not available():
-        return [0.0] * len(texts)
-    m = _get_model()
-    if m is None:
-        return [0.0] * len(texts)
-    try:
-        return [round(float(s), 4) for s in m.predict([(query, (t or "")[:1200]) for t in texts])]
-    except Exception:
-        return [0.0] * len(texts)
 
 
 def warm():
