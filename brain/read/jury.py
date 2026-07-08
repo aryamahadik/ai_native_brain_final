@@ -149,7 +149,6 @@ def judge(kg, node_ids, question, hypotheses, votes=None, on_progress=None):
 
 
 if __name__ == "__main__":
-    import json
     from . import graph, scope as scope_mod, ppr as ppr_mod
     kg = graph.load()
     q = "why are checkouts dropping?"

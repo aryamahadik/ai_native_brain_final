@@ -19,7 +19,6 @@ Exit code 0 = all PASS.  Creates + DROPS its own DB; never touches real workspac
 import os
 import sys
 import uuid
-import time
 
 # run from anywhere: put the repo root (parent of tests/) on the path so `import server` resolves
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

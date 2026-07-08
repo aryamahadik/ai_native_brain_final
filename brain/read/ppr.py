@@ -19,7 +19,6 @@ recall missed.
 
 Everything here is deterministic given the graph + seeds.
 """
-import numpy as np
 
 from .. import config, embedder
 from . import graph

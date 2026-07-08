@@ -4,7 +4,6 @@ Earliest-start is GROUNDED (real workload + real OOO) and never hallucinated. Sk
 Act-history (day-1 reality: a fresh workspace KG is empty, so role is the honest primary signal). The KG
 attribution bonus is an OPEN SEAM (activates only when a workspace KG exists).
 """
-import os
 
 from . import store, scheduler, availability
 

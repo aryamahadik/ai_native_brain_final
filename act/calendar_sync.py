@@ -12,7 +12,7 @@ Loop-safe by construction: the mirrored event carries `from_task`, so it is read
 is NEVER edited back into the task — the task is always the single writer. Fail-open everywhere (a calendar
 read/write error never breaks an assignment or the scheduler).
 """
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from . import store, availability
 

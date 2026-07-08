@@ -17,7 +17,7 @@ NULL embeddings; the already-embedded nodes are untouched. --reset re-embeds all
 import argparse
 import json
 
-from . import arcade, config
+from . import arcade
 
 
 def _missing(reset):

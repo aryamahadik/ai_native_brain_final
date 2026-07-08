@@ -4,7 +4,6 @@ All writes parameterized. A `subscriptions` row is keyed by the OWNER user_id (a
 `usage_events` are append-only daily rows (one per metering call, summed on read) — no read-modify-
 write race, and no index needed on the hot signal table (CLAUDE.md §0h is about signal_clean only).
 """
-import time
 import uuid
 from datetime import datetime, timezone
 

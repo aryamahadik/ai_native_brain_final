@@ -7,7 +7,6 @@ grounded field schema (discovery ⊕ overlay); write endpoints persist the user'
 enable + field selection into connection_streams.field_map. Sync is dry-run-safe here.
 """
 import json
-import time
 import uuid
 from datetime import datetime, timezone
 
@@ -15,7 +14,6 @@ from fastapi import Request, HTTPException
 from pydantic import BaseModel
 
 from . import schema as schema_mod
-from . import schema_overlay as so
 from . import live_fetch as lf
 from . import purge as purge_mod
 from .db import RAW_TABLE

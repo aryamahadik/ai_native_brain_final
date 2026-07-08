@@ -24,7 +24,6 @@ receipt for audit. Every number comes from the EXISTING tools verbatim — zero 
 import atexit
 import hashlib
 import hmac
-import json
 import os
 import pathlib
 import signal

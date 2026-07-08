@@ -12,7 +12,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from auth import db, store as auth_store, security as sec, workspaces as ws_mod
+from auth import db, store as auth_store, security as sec
 from billing import plans as plans_mod, store as bstore
 
 LIST_CAP = int(os.environ.get("ADMIN_USER_LIST_CAP", "5000"))

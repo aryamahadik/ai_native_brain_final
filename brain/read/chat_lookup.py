@@ -14,7 +14,6 @@ Run as a system-python subprocess (it needs the EmbeddingGemma embedder). The re
 answer — consistent, no regression. Emits one line: "###CHATLK###<json>".
 """
 
-import os
 import re
 import json
 import hashlib

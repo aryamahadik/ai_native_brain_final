@@ -16,7 +16,7 @@ hypothesis / counts) so the chat can surface "this updated an earlier finding".
 import os
 import json
 
-from .store import arcade, arcade_kg, ensure_schema
+from .store import arcade, arcade_kg
 
 FRESH_MAX_MISSING = float(os.environ.get("MEMORY_FRESH_MAX_MISSING", "0.2"))  # >this fraction gone → stale
 

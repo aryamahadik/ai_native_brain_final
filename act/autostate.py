@@ -9,7 +9,6 @@ Mapping: a real-world event names a task by its `task_ref` (act-xxxxx embedded i
 commit message). We scan the workspace's Tech tasks for that ref (exact first; nothing fuzzy auto-binds —
 ambiguous matches are left for human Triage). Then we apply the matching transition or file an auto-bug.
 """
-import os
 import re
 
 from . import store, engine

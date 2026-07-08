@@ -15,7 +15,7 @@ and very wide objects.
 import json
 from collections import defaultdict
 
-from brain import arcade, config
+from brain import arcade
 
 # Depth + breadth guards so a pathological payload (notion.properties, jira.fields) can't
 # explode the tree or the response. All env-tunable — nothing hardcoded.

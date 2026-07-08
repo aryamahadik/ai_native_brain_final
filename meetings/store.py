@@ -10,7 +10,6 @@ Inbox notifications live in `meeting_inbox`.
 import os
 import time
 import uuid
-import json
 import threading
 from pathlib import Path
 from datetime import datetime, timezone, timedelta

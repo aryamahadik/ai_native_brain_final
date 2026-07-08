@@ -170,7 +170,6 @@ def investigate(kg, query, sub_questions, reduced, bound, event_scan=None, on_re
 
 
 if __name__ == "__main__":
-    import json
     from . import graph, scope as sm, ppr as pm, score as scm, jury as jm, reduce as rm, bound as bm
     kg = graph.load()
     q = "why are checkouts dropping?"

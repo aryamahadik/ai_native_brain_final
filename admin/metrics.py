@@ -8,7 +8,6 @@ import time
 from datetime import datetime, timezone, timedelta
 
 from auth import db
-from billing import store as bstore
 from . import store as admin_store
 
 _cache = {"at": 0, "data": None}

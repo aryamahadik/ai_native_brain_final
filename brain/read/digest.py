@@ -12,10 +12,8 @@ ground-truth reference the final answer must not contradict, and (2) persisted w
 message so the whole reasoning ledger survives in the thread's memory. temperature=0 +
 fixed seed → the same stage data yields the same digest (reproducible).
 """
-import json
 
 from .. import config
-from . import llm
 
 _SYSTEM = (
     "You are a meticulous note-taker inside an investigation pipeline. Given the name of "

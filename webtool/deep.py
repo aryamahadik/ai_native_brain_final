@@ -24,7 +24,7 @@ import time
 from queue import Queue, Empty
 from threading import Thread, BoundedSemaphore, Lock
 
-from . import config, providers, search, research_core, agent, cancel as cancel_mod
+from . import config, providers, research_core, agent, cancel as cancel_mod
 from .prompt import (DEEP_PLAN_SYSTEM, DEEP_LEAD_SYSTEM, DEEP_EXTRACT_SYSTEM, DEEP_SYNTH_SYSTEM,
                      FACTCHECK_SYSTEM, today_line, route_hint)
 

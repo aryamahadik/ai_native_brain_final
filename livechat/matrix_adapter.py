@@ -45,7 +45,6 @@ server-side adapter only provisions rooms / membership / power levels and relays
 for NON-encrypted bridged rooms.
 """
 import os
-import time
 import uuid
 
 import httpx

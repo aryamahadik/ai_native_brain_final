@@ -25,7 +25,7 @@ from . import (router, decompose, scope as scope_mod, ppr, score, jury,
                reduce as reduce_mod, bound as bound_mod, investigate as inv,
                debate as debate_mod, synthesize as synth, graph as graph_mod, llm,
                events as events_mod, agent as agent_mod, digest as digest_mod,
-               think as think_mod, detective as detective_mod, viz as viz_mod,
+               detective as detective_mod, viz as viz_mod,
                integration_plan as ip_mod)
 
 FRONTIER_MIN_SURVIVORS = 8   # only spend a 2nd PPR wave if the first recall came up thin

@@ -281,7 +281,7 @@ def run(dry_run=False, do_reset=False, limit=None):
     for m in mentions:
         try:
             nid = resolve_one(m)
-        except arcade.ArcadeError as e:
+        except arcade.ArcadeError:
             stats["errors"] = stats.get("errors", 0) + 1
             continue
         if nid and nid != "dry":

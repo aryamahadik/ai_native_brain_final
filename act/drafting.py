@@ -8,7 +8,6 @@ upgrade the draft without changing the contract.
 Honesty: every drafted task carries a `rationale` ("Derived from the chosen solution") and a `dev_hours_meta`
 with `source='heuristic'`, `n_similar=0` and a clear label — never a fake "based on N past tasks".
 """
-import os
 import re
 
 ACT_BASE_HOURS = {"tech": 8, "design": 6, "nontech": 4}

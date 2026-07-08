@@ -18,7 +18,7 @@ Set NET_GUARD_ALLOW_PRIVATE=1 ONLY for local dev against localhost services.
 import ipaddress
 import os
 import socket
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlsplit
 
 try:
     import requests

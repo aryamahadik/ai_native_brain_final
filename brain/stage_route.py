@@ -24,7 +24,7 @@ Idempotent (only routes rows with null route); --reset clears.
 """
 import argparse
 import json
-from collections import defaultdict, Counter
+from collections import Counter
 
 from . import arcade, config, normalize
 

@@ -17,8 +17,8 @@ from urllib.parse import urlparse
 import httpx
 from anyio import to_thread
 from fastapi import (WebSocket, WebSocketDisconnect, UploadFile, File, Form,
-                     Query, Body, Request, HTTPException)
-from fastapi.responses import FileResponse, JSONResponse
+                     Query, Body, HTTPException)
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import store, realtime, crypto

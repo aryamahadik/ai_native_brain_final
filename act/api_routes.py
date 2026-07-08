@@ -17,7 +17,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from . import store, engine, scheduler, flows, drafting, people, autostate, availability, calendar_sync, gantt_v7, workflow_resolve
+from . import store, engine, flows, drafting, people, autostate, availability, calendar_sync, gantt_v7, workflow_resolve
 
 try:
     from . import github_dev

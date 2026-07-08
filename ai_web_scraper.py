@@ -10,7 +10,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlparse, urljoin, parse_qs, urlencode
+from urllib.parse import urlparse, urljoin, parse_qs
 from urllib.request import Request, urlopen
 from dotenv import load_dotenv
 from mistralai import Mistral

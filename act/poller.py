@@ -14,7 +14,6 @@ state lives on the DB gate (not this thread), so a `reload=True` respawn resumes
 NEVER raises out of the loop.
 """
 import os
-import time
 import threading
 from datetime import datetime, timezone
 

@@ -15,7 +15,7 @@ Color-state machine (every color is a state; every slip names its cause):
 Pure module: no DB. act/api_routes.py reads tasks via store, calls schedule(), persists the result.
 """
 import os
-from datetime import datetime, timedelta, time, date
+from datetime import datetime, timedelta, time
 
 WORK_DAY_HOURS = int(os.environ.get("ACT_WORK_DAY_HOURS", "8"))
 WORK_START_MIN = int(os.environ.get("ACT_WORK_START_MIN", "540"))   # 09:00
