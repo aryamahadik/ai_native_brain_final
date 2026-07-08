@@ -43,3 +43,7 @@ livechat_uploads/
 
 # app 2 Act backend runtime store
 app 2/.data/
+
+# scratch / agent scratchpad dirs (never commit)
+$SP/
+**/$SP/
