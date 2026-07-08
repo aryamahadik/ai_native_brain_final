@@ -61,8 +61,5 @@ def can_reassign_owner(actor, resource):
     return is_platform_admin(actor) or is_reporter(aid, resource) or is_owner(aid, resource)
 
 
-def can_change_reporter(actor, resource):
-    """Change the FIXED reporter: platform super-admin ONLY (god-mode)."""
-    return is_platform_admin(actor)
 
 

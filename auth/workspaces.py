@@ -23,7 +23,6 @@ GLOBAL_KG_DB = db.GLOBAL_KG_DB   # atmos_kg
 
 # Integration CONFIG types are shared across every workspace (read from the global atmos), so the
 # workspace DB keeps these blank. Listed here for documentation + the post-clone index assertion.
-GLOBAL_CONFIG_TYPES = {"integrations", "integration_streams", "connections", "connection_streams"}
 
 
 def slugify(name):

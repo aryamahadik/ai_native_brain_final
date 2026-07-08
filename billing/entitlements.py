@@ -137,15 +137,6 @@ def _owns_or_brand_new(user_id):
         return True
 
 
-def needs_plan_selection(user_or_id):
-    """True only when billing is ON, the account isn't bypassed, no plan is chosen, AND the user is an
-    owner / brand-new account (a joiner never needs a plan)."""
-    if not billing_enabled():
-        return False
-    user = _resolve_user(user_or_id)
-    if not user or is_bypass(user):
-        return False
-    return plan_for(user) is None and _owns_or_brand_new(user.get("id"))
 
 
 _GB = 1024 ** 3
@@ -244,14 +235,6 @@ def can_use_chat(user_id, workspace_id):
     return bstore.get_seat_type(user_id, workspace_id) != "power"
 
 
-def feature_enabled(user_id, feature):
-    """`custom_integrations` / `sso` flags."""
-    if not billing_enabled():
-        return True
-    plan = plan_for(user_id)
-    if plan is None:
-        return False
-    return bool(getattr(plan, feature, False))
 
 
 # ── the payload injected into the session (drives the whole UI) ──────────────

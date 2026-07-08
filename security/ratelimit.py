@@ -68,13 +68,6 @@ def check(key, limit, window):
 
 def rate_limit(scope, limit, window):
     """FastAPI dependency factory. Keys by client IP within `scope`."""
-    def _dep(request=None):
-        from fastapi import Request  # noqa
-        key = _client_key(request, scope)
-        if not allowed(key, limit, window):
-            from fastapi import HTTPException
-            raise HTTPException(status_code=429, detail="Too many requests — please slow down.")
-        return True
     # FastAPI needs the Request injected; declare it via signature.
     from fastapi import Request
 

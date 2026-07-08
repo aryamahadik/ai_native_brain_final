@@ -116,7 +116,6 @@ PLANS = {
 
 # Display / upgrade order (cheapest → priciest). `internal` excluded (not selectable).
 ORDER = ["starter", "growth", "build", "enterprise"]
-DEFAULT_PLAN = None   # None = a new account must CHOOSE a plan (the post-login picker)
 
 
 def get(key):
@@ -127,5 +126,3 @@ def selectable_plans():
     return [PLANS[k] for k in ORDER if PLANS[k].selectable]
 
 
-def is_unlimited(value):
-    return value is None
