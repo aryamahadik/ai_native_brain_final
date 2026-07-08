@@ -78,7 +78,6 @@ PROFILE_MAX_CHARS = int(os.environ.get("MEMORY_PROFILE_MAX_CHARS", "700"))
 
 # grounding / ledger
 SPAN_BUDGET = int(os.environ.get("MEMORY_SPAN_BUDGET", "6"))            # max spans injected / turn
-NLI_FLOOR = float(os.environ.get("MEMORY_NLI_FLOOR", "0.5"))           # claim-vs-span entailment
 
 # episodic
 EPISODIC_FLOOR = float(os.environ.get("MEMORY_EPISODIC_FLOOR", "0.55"))  # advisory recall line

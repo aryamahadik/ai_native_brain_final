@@ -52,19 +52,8 @@ def index_case_file(handle, version, payload):
     return len(rows)
 
 
-def _latest_version(handle):
-    rows = arcade("SELECT version FROM casefile_refs WHERE handle=:h ORDER BY version DESC LIMIT 1",
-                  {"h": handle})
-    return int(rows[0]["version"]) if rows else None
 
 
-def _best(rows):
-    """Pick the richest row for a ref/node — the one carrying the longest quote (the span)."""
-    rows = [r for r in rows if (r.get("quote") or "").strip()]
-    if not rows:
-        return None
-    rows.sort(key=lambda r: len(r.get("quote") or ""), reverse=True)
-    return rows[0]
 
 
 # ── micro-tool 1: exact node-id lookup ──────────────────────────────────────
@@ -75,23 +64,5 @@ def _best(rows):
 _SECTIONS = ("answer", "root_cause", "evidence_chain", "ruled_out", "counter_evidence", "timeline")
 
 
-def _section_text(payload, section):
-    p = payload or {}
-    s = (section or "").lower().strip()
-    if s in ("answer", "root_cause"):
-        return p.get(s) or ""
-    if s == "evidence_chain":
-        return "\n".join(f"- {c.get('claim')} [{c.get('cite')}]"
-                         for c in (p.get("evidence_chain") or []) if isinstance(c, dict))
-    if s == "ruled_out":
-        return "\n".join(f"- {r.get('hypothesis')} — {r.get('why')}"
-                         for r in (p.get("ruled_out") or []) if isinstance(r, dict))
-    if s == "counter_evidence":
-        ce = p.get("counter_evidence") or []
-        return "\n".join(f"- {c}" if isinstance(c, str) else f"- {json.dumps(c)}" for c in ce)
-    if s == "timeline":
-        return "\n".join(f"- {t.get('time')} {t.get('label')} [{t.get('source')}]"
-                         for t in (p.get("timeline") or []) if isinstance(t, dict))
-    return ""
 
 
