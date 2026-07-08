@@ -32,16 +32,28 @@
   padding-top: 16px;
   margin-top: 16px;
 }
-.detail .ig-dbody .ig-pagecard > .block:first-child,
-.detail .ig-dbody .ig-pagecard > .kpis:first-child{
+.detail .ig-dbody .ig-pagecard > .block:first-child{
   border-top: 0;
   padding-top: 0;
   margin-top: 0;
 }
+/* the block right after the KPI box needs no divider line of its own — the box's
+   bottom border already separates it (else you get two stacked lines under the box) */
+.detail .ig-dbody .ig-pagecard > .kpis + .block{
+  border-top: 0;
+  padding-top: 0;
+}
+/* .kpis carries its OWN box border (all 4 sides) — only reset the section-divider
+   spacing, NEVER strip its border-top or the box loses its top line */
+.detail .ig-dbody .ig-pagecard > .kpis:first-child{
+  padding-top: 0;
+  margin-top: 0;
+}
 
-/* KPI cards — consistent boxed tiles, accent for the highlighted value */
+/* KPI cards — one seamless bordered box (cells divided by their border-left),
+   consistent with the KPI blocks elsewhere in the app; no inter-cell gap */
 .detail .ig-dbody .kpis{
-  gap: 12px;
+  gap: 0;
 }
 
 /* right rail cards sit on the --over card bg with hairline separation */

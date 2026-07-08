@@ -6251,7 +6251,8 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 
 /* ── Validate → Hypotheses ─────────────────────────────────────────────────── */
 .iv-hyp {
-    padding: 16px 18px 20px;
+    /* bottom gutter supplied by .iv-detail-main (var(--s-8)); no own bottom pad → no phantom scroll */
+    padding: 16px 18px 0;
     color: var(--ink);
 }
 .iv-hyp-ic {
@@ -7880,7 +7881,8 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 
 /* ── Decide → Solutions (iv-dec-*) ─────────────────────────────────────────────────────────────────── */
 .iv-dec {
-    padding: 18px 20px;
+    /* bottom gutter supplied by .iv-detail-main (var(--s-8)); no own bottom pad → no phantom scroll */
+    padding: 18px 20px 0;
 }
 .iv-dec-intro {
     font-size: var(--t-sm);
@@ -9460,7 +9462,9 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     display: flex;
     flex-direction: column;
     gap: 16px;
-    padding: 4px 2px 40px;
+    /* bottom gutter supplied by .iv-detail-main (var(--s-8)); the old 40px bottom pad
+       stacked on top of it → a tiny phantom scroll of empty space */
+    padding: 4px 2px 0;
 }
 .iv-ms-ic {
     flex: none;
@@ -9988,7 +9992,9 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 
 /* root */
 .iv-ov {
-    padding: 24px 0;
+    /* bottom gutter comes from the scroll container (.iv-detail-main padding-bottom
+       var(--s-8)); don't re-add it here or the doubled whitespace creates a tiny phantom scroll */
+    padding: 24px 0 0;
     animation: iv-fadeIn .35s var(--ease);
 }
 

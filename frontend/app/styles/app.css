@@ -721,7 +721,7 @@
 .spark__cross{ top:0; bottom:0; width:1px; background:var(--frame); transform:translateX(-.5px); }
 .spark__dot{ width:8px; height:8px; border-radius:50%; border:2px solid var(--bg); transform:translate(-50%,-50%); }
 /* compact hover summary card — value/label header + a short metric summary (name · formula · meta) */
-.spark__tip{ transform:translate(-50%,calc(-100% - 9px)); background:var(--text-strong); color:var(--bg); padding:7px 9px; border-radius:0; white-space:normal; text-align:left; display:flex; flex-direction:column; align-items:flex-start; gap:2px; max-width:230px; z-index:6; box-shadow:0 6px 18px rgba(0,0,0,.22); }
+.spark__tip{ transform:translate(-50%,calc(-100% - 9px)); background:var(--text-strong); color:var(--bg); padding:7px 9px; border-radius:0; white-space:normal; text-align:left; display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:max-content; max-width:230px; z-index:6; box-shadow:0 6px 18px rgba(0,0,0,.22); }
 .spark__tip--start{ transform:translate(-8px,calc(-100% - 9px)); }
 .spark__tip--end{ transform:translate(calc(-100% + 8px),calc(-100% - 9px)); }
 .spark__tip-head{ display:flex; align-items:baseline; gap:6px; }

@@ -120,7 +120,7 @@
 .cal-month-cell-hd{ display:flex; justify-content:flex-end; }
 .cal-month-daynum{ font-size:12px; color:var(--ink-2); width:22px; height:22px;
   display:inline-flex; align-items:center; justify-content:center; border-radius:50%; }
-.cal-month-daynum.today{ background:var(--ink-panel); color:var(--on-panel); font-weight:600; }
+.cal-month-daynum.today{ background:var(--accent); color:var(--on-accent); font-weight:600; }
 .cal-month-cell-items{ display:flex; flex-direction:column; gap:2px; overflow:hidden; }
 .cal-more-btn{ border:none; background:transparent; color:var(--ink-3); font-size:10px;
   font-weight:600; padding:1px 4px; text-align:left; border-radius:var(--r-xs); }
@@ -158,7 +158,7 @@
 .cal-col-hd-num{ display:inline-flex; align-items:center; justify-content:center;
   width:30px; height:30px; border-radius:50%; font-family:var(--font-display);
   font-size:16px; font-weight:500; margin-top:2px; color:var(--ink); }
-.cal-col-hd.today .cal-col-hd-num{ background:var(--ink-panel); color:var(--on-panel); }
+.cal-col-hd.today .cal-col-hd-num{ background:var(--accent); color:var(--on-accent); }
 .cal-col-hd--person{ display:flex; flex-direction:column; align-items:center; gap:3px; cursor:default; }
 .cal-col-hd--person:hover{ background:transparent; }
 .cal-col-hd-name{ font-size:12px; font-weight:600; color:var(--ink);

@@ -1383,8 +1383,8 @@
 .cal-mini-nav{display:flex;}
 .cal-mini-arrow{width:26px;height:26px;}
 .cal-mini-dow{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:10px;color:var(--ink-4);font-family:var(--font-mono);margin-bottom:2px;}
-.cal-mini-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:1px;justify-items:center;}
-.cal-mini-cell{border:none;background:transparent;color:var(--ink-2);font-size:11px;width:30px;height:30px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;}
+.cal-mini-grid{display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:30px;gap:8px 2px;justify-items:center;align-items:center;}
+.cal-mini-cell{border:none;background:transparent;color:var(--ink-2);font-size:11px;width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;}
 .cal-mini-cell:hover{background:var(--pearl);}
 .cal-mini-cell.out{color:var(--ink-disabled);}
 .cal-mini-cell.inrange{background:var(--fill-2);color:var(--ink);}

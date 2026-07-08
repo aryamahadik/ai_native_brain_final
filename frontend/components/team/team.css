@@ -216,7 +216,8 @@
   border: 1px solid var(--hairline);
   border-radius: var(--r-sm, 6px);
   overflow: hidden;
-  background: var(--over);
+  /* flat on the page canvas like the initiatives table — no raised white surface */
+  background: transparent;
 }
 .tm-page .tm-trow {
   display: grid;
