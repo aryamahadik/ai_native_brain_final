@@ -1645,12 +1645,16 @@ async def meeting_webhook_ep(request: Request):
     room = (evt.get("room") or {}).get("name") or ""
     db, eid = _parse_meeting_room(room)
     if eid and _valid_workspace_db(db) and evt.get("event") == "room_finished":
-        try:
+        def _finish():
+            # blocking, unpooled ArcadeDB round-trips — run off the event loop so a webhook burst
+            # can't stall every other request/SSE (this async endpoint has no auto-threadpool).
             ev2 = meetings.store.get_event_raw(eid, target=db)
             meetings.store.set_meeting_state(eid, "ended", target=db)
             if ev2 and not (ev2.get("transcript_ref") or {}).get("target_id") and (
                     ev2.get("transcript_recording") or meetings.store.transcript_buffer_count(eid, target=db) > 0):
                 threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
+        try:
+            await run_in_threadpool(_finish)
         except Exception as e:
             print("meeting webhook end failed:", e)
     return {"ok": True}
@@ -7479,7 +7483,7 @@ async def upload_page_doc_ep(pid: str, file: UploadFile = File(...)):
     page = pages_store.get_page(pid)
     if not page:
         return {"ok": False, "error": "not found"}
-    res = chat_files.extract_text(file.filename or "document", data)
+    res = await run_in_threadpool(chat_files.extract_text, file.filename or "document", data)
     if not res.get("ok"):
         return {"ok": False, "error": res.get("error") or "could not read this file"}
     new_blocks = initiatives.files.markdown_to_blocks(res.get("text") or "")
