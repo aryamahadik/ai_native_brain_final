@@ -290,16 +290,6 @@ RELEVANCE_MIN_COSINE = float(os.getenv("SCRAPER_RELEVANCE_COSINE", "0.50"))
 _QUERY_EMBED_CACHE: dict = {}
 
 
-def _embed_one(text: str):
-    if not MISTRAL_API_KEY or not (text or "").strip():
-        return None
-    try:
-        client = Mistral(api_key=MISTRAL_API_KEY)
-        r = client.embeddings.create(model=MISTRAL_EMBED_MODEL, inputs=[text[:8000]])
-        return r.data[0].embedding
-    except Exception as e:                                        # noqa: BLE001
-        log.warning(f"  relevance embed failed: {str(e)[:80]}")
-        return None
 
 
 def _cosine(a, b) -> float:
@@ -311,34 +301,6 @@ def _cosine(a, b) -> float:
     return (dot / (na * nb)) if (na and nb) else 0.0
 
 
-def is_page_relevant(visible_text: str, query: str, match_keywords: list | None) -> tuple[bool, str]:
-    """Research-grade pre-extraction relevance gate. Returns (relevant, reason). Cheap-first, fail-open."""
-    kws = [k.strip().lower() for k in (match_keywords or []) if k and k.strip()]
-    text_l = (visible_text or "").lower()
-    # A) lexical exact-keyword gate (free)
-    if kws:
-        hit = next((k for k in kws if re.search(r"\b" + re.escape(k) + r"\b", text_l)), None)
-        if hit:
-            return True, f"keyword '{hit}' present"
-    # B) semantic gate (one cheap embed) — only reached when the lexical gate didn't already accept
-    q = (query or "").strip()
-    if not q and not kws:
-        return True, "no query/keywords set — accept all"
-    cache_key = q + "||" + ",".join(kws)
-    qv = _QUERY_EMBED_CACHE.get(cache_key)
-    if qv is None:
-        qv = _embed_one((q + " " + " ".join(kws)).strip())
-        _QUERY_EMBED_CACHE[cache_key] = qv if qv is not None else False
-    if not qv:
-        return True, "embeddings unavailable — accept (fail-open)"
-    pv = _embed_one((visible_text or "")[:4000])   # a representative slice is enough + faster
-    if not pv:
-        return True, "page embed unavailable — accept (fail-open)"
-    cos = _cosine(qv, pv)
-    if cos >= RELEVANCE_MIN_COSINE:
-        return True, f"semantic match (cos={cos:.2f})"
-    return False, (f"off-topic: no keyword + low semantic (cos={cos:.2f})" if kws
-                   else f"off-topic: low semantic relevance (cos={cos:.2f})")
 
 
 def generate_content_with_intelligent_fallback(model: str, contents: str, json_mode: bool = False):
@@ -369,15 +331,6 @@ def generate_content_with_intelligent_fallback(model: str, contents: str, json_m
             time.sleep(10)
 
 
-async def _mistral_async(model: str, contents: str, json_mode: bool = False):
-    """Non-blocking wrapper — runs the sync Mistral call in a thread pool
-    so it never blocks the asyncio event loop (and freezes FastAPI)."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(
-        None,
-        generate_content_with_intelligent_fallback,
-        model, contents, json_mode,
-    )
 
 
 async def _to_thread(fn, *args, **kwargs):
@@ -2417,129 +2370,6 @@ async def _rendered_chrome_captcha_probe(url: str, follow_next: bool = True) -> 
     }
 
 
-async def captcha_preflight_check(
-    query: str,
-    public_sources: list[str] | None = None,
-    keywords: list[str] | None = None,
-    max_results_per_source: int = 5,
-) -> dict:
-    """Search DuckDuckGo for the query and classify returned domains for captcha/challenges."""
-    selected_sources = public_sources or []
-    effective_query = " ".join([query.strip(), *(keywords or [])]).strip()
-    by_domain: dict[str, dict] = {}
-
-    search_batches: list[tuple[str, str, list[str]]] = []
-    # Always run the broad/system DuckDuckGo query first. Selected public source
-    # checkboxes are additive site/domain scans; they must never replace this.
-    broad_results = await asyncio.to_thread(search_web, effective_query, 25)
-    broad_urls = [r.get("href", "") for r in (broad_results or []) if r.get("href")]
-    search_batches.append(("DuckDuckGo system query", "", broad_urls))
-
-    if selected_sources:
-        for source in selected_sources:
-            domain_expr = PUBLIC_SOURCE_DOMAIN_MAP.get(source)
-            if not domain_expr:
-                continue
-            plain = _plain_domain(domain_expr)
-            search_q = f'"{effective_query}" site:{domain_expr}'
-            results = await asyncio.to_thread(search_web, search_q, max_results_per_source)
-            urls = [r.get("href", "") for r in (results or []) if r.get("href")]
-            if not urls:
-                urls = [f"https://{plain}/"]
-            search_batches.append((source, plain, urls))
-
-    for source, fallback_domain, urls in search_batches:
-        for url in urls:
-            host = _norm_domain(urlparse(url).netloc) or fallback_domain
-            if not host:
-                continue
-            item = by_domain.setdefault(host, {
-                "domain": host,
-                "source": source,
-                "urls": [],
-                "sample_urls": [],
-                "status": "open",
-                "captcha": False,
-                "captcha_type": None,
-                "reason": "No captcha marker detected in quick check",
-            })
-            if len(item["urls"]) < 5:
-                item["urls"].append(url)
-
-    async def probe(domain: str, item: dict) -> None:
-        sample_urls = _pick_domain_probe_samples(item.get("urls", []), domain, limit=3)
-        item["sample_urls"] = sample_urls
-        for url in sample_urls:
-            try:
-                chrome_probe = await _rendered_chrome_captcha_probe(url)
-                if chrome_probe.get("captcha"):
-                    item.update({
-                        "status": "captcha",
-                        "captcha": True,
-                        "captcha_type": chrome_probe.get("captcha_type"),
-                        "reason": chrome_probe.get("reason") or "Captcha marker detected after Chrome render",
-                    })
-                    if chrome_probe.get("checked_url") and chrome_probe["checked_url"] not in item["urls"]:
-                        item["urls"].append(chrome_probe["checked_url"])
-                    if chrome_probe.get("next_url") and chrome_probe["next_url"] not in item["urls"]:
-                        item["urls"].append(chrome_probe["next_url"])
-                    return
-
-                html = chrome_probe.get("html") or ""
-                if html:
-                    item.update({
-                        "status": "open",
-                        "reason": chrome_probe.get("reason") or "Chrome-rendered page opened without captcha marker",
-                    })
-                    if chrome_probe.get("popup_dismissed"):
-                        item["popup_dismissed"] = chrome_probe["popup_dismissed"]
-                    if chrome_probe.get("checked_url") and chrome_probe["checked_url"] not in item["urls"]:
-                        item["urls"].append(chrome_probe["checked_url"])
-                    if chrome_probe.get("next_url") and chrome_probe["next_url"] not in item["urls"]:
-                        item["urls"].append(chrome_probe["next_url"])
-                    return
-            except Exception as exc:
-                msg = str(exc).lower()
-                if any(token in msg for token in ("403", "429", "captcha", "forbidden", "cloudflare")):
-                    item.update({
-                        "status": "captcha",
-                        "captcha": True,
-                        "captcha_type": "http_challenge",
-                        "reason": f"HTTP challenge while checking: {str(exc)[:120]}",
-                    })
-                    return
-                try:
-                    # Last fallback: raw HTTP can still catch static captcha pages if Chrome failed.
-                    html = await asyncio.to_thread(_fetch_probe_html, url)
-                    has_captcha, captcha_type = detect_captcha_html(html)
-                    if has_captcha:
-                        item.update({
-                            "status": "captcha",
-                            "captcha": True,
-                            "captcha_type": captcha_type,
-                            "reason": f"{captcha_type} marker detected in HTTP fallback after Chrome error",
-                        })
-                        return
-                except Exception:
-                    pass
-                item.update({
-                    "status": "unknown",
-                    "reason": f"Could not verify with Chrome: {str(exc)[:120]}",
-                })
-
-    # Shared Chrome/CDP session is single-browser; probe sequentially to avoid navigation races.
-    for domain, item in by_domain.items():
-        await probe(domain, item)
-
-    domains = sorted(by_domain.values(), key=lambda d: (d["status"] != "captcha", d["domain"]))
-    captcha_domains = [d for d in domains if d["captcha"]]
-    open_domains = [d for d in domains if not d["captcha"]]
-    return {
-        "query": effective_query,
-        "domains": domains,
-        "captcha_domains": captcha_domains,
-        "open_domains": open_domains,
-    }
 
 
 def build_keyword_aware_variations(

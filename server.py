@@ -6297,59 +6297,8 @@ def _signal_hyp_label_map(it):
     return out
 
 
-def _enrich_signal_targets(it, clusters):
-    """Attach `target_hid` + `target_label` (the hypothesis the signal relates to) to every signal, so the
-    correlation card can render a real pair (signal ↔ the hypothesis it moved)."""
-    hmap = _signal_hyp_label_map(it)
-    for c in (clusters or []):
-        for s in (c.get("signals") or []):
-            fits = s.get("fits_hypothesis")
-            hid = fits
-            if not hid:
-                m = re.search(r"\bH\d+\b", s.get("hypothesis_impact") or "")   # "new hypothesis H5" / "strengthened H2"
-                hid = m.group(0) if m else None
-            s["target_hid"] = hid
-            s["target_label"] = hmap.get(hid) if hid else None
-    return clusters
 
 
-def _augment_validate_graph(it, clusters):
-    """Read-only: append the CORRELATED chat/transcript signal nodes to the served Validate graph (live
-    evidence that arrived after the investigation), each linked to the problem center and sized/weighted by
-    its relation score. The stored snapshot is untouched. Best-effort."""
-    val = it.get("validate") if isinstance(it.get("validate"), dict) else None
-    g = val.get("graph") if isinstance(val, dict) and isinstance(val.get("graph"), dict) else None
-    if not g:
-        return
-    cor = next((c for c in (clusters or []) if c.get("related")), None)
-    sigs = (cor or {}).get("signals") or []
-    if not sigs:
-        return
-    nodes = g.get("nodes") if isinstance(g.get("nodes"), list) else []
-    edges = g.get("edges") if isinstance(g.get("edges"), list) else []
-    have = {str(n.get("id")) for n in nodes if isinstance(n, dict)}
-    added = 0
-    for s in sigs:
-        nid = f"sig_{s.get('id')}"
-        if nid in have:
-            continue
-        score = s.get("relation_score")
-        sc = float(score) if isinstance(score, (int, float)) else None
-        nodes.append({"id": nid, "kind": "signal", "label": (s.get("label") or "Signal")[:80],
-                      "integration": ("meeting" if s.get("source") == "transcript" else "file" if s.get("source") == "file" else "page" if s.get("source") == "page" else "chat"),
-                      "source": s.get("source") or "chat", "live": True, "outcome": "",
-                      "relation_score": score, "why": (s.get("why") or s.get("summary") or "")[:240],
-                      "val": round(4 + (sc / 2.5 if sc is not None else 0), 2)})   # bigger than KG signals so they read
-        edges.append({"source": nid, "target": "__problem__", "kind": "live_signal",
-                      "weight": round((sc / 10 if sc is not None else 0.5), 3)})
-        have.add(nid)
-        added += 1
-    if added:
-        g["nodes"], g["edges"] = nodes, edges
-        g["shown_signals"] = int(g.get("shown_signals") or 0) + added
-        g["total_signals"] = int(g.get("total_signals") or 0) + added   # keep "X of Y" consistent (was "26 of 22")
-        g["live_signals"] = added
-        g["correlations"] = int(g.get("correlations") or 0) + added
 
 
 # ── SOLUTION-CLUSTERS (a solution = a cluster of signals) — for Identify + Validate→Correlations ──────────
@@ -6795,11 +6744,7 @@ INITIATIVE_AUTO_UPDATE = os.environ.get("INITIATIVE_AUTO_UPDATE", "0") == "1"
 INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
 # when the primary fails (e.g. a 429), fall back to a SECOND reasoning model before the cosine/heuristic —
 # so a transient outage still yields a real AI verdict.
-INITIATIVE_CORRELATE_FALLBACK_MODEL = os.environ.get("INITIATIVE_CORRELATE_FALLBACK_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
 INITIATIVE_CORRELATE_ENABLED = os.environ.get("INITIATIVE_CORRELATE", "1") == "1"
-INITIATIVE_CORRELATE_COSINE = os.environ.get("INITIATIVE_CORRELATE_COSINE", "1") == "1"
-INITIATIVE_CORRELATE_FLOOR = float(os.environ.get("INITIATIVE_CORRELATE_FLOOR", "0.45"))   # cosine "related" line
-INITIATIVE_ROUTE_MIN_SCORE = int(os.environ.get("INITIATIVE_ROUTE_MIN_SCORE", "5"))   # R below this is shown but doesn't move hypotheses
 # DETERMINISTIC categorization: the related/unrelated decision is made by EmbeddingGemma cosine (reproducible —
 # same text ALWAYS gives the same answer), NOT by the hosted GLM (non-deterministic even at temp=0, §0l). GLM
 # is demoted to writing the human 'why' prose only. Calibrated on real data: a vague-but-on-topic DTF chat
@@ -13167,19 +13112,6 @@ def _scrape_flow_mark(tid, q):
         _SCRAPE_FLOW[tid] = {"q": q, "fresh": True}
 
 
-def _scrape_flow_advance(tid):
-    """At each agent turn start: a freshly-armed window becomes the active confirm turn; an already-active
-    one (its turn elapsed) is dropped so later turns start fresh."""
-    if not tid:
-        return
-    with _SCRAPE_GATE_LOCK:
-        f = _SCRAPE_FLOW.get(tid)
-        if not f:
-            return
-        if f.get("fresh"):
-            f["fresh"] = False            # this turn IS the confirm turn
-        else:
-            _SCRAPE_FLOW.pop(tid, None)    # confirm window already passed → stale, drop it
 
 
 def _scrape_flow_active(tid):
