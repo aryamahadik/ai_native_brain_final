@@ -71,7 +71,7 @@ function SeatMeter({ used, limit }) {
   );
 }
 
-export default function TeamPage({ embedded = false, onUpgrade }) {
+export default function TeamPage({ embedded = false, onUpgrade, can = () => true }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -115,6 +115,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
 
   const roleMeta = (data?.roles || []).reduce((acc, r) => { acc[r.key] = r; return acc; }, {});
   const isOwner = !!data?.is_owner;
+  const canManageTeam = isOwner || can('team.manage');   // owner OR a role/user granted team.manage
 
   function focusInvite() {
     setTab('members');
@@ -271,7 +272,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   const seatUsed = data.seats?.used ?? memberCount;
   const seatLimit = data.seats?.limit;
   const atCapacity = seatLimit != null && seatUsed >= seatLimit;
-  const canInvite = !!data.can_manage_members;
+  const canInvite = !!data.can_manage_members && can('team.manage');
   const membersLocked = data.plan_allows_members === false; // single-seat plan → invite gated
   const seatStat = seatLimit == null ? '∞' : `${seatUsed}/${seatLimit}`;
 
@@ -490,7 +491,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                   </div>
                   {/* ROLE */}
                   <div>
-                    {isOwner && !m.is_owner ? (
+                    {canManageTeam && !m.is_owner ? (
                       <Select value={m.role} onChange={(v) => changeRole(m.user_id, v)} disabled={busyUser === m.user_id}
                         aria-label="Role" options={roleOptions} sm width="100%" />
                     ) : (
@@ -499,7 +500,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                   </div>
                   {/* PERMISSION */}
                   <div className="tm-perm tm-col--perm">
-                    {isOwner && !m.is_owner ? (
+                    {canManageTeam && !m.is_owner ? (
                       <button type="button" className="link" style={{ fontWeight: 600 }}
                         onClick={() => setPermMember({ uid: m.user_id, name: m.name || m.email })}>
                         Manage permissions
@@ -520,7 +521,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                   </div>
                   {/* trailing action / ⋯ */}
                   <div className="tm-actions">
-                    {isOwner && !m.is_owner ? (
+                    {canManageTeam && !m.is_owner ? (
                       <IconButton variant="danger" size="sm" icon="trash" title="Remove from workspace"
                               disabled={busyUser === m.user_id} onClick={() => removeMember(m.user_id, m.name || m.email)} />
                     ) : (

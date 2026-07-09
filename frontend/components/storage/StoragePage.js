@@ -108,7 +108,7 @@ const SORTS = [
 ];
 const SORT_OPTS = SORTS.map((s) => ({ value: s.id, label: s.label }));
 
-export default function StoragePage({ onNavigate, openFileId, onConsumeOpen }) {
+export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can = () => true }) {
   const [folders, setFolders] = useState([]);
   const [usage, setUsage] = useState(null);
   const [view, setView] = useState('home');        // 'home' | 'all' | 'recent' | 'starred' | <folderId>

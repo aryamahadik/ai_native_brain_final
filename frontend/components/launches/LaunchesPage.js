@@ -10,7 +10,8 @@ import MeasureGraphCard from './MeasureGraphCard';
 
 const IMPACT_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
 
-export default function LaunchesPage({ onOpenInitiative }) {
+export default function LaunchesPage({ onOpenInitiative, can = () => true }) {
+  const canRead = can('launch.take_reading');   // lock a metric / take a reading = ELEVATED (admin/manager)
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -215,7 +216,7 @@ export default function LaunchesPage({ onOpenInitiative }) {
                         initiative={toInit(m)}
                         showFrom
                         busy={busyId === m.initiative_id}
-                        onRead={doRead}
+                        onRead={canRead ? doRead : undefined}
                         onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
                       />
                     ))}
@@ -244,7 +245,7 @@ export default function LaunchesPage({ onOpenInitiative }) {
                         initiative={toInit(m)}
                         showFrom
                         busy={busyId === m.initiative_id}
-                        onLock={doLock}
+                        onLock={canRead ? doLock : undefined}
                         onClick={onOpenInitiative ? (it) => onOpenInitiative(it.id) : undefined}
                       />
                     ))}

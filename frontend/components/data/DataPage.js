@@ -111,7 +111,8 @@ function pmSourcesToSlugs(names, pool) {
   return slugs;
 }
 
-export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
+export default function DataPage({ openFilters = null, onConsumeOpen, can = () => true } = {}) {
+  const canAddNode = can('data.add_node');   // create/export KG nodes = ELEVATED (admin); everyone can browse
   const [facets, setFacets] = useState(null);
   const [sectionTab, setSectionTab] = useState('nodes');
   const [view, setView] = useState('table');
@@ -369,8 +370,8 @@ export default function DataPage({ openFilters = null, onConsumeOpen } = {}) {
               )}
             </div>
             <div className="phead__actions row gap2">
-              <Button icon="upload" title="Export (coming soon)">Export</Button>
-              {sectionTab === 'nodes' && (
+              {canAddNode && <Button icon="upload" title="Export (coming soon)">Export</Button>}
+              {sectionTab === 'nodes' && canAddNode && (
                 <Button variant="accent" pill icon="plus" title="New node (coming soon)">New node</Button>
               )}
               {sectionTab === 'scrapes' && (

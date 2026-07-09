@@ -625,7 +625,7 @@ function Select({ value, onChange, options, label }) {
   );
 }
 
-export default function InitiativesPage({ workspaceId, onNavigate, deepLink = null, onDeepLinkConsumed }) {
+export default function InitiativesPage({ workspaceId, onNavigate, deepLink = null, onDeepLinkConsumed, can = () => true }) {
   const [items, setItems] = useState(null); // null = loading
   const [counts, setCounts] = useState({ total: 0, stale: 0, archived: 0 });
   const [products, setProducts] = useState([]);
@@ -955,6 +955,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
         }}
         onNavigate={onNavigate}
         members={memberOpts}
+        can={can}
       />
     );
   }
@@ -2158,7 +2159,7 @@ const DETAIL_TABS = [
   "Activity",
 ];
 
-function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null }) {
+function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null, can = () => true }) {
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState(initialTab || "Overview"); // default to the Overview workspace pane (app2)
@@ -2274,7 +2275,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   />
                 )}
                 {tab === "Measure" && (
-                  <MeasureView iid={id} data={data} onInitiativeUpdated={setData} />
+                  <MeasureView iid={id} data={data} onInitiativeUpdated={setData} can={can} />
                 )}
                 {tab === "Discussion" && (
                   <DiscussionTab iid={id} initiative={data} />

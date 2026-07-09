@@ -35,7 +35,8 @@ function whenLabel(iso) {
   return d.toISOString().slice(0, 10);
 }
 
-export default function ReportsPage() {
+export default function ReportsPage({ can = () => true }) {
+  const canUpdate = can('reports.update');   // regenerate/update a report = ELEVATED; everyone can view + download
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -140,7 +141,7 @@ export default function ReportsPage() {
   const rowMenu = (it) => [
     { label: 'Open', icon: 'eye', onClick: () => openReport(it) },
     { label: 'Download PDF', icon: 'upload', onClick: () => download(it) },
-    { label: 'Update from latest', icon: 'refresh', onClick: () => regenerate(it.id, false) },
+    ...(canUpdate ? [{ label: 'Update from latest', icon: 'refresh', onClick: () => regenerate(it.id, false) }] : []),
   ];
 
   return (
@@ -246,13 +247,15 @@ export default function ReportsPage() {
                       </td>
                       <td className="td-right">
                         <div className="row gap1" style={{ justifyContent: 'flex-end' }}>
-                          <IconButton
-                            variant="ghost" size="sm"
-                            icon={busy ? <Spinner size={13} /> : 'refresh'}
-                            title={busy ? 'Updating…' : 'Update from the latest data'}
-                            disabled={busy}
-                            onClick={(e) => { e.stopPropagation(); regenerate(it.id, false); }}
-                          />
+                          {canUpdate && (
+                            <IconButton
+                              variant="ghost" size="sm"
+                              icon={busy ? <Spinner size={13} /> : 'refresh'}
+                              title={busy ? 'Updating…' : 'Update from the latest data'}
+                              disabled={busy}
+                              onClick={(e) => { e.stopPropagation(); regenerate(it.id, false); }}
+                            />
+                          )}
                           <Button size="sm" icon="upload" onClick={(e) => { e.stopPropagation(); download(it); }}>Download</Button>
                           <IconButton
                             variant="ghost" size="sm" icon="dots"
@@ -276,14 +279,16 @@ export default function ReportsPage() {
               <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{selected.human_id} · REPORT</span>
             </div>
             <div className="row gap1">
-              <Button
-                variant="ghost" size="sm"
-                icon={regenBusy ? <Spinner size={13} /> : 'refresh'}
-                disabled={regenBusy}
-                onClick={() => regenerate(selected.id, true)}
-              >
-                {regenBusy ? 'Updating…' : 'Update report'}
-              </Button>
+              {canUpdate && (
+                <Button
+                  variant="ghost" size="sm"
+                  icon={regenBusy ? <Spinner size={13} /> : 'refresh'}
+                  disabled={regenBusy}
+                  onClick={() => regenerate(selected.id, true)}
+                >
+                  {regenBusy ? 'Updating…' : 'Update report'}
+                </Button>
+              )}
               <Button
                 variant="accent" size="sm" icon="upload"
                 disabled={dlBusy}

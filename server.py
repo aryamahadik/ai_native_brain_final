@@ -3648,10 +3648,10 @@ def get_initiative_report_ep(iid: str):
 
 
 @app.post("/api/initiatives/{iid}/report/regenerate")
-def regenerate_initiative_report_ep(iid: str):
+def regenerate_initiative_report_ep(iid: str, ctx=Depends(_iam_authz.require("reports.update"))):
     """"Update report" — rebuild the LIVE initiative sections from the current doc state and
-    re-run the AI narrative, reusing the frozen investigation half. Returns the fresh report."""
-    _require_workspace_member()
+    re-run the AI narrative, reusing the frozen investigation half. Returns the fresh report.
+    ELEVATED: requires reports.update (viewers can open/download but not regenerate)."""
     try:
         rep = _reports.regenerate(iid, target=_auth_ctx.active_db(), with_narrative=True)
     except Exception as e:
@@ -3905,7 +3905,7 @@ def _build_reading_snapshot(metric, res, window, source, baseline_val):
 
 
 @app.post("/api/initiatives/{iid}/measure/lock")
-def measure_lock_ep(iid: str):
+def measure_lock_ep(iid: str, ctx=Depends(_iam_authz.require("launch.take_reading"))):
     try:
         res = initiatives.lock_measure(iid)
     except Exception as e:
@@ -3920,7 +3920,7 @@ def measure_lock_ep(iid: str):
 
 
 @app.post("/api/initiatives/{iid}/measure/unlock")
-def measure_unlock_ep(iid: str):
+def measure_unlock_ep(iid: str, ctx=Depends(_iam_authz.require("launch.take_reading"))):
     try:
         return initiatives.unlock_measure(iid)
     except Exception as e:
@@ -3929,7 +3929,7 @@ def measure_unlock_ep(iid: str):
 
 
 @app.post("/api/initiatives/{iid}/measure/status")
-def measure_status_ep(iid: str, req: MeasureStatusReq):
+def measure_status_ep(iid: str, req: MeasureStatusReq, ctx=Depends(_iam_authz.require("launch.take_reading"))):
     try:
         res = initiatives.set_measure_status(iid, (req.status or "tracking").strip())
     except Exception as e:
@@ -3942,7 +3942,7 @@ def measure_status_ep(iid: str, req: MeasureStatusReq):
 
 
 @app.post("/api/initiatives/{iid}/measure/reading")
-def measure_reading_ep(iid: str, req: MeasureReadingReq):
+def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.require("launch.take_reading"))):
     """Recompute the locked metric SET over a window and append a snapshot to each slot's growth
     series ("update the baseline" = pull fresh data + compare). Internal slots recompute in ONE
     workspace-scoped subprocess (pure SQL over signal_clean); the external slot recomputes in-process

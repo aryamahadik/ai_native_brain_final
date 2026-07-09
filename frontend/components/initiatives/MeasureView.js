@@ -342,7 +342,10 @@ function CompactMetric({ slot }) {
   );
 }
 
-export default function MeasureView({ iid, data, onInitiativeUpdated }) {
+export default function MeasureView({ iid, data, onInitiativeUpdated, can = () => true }) {
+  // Lock / take-reading / resolve / unlock are ELEVATED (measure_act). Members still SEE the metric
+  // math + outcome graphs read-only; only the mutating controls are hidden (and backend-guarded).
+  const canAct = can('initiative.measure_act') || can('launch.take_reading');
   const [busy, setBusy] = useState('');
   const tm = (data && data.tracking_metric) || {};
   const measure = (data && data.measure) || {};
@@ -425,17 +428,19 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
             </div>
           )}
 
-          {/* lock bar — locks the WHOLE set */}
-          <div className="row between" style={{ marginTop: 16, padding: '14px 16px', border: '1px solid var(--hairline)', borderRadius: 8, alignItems: 'center' }}>
-            <div style={{ fontSize: 'var(--t-sm)', maxWidth: 460 }}>
-              <b className="strong">Lock {slots.length > 1 ? `these ${slots.length} metrics` : 'this'} as the baseline.</b> The values computed at investigation time
-              (north star {active.value_display}) become the immutable baselines, and Measure starts tracking how they move.
+          {/* lock bar — locks the WHOLE set (admins/managers only) */}
+          {canAct && (
+            <div className="row between" style={{ marginTop: 16, padding: '14px 16px', border: '1px solid var(--hairline)', borderRadius: 8, alignItems: 'center' }}>
+              <div style={{ fontSize: 'var(--t-sm)', maxWidth: 460 }}>
+                <b className="strong">Lock {slots.length > 1 ? `these ${slots.length} metrics` : 'this'} as the baseline.</b> The values computed at investigation time
+                (north star {active.value_display}) become the immutable baselines, and Measure starts tracking how they move.
+              </div>
+              <Button variant="accent" pill icon="lock" disabled={busy === 'lock'}
+                onClick={() => run('lock', () => lockMeasure(iid))}>
+                {busy === 'lock' ? 'Locking…' : 'Lock as baseline'}
+              </Button>
             </div>
-            <Button variant="accent" pill icon="lock" disabled={busy === 'lock'}
-              onClick={() => run('lock', () => lockMeasure(iid))}>
-              {busy === 'lock' ? 'Locking…' : 'Lock as baseline'}
-            </Button>
-          </div>
+          )}
         </>
       ) : (
         <div className="detail-grid">
@@ -456,23 +461,26 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
               </div>
             )}
 
-            {/* take a reading — recomputes EVERY tracked metric ("update the baseline") */}
-            <div className="row gap2" style={{ margin: '14px 0' }}>
-              <Button icon="refresh" disabled={busy === 'read'}
-                onClick={() => run('read', async () => {
-                  const out = await takeMeasureReading(iid, { current: true });
-                  const n = (out?.readings || []).length;
-                  toast(n > 1 ? `Updated ${n} metrics` : (out?.reading ? `Reading: ${out.reading.value_display}` : 'Reading taken'), { type: 'success' });
-                  return out;
-                })}>
-                {busy === 'read' ? 'Measuring…' : 'Update the baseline'}
-              </Button>
-            </div>
+            {/* take a reading — recomputes EVERY tracked metric ("update the baseline") — admins/managers only */}
+            {canAct && (
+              <div className="row gap2" style={{ margin: '14px 0' }}>
+                <Button icon="refresh" disabled={busy === 'read'}
+                  onClick={() => run('read', async () => {
+                    const out = await takeMeasureReading(iid, { current: true });
+                    const n = (out?.readings || []).length;
+                    toast(n > 1 ? `Updated ${n} metrics` : (out?.reading ? `Reading: ${out.reading.value_display}` : 'Reading taken'), { type: 'success' });
+                    return out;
+                  })}>
+                  {busy === 'read' ? 'Measuring…' : 'Update the baseline'}
+                </Button>
+              </div>
+            )}
 
             {/* the math now lives in the growth-graph HOVER overlay (OutcomeGraphCard) — the standalone
                 card was too chaotic. The graph above reveals the full formula/numerator/why on hover. */}
 
-            {/* resolve */}
+            {/* resolve — admins/managers only */}
+            {canAct && (
             <div className="row between" style={{ marginTop: 16, flexWrap: 'wrap', gap: 10 }}>
               <span className="eyebrow">Resolution</span>
               <div className="row gap2">
@@ -492,6 +500,7 @@ export default function MeasureView({ iid, data, onInitiativeUpdated }) {
                   }
                 }}>Unlock</Button>
             </div>
+            )}
           </div>
 
           {/* right rail — target vs actual + verdict */}

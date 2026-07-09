@@ -162,7 +162,8 @@ function BannerPicker({ value, onChange }) {
   );
 }
 
-export default function ProductsPage({ workspaceId, workspaceName, theme, onToggleTheme, onNavigate, onOpenInitiative }) {
+export default function ProductsPage({ workspaceId, workspaceName, theme, onToggleTheme, onNavigate, onOpenInitiative, can = () => true }) {
+  const canEdit = can('products.edit');   // create/edit products + the Settings/workflow hub = ELEVATED (admin)
   const [products, setProducts] = useState(null);    // null until loaded
   const [inits, setInits] = useState(null);          // ALL live initiatives (per-product stats)
   const [team, setTeam] = useState(null);            // workspace members (owner picker + Members pane)
@@ -267,7 +268,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
     <SubnavShell
       sub="Catalog"
       title="Products"
-      actions={<IconButton variant="ghost" size="sm" icon="plus" title="New product" onClick={() => setModal(true)} />}
+      actions={canEdit ? <IconButton variant="ghost" size="sm" icon="plus" title="New product" onClick={() => setModal(true)} /> : null}
     >
       <SubnavGroup>Health</SubnavGroup>
       <SubItem
@@ -328,6 +329,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
               onOpenInitiative={onOpenInitiative}
               onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
               onDelete={() => removeProduct(selected)}
+              canEdit={canEdit}
             />
           ) : (
             <>
@@ -340,7 +342,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
                     <span>·</span><span>{(inits || []).length} active initiative{(inits || []).length === 1 ? '' : 's'}</span>
                   </div>
                 </div>
-                <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>New product</Button>
+                {canEdit && <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>New product</Button>}
               </div>
               {error && <div className="banner banner--danger" role="alert">{error}</div>}
               {products.length === 0 ? (
@@ -398,7 +400,9 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
 }
 
 /* ── Detail — back · PRD header · health/owner · New initiative · Overview|Settings ── */
-function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack, onNavigate, onOpenInitiative, onProductUpdated, onDelete }) {
+function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack, onNavigate, onOpenInitiative, onProductUpdated, onDelete, canEdit = true }) {
+  // Members see the product read-only: no Settings/workflow tab, and the tab can't be reached by a stale `tab` value.
+  const effTab = (tab === 'settings' && !canEdit) ? 'overview' : tab;
   return (
     <>
       <button className="btn btn--sm btn--ghost" style={{ marginBottom: 14, paddingLeft: 6 }} onClick={onBack}>
@@ -421,12 +425,14 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack
       </div>
 
       <Tabs
-        value={tab}
+        value={effTab}
         onChange={onTab}
-        tabs={[{ value: 'overview', label: 'Overview' }, { value: 'settings', label: 'Settings' }]}
+        tabs={canEdit
+          ? [{ value: 'overview', label: 'Overview' }, { value: 'settings', label: 'Settings' }]
+          : [{ value: 'overview', label: 'Overview' }]}
       />
 
-      {tab === 'settings'
+      {effTab === 'settings'
         ? <SettingsTab product={product} code={code} team={team} onNavigate={onNavigate} onDelete={onDelete} onProductUpdated={onProductUpdated} />
         : <OverviewTab product={product} artKind={artKind} stats={stats} onOpenInitiative={onOpenInitiative} />}
     </>
