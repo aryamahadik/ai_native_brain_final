@@ -952,11 +952,10 @@
 .atmos-ui .ent-chip{ color:var(--text-2); font-weight:500; }
 
 /* ===== product tiles — static MG graphic (top) + metadata (bottom) ===== */
-.atmos-ui .ptile-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:16px; }
+.atmos-ui .ptile-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:18px; }
 .atmos-ui .ptile{ display:flex; flex-direction:column; text-align:left; border:1px solid var(--hairline); border-radius:var(--r-lg); overflow:hidden; background:var(--bg); cursor:pointer; transition:border-color var(--d2),box-shadow var(--d2),transform var(--d2); }
 .atmos-ui .ptile:hover{ border-color:var(--frame); box-shadow:0 6px 22px rgba(28,23,15,.09); transform:translateY(-2px); }
 .atmos-ui .ptile__art{ position:relative; background:var(--fill-2); border-bottom:1px solid var(--hairline); aspect-ratio:560/400; overflow:hidden; }
-.atmos-ui .ptile__art::before{ content:""; position:absolute; inset:11px; border:1px dashed var(--frame); border-radius:5px; pointer-events:none; opacity:.5; z-index:1; }
 .atmos-ui .ptile__art svg{ position:relative; z-index:0; width:100%; height:100%; display:block; }
 .atmos-ui .ptile__body{ display:flex; flex-direction:column; gap:11px; padding:13px 15px 14px; }
 .atmos-ui .ptile__top{ display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }

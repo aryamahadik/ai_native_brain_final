@@ -34,7 +34,7 @@ import { teamApi } from '@/lib/teamApi';
 import { authApi } from '@/lib/authApi';
 import { confirmDialog } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
-import { PRODUCT_BANNERS, PREMIUM_BANNERS, ProductBanner, isProductBannerId, isPremiumBannerId, premiumBannerName } from '@/lib/productBanners';
+import { PREMIUM_BANNERS, ProductBanner, isProductBannerId, premiumBannerName } from '@/lib/productBanners';
 import {
   Button, IconButton, Select, Field, Input, Textarea, Search,
   SubnavShell, SubnavGroup, SubItem, Tabs,
@@ -103,120 +103,28 @@ function HealthChip({ product }) {
   );
 }
 
-const A = {
-  ink:   { fill: 'var(--pr-ink)' },
-  ink2:  { fill: 'var(--pr-ink)', opacity: 0.82 },
-  ink3:  { fill: 'var(--pr-ink)', opacity: 0.6 },
-  face:  { fill: 'var(--pr-face)', stroke: 'var(--pr-ink)', strokeOpacity: 0.55, strokeWidth: 1 },
-  dot:   { fill: 'var(--pr-faint)' },
-  or:    { fill: 'var(--pr-orange)' },
-  orS:   { fill: 'none', stroke: 'var(--pr-orange)', strokeLinecap: 'round', strokeLinejoin: 'round' },
-  inkS:  { fill: 'none', stroke: 'var(--pr-ink)', strokeLinecap: 'round', strokeOpacity: 0.5 },
-};
-// deterministic little PRNG for the funnel scatter
-function lcg(seed) { let s = (seed || 1) >>> 0; return () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }; }
-// iso cuboid → three visible face polygons (top/left/right) given the front-bottom corner
-const RX = [0.9, 0.42]; const RY = [-0.9, 0.42];
-function isoBox(px, py, w, d, h) {
-  const F = [px, py], R = [px + w * RX[0], py + w * RX[1]];
-  const B = [R[0] + d * RY[0], R[1] + d * RY[1]], L = [px + d * RY[0], py + d * RY[1]];
-  const up = (p) => [p[0], p[1] - h];
-  const j = (a) => a.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-  return { top: j([up(F), up(R), up(B), up(L)]), right: j([F, R, up(R), up(F)]), left: j([F, L, up(L), up(F)]) };
+// deterministic premium (soft aurora) banner keyed off the product — used when
+// no banner is explicitly chosen, so every product card shows soft gradient art.
+function autoPremiumId(product) {
+  const key = (product && (product.id || product.name)) || 'p';
+  return `px${(hashOf(key) % PREMIUM_BANNERS.length) + 1}`;
 }
 
-function ProductArt({ product, kind, banner = false }) {
-  // A product with a chosen banner image renders it (filling the art area);
-  // otherwise fall back to the generated art below.
-  if (product && isProductBannerId(product.banner)) {
-    return (
-      <div className={`ptile__art${banner ? ' ptile__art--banner' : ''}`} aria-hidden="true">
-        <ProductBanner id={product.banner} title={product.name}
-          style={{ width: '100%', height: '100%', display: 'block' }} />
-      </div>
-    );
-  }
-  const k = (kind == null ? hashOf(product.id || product.name) % 6 : kind);
-  const els = [];
-  const push = (i, tag, props) => els.push({ tag, key: i, props });
-
-  if (k === 0) {                                   // ── funnel (Checkout) ──
-    push('ft', 'polygon', { points: '150,30 224,66 150,102 76,66', style: A.face });
-    const rnd = lcg(hashOf(product.id || product.name || 'f'));
-    for (let i = 0; i < 15; i++) {
-      let u, v, g = 0; do { u = rnd() * 2 - 1; v = rnd() * 2 - 1; g++; } while (Math.abs(u) + Math.abs(v) > 0.9 && g < 8);
-      push(`d${i}`, 'circle', { cx: 150 + u * 66, cy: 66 + v * 30, r: 1.7, style: A.dot });
-    }
-    push('fl', 'polygon', { points: '76,66 150,102 150,158', style: A.ink });
-    push('fr', 'polygon', { points: '224,66 150,102 150,158', style: A.ink2 });
-    push('ol', 'line', { x1: 150, y1: 150, x2: 150, y2: 179, style: { ...A.orS, strokeWidth: 2.4 } });
-    push('on', 'rect', { x: 145, y: 178, width: 10, height: 10, rx: 2, transform: 'rotate(45 150 183)', style: A.or });
-    push('ob', 'line', { x1: 62, y1: 186, x2: 238, y2: 186, style: { ...A.orS, strokeWidth: 1.4, strokeDasharray: '2 5', opacity: 0.5 } });
-  } else if (k === 1) {                            // ── beam + vial (Onboarding) ──
-    const b = isoBox(52, 122, 118, 30, 22);
-    push('bt', 'polygon', { points: b.top, style: A.ink3 });
-    push('bl', 'polygon', { points: b.left, style: A.ink });
-    push('br', 'polygon', { points: b.right, style: A.ink2 });
-    push('pl', 'line', { x1: 62, y1: 106, x2: 62, y2: 82, style: { ...A.orS, strokeWidth: 2 } });
-    push('pf', 'polygon', { points: '62,82 78,88 62,94', style: A.or });
-    push('vo', 'path', { d: 'M228 68 L228 138 Q228 150 239 150 Q250 150 250 138 L250 68', style: { ...A.inkS, strokeWidth: 2, strokeOpacity: 0.6 } });
-    push('vr', 'line', { x1: 224, y1: 68, x2: 254, y2: 68, style: { ...A.inkS, strokeWidth: 2, strokeOpacity: 0.6 } });
-    push('vf', 'path', { d: 'M230 110 L230 138 Q230 148 239 148 Q248 148 248 138 L248 110 Z', style: A.or });
-    push('vm', 'ellipse', { cx: 239, cy: 110, rx: 9, ry: 2.6, style: { fill: 'var(--pr-orange)', opacity: 0.7 } });
-  } else if (k === 2) {                            // ── puck (Billing) ──
-    const cx = 150, ty = 100, by = 116, rx = 36, ry = 13;
-    push('sh', 'ellipse', { cx, cy: 150, rx: 46, ry: 8, style: { fill: 'var(--pr-ink)', opacity: 0.07 } });
-    push('pb', 'ellipse', { cx, cy: by, rx, ry, style: { fill: 'var(--pr-orange)', opacity: 0.55 } });
-    push('ps', 'path', { d: `M${cx - rx} ${ty} L${cx - rx} ${by} A${rx} ${ry} 0 0 0 ${cx + rx} ${by} L${cx + rx} ${ty} Z`, style: { fill: 'var(--pr-orange)', opacity: 0.82 } });
-    push('pt', 'ellipse', { cx, cy: ty, rx, ry, style: A.or });
-    push('ph', 'ellipse', { cx: cx - 8, cy: ty - 2, rx: rx * 0.5, ry: ry * 0.4, style: { fill: '#fff', opacity: 0.2 } });
-  } else if (k === 3) {                            // ── globe (Mobile App) ──
-    const cx = 150, cy = 100, R = 60;
-    push('g', 'circle', { cx, cy, r: R, style: { ...A.inkS, strokeWidth: 1.4, strokeOpacity: 0.55 } });
-    [18, 38, 54].forEach((rx, i) => push(`m${i}`, 'ellipse', { cx, cy, rx, ry: R, style: { ...A.inkS, strokeWidth: 1, strokeOpacity: 0.36 } }));
-    push('ax', 'line', { x1: cx, y1: cy - R, x2: cx, y2: cy + R, style: { ...A.inkS, strokeWidth: 1, strokeOpacity: 0.3 } });
-    [[0, R, 13], [-27, 52, 10], [27, 52, 10], [-47, 33, 7], [47, 33, 7]].forEach(([dy, rx, ry], i) =>
-      push(`l${i}`, 'ellipse', { cx, cy: cy + dy, rx, ry, style: { ...A.inkS, strokeWidth: 1, strokeOpacity: 0.36 } }));
-    push('or', 'circle', { cx: 185, cy: 76, r: 8, style: { fill: 'none', stroke: 'var(--pr-orange)', strokeOpacity: 0.45, strokeWidth: 1.5 } });
-    push('od', 'circle', { cx: 185, cy: 76, r: 4.5, style: A.or });
-  } else if (k === 4) {                            // ── cubes + trend (Cart API) ──
-    push('base', 'line', { x1: 34, y1: 164, x2: 266, y2: 164, style: { stroke: 'var(--pr-orange)', opacity: 0.32, strokeWidth: 1.4, strokeDasharray: '2 5' } });
-    const hs = [26, 32, 30, 40, 46];
-    for (let i = 0; i < 5; i++) {
-      const b = isoBox(48 + i * 46, 160, 20, 16, hs[i]);
-      push(`bl${i}`, 'polygon', { points: b.left, style: A.ink });
-      push(`br${i}`, 'polygon', { points: b.right, style: A.ink2 });
-      push(`bt${i}`, 'polygon', { points: b.top, style: A.ink3 });
-    }
-    push('tl', 'polyline', { points: '52,150 98,140 144,130 190,110 240,84', style: { ...A.orS, strokeWidth: 2.6 } });
-    push('te', 'circle', { cx: 240, cy: 84, r: 4.6, style: A.or });
-  } else {                                          // ── heat diamond (Analytics) ──
-    const S = 22, ox = 150, oy = 44, GX = [0.9, 0.5], GY = [-0.9, 0.5], n = 6;
-    const pt = (i, j) => `${(ox + i * GX[0] * S + j * GY[0] * S).toFixed(1)},${(oy + i * GX[1] * S + j * GY[1] * S).toFixed(1)}`;
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      const p = `${pt(i, j)} ${pt(i + 1, j)} ${pt(i + 1, j + 1)} ${pt(i, j + 1)}`;
-      const noise = 0.5 + (hashOf(`${i}h${j}`) % 26) / 100;
-      push(`c${i}-${j}`, 'polygon', { points: p, style: { fill: 'var(--pr-ink)', opacity: noise, stroke: 'var(--pr-art)', strokeWidth: 1 } });
-      const heat = Math.max(0, 1 - Math.hypot(i + 0.5 - 3, j + 0.5 - 3) / 2.4);
-      if (heat > 0.12) push(`o${i}-${j}`, 'polygon', { points: p, style: { fill: 'var(--pr-orange)', opacity: heat, stroke: 'var(--pr-art)', strokeWidth: 1 } });
-    }
-  }
-
+function ProductArt({ product, banner = false }) {
+  // Every product shows a soft gradient aurora banner — a chosen one, or a
+  // deterministic premium banner keyed off the product (no line-art fallback).
+  const bid = (product && isProductBannerId(product.banner)) ? product.banner : autoPremiumId(product);
   return (
     <div className={`ptile__art${banner ? ' ptile__art--banner' : ''}`} aria-hidden="true">
-      <svg viewBox="0 0 300 200" width="100%" height="100%" preserveAspectRatio="xMidYMid slice">
-        {els.map((e) => {
-          const Tag = e.tag;
-          return <Tag key={e.key} {...e.props} />;
-        })}
-      </svg>
+      <ProductBanner id={bid} title={product && product.name}
+        style={{ width: '100%', height: '100%', display: 'block' }} />
     </div>
   );
 }
 
-/* ── Banner picker — a "Default art" option (id '') plus two labeled sections:
-   PREMIUM (Codex-style frosted aurora meshes, featured first) and PATTERNS (the
-   generated graphic set). Used in create + Settings. ── */
+/* ── Banner picker — an "Auto" option (id '' → a soft gradient banner picked per
+   product) plus the full set of premium soft-gradient aurora banners. Used in
+   create + Settings. ── */
 function BannerCell({ id, on, onChange, label }) {
   return (
     <button
@@ -234,8 +142,8 @@ function BannerCell({ id, on, onChange, label }) {
 function BannerPicker({ value, onChange }) {
   return (
     <div className="pban-picker">
-      {/* Default (generated art) — id '' */}
       <div className="pban-grid" role="listbox" aria-label="Product banner">
+        {/* Auto — no explicit choice (id ''); a soft gradient banner is picked per product */}
         <button
           type="button"
           className={`pban-cell pban-cell--default${!isProductBannerId(value) ? ' pban-cell--on' : ''}`}
@@ -244,21 +152,10 @@ function BannerPicker({ value, onChange }) {
         >
           {!isProductBannerId(value) && <span className="pban-cell__check"><Icon name="check" size={11} /></span>}
           <Icon name="grid" size={16} />
-          <span className="pban-cell__lbl">Default art</span>
+          <span className="pban-cell__lbl">Auto</span>
         </button>
-      </div>
-
-      <div className="pban-section"><span className="pban-section__lbl">Premium</span><span className="pban-section__hint">frosted aurora</span></div>
-      <div className="pban-grid" role="listbox" aria-label="Premium banners">
         {PREMIUM_BANNERS.map((id) => (
           <BannerCell key={id} id={id} on={value === id} onChange={onChange} label={premiumBannerName(id)} />
-        ))}
-      </div>
-
-      <div className="pban-section"><span className="pban-section__lbl">Patterns</span></div>
-      <div className="pban-grid" role="listbox" aria-label="Pattern banners">
-        {PRODUCT_BANNERS.map((id) => (
-          <BannerCell key={id} id={id} on={value === id} onChange={onChange} />
         ))}
       </div>
     </div>

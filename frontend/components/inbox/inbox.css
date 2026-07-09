@@ -120,3 +120,36 @@
 
 /* mention reply composer (kept from the previous design) */
 .inbox-reply{ margin-bottom:16px; }
+
+/* ============================================================================
+   INBOX WALLPAPER — a user-selectable ambient background behind the reading pane
+   (lib/inboxBackgrounds.js). Transparent art tints the canvas → readable + theme-
+   adaptive. A small pinned control opens a popover grid (+ None). Per device.
+   ========================================================================== */
+.inbox-split .nread-wrap{ position:relative; }
+.inbox-split .nread-bg{ position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none; }
+.inbox-split .nread-bg__art{ position:absolute; inset:0; width:100%; height:100%; display:block; }
+/* a gentle veil keeps notification text crisp over the art */
+.inbox-split .nread-bg::after{ content:""; position:absolute; inset:0; background:color-mix(in srgb, var(--ground, var(--bg)) 24%, transparent); }
+.inbox-split .nread-wrap--wall .nread-col{ position:relative; z-index:1; }
+
+/* the pinned control */
+.ibx-wall{ position:absolute; top:12px; right:16px; z-index:3; }
+.ibx-wall__btn{ display:grid; place-items:center; width:30px; height:30px; border:1px solid var(--hairline); border-radius:var(--r-sm); background:color-mix(in srgb, var(--bg) 78%, transparent); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); color:var(--text-2); cursor:pointer; transition:border-color var(--d1), color var(--d1), background var(--d1); }
+.ibx-wall__btn:hover{ border-color:var(--border); color:var(--text-strong); background:var(--bg); }
+.ibx-wall__btn--on{ border-color:var(--accent-line); color:var(--accent); }
+
+/* the popover */
+.ibx-wallpop{ position:absolute; top:36px; right:0; width:264px; padding:10px; border:1px solid var(--border); border-radius:var(--r); background:var(--over); box-shadow:var(--shadow-pop); }
+.ibx-wallpop__head{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:0 2px 8px; }
+.ibx-wallpop__t{ font-size:var(--t-xs); font-weight:650; letter-spacing:.04em; text-transform:uppercase; color:var(--text-2); }
+.ibx-wallpop__name{ font-size:var(--t-2xs); color:var(--text-3); }
+.ibx-wallpop__grid{ display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; max-height:232px; overflow-y:auto; }
+
+.ibx-cell{ position:relative; aspect-ratio:1/1; padding:0; border:2px solid transparent; border-radius:var(--r-xs); overflow:hidden; cursor:pointer; background:#15131c; transition:transform var(--d1), box-shadow var(--d1); }
+.ibx-cell:hover{ transform:translateY(-1px); box-shadow:0 3px 9px rgba(0,0,0,.22); }
+.ibx-cell:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+.ibx-cell__art{ position:absolute; inset:0; width:100%; height:100%; display:block; filter:saturate(1.5) brightness(1.45); }
+.ibx-cell--none{ display:grid; place-items:center; background:var(--fill); color:var(--text-3); }
+.ibx-cell--on{ border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.ibx-cell__check{ position:absolute; top:3px; right:3px; width:16px; height:16px; display:grid; place-items:center; border-radius:50%; background:var(--accent); color:var(--on-accent); box-shadow:0 1px 3px rgba(0,0,0,.3); }

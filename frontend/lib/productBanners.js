@@ -218,6 +218,31 @@ const PREMIUM = [
   { name: 'Sunset Bay',     base: '#fff2ec', orbs: ['#fb923c', '#f472b6', '#c084fc', '#fca5a5', '#fdba74'], bloom: '#fff7ed' },
   { name: 'Frost Violet',   base: '#f2f2ff', orbs: ['#c7d2fe', '#ddd6fe', '#f5d0fe', '#bfdbfe', '#e9d5ff'], bloom: '#ffffff' },
   { name: 'Midnight Aurora', base: '#061018', orbs: ['#22d3ee', '#34d399', '#818cf8', '#0ea5e9', '#5eead4'], bloom: '#6ee7b7', dark: true },
+  // ── wide-variety expansion — dreamy pastel skies, tie-dye clouds, watercolour washes ──
+  { name: 'Pink Sky',       base: '#fdeef4', orbs: ['#f9a8d4', '#c4b5fd', '#93c5fd', '#fbcfe8', '#a5b4fc'], bloom: '#ffffff' },
+  { name: 'Candy Tie-Dye',  base: '#fdf0fb', orbs: ['#f472b6', '#60a5fa', '#a5f3fc', '#f9a8d4', '#c084fc'], bloom: '#ffffff' },
+  { name: 'Blush Cloud',    base: '#fff1f2', orbs: ['#fecdd3', '#fda4af', '#fbcfe8', '#fecaca', '#fed7aa'], bloom: '#ffffff' },
+  { name: 'Sage Ember',     base: '#f5f4ec', orbs: ['#a3b18a', '#dd8a5b', '#c0553b', '#c8cf7a', '#8f9e6a'], bloom: '#fffaf0' },
+  { name: 'Peony',          base: '#fff2f6', orbs: ['#fb7185', '#f0abfc', '#fda4af', '#f9a8d4', '#fecdd3'], bloom: '#ffffff' },
+  { name: 'Powder Blue',    base: '#eef4ff', orbs: ['#bfdbfe', '#a5b4fc', '#93c5fd', '#c7d2fe', '#bae6fd'], bloom: '#ffffff' },
+  { name: 'Lilac Mist',     base: '#f5f1ff', orbs: ['#ddd6fe', '#c4b5fd', '#e9d5ff', '#a5b4fc', '#f5d0fe'], bloom: '#ffffff' },
+  { name: 'Apricot',        base: '#fff4ec', orbs: ['#fed7aa', '#fdba74', '#fca5a5', '#fcd34d', '#fbcfe8'], bloom: '#fffbeb' },
+  { name: 'Spearmint',      base: '#ecfdf6', orbs: ['#a7f3d0', '#6ee7b7', '#99f6e4', '#5eead4', '#bbf7d0'], bloom: '#ffffff' },
+  { name: 'Cerulean Dream', base: '#eef6ff', orbs: ['#7dd3fc', '#60a5fa', '#a5f3fc', '#93c5fd', '#67e8f9'], bloom: '#ffffff' },
+  { name: 'Mulberry',       base: '#1a1024', orbs: ['#a855f7', '#ec4899', '#6366f1', '#c026d3', '#8b5cf6'], bloom: '#f5d0fe', dark: true },
+  { name: 'Deep Teal',      base: '#04161a', orbs: ['#14b8a6', '#0ea5e9', '#22d3ee', '#2dd4bf', '#38bdf8'], bloom: '#99f6e4', dark: true },
+  { name: 'Rosewood',       base: '#1c0f12', orbs: ['#fb7185', '#f472b6', '#e11d48', '#fda4af', '#c084fc'], bloom: '#fecdd3', dark: true },
+  { name: 'Dune',           base: '#fbf6ec', orbs: ['#fde68a', '#fcd34d', '#fdba74', '#facc15', '#fef3c7'], bloom: '#fffbeb' },
+  { name: 'Wisteria',       base: '#f3f0ff', orbs: ['#c4b5fd', '#a78bfa', '#818cf8', '#d8b4fe', '#93c5fd'], bloom: '#ffffff' },
+  { name: 'Coral Blush',    base: '#fff1ee', orbs: ['#fca5a5', '#fdba74', '#f9a8d4', '#fecaca', '#fed7aa'], bloom: '#ffffff' },
+  { name: 'Glacier',        base: '#eefbff', orbs: ['#a5f3fc', '#bae6fd', '#c7d2fe', '#e0f2fe', '#99f6e4'], bloom: '#ffffff' },
+  { name: 'Fuchsia Fog',    base: '#fdf0ff', orbs: ['#f0abfc', '#e879f9', '#d8b4fe', '#f9a8d4', '#c084fc'], bloom: '#ffffff' },
+  { name: 'Meadow Gold',    base: '#f8fbec', orbs: ['#d9f99d', '#bef264', '#fde68a', '#a3e635', '#bbf7d0'], bloom: '#ffffff' },
+  { name: 'Slate Dawn',     base: '#eef1f6', orbs: ['#cbd5e1', '#a5b4fc', '#93c5fd', '#c4b5fd', '#bfdbfe'], bloom: '#ffffff' },
+  { name: 'Sunset Peach',   base: '#fff2ea', orbs: ['#fdba74', '#fb7185', '#f9a8d4', '#fca5a5', '#fcd34d'], bloom: '#fff7ed' },
+  { name: 'Aurora Night',   base: '#06111c', orbs: ['#22d3ee', '#818cf8', '#34d399', '#38bdf8', '#a78bfa'], bloom: '#7dd3fc', dark: true },
+  { name: 'Orchid Milk',    base: '#fbf1fb', orbs: ['#f5d0fe', '#e9d5ff', '#fbcfe8', '#ddd6fe', '#f0abfc'], bloom: '#ffffff' },
+  { name: 'Seaglass',       base: '#eefcf7', orbs: ['#99f6e4', '#a7f3d0', '#bae6fd', '#5eead4', '#c7d2fe'], bloom: '#ffffff' },
 ];
 
 export const PREMIUM_BANNER_COUNT = PREMIUM.length;
@@ -246,19 +271,20 @@ function premiumOrbs(i) {
   if (hit) return hit;
   const pal = PREMIUM[i];
   const rnd = _lcg(9973 + i * 2246822519);
-  // anchor sweep — an S-curve of soft light sources across the 320×120 field
-  const anchors = [[46, 30], [128, 78], [214, 26], [292, 74], [92, 104], [256, 100]];
-  const count = 5 + (i % 2); // 5 or 6 orbs
+  // anchor sweep — an S-curve of soft light sources across the 320×120 field,
+  // plus edge/corner anchors so colour still reaches the sides after the warp.
+  const anchors = [[40, 26], [110, 84], [180, 22], [244, 92], [300, 40], [80, 110], [210, 108], [286, 96]];
+  const count = 6 + (i % 4); // 6–9 orbs → a richer, cloudier melt
   const orbs = [];
   for (let k = 0; k < count; k++) {
     const a = anchors[k % anchors.length];
     orbs.push({
-      cx: a[0] + (rnd() - 0.5) * 74,
-      cy: a[1] + (rnd() - 0.5) * 46,
-      rx: 92 + rnd() * 76,
-      ry: 74 + rnd() * 54,
+      cx: a[0] + (rnd() - 0.5) * 80,
+      cy: a[1] + (rnd() - 0.5) * 52,
+      rx: 96 + rnd() * 88,
+      ry: 78 + rnd() * 60,
       color: pal.orbs[(k + (i % pal.orbs.length)) % pal.orbs.length],
-      op: (pal.dark ? 0.72 : 0.64) + rnd() * 0.26,
+      op: (pal.dark ? 0.74 : 0.66) + rnd() * 0.24,
     });
   }
   _pxCache.set(i, orbs);
@@ -273,6 +299,9 @@ export function PremiumBanner({ id, width, height, className, style, title }) {
   const pal = PREMIUM[i];
   const orbs = premiumOrbs(i);
   const blurId = `pxb-${id}`, grainId = `pxn-${id}`, bloomId = `pxbl-${id}`;
+  const seed = (i * 7 + 3) % 100;                    // stable turbulence seed per palette
+  const freq = (0.010 + (i % 3) * 0.004).toFixed(3); // wisp scale variety
+  const disp = 30 + (i % 4) * 7;                      // cloud-warp strength
   const dims = {};
   if (width != null) dims.width = width;
   if (height != null) dims.height = height;
@@ -282,9 +311,13 @@ export function PremiumBanner({ id, width, height, className, style, title }) {
          role="img" aria-label={title || pal.name || 'Product banner'}>
       {title ? <title>{title}</title> : null}
       <defs>
-        {/* the frosted-glass melt — a big blur over the colour orbs */}
-        <filter id={blurId} x="-30%" y="-30%" width="160%" height="160%" colorInterpolationFilters="sRGB">
-          <feGaussianBlur stdDeviation="26" />
+        {/* the frosted-glass melt → wispy watercolour clouds: blur the orbs into a
+            smooth mesh, warp that mesh with fractal turbulence, then re-soften. */}
+        <filter id={blurId} x="-35%" y="-35%" width="170%" height="170%" colorInterpolationFilters="sRGB">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="24" result="melt" />
+          <feTurbulence type="fractalNoise" baseFrequency={freq} numOctaves="2" seed={seed} stitchTiles="stitch" result="warp" />
+          <feDisplacementMap in="melt" in2="warp" scale={disp} xChannelSelector="R" yChannelSelector="G" result="disp" />
+          <feGaussianBlur in="disp" stdDeviation="7" />
         </filter>
         {/* a whisper of film grain for premium texture */}
         <filter id={grainId} x="0" y="0" width="100%" height="100%">

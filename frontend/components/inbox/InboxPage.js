@@ -13,6 +13,7 @@ import {
   Skeleton, Icon, Textarea,
 } from '@/components/atmos-ui';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import { InboxBackground, INBOX_BG_IDS, inboxBgName, getStoredInboxBg, storeInboxBg } from '@/lib/inboxBackgrounds';
 import './inbox.css';
 
 // ── taxonomy (keep in sync with backend `kind` values) ───────────────────────
@@ -602,6 +603,63 @@ function ReadingPane({
   );
 }
 
+/* ── Wallpaper picker — a small control pinned to the reading pane; opens a
+   popover grid of ambient backgrounds (+ None). Persists per device. ── */
+function InboxBgPicker({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+  return (
+    <div className="ibx-wall" ref={ref}>
+      <button
+        type="button"
+        className={`ibx-wall__btn${value ? ' ibx-wall__btn--on' : ''}`}
+        title="Background" aria-label="Choose inbox background" aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Icon name="layers" size={15} />
+      </button>
+      {open ? (
+        <div className="ibx-wallpop" role="dialog" aria-label="Inbox background">
+          <div className="ibx-wallpop__head">
+            <span className="ibx-wallpop__t">Background</span>
+            {value ? <span className="ibx-wallpop__name">{inboxBgName(value)}</span> : <span className="ibx-wallpop__name">None</span>}
+          </div>
+          <div className="ibx-wallpop__grid" role="listbox" aria-label="Backgrounds">
+            <button
+              type="button"
+              className={`ibx-cell ibx-cell--none${!value ? ' ibx-cell--on' : ''}`}
+              role="option" aria-selected={!value} title="None"
+              onClick={() => { onChange(''); setOpen(false); }}
+            >
+              {!value ? <span className="ibx-cell__check"><Icon name="check" size={11} /></span> : <Icon name="x" size={13} />}
+            </button>
+            {INBOX_BG_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={`ibx-cell${value === id ? ' ibx-cell--on' : ''}`}
+                role="option" aria-selected={value === id} title={inboxBgName(id)}
+                onClick={() => { onChange(id); setOpen(false); }}
+              >
+                <InboxBackground id={id} className="ibx-cell__art" />
+                {value === id ? <span className="ibx-cell__check"><Icon name="check" size={11} /></span> : null}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function InboxPage({
   onOpenInitiative,
   onOpenCalendar,
@@ -616,7 +674,12 @@ export default function InboxPage({
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState('');
   const [replyBusy, setReplyBusy] = useState(false);
+  const [bg, setBg] = useState('');                    // reading-pane wallpaper (per-device)
   const aliveRef = useRef(true);
+
+  // Load the saved wallpaper on mount (localStorage — avoids an SSR hydration mismatch).
+  useEffect(() => { setBg(getStoredInboxBg()); }, []);
+  const applyBg = useCallback((id) => { setBg(id); storeInboxBg(id); }, []);
 
   const viewingArchived = filter === 'archived';
 
@@ -920,7 +983,13 @@ export default function InboxPage({
           )}
         </div>
       </div>
-      <div className="split__main nread-wrap">
+      <div className={`split__main nread-wrap${bg ? ' nread-wrap--wall' : ''}`}>
+        {bg ? (
+          <div className="nread-bg" aria-hidden="true">
+            <InboxBackground id={bg} className="nread-bg__art" />
+          </div>
+        ) : null}
+        <InboxBgPicker value={bg} onChange={applyBg} />
         <div className="nread-col">
           <ReadingPane
             n={selected}
