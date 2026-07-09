@@ -53,9 +53,11 @@ function layoutDay(items) {
   return out;
 }
 
-const guestsToPeople = (guests, members) => {
+const guestsToPeople = (guests, members, meId) => {
   const seen = new Set();
-  return (guests || []).filter((g) => g.user_id && !seen.has(String(g.user_id)) && seen.add(String(g.user_id)))
+  const meStr = meId != null ? String(meId) : null;
+  return (guests || []).filter((g) => g.user_id && String(g.user_id) !== meStr    // never load yourself as a guest lane
+      && !seen.has(String(g.user_id)) && seen.add(String(g.user_id)))
     .map((g, i) => {
       const m = (members || []).find((mm) => String(mm.id) === String(g.user_id));
       return {
@@ -291,7 +293,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
     if (overlaySnapshot.current === null) overlaySnapshot.current = overlayPeople;   // never clobber a held snapshot
     setScheduling(occ);
     setSchedStart(s); setSchedEnd(en); setSchedSeq((n) => n + 1);
-    setOverlayPeople(guestsToPeople(occ.guests, members));
+    setOverlayPeople(guestsToPeople(occ.guests, members, me && me.id));
     setCursor(startOfDay(s));
   };
   // open the invite the Inbox asked for, once it's in the loaded events
@@ -331,7 +333,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
       out.push({ id: String(org.id), name: org.name || org.email || 'Organizer', email: org.email || '',
                  avatar: (members.find((m) => String(m.id) === String(org.id)) || {}).avatar, role: 'organizer', visible: true });
     }
-    guestsToPeople(occ.guests, members).forEach((p) => { if (String(p.id) !== meId && !seen.has(String(p.id))) { seen.add(String(p.id)); out.push(p); } });
+    guestsToPeople(occ.guests, members, meId).forEach((p) => { if (String(p.id) !== meId && !seen.has(String(p.id))) { seen.add(String(p.id)); out.push(p); } });
     const palette = EVENT_COLORS.slice(1);   // exclude index 0 (the "You" lane) so no attendee matches your color
     return out.map((p, i) => ({ ...p, color: palette[i % palette.length].hex }));
   };
@@ -408,6 +410,8 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
 
   // ── "Meet with" people ──
   const addPerson = (m) => {
+    // You are already the "You" lane — never add yourself as a guest (would duplicate the column + its key).
+    if (me && String(m.id) === String(me.id)) { toast("You're already on this meeting.", { type: 'info' }); return; }
     if (overlayPeople.some((p) => String(p.id) === String(m.id))) return;
     if (overlayPeople.length >= MAX_OVERLAY) { toast(`You can compare up to ${MAX_OVERLAY} calendars at once.`, { type: 'info' }); return; }
     setOverlayPeople((ps) => {
@@ -664,9 +668,23 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
   const teamsMode = view === 'day' && (people || []).length > 0;
   const days = view === 'day' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(cursor), i));
 
-  // columns: in teams mode = people lanes; else = day lanes
+  // columns: in teams mode = people lanes; else = day lanes. DEDUPE by id — the "You" lane is always
+  // first, and any guest that resolves to you (or a repeated guest) is dropped so no two columns share
+  // an id (which would collide React keys → the "two children with the same key" crash).
   const meLane = me ? { id: String(me.id), name: 'You', avatar: me.avatar, email: me.email, color: EVENT_COLORS[0].hex, isMe: true } : { id: '__me', name: 'You', color: EVENT_COLORS[0].hex, isMe: true };
-  const columns = teamsMode ? [meLane, ...(people || [])] : days.map((d) => ({ day: d }));
+  const columns = teamsMode
+    ? (() => {
+        const seen = new Set([meLane.id]);
+        const lanes = [meLane];
+        for (const p of (people || [])) {
+          const pid = String(p.id);
+          if (seen.has(pid)) continue;
+          seen.add(pid);
+          lanes.push(p);
+        }
+        return lanes;
+      })()
+    : days.map((d) => ({ day: d }));
 
   const allDayTagged = taggedOcc.filter((o) => o.allDay);
 
