@@ -166,7 +166,7 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
           </div>
 
           {/* ── My tasks + Inbox ── */}
-          <div className="dash-grid">
+          <div className="dash-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
             <MyTasksCard data={data?.tasks} loading={loading} onAll={() => nav('tasks')} />
             <InboxCard items={data?.inbox} unread={data?.inbox_unread} q={actq} setQ={setActq} loading={loading} onAll={() => nav('inbox')} />
           </div>

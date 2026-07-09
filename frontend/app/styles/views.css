@@ -103,6 +103,14 @@
    reserves its own space in flow, so the last message sits with a small, CONSTANT gap above it (Claude-
    style), never a large guessed reserve. */
 .chat__composer{ position:sticky; bottom:0; z-index:5; background:var(--ground); padding:10px 0 16px; }
+/* Dock the composer to the BOTTOM even when the transcript is short. A sticky-bottom element only
+   pins to the viewport once its container overflows; with a couple of messages it falls back to its
+   normal-flow position (mid-page). So the scroll area is a flex column and the message column grows
+   to fill it — pushing the sticky composer to the bottom. Scoped to the non-home scroll so the
+   centered landing (greeting + cards) is untouched. */
+.chat__scroll:not(.chat__scroll--home){ display:flex; flex-direction:column; }
+.chat__scroll:not(.chat__scroll--home) > .chat__col{ flex:1 0 auto; width:100%; }
+.chat__scroll:not(.chat__scroll--home) > .chat__composer{ flex:none; width:100%; }
 /* NEW-CHAT home: the bar flows INLINE, centered with the greeting + starter cards (Claude landing),
    instead of sticking to the bottom. */
 .chat__composer--home{ position:static; bottom:auto; z-index:auto; background:transparent; padding:0; }

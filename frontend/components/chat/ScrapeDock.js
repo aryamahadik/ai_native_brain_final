@@ -162,9 +162,13 @@ export default function ScrapeDock() {
           role="complementary"
           aria-label="Web scrape"
           style={{
-            position: 'fixed', top: 0, right: 0, bottom: 0, width: 360, zIndex: 45,
+            // In-flow docked column (a flex sibling of chat__main + the context rail inside `.chat`),
+            // NOT a position:fixed overlay — inside the zoomed `.app` shell, `fixed` anchors to the
+            // scaled app box (not the viewport), so it mispositioned/overlapped the chat and buried the
+            // collapse button. As a real column it PUSHES the chat and collapses cleanly to the chip.
+            flex: 'none', width: 360, minHeight: 0, alignSelf: 'stretch', position: 'relative', zIndex: 5,
             background: 'var(--over)', borderLeft: '1px solid var(--border)',
-            display: 'flex', flexDirection: 'column', boxShadow: '-8px 0 32px rgba(0,0,0,.12)',
+            display: 'flex', flexDirection: 'column',
           }}
         >
           <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 16px', borderBottom: '1px solid var(--hairline)' }}>

@@ -153,24 +153,6 @@ export default function SettingsPage({
 
   return (
     <div className="view__pad set">
-      <div className="phead">
-        <div className="phead__title">
-          <div className="eyebrow">CONTROL CENTER</div>
-          <h1>Settings</h1>
-        </div>
-        <div className="row gap2" style={{ alignItems: 'center' }}>
-          <span style={ART_BOX}>
-            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeWorkspace?.name} size={34} rounded={false} />
-          </span>
-          <span className="col gap1">
-            <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{activeWorkspace?.name || 'Workspace'}</span>
-            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>
-              {ROLE_LABEL[activeWorkspace?.role] || 'Member'} · signed in as {user.email}
-            </span>
-          </span>
-        </div>
-      </div>
-
       <div className="psettings">
         <nav className="pset-nav">
           {visibleNav.map((g) => (
@@ -202,6 +184,23 @@ export default function SettingsPage({
         </nav>
 
         <main className="set-main">
+          <div className="phead">
+            <div className="phead__title">
+              <div className="eyebrow">CONTROL CENTER</div>
+              <h1>Settings</h1>
+            </div>
+            <div className="row gap2" style={{ alignItems: 'center' }}>
+              <span style={ART_BOX}>
+                <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeWorkspace?.name} size={34} rounded={false} />
+              </span>
+              <span className="col gap1">
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{activeWorkspace?.name || 'Workspace'}</span>
+                <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>
+                  {ROLE_LABEL[activeWorkspace?.role] || 'Member'} · signed in as {user.email}
+                </span>
+              </span>
+            </div>
+          </div>
           {cat === 'profile' && (
               <ProfilePane user={user} activeWorkspace={activeWorkspace} applyPayload={applyPayload} notify={notify} onLogout={onLogout} />
             )}
