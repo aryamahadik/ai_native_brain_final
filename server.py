@@ -645,6 +645,17 @@ try:
 except Exception as _e:
     import traceback as _tb_st
     _tb_st.print_exc()
+
+# IAM — tenant-isolation authorization: the permission catalog, the caller's effective-permissions
+# endpoint, and the Admin's custom-role management. Additive; per-section enforcement rolls out via
+# authz.require(perm). See TENANT_ISOLATION_PLAN.md.
+try:
+    from iam import routes as _iam_routes
+    _iam_routes.register(app)
+    print("iam API routes registered")
+except Exception as _e:
+    import traceback as _tb_iam
+    _tb_iam.print_exc()
     print("storage routes NOT registered:", _e)
 
 # Chat durability at boot: own the schema + reconstruct any threads orphaned by an out-of-band wipe

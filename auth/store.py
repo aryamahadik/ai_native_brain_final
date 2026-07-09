@@ -556,6 +556,28 @@ def set_role_permissions(workspace_id, matrix):
           {"rp": json.dumps(matrix), "id": workspace_id})
 
 
+def get_custom_roles(workspace_id):
+    """Metadata for the workspace's CUSTOM named roles: a list of {key,label,color}. The role→perms
+    mapping lives in role_permissions; this is just display metadata + which keys are custom. Schemaless
+    column (like role_permissions)."""
+    import json
+    ws = get_workspace_by_id(workspace_id)
+    raw = (ws or {}).get("custom_roles")
+    if not raw:
+        return []
+    try:
+        v = json.loads(raw) if isinstance(raw, str) else raw
+        return v if isinstance(v, list) else []
+    except Exception:
+        return []
+
+
+def set_custom_roles(workspace_id, roles):
+    import json
+    db.ac("UPDATE workspaces SET custom_roles = :cr WHERE id = :id",
+          {"cr": json.dumps(roles), "id": workspace_id})
+
+
 def list_memberships(user_id):
     """All (membership, workspace) the user belongs to, newest first."""
     members = db.aq("SELECT FROM workspace_members WHERE user_id = :uid", {"uid": user_id})
