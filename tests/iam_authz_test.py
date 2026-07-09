@@ -34,12 +34,13 @@ def main():
     check("admin = all except billing.manage", A.effective("admin", "power") == ALL - {"billing.manage"})
     check("admin gets AI even on a power seat (admin implies Max)", A.can("admin", "power", "chat.use"))
 
-    # --- a REGULAR member gets BASELINE by default (+ AI on Max), NOT elevated ---
+    # --- a REGULAR member gets BASELINE + its role's cautious defaults (+ AI on Max) ---
+    ENG_DEF = {"initiative.measure_act", "reports.update"}
+    MGR_DEF = {"initiative.measure_act", "launch.take_reading", "reports.update", "livechat.manage_channels"}
     eng_max = A.effective("engineer", "chat")
-    check("max engineer = baseline + AI (no elevated)", eng_max == set(A.BASELINE) | A.AI_ACTIONS)
-    check("max engineer has NO elevated by default", not (eng_max & A.ELEVATED))
+    check("max engineer = baseline + AI + engineer defaults", eng_max == set(A.BASELINE) | A.AI_ACTIONS | ENG_DEF)
     eng_power = A.effective("engineer", "power")
-    check("power engineer = baseline only (no AI)", eng_power == set(A.BASELINE))
+    check("power engineer = baseline + engineer defaults (no AI)", eng_power == set(A.BASELINE) | ENG_DEF)
     check("every member has baseline view/use", {"data.view", "products.view", "help.view"} <= eng_power)
 
     # --- SEAT CEILING: a power seat can never get AI, by any means ---
@@ -66,8 +67,13 @@ def main():
     # --- default role elevated grants ---
     check("owner role_elevated = all elevated", A.role_elevated("owner") == set(A.ELEVATED))
     check("admin role_elevated = all except billing", A.role_elevated("admin") == set(A.ELEVATED) - {"billing.manage"})
-    check("engineer/manager/viewer default elevated = none",
-          A.role_elevated("engineer") == set() and A.role_elevated("manager") == set() and A.role_elevated("viewer") == set())
+    check("manager default = delivery-leadership subset", A.role_elevated("manager") == MGR_DEF)
+    check("engineer default = cautious work subset", A.role_elevated("engineer") == ENG_DEF)
+    check("viewer default = none (read-only)", A.role_elevated("viewer") == set())
+    check("NO non-admin role gets admin/infra/destructive by default",
+          not ((A.role_elevated("manager") | A.role_elevated("engineer")) &
+               {"integrations.manage", "brain.run", "team.manage", "workspace.settings", "billing.manage",
+                "storage.view_all", "products.edit", "data.add_node", "initiative.edit_any"}))
 
     # --- admin-only sections truly need an elevated grant ---
     for perm in ("integrations.manage", "brain.run", "storage.view_all", "team.manage", "workspace.settings"):

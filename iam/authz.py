@@ -96,8 +96,12 @@ ASSIGNABLE_ROLES = ["admin", "manager", "engineer", "viewer"]
 DEFAULT_ELEVATED = {
     "owner": set(ELEVATED),
     "admin": set(ELEVATED) - {"billing.manage"},
-    "manager": set(),
-    "engineer": set(),
+    # Cautious, least-privilege defaults. NO workspace-admin / destructive / infra permission is ever
+    # a non-admin default — integrations.manage, brain.run, team.manage, workspace.settings,
+    # billing.manage, storage.view_all, products.edit, data.add_node, initiative.edit_any all stay
+    # admin-only. Owner/Admin can still grant/revoke any of these per role or per user.
+    "manager": {"initiative.measure_act", "launch.take_reading", "reports.update", "livechat.manage_channels"},
+    "engineer": {"initiative.measure_act", "reports.update"},
     "viewer": set(),
 }
 
