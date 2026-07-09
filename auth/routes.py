@@ -923,14 +923,34 @@ def _my_role(ctx, ws_row):
     return roles_mod.normalize_role((m or {}).get("role") or "viewer")
 
 
+_OLD_TO_NEW_PERM = {
+    "manage_members": "team.manage", "manage_roles": "workspace.settings",
+    "manage_workspace": "workspace.settings", "manage_billing": "billing.manage",
+    "manage_integrations": "integrations.manage", "manage_products": "products.edit",
+    "view_data": "data.view", "export_data": "data.view", "run_investigations": "investigation.run",
+}
+
+
 def _can(ctx, ws_row, perm):
-    """True if the caller (owner or member) holds `perm` in this workspace."""
+    """True if the caller holds `perm` in this workspace — via the NEW IAM model (maps the legacy perm
+    key → the new one) so team/workspace mutations enforce the same admin-only rules as everything else.
+    Owner of THIS workspace + platform super-admin always pass."""
     if not ws_row:
         return False
-    if ws_row.get("owner_id") == ctx["user_id"]:
-        return True
-    custom = store.get_role_permissions(ws_row["id"])
-    return roles_mod.can(_my_role(ctx, ws_row), perm, custom)
+    try:
+        from iam import authz as _authz
+        from iam import core as _iam_core
+        if _iam_core.is_platform_admin(ctx.get("user")):
+            return True
+        if ws_row.get("owner_id") == ctx.get("user_id"):
+            return True
+        wid = ws_row["id"]
+        role, seat = _authz.member_role_seat(ctx.get("user_id"), wid)
+        ov = _authz.member_overrides(ctx.get("user_id"), wid)
+        new_perm = _OLD_TO_NEW_PERM.get(perm, perm)
+        return _authz.can(role, seat, new_perm, _authz.custom_perms(wid), ov.get("grants"), ov.get("revokes"))
+    except Exception:
+        return False
 
 
 @router.get("/api/workspaces/{workspace_id}")
