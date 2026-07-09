@@ -30,6 +30,11 @@ class RoleUpsertReq(BaseModel):
     color: str | None = None
 
 
+class MemberPermsReq(BaseModel):
+    grants: list[str] = []
+    revokes: list[str] = []
+
+
 def _wid(ctx):
     wid = ctx.get("workspace_id")
     if not wid:
@@ -86,7 +91,8 @@ def iam_upsert_role(req: RoleUpsertReq, ctx=Depends(authz.require("workspace.set
         raise HTTPException(status_code=400, detail="The owner role is immutable.")
     if not role or not role.replace("_", "").replace("-", "").isalnum():
         raise HTTPException(status_code=400, detail="Invalid role key.")
-    perms = sorted({p for p in (req.permissions or []) if p in authz._PERM_SET})
+    # a role only grants ELEVATED capabilities — baseline rights + AI (by seat) are automatic.
+    perms = sorted({p for p in (req.permissions or []) if p in authz.ELEVATED})
     custom = astore.get_role_permissions(wid) or {}
     custom[role] = perms
     astore.set_role_permissions(wid, custom)
@@ -118,6 +124,39 @@ def iam_delete_role(role: str, ctx=Depends(authz.require("workspace.settings")))
     astore.set_custom_roles(wid, [r for r in astore.get_custom_roles(wid) if r.get("key") != role])
     # members still holding the deleted role fall back to the minimal (viewer) default automatically.
     return {"ok": True}
+
+
+@router.get("/api/iam/members/{uid}")
+def iam_member(uid: str, ctx=Depends(authz.require("team.manage"))):
+    """A member's role, seat, per-user override, and resulting EFFECTIVE permissions — powers the
+    per-user permission panel in the Team section."""
+    wid = _wid(ctx)
+    role, seat = authz.member_role_seat(uid, wid)
+    ov = astore.get_member_permissions(uid, wid)
+    custom = astore.get_role_permissions(wid) or {}
+    return {
+        "user_id": uid, "role": authz.norm_role(role), "seat": authz.norm_seat(seat),
+        "overrides": {"grants": ov.get("grants", []), "revokes": ov.get("revokes", [])},
+        "role_elevated": authz.role_elevated_display(role, custom),
+        "effective": sorted(authz.effective(role, seat, custom, ov.get("grants"), ov.get("revokes"))),
+        "catalog": authz.catalog_grouped(),
+        "is_owner": authz.norm_role(role) == "owner",
+    }
+
+
+@router.post("/api/iam/members/{uid}/permissions")
+def iam_set_member_perms(uid: str, req: MemberPermsReq, ctx=Depends(authz.require("team.manage"))):
+    """Set a SPECIFIC member's permission override (grants add elevated capabilities; revokes remove
+    any capability — the Admin's final word). AI can never be granted to a Power seat (seat ceiling)."""
+    wid = _wid(ctx)
+    role, seat = authz.member_role_seat(uid, wid)
+    if authz.norm_role(role) == "owner":
+        raise HTTPException(status_code=400, detail="The owner's permissions can't be overridden.")
+    grants = sorted({p for p in (req.grants or []) if p in authz.ELEVATED})      # only elevated grantable
+    revokes = sorted({p for p in (req.revokes or []) if p in authz._PERM_SET})
+    astore.set_member_permissions(uid, wid, grants, revokes)
+    custom = astore.get_role_permissions(wid) or {}
+    return {"ok": True, "effective": sorted(authz.effective(role, seat, custom, grants, revokes))}
 
 
 def register(app):

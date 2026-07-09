@@ -525,6 +525,28 @@ def set_member_role(user_id, workspace_id, role):
           {"r": role, "u": user_id, "w": workspace_id})
 
 
+def get_member_permissions(user_id, workspace_id):
+    """Per-user permission OVERRIDE for a member: {grants:[...], revokes:[...]} — the Admin's
+    individual tweaks on top of the member's role. {} when none. Schemaless membership column."""
+    import json
+    m = get_membership(user_id, workspace_id) or {}
+    raw = m.get("permissions")
+    if not raw:
+        return {}
+    try:
+        v = json.loads(raw) if isinstance(raw, str) else raw
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+
+
+def set_member_permissions(user_id, workspace_id, grants, revokes):
+    import json
+    db.ac("UPDATE workspace_members SET permissions=:p WHERE user_id=:u AND workspace_id=:w",
+          {"p": json.dumps({"grants": list(grants or []), "revokes": list(revokes or [])}),
+           "u": user_id, "w": workspace_id})
+
+
 def list_members_with_users(workspace_id):
     """All members of a workspace joined with their user info. Owner first, then by join time."""
     members = db.aq("SELECT FROM workspace_members WHERE workspace_id = :w", {"w": workspace_id})

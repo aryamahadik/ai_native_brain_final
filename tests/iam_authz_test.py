@@ -1,6 +1,6 @@
 """Regression tests for the tenant-isolation authorization core (iam/authz.py).
-Pure, no DB/model — proves the seat ceiling, custom named roles, and admin-always-Max.
-Run: python3 -m tests.iam_authz_test   (exits non-zero on any failure — CI-usable)
+Model: BASELINE (auto) + AI (by seat) + ELEVATED (role/per-user grants). Pure, no DB.
+Run: python3 -m tests.iam_authz_test   (exits non-zero on failure)
 """
 import sys
 from iam import authz as A
@@ -17,56 +17,68 @@ def check(name, cond, detail=""):
 def main():
     ALL = set(A.PERMISSION_KEYS)
 
-    # --- owner = creator = ALL, any seat ---
-    check("owner has every permission", A.effective("owner", "power") == ALL)
-    check("owner keeps billing.manage even on a power seat", A.can("owner", "power", "billing.manage"))
-    check("owner gets AI even if seat=power (admin always Max)", A.can("owner", "power", "chat.use"))
+    # --- tiers wired correctly ---
+    check("AI = chat.use + investigation.run", A.AI_ACTIONS == {"chat.use", "investigation.run"})
+    check("baseline has no AI/elevated overlap", not (A.BASELINE & (A.AI_ACTIONS | A.ELEVATED)))
+    check("elevated includes the admin capabilities",
+          {"integrations.manage", "brain.run", "team.manage", "products.edit", "storage.view_all",
+           "workspace.settings", "billing.manage"} <= A.ELEVATED)
+    check("view/use perms are BASELINE not toggles",
+          {"data.view", "products.view", "reports.view", "dashboard.view", "mytasks.view_own"} <= A.BASELINE)
 
-    # --- admin (delegated) = ALL except billing, always Max ---
-    check("admin lacks billing.manage by default", not A.can("admin", "chat", "billing.manage"))
-    check("admin has integrations.manage", A.can("admin", "chat", "integrations.manage"))
-    check("admin gets AI even if seat=power (admin implies Max)", A.can("admin", "power", "chat.use"))
+    # --- owner = creator = ALL, immutable, any seat ---
+    check("owner = every permission on a power seat", A.effective("owner", "power") == ALL)
+    check("owner override ignored (immutable)", A.effective("owner", "chat", None, [], ["chat.use", "data.view"]) == ALL)
 
-    # --- THE SEAT CEILING: a Power seat can NEVER get AI, even if the role grants it ---
-    check("power+manager CANNOT chat", not A.can("manager", "power", "chat.use"))
-    check("power+manager CANNOT run investigations", not A.can("manager", "power", "investigation.run"))
-    check("max+manager CAN chat", A.can("manager", "chat", "chat.use"))
-    check("power+manager CAN still view data (non-AI)", A.can("manager", "power", "data.view"))
+    # --- admin = all except billing, always Max ---
+    check("admin = all except billing.manage", A.effective("admin", "power") == ALL - {"billing.manage"})
+    check("admin gets AI even on a power seat (admin implies Max)", A.can("admin", "power", "chat.use"))
 
-    # --- a custom role with an AI perm is MASKED on a power seat (the boundary) ---
-    custom = {"analyst": ["data.view", "reports.view", "chat.use"]}
-    eff_power = A.effective("analyst", "power", custom)
-    check("custom role: AI perm stripped on power seat", "chat.use" not in eff_power)
-    check("custom role: non-AI perms kept on power seat", {"data.view", "reports.view"} <= eff_power)
-    eff_max = A.effective("analyst", "chat", custom)
-    check("custom role: AI perm allowed on max seat", "chat.use" in eff_max)
+    # --- a REGULAR member gets BASELINE by default (+ AI on Max), NOT elevated ---
+    eng_max = A.effective("engineer", "chat")
+    check("max engineer = baseline + AI (no elevated)", eng_max == set(A.BASELINE) | A.AI_ACTIONS)
+    check("max engineer has NO elevated by default", not (eng_max & A.ELEVATED))
+    eng_power = A.effective("engineer", "power")
+    check("power engineer = baseline only (no AI)", eng_power == set(A.BASELINE))
+    check("every member has baseline view/use", {"data.view", "products.view", "help.view"} <= eng_power)
 
-    # --- custom OVERRIDE of a system role ---
-    over = {"viewer": ["data.view", "reports.view", "export"]}  # 'export' is bogus → ignored
-    check("custom viewer override applies + sanitizes unknown keys",
-          A.role_permissions("viewer", over) == {"data.view", "reports.view"})
+    # --- SEAT CEILING: a power seat can never get AI, by any means ---
+    check("power+manager cannot chat", not A.can("manager", "power", "chat.use"))
+    check("AI not grantable to a power seat via per-user override",
+          "chat.use" not in A.effective("engineer", "power", None, ["chat.use"], []))
 
-    # --- viewer default = minimal, read-only ---
-    check("viewer cannot manage team", not A.can("viewer", "chat", "team.manage"))
-    check("viewer cannot run brain", not A.can("viewer", "chat", "brain.run"))
-    check("viewer can view data", A.can("viewer", "chat", "data.view"))
+    # --- ELEVATED via a custom ROLE (many people) ---
+    custom = {"analyst": ["integrations.manage", "data.add_node"]}
+    check("custom role grants elevated on top of baseline",
+          A.effective("analyst", "chat", custom) == set(A.BASELINE) | A.AI_ACTIONS | {"integrations.manage", "data.add_node"})
+    check("custom role sanitizes non-elevated keys",
+          A.role_elevated("analyst", {"analyst": ["integrations.manage", "data.view", "bogus"]}) == {"integrations.manage"})
 
-    # --- admin-only sections truly admin-only for members ---
+    # --- ELEVATED via a PER-USER override (one person) ---
+    check("per-user grant adds an elevated capability",
+          A.can("engineer", "chat", "products.edit", None, ["products.edit"], []))
+    check("per-user revoke removes a baseline capability",
+          not A.can("engineer", "chat", "data.view", None, [], ["data.view"]))
+    check("per-user revoke removes AI from a max member",
+          not A.can("engineer", "chat", "chat.use", None, [], ["chat.use"]))
+
+    # --- default role elevated grants ---
+    check("owner role_elevated = all elevated", A.role_elevated("owner") == set(A.ELEVATED))
+    check("admin role_elevated = all except billing", A.role_elevated("admin") == set(A.ELEVATED) - {"billing.manage"})
+    check("engineer/manager/viewer default elevated = none",
+          A.role_elevated("engineer") == set() and A.role_elevated("manager") == set() and A.role_elevated("viewer") == set())
+
+    # --- admin-only sections truly need an elevated grant ---
     for perm in ("integrations.manage", "brain.run", "storage.view_all", "team.manage", "workspace.settings"):
-        check(f"engineer denied {perm}", not A.can("engineer", "chat", perm))
+        check(f"plain engineer denied {perm}", not A.can("engineer", "chat", perm))
         check(f"admin allowed {perm}", A.can("admin", "chat", perm))
-
-    # --- seat capability sets ---
-    check("power seat capabilities exclude AI", A.seat_capabilities("power") == ALL - A.AI_ACTIONS)
-    check("max seat capabilities = all", A.seat_capabilities("chat") == ALL)
-    check("AI_ACTIONS = chat.use + investigation.run", A.AI_ACTIONS == {"chat.use", "investigation.run"})
 
     # --- catalog integrity for the UI ---
     grouped = A.catalog_grouped()
-    n = sum(len(g["permissions"]) for g in grouped)
-    check("grouped catalog covers every permission", n == len(A.PERMISSION_KEYS))
-    check("effective_matrix includes custom roles",
-          "analyst" in A.effective_matrix({"analyst": ["data.view"]}))
+    tiers = {p["tier"] for g in grouped for p in g["permissions"]}
+    check("catalog tags every perm with a tier", tiers == {"baseline", "ai", "elevated"})
+    check("grouped catalog covers every permission",
+          sum(len(g["permissions"]) for g in grouped) == len(A.PERMISSION_KEYS))
 
     print(f"\n{'ALL PASS' if not fails else 'FAILURES: ' + ', '.join(fails)}  ({len(fails)} failed)")
     sys.exit(1 if fails else 0)
