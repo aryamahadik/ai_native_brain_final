@@ -6,7 +6,6 @@ import workspaceApi from '@/lib/workspaceApi';
 import billingApi from '@/lib/billingApi';
 import PlanSelection from '@/components/billing/PlanSelection';
 import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
-import TeamPage from '@/components/team/TeamPage';
 import PermissionEditor from '@/components/iam/PermissionEditor';
 import '@/components/iam/permissions.css';
 import WorkflowsEditor from '@/components/products/WorkflowsEditor';
@@ -53,8 +52,7 @@ const NAV = [
   ] },
   { group: 'Workspace', items: [
     { id: 'workspace',     label: 'General',           icon: 'grid' },
-    { id: 'members',       label: 'Members & roles',   icon: 'users' },
-    { id: 'permissions',   label: 'Members & permissions', icon: 'settings' },
+    { id: 'permissions',   label: 'Members & permissions', icon: 'users' },
     { id: 'workflows',     label: 'Workflows',         icon: 'layers' },
     { id: 'invitations',   label: 'Invitations',       icon: 'link' },
     { id: 'billing',       label: 'Plan & usage',      icon: 'card' },
@@ -129,7 +127,7 @@ export default function SettingsPage({
   // Gate the WORKSPACE admin panes by permission — a non-admin sees ONLY personal panes. This is what
   // stops a Viewer from opening Members & roles / Roles & permissions / Workflows / Invitations.
   const PANE_PERM = {
-    workspace: 'workspace.settings', members: 'team.manage', permissions: 'team.manage',
+    workspace: 'workspace.settings', permissions: 'team.manage',
     workflows: 'workspace.settings', invitations: 'team.manage',
   };
   const visibleNav = NAV
@@ -211,17 +209,10 @@ export default function SettingsPage({
                 onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace}
                 onDeleteWorkspace={onDeleteWorkspace} onLeaveWorkspace={onLeaveWorkspace} />
             )}
-            {cat === 'members' && (
-              <div className="col gap4">
-                <PaneHeader eyebrow="Workspace" title="Members & roles"
-                  desc="Who's in this workspace and what each role can do. Owners can change roles and tune permissions." />
-                <TeamPage embedded onUpgrade={() => setCat('billing')} />
-              </div>
-            )}
             {cat === 'permissions' && (
               <div className="col gap4">
                 <PaneHeader eyebrow="Workspace" title="Members & permissions"
-                  desc="Pick a member and choose exactly what they can do — every permission is a toggle. ⚡ AI permissions require a Max seat (a hard ceiling no permission can override). The owner always has full access." />
+                  desc="Everyone in the workspace and exactly what each person can do. Pick a member, then flip any permission on or off — sections you turn off disappear from their app. ⚡ AI needs a Max seat (a hard ceiling). The owner always has full access." />
                 <PermissionEditor />
               </div>
             )}
