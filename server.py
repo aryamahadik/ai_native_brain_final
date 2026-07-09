@@ -33,7 +33,7 @@ import httpx
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, Form, Request, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, Request, HTTPException, Depends
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -57,6 +57,7 @@ try:
 except Exception:
     pass
 import auth.context as _auth_ctx  # per-request active-workspace DB routing (set by AuthMiddleware)
+from iam import authz as _iam_authz  # IAM permission guards (require(perm)) — see TENANT_ISOLATION_PLAN.md
 import activity  # per-workspace activity log (records who-did-what; best-effort, never raises)
 import products  # per-workspace Product entities (container that owns a product's data; coverage toggles)
 import calevents  # per-workspace Calendar events (Google-Calendar-style; NOT activity-logged by design)
@@ -11590,7 +11591,7 @@ def _brain_marker_stale(status, grace_seconds=120):
 
 
 @app.post("/api/brain/run")
-def brain_run():
+def brain_run(ctx=Depends(_iam_authz.require("brain.run"))):
     """Launch the full write-path pipeline as a detached background process.
 
     The pipeline (reset → §0 drift → 1.1 → 1.2 → 1.3 → 1.4 → §2) runs in system
@@ -12615,7 +12616,7 @@ class InvestigateReq(BaseModel):
 
 
 @app.post("/api/investigate")
-def investigate(req: InvestigateReq):
+def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigation.run"))):
     """Stream a live investigation over the knowledge graph (PURE READ — writes nothing
     to the DB). Spawns the read-path orchestrator in system python3 (it needs torch +
     EmbeddingGemma + DeBERTa + Mistral) and relays its NDJSON stage events as SSE, so the

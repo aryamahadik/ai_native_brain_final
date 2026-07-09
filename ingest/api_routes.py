@@ -195,13 +195,10 @@ def register(app, q, cmd):
         if not wid:
             return ctx                            # unscoped: keep legacy global behavior working
         try:
-            from auth import store as _astore, roles as _roles
-            mem = _astore.get_membership(ctx.get("user_id"), wid)
-            ws = _astore.get_workspace_by_id(wid)
-            is_owner = bool(ws and ws.get("owner_id") == ctx.get("user_id"))
-            role = (mem or {}).get("role") if mem else None
-            custom = _astore.get_role_permissions(wid)
-            ok = is_owner or (role and _roles.can(role, "manage_integrations", custom))
+            # NEW IAM model (integrations.manage = admin-only). The legacy auth.roles check granted
+            # Engineer manage_integrations by default — the exact bug that let a non-admin sync/purge.
+            from iam import authz as _authz
+            ok = "integrations.manage" in _authz.effective_for_ctx(ctx)
         except HTTPException:
             raise
         except Exception:

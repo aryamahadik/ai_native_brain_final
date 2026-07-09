@@ -38,6 +38,7 @@ import WorkspaceTransition from '@/components/WorkspaceTransition';
 import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
 import { inboxUnread } from '@/lib/meetingsApi';
+import iamApi from '@/lib/iamApi';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
@@ -270,7 +271,22 @@ export default function App() {
   // A 'power' seat ($10, no AI chat) can't use the AI Chat section — hide it from the nav + block
   // the content. can_use_chat already accounts for billing-off / owner / bypass (defaults true).
   const canChat = session?.can_use_chat !== false;
-  const hiddenSections = canChat ? [] : ['chat'];
+  // IAM: the caller's EFFECTIVE permissions for the active workspace (fetched once per workspace).
+  // Hides admin-only nav sections + in-page controls. Null while loading = hide nothing (fail-open,
+  // no flicker); the backend is the real gate.
+  const [iam, setIam] = useState(null);
+  useEffect(() => {
+    if (!session?.user || !activeWorkspaceId) { setIam(null); return; }
+    let live = true;
+    iamApi.me().then((d) => { if (live) setIam(d); }).catch(() => { if (live) setIam(null); });
+    return () => { live = false; };
+  }, [session?.user?.id, activeWorkspaceId]);
+  const perms = new Set(iam?.permissions || []);
+  const NAV_PERM = { integrations: 'integrations.manage' };
+  const hiddenSections = [
+    ...(canChat ? [] : ['chat']),
+    ...Object.entries(NAV_PERM).filter(([, p]) => iam && !perms.has(p)).map(([id]) => id),
+  ];
   // Creating a workspace requires the account's OWN plan (billing off / bypass / a chosen plan).
   // A member with no plan can JOIN but never CREATE — so the create card is hidden for them.
   const bill = session?.billing || {};
@@ -280,6 +296,11 @@ export default function App() {
   useEffect(() => {
     if (!canChat && activeSection === 'chat') setActiveSection('dashboard');
   }, [canChat, activeSection]);
+
+  // A non-admin shouldn't land on an admin-only section (stale deep-link / localStorage) — bounce away.
+  useEffect(() => {
+    if (iam && !(iam.permissions || []).includes('integrations.manage') && activeSection === 'integrations') setActiveSection('dashboard');
+  }, [iam, activeSection]);
 
   // Opening a calendar invite from the Inbox jumps to the Calendar section AND remembers which event to
   // open — CalendarPage may not be mounted yet, so we capture the id here and pass it down.
@@ -462,7 +483,9 @@ export default function App() {
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
       />
     );
-    else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
+    else if (activeSection === 'integrations') content = (!iam || perms.has('integrations.manage'))
+      ? <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />
+      : <div className="view__pad"><p style={{ color: 'var(--text-2)', padding: 24 }}>Integrations is available to workspace admins only.</p></div>;
     // Chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so a live
     // investigation / streaming turn keeps running and stays visible on return). Here `content` is
     // only the no-seat placeholder; when canChat, content stays null and the persistent chat shows.
