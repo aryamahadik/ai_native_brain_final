@@ -104,6 +104,20 @@ _TRANSIENT_DB_HINTS = ("concurrent", "rollback", "mvcc", "being modified", "cann
                        "timeout", "lock", "service unavailable", "try again")
 
 
+_HTTP_CLIENT = None
+
+
+def _http_client():
+    """One shared, connection-pooled httpx client for ALL ArcadeDB calls — reused across every
+    request + threadpool worker (httpx's sync Client is thread-safe). Avoids a fresh TCP+TLS
+    handshake per DB call, which dominates latency and churns sockets under concurrent load."""
+    global _HTTP_CLIENT
+    if _HTTP_CLIENT is None:
+        _HTTP_CLIENT = httpx.Client(auth=ARCADE_AUTH,
+                                    limits=httpx.Limits(max_connections=40, max_keepalive_connections=20))
+    return _HTTP_CLIENT
+
+
 def _arcade_http(kind, db, sql, params=None, timeout=20, retries=5):
     body = {"command": sql, "language": "sql"}
     if params:
@@ -112,7 +126,7 @@ def _arcade_http(kind, db, sql, params=None, timeout=20, retries=5):
     last = None
     for attempt in range(retries + 1):
         try:
-            r = httpx.post(url, json=body, auth=ARCADE_AUTH, timeout=timeout)
+            r = _http_client().post(url, json=body, timeout=timeout)
             low = (r.text or "").lower()
             if r.status_code == 500 and "duplicate" in low and attempt > 0:
                 return []  # a prior retry of this id-keyed write actually committed → idempotent success
