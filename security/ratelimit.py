@@ -29,14 +29,19 @@ def _client_key(request, scope):
         ip = request.client.host if request and request.client else "unknown"
     except Exception:
         ip = "unknown"
-    # Honor a single trusted proxy hop if present (deployment sets this); else use socket peer.
-    fwd = None
-    try:
-        fwd = request.headers.get("x-forwarded-for") if request else None
-    except Exception:
-        fwd = None
-    if fwd:
-        ip = fwd.split(",")[0].strip() or ip
+    # Honor X-Forwarded-For ONLY when the socket peer is a configured trusted proxy — otherwise any
+    # client can spoof XFF to rotate its rate-limit bucket and bypass the throttle. With no proxy
+    # configured (the single-instance default) the socket peer is used, unchanged.
+    trusted = {p.strip() for p in os.environ.get("TRUSTED_PROXY_IPS", "").split(",") if p.strip()}
+    if trusted:
+        try:
+            peer = request.client.host if request and request.client else ""
+            if peer in trusted:
+                fwd = request.headers.get("x-forwarded-for")
+                if fwd:
+                    ip = fwd.split(",")[0].strip() or ip
+        except Exception:
+            pass
     return f"{scope}:{ip}"
 
 

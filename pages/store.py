@@ -364,14 +364,15 @@ def _can_see(r):
         # attendee-scoped: only audience user-ids (+ the owner/organizer) see it. Fail open ONLY when we
         # truly can't identify the user (auth off / single-user dev) — otherwise a non-attendee is hidden.
         if not uid:
-            return True
+            # unidentifiable caller: fail OPEN in dev/single-user, fail CLOSED in production.
+            return os.environ.get("ATMOS_ENV", "").lower() not in ("production", "prod")
         aud = [str(x) for x in (r.get("audience") or [])]
         return (uid in aud) or (bool(oid) and oid == uid)
     # private — fail open ONLY when we truly can't identify the user (auth off / single-user dev).
     # If a user IS identified but the page has no owner id, FAIL CLOSED (deny) — never expose a
     # private page to an arbitrary identified user just because ownership is unattributed.
     if not uid:
-        return True
+        return os.environ.get("ATMOS_ENV", "").lower() not in ("production", "prod")
     if not oid:
         return False
     return oid == uid
@@ -388,7 +389,7 @@ def _is_owner(r):
     # caller acting on a page with no owner id is NOT the creator → FAIL CLOSED (deny the
     # owner-only action: visibility change / delete / locked-write).
     if not uid:
-        return True
+        return os.environ.get("ATMOS_ENV", "").lower() not in ("production", "prod")
     if not oid:
         return False
     return oid == uid
