@@ -7,7 +7,7 @@ import {
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner } from '@/components/atmos-ui';
-import { Avatar as RealAvatar } from '@/lib/avatars';
+import UserAvatar from '@/components/UserAvatar';
 import FileViewer from './FileViewer';
 import './storage.css';
 
@@ -563,7 +563,8 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
       <div className="stg-ptile__meta">
         {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
           <span className="stg-by" title={`Uploaded by ${it.created_by.name || it.created_by.email || 'someone'}`}>
-            <RealAvatar id={it.created_by.avatar} seed={it.created_by.email || it.created_by.name} size={16} rounded style={{ borderRadius: '50%' }} />
+            <UserAvatar user={{ id: it.created_by.id, name: it.created_by.name, email: it.created_by.email, avatar: it.created_by.avatar }}
+                        size={16} showStatus dotRing="var(--surface)" avatarStyle={{ borderRadius: '50%' }} />
           </span>
         ) : null}
         <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{fmtBytes(it.size_bytes)} · {fmtWhen(it.created_at)}</span>
@@ -581,7 +582,8 @@ function FileRow({ it, active, onOpen, onView, onStar, onDelete }) {
         <FileGlyph kind={it.file_kind} ext={it.ext} size={26} />
         {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
           <span className="stg-by" title={`Uploaded by ${it.created_by.name || it.created_by.email || 'someone'}`}>
-            <RealAvatar id={it.created_by.avatar} seed={it.created_by.email || it.created_by.name} size={20} rounded style={{ borderRadius: '50%' }} />
+            <UserAvatar user={{ id: it.created_by.id, name: it.created_by.name, email: it.created_by.email, avatar: it.created_by.avatar }}
+                        size={20} showStatus dotRing="var(--surface)" avatarStyle={{ borderRadius: '50%' }} />
           </span>
         ) : null}
         <div className="col" style={{ minWidth: 0 }}>

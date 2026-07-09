@@ -9,7 +9,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { authApi } from '@/lib/authApi';
 import { Button, Input, EmptyState } from '@/components/atmos-ui';
-import { Avatar as RealAvatar } from '@/lib/avatars';
+import UserAvatar from '@/components/UserAvatar';
 
 const xs = { fontSize: 'var(--t-xs)' };
 
@@ -99,7 +99,7 @@ export default function DiscussionTab({ iid, initiative }) {
             const who = m.user_name || 'Anonymous';
             return (
               <div key={m.id || i} className="row gap2" style={{ justifyContent: mine ? 'flex-end' : 'flex-start', alignItems: 'flex-end' }}>
-                {!mine && <RealAvatar id={m.user_avatar} seed={m.user_name || m.user_id || who} size={28} rounded style={{ borderRadius: '50%' }} title={who} />}
+                {!mine && <UserAvatar user={{ id: m.user_id, name: m.user_name || who, email: m.user_email, avatar: m.user_avatar }} size={28} avatarStyle={{ borderRadius: '50%' }} title={who} dotRing="var(--surface)" showStatus />}
                 <div style={{ maxWidth: '72%' }}>
                   {!mine && <div className="faint" style={{ ...xs, marginBottom: 2 }}>{who}</div>}
                   <div style={{
@@ -110,7 +110,7 @@ export default function DiscussionTab({ iid, initiative }) {
                   }}>{m.text}</div>
                   <div className="mono faint" style={{ ...xs, marginTop: 2, textAlign: mine ? 'right' : 'left' }}>{formatTime(m.created_at)}</div>
                 </div>
-                {mine && <RealAvatar id={m.user_avatar || me?.avatar} seed={m.user_name || m.user_id || who} size={28} rounded style={{ borderRadius: '50%' }} title={who} />}
+                {mine && <UserAvatar user={{ id: m.user_id || me?.id, name: m.user_name || who, email: m.user_email || me?.email, avatar: m.user_avatar || me?.avatar }} size={28} avatarStyle={{ borderRadius: '50%' }} title={who} dotRing="var(--surface)" showStatus />}
               </div>
             );
           })

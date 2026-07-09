@@ -3,8 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import teamApi from '@/lib/teamApi';
 import workspaceApi from '@/lib/workspaceApi';
 import { confirmDialog } from '@/lib/notify';
-import { Avatar as RealAvatar } from '@/lib/avatars';
-import { openUserProfile } from '@/lib/userProfile';
+import UserAvatar from '@/components/UserAvatar';
 import StatusDot from '@/components/StatusDot';
 import {
   Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs, PillFlag, Search,
@@ -21,25 +20,6 @@ const fmtDate = (iso) => {
   if (isNaN(d)) return '';
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
-
-function Avatar({ name, email, avatar, size = 36, userId }) {
-  // canonical DiceBear avatar (same as the rest of the app); CIRCULAR so the corner presence dot nests
-  // cleanly on the edge (a dot on a rounded-square corner reads as detached / misaligned).
-  const art = <RealAvatar id={avatar} seed={email || name} size={size} rounded={false} style={{ borderRadius: '50%' }} title={name || email} />;
-  if (!userId) return art;   // an invited (not-yet-joined) email has no user → not clickable
-  const open = (e) => { e.stopPropagation(); openUserProfile({ id: userId, name, email, avatar }); };
-  // StatusDot positions ITSELF absolutely at the avatar's bottom-right (relative to this wrapper), so it
-  // must NOT be wrapped in another absolute span (that double-positioning made it float off the corner).
-  // `ring` matches the table-row surface (--over) so the presence badge reads as sitting ON the avatar.
-  return (
-    <span className="tm-avatar" style={{ position: 'relative', display: 'inline-flex', flex: 'none', cursor: 'pointer' }}
-          role="button" tabIndex={0} title={name || email}
-          onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } }}>
-      {art}
-      <StatusDot userId={userId} size={Math.max(8, Math.round(size * 0.3))} ring="var(--over)" />
-    </span>
-  );
-}
 
 // Calm seat-budget meter — segmented pips for small plans, a slim bar for large,
 // a chip for unlimited. Never an alarming full-width red strip (the old bug).
@@ -385,7 +365,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
             {data.invitations.map((inv) => (
               <div key={inv.id} className="row between" style={{ padding: '11px 14px', alignItems: 'center' }}>
                 <div className="row gap3" style={{ alignItems: 'center' }}>
-                  <Avatar email={inv.email} size={30} />
+                  <UserAvatar user={{ email: inv.email }} size={30} rounded={false} avatarStyle={{ borderRadius: '50%' }} showStatus />
                   <span style={{ fontSize: 'var(--t-sm)' }}>{inv.email}</span>
                 </div>
                 <div className="row gap3" style={{ alignItems: 'center' }}>
@@ -449,7 +429,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                 <div className="tm-trow" key={m.user_id}>
                   {/* MEMBER */}
                   <div className="tm-member">
-                    <Avatar name={m.name} email={m.email} avatar={m.avatar} userId={m.user_id} />
+                    <UserAvatar user={{ id: m.user_id, name: m.name, email: m.email, avatar: m.avatar }} size={36} rounded={false} avatarStyle={{ borderRadius: '50%' }} dotRing="var(--over)" showStatus />
                     <div style={{ minWidth: 0 }}>
                       <div className="tm-member__name">
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name || m.email}</span>
@@ -531,7 +511,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
           {pendingInvites.map((inv) => (
             <div key={inv.id} className="row between" style={{ padding: '12px 14px', alignItems: 'center' }}>
               <div className="row gap3" style={{ alignItems: 'center', minWidth: 0 }}>
-                <Avatar email={inv.email} size={32} />
+                <UserAvatar user={{ email: inv.email }} size={32} rounded={false} avatarStyle={{ borderRadius: '50%' }} showStatus />
                 <div className="col" style={{ minWidth: 0 }}>
                   <span style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{inv.email}</span>
                   <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{seatLabel(inv.seat_type)}</span>

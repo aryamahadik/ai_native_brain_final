@@ -315,6 +315,20 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
   useEffect(() => { setName(user.name || ''); }, [user.name]);
   const nameDirty = name.trim() && name.trim() !== (user.name || '');
 
+  // Role/title + a short "about" description — shown on your profile card to everyone in the workspace.
+  const [title, setTitle] = useState(user.title || '');
+  const [bio, setBio] = useState(user.bio || '');
+  const [savingAbout, setSavingAbout] = useState(false);
+  useEffect(() => { setTitle(user.title || ''); setBio(user.bio || ''); }, [user.title, user.bio]);
+  const aboutDirty = title.trim() !== (user.title || '') || bio.trim() !== (user.bio || '');
+  async function saveAbout() {
+    if (!aboutDirty) return;
+    setSavingAbout(true);
+    try { applyPayload(await authApi.updateProfile({ title: title.trim(), bio: bio.trim() })); notify('Profile updated.'); }
+    catch (e) { notify(e.message || 'Could not update your profile.', 'err'); }
+    finally { setSavingAbout(false); }
+  }
+
   const [emailOpen, setEmailOpen] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [emailPw, setEmailPw] = useState('');
@@ -407,6 +421,22 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
             </Button>
           </div>
         </Row>
+      </Section>
+
+      <Section title="Role & about" desc="Your title and a short description — shown on your profile card to everyone in the workspace.">
+        <Row label="Role / title" htmlFor="set-title" help="e.g. Product Manager. Up to 120 characters.">
+          <input id="set-title" className="input" value={title} maxLength={120}
+            onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Product Manager" />
+        </Row>
+        <Row label="About you" htmlFor="set-bio" help="A short line about what you do — up to 300 characters.">
+          <textarea id="set-bio" className="textarea" value={bio} maxLength={300} rows={2}
+            onChange={(e) => setBio(e.target.value)} placeholder="A short line about what you do — shown on your profile." />
+        </Row>
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <Button variant="primary" disabled={!aboutDirty || savingAbout} onClick={saveAbout}>
+            {savingAbout ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
       </Section>
 
       <Section title="Email address" desc="Changing your email requires confirming from the new address.">

@@ -19,11 +19,15 @@ export default function UserAvatar({ user, size = 40, rounded = true, className,
   if (!u.id) return inner;
   const open = (e) => { e.preventDefault(); e.stopPropagation(); openUserProfile(u); };
   return (
-    <span role="button" tabIndex={0} 
+    <span role="button" tabIndex={0}
+          className={className}
           onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}
-          aria-label={`View ${u.name || 'profile'}`} title={title || u.name || 'View profile'}>
+          aria-label={`View ${u.name || 'profile'}`} title={title || u.name || 'View profile'}
+          // position:relative + inline-flex so the absolutely-positioned presence dot anchors to THIS
+          // avatar (not a distant positioned ancestor) and lands flush on its corner.
+          style={{ position: 'relative', display: 'inline-flex', flex: 'none', cursor: 'pointer', ...style }}>
       {inner}
-      {showStatus ? <StatusDot userId={u.id} size={Math.max(8, Math.round(size * 0.34))} ring={dotRing} /> : null}
+      {showStatus ? <StatusDot userId={u.id} size={Math.max(8, Math.round(size * 0.32))} ring={dotRing} /> : null}
     </span>
   );
 }

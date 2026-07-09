@@ -55,8 +55,8 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
           padding: '26px 18px 16px', borderBottom: '1px solid var(--hairline)',
         }}>
           <span style={{ position: 'relative', display: 'inline-flex', marginBottom: 12 }}>
-            <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={78} />
-            <StatusDot status={liveStatus} size={20} ring="var(--canvas)" />
+            <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={84} rounded={false} style={{ borderRadius: '50%' }} />
+            <StatusDot status={liveStatus} size={19} ring="var(--canvas)" />
           </span>
           <h2 className="h3" style={{ marginBottom: user.title ? 2 : 0 }}>{user.name || 'Member'}</h2>
           {user.title ? <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>{user.title}</p> : null}

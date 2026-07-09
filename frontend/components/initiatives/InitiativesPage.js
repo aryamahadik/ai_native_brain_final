@@ -13,9 +13,8 @@ import {
 } from "@/lib/initiativesApi";
 import { listProducts } from "@/lib/productsApi";
 import teamApi from "@/lib/teamApi";
-import { Avatar as RealAvatar } from "@/lib/avatars";
 import { openUserProfile } from "@/lib/userProfile";
-import StatusDot from "@/components/StatusDot";
+import UserAvatar from "@/components/UserAvatar";
 import CorrelationsView from "./CorrelationsView";
 import HypothesesView from "./HypothesesView";
 import DecideView from "./DecideView";
@@ -520,40 +519,20 @@ function resolvePerson(person, members) {
   return null; // a free-text owner with no real user → not clickable
 }
 
+// A person avatar: resolves the owner/reporter/assignee to a real workspace-member snapshot, then
+// renders the canonical <UserAvatar> — the same DiceBear art PLUS that user's LIVE presence dot and
+// click-to-open-profile. A free-text owner (no resolvable user) safely renders a plain, dot-less avatar.
 function Avatar({ name, avatar, size = 26, person, members }) {
   const u = person ? resolvePerson(person, members) : null;
-  const art = (
-    <RealAvatar
-      id={avatar || u?.avatar}
-      seed={name || u?.name || "?"}
-      size={size}
-      rounded
-      title={name || u?.name}
-      style={{ borderRadius: "50%" }}
-    />
-  );
-  if (!u?.id) return art; // not a resolvable user → plain, non-clickable
-  const open = (e) => {
-    e.stopPropagation();
-    openUserProfile(u);
-  };
   return (
-    <span
+    <UserAvatar
+      user={u || { name, avatar }}
+      size={size}
       className="iv-user-av"
-      role="button"
-      tabIndex={0}
-      title={name || u.name}
-      onClick={open}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          open(e);
-        }
-      }}
-    >
-      {art}
-      <StatusDot userId={u.id} size={Math.max(8, Math.round(size * 0.34))} />
-    </span>
+      title={name || u?.name}
+      avatarStyle={{ borderRadius: "50%" }}
+      showStatus
+    />
   );
 }
 
@@ -1502,7 +1481,7 @@ function Row({
                             });
                           }}
                         >
-                          <Avatar name={u.name} size={18} /> {u.name}
+                          <Avatar name={u.name} person={u} members={members} size={18} /> {u.name}
                           {on ? " ✓" : ""}
                         </button>
                       );
@@ -3036,12 +3015,11 @@ function EvidenceSignalRow({ sig }) {
               }
             }}
           >
-            <RealAvatar
-              id={by.avatar}
-              seed={by.name || by.email}
+            <UserAvatar
+              user={{ id: by.id, name: by.name, email: by.email, avatar: by.avatar }}
               size={16}
-              rounded
-              style={{ borderRadius: "50%" }}
+              avatarStyle={{ borderRadius: "50%" }}
+              showStatus
             />
             Tagged by {by.name}
           </span>
