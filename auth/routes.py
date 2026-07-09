@@ -522,6 +522,11 @@ def request_email_change(req: EmailChangeReq, ctx=Depends(deps.require_user)):
     ok, _ = sec.verify_password(user.get("password_hash"), req.current_password)
     if not ok:
         return _err(401, "Current password is incorrect.")
+    # SEC: block self-escalation — a non-super-admin must not rebind onto an ADMIN_BOOTSTRAP_EMAILS
+    # address (those auto-grant super_admin at login). Mirrors admin/store.py update_profile SEC-015.
+    from admin.store import _bootstrap_emails as _boot_emails
+    if new_email in {sec.normalize_email(e) for e in _boot_emails()} and (user or {}).get("admin_role") != "super_admin":
+        return _err(403, "That email address can't be used.")
     dev_link = None
     # Only act if the new email is free; respond the same way regardless (no enumeration).
     if store.get_user_by_email(new_email) is None and new_email != user.get("email"):
@@ -540,6 +545,12 @@ def confirm_email_change(req: ConfirmEmailReq):
     user_id, new_email = store.consume_email_change_token(req.token)
     if not user_id or not new_email:
         return _err(400, "This confirmation link is invalid or has expired.")
+    # SEC (defense-in-depth): even if a token was somehow minted, never bind a bootstrap-admin
+    # address for a non-super-admin (mirrors the request-side guard + admin/store SEC-015).
+    from admin.store import _bootstrap_emails as _boot_emails
+    if new_email in {sec.normalize_email(e) for e in _boot_emails()} and \
+            (store.get_user_by_id(user_id) or {}).get("admin_role") != "super_admin":
+        return _err(403, "That email address can't be used.")
     # last-moment guard against a race where the email got taken
     existing = store.get_user_by_email(new_email)
     if existing and existing.get("id") != user_id:
