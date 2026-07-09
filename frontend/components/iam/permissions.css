@@ -2,6 +2,26 @@
 .pe { display: grid; grid-template-columns: 232px 1fr; gap: 20px; align-items: start; }
 .pe-loading { padding: 40px; color: var(--ink-3, #8a8478); font-size: 14px; }
 
+/* v2 — top role-selector + full-width grid (Linear/Jira style) */
+.pe2 { display: flex; flex-direction: column; }
+.pe2-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--hairline, #e2ded6); padding-bottom: 13px; margin-bottom: 14px; }
+.pe2-roles { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pe2-tab { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 9px;
+  border: 1px solid var(--hairline, #e2ded6); background: var(--canvas, #fff); color: var(--ink-2, #57534d);
+  font-size: 13.5px; font-weight: 550; cursor: pointer; transition: background .12s, border-color .12s, color .12s; }
+.pe2-tab:hover { border-color: color-mix(in oklab, var(--accent, #c96442), transparent 50%); color: var(--ink, #1a1a1a); }
+.pe2-tab.is-sel { background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 13%);
+  border-color: var(--accent, #c96442); color: var(--ink, #1a1a1a); font-weight: 650; }
+.pe2-tab--new { border-style: dashed; color: var(--ink-3, #8a8478); }
+.pe2-tab--new:hover { color: var(--accent, #c96442); border-color: var(--accent, #c96442); }
+.pe2-mini { font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3, #8a8478);
+  border: 1px solid var(--hairline, #e2ded6); border-radius: 4px; padding: 1px 4px; }
+.pe2-newin { display: inline-flex; align-items: center; gap: 6px; }
+.pe2-actions { display: flex; gap: 8px; flex: none; }
+.pe2-desc { font-size: 13px; color: var(--ink-3, #8a8478); margin: 0 0 12px; }
+.pe2-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+
 /* role rail */
 .pe-rail { display: flex; flex-direction: column; gap: 3px; position: sticky; top: 8px; }
 .pe-rail-head { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3, #8a8478); font-weight: 700; padding: 4px 8px 8px; }

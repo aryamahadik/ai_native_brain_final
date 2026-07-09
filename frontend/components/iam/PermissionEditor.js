@@ -113,86 +113,79 @@ export default function PermissionEditor() {
   if (!data) return <div className="pe-loading">{err ? `Couldn't load permissions — ${err}` : 'Loading roles & permissions…'}</div>;
 
   return (
-    <div className="pe">
-      {/* role rail */}
-      <aside className="pe-rail">
-        <div className="pe-rail-head">Roles</div>
-        {roles.map((r) => (
-          <button key={r.key} className={`pe-role${sel === r.key ? ' is-sel' : ''}`} onClick={() => setSel(r.key)}>
-            <span className="pe-dot" style={{ background: r.color }} />
-            <span className="pe-role-label">{r.label}</span>
-            {r.custom && <span className="pe-tag">custom</span>}
-            {r.key === 'owner' && <span className="pe-tag pe-tag--lock">immutable</span>}
-          </button>
-        ))}
-        {creating ? (
-          <div className="pe-new">
-            <input autoFocus className="pe-new-input" placeholder="Role name (e.g. Analyst)" value={newName}
-                   onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && createRole()} />
-            <div className="pe-new-actions">
-              <button className="pe-btn pe-btn--ghost" onClick={() => { setCreating(false); setNewName(''); }}>Cancel</button>
+    <div className="pe2">
+      {/* role selector bar + actions */}
+      <div className="pe2-bar">
+        <div className="pe2-roles">
+          {roles.map((r) => (
+            <button key={r.key} className={`pe2-tab${sel === r.key ? ' is-sel' : ''}`} onClick={() => setSel(r.key)}>
+              <span className="pe-dot" style={{ background: r.color }} />
+              <span>{r.label}</span>
+              {r.key === 'owner' && <span className="pe2-mini">owner</span>}
+              {r.custom && <span className="pe2-mini">custom</span>}
+            </button>
+          ))}
+          {creating ? (
+            <span className="pe2-newin">
+              <input autoFocus className="pe-new-input" placeholder="New role name…" value={newName}
+                     onChange={(e) => setNewName(e.target.value)}
+                     onKeyDown={(e) => { if (e.key === 'Enter') createRole(); if (e.key === 'Escape') { setCreating(false); setNewName(''); } }} />
               <button className="pe-btn" disabled={!newName.trim() || busy} onClick={createRole}>Create</button>
-            </div>
-          </div>
-        ) : (
-          <button className="pe-add" onClick={() => setCreating(true)}>+ New custom role</button>
-        )}
-      </aside>
-
-      {/* permission grid */}
-      <section className="pe-main">
-        <header className="pe-head">
-          <div>
-            <div className="pe-head-title"><span className="pe-dot" style={{ background: selMeta?.color }} />{selMeta?.label}</div>
-            <div className="pe-head-desc">{ROLE_DESC[sel] || 'Custom role — grant exactly the permissions this role should have.'}</div>
-          </div>
-          <div className="pe-head-actions">
-            {selMeta?.custom && <button className="pe-btn pe-btn--danger" disabled={busy} onClick={removeRole}>Delete role</button>}
-            {!isOwner && <button className="pe-btn" disabled={!dirty || busy} onClick={save}>{saved ? '✓ Saved' : busy ? 'Saving…' : 'Save changes'}</button>}
-          </div>
-        </header>
-
-        {isOwner && <div className="pe-note pe-note--lock">The Owner is the workspace creator — always a Max seat with every permission, including billing. This role can't be edited.</div>}
-        <div className="pe-baseline">
-          Every permission is a toggle. The <span className="pe-base">default</span> (basic) rights are <b>ON by default</b> —
-          turn any <b>off</b> to restrict this role. <span className="pe-ai">⚡ AI</span> works only on a <b>Max seat</b>
-          (it can never be granted to a Power seat, whatever the role says). You have full control.
+              <button className="pe-btn pe-btn--ghost" onClick={() => { setCreating(false); setNewName(''); }}>Cancel</button>
+            </span>
+          ) : (
+            <button className="pe2-tab pe2-tab--new" onClick={() => setCreating(true)}>+ New role</button>
+          )}
         </div>
-        {err && <div className="pe-err">{err}</div>}
+        <div className="pe2-actions">
+          {selMeta?.custom && <button className="pe-btn pe-btn--danger" disabled={busy} onClick={removeRole}>Delete role</button>}
+          {!isOwner && <button className="pe-btn" disabled={!dirty || busy} onClick={save}>{saved ? '✓ Saved' : busy ? 'Saving…' : 'Save changes'}</button>}
+        </div>
+      </div>
 
-        <div className="pe-grid">
-          {(data.catalog || []).map((grp) => {
-            const perms = grp.permissions;
-            const on = perms.filter((p) => draft?.has(p.key)).length;
-            return (
-              <div key={grp.section} className="pe-sec">
-                <div className="pe-sec-head">
-                  <span className="pe-sec-name">{grp.section}</span>
-                  {!isOwner && (
-                    <button className="pe-sec-all" onClick={() => toggleSection(perms, on < perms.length)}>
-                      {on < perms.length ? 'Enable all' : 'Disable all'}
-                    </button>
-                  )}
-                  <span className="pe-sec-count">{on}/{perms.length}</span>
-                </div>
-                {perms.map((p) => {
-                  const checked = isOwner || draft?.has(p.key);
-                  return (
-                    <label key={p.key} className={`pe-perm${checked ? ' is-on' : ''}${isOwner ? ' is-lock' : ''}`}>
-                      <input type="checkbox" checked={!!checked} disabled={isOwner} onChange={() => toggle(p.key)} />
-                      <span className="pe-check" />
-                      <span className="pe-perm-label">{p.label}
-                        {p.tier === 'ai' && <span className="pe-ai">⚡ Max seat</span>}
-                        {p.tier === 'baseline' && <span className="pe-base">default</span>}
-                      </span>
-                    </label>
-                  );
-                })}
+      <p className="pe2-desc">{ROLE_DESC[sel] || 'Custom role — grant exactly the permissions this role should have.'}</p>
+
+      {isOwner && <div className="pe-note pe-note--lock">The Owner is the workspace creator — always a Max seat with every permission, including billing. This role can't be edited.</div>}
+      <div className="pe-baseline">
+        Every permission is a toggle. The <span className="pe-base">default</span> (basic) rights are <b>ON by default</b> —
+        turn any <b>off</b> to restrict this role. <span className="pe-ai">⚡ AI</span> works only on a <b>Max seat</b>
+        (it can never be granted to a Power seat, whatever the role says). You have full control.
+      </div>
+      {err && <div className="pe-err">{err}</div>}
+
+      {/* full-width permission grid */}
+      <div className="pe2-grid">
+        {(data.catalog || []).map((grp) => {
+          const perms = grp.permissions;
+          const on = perms.filter((p) => draft?.has(p.key)).length;
+          return (
+            <div key={grp.section} className="pe-sec">
+              <div className="pe-sec-head">
+                <span className="pe-sec-name">{grp.section}</span>
+                {!isOwner && (
+                  <button className="pe-sec-all" onClick={() => toggleSection(perms, on < perms.length)}>
+                    {on < perms.length ? 'Enable all' : 'Disable all'}
+                  </button>
+                )}
+                <span className="pe-sec-count">{on}/{perms.length}</span>
               </div>
-            );
-          })}
-        </div>
-      </section>
+              {perms.map((p) => {
+                const checked = isOwner || draft?.has(p.key);
+                return (
+                  <label key={p.key} className={`pe-perm${checked ? ' is-on' : ''}${isOwner ? ' is-lock' : ''}`}>
+                    <input type="checkbox" checked={!!checked} disabled={isOwner} onChange={() => toggle(p.key)} />
+                    <span className="pe-check" />
+                    <span className="pe-perm-label">{p.label}
+                      {p.tier === 'ai' && <span className="pe-ai">⚡ Max seat</span>}
+                      {p.tier === 'baseline' && <span className="pe-base">default</span>}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
