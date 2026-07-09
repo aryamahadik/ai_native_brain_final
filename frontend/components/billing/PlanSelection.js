@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
-import { Button, Chip } from '@/components/atmos-ui';
+import { Button } from '@/components/atmos-ui';
 import billingApi from '@/lib/billingApi';
 import './billing.css';
 
@@ -95,16 +95,17 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
               return (
                 <div
                   key={p.key}
-                  className={`bill-plans__card${p.highlight || isCurrent ? ' bill-plans__card--current' : ''}`}
+                  className={`bill-plans__card${p.highlight ? ' is-popular' : ''}${isCurrent ? ' is-current' : ''}`}
                 >
-                  {p.highlight && (
-                    <Chip mono accent style={{ position: 'absolute', top: -11, left: 18 }}>Most popular</Chip>
-                  )}
-                  <div className="bill-plans__name" style={{ marginTop: p.highlight ? 6 : 0 }}>{p.name}</div>
+                  {p.highlight && <span className="bill-plans__badge">Most popular</span>}
+                  {isCurrent && !p.highlight && <span className="bill-plans__badge bill-plans__badge--current">Current plan</span>}
 
-                  <div className="bill-plans__price">
-                    <span className="num display">${(p.platform_fee || 0).toLocaleString()}</span>
-                    <span className="unit mono">/ mo</span>
+                  <div className="bill-plans__head">
+                    <div className="bill-plans__name">{p.name}</div>
+                    <div className="bill-plans__price">
+                      <span className="bill-plans__price-num">${(p.platform_fee || 0).toLocaleString()}</span>
+                      <span className="bill-plans__price-unit">/ mo</span>
+                    </div>
                   </div>
 
                   <ul className="bill-plans__specs">
