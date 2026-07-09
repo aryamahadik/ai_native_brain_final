@@ -429,7 +429,8 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
             onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Product Manager" />
         </Row>
         <Row label="About you" htmlFor="set-bio" help="A short line about what you do — up to 300 characters.">
-          <textarea id="set-bio" className="textarea" value={bio} maxLength={300} rows={2}
+          <textarea id="set-bio" className="textarea" value={bio} maxLength={300} rows={4}
+            style={{ width: '100%', minHeight: 96, resize: 'vertical' }}
             onChange={(e) => setBio(e.target.value)} placeholder="A short line about what you do — shown on your profile." />
         </Row>
         <div className="row" style={{ justifyContent: 'flex-end' }}>

@@ -1481,7 +1481,7 @@ function Row({
                             });
                           }}
                         >
-                          <Avatar name={u.name} person={u} members={members} size={18} /> {u.name}
+                          <Avatar name={u.name} size={18} /> {u.name}
                           {on ? " ✓" : ""}
                         </button>
                       );

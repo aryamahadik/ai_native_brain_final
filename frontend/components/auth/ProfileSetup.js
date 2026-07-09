@@ -145,7 +145,8 @@ export default function ProfileSetup({ user, onCompleted, onLogout }) {
 
             <Field label={<>About you <i className="faint" style={{ fontStyle: 'normal' }}>optional</i></>}>
               <textarea
-                className="textarea" value={bio} maxLength={300} rows={2}
+                className="textarea" value={bio} maxLength={300} rows={4}
+                style={{ width: '100%', minHeight: 96, resize: 'vertical' }}
                 onChange={(e) => setBio(e.target.value)}
                 placeholder="A short line about what you do — shown on your profile."
               />

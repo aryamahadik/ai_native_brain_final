@@ -3,7 +3,10 @@
      online  → solid green   ·  away → amber crescent  ·  dnd → red minus bar
      in_call → violet centre ·  offline / invisible → hollow ring                                       */
 .av-dot {
-  position: absolute; bottom: -1px; right: -1px;
+  /* Sit on the avatar's bottom-right EDGE. Avatars are circles, so the bounding-box corner is empty —
+     a small % inset (scales with avatar size) lands the dot flush on the circle's 4–5 o'clock edge
+     instead of floating in the corner gap. */
+  position: absolute; bottom: 6%; right: 6%;
   width: var(--dot-size, 12px); height: var(--dot-size, 12px);
   border-radius: 50%;
   box-shadow: 0 0 0 2px var(--dot-ring, var(--canvas, #fff));
