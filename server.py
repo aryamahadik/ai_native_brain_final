@@ -11513,6 +11513,91 @@ def dashboard_overview(range: str = "7d"):
     except Exception as e:
         print("dashboard activity failed:", e)
 
+    # ── Inbox (current user) — powers the dashboard's right-hand feed (replaces the activity log).
+    #    Reuses the SAME enrichment the /api/inbox route uses so the actor avatars/names match. ──
+    inbox_feed, inbox_unread = [], 0
+    try:
+        uid_me = _my_id()
+        if uid_me:
+            inbox_unread = meetings.store.inbox_unread_count(uid_me) or 0
+            raw_inbox = meetings.store.list_inbox(uid_me, limit=8) or []
+            for it in _enrich_inbox_items(raw_inbox):
+                inbox_feed.append({
+                    "id": it.get("id"), "kind": it.get("kind") or "",
+                    "title": it.get("title") or "", "detail": it.get("body") or "",
+                    "ts": it.get("created_at"), "read": bool(it.get("read")),
+                    "actor": it.get("actor") or None,
+                })
+    except Exception as e:
+        print("dashboard inbox failed:", e)
+
+    # ── My tasks (current user, across every initiative) — powers the left panel (replaces throughput).
+    #    Same identity match + orphan skip as GET /api/act/mine, condensed to a summary + top open rows. ──
+    tasks_summary = {"open": 0, "active": 0, "done": 0, "total": 0, "items": []}
+    try:
+        from act import store as _act_store
+        me_id = (_me().get("id") or _me().get("user_id") or "").strip()
+        me_email = (_me().get("email") or "").strip().lower()
+
+        def _mine(t):
+            a = t.get("assignee") or {}
+            aid = (a.get("id") or t.get("queue_owner") or "").strip()
+            aemail = (a.get("email") or "").strip().lower()
+            if me_id or me_email:
+                return bool((me_id and aid == me_id) or (me_email and aemail and aemail == me_email))
+            return bool(aid)
+
+        _ini_cache = {}
+
+        def _ini_name(iid):
+            if not iid:
+                return ""
+            if iid not in _ini_cache:
+                try:
+                    it = _act_store.read_initiative(iid)
+                except Exception:
+                    it = None
+                _ini_cache[iid] = ((it or {}).get("name") or "") if it is not None else None
+            return _ini_cache[iid]
+
+        open_c = active_c = done_c = 0
+        open_items = []
+        for t in (_act_store.list_workspace_tasks() or []):
+            if "canceled" in (t.get("cross_flags") or []):
+                continue
+            if not _mine(t):
+                continue
+            if _ini_name(t.get("initiative_id") or "") is None:
+                continue                                   # orphaned task — its initiative is gone
+            cat = (t.get("status_cat") or "todo").lower()
+            if cat == "done":
+                done_c += 1
+            elif cat == "active":
+                active_c += 1
+                open_items.append(t)
+            else:
+                open_c += 1
+                open_items.append(t)
+        _PRI = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "": 4}
+        open_items.sort(key=lambda t: (
+            0 if (t.get("status_cat") == "active") else 1,
+            _PRI.get((t.get("priority") or "").lower(), 4),
+            t.get("target_date") or "9999-99-99",
+        ))
+        items_out = []
+        for t in open_items[:6]:
+            iid = t.get("initiative_id") or ""
+            items_out.append({
+                "id": t.get("id"), "title": t.get("title") or "Untitled task",
+                "status": t.get("status") or "", "status_cat": (t.get("status_cat") or "todo").lower(),
+                "priority": (t.get("priority") or "").lower(), "target_date": t.get("target_date") or "",
+                "initiative_id": iid, "initiative": _ini_name(iid) or "",
+            })
+        tasks_summary = {"open": open_c, "active": active_c, "done": done_c,
+                         "total": open_c + active_c + done_c, "items": items_out}
+    except Exception as e:
+        print("dashboard tasks failed:", e)
+
     return {
         "user": {"name": (_me().get("name") or ""), "id": _my_id()},
         "range": rng,
@@ -11528,6 +11613,9 @@ def dashboard_overview(range: str = "7d"):
         },
         "throughput": _dash_throughput(rng),
         "activity": activity_feed,
+        "inbox": inbox_feed,
+        "inbox_unread": inbox_unread,
+        "tasks": tasks_summary,
         "decision_ready_list": dr_list,
         "sources": sources[:6],
         "time_allocation": time_allocation,

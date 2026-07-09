@@ -6,6 +6,7 @@ import { toast } from '@/lib/notify';
 import {
   Button, IconButton, Search, BrandLogo, Skeleton, Icon,
 } from '@/components/atmos-ui';
+import UserAvatar from '@/components/UserAvatar';
 
 // ── Stage-mix bar tint: ONE accent (the top / most-important stage) + neutral for the rest,
 //    matching app3's Overview "Where time goes" (accent first bar, --fill-2 otherwise). No raw hex. ──
@@ -164,10 +165,10 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
             />
           </div>
 
-          {/* ── Throughput + Recent activity ── */}
+          {/* ── My tasks + Inbox ── */}
           <div className="dash-grid">
-            <Throughput series={data?.throughput} loading={loading} />
-            <ActivityCard items={data?.activity} q={actq} setQ={setActq} loading={loading} onAll={() => nav('activity')} />
+            <MyTasksCard data={data?.tasks} loading={loading} onAll={() => nav('tasks')} />
+            <InboxCard items={data?.inbox} unread={data?.inbox_unread} q={actq} setQ={setActq} loading={loading} onAll={() => nav('inbox')} />
           </div>
 
           {/* ── Decision-ready · Sources · Where time goes ── */}
@@ -207,106 +208,146 @@ function StatCard({ icon, label, value, foot, hero, danger, onClick, loading }) 
   );
 }
 
-// ── Throughput bar chart (app3 .barchart: baseline seg + processed seg stacked) ──
-// Header carries a GROUNDED headline: total processed across the range + the first→last
-// trend, both DERIVED from the same `series` the chart draws (no fabricated numbers).
-function Throughput({ series, loading }) {
-  const s = series || [];
-  const max = Math.max(1, ...s.map((c) => Math.max(c.processed, c.baseline)));
-  const empty = !loading && s.length > 0 && s.every((c) => c.processed === 0);
-  const total = s.reduce((a, c) => a + (Number(c.processed) || 0), 0);
-  // trend = last period vs first NON-ZERO period (so a range that starts at 0 doesn't divide-by-zero)
-  const firstNZ = s.find((c) => (Number(c.processed) || 0) > 0);
-  const lastV = s.length ? Number(s[s.length - 1].processed) || 0 : 0;
-  const baseV = firstNZ ? Number(firstNZ.processed) || 0 : 0;
-  const pct = baseV > 0 ? Math.round(((lastV - baseV) / baseV) * 100) : null;
-  const up = pct != null && pct >= 0;
+// ── My tasks — the signed-in user's cross-initiative queue (replaces Throughput). A summary
+//    (Active / To do / Done) over the whole queue + the top open rows so the PM sees what's on
+//    their plate at a glance. All numbers come straight from `data.tasks` (no fabrication). ──
+const TASK_CAT = {
+  active: { dot: 'accent', label: 'In progress' },
+  todo: { dot: 'muted', label: 'To do' },
+  done: { dot: 'success', label: 'Done' },
+};
+const PRI_TONE = { urgent: 'danger', high: 'warn' };
+
+function dueLabel(iso) {
+  if (!iso) return '';
+  // target_date is a plain YYYY-MM-DD (no clock) → compare on the date only, local.
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return '';
+  const due = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const days = Math.round((due.getTime() - today.getTime()) / 86400000);
+  if (days < 0) return `${Math.abs(days)}d overdue`;
+  if (days === 0) return 'due today';
+  if (days === 1) return 'due tomorrow';
+  if (days <= 7) return `due in ${days}d`;
+  return due.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function MyTasksCard({ data, loading, onAll }) {
+  const d = data || {};
+  const items = d.items || [];
+  const open = (d.open || 0) + (d.active || 0);   // everything not done = on your plate
   return (
     <section className="card card--pad">
       <div className="row between" style={{ marginBottom: 12, alignItems: 'flex-start' }}>
         <div className="col gap1">
-          <div className="block__head" style={{ margin: 0 }}><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Throughput</h3></div>
-          {!loading && s.length ? (
+          <div className="block__head" style={{ margin: 0 }}><h3 style={{ fontSize: 'var(--t-subtitle)' }}>My tasks</h3></div>
+          {!loading ? (
             <div className="row gap2" style={{ alignItems: 'baseline', marginTop: 2 }}>
-              <span style={{ fontSize: 24, fontWeight: 500, letterSpacing: '-.03em', color: 'var(--text-strong)', fontFeatureSettings: '"tnum" 1' }}>{fmtBig(total)}</span>
-              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>processed</span>
-              {pct != null ? (
-                <span className={`dash-trend dash-trend--${up ? 'up' : 'down'}`}>
-                  <Icon name={up ? 'arrowUp' : 'arrowDn'} size={11} />{Math.abs(pct)}%
-                </span>
-              ) : null}
+              <span style={{ fontSize: 24, fontWeight: 500, letterSpacing: '-.03em', color: 'var(--text-strong)', fontFeatureSettings: '"tnum" 1' }}>{pad2(open)}</span>
+              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>on your plate</span>
             </div>
-          ) : loading ? <Skeleton width={120} height={22} style={{ marginTop: 4 }} /> : null}
+          ) : <Skeleton width={120} height={22} style={{ marginTop: 4 }} />}
         </div>
-        <div className="row gap3" style={{ marginTop: 3 }}>
-          <span className="status" style={{ fontSize: 'var(--t-xs)' }}><span className="dot dot--accent" />processed</span>
-          <span className="status" style={{ fontSize: 'var(--t-xs)' }}><span className="dot" style={{ background: 'var(--fill-2)' }} />baseline</span>
-        </div>
+        {!loading ? (
+          <div className="row gap3" style={{ marginTop: 3 }}>
+            <span className="status" style={{ fontSize: 'var(--t-xs)' }}><span className="dot dot--accent" />{d.active || 0} active</span>
+            <span className="status" style={{ fontSize: 'var(--t-xs)' }}><span className="dot" style={{ background: 'var(--fill-2)' }} />{d.open || 0} to do</span>
+            <span className="status" style={{ fontSize: 'var(--t-xs)' }}><span className="dot dot--success" />{d.done || 0} done</span>
+          </div>
+        ) : null}
       </div>
       {loading ? (
-        <div className="row gap2" style={{ alignItems: 'flex-end', height: 124 }}>
-          {[...Array(7)].map((_, i) => <Skeleton key={i} width={24} height={40 + (i % 3) * 20} />)}
-        </div>
-      ) : (
-        <div className="barchart" role="img" aria-label="Throughput by period">
-          {s.map((c, i) => {
-            const ph = Math.max(3, (c.processed / max) * 100);
-            const bh = c.processed > 0 ? Math.min(100, (c.baseline / c.processed) * 100) : 0;
+        <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={34} style={{ marginBottom: 6 }} />)}</div>
+      ) : items.length ? (
+        <div>
+          {items.map((t) => {
+            const cat = TASK_CAT[t.status_cat] || TASK_CAT.todo;
+            const due = dueLabel(t.target_date);
+            const overdue = due.includes('overdue');
+            const tone = PRI_TONE[t.priority];
             return (
-              <div className="barchart__col" key={i} title={`${c.w}: ${c.processed} processed · ${c.baseline} baseline`}>
-                <div className="barchart__stack" style={{ height: `${ph}%` }}>
-                  <div className="barchart__seg" style={{ height: `${bh}%`, background: 'var(--fill-2)' }} />
-                  <div className="barchart__seg" style={{ height: `${100 - bh}%`, background: 'var(--accent)' }} />
-                </div>
-                <span className="barchart__x">{c.w}</span>
-              </div>
+              <button
+                type="button" key={t.id} onClick={onAll}
+                className="row between dash-task"
+                style={{ width: '100%', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid var(--hairline)', padding: '9px 0', cursor: 'pointer', gap: 10, alignItems: 'center' }}
+              >
+                <span className={`dot dot--${cat.dot}`} style={{ flex: 'none' }} title={cat.label} />
+                <span className="grow" style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 'var(--t-sm)', color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
+                  {t.initiative ? <span className="faint" style={{ display: 'block', fontSize: 'var(--t-2xs)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.initiative}</span> : null}
+                </span>
+                {tone ? <span className="chip" style={{ fontSize: 'var(--t-2xs)', flex: 'none', color: `var(--${tone})`, borderColor: `var(--${tone})` }}>{t.priority}</span> : null}
+                {due ? <span className="mono" style={{ fontSize: 'var(--t-2xs)', flex: 'none', color: overdue ? 'var(--danger)' : 'var(--text-3)' }}>{due}</span> : null}
+              </button>
             );
           })}
-          {empty && <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>No activity in this range yet</p>}
-          {s.length === 0 && <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>No data yet</p>}
+          <button className="row gap1" onClick={onAll} style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', padding: '8px 2px 0', cursor: 'pointer', background: 'none', border: 'none' }}>
+            View all tasks<Icon name="arrowR" size={13} />
+          </button>
         </div>
+      ) : (
+        <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>
+          {(d.done || 0) > 0 ? 'You’re all caught up — no open tasks.' : 'No tasks assigned to you yet.'}
+        </p>
       )}
     </section>
   );
 }
 
-// ── Recent activity ──
-function ActivityCard({ items, q, setQ, loading, onAll }) {
+// ── Inbox — the signed-in user's notifications (replaces Recent activity). Each row carries the
+//    ACTOR who triggered it (real avatar via UserAvatar), the message, and when. Unread items get an
+//    accent marker. Data is the same feed the /inbox section renders, condensed. ──
+function InboxCard({ items, unread, q, setQ, loading, onAll }) {
   const list = items || [];
   const ql = (q || '').toLowerCase();
   const filtered = list.filter((a) => !ql || (a.title + ' ' + (a.detail || '')).toLowerCase().includes(ql));
+  const n = Number(unread || 0);
   return (
     <section className="card card--pad">
       <div className="row between" style={{ marginBottom: 8 }}>
-        <div className="block__head" style={{ margin: 0 }}><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Recent activity</h3></div>
+        <div className="row gap2" style={{ alignItems: 'center' }}>
+          <div className="block__head" style={{ margin: 0 }}><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Inbox</h3></div>
+          {n > 0 ? <span className="chip chip--accent" style={{ fontSize: 'var(--t-2xs)' }}>{n} new</span> : null}
+        </div>
         <Search
           style={{ maxWidth: 170 }}
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Filter activity…"
+          placeholder="Filter inbox…"
         />
       </div>
       {loading ? (
-        <div>{[...Array(5)].map((_, i) => <Skeleton key={i} height={28} style={{ marginBottom: 6 }} />)}</div>
+        <div>{[...Array(5)].map((_, i) => <Skeleton key={i} height={30} style={{ marginBottom: 6 }} />)}</div>
       ) : filtered.length ? (
         <div>
-          {filtered.map((a) => (
-            <div className="actfeed__row" key={a.id}>
-              <span className={`dot${a.dot ? ` dot--${a.dot}` : ''}`} style={{ marginTop: 5 }} />
-              <div className="grow">
-                <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text)' }}>{a.title}</div>
-                {a.detail && <div className="actfeed__when">{a.detail}</div>}
+          {filtered.map((a) => {
+            const actor = a.actor && (a.actor.id || a.actor.name) ? a.actor : null;
+            return (
+              <div className="actfeed__row" key={a.id} style={{ alignItems: 'flex-start', gap: 10, opacity: a.read ? 0.72 : 1 }}>
+                {actor ? (
+                  <UserAvatar user={actor} size={26} showStatus={false} avatarStyle={{ flex: 'none' }} />
+                ) : (
+                  <span className="dkpi__ico" style={{ width: 26, height: 26, flex: 'none' }}><Icon name="bell" size={13} /></span>
+                )}
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {!a.read ? <span className="dot dot--accent" style={{ flex: 'none' }} title="Unread" /> : null}
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.title}</span>
+                  </div>
+                  {a.detail ? <div className="actfeed__when" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.detail}</div> : null}
+                </div>
+                <span className="actfeed__when" style={{ flex: 'none' }}>{relTime(a.ts)}</span>
               </div>
-              <span className="actfeed__when">{relTime(a.ts)}</span>
-            </div>
-          ))}
-          <button className="row gap1" onClick={onAll} style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', padding: '8px 2px 0', cursor: 'pointer' }}>
-            View all activity<Icon name="arrowR" size={13} />
+            );
+          })}
+          <button className="row gap1" onClick={onAll} style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', padding: '8px 2px 0', cursor: 'pointer', background: 'none', border: 'none' }}>
+            View all in inbox<Icon name="arrowR" size={13} />
           </button>
         </div>
       ) : (
         <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>
-          {list.length ? 'No matching activity.' : 'No activity yet — as your team works, it shows up here.'}
+          {list.length ? 'No matching notifications.' : 'Your inbox is empty — invitations and updates show up here.'}
         </p>
       )}
     </section>
