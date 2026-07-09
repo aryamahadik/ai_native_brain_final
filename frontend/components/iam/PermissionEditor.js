@@ -72,6 +72,18 @@ export default function PermissionEditor() {
     setDraft((d) => { const n = new Set(d); perms.forEach((p) => { if (!locked(p)) (on ? n.add(p.key) : n.delete(p.key)); }); return n; });
     setSaved(false);
   };
+  // one-click presets for the common cases (protected rights + AI-on-power are always respected)
+  const quickSet = (mode) => {
+    if (isOwnerMember) return;
+    const all = catalog.flatMap((g) => g.permissions);
+    const keys = (mode === 'full' ? all.filter((p) => !aiBlocked(p))
+      : mode === 'basics' ? all.filter((p) => p.tier === 'baseline')
+      : all.filter((p) => p.protected)).map((p) => p.key);   // 'none' → only the protected own-account rights
+    setDraft(new Set(keys));
+    setSaved(false);
+  };
+  const totalPerms = useMemo(() => catalog.reduce((n, g) => n + g.permissions.length, 0), [catalog]);
+  const onCount = draft ? draft.size : 0;
 
   const save = async () => {
     if (isOwnerMember || !dirty || !sel) return;
@@ -168,6 +180,14 @@ export default function PermissionEditor() {
                   {seat === 'chat' ? '.' : ' — inert on this Power seat.'}
                 </div>
                 {err && <div className="pe-err">{err}</div>}
+
+                <div className="pex-quick">
+                  <span className="pex-quick-lbl">Quick set</span>
+                  <button type="button" onClick={() => quickSet('full')}>Full access</button>
+                  <button type="button" onClick={() => quickSet('basics')}>Basics only</button>
+                  <button type="button" onClick={() => quickSet('none')}>No access</button>
+                  <span className="pex-quick-count">{onCount}/{totalPerms} on</span>
+                </div>
 
                 <div className="pe-grid">
                   {catalog.map((grp) => {

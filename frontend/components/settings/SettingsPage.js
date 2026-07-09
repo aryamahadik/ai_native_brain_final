@@ -125,10 +125,13 @@ export default function SettingsPage({
   useEffect(() => { if (ALL_IDS.includes(initialCategory)) setCat(initialCategory); }, [initialCategory]);
 
   // Gate the WORKSPACE admin panes by permission — a non-admin sees ONLY personal panes. This is what
-  // stops a Viewer from opening Members & roles / Roles & permissions / Workflows / Invitations.
+  // Gate panes the caller can't use: workspace-admin panes need their perm; the Chat & AI defaults are
+  // only relevant to someone who can actually use AI chat (chat.use) — a Power seat / AI-disabled member
+  // never sees it. (settings.personal panes — Profile/Login/Notifications — are always available.)
   const PANE_PERM = {
     workspace: 'workspace.settings', permissions: 'team.manage',
     workflows: 'workspace.settings', invitations: 'team.manage',
+    chat: 'chat.use',
   };
   const visibleNav = NAV
     .map((g) => ({ ...g, items: g.items.filter((it) => !PANE_PERM[it.id] || can(PANE_PERM[it.id])) }))
