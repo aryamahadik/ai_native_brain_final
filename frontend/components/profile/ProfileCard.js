@@ -34,70 +34,83 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
   const role = (user.role || '').toLowerCase();
   const liveStatus = usePresenceStatus(user.id) || 'offline';   // subscribes → re-renders on change
   const cs = getUserCustom(user.id) || {};
+  const toneClass = liveStatus === 'online' ? 'success'
+    : liveStatus === 'dnd' ? 'danger'
+    : (liveStatus === 'away' || liveStatus === 'in_call') ? 'warn' : '';
+  const statusText = (cs.emoji || cs.text)
+    ? `${cs.emoji ? cs.emoji + ' ' : ''}${cs.text || STATUS_LABEL[liveStatus]}`
+    : STATUS_LABEL[liveStatus];
+  const iconStyle = { color: 'var(--text-3)', flex: 'none' };
   return (
-    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div
+      className="scrim"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      // Flex-center the card. Centering the card with its own transform is unreliable here — the
+      // `.pcard` class carries `animation: menu-in` whose final keyframe sets `transform:translateY(0)`,
+      // and a running/forwards animation OVERRIDES inline `transform`, which clobbers a
+      // `translate(-50%,-50%)` and shoves the card down-right off-centre. Centring on the scrim needs no
+      // transform, so the entrance slide plays without breaking alignment.
+      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}
+    >
       <div
         className="pcard"
         role="dialog" aria-modal="true" aria-label={`${user.name || 'Member'} profile`}
-        style={{
-          position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
-          width: 320,
-        }}
+        style={{ position: 'relative', width: 320, maxWidth: '100%', overflow: 'hidden' }}
       >
         <IconButton
           icon="x" variant="ghost" size="sm" onClick={onClose} aria-label="Close"
           style={{ position: 'absolute', top: 10, right: 10, zIndex: 1 }}
         />
 
-        {/* ── hero: avatar + name + presence + role badges ─────────────────── */}
-        <div style={{
-          display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
-          padding: '26px 18px 16px', borderBottom: '1px solid var(--hairline)',
-        }}>
-          <span style={{ position: 'relative', display: 'inline-flex', marginBottom: 12 }}>
-            <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={84} rounded={false} style={{ borderRadius: '50%' }} />
-            <StatusDot status={liveStatus} size={19} ring="var(--canvas)" />
+        {/* ── hero: avatar + name + title + status + badges + bio (all centered) ── */}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '30px 20px 20px' }}>
+          {/* lineHeight:0 removes the baseline gap so the presence dot lands flush on the avatar's edge */}
+          <span style={{ position: 'relative', display: 'inline-flex', lineHeight: 0, marginBottom: 14 }}>
+            <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={88} rounded={false} style={{ borderRadius: '50%' }} />
+            <StatusDot status={liveStatus} size={22} ring="var(--over)" />
           </span>
-          <h2 className="h3" style={{ marginBottom: user.title ? 2 : 0 }}>{user.name || 'Member'}</h2>
-          {user.title ? <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>{user.title}</p> : null}
-          <div className="status" style={{ marginTop: 8 }}>
-            <span className={`dot dot--${liveStatus === 'online' ? 'success' : liveStatus === 'dnd' ? 'danger' : liveStatus === 'away' || liveStatus === 'in_call' ? 'warn' : ''}`} />
-            <span>{(cs.emoji || cs.text) ? <>{cs.emoji ? `${cs.emoji} ` : ''}{cs.text || STATUS_LABEL[liveStatus]}</> : STATUS_LABEL[liveStatus]}</span>
-          </div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-            {role ? <Chip mono>{cap(role)}</Chip> : null}
-            {isMe ? <Chip mono accent>You</Chip> : null}
-          </div>
+          <h2 style={{ fontSize: 'var(--t-h3)', fontWeight: 600, margin: 0, lineHeight: 1.25, color: 'var(--text-strong)' }}>{user.name || 'Member'}</h2>
+          {user.title ? <div className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 3 }}>{user.title}</div> : null}
+          <span style={{
+            display: 'inline-flex', alignItems: 'center', gap: 7, marginTop: 12, padding: '4px 12px',
+            border: '1px solid var(--hairline)', borderRadius: 999, fontSize: 'var(--t-xs)', color: 'var(--text-2)',
+          }}>
+            <span className={`dot${toneClass ? ' dot--' + toneClass : ''}`} />
+            <span>{statusText}</span>
+          </span>
+          {(role || isMe) ? (
+            <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+              {role ? <Chip mono>{cap(role)}</Chip> : null}
+              {isMe ? <Chip mono accent>You</Chip> : null}
+            </div>
+          ) : null}
+          {user.bio ? <p style={{ fontSize: 'var(--t-sm)', color: 'var(--text-2)', lineHeight: 1.5, margin: '14px 0 0' }}>{user.bio}</p> : null}
         </div>
 
-        {/* ── rows: bio, email, joined ───────────────────────────────────────── */}
-        <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {user.bio ? <p style={{ fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>{user.bio}</p> : null}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* ── details: email + joined (aligned icon column) ─────────────────── */}
+        {(user.email || user.joined_at) ? (
+          <div style={{ padding: '14px 20px', borderTop: '1px solid var(--hairline)', display: 'flex', flexDirection: 'column', gap: 12 }}>
             {user.email ? (
               <button
                 type="button" onClick={copyEmail} title="Copy email address"
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 9, width: '100%', background: 'none', border: 'none',
-                  padding: 0, textAlign: 'left', fontSize: 'var(--t-sm)', color: 'var(--text-2)', cursor: 'pointer',
-                }}
+                style={{ display: 'flex', alignItems: 'center', gap: 11, width: '100%', background: 'none', border: 'none', padding: 0, textAlign: 'left', fontSize: 'var(--t-sm)', color: 'var(--text-2)', cursor: 'pointer' }}
               >
-                <span style={{ color: 'var(--text-3)', display: 'flex' }}><Icon name="mail" size={13} /></span>
+                <Icon name="mail" size={15} style={iconStyle} />
                 <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.email}</span>
-                <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{copied ? 'Copied' : 'Copy'}</span>
+                <span className="faint mono" style={{ fontSize: 'var(--t-2xs)', flex: 'none' }}>{copied ? 'Copied' : 'Copy'}</span>
               </button>
             ) : null}
             {user.joined_at ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>
-                <span style={{ color: 'var(--text-3)', display: 'flex' }}><Icon name="calendar" size={13} /></span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 11, fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>
+                <Icon name="calendar" size={15} style={iconStyle} />
                 <span>Joined {fmtJoined(user.joined_at)}</span>
               </div>
             ) : null}
           </div>
-        </div>
+        ) : null}
 
         {/* ── foot: primary CTA ──────────────────────────────────────────────── */}
-        <div style={{ padding: '12px 18px 16px', borderTop: '1px solid var(--hairline)' }}>
+        <div style={{ padding: '14px 20px 18px', borderTop: '1px solid var(--hairline)' }}>
           {isMe ? (
             <Button variant="primary" pill icon="edit" onClick={onEdit} style={{ width: '100%', justifyContent: 'center' }}>
               Edit profile
