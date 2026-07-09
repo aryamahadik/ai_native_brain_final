@@ -19,6 +19,9 @@ export const iamApi = {
   upsertRole: (role, permissions, label, color) =>
     j('/api/iam/roles', { method: 'POST', body: JSON.stringify({ role, permissions, label, color }) }),
   deleteRole: (role) => j(`/api/iam/roles/${encodeURIComponent(role)}`, { method: 'DELETE' }),
+  member: (uid) => j(`/api/iam/members/${encodeURIComponent(uid)}`),
+  setMemberPerms: (uid, grants, revokes) =>
+    j(`/api/iam/members/${encodeURIComponent(uid)}/permissions`, { method: 'POST', body: JSON.stringify({ grants, revokes }) }),
 };
 
 export default iamApi;

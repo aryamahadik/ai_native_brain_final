@@ -1,0 +1,94 @@
+'use client';
+
+// MemberPermissions — per-user permission override (opened from the Team member list).
+// Shows the member's role + seat, then the ELEVATED capabilities as toggles: ones their ROLE already
+// grants show a "from role" tag; the Admin can grant extra or revoke role-given ones for THIS person.
+// Baseline rights + AI (by seat) are automatic and shown as a note, not toggles.
+
+import { useState, useEffect } from 'react';
+import { iamApi } from '@/lib/iamApi';
+
+export default function MemberPermissions({ uid, name, onClose, onSaved }) {
+  const [m, setM] = useState(null);
+  const [sel, setSel] = useState(new Set());   // the member's effective ELEVATED set (editable)
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    iamApi.member(uid).then((d) => {
+      if (!live) return;
+      setM(d);
+      const elev = new Set((d.catalog || []).flatMap((g) => g.permissions.filter((p) => p.tier === 'elevated').map((p) => p.key)));
+      setSel(new Set((d.effective || []).filter((k) => elev.has(k))));
+    }).catch((e) => setErr(String(e.message || e)));
+    return () => { live = false; };
+  }, [uid]);
+
+  const roleSet = new Set(m?.role_elevated || []);
+  const toggle = (k) => setSel((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+
+  const save = async () => {
+    const grants = [...sel].filter((k) => !roleSet.has(k));     // on beyond what the role gives
+    const revokes = [...roleSet].filter((k) => !sel.has(k));    // a role-given perm turned off for this person
+    setBusy(true); setErr('');
+    try { await iamApi.setMemberPerms(uid, grants, revokes); onSaved?.(); onClose(); }
+    catch (e) { setErr(String(e.message || e)); setBusy(false); }
+  };
+
+  return (
+    <div className="mp-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="mp-modal">
+        <header className="mp-head">
+          <div>
+            <div className="mp-title">Permissions · {name || 'member'}</div>
+            {m && <div className="mp-sub">Role <b>{m.role}</b> · <b>{m.seat === 'chat' ? 'Max seat' : 'Power seat'}</b></div>}
+          </div>
+          <button className="mp-x" onClick={onClose}>×</button>
+        </header>
+
+        {!m && <div className="mp-body">{err ? `Couldn't load — ${err}` : 'Loading…'}</div>}
+        {m && m.is_owner && <div className="mp-body">The owner (workspace creator) has every permission and can't be overridden.</div>}
+
+        {m && !m.is_owner && (
+          <>
+            <div className="mp-body">
+              <div className="pe-baseline" style={{ marginBottom: 12 }}>
+                <b>Automatic:</b> basic view/use rights for every member{m.seat === 'chat' ? ', plus AI (Max seat)' : ' — no AI on a Power seat'}.
+                Toggle the <b>elevated</b> capabilities below just for <b>{name}</b>. A <span className="mp-fromrole">from role</span> tag
+                means their role already grants it (turning it off revokes it for this person only).
+              </div>
+              {err && <div className="pe-err">{err}</div>}
+              <div className="mp-grid">
+                {(m.catalog || []).map((grp) => {
+                  const elev = grp.permissions.filter((p) => p.tier === 'elevated');
+                  if (!elev.length) return null;
+                  return (
+                    <div key={grp.section} className="mp-sec">
+                      <div className="mp-sec-name">{grp.section}</div>
+                      {elev.map((p) => {
+                        const on = sel.has(p.key);
+                        const fromRole = roleSet.has(p.key);
+                        return (
+                          <label key={p.key} className={`pe-perm${on ? ' is-on' : ''}`}>
+                            <input type="checkbox" checked={on} onChange={() => toggle(p.key)} />
+                            <span className="pe-check" />
+                            <span className="pe-perm-label">{p.label}{fromRole && <span className="mp-fromrole">from role</span>}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <footer className="mp-foot">
+              <button className="pe-btn pe-btn--ghost" onClick={onClose}>Cancel</button>
+              <button className="pe-btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save permissions'}</button>
+            </footer>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

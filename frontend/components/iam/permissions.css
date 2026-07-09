@@ -35,6 +35,11 @@
 .pe-note { font-size: 12px; color: var(--ink-2, #57534d); background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 3.5%);
   border: 1px solid var(--hairline, #e2ded6); border-radius: 8px; padding: 9px 12px; margin-bottom: 10px; }
 .pe-note--lock { border-color: color-mix(in oklab, var(--accent, #c96442), transparent 60%); }
+.pe-baseline { font-size: 12.5px; line-height: 1.65; color: var(--ink-2, #57534d);
+  background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 5%);
+  border: 1px solid color-mix(in oklab, var(--accent, #c96442), transparent 72%); border-radius: 10px;
+  padding: 12px 15px; margin-bottom: 13px; }
+.pe-baseline .pe-ai { display: inline-block; margin: 0 2px; }
 .pe-err { color: #c0392b; font-size: 12.5px; margin-bottom: 10px; }
 
 /* grid */
@@ -56,3 +61,17 @@
 .pe-perm-key { font-size: 10px; color: var(--ink-3, #b3ada0); font-family: var(--font-mono, ui-monospace, monospace); }
 
 @media (max-width: 720px) { .pe { grid-template-columns: 1fr; } .pe-rail { position: static; flex-direction: row; flex-wrap: wrap; } }
+
+/* per-user permission modal */
+.mp-overlay { position: fixed; inset: 0; background: color-mix(in oklab, #000, transparent 45%); z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.mp-modal { width: min(720px, 96vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--canvas, #fff); border: 1px solid var(--hairline, #e2ded6); border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.28); overflow: hidden; }
+.mp-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 18px; border-bottom: 1px solid var(--hairline, #e2ded6); }
+.mp-title { font-size: 16px; font-weight: 700; color: var(--ink, #1a1a1a); font-family: var(--font-display, inherit); }
+.mp-sub { font-size: 12px; color: var(--ink-3, #8a8478); margin-top: 2px; }
+.mp-x { background: none; border: none; font-size: 22px; line-height: 1; color: var(--ink-3, #8a8478); cursor: pointer; }
+.mp-body { padding: 16px 18px; overflow-y: auto; }
+.mp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.mp-sec { border: 1px solid var(--hairline, #e2ded6); border-radius: 10px; overflow: hidden; }
+.mp-sec-name { font-size: 12px; font-weight: 700; padding: 8px 11px; background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 4%); border-bottom: 1px solid var(--hairline, #e2ded6); color: var(--ink, #1a1a1a); }
+.mp-fromrole { font-size: 9.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--ink-3, #8a8478); border: 1px solid var(--hairline, #e2ded6); border-radius: 5px; padding: 1px 5px; margin-left: 7px; }
+.mp-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 13px 18px; border-top: 1px solid var(--hairline, #e2ded6); }

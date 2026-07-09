@@ -15,6 +15,7 @@ export default function TeamSubnav({
   onFilter,
   railFilters = [],
   onClear,
+  hideRoles = false,
 }) {
   const filtered = !!filter && filter !== 'all';
   return (
@@ -28,14 +29,16 @@ export default function TeamSubnav({
         active={tab === 'members'}
         onClick={() => onTab('members')}
       />
-      <SubItem
-        icon="settings"
-        label="Roles & permissions"
-        badge={roleCount}
-        badgeAccent={tab === 'roles'}
-        active={tab === 'roles'}
-        onClick={() => onTab('roles')}
-      />
+      {!hideRoles && (
+        <SubItem
+          icon="settings"
+          label="Roles & permissions"
+          badge={roleCount}
+          badgeAccent={tab === 'roles'}
+          active={tab === 'roles'}
+          onClick={() => onTab('roles')}
+        />
+      )}
 
       {tab === 'members' && (
         <>

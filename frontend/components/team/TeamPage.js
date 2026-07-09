@@ -11,6 +11,8 @@ import {
   MergedList, EmptyState, Thinking, Tabs, Modal,
 } from '@/components/atmos-ui';
 import TeamSubnav from './TeamSubnav';
+import MemberPermissions from '@/components/iam/MemberPermissions';
+import '@/components/iam/permissions.css';
 import './team.css';
 
 const fmtDate = (iso) => {
@@ -74,6 +76,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('members');
+  const [permMember, setPermMember] = useState(null);   // { uid, name } for the per-user permission modal
   const [filter, setFilter] = useState('all');
   const [q, setQ] = useState('');
   const [busyUser, setBusyUser] = useState(null);
@@ -495,7 +498,16 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
                     )}
                   </div>
                   {/* PERMISSION */}
-                  <div className="tm-perm tm-col--perm">{permSummary(m.role)}</div>
+                  <div className="tm-perm tm-col--perm">
+                    {isOwner && !m.is_owner ? (
+                      <button type="button" className="link" style={{ fontWeight: 600 }}
+                        onClick={() => setPermMember({ uid: m.user_id, name: m.name || m.email })}>
+                        Manage permissions
+                      </button>
+                    ) : (
+                      <span>{permSummary(m.role)}</span>
+                    )}
+                  </div>
                   {/* STATUS */}
                   <div className="tm-status">
                     <StatusDot userId={m.user_id} size={9} />
@@ -763,23 +775,18 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
     );
   })() : null;
 
+  const permModalNode = permMember ? (
+    <MemberPermissions uid={permMember.uid} name={permMember.name} onClose={() => setPermMember(null)} />
+  ) : null;
+
   // ── Embedded (Settings) — no shell rail; a compact horizontal filter + the shared bodies ──
   if (embedded) {
     return (
       <div className={pageCls}>
-        <Tabs
-          className="tabs"
-          style={{ marginBottom: 18 }}
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            { value: 'members', label: 'Members' },
-            { value: 'roles', label: 'Roles & permissions' },
-          ]}
-        />
         {errorCard}
-        {tab === 'members' ? <>{chipBar}{membersTabBody}</> : rolesBody}
+        {chipBar}{membersTabBody}
         {inviteModalNode}
+        {permModalNode}
       </div>
     );
   }
@@ -789,7 +796,7 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
     <div className={pageCls}>
       <div className="split" data-team style={{ minHeight: 'calc(var(--vh100) - 52px)', overflow: 'visible' }}>
         <TeamSubnav
-          tab={tab}
+          tab="members"
           onTab={setTab}
           memberCount={memberCount}
           roleCount={roleCount}
@@ -797,16 +804,18 @@ export default function TeamPage({ embedded = false, onUpgrade }) {
           onFilter={setFilter}
           railFilters={shownFilters}
           onClear={() => setFilter('all')}
+          hideRoles
         />
         <div className="split__main">
           <div className="view__pad view__pad--wide">
             {tmHead}
             {errorCard}
-            {tab === 'members' ? membersTabBody : rolesBody}
+            {membersTabBody}
           </div>
         </div>
       </div>
       {inviteModalNode}
+      {permModalNode}
     </div>
   );
 }

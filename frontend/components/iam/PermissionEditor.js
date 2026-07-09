@@ -151,31 +151,38 @@ export default function PermissionEditor() {
         </header>
 
         {isOwner && <div className="pe-note pe-note--lock">The Owner is the workspace creator — always a Max seat with every permission, including billing. This role can't be edited.</div>}
-        <div className="pe-note">⚡ permissions need a <b>Max seat</b>. Granting one to a role still leaves it inert for a member on a <b>Power seat</b> — the seat is a hard ceiling the role can't override.</div>
+        <div className="pe-baseline">
+          <b>Every member automatically gets the basic rights</b> — view &amp; use all sections, create their own
+          initiatives, their own tasks/inbox, live chat, pages, calendar, data browse, reports &amp; launches (view),
+          and help. <span className="pe-ai">⚡ AI chat + investigations</span> come automatically with a <b>Max seat</b>
+          (a <b>Power seat</b> never gets AI, and no role can grant it). Below are the extra <b>elevated capabilities</b>
+          this role grants on top.
+        </div>
         {err && <div className="pe-err">{err}</div>}
 
         <div className="pe-grid">
           {(data.catalog || []).map((grp) => {
-            const on = grp.permissions.filter((p) => draft?.has(p.key)).length;
-            const all = grp.permissions.length;
+            const elev = grp.permissions.filter((p) => p.tier === 'elevated');
+            if (!elev.length) return null;
+            const on = elev.filter((p) => draft?.has(p.key)).length;
             return (
               <div key={grp.section} className="pe-sec">
                 <div className="pe-sec-head">
                   <span className="pe-sec-name">{grp.section}</span>
                   {!isOwner && (
-                    <button className="pe-sec-all" onClick={() => toggleSection(grp.permissions, on < all)}>
-                      {on < all ? 'Enable all' : 'Disable all'}
+                    <button className="pe-sec-all" onClick={() => toggleSection(elev, on < elev.length)}>
+                      {on < elev.length ? 'Enable all' : 'Disable all'}
                     </button>
                   )}
-                  <span className="pe-sec-count">{on}/{all}</span>
+                  <span className="pe-sec-count">{on}/{elev.length}</span>
                 </div>
-                {grp.permissions.map((p) => {
+                {elev.map((p) => {
                   const checked = isOwner || draft?.has(p.key);
                   return (
                     <label key={p.key} className={`pe-perm${checked ? ' is-on' : ''}${isOwner ? ' is-lock' : ''}`}>
                       <input type="checkbox" checked={!!checked} disabled={isOwner} onChange={() => toggle(p.key)} />
                       <span className="pe-check" />
-                      <span className="pe-perm-label">{p.label}{p.ai && <span className="pe-ai">⚡ Max seat</span>}</span>
+                      <span className="pe-perm-label">{p.label}</span>
                       <code className="pe-perm-key">{p.key}</code>
                     </label>
                   );
