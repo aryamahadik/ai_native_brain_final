@@ -190,3 +190,10 @@
 .pex .pe-check { width: 15px; height: 15px; border-radius: 4px; }
 .pex .pe-perm.is-on .pe-check::after { font-size: 10px; }
 .pex .pe-ai, .pex .pe-base { font-size: 8.5px; padding: 0 4px; }
+
+/* role presets in the quick-set bar — subtly accent-tinted vs full/none */
+.pex-quick button.pex-quick--role { border-color: color-mix(in oklab, var(--accent, #c96442), transparent 62%);
+  color: color-mix(in oklab, var(--accent, #c96442), var(--ink, #1a1a1a) 22%);
+  background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 4%); }
+.pex-quick button.pex-quick--role:hover { border-color: var(--accent, #c96442);
+  background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 10%); color: var(--accent, #c96442); }

@@ -12,6 +12,18 @@ import teamApi from '@/lib/teamApi';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { confirmDialog, toast } from '@/lib/notify';
 
+// One-click permission PRESETS for common team roles (these just fill the toggles — permissions are
+// still stored per-user; there is no role layer). Each preset = the ELEVATED keys to add on top of all
+// baseline + AI (AI is seat-stripped, protected rights always stay). 'admin' = everything but billing;
+// 'viewer' = baseline only. The seat ceiling + protected rights are applied in quickSet().
+const PRESET_ELEVATED = {
+  admin:    'ALL_EXCEPT_BILLING',
+  manager:  ['products.edit', 'initiative.edit_any', 'initiative.measure_act', 'launch.take_reading',
+             'reports.update', 'data.add_node', 'livechat.manage_channels'],
+  engineer: ['products.edit', 'initiative.measure_act', 'reports.update', 'data.add_node'],
+  viewer:   [],   // baseline only (no elevated, no AI)
+};
+
 export default function PermissionEditor() {
   const [data, setData] = useState(null);       // { members, sections, seats, total_perms, my_user_id }
   const [sel, setSel] = useState(null);         // selected member user_id
@@ -72,14 +84,21 @@ export default function PermissionEditor() {
     setDraft((d) => { const n = new Set(d); perms.forEach((p) => { if (!locked(p)) (on ? n.add(p.key) : n.delete(p.key)); }); return n; });
     setSaved(false);
   };
-  // one-click presets for the common cases (protected rights + AI-on-power are always respected)
+  // one-click presets — full/none plus common role templates. Protected rights always stay; AI is only
+  // set on a Max seat (aiBlocked filters it out on a Power seat).
   const quickSet = (mode) => {
     if (isOwnerMember) return;
     const all = catalog.flatMap((g) => g.permissions);
-    const keys = (mode === 'full' ? all.filter((p) => !aiBlocked(p))
-      : mode === 'basics' ? all.filter((p) => p.tier === 'baseline')
-      : all.filter((p) => p.protected)).map((p) => p.key);   // 'none' → only the protected own-account rights
-    setDraft(new Set(keys));
+    const pick = (fn) => new Set(all.filter(fn).filter((p) => !aiBlocked(p)).map((p) => p.key));
+    let keys;
+    if (mode === 'full') keys = pick(() => true);                                  // everything (incl. billing)
+    else if (mode === 'none') keys = pick((p) => p.protected);                     // only the protected own-account rights
+    else if (mode === 'admin') keys = pick((p) => p.key !== 'billing.manage');     // full workspace admin (owner keeps billing)
+    else {
+      const elev = new Set(PRESET_ELEVATED[mode] || []);                           // manager / engineer / viewer
+      keys = pick((p) => p.tier !== 'elevated' || elev.has(p.key));                // all baseline + AI + this role's elevated
+    }
+    setDraft(keys);
     setSaved(false);
   };
   const totalPerms = useMemo(() => catalog.reduce((n, g) => n + g.permissions.length, 0), [catalog]);
@@ -184,7 +203,10 @@ export default function PermissionEditor() {
                 <div className="pex-quick">
                   <span className="pex-quick-lbl">Quick set</span>
                   <button type="button" onClick={() => quickSet('full')}>Full access</button>
-                  <button type="button" onClick={() => quickSet('basics')}>Basics only</button>
+                  <button type="button" className="pex-quick--role" onClick={() => quickSet('admin')}>Admin</button>
+                  <button type="button" className="pex-quick--role" onClick={() => quickSet('manager')}>Manager</button>
+                  <button type="button" className="pex-quick--role" onClick={() => quickSet('engineer')}>Engineer</button>
+                  <button type="button" className="pex-quick--role" onClick={() => quickSet('viewer')}>Viewer</button>
                   <button type="button" onClick={() => quickSet('none')}>No access</button>
                   <span className="pex-quick-count">{onCount}/{totalPerms} on</span>
                 </div>
