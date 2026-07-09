@@ -553,7 +553,7 @@ function CausalChainSection({ steps, fallback }) {
   );
 }
 
-function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
+function UnrelatedSection({ unrelated, iid, canEdit = true, onEvidenceMarked }) {
   const [open, setOpen] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [marking, setMarking] = useState(null);
@@ -642,16 +642,18 @@ function UnrelatedSection({ unrelated, iid, onEvidenceMarked }) {
                         R <span className="strong">{score.toFixed(1)}</span>
                       </span>
                     )}
-                    <Button
-                      variant={isMarked ? 'accent' : 'default'}
-                      size="sm"
-                      icon={isMarked ? 'check' : 'plus'}
-                      onClick={(e) => { e.stopPropagation(); doMark(sig); }}
-                      disabled={!!marking || isMarked}
-                      title={isMarked ? 'Already marked as evidence' : 'Mark as evidence for this initiative'}
-                    >
-                      {isMarked ? 'Evidence' : marking === sig.id ? '…' : 'Mark as evidence'}
-                    </Button>
+                    {canEdit && (
+                      <Button
+                        variant={isMarked ? 'accent' : 'default'}
+                        size="sm"
+                        icon={isMarked ? 'check' : 'plus'}
+                        onClick={(e) => { e.stopPropagation(); doMark(sig); }}
+                        disabled={!!marking || isMarked}
+                        title={isMarked ? 'Already marked as evidence' : 'Mark as evidence for this initiative'}
+                      >
+                        {isMarked ? 'Evidence' : marking === sig.id ? '…' : 'Mark as evidence'}
+                      </Button>
+                    )}
                     <span
                       role="button"
                       tabIndex={0}
@@ -999,6 +1001,7 @@ function HypDetail({
   intro,
   iid,
   data,
+  canEdit = true,
   onBack,
   onHypsUpdate,
 }) {
@@ -1256,14 +1259,16 @@ function HypDetail({
           </div>
 
           {/* anchor button — accent when anchored (the one committed CTA) */}
-          <button
-            className="btn btn--pill btn--lg btn--accent"
-            style={{ width: "100%", justifyContent: "center" }}
-            onClick={toggleAnchor}
-            disabled={anchorBusy}
-          >
-            {anchorBusy ? "…" : h.anchored ? (<><Icon name="check" size={14} />Anchored</>) : "Anchor hypothesis"}
-          </button>
+          {canEdit && (
+            <button
+              className="btn btn--pill btn--lg btn--accent"
+              style={{ width: "100%", justifyContent: "center" }}
+              onClick={toggleAnchor}
+              disabled={anchorBusy}
+            >
+              {anchorBusy ? "…" : h.anchored ? (<><Icon name="check" size={14} />Anchored</>) : "Anchor hypothesis"}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -1271,7 +1276,7 @@ function HypDetail({
 }
 
 // ── Main export ────────────────────────────────────────────────────────────────
-export default function HypothesesView({ iid, data }) {
+export default function HypothesesView({ iid, data, canEdit = true }) {
   const [hypsData, setHypsData] = useState(null);
   const [evidData, setEvidData] = useState(null);
   const [err, setErr] = useState(null);
@@ -1355,6 +1360,7 @@ export default function HypothesesView({ iid, data }) {
           intro={intro}
           iid={iid}
           data={data}
+          canEdit={canEdit}
           onBack={() => setHypDetail(null)}
           onHypsUpdate={(fresh) => {
             if (fresh && fresh.hypotheses) setHypsData(fresh);
@@ -1375,6 +1381,7 @@ export default function HypothesesView({ iid, data }) {
       <UnrelatedSection
         unrelated={unrelated}
         iid={iid}
+        canEdit={canEdit}
         onEvidenceMarked={(fresh) => {
           if (fresh && fresh.correlated) {
             setEvidData(fresh);

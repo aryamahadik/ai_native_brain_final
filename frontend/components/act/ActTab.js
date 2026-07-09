@@ -29,7 +29,7 @@ const ACT_METRIC_LABEL = {
 const isTop = (t) => !t.parent_id;
 const isBug = (t) => t.kind === 'subbug';
 
-export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null }) {
+export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null, canEdit = true }) {
   const iid = data.id;
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
@@ -149,7 +149,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
   const sel = open ? tasks.find((t) => t.id === open) : null;
 
-  if (!cock.started) return <Launcher iid={iid} cock={cock} onStarted={load} />;
+  if (!cock.started) return <Launcher iid={iid} cock={cock} onStarted={load} canEdit={canEdit} />;
   if (tasks.length === 0) {
     return (
       <div className="card card--pad">
@@ -216,7 +216,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const setViewX = (v) => { setView(v); if (v === 'board') setLocalF((s) => ({ ...s, type: '' })); };
   // ── expanded task drawer (full-pane ticket page, .tkt — reference opens it in place) ─────────
   if (sel) return (
-    <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members}
+    <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} canEdit={canEdit}
       workflow={taskWorkflow(sel, wfBy, workflows)} onClose={() => setOpen(null)}
       onOpen={(id) => setOpen(id)}
       onChanged={(closed) => { if (closed) setOpen(null); load(); }} />
@@ -225,7 +225,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   return (
     <div className="actx fade-in">
       <CreateTaskModal iid={iid} open={!!create} kind={create || 'task'} members={members} tasks={tasks}
-        workflow={selectedWf} workflows={workflows}
+        canEdit={canEdit} workflow={selectedWf} workflows={workflows}
         onClose={() => setCreate(null)}
         onCreated={(nt) => { setCreate(null); load(); if (nt && nt.id) setOpen(nt.id); }} />
       <div className="actx-head">
@@ -271,28 +271,32 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
             <input placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <div className="actx-actions">
-            <Button size="sm" variant="ghost" onClick={() => newTask('bug')}>
-              <Icon name="flag" size={13} />New bug
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => newTask('task')}>
-              <Icon name="plus" size={13} />New task
-            </Button>
-            <Button size="sm" variant={canShip ? 'accent' : 'primary'} disabled={!canShip} onClick={launch}
-              title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>
-              <Icon name="rocket" size={13} />Ship it
-            </Button>
+            {canEdit && (
+              <>
+                <Button size="sm" variant="ghost" onClick={() => newTask('bug')}>
+                  <Icon name="flag" size={13} />New bug
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => newTask('task')}>
+                  <Icon name="plus" size={13} />New task
+                </Button>
+                <Button size="sm" variant={canShip ? 'accent' : 'primary'} disabled={!canShip} onClick={launch}
+                  title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>
+                  <Icon name="rocket" size={13} />Ship it
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </div>
 
       <div className="actx-body">
         {view === 'plan'
-          ? <PlanTable iid={iid} view="plan" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} onChanged={load} onOpen={(id) => setOpen(id)} />
+          ? <PlanTable iid={iid} view="plan" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} canEdit={canEdit} onChanged={load} onOpen={(id) => setOpen(id)} />
           : view === 'list'
-            ? <PlanTable iid={iid} view="list" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} onChanged={load} onOpen={(id) => setOpen(id)} />
+            ? <PlanTable iid={iid} view="list" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} canEdit={canEdit} onChanged={load} onOpen={(id) => setOpen(id)} />
             : view === 'table'
-              ? <PlanTable iid={iid} view="table" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} onChanged={load} onOpen={(id) => setOpen(id)} />
-              : <BoardView tasks={visible} allTasks={tasks} workflow={selectedWf} wfBy={wfBy} workflows={workflows} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
+              ? <PlanTable iid={iid} view="table" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} canEdit={canEdit} onChanged={load} onOpen={(id) => setOpen(id)} />
+              : <BoardView tasks={visible} allTasks={tasks} workflow={selectedWf} wfBy={wfBy} workflows={workflows} canEdit={canEdit} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
       </div>
 
       {menu && <Menu anchorRect={menu.rect} items={menu.items} close={closeMenu} />}
@@ -302,7 +306,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
 const tagLabel = (tag) => ({ P1: 'Urgent', P2: 'High', P3: 'Medium', P4: 'Low' }[tag] || tag);
 
-function Launcher({ iid, cock, onStarted }) {
+function Launcher({ iid, cock, onStarted, canEdit = true }) {
   const [busy, setBusy] = useState(false);
   const sol = cock.solution;
   const stage = cock.initiative?.stage;
@@ -329,8 +333,10 @@ function Launcher({ iid, cock, onStarted }) {
                   }}>{i + 1}</span> {s}</span>
               ))}
             </div>
-            <Button variant="accent" size="lg" pill iconRight="arrowR" disabled={busy} onClick={start}>
-              {busy ? 'Starting…' : 'Plan this solution'}</Button>
+            {canEdit && (
+              <Button variant="accent" size="lg" pill iconRight="arrowR" disabled={busy} onClick={start}>
+                {busy ? 'Starting…' : 'Plan this solution'}</Button>
+            )}
           </>
         ) : (
           <>

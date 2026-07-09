@@ -2164,6 +2164,10 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState(initialTab || "Overview"); // default to the Overview workspace pane (app2)
   const [openCluster, setOpenCluster] = useState(null); // expanded cluster → its records table
+  // Can the CURRENT user edit this initiative's workflow (generate/mark/decide/act/measure buttons)?
+  // Owner/reporter of THIS initiative (data.is_owner) OR an elevated editor (initiative.edit_any).
+  // Members without it should not SEE those mutating buttons (they 403 on click).
+  const canEdit = !!data?.is_owner || can("initiative.edit_any");
 
   useEffect(() => {
     let live = true;
@@ -2256,14 +2260,15 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   <OverviewTab data={data} members={members} onGoToTab={setTab} />
                 )}
                 {tab === "Identify" && (
-                  <IdentifyTab data={data} onOpenCluster={setOpenCluster} />
+                  <IdentifyTab data={data} onOpenCluster={setOpenCluster} canEdit={canEdit} />
                 )}
-                {tab === "Validate" && <ValidateTab data={data} />}
+                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} />}
                 {tab === "Decide" && (
                   <DecideView
                     iid={id}
                     initiative={data}
                     onGoToAct={() => setTab("Act")}
+                    canEdit={canEdit}
                   />
                 )}
                 {tab === "Act" && (
@@ -2272,10 +2277,12 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                     members={members}
                     selectedTaskId={initialTaskId}
                     onInitiativeUpdated={setData}
+                    canEdit={canEdit}
                   />
                 )}
                 {tab === "Measure" && (
-                  <MeasureView iid={id} data={data} onInitiativeUpdated={setData} can={can} />
+                  <MeasureView iid={id} data={data} onInitiativeUpdated={setData} can={can}
+                    canAct={canEdit || can("initiative.measure_act") || can("launch.take_reading")} />
                 )}
                 {tab === "Discussion" && (
                   <DiscussionTab iid={id} initiative={data} />
@@ -4505,9 +4512,9 @@ function ValidateNodePanel({ node, graph, onClear }) {
   );
 }
 
-function ValidateTab({ data }) {
+function ValidateTab({ data, canEdit = true }) {
   // The Validate tab is now a pure Hypotheses view — correlations are embedded
   // within each hypothesis detail. The old 3-subtab layout (Graph / Correlations /
   // Hypotheses) is replaced by a flat list → detail navigation.
-  return <HypothesesView iid={data.id} data={data} />;
+  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} />;
 }

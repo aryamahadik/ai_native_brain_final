@@ -342,10 +342,11 @@ function CompactMetric({ slot }) {
   );
 }
 
-export default function MeasureView({ iid, data, onInitiativeUpdated, can = () => true }) {
+export default function MeasureView({ iid, data, onInitiativeUpdated, can = () => true, canAct: canActProp }) {
   // Lock / take-reading / resolve / unlock are ELEVATED (measure_act). Members still SEE the metric
   // math + outcome graphs read-only; only the mutating controls are hidden (and backend-guarded).
-  const canAct = can('initiative.measure_act') || can('launch.take_reading');
+  // owner/reporter of THIS initiative (via canActProp) OR the measure/launch permission
+  const canAct = canActProp !== undefined ? canActProp : (can('initiative.measure_act') || can('launch.take_reading'));
   const [busy, setBusy] = useState('');
   const tm = (data && data.tracking_metric) || {};
   const measure = (data && data.measure) || {};

@@ -217,7 +217,7 @@ function impactText(impact, label) {
   return label ? `${cap} — ${label}` : cap;
 }
 
-function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
+function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated, canEdit = true }) {
   const score = typeof sig.relation_score === 'number' ? sig.relation_score : null;
   const pending = !sig.correlation_done;
   const band = BAND_COLOR[scoreBand(score ?? 0)];
@@ -246,7 +246,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
           </div>
           <div className="row between" style={{ ...xs, marginTop: 4, gap: 8 }}>
             <span className="faint">{sig.why || sig.summary || (pending ? 'Scoring this signal against the initiative…' : 'No correlation detail.')}</span>
-            {uncorrelated && !pending && (sig.marked
+            {canEdit && uncorrelated && !pending && (sig.marked
               ? <Button size="sm" variant="ghost" icon="check" disabled={marking} title="Click to remove from evidence"
                   onClick={(e) => { e.stopPropagation(); onMark(false); }}>{marking ? 'Removing…' : 'Evidence'}</Button>
               : <Button size="sm" variant="accent" icon="check" disabled={marking}
@@ -307,9 +307,9 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
               </span>
             </span>
             <span>
-              {sig.marked
+              {canEdit && (sig.marked
                 ? <Button size="sm" variant="ghost" icon="check" disabled={marking} title="Click to remove from evidence" onClick={() => onMark(false)}>{marking ? 'Removing…' : 'Evidence'}</Button>
-                : (uncorrelated && <Button size="sm" variant="accent" icon="check" disabled={marking} onClick={() => onMark(true)}>{marking ? 'Marking…' : 'Mark as evidence'}</Button>)}
+                : (uncorrelated && <Button size="sm" variant="accent" icon="check" disabled={marking} onClick={() => onMark(true)}>{marking ? 'Marking…' : 'Mark as evidence'}</Button>))}
             </span>
           </div>
 
@@ -324,7 +324,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated }) {
   );
 }
 
-function SignalSection({ title, sub, cluster, open, onToggle, onMark, marking, uncorrelated }) {
+function SignalSection({ title, sub, cluster, open, onToggle, onMark, marking, uncorrelated, canEdit = true }) {
   const sigs = (cluster && (cluster.signals || cluster.sample)) || [];
   if (sigs.length === 0) return null;
   const total = (cluster && cluster.count != null) ? cluster.count : sigs.length;
@@ -345,7 +345,7 @@ function SignalSection({ title, sub, cluster, open, onToggle, onMark, marking, u
       {sub && <p className="faint" style={{ ...xs, margin: '-4px 0 12px' }}>{sub}</p>}
       <div className="col gap2">
         {sigs.map((s) => (
-          <SignalCard key={s.id} sig={s} uncorrelated={uncorrelated}
+          <SignalCard key={s.id} sig={s} uncorrelated={uncorrelated} canEdit={canEdit}
             open={open === s.id} onToggle={() => onToggle(open === s.id ? null : s.id)}
             onMark={(marked) => onMark(s, marked)} marking={marking === s.id} />
         ))}
@@ -354,7 +354,7 @@ function SignalSection({ title, sub, cluster, open, onToggle, onMark, marking, u
   );
 }
 
-export default function CorrelationsView({ iid }) {
+export default function CorrelationsView({ iid, canEdit = true }) {
   // FAST, READ-ONLY: shows how the chat/meeting SIGNALS relate to this initiative, straight from the
   // already-computed verdicts (each signal is scored ONCE at ingest — never a full recompute here). The
   // only async work is the background backfill of any genuinely-unscored signal (intro.pending → poll).
@@ -465,7 +465,7 @@ export default function CorrelationsView({ iid }) {
                 : `${proceedInfo.solution_count || 0} solution${(proceedInfo.solution_count || 0) !== 1 ? 's' : ''} ready to carry. Confidence: ${proceedInfo.confidence || 0} (threshold ${proceedInfo.threshold || 0}).`}
             </div>
           </div>
-          {!proceedInfo.done && (
+          {canEdit && !proceedInfo.done && (
             <Button variant="accent" pill onClick={handleProceed} disabled={proceedBusy}>
               {proceedBusy ? 'Proceeding…' : 'Proceed to Decide'}
             </Button>
@@ -479,11 +479,11 @@ export default function CorrelationsView({ iid }) {
         </EmptyState>
       ) : (
         <div className="col gap3">
-          <SignalSection title="Correlated solutions" cluster={cor}
+          <SignalSection title="Correlated solutions" cluster={cor} canEdit={canEdit}
             sub="Proposed solutions tied to this initiative — each scored R/10, with the count of duplicate & same-meaning signals folded in. These carry into Decide."
             open={openSig} onToggle={setOpenSig} onMark={mark} marking={marking} uncorrelated={false} />
 
-          <SignalSection title="No-correlation solutions" cluster={un}
+          <SignalSection title="No-correlation solutions" cluster={un} canEdit={canEdit}
             sub="Proposed solutions judged off-topic — with why they don't fit. Mark one as evidence to carry it into Decide."
             open={openSig} onToggle={setOpenSig} onMark={mark} marking={marking} uncorrelated={true} />
         </div>

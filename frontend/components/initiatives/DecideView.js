@@ -55,7 +55,7 @@ function deriveVerdict(sol) {
 
 const xs = { fontSize: 'var(--t-xs)' };
 
-function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, canAccept }) {
+function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, canAccept, canEdit = true }) {
   const [open, setOpen] = useState(false);
   const w = WORTH[a.worth] || WORTH.grey;
   const rel = RELATION[a.relation] || RELATION.neither;
@@ -123,15 +123,17 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
           ))}
         </div>
       )}
-      <div className="row gap2" style={{ padding: '0 0 12px', paddingLeft: IND, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
-          onClick={() => onAccept && onAccept(a)}>
-          {acceptBusy ? 'Adding…' : 'Accept · create task'}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={rejectBusy}
-          onClick={() => onReject && onReject(a)}>Reject</Button>
-        <span className="faint" style={xs}>{a.worth === 'green' ? 'recommended' : 'review first'}</span>
-      </div>
+      {canEdit && (
+        <div className="row gap2" style={{ padding: '0 0 12px', paddingLeft: IND, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
+            onClick={() => onAccept && onAccept(a)}>
+            {acceptBusy ? 'Adding…' : 'Accept · create task'}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={rejectBusy}
+            onClick={() => onReject && onReject(a)}>Reject</Button>
+          <span className="faint" style={xs}>{a.worth === 'green' ? 'recommended' : 'review first'}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -230,7 +232,7 @@ function AlignChip({ sol, hyps }) {
   );
 }
 
-function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId }) {
+function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId, canEdit = true }) {
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   const effort = deriveEffort(sol);
@@ -306,7 +308,7 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
                 onAccept={onAccept} onReject={onReject}
                 acceptBusy={acceptBusySig === a.signal_id}
                 rejectBusy={attBusy === a.signal_id}
-                canAccept={canAccept} />
+                canAccept={canAccept} canEdit={canEdit} />
             ))}
             {atts.map((a) => (
               <RouteCard key={a.signal_id} a={a}
@@ -314,7 +316,7 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
                 onAccept={onAccept} onReject={onReject}
                 acceptBusy={acceptBusySig === a.signal_id}
                 rejectBusy={attBusy === a.signal_id}
-                canAccept={canAccept} />
+                canAccept={canAccept} canEdit={canEdit} />
             ))}
           </div>
         </div>
@@ -326,7 +328,7 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
   );
 }
 
-function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept }) {
+function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, canEdit = true }) {
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   return (
@@ -365,7 +367,7 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
                 onAccept={onAccept} onReject={onReject}
                 acceptBusy={acceptBusySig === a.signal_id}
                 rejectBusy={attBusy === a.signal_id}
-                canAccept={canAccept} />
+                canAccept={canAccept} canEdit={canEdit} />
             ))}
           </div>
         </div>
@@ -386,7 +388,7 @@ function anchoredHypothesis(initiative) {
 }
 
 function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
-  attBusy, busy, onMoveToAct, moveBusy, addBusyId }) {
+  attBusy, busy, onMoveToAct, moveBusy, addBusyId, canEdit = true }) {
   const atts = sol.attachments || [];
   const pend = pendingSignals || [];
   const tm = initiative?.tracking_metric;
@@ -480,7 +482,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelec
                       onReject={onDeleteAtt ? () => onDeleteAtt(a) : null}
                       acceptBusy={addBusySig === a.signal_id}
                       rejectBusy={attBusy === a.signal_id}
-                      canAccept={!!sol.is_current} />
+                      canAccept={!!sol.is_current} canEdit={canEdit} />
                   ))}
                 </div>
               </div>
@@ -497,7 +499,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelec
                       onReject={onDeleteAtt ? () => onDeleteAtt(a) : null}
                       acceptBusy={addBusySig === a.signal_id}
                       rejectBusy={attBusy === a.signal_id}
-                      canAccept={!!sol.is_current} />
+                      canAccept={!!sol.is_current} canEdit={canEdit} />
                   ))}
                 </div>
               ) : (
@@ -577,32 +579,34 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelec
               );
             })()}
           </div>
-          <div className="drail__card">
-            <span className="eyebrow">ACTIONS</span>
-            <div className="col gap2" style={{ marginTop: 8 }}>
-              {sol.is_current ? (
-                <Button variant="accent" pill iconRight="arrowR" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
-                  {moveBusy ? 'Working…' : 'Move to Act'}
-                </Button>
-              ) : (
-                <Button variant="primary" pill icon="target" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onSelect(sol)} disabled={busy}>
-                  {busy ? '…' : 'Make current'}
-                </Button>
-              )}
-              {sol.origin === 'signal' && (
-                <Button pill icon="trash" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onRemove(sol)} disabled={busy}>
-                  Remove from Decide
-                </Button>
-              )}
+          {canEdit && (
+            <div className="drail__card">
+              <span className="eyebrow">ACTIONS</span>
+              <div className="col gap2" style={{ marginTop: 8 }}>
+                {sol.is_current ? (
+                  <Button variant="accent" pill iconRight="arrowR" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onMoveToAct(sol)} disabled={moveBusy}>
+                    {moveBusy ? 'Working…' : 'Move to Act'}
+                  </Button>
+                ) : (
+                  <Button variant="primary" pill icon="target" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onSelect(sol)} disabled={busy}>
+                    {busy ? '…' : 'Make current'}
+                  </Button>
+                )}
+                {sol.origin === 'signal' && (
+                  <Button pill icon="trash" style={{ width: '100%', justifyContent: 'center' }} onClick={() => onRemove(sol)} disabled={busy}>
+                    Remove from Decide
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-export default function DecideView({ iid, initiative, onGoToAct }) {
+export default function DecideView({ iid, initiative, onGoToAct, canEdit = true }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [detailId, setDetailId] = useState(null);
@@ -770,6 +774,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
           onMoveToAct={handleMoveToAct}
           moveBusy={moveBusyId === detailSol.id}
           addBusyId={addBusyId}
+          canEdit={canEdit}
         />
       </div>
     );
@@ -816,7 +821,8 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
                   onToggleAlign={() => setOpenAlign((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
                   alignFilter={alignFilter}
                   onSetAlignFilter={setAlignFilter}
-                  anchoredId={anchoredId} />
+                  anchoredId={anchoredId}
+                  canEdit={canEdit} />
               ))}
             </div>
           ) : (
@@ -844,7 +850,7 @@ export default function DecideView({ iid, initiative, onGoToAct }) {
                     onReject={(a) => deleteAtt(s, a)}
                     acceptBusySig={addBusyId}
                     attBusy={attBusy}
-                    canAccept={!!s.is_current} />
+                    canAccept={!!s.is_current} canEdit={canEdit} />
                 ))}
               </div>
             </>
