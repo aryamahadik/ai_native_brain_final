@@ -73,7 +73,9 @@ const fmtDate = (iso) => {
   return d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
 };
 const fmtNum = (n) => (n == null ? '' : Number(n).toLocaleString());
-const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', manager: 'Manager', engineer: 'Engineer', viewer: 'Viewer', member: 'Member' };
+// No roles anymore — a person is either the workspace Owner (creator) or a Member whose exact
+// permissions the owner assigns. Any legacy role key falls back to 'Member'.
+const ROLE_LABEL = { owner: 'Owner', created: 'Owner' };
 
 function Row({ label, help, children, htmlFor, stack }) {
   return (
@@ -882,7 +884,7 @@ function InvitationsPane({ activeWorkspaceId, notify, onNavigate }) {
       <PaneHeader eyebrow="Workspace" title="Invitations" desc="Bring teammates into this workspace." />
       {code ? (
         <>
-          <Section title="Invite code" desc="Share this code. Anyone who joins with it becomes an Engineer — change their role anytime in Members & roles."
+          <Section title="Invite code" desc="Share this code. Anyone who joins gets basic access — tailor their exact permissions anytime in Members & permissions."
             footer={(
               <div className="row gap2">
                 <Button variant="ghost" icon="refresh" disabled={regenBusy} onClick={regen}>{regenBusy ? 'Generating…' : 'Regenerate code'}</Button>
@@ -898,7 +900,7 @@ function InvitationsPane({ activeWorkspaceId, notify, onNavigate }) {
             <ol className="col gap2" style={{ fontSize: 'var(--t-sm)', color: 'var(--text-2)', paddingLeft: 18 }}>
               <li>Send the invite code to your teammate.</li>
               <li>They sign up (or sign in) and choose <b className="strong">Join a workspace</b>.</li>
-              <li>They paste the code and land in this workspace as an Engineer.</li>
+              <li>They paste the code and land in this workspace as a member with basic access.</li>
             </ol>
           </Section>
         </>

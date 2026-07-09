@@ -113,17 +113,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
     setShowInvite(true);
     requestAnimationFrame(() => { emailRef.current?.focus(); });
   }
-  async function changeSeat(userId, seat_type) {
-    setBusyUser(userId);
-    try {
-      await teamApi.setSeatType(userId, seat_type);
-      await load();
-      // seat changes what AI perms are effective — refresh the app gate if it's the caller
-      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('atmos:iam-changed'));
-    }
-    catch (e) { setError(e.message); }
-    finally { setBusyUser(null); }
-  }
   async function removeMember(userId, name) {
     if (!(await confirmDialog(`${name} will lose access to this workspace until invited again.`, { title: `Remove ${name}?`, confirmLabel: 'Remove', danger: true }))) return;
     setBusyUser(userId);
@@ -175,7 +164,11 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   }
   async function changeSeat(userId, seat) {
     setSeatBusy(userId);
-    try { setData(await teamApi.setSeatType(userId, seat)); }
+    try {
+      setData(await teamApi.setSeatType(userId, seat));
+      // seat is the AI ceiling — a seat change alters effective AI perms; refresh the gate if it's the caller
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('atmos:iam-changed'));
+    }
     catch (err) { setError(err.message); }
     finally { setSeatBusy(null); }
   }
@@ -312,8 +305,8 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
           <div className="tm-tile__value">{memberCount}</div>
         </div>
         <div className="tm-tile tm-tile--accent">
-          <div className="tm-tile__label">Admins</div>
-          <div className="tm-tile__value">{adminCount}</div>
+          <div className="tm-tile__label">Max seats</div>
+          <div className="tm-tile__value">{maxCount}</div>
         </div>
         <div className="tm-tile">
           <div className="tm-tile__label">Pending invites</div>
@@ -465,10 +458,10 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                       <div className="tm-member__email">{m.email}</div>
                     </div>
                   </div>
-                  {/* SEAT — Max (AI) vs Power (no AI); the billing ceiling */}
+                  {/* SEAT — Max (AI) vs Power (no AI); the billing ceiling. OWNER-only to change (billing). */}
                   <div>
-                    {canManageTeam && !m.is_owner ? (
-                      <Select value={m.seat_type || 'chat'} onChange={(v) => changeSeat(m.user_id, v)} disabled={busyUser === m.user_id}
+                    {isOwner && !m.is_owner ? (
+                      <Select value={m.seat_type || 'chat'} onChange={(v) => changeSeat(m.user_id, v)} disabled={seatBusy === m.user_id}
                         aria-label="Seat" options={seatOptions} sm width="100%" />
                     ) : (
                       <span className="tm-role-chip">{m.seat_type === 'power' ? 'Power seat' : 'Max seat'}</span>

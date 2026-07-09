@@ -1207,12 +1207,15 @@ _SEAT_TYPES = ("chat", "power")
 
 @router.post("/api/team/members/{user_id}/seat-type")
 def set_member_seat_type(user_id: str, req: SeatTypeReq, ctx=Depends(deps.require_user)):
-    """Configure a member's seat: 'chat' (Max — full AI) or 'power' (no AI chat). Manager+ only."""
+    """Configure a member's seat: 'chat' (Max — full AI) or 'power' (no AI chat). OWNER-ONLY: the seat is
+    the billing/AI ceiling, so only the workspace owner (or a platform super-admin) can change it — a
+    non-owner delegate must not be able to self-upgrade to a Max seat and unlock AI the ceiling blocks."""
     ws_row = store.get_workspace_by_id(ctx.get("workspace_id"))
     if not ws_row:
         return _err(404, "Workspace not found.")
-    if not _can(ctx, ws_row, "manage_members"):
-        return _err(403, "You don't have permission to manage seats.")
+    from iam import core as _iam_core
+    if not (_iam_core.is_platform_admin(ctx.get("user")) or ws_row.get("owner_id") == ctx.get("user_id")):
+        return _err(403, "Only the workspace owner can change seats.")
     st = (req.seat_type or "").strip().lower()
     if st not in _SEAT_TYPES:
         return _err(400, "Invalid seat type.")

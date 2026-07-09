@@ -285,18 +285,23 @@ export default function App() {
     iamApi.me().then((d) => { if (live) setIam(d); }).catch(() => { if (live) setIam(null); });
     return () => { live = false; };
   }, [session?.user?.id, activeWorkspaceId]);
-  // Live-refresh the caller's OWN permission gate when an admin changes a role / per-user override
-  // (dispatched as 'atmos:iam-changed') so their nav + controls update without a reload.
+  // Live-refresh the caller's OWN permission gate when their permissions change: same-tab via the
+  // 'atmos:iam-changed' event (the owner just edited it), and cross-tab/cross-user on window FOCUS —
+  // so when the owner changes a member's permissions in another session, that member's nav + controls
+  // update the moment they return to the tab (no manual reload). The server is always the real gate.
   useEffect(() => {
     const h = () => refetchIam();
     window.addEventListener('atmos:iam-changed', h);
-    return () => window.removeEventListener('atmos:iam-changed', h);
+    window.addEventListener('focus', h);
+    return () => { window.removeEventListener('atmos:iam-changed', h); window.removeEventListener('focus', h); };
   }, [refetchIam]);
   const perms = new Set(iam?.permissions || []);
   const can = (p) => !iam || perms.has(p);   // ONE gate threaded into every section; fail-open while iam loads
-  // Every nav section is gated by the ONE view/use permission below. Disabling that permission (per-role
-  // or per-user) HIDES the section from the nav AND blocks its route. Baseline perms are granted by
-  // default → every section shows by default; an admin can switch any off. (chat also needs a Max seat.)
+  // Every nav section is gated by the ONE view/use permission below. Disabling that permission for a
+  // member HIDES the section from their nav AND blocks its route. Baseline-gated sections show by
+  // default (baseline is granted to every member); elevated-gated sections (integrations) are owner/
+  // granted-only by default, per the seat matrix. The owner can switch any of them on/off per person.
+  // (chat additionally needs a Max seat.)
   const SECTION_PERM = {
     chat: 'chat.use', dashboard: 'dashboard.view', tasks: 'mytasks.view_own', inbox: 'inbox.view_own',
     products: 'products.view', initiatives: 'initiative.view', launches: 'launch.view', livechat: 'livechat.use',
