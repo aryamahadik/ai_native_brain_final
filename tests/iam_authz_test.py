@@ -30,7 +30,7 @@ def main():
           set(A.DEFAULT_MEMBER_PERMS) == set(A.BASELINE) | set(A.AI_ACTIONS))
 
     # --- sanitize: unknown keys dropped; initiative.view backfilled from any initiative capability ---
-    check("sanitize drops unknown keys", A.sanitize(["data.view", "bogus", "x.y"]) == {"data.view"})
+    check("sanitize drops unknown keys (protected always kept)", A.sanitize(["data.view", "bogus", "x.y"]) == {"data.view", "settings.personal"})
     check("sanitize backfills initiative.view from an initiative capability",
           "initiative.view" in A.sanitize(["initiative.create", "data.view"]))
     check("sanitize does NOT add initiative.view when no initiative capability",
@@ -74,7 +74,8 @@ def main():
     _perm_rows[("jay", "w1")] = {"perms": ["dashboard.view", "products.edit", "chat.use"]}
     _seats[("jay", "w1")] = "chat"
     eff = A.effective_for_member("jay", "w1")
-    check("assigned set on Max = exactly that set", eff == {"dashboard.view", "products.edit", "chat.use"})
+    # settings.personal is PROTECTED — always present (own account + logout), so it joins the assigned set
+    check("assigned set on Max = that set + protected", eff == {"dashboard.view", "products.edit", "chat.use", "settings.personal"})
     check("member DENIED a section not in their set (dashboard yes, data no)",
           A.can_member("jay", "w1", "dashboard.view") and not A.can_member("jay", "w1", "data.view"))
     check("member GRANTED an elevated perm the owner turned on", A.can_member("jay", "w1", "products.edit"))
@@ -87,6 +88,11 @@ def main():
     _seats[("jay", "w1")] = "chat"
     check("owner can DROP a baseline right (dashboard hidden for this member)",
           not A.can_member("jay", "w1", "dashboard.view"))
+    # PROTECTED: personal settings (own account + logout) can NEVER be revoked, even if the owner tries
+    _perm_rows[("jay", "w1")] = {"perms": ["products.view"]}   # owner saved a set WITHOUT settings.personal
+    check("settings.personal is PROTECTED — always present (can't be locked out of own account/logout)",
+          A.can_member("jay", "w1", "settings.personal"))
+    check("PROTECTED survives an empty saved set", "settings.personal" in A.effective_preview([], "power"))
 
     # --- catalog integrity ---
     grouped = A.catalog_grouped()

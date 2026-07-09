@@ -83,6 +83,12 @@ _LABEL = {k: l for (k, _s, _t, l) in _CATALOG}
 _INITIATIVE_ACTIONS = frozenset({"initiative.create", "initiative.edit_own", "initiative.task_update",
                                  "initiative.edit_any", "initiative.measure_act"})
 
+# PROTECTED — a member's own-account rights that can NEVER be revoked (not even by the owner). Personal
+# settings is where a member manages their profile and SIGNS OUT, so it must always be reachable —
+# otherwise disabling it would trap the user with no way to leave. Kept in sanitize() so it's always
+# present in every stored/effective set; the editor shows these toggles locked-on.
+PROTECTED = frozenset({"settings.personal"})
+
 # The default permission set for a brand-new member the owner hasn't configured yet: the basic rights
 # PLUS AI (AI is kept only if they're on a Max seat — the seat ceiling strips it on a Power seat). So a
 # fresh Max member can chat out of the box; a fresh Power member gets basic rights only.
@@ -104,12 +110,13 @@ def apply_seat_ceiling(perms, seat):
 
 
 def sanitize(perms):
-    """Keep only known catalog keys. A member with ANY initiative capability also gets initiative.view
-    (you can't act on something you can't see) — the only implied-permission rule."""
+    """Keep only known catalog keys, then force the invariant rights: a member with ANY initiative
+    capability also gets initiative.view (you can't act on what you can't see), and the PROTECTED
+    own-account rights (personal settings + logout) are ALWAYS present — they can never be revoked."""
     s = {p for p in (perms or []) if p in _PERM_SET}
     if s & _INITIATIVE_ACTIONS:
         s = s | {"initiative.view"}
-    return s
+    return s | set(PROTECTED)
 
 
 # ── Per-workspace member lookups (lazy imports; owner-aware) ──────────────────
@@ -181,7 +188,7 @@ def catalog_grouped():
             g = {"section": s, "permissions": []}
             seen[s] = g
             out.append(g)
-        g["permissions"].append({"key": k, "label": lbl, "tier": t})
+        g["permissions"].append({"key": k, "label": lbl, "tier": t, "protected": k in PROTECTED})
     return out
 
 

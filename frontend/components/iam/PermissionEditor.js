@@ -61,14 +61,15 @@ export default function PermissionEditor() {
   }, [detail, draft]);
 
   const aiBlocked = (p) => p.tier === 'ai' && seat !== 'chat';
+  const locked = (p) => aiBlocked(p) || p.protected;   // AI on a Power seat, or an own-account right
   const toggle = (p) => {
-    if (isOwnerMember || aiBlocked(p)) return;
+    if (isOwnerMember || locked(p)) return;
     setDraft((d) => { const n = new Set(d); n.has(p.key) ? n.delete(p.key) : n.add(p.key); return n; });
     setSaved(false);
   };
   const setSection = (perms, on) => {
     if (isOwnerMember) return;
-    setDraft((d) => { const n = new Set(d); perms.forEach((p) => { if (!aiBlocked(p)) (on ? n.add(p.key) : n.delete(p.key)); }); return n; });
+    setDraft((d) => { const n = new Set(d); perms.forEach((p) => { if (!locked(p)) (on ? n.add(p.key) : n.delete(p.key)); }); return n; });
     setSaved(false);
   };
 
@@ -182,15 +183,17 @@ export default function PermissionEditor() {
                           <span className="pe-sec-count">{on}/{perms.length}</span>
                         </div>
                         {perms.map((p) => {
-                          const checked = draft?.has(p.key);
-                          const lock = aiBlocked(p);
+                          const checked = draft?.has(p.key) || p.protected;
+                          const lock = locked(p);
                           return (
-                            <label key={p.key} className={`pe-perm${checked ? ' is-on' : ''}${lock ? ' is-lock' : ''}`}>
+                            <label key={p.key} className={`pe-perm${checked ? ' is-on' : ''}${lock ? ' is-lock' : ''}`}
+                              title={p.protected ? 'Always available — a member can always reach their own account & sign out' : undefined}>
                               <input type="checkbox" checked={!!checked} disabled={lock} onChange={() => toggle(p)} />
                               <span className="pe-check" />
                               <span className="pe-perm-label">{p.label}
                                 {p.tier === 'ai' && <span className="pe-ai">⚡ Max seat</span>}
-                                {p.tier === 'baseline' && <span className="pe-base">default</span>}
+                                {p.protected && <span className="pe-base">always on</span>}
+                                {p.tier === 'baseline' && !p.protected && <span className="pe-base">default</span>}
                               </span>
                             </label>
                           );

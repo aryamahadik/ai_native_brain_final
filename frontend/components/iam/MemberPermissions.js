@@ -71,15 +71,17 @@ export default function MemberPermissions({ uid, name, onClose, onSaved }) {
                       </div>
                       {grp.permissions.map((p) => {
                         const isAI = p.tier === 'ai';
-                        const aiBlocked = isAI && m.seat !== 'chat';   // can't give AI to a Power seat
-                        const on = sel.has(p.key);
+                        const lock = (isAI && m.seat !== 'chat') || p.protected;   // AI on a Power seat, or an own-account right
+                        const on = sel.has(p.key) || p.protected;
                         return (
-                          <label key={p.key} className={`pe-perm${on ? ' is-on' : ''}${aiBlocked ? ' is-lock' : ''}`}>
-                            <input type="checkbox" checked={on} disabled={aiBlocked} onChange={() => toggle(p.key)} />
+                          <label key={p.key} className={`pe-perm${on ? ' is-on' : ''}${lock ? ' is-lock' : ''}`}
+                            title={p.protected ? 'Always available — a member can always reach their own account & sign out' : undefined}>
+                            <input type="checkbox" checked={on} disabled={lock} onChange={() => toggle(p.key)} />
                             <span className="pe-check" />
                             <span className="pe-perm-label">{p.label}
                               {isAI && <span className="pe-ai">⚡ Max seat</span>}
-                              {p.tier === 'baseline' && <span className="pe-base">default</span>}
+                              {p.protected && <span className="pe-base">always on</span>}
+                              {p.tier === 'baseline' && !p.protected && <span className="pe-base">default</span>}
                             </span>
                           </label>
                         );
