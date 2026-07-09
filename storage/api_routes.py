@@ -139,6 +139,32 @@ def _own_scope(request):
         return None
 
 
+def _refresh_uploader_avatars(rows):
+    """Overwrite each item's uploader (created_by) avatar + name with the LIVE value from atmos_auth —
+    the stored copy is a snapshot from upload time (it can be stale or empty), but the UI must show the
+    user's REAL current avatar (the same one shown everywhere else). Best-effort, batched by user id."""
+    try:
+        from auth import store as _astore
+        ids = {str((r.get("created_by") or {}).get("id") or "") for r in (rows or [])}
+        ids.discard("")
+        live = {}
+        for uid in ids:
+            u = _astore.get_user_by_id(uid)
+            if u:
+                live[uid] = {"avatar": u.get("avatar") or "", "name": u.get("name") or ""}
+        for r in (rows or []):
+            cb = r.get("created_by") or {}
+            lu = live.get(str(cb.get("id") or ""))
+            if lu:
+                if lu["avatar"]:
+                    cb["avatar"] = lu["avatar"]
+                if lu["name"]:
+                    cb["name"] = lu["name"]
+                r["created_by"] = cb
+    except Exception as e:                                       # noqa: BLE001
+        print("[storage] uploader avatar refresh skipped:", e)
+
+
 def register(app):
     @app.get("/api/storage")
     def storage_list(request: Request, folder_id: str = "", source: str = "", file_kind: str = "",
@@ -149,6 +175,7 @@ def register(app):
             folder_id=folder_id or None, source=source or None, file_kind=file_kind or None,
             starred=bool(starred), q=q or None, sort=sort, page=page, page_size=page_size,
             own_user_id=own, share_sources=(["initiative"] if own else None))   # initiative files are shared to all
+        _refresh_uploader_avatars(res.get("rows"))   # show each uploader's REAL, current avatar
         res["can_view_all"] = own is None
         return res
 

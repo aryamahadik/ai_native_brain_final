@@ -466,7 +466,11 @@
 .ptabs{ margin:16px 0 4px; }
 .ptabs .tab{ cursor:pointer; }
 .psettings{ display:grid; grid-template-columns:210px minmax(0,1fr); gap:30px; align-items:start; margin-top:22px; }
-.pset-nav{ display:flex; flex-direction:column; gap:3px; position:sticky; top:60px; }
+/* left nav is a self-contained sticky panel: it pins while the right column scrolls, and scrolls
+   internally if it's taller than the viewport. align-self:start + a bounded height give sticky the
+   room it needs inside the grid (without it the item stretches and can't pin). */
+.pset-nav{ display:flex; flex-direction:column; gap:3px; position:sticky; top:60px; align-self:start;
+  max-height:calc(var(--vh100) - 76px); overflow-y:auto; }
 .pset-nav__group{ font-size:var(--t-2xs); letter-spacing:.14em; text-transform:uppercase; color:var(--text-3); padding:14px 12px 7px; font-weight:600; }
 .pset-nav__group:first-child{ padding-top:2px; }
 .pset-item{ position:relative; display:flex; align-items:center; gap:11px; width:100%; text-align:left; padding:9px 13px; border:0; background:transparent; font:inherit; font-size:var(--t-sm); font-weight:500; color:var(--text-2); cursor:pointer; border-radius:10px; transition:background var(--d1), color var(--d1); }
