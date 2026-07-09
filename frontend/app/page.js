@@ -275,33 +275,54 @@ export default function App() {
   // Hides admin-only nav sections + in-page controls. Null while loading = hide nothing (fail-open,
   // no flicker); the backend is the real gate.
   const [iam, setIam] = useState(null);
+  const refetchIam = useCallback(() => {
+    if (!session?.user || !activeWorkspaceId) { setIam(null); return; }
+    iamApi.me().then((d) => setIam(d)).catch(() => {});
+  }, [session?.user?.id, activeWorkspaceId]);
   useEffect(() => {
     if (!session?.user || !activeWorkspaceId) { setIam(null); return; }
     let live = true;
     iamApi.me().then((d) => { if (live) setIam(d); }).catch(() => { if (live) setIam(null); });
     return () => { live = false; };
   }, [session?.user?.id, activeWorkspaceId]);
+  // Live-refresh the caller's OWN permission gate when an admin changes a role / per-user override
+  // (dispatched as 'atmos:iam-changed') so their nav + controls update without a reload.
+  useEffect(() => {
+    const h = () => refetchIam();
+    window.addEventListener('atmos:iam-changed', h);
+    return () => window.removeEventListener('atmos:iam-changed', h);
+  }, [refetchIam]);
   const perms = new Set(iam?.permissions || []);
   const can = (p) => !iam || perms.has(p);   // ONE gate threaded into every section; fail-open while iam loads
-  const NAV_PERM = { integrations: 'integrations.manage' };
-  const hiddenSections = [
-    ...(canChat ? [] : ['chat']),
-    ...Object.entries(NAV_PERM).filter(([, p]) => iam && !perms.has(p)).map(([id]) => id),
-  ];
+  // Every nav section is gated by the ONE view/use permission below. Disabling that permission (per-role
+  // or per-user) HIDES the section from the nav AND blocks its route. Baseline perms are granted by
+  // default → every section shows by default; an admin can switch any off. (chat also needs a Max seat.)
+  const SECTION_PERM = {
+    chat: 'chat.use', dashboard: 'dashboard.view', tasks: 'mytasks.view_own', inbox: 'inbox.view_own',
+    products: 'products.view', initiatives: 'initiative.view', launches: 'launch.view', livechat: 'livechat.use',
+    pages: 'pages.use', calendar: 'calendar.use', data: 'data.view', reports: 'reports.view',
+    team: 'team.view_members', activity: 'activity.view', integrations: 'integrations.manage',
+    storage: 'storage.view_own', billing: 'billing.view_own', settings: 'settings.personal', help: 'help.view',
+  };
+  // A section is blocked when the caller lacks its gate perm (only once iam has loaded — fail-open while
+  // loading so there is no flicker) OR, for chat, when the seat can't use AI.
+  const sectionBlocked = (id) => (!!iam && !!SECTION_PERM[id] && !perms.has(SECTION_PERM[id])) || (id === 'chat' && !canChat);
+  const hiddenSections = Object.keys(SECTION_PERM).filter(sectionBlocked);
   // Creating a workspace requires the account's OWN plan (billing off / bypass / a chosen plan).
   // A member with no plan can JOIN but never CREATE — so the create card is hidden for them.
   const bill = session?.billing || {};
   const canCreateWorkspace = !bill.enabled || !!bill.bypass || !!bill.plan;
 
-  // A power seat shouldn't land on the (now hidden) Chat section — bounce to Dashboard.
+  // Never sit on a section the caller can't access (stale deep-link / localStorage / a just-revoked
+  // permission) — bounce to the first section they CAN see (Dashboard preferred, Settings as the last
+  // resort since personal settings are always baseline).
   useEffect(() => {
-    if (!canChat && activeSection === 'chat') setActiveSection('dashboard');
-  }, [canChat, activeSection]);
-
-  // A non-admin shouldn't land on an admin-only section (stale deep-link / localStorage) — bounce away.
-  useEffect(() => {
-    if (iam && !(iam.permissions || []).includes('integrations.manage') && activeSection === 'integrations') setActiveSection('dashboard');
-  }, [iam, activeSection]);
+    if (!sectionBlocked(activeSection)) return;
+    const order = Object.keys(SECTION_PERM);
+    const fallback = !sectionBlocked('dashboard') ? 'dashboard' : (order.find((s) => !sectionBlocked(s)) || 'settings');
+    if (fallback !== activeSection) setActiveSection(fallback);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [iam, canChat, activeSection]);
 
   // Opening a calendar invite from the Inbox jumps to the Calendar section AND remembers which event to
   // open — CalendarPage may not be mounted yet, so we capture the id here and pass it down.
@@ -406,7 +427,7 @@ export default function App() {
   const SELF_LAYOUT = new Set(['products', 'initiatives', 'integrations', 'launches', 'help', 'pages']);
   const shell = (content) => {
     const self = SELF_LAYOUT.has(activeSection);
-    const onChat = activeSection === 'chat' && canChat;
+    const onChat = activeSection === 'chat' && canChat && can('chat.use');
     return (
       <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'} style={{ '--zoom': String(zoom) }}>
         <MasterPanel
@@ -443,7 +464,7 @@ export default function App() {
             />
           )}
           <div className="view" key={activeWorkspaceId || 'none'}>
-            {entered && canChat && (
+            {entered && canChat && can('chat.use') && (
               <div style={{ display: onChat ? 'contents' : 'none' }}>
                 <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
               </div>
@@ -476,7 +497,13 @@ export default function App() {
   // ── Built pages (only when a workspace is entered) ──
   let content = null;
   if (entered) {
-    if (activeSection === 'dashboard') content = (
+    // Generic route guard: a section the caller can't access renders a "no access" placeholder (the
+    // bounce effect also moves them away — this prevents the section from mounting during the bounce).
+    // chat is excluded here — its own no-seat placeholder + the persistent keep-alive handle it.
+    if (sectionBlocked(activeSection) && activeSection !== 'chat') content = (
+      <div className="view__pad"><p style={{ color: 'var(--text-2)', padding: 24 }}>You don’t have access to this section.</p></div>
+    );
+    else if (activeSection === 'dashboard') content = (
       <DashboardPage
         key={activeWorkspaceId}
         user={session?.user}
@@ -484,9 +511,7 @@ export default function App() {
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
       />
     );
-    else if (activeSection === 'integrations') content = (!iam || perms.has('integrations.manage'))
-      ? <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />
-      : <div className="view__pad"><p style={{ color: 'var(--text-2)', padding: 24 }}>Integrations is available to workspace admins only.</p></div>;
+    else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
     // Chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so a live
     // investigation / streaming turn keeps running and stays visible on return). Here `content` is
     // only the no-seat placeholder; when canChat, content stays null and the persistent chat shows.

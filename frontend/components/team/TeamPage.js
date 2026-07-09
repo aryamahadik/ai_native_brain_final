@@ -81,7 +81,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   const [q, setQ] = useState('');
   const [busyUser, setBusyUser] = useState(null);
   const [copied, setCopied] = useState(false);
-  const [savedRole, setSavedRole] = useState('');
   const [showInvite, setShowInvite] = useState(false); // consolidated invite modal
   // invite-by-email + seat config
   const [inviteEmail, setInviteEmail] = useState('');
@@ -124,7 +123,11 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   }
   async function changeRole(userId, role) {
     setBusyUser(userId);
-    try { setData(await teamApi.setMemberRole(userId, role)); }
+    try {
+      setData(await teamApi.setMemberRole(userId, role));
+      // if the changed member is the caller, their own nav/controls must update → refresh the app gate
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('atmos:iam-changed'));
+    }
     catch (e) { setError(e.message); }
     finally { setBusyUser(null); }
   }
@@ -134,16 +137,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
     try { setData(await teamApi.removeMember(userId)); }
     catch (e) { setError(e.message); }
     finally { setBusyUser(null); }
-  }
-  async function togglePerm(role, permKey, currentlyOn) {
-    const enabled = new Set(data.matrix[role] || []);
-    if (currentlyOn) enabled.delete(permKey); else enabled.add(permKey);
-    const perms = {};
-    (data.permissions || []).forEach((p) => { perms[p.key] = enabled.has(p.key); });
-    try {
-      setData(await teamApi.setRolePermissions(role, perms));
-      setSavedRole(role); setTimeout(() => setSavedRole(''), 1400);
-    } catch (e) { setError(e.message); }
   }
   function copyInvite() {
     try { navigator.clipboard.writeText(data.invite_code); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* ignore */ }
@@ -582,82 +575,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   // The members tab shows either the roster or, when the 'Pending invites' filter is picked, the invites view.
   const membersTabBody = filter === 'pending' ? pendingBody : membersBody;
 
-  // ── Roles & permissions tab body ──
-  const rolesBody = (
-    <>
-      <div className="block">
-        <div className="block__head"><span className="eyebrow">The {roleCount === 5 ? 'five' : roleCount} roles</span></div>
-        <div className="row gap3 wrap">
-          {(data.roles || []).map((r) => (
-            <div className="card card--pad col gap2" style={{ flex: '1 1 200px', minWidth: 180 }} key={r.key}>
-              <div className="row gap2" style={{ alignItems: 'center' }}>
-                <span className="dot" style={{ background: r.color || 'var(--text-3)' }} />
-                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{r.label}</span>
-                <span className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginLeft: 'auto' }}>{countByRole[r.key] || 0}</span>
-              </div>
-              <p className="faint" style={{ fontSize: 'var(--t-xs)', margin: 0 }}>{r.desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="block">
-        <div className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 14 }}>
-          {isOwner ? 'Toggle what each role can do. Changes apply to everyone with that role.' : 'What each role can do in this workspace. Only the owner can change these.'}
-        </div>
-        <div className="card" style={{ overflowX: 'auto' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: `minmax(180px,1fr) repeat(${(data.roles || []).length}, 120px)`, borderBottom: '1px solid var(--hairline)' }}>
-            <div className="faint" style={{ fontSize: 'var(--t-2xs)', textTransform: 'uppercase', letterSpacing: '.06em', padding: '11px 14px' }}>Permission</div>
-            {(data.roles || []).map((r) => (
-              <div className="col gap1 center" style={{ padding: '11px 6px', position: 'relative' }} key={r.key}>
-                <span className="dot" style={{ background: r.color || 'var(--text-3)' }} />
-                <span style={{ fontSize: 'var(--t-2xs)' }}>{r.label}</span>
-                {savedRole === r.key && <span className="faint" style={{ fontSize: 'var(--t-2xs)', color: 'var(--success)', position: 'absolute', top: 2, right: 4 }}>Saved</span>}
-              </div>
-            ))}
-          </div>
-          {groupPermissions(data.permissions).map((grp) => (
-            <div key={grp.group}>
-              <div className="eyebrow" style={{ padding: '10px 14px 4px' }}>{grp.group}</div>
-              {grp.items.map((perm) => (
-                <div style={{ display: 'grid', gridTemplateColumns: `minmax(180px,1fr) repeat(${(data.roles || []).length}, 120px)`, borderBottom: '1px solid var(--hairline)', alignItems: 'center' }} key={perm.key}>
-                  <div style={{ fontSize: 'var(--t-sm)', padding: '9px 14px' }}>{perm.label}</div>
-                  {(data.roles || []).map((r) => {
-                    const on = (data.matrix[r.key] || []).includes(perm.key);
-                    const locked = r.key === 'owner' || !isOwner;
-                    return (
-                      <div className="center" style={{ padding: '9px 6px' }} key={r.key}>
-                        <button
-                          type="button"
-                          className="btn btn--icon btn--sm"
-                          style={{
-                            background: on ? 'var(--accent-weak)' : 'transparent',
-                            borderColor: on ? 'var(--accent-line)' : 'var(--border)',
-                            color: on ? 'var(--accent)' : 'var(--text-3)',
-                            cursor: locked ? 'default' : 'pointer',
-                            opacity: locked && !on ? 0.5 : 1,
-                          }}
-                          disabled={locked}
-                          aria-pressed={on}
-                          title={locked ? (r.key === 'owner' ? 'Owner always has full access' : 'Only the owner can change this') : (on ? 'Allowed — click to revoke' : 'Click to allow')}
-                          onClick={() => !locked && togglePerm(r.key, perm.key, on)}
-                        >
-                          {on
-                            ? <Icon name="check" size={14} />
-                            : <span className="dot" />}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      </div>
-    </>
-  );
-
   // ── Consolidated invite modal — email · link · super invite ──
   const inviteModalNode = (canInvite && !membersLocked) ? (() => {
     const dirty = codeRole !== (data.default_role || 'engineer') || codeSeat !== (data.default_seat || 'chat');
@@ -777,7 +694,9 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   })() : null;
 
   const permModalNode = permMember ? (
-    <MemberPermissions uid={permMember.uid} name={permMember.name} onClose={() => setPermMember(null)} />
+    <MemberPermissions uid={permMember.uid} name={permMember.name}
+      onSaved={() => { load(); if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('atmos:iam-changed')); }}
+      onClose={() => setPermMember(null)} />
   ) : null;
 
   // ── Embedded (Settings) — no shell rail; a compact horizontal filter + the shared bodies ──
@@ -821,10 +740,3 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   );
 }
 
-function groupPermissions(perms) {
-  const order = ['Administration', 'Work', 'Data'];
-  const by = {};
-  (perms || []).forEach((p) => { (by[p.group] = by[p.group] || []).push(p); });
-  return order.filter((g) => by[g]).map((g) => ({ group: g, items: by[g] }))
-    .concat(Object.keys(by).filter((g) => !order.includes(g)).map((g) => ({ group: g, items: by[g] })));
-}

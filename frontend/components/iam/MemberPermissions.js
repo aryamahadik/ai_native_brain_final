@@ -1,9 +1,10 @@
 'use client';
 
 // MemberPermissions — per-user permission override (opened from the Team member list).
-// Shows the member's role + seat, then the ELEVATED capabilities as toggles: ones their ROLE already
-// grants show a "from role" tag; the Admin can grant extra or revoke role-given ones for THIS person.
-// Baseline rights + AI (by seat) are automatic and shown as a note, not toggles.
+// Shows the member's role + seat, then EVERY capability as a toggle seeded from their effective set:
+// baseline rights are ON by default (tagged "default") but CAN be switched off for this person to hide
+// that section from them; elevated ones their role grants show a "from role" tag. AI can't be enabled
+// on a Power seat. Unchecking a role/baseline perm becomes a per-user revoke; checking an extra one a grant.
 
 import { useState, useEffect } from 'react';
 import { iamApi } from '@/lib/iamApi';

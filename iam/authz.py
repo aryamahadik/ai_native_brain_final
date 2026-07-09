@@ -51,6 +51,7 @@ _CATALOG = [
     ("inbox.view_own",           "Inbox",        "baseline", "Your own inbox"),
     ("products.view",            "Products",     "baseline", "View product details"),
     ("products.edit",            "Products",     "elevated", "Edit products + New product"),
+    ("initiative.view",          "Initiatives",  "baseline", "View initiatives"),
     ("initiative.create",        "Initiatives",  "baseline", "Create initiatives"),
     ("initiative.edit_own",      "Initiatives",  "baseline", "Edit initiatives you own/report"),
     ("initiative.task_update",   "Initiatives",  "baseline", "Update your assigned task status"),
@@ -100,8 +101,11 @@ DEFAULT_ELEVATED = {
     # a non-admin default — integrations.manage, brain.run, team.manage, workspace.settings,
     # billing.manage, storage.view_all, products.edit, data.add_node, initiative.edit_any all stay
     # admin-only. Owner/Admin can still grant/revoke any of these per role or per user.
-    "manager": {"initiative.measure_act", "launch.take_reading", "reports.update", "livechat.manage_channels"},
-    "engineer": {"initiative.measure_act", "reports.update"},
+    # Per the seat matrix: a NON-admin member (any seat) gets BASELINE rights only — the admin grants
+    # elevated capabilities per role or per user. So manager/engineer/viewer default to NO elevated perms
+    # (they are just labels the admin customizes); owner/admin keep the full admin capability set above.
+    "manager": set(),
+    "engineer": set(),
     "viewer": set(),
 }
 

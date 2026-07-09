@@ -82,6 +82,8 @@ export default function PermissionEditor() {
     try {
       await iamApi.upsertRole(sel, [...draft], selMeta?.label);
       await load();
+      // a role's permissions changed — refresh the caller's own nav/controls if they hold that role
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('atmos:iam-changed'));
       setSaved(true); setTimeout(() => setSaved(false), 2200);
     } catch (e) { setErr(String(e.message || e)); }
     setBusy(false);

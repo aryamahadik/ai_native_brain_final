@@ -29,16 +29,9 @@ export default function TeamSubnav({
         active={tab === 'members'}
         onClick={() => onTab('members')}
       />
-      {!hideRoles && (
-        <SubItem
-          icon="settings"
-          label="Roles & permissions"
-          badge={roleCount}
-          badgeAccent={tab === 'roles'}
-          active={tab === 'roles'}
-          onClick={() => onTab('roles')}
-        />
-      )}
+      {/* Legacy "Roles & permissions" tab removed — roles & permissions are managed in
+          Settings → Roles & permissions (the IAM PermissionEditor). Per-user overrides live on
+          each member row's "Manage permissions" action. */}
 
       {tab === 'members' && (
         <>
