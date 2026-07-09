@@ -1,17 +1,16 @@
 'use client';
 
-// MemberPermissions — per-user permission override (opened from the Team member list).
-// Shows the member's role + seat, then EVERY capability as a toggle seeded from their effective set:
-// baseline rights are ON by default (tagged "default") but CAN be switched off for this person to hide
-// that section from them; elevated ones their role grants show a "from role" tag. AI can't be enabled
-// on a Power seat. Unchecking a role/baseline perm becomes a per-user revoke; checking an extra one a grant.
+// MemberPermissions — the per-user permission editor (opened from a Team member row).
+// NO roles: every capability is a toggle seeded from THIS member's assigned set. Baseline rights show a
+// "default" tag (on by default) but can be switched off to hide that section for this person; AI shows a
+// Max-seat tag and can't be enabled on a Power seat. Saving writes the member's FULL explicit set.
 
 import { useState, useEffect } from 'react';
 import { iamApi } from '@/lib/iamApi';
 
 export default function MemberPermissions({ uid, name, onClose, onSaved }) {
   const [m, setM] = useState(null);
-  const [sel, setSel] = useState(new Set());   // the member's effective ELEVATED set (editable)
+  const [sel, setSel] = useState(new Set());   // the member's assigned permission set (editable)
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -20,20 +19,19 @@ export default function MemberPermissions({ uid, name, onClose, onSaved }) {
     iamApi.member(uid).then((d) => {
       if (!live) return;
       setM(d);
-      setSel(new Set(d.effective || []));   // every permission the member effectively has (all tiers)
+      setSel(new Set(d.permissions || []));   // the assigned toggle states (owner → all)
     }).catch((e) => setErr(String(e.message || e)));
     return () => { live = false; };
   }, [uid]);
 
-  const roleSet = new Set(m?.role_perms || []);
-  const isAdminRole = m && (m.role === 'owner' || m.role === 'admin');
   const toggle = (k) => setSel((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const setSection = (keys, on) => setSel((s) => {
+    const n = new Set(s); keys.forEach((k) => (on ? n.add(k) : n.delete(k))); return n;
+  });
 
   const save = async () => {
-    const grants = [...sel].filter((k) => !roleSet.has(k));     // on beyond what the role gives
-    const revokes = [...roleSet].filter((k) => !sel.has(k));    // a role-given perm turned off for this person
     setBusy(true); setErr('');
-    try { await iamApi.setMemberPerms(uid, grants, revokes); onSaved?.(); onClose(); }
+    try { await iamApi.setMemberPerms(uid, [...sel]); onSaved?.(); onClose(); }
     catch (e) { setErr(String(e.message || e)); setBusy(false); }
   };
 
@@ -43,46 +41,52 @@ export default function MemberPermissions({ uid, name, onClose, onSaved }) {
         <header className="mp-head">
           <div>
             <div className="mp-title">Permissions · {name || 'member'}</div>
-            {m && <div className="mp-sub">Role <b>{m.role}</b> · <b>{m.seat === 'chat' ? 'Max seat' : 'Power seat'}</b></div>}
+            {m && <div className="mp-sub"><b>{m.seat === 'chat' ? 'Max seat' : 'Power seat'}</b> · turn any capability on or off for this person</div>}
           </div>
           <button className="mp-x" onClick={onClose}>×</button>
         </header>
 
         {!m && <div className="mp-body">{err ? `Couldn't load — ${err}` : 'Loading…'}</div>}
-        {m && m.is_owner && <div className="mp-body">The owner (workspace creator) has every permission and can't be overridden.</div>}
+        {m && m.is_owner && <div className="mp-body">The owner (workspace creator) has every permission and can't be changed.</div>}
 
         {m && !m.is_owner && (
           <>
             <div className="mp-body">
               <div className="pe-baseline" style={{ marginBottom: 12 }}>
-                <b>Automatic:</b> basic view/use rights for every member{m.seat === 'chat' ? ', plus AI (Max seat)' : ' — no AI on a Power seat'}.
-                Toggle the <b>elevated</b> capabilities below just for <b>{name}</b>. A <span className="mp-fromrole">from role</span> tag
-                means their role already grants it (turning it off revokes it for this person only).
+                Toggle exactly what <b>{name}</b> can do. <span className="pe-base">default</span> rights are on by
+                default — turn any off to hide that section from them. ⚡ AI works only on a Max seat
+                {m.seat === 'chat' ? '.' : ' — inert on this Power seat.'}
               </div>
               {err && <div className="pe-err">{err}</div>}
               <div className="mp-grid">
-                {(m.catalog || []).map((grp) => (
-                  <div key={grp.section} className="mp-sec">
-                    <div className="mp-sec-name">{grp.section}</div>
-                    {grp.permissions.map((p) => {
-                      const isAI = p.tier === 'ai';
-                      const aiBlocked = isAI && m.seat !== 'chat' && !isAdminRole;   // can't give AI to a Power seat
-                      const on = sel.has(p.key);
-                      const fromRole = roleSet.has(p.key);
-                      return (
-                        <label key={p.key} className={`pe-perm${on ? ' is-on' : ''}${aiBlocked ? ' is-lock' : ''}`}>
-                          <input type="checkbox" checked={on} disabled={aiBlocked} onChange={() => toggle(p.key)} />
-                          <span className="pe-check" />
-                          <span className="pe-perm-label">{p.label}
-                            {isAI && <span className="pe-ai">⚡ Max seat</span>}
-                            {p.tier === 'baseline' && <span className="pe-base">default</span>}
-                            {fromRole && <span className="mp-fromrole">from role</span>}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                ))}
+                {(m.catalog || []).map((grp) => {
+                  const keys = grp.permissions.map((p) => p.key);
+                  const allOn = keys.every((k) => sel.has(k));
+                  return (
+                    <div key={grp.section} className="mp-sec">
+                      <div className="mp-sec-name" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>{grp.section}</span>
+                        <button type="button" className="link" style={{ fontSize: '11px', fontWeight: 600 }}
+                          onClick={() => setSection(keys, !allOn)}>{allOn ? 'Disable all' : 'Enable all'}</button>
+                      </div>
+                      {grp.permissions.map((p) => {
+                        const isAI = p.tier === 'ai';
+                        const aiBlocked = isAI && m.seat !== 'chat';   // can't give AI to a Power seat
+                        const on = sel.has(p.key);
+                        return (
+                          <label key={p.key} className={`pe-perm${on ? ' is-on' : ''}${aiBlocked ? ' is-lock' : ''}`}>
+                            <input type="checkbox" checked={on} disabled={aiBlocked} onChange={() => toggle(p.key)} />
+                            <span className="pe-check" />
+                            <span className="pe-perm-label">{p.label}
+                              {isAI && <span className="pe-ai">⚡ Max seat</span>}
+                              {p.tier === 'baseline' && <span className="pe-base">default</span>}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
               </div>
             </div>
             <footer className="mp-foot">

@@ -1,12 +1,13 @@
-"""IAM HTTP API — the permission catalog, the caller's effective permissions, and the Admin's
-custom-role management. Thin: all decisions live in iam/authz.py; persistence in auth/store.py.
+"""IAM HTTP API — the permission catalog, the caller's own effective permissions, and the owner's
+PER-USER permission management. NO roles: the owner assigns each member an explicit permission set.
+Thin: all decisions live in iam/authz.py; persistence in auth/store.py.
 
 Routes:
-  GET    /api/iam/catalog          the permission catalog + seats + system roles (drives the editor)
-  GET    /api/iam/me               the caller's role + seat + EFFECTIVE permissions (for UI gating)
-  GET    /api/iam/roles            the full role→permissions matrix (system + custom)  [needs workspace.settings]
-  POST   /api/iam/roles            create/override a role's permissions (custom named or system)  [needs workspace.settings]
-  DELETE /api/iam/roles/{role}     delete a custom named role  [needs workspace.settings]
+  GET    /api/iam/catalog                    the permission catalog + seats (drives the editor)
+  GET    /api/iam/me                         the caller's seat + EFFECTIVE permissions (for UI gating)
+  GET    /api/iam/members                    every member + their assigned-permission count  [team.manage]
+  GET    /api/iam/members/{uid}              a member's seat + assigned set + effective set   [team.manage]
+  POST   /api/iam/members/{uid}/permissions  set a member's FULL explicit permission set      [team.manage]
 """
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -23,16 +24,8 @@ _SEATS = [
 ]
 
 
-class RoleUpsertReq(BaseModel):
-    role: str
-    label: str | None = None
-    permissions: list[str] = []
-    color: str | None = None
-
-
 class MemberPermsReq(BaseModel):
-    grants: list[str] = []
-    revokes: list[str] = []
+    permissions: list[str] = []   # the member's FULL explicit permission set (the owner's toggles)
 
 
 def _wid(ctx):
@@ -45,119 +38,101 @@ def _wid(ctx):
 @router.get("/api/iam/catalog")
 def iam_catalog(ctx=Depends(deps.require_user)):
     return {"sections": authz.catalog_grouped(), "seats": _SEATS,
-            "system_roles": authz.SYSTEM_ROLES, "assignable_roles": authz.ASSIGNABLE_ROLES,
-            "ai_actions": sorted(authz.AI_ACTIONS)}
+            "ai_actions": sorted(authz.AI_ACTIONS), "baseline": sorted(authz.BASELINE),
+            "total_perms": len(authz.PERMISSION_KEYS)}
 
 
 @router.get("/api/iam/me")
 def iam_me(ctx=Depends(deps.require_user)):
-    """The caller's role, seat, and effective permission set for the active workspace — the frontend
-    uses this to hide nav items / buttons the user can't use. The server is still the real gate."""
+    """The caller's seat + effective permission set for the active workspace — the frontend uses this to
+    hide nav items / buttons the user can't use. The server is still the real gate."""
     wid = ctx.get("workspace_id")
-    role, seat = (None, authz.SEAT_MAX)
+    seat = authz.SEAT_MAX
+    is_owner = False
     if wid:
-        role, seat = authz.member_role_seat(ctx["user_id"], wid)
-    nrole = authz.norm_role(role)
+        seat = authz.member_seat(ctx["user_id"], wid)
+        is_owner = authz.is_workspace_owner(ctx["user_id"], wid)
+    perms = sorted(authz.effective_for_ctx(ctx))
     return {
-        "role": nrole, "seat": authz.norm_seat(seat),
-        "permissions": sorted(authz.effective_for_ctx(ctx)),
-        "is_owner": nrole == "owner",
-        "is_admin": nrole in ("owner", "admin"),
-        "can_use_ai": authz.norm_seat(seat) == authz.SEAT_MAX or nrole in ("owner", "admin"),
+        "seat": authz.norm_seat(seat),
+        "permissions": perms,
+        "is_owner": is_owner,
+        "can_use_ai": ("chat.use" in perms),
     }
 
 
-@router.get("/api/iam/roles")
-def iam_roles(ctx=Depends(authz.require("workspace.settings"))):
-    wid = _wid(ctx)
-    custom = astore.get_role_permissions(wid) or {}
+def _require_manage(ctx):
+    """Managing another member's permissions requires team.manage (the owner always has it)."""
+    if "team.manage" not in authz.effective_for_ctx(ctx):
+        raise HTTPException(status_code=403, detail="forbidden: team.manage")
+
+
+def _member_summary(ws_row, mu, catalog_total):
+    m, u = mu["member"], mu["user"]
+    is_owner = bool(ws_row and u["id"] == ws_row.get("owner_id"))
+    seat = authz.member_seat(u["id"], ws_row["id"]) if ws_row else authz.SEAT_MAX
+    pset = authz.member_permission_set(u["id"], ws_row["id"]) if ws_row else set()
     return {
-        "matrix": authz.effective_matrix(custom),
-        "catalog": authz.catalog_grouped(),
-        "seats": _SEATS,
-        "system_roles": authz.SYSTEM_ROLES,
-        "custom_roles": astore.get_custom_roles(wid),
+        "user_id": u["id"], "name": u.get("name"), "email": u.get("email"),
+        "avatar": u.get("avatar"), "title": u.get("title") or "",
+        "seat": authz.norm_seat(seat), "is_owner": is_owner,
+        "perm_count": (catalog_total if is_owner else len(pset)),
     }
 
 
-@router.post("/api/iam/roles")
-def iam_upsert_role(req: RoleUpsertReq, ctx=Depends(authz.require("workspace.settings"))):
-    """Create a CUSTOM named role, or override a SYSTEM role's permissions. The owner role is
-    immutable. Permissions are sanitized to the known catalog; the seat ceiling is applied at
-    evaluation time (an AI permission in a role is inert for a Power-seat member)."""
+@router.get("/api/iam/members")
+def iam_members(ctx=Depends(deps.require_user)):
+    """Every member of the workspace + their assigned-permission count — the editor's left panel."""
+    _require_manage(ctx)
     wid = _wid(ctx)
-    role = authz.norm_role(req.role)
-    if role == "owner":
-        raise HTTPException(status_code=400, detail="The owner role is immutable.")
-    if not role or not role.replace("_", "").replace("-", "").isalnum():
-        raise HTTPException(status_code=400, detail="Invalid role key.")
-    # a role carries its FULL explicit permission set — the admin can toggle ANY permission, including
-    # turning OFF a baseline right. AI stays seat-gated at evaluation (never granted to a Power seat).
-    perms = sorted({p for p in (req.permissions or []) if p in authz._PERM_SET})
-    custom = astore.get_role_permissions(wid) or {}
-    custom[role] = perms
-    astore.set_role_permissions(wid, custom)
-    # record display metadata for a NEW custom role (system roles need none)
-    if role not in authz.SYSTEM_ROLES:
-        labels = astore.get_custom_roles(wid)
-        existing = next((r for r in labels if r.get("key") == role), None)
-        if existing:
-            if req.label:
-                existing["label"] = req.label
-            if req.color:
-                existing["color"] = req.color
-        else:
-            labels.append({"key": role, "label": (req.label or role.replace("_", " ").title()),
-                           "color": req.color or "#7a7a7a"})
-        astore.set_custom_roles(wid, labels)
-    return {"ok": True, "role": role, "permissions": sorted(authz.role_full(role, custom))}
-
-
-@router.delete("/api/iam/roles/{role}")
-def iam_delete_role(role: str, ctx=Depends(authz.require("workspace.settings"))):
-    wid = _wid(ctx)
-    role = authz.norm_role(role)
-    if role in authz.SYSTEM_ROLES:
-        raise HTTPException(status_code=400, detail="System roles can't be deleted (reset its permissions instead).")
-    custom = astore.get_role_permissions(wid) or {}
-    custom.pop(role, None)
-    astore.set_role_permissions(wid, custom)
-    astore.set_custom_roles(wid, [r for r in astore.get_custom_roles(wid) if r.get("key") != role])
-    # members still holding the deleted role fall back to the minimal (viewer) default automatically.
-    return {"ok": True}
+    ws_row = astore.get_workspace_by_id(wid)
+    total = len(authz.PERMISSION_KEYS)
+    members = [_member_summary(ws_row, mu, total) for mu in astore.list_members_with_users(wid)]
+    return {"members": members, "sections": authz.catalog_grouped(), "seats": _SEATS,
+            "total_perms": total, "my_user_id": ctx["user_id"]}
 
 
 @router.get("/api/iam/members/{uid}")
-def iam_member(uid: str, ctx=Depends(authz.require("team.manage"))):
-    """A member's role, seat, per-user override, and resulting EFFECTIVE permissions — powers the
-    per-user permission panel in the Team section."""
+def iam_member(uid: str, ctx=Depends(deps.require_user)):
+    """A member's seat + ASSIGNED permission set (the toggle states) + EFFECTIVE set (after the seat
+    ceiling) — powers the per-user permission editor."""
+    _require_manage(ctx)
     wid = _wid(ctx)
-    role, seat = authz.member_role_seat(uid, wid)
-    ov = astore.get_member_permissions(uid, wid)
-    custom = astore.get_role_permissions(wid) or {}
+    ws_row = astore.get_workspace_by_id(wid)
+    is_owner = bool(ws_row and uid == ws_row.get("owner_id"))
+    seat = authz.member_seat(uid, wid)
+    u = astore.get_user_by_id(uid) or {}
+    assigned = authz.member_permission_set(uid, wid)   # what the owner configured (owner → all)
     return {
-        "user_id": uid, "role": authz.norm_role(role), "seat": authz.norm_seat(seat),
-        "overrides": {"grants": ov.get("grants", []), "revokes": ov.get("revokes", [])},
-        "role_perms": authz.role_full_display(role, custom),
-        "effective": sorted(authz.effective(role, seat, custom, ov.get("grants"), ov.get("revokes"))),
+        "user_id": uid, "name": u.get("name"), "email": u.get("email"), "avatar": u.get("avatar"),
+        "seat": authz.norm_seat(seat), "is_owner": is_owner,
+        "permissions": sorted(assigned),                                   # toggle states
+        "effective": sorted(authz.effective_for_member(uid, wid)),         # after the seat ceiling
         "catalog": authz.catalog_grouped(),
-        "is_owner": authz.norm_role(role) == "owner",
+        "total_perms": len(authz.PERMISSION_KEYS),
     }
 
 
 @router.post("/api/iam/members/{uid}/permissions")
-def iam_set_member_perms(uid: str, req: MemberPermsReq, ctx=Depends(authz.require("team.manage"))):
-    """Set a SPECIFIC member's permission override (grants add elevated capabilities; revokes remove
-    any capability — the Admin's final word). AI can never be granted to a Power seat (seat ceiling)."""
+def iam_set_member_perms(uid: str, req: MemberPermsReq, ctx=Depends(deps.require_user)):
+    """Set a member's FULL explicit permission set (the owner's toggles). The owner's own permissions
+    can't be changed (they always have everything). AI perms only take effect on a Max seat (the seat
+    ceiling is applied at evaluation — an AI perm on a Power seat is inert)."""
+    _require_manage(ctx)
     wid = _wid(ctx)
-    role, seat = authz.member_role_seat(uid, wid)
-    if authz.norm_role(role) == "owner":
-        raise HTTPException(status_code=400, detail="The owner's permissions can't be overridden.")
-    grants = sorted({p for p in (req.grants or []) if p in authz._PERM_SET})     # turn any perm ON for this user
-    revokes = sorted({p for p in (req.revokes or []) if p in authz._PERM_SET})   # turn any perm OFF for this user
-    astore.set_member_permissions(uid, wid, grants, revokes)
-    custom = astore.get_role_permissions(wid) or {}
-    return {"ok": True, "effective": sorted(authz.effective(role, seat, custom, grants, revokes))}
+    ws_row = astore.get_workspace_by_id(wid)
+    if ws_row and uid == ws_row.get("owner_id"):
+        raise HTTPException(status_code=400, detail="The workspace owner always has every permission.")
+    # anti-escalation: a non-owner delegate can manage OTHER members but never edit their OWN permissions
+    if uid == ctx.get("user_id") and not authz.is_workspace_owner(ctx.get("user_id"), wid):
+        raise HTTPException(status_code=403, detail="You can't change your own permissions.")
+    if astore.get_membership(uid, wid) is None:
+        raise HTTPException(status_code=404, detail="That person isn't a member of this workspace.")
+    perms = sorted(authz.sanitize(req.permissions))
+    astore.set_member_permissions(uid, wid, perms)
+    return {"ok": True, "user_id": uid,
+            "permissions": perms,
+            "effective": sorted(authz.effective_for_member(uid, wid))}
 
 
 def register(app):

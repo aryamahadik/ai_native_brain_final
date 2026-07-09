@@ -1,4 +1,5 @@
-// IAM API client — permission catalog, the caller's effective permissions, and custom-role management.
+// IAM API client — permission catalog, the caller's effective permissions, and PER-USER permission
+// management (no roles: the owner assigns each member an explicit permission set).
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
 async function j(path, opts = {}) {
@@ -15,13 +16,11 @@ async function j(path, opts = {}) {
 export const iamApi = {
   catalog: () => j('/api/iam/catalog'),
   me: () => j('/api/iam/me'),
-  roles: () => j('/api/iam/roles'),
-  upsertRole: (role, permissions, label, color) =>
-    j('/api/iam/roles', { method: 'POST', body: JSON.stringify({ role, permissions, label, color }) }),
-  deleteRole: (role) => j(`/api/iam/roles/${encodeURIComponent(role)}`, { method: 'DELETE' }),
+  members: () => j('/api/iam/members'),
   member: (uid) => j(`/api/iam/members/${encodeURIComponent(uid)}`),
-  setMemberPerms: (uid, grants, revokes) =>
-    j(`/api/iam/members/${encodeURIComponent(uid)}/permissions`, { method: 'POST', body: JSON.stringify({ grants, revokes }) }),
+  // set a member's FULL explicit permission set (the owner's toggles)
+  setMemberPerms: (uid, permissions) =>
+    j(`/api/iam/members/${encodeURIComponent(uid)}/permissions`, { method: 'POST', body: JSON.stringify({ permissions }) }),
 };
 
 export default iamApi;

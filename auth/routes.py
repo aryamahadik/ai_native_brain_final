@@ -945,10 +945,8 @@ def _can(ctx, ws_row, perm):
         if ws_row.get("owner_id") == ctx.get("user_id"):
             return True
         wid = ws_row["id"]
-        role, seat = _authz.member_role_seat(ctx.get("user_id"), wid)
-        ov = _authz.member_overrides(ctx.get("user_id"), wid)
         new_perm = _OLD_TO_NEW_PERM.get(perm, perm)
-        return _authz.can(role, seat, new_perm, _authz.custom_perms(wid), ov.get("grants"), ov.get("revokes"))
+        return _authz.can_member(ctx.get("user_id"), wid, new_perm)   # per-user permission set
     except Exception:
         return False
 
@@ -1078,42 +1076,23 @@ def _assignable_role_ws(role, ws_row):
 def _team_payload(ctx):
     wid = ctx.get("workspace_id")
     ws_row = store.get_workspace_by_id(wid)
-    my = store.get_membership(ctx["user_id"], wid)
     is_owner = _is_ws_owner(ctx, ws_row)
-    custom = store.get_role_permissions(wid)
-    # admin-created CUSTOM named roles (IAM) — surfaced so the member role dropdown + badges show them
-    custom_role_defs = store.get_custom_roles(wid) or []
-    _custom_keys = {(cr.get("key") or "").strip().lower() for cr in custom_role_defs if (cr.get("key") or "").strip()}
-    def _disp(role):
-        """Display key: keep a valid workspace custom role, else normalize (member→engineer, unknown→viewer).
-        Local closure over _custom_keys so we don't re-query the store per member/invite."""
-        rl = (role or "").strip().lower()
-        return rl if (rl and rl in _custom_keys) else roles_mod.normalize_role(role)
-    my_role = "owner" if is_owner else _disp((my or {}).get("role") or "viewer")
-    _sys_keys = {rr["key"] for rr in roles_mod.ROLES}
-    _all_roles = list(roles_mod.ROLES) + [
-        {"key": (cr.get("key") or "").strip().lower(),
-         "label": cr.get("label") or (cr.get("key") or "").replace("_", " ").replace("-", " ").title(),
-         "color": cr.get("color") or "#7a7a7a", "rank": 10, "desc": "Custom role"}
-        for cr in custom_role_defs
-        if (cr.get("key") or "").strip() and (cr.get("key") or "").strip().lower() not in _sys_keys
-    ]
-    _assignable = list(roles_mod.ASSIGNABLE_ROLES) + [
-        r["key"] for r in _all_roles
-        if r["key"] not in roles_mod.ASSIGNABLE_ROLES and r["key"] != "owner"   # never offer owner in the dropdown
-    ]
+    from iam import authz as _authz
+    _total_perms = len(_authz.PERMISSION_KEYS)
+    # PER-USER model: no roles. Each member carries their assigned-permission count; the owner has all.
     members = []
     for mu in store.list_members_with_users(wid):
         m, u = mu["member"], mu["user"]
-        r = "owner" if (ws_row and u["id"] == ws_row.get("owner_id")) else _disp(m.get("role"))
+        m_owner = bool(ws_row and u["id"] == ws_row.get("owner_id"))
+        pcount = _total_perms if m_owner else len(_authz.member_permission_set(u["id"], wid))
         members.append({
             "user_id": u["id"], "name": u.get("name"), "email": u.get("email"),
             "avatar": u.get("avatar"), "title": u.get("title") or "", "bio": u.get("bio") or "",
-            "role": r, "tag": m.get("tag"), "joined_at": m.get("joined_at"),
+            "tag": m.get("tag"), "joined_at": m.get("joined_at"),
             "seat_type": (m.get("seat_type") or "chat"),   # 'chat' (Max) | 'power'
-            "is_owner": r == "owner", "is_me": u["id"] == ctx["user_id"],
+            "is_owner": m_owner, "is_me": u["id"] == ctx["user_id"],
+            "perm_count": pcount, "total_perms": _total_perms,
         })
-    from iam import authz as _authz
     _eff = _authz.effective_for_ctx(ctx)
     can_manage = "team.manage" in _eff          # members-only shape for a non-admin (plan/seats hidden below)
     can_manage_billing = "billing.manage" in _eff
@@ -1139,7 +1118,6 @@ def _team_payload(ctx):
     if can_manage and wid:
         for inv in store.list_invitations(wid):
             invites.append({"id": inv.get("id"), "email": inv.get("email"),
-                            "role": _disp(inv.get("role")),
                             "seat_type": inv.get("seat_type") or "chat",
                             "created_at": inv.get("created_at")})
 
@@ -1148,22 +1126,16 @@ def _team_payload(ctx):
                       if ws_row else None),
         "members": members,
         "invitations": invites,
-        "roles": _all_roles,
-        "permissions": roles_mod.PERMISSIONS,
-        "matrix": roles_mod.effective_matrix(custom),
-        "assignable_roles": _assignable,
         "seat_types": [{"key": "chat", "label": "Max seat", "desc": "Full AI chat + investigations"},
                        {"key": "power", "label": "Power seat", "desc": "Data & dashboards, no AI chat"}],
         # Plan name + seat budget are management info — a plain seat member never sees them.
         "plan": (plan_info if can_manage else None),
         "seats": (seats if can_manage else None),
-        "my_role": my_role,
         "is_owner": is_owner,
         "can_manage_members": can_manage,
         "can_manage_billing": can_manage_billing,
         "invite_code": ws_row.get("invite_code") if (can_manage and ws_row) else None,
         "default_seat": ((ws_row.get("default_seat") or "chat") if ws_row else "chat"),  # seat for code-joiners
-        "default_role": ((_disp(ws_row.get("default_role")) if ws_row and ws_row.get("default_role") else "engineer")),
         "org_domain": (_org_domain(ws_row.get("owner_id")) if ws_row else None),  # None = code is email-invite-only
         "open_invite": (bool(ws_row.get("open_invite")) if ws_row else False),     # super invite: any email may join
         "plan_allows_members": (_plan_allows_members(ws_row.get("owner_id"))[0] if ws_row else False),

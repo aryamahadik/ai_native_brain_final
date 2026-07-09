@@ -1,30 +1,28 @@
 """iam/authz.py — the tenant-isolation authorization CORE (see TENANT_ISOLATION_PLAN.md).
 
-THREE tiers of permission (this is the model — matches the product's seat/role design):
+PER-USER permissions (NO roles). Each member of a workspace holds an explicit permission set that the
+workspace OWNER assigns directly — there is no owner/admin/manager/engineer/viewer role layer. Three
+tiers describe what a permission IS, not who gets it:
 
-  • BASELINE  — every member gets these automatically (view/use most sections, create own initiatives,
-                own tasks/inbox, live chat, pages, calendar, data browse, reports/launches view, help).
-                NOT toggleable — they're the "basic rights" a Power/Max seat has by default.
-  • AI        — chat.use + investigation.run. A SEAT capability: a Max seat gets them automatically, a
-                Power seat NEVER (and no role/override can buy it back). The hard billing ceiling.
-  • ELEVATED  — the admin/manage capabilities (edit products, integrations, run brain, manage team,
-                storage-all, workspace settings, billing, edit-any-initiative, …). Owner gets all;
-                Admin gets all except billing. The Admin GRANTS these to others — to many people via a
-                ROLE, or to one person via a per-user override.
+  • BASELINE  — basic view/use rights. A brand-new member starts with these ON; the owner can toggle any
+                OFF for a specific person (which hides that section from them in the UI).
+  • AI        — chat.use + investigation.run. A SEAT capability: only a Max seat can hold them; a Power
+                seat NEVER (the hard billing ceiling — no per-user grant can buy it back).
+  • ELEVATED  — the manage/admin capabilities (edit products, integrations, run brain, manage team,
+                storage-all, workspace settings, billing, edit-any-initiative, …). OFF by default; the
+                owner turns them on per person.
 
-    effective(user) = BASELINE
-                      ∪ (owner→all / admin→all−billing / else role's elevated grants)
-                      ∪ per_user_grants − per_user_revokes
-                      then AI added iff Max seat (or admin), and stripped for a Power seat.
+    effective(member) = the owner-assigned permission set (default = BASELINE if never configured),
+                        then AI is stripped unless the member is on a Max seat.
 
-Admin = the workspace creator = owner: always Max seat, every permission. Pure + side-effect-free;
-the thin HTTP guard `require(perm)` is at the bottom.
+The OWNER (workspace creator) always holds every permission and can never be locked out. A platform
+super-admin holds everything everywhere. Pure + side-effect-free; the thin HTTP guard `require(perm)`
+is at the bottom.
 """
 
 # ── Seats (the billing ceiling) ──────────────────────────────────────────────
 SEAT_MAX = "chat"      # "Max seat" — full AI
 SEAT_POWER = "power"   # data only, NO AI
-_ADMIN_ROLES = ("owner", "admin")
 
 
 def norm_seat(seat):
@@ -32,13 +30,6 @@ def norm_seat(seat):
     if s == "power":
         return SEAT_POWER
     return SEAT_MAX      # unset / 'chat' / 'max' → Max (matches the app default; only a Power seat restricts)
-
-
-def norm_role(role):
-    r = str(role or "").strip().lower()
-    if r == "member":
-        return "engineer"
-    return r or "viewer"
 
 
 # ── The permission catalog (tiered) ──────────────────────────────────────────
@@ -68,7 +59,7 @@ _CATALOG = [
     ("reports.view",             "Reports",      "baseline", "View reports"),
     ("reports.update",           "Reports",      "elevated", "Update any report"),
     ("team.view_members",        "Team",         "baseline", "See the member list"),
-    ("team.manage",              "Team",         "elevated", "Invite / remove / seat / role"),
+    ("team.manage",              "Team",         "elevated", "Invite / remove / seat / permissions"),
     ("activity.view",            "Activity",     "baseline", "See public workspace activity"),
     ("integrations.manage",      "Integrations", "elevated", "Connect / sync / disconnect / purge"),
     ("brain.run",                "Integrations", "elevated", "Run the AI Brain manually"),
@@ -76,7 +67,7 @@ _CATALOG = [
     ("storage.view_own",         "Storage",      "baseline", "See your own upload usage"),
     ("billing.view_own",         "Billing",      "baseline", "See your own seat"),
     ("billing.manage",           "Billing",      "elevated", "Manage plan / payment"),
-    ("workspace.settings",       "Settings",     "elevated", "Workspace settings / roles / invites"),
+    ("workspace.settings",       "Settings",     "elevated", "Workspace settings / members / invites"),
     ("settings.personal",        "Settings",     "baseline", "Your own personal settings"),
     ("help.view",                "Help",         "baseline", "Help & docs"),
 ]
@@ -88,32 +79,17 @@ AI_ACTIONS = frozenset(k for (k, _s, t, _l) in _CATALOG if t == "ai")
 ELEVATED = frozenset(k for (k, _s, t, _l) in _CATALOG if t == "elevated")
 _TIER = {k: t for (k, _s, t, _l) in _CATALOG}
 _LABEL = {k: l for (k, _s, _t, l) in _CATALOG}
-# any initiative capability implies being able to VIEW initiatives (see role_full's initiative.view backfill)
+# any initiative capability implies being able to VIEW initiatives (kept in sanitize())
 _INITIATIVE_ACTIONS = frozenset({"initiative.create", "initiative.edit_own", "initiative.task_update",
                                  "initiative.edit_any", "initiative.measure_act"})
 
-SYSTEM_ROLES = ["owner", "admin", "manager", "engineer", "viewer"]
-ASSIGNABLE_ROLES = ["admin", "manager", "engineer", "viewer"]
-
-# Default ELEVATED grants per role. owner=all elevated; admin=all−billing; other system roles get NONE
-# by default (baseline only) — a regular member has basic rights until the Admin grants more.
-DEFAULT_ELEVATED = {
-    "owner": set(ELEVATED),
-    "admin": set(ELEVATED) - {"billing.manage"},
-    # Cautious, least-privilege defaults. NO workspace-admin / destructive / infra permission is ever
-    # a non-admin default — integrations.manage, brain.run, team.manage, workspace.settings,
-    # billing.manage, storage.view_all, products.edit, data.add_node, initiative.edit_any all stay
-    # admin-only. Owner/Admin can still grant/revoke any of these per role or per user.
-    # Per the seat matrix: a NON-admin member (any seat) gets BASELINE rights only — the admin grants
-    # elevated capabilities per role or per user. So manager/engineer/viewer default to NO elevated perms
-    # (they are just labels the admin customizes); owner/admin keep the full admin capability set above.
-    "manager": set(),
-    "engineer": set(),
-    "viewer": set(),
-}
+# The default permission set for a brand-new member the owner hasn't configured yet: the basic rights
+# PLUS AI (AI is kept only if they're on a Max seat — the seat ceiling strips it on a Power seat). So a
+# fresh Max member can chat out of the box; a fresh Power member gets basic rights only.
+DEFAULT_MEMBER_PERMS = frozenset(BASELINE | AI_ACTIONS)
 
 
-# ── Core primitives ──────────────────────────────────────────────────────────
+# ── Core primitives (pure) ────────────────────────────────────────────────────
 def seat_allows(seat, perm):
     """The billing ceiling: a Power seat can never hold an AI permission; a Max seat allows everything."""
     if perm in AI_ACTIONS:
@@ -121,67 +97,83 @@ def seat_allows(seat, perm):
     return True
 
 
-def role_elevated(role, custom=None):
-    """The ELEVATED permissions a role grants (baseline + AI are handled separately). owner/admin are
-    fixed; every other system OR custom role reads from the workspace's `custom` map (default = none)."""
-    role = norm_role(role)
-    if role == "owner":
-        return set(ELEVATED)
-    if role == "admin" and not (custom or {}).get("admin"):
-        return set(ELEVATED) - {"billing.manage"}
-    custom = custom or {}
-    if isinstance(custom.get(role), list):
-        return {p for p in custom[role] if p in ELEVATED}
-    return set(DEFAULT_ELEVATED.get(role, set()))
-
-
-def role_full(role, custom=None):
-    """A role's FULL explicit permission set (baseline + elevated + AI). Admin/Owner can fully
-    customize this per role — INCLUDING turning OFF baseline rights. When a role has no saved custom
-    set, the default is baseline + the role's default elevated + AI (AI is seat-stripped in effective).
-    owner is immutable = everything."""
-    role = norm_role(role)
-    if role == "owner":
-        return set(PERMISSION_KEYS)
-    custom = custom or {}
-    raw = custom.get(role)
-    if isinstance(raw, list):
-        sanitized = {p for p in raw if p in _PERM_SET}
-        # Use the saved set when it carries valid new-model keys, OR was genuinely emptied by the admin
-        # (raw == []). A NON-empty list with ZERO valid keys is STALE old-format data (the pre-IAM
-        # 9-permission system used different keys) → ignore it and fall back to the role's defaults.
-        if sanitized or not raw:
-            # A role that can DO anything with initiatives must also VIEW them. initiative.view is a newer
-            # baseline key; role sets saved before it existed omit it → re-add it here (so the Initiatives
-            # section isn't hidden for those roles) WITHOUT re-adding any other intentionally-dropped baseline.
-            if sanitized & _INITIATIVE_ACTIONS:
-                sanitized = sanitized | {"initiative.view"}
-            return sanitized
-    return set(BASELINE) | set(DEFAULT_ELEVATED.get(role, set())) | set(AI_ACTIONS)
-
-
-def effective(role, seat, custom=None, grants=None, revokes=None):
-    """THE core: a member's actual permission set = the role's full set ∪ per-user grants − revokes,
-    then the seat ceiling strips AI for a Power seat. owner/admin are always a Max seat."""
-    role = norm_role(role)
-    if role == "owner":
-        return set(PERMISSION_KEYS)                       # the creator is immutable — always everything
-    perms = role_full(role, custom)
-    perms |= {p for p in (grants or []) if p in _PERM_SET}   # per-user grants (admin turns something ON)
-    perms -= set(revokes or [])                             # per-user revokes (admin turns something OFF)
-    is_max = norm_seat(seat) == SEAT_MAX or role in _ADMIN_ROLES
-    # hard ceiling: AI exists only on a Max seat and can NEVER be granted to a Power seat.
+def apply_seat_ceiling(perms, seat):
+    """Strip AI permissions unless the seat is a Max seat (the hard billing ceiling)."""
+    is_max = norm_seat(seat) == SEAT_MAX
     return {p for p in perms if (p not in AI_ACTIONS) or is_max}
 
 
-def can(role, seat, perm, custom=None, grants=None, revokes=None):
-    return perm in effective(role, seat, custom, grants, revokes)
+def sanitize(perms):
+    """Keep only known catalog keys. A member with ANY initiative capability also gets initiative.view
+    (you can't act on something you can't see) — the only implied-permission rule."""
+    s = {p for p in (perms or []) if p in _PERM_SET}
+    if s & _INITIATIVE_ACTIONS:
+        s = s | {"initiative.view"}
+    return s
 
 
-# ── UI catalog + role matrix ─────────────────────────────────────────────────
+# ── Per-workspace member lookups (lazy imports; owner-aware) ──────────────────
+def is_workspace_owner(user_id, workspace_id):
+    """The workspace CREATOR (owner_id) — always holds every permission, can never be locked out."""
+    try:
+        from auth import store as _astore
+        ws = _astore.get_workspace_by_id(workspace_id) or {}
+        return bool(user_id) and str(ws.get("owner_id") or "") == str(user_id)
+    except Exception:
+        return False
+
+
+def member_seat(user_id, workspace_id):
+    """'chat' (Max) | 'power'. Unset → Max (the app default; only a Power seat restricts AI)."""
+    try:
+        from billing import store as _bstore
+        return _bstore.get_seat_type(user_id, workspace_id) or SEAT_MAX
+    except Exception:
+        return SEAT_MAX
+
+
+def _member_perm_record(user_id, workspace_id):
+    try:
+        from auth import store as _astore
+        return _astore.get_member_permissions(user_id, workspace_id) or {}
+    except Exception:
+        return {}
+
+
+def member_permission_set(user_id, workspace_id):
+    """The explicit permission set the OWNER assigned this member. Owner = everything. A member the owner
+    has never configured defaults to the basic (baseline) rights; the owner toggles from there (including
+    turning basic rights OFF to hide a section for that person)."""
+    if is_workspace_owner(user_id, workspace_id):
+        return set(PERMISSION_KEYS)
+    rec = _member_perm_record(user_id, workspace_id)
+    raw = rec.get("perms") if isinstance(rec, dict) else None
+    if isinstance(raw, list):
+        return sanitize(raw)                # exactly what the owner configured (may drop baseline rights)
+    return set(DEFAULT_MEMBER_PERMS)        # never configured → basic rights on
+
+
+def effective_for_member(user_id, workspace_id):
+    """A member's ACTUAL permission set for gating + guards: their assigned set under the seat ceiling.
+    Owner (creator) = everything."""
+    if is_workspace_owner(user_id, workspace_id):
+        return set(PERMISSION_KEYS)
+    return apply_seat_ceiling(member_permission_set(user_id, workspace_id), member_seat(user_id, workspace_id))
+
+
+def effective_preview(perms, seat):
+    """Preview an explicit toggle set under the seat ceiling — the editor's 'effective' display."""
+    return apply_seat_ceiling(sanitize(perms), seat)
+
+
+def can_member(user_id, workspace_id, perm):
+    return perm in effective_for_member(user_id, workspace_id)
+
+
+# ── UI catalog ───────────────────────────────────────────────────────────────
 def catalog_grouped():
-    """Grouped by section, EACH permission carrying its tier — the editor shows `elevated` as toggles,
-    lists `baseline` as always-included, and marks `ai` as seat-controlled."""
+    """Grouped by section, EACH permission carrying its tier — the editor renders every permission as a
+    toggle; `baseline` shows a `default` tag (on by default), `ai` shows a Max-seat tag."""
     out, seen = [], {}
     for (k, s, t, lbl) in _CATALOG:
         g = seen.get(s)
@@ -193,61 +185,10 @@ def catalog_grouped():
     return out
 
 
-def role_full_display(role, custom=None):
-    """The role's FULL permission set — what the editor loads as this role's toggle states."""
-    return sorted(role_full(role, custom))
-
-
-def effective_matrix(custom=None):
-    """role → sorted FULL permission set (for the editor + roles overview). Includes custom roles."""
-    custom = custom or {}
-    roles = list(SYSTEM_ROLES) + [r for r in custom if r not in SYSTEM_ROLES]
-    return {r: role_full_display(r, custom) for r in roles}
-
-
 # ── HTTP adapter (thin; lazy imports) ────────────────────────────────────────
 def _prod():
     import os
     return os.environ.get("ATMOS_ENV", "").strip().lower() in ("production", "prod")
-
-
-def member_role_seat(user_id, workspace_id):
-    """(role, seat) for a member. The workspace CREATOR (owner_id) is ALWAYS resolved as owner so a
-    guard can never lock the creator out."""
-    role, seat = None, SEAT_MAX
-    try:
-        from auth import store as _astore
-        ws = _astore.get_workspace_by_id(workspace_id) or {}
-        if user_id and str(ws.get("owner_id") or "") == str(user_id):
-            role = "owner"
-        else:
-            m = _astore.get_membership(user_id, workspace_id) or {}
-            role = m.get("role")
-    except Exception:
-        pass
-    try:
-        from billing import store as _bstore
-        seat = _bstore.get_seat_type(user_id, workspace_id) or SEAT_MAX
-    except Exception:
-        pass
-    return role, seat
-
-
-def custom_perms(workspace_id):
-    try:
-        from auth import store as _astore
-        return _astore.get_role_permissions(workspace_id) or {}
-    except Exception:
-        return {}
-
-
-def member_overrides(user_id, workspace_id):
-    """Per-user permission override: {grants:[...], revokes:[...]}. Empty when none set."""
-    try:
-        from auth import store as _astore
-        return _astore.get_member_permissions(user_id, workspace_id) or {}
-    except Exception:
-        return {}
 
 
 def effective_for_ctx(ctx):
@@ -259,15 +200,13 @@ def effective_for_ctx(ctx):
     wid = (ctx or {}).get("workspace_id")
     if not wid:
         return set()
-    role, seat = member_role_seat(ctx.get("user_id"), wid)
-    ov = member_overrides(ctx.get("user_id"), wid)
-    return effective(role, seat, custom_perms(wid), ov.get("grants"), ov.get("revokes"))
+    return effective_for_member(ctx.get("user_id"), wid)
 
 
 def require(perm):
     """FastAPI dependency: 401 if unauthenticated, 403 unless the caller holds `perm`. Platform
-    super-admins pass. Fail-closed in production when there's no workspace; fail-open in dev so the
-    single-user prototype is unchanged until enforcement is fully rolled out."""
+    super-admins + the workspace owner pass. Fail-closed in production when there's no workspace;
+    fail-open in dev so the single-user prototype is unchanged until enforcement is fully rolled out."""
     from fastapi import Request, HTTPException
 
     def _dep(request: Request):
@@ -281,9 +220,7 @@ def require(perm):
             if _prod():
                 raise HTTPException(status_code=403, detail=f"forbidden: {perm} (no workspace)")
             return ctx
-        role, seat = member_role_seat(ctx.get("user_id"), wid)
-        ov = member_overrides(ctx.get("user_id"), wid)
-        if not can(role, seat, perm, custom_perms(wid), ov.get("grants"), ov.get("revokes")):
+        if not can_member(ctx.get("user_id"), wid, perm):
             raise HTTPException(status_code=403, detail=f"forbidden: {perm}")
         return ctx
 

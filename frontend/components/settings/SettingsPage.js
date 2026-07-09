@@ -54,7 +54,7 @@ const NAV = [
   { group: 'Workspace', items: [
     { id: 'workspace',     label: 'General',           icon: 'grid' },
     { id: 'members',       label: 'Members & roles',   icon: 'users' },
-    { id: 'permissions',   label: 'Roles & permissions', icon: 'settings' },
+    { id: 'permissions',   label: 'Members & permissions', icon: 'settings' },
     { id: 'workflows',     label: 'Workflows',         icon: 'layers' },
     { id: 'invitations',   label: 'Invitations',       icon: 'link' },
     { id: 'billing',       label: 'Plan & usage',      icon: 'card' },
@@ -127,7 +127,7 @@ export default function SettingsPage({
   // Gate the WORKSPACE admin panes by permission — a non-admin sees ONLY personal panes. This is what
   // stops a Viewer from opening Members & roles / Roles & permissions / Workflows / Invitations.
   const PANE_PERM = {
-    workspace: 'workspace.settings', members: 'team.manage', permissions: 'workspace.settings',
+    workspace: 'workspace.settings', members: 'team.manage', permissions: 'team.manage',
     workflows: 'workspace.settings', invitations: 'team.manage',
   };
   const visibleNav = NAV
@@ -218,8 +218,8 @@ export default function SettingsPage({
             )}
             {cat === 'permissions' && (
               <div className="col gap4">
-                <PaneHeader eyebrow="Workspace" title="Roles & permissions"
-                  desc="Create custom roles and choose exactly what each role can do. ⚡ AI permissions require a Max seat — the seat is a hard ceiling a role can't override." />
+                <PaneHeader eyebrow="Workspace" title="Members & permissions"
+                  desc="Pick a member and choose exactly what they can do — every permission is a toggle. ⚡ AI permissions require a Max seat (a hard ceiling no permission can override). The owner always has full access." />
                 <PermissionEditor />
               </div>
             )}

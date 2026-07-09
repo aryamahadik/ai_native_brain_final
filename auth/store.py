@@ -526,8 +526,9 @@ def set_member_role(user_id, workspace_id, role):
 
 
 def get_member_permissions(user_id, workspace_id):
-    """Per-user permission OVERRIDE for a member: {grants:[...], revokes:[...]} — the Admin's
-    individual tweaks on top of the member's role. {} when none. Schemaless membership column."""
+    """The member's stored permission record: {perms:[...]} — the EXPLICIT permission set the workspace
+    owner assigned this person (no roles). {} when never configured (→ the member gets the basic
+    defaults). Schemaless membership column."""
     import json
     m = get_membership(user_id, workspace_id) or {}
     raw = m.get("permissions")
@@ -540,10 +541,11 @@ def get_member_permissions(user_id, workspace_id):
         return {}
 
 
-def set_member_permissions(user_id, workspace_id, grants, revokes):
+def set_member_permissions(user_id, workspace_id, perms):
+    """Store the member's FULL explicit permission set (the owner-assigned toggles)."""
     import json
     db.ac("UPDATE workspace_members SET permissions=:p WHERE user_id=:u AND workspace_id=:w",
-          {"p": json.dumps({"grants": list(grants or []), "revokes": list(revokes or [])}),
+          {"p": json.dumps({"perms": sorted(set(perms or []))}),
            "u": user_id, "w": workspace_id})
 
 

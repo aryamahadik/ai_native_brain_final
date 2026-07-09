@@ -34,6 +34,10 @@
 .pe-role:hover { background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 5%); }
 .pe-role.is-sel { background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 12%); border-color: color-mix(in oklab, var(--accent, #c96442), transparent 55%); font-weight: 650; }
 .pe-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.pe-avatar { width: 22px; height: 22px; border-radius: 50%; flex: none; display: inline-flex;
+  align-items: center; justify-content: center; font-size: 10px; font-weight: 700;
+  background: color-mix(in oklab, var(--accent, #c96442) 20%, var(--canvas, #fff));
+  color: var(--accent, #c96442); }
 .pe-role-label { flex: 1; }
 .pe-tag { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3, #8a8478); border: 1px solid var(--hairline, #e2ded6); border-radius: 5px; padding: 1px 5px; }
 .pe-tag--lock { color: color-mix(in oklab, var(--accent, #c96442), var(--ink) 20%); }

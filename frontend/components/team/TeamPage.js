@@ -41,11 +41,6 @@ function Avatar({ name, email, avatar, size = 36, userId }) {
   );
 }
 
-function RoleBadge({ role, meta }) {
-  const m = meta[role] || { label: role, color: 'var(--text-3)' };
-  return <span className="role-pill">{m.label}</span>;
-}
-
 // Calm seat-budget meter — segmented pips for small plans, a slim bar for large,
 // a chip for unlimited. Never an alarming full-width red strip (the old bug).
 function SeatMeter({ used, limit }) {
@@ -84,15 +79,14 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   const [showInvite, setShowInvite] = useState(false); // consolidated invite modal
   // invite-by-email + seat config
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState('engineer');
   const [inviteSeat, setInviteSeat] = useState('chat');
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteMsg, setInviteMsg] = useState('');
   const [inviteErr, setInviteErr] = useState(false);
   const [devInviteLink, setDevInviteLink] = useState('');
   const [seatBusy, setSeatBusy] = useState(null);
-  // invite-LINK (code) saved config: role + seat for code-joiners
-  const [codeRole, setCodeRole] = useState('engineer');
+  // invite-LINK (code) saved config: seat for code-joiners (permissions default to basic; the owner
+  // then tailors each person from the Team list)
   const [codeSeat, setCodeSeat] = useState('chat');
   const [codeBusy, setCodeBusy] = useState(false);
   const [codeSaved, setCodeSaved] = useState(false);
@@ -108,24 +102,23 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   // Mirror the saved invite-link defaults into the editable form whenever they change (load / save).
   useEffect(() => {
     if (!data) return;
-    setCodeRole(data.default_role || 'engineer');
     setCodeSeat(data.default_seat || 'chat');
-  }, [data?.default_role, data?.default_seat]);
+  }, [data?.default_seat]);
 
-  const roleMeta = (data?.roles || []).reduce((acc, r) => { acc[r.key] = r; return acc; }, {});
   const isOwner = !!data?.is_owner;
-  const canManageTeam = isOwner || can('team.manage');   // owner OR a role/user granted team.manage
+  const canManageTeam = isOwner || can('team.manage');   // owner OR a member granted team.manage
 
   function focusInvite() {
     setTab('members');
     setShowInvite(true);
     requestAnimationFrame(() => { emailRef.current?.focus(); });
   }
-  async function changeRole(userId, role) {
+  async function changeSeat(userId, seat_type) {
     setBusyUser(userId);
     try {
-      setData(await teamApi.setMemberRole(userId, role));
-      // if the changed member is the caller, their own nav/controls must update → refresh the app gate
+      await teamApi.setSeatType(userId, seat_type);
+      await load();
+      // seat changes what AI perms are effective — refresh the app gate if it's the caller
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('atmos:iam-changed'));
     }
     catch (e) { setError(e.message); }
@@ -147,7 +140,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
     if (!email) return;
     setInviteBusy(true); setInviteMsg(''); setInviteErr(false); setDevInviteLink('');
     try {
-      const payload = await teamApi.invite(email, inviteRole, inviteSeat);
+      const payload = await teamApi.invite(email, '', inviteSeat);
       setData(payload);
       setInviteMsg(`Invitation sent to ${payload.invited_email || email}.`);
       if (payload.dev_invite_link) setDevInviteLink(payload.dev_invite_link);
@@ -161,7 +154,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   async function saveJoinDefaults() {
     setCodeBusy(true);
     try {
-      setData(await teamApi.setJoinDefault(codeSeat, codeRole));
+      setData(await teamApi.setJoinDefault(codeSeat, ''));
       setCodeSaved(true); setTimeout(() => setCodeSaved(false), 2000);
     } catch (err) { setError(err.message); }
     finally { setCodeBusy(false); }
@@ -216,47 +209,38 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
 
   const members = data.members || [];
   const memberCount = members.length;
-  const countByRole = members.reduce((acc, m) => { acc[m.role] = (acc[m.role] || 0) + 1; return acc; }, {});
-  const roleCount = (data.roles || []).length;
   const pendingInvites = (data.invitations || []);
   const pendingCount = pendingInvites.length;
-  const adminCount = countByRole['admin'] || 0;
-  // Left-rail filters. NOTE: the backend supplies no department field on members —
-  // only role-based filters have real backing data (Admins = role 'admin',
-  // Engineering = role 'engineer'). Product/Design map to role keys that may not
-  // exist in this workspace, so they will simply show 0 until backed by data.
+  const maxCount = members.filter((m) => (m.seat_type || 'chat') !== 'power').length;
+  const powerCount = members.filter((m) => (m.seat_type || 'chat') === 'power').length;
+  // Left-rail filters — by SEAT (Max/Power) + pending invites. No roles.
   const railFilters = [
     { key: 'all', label: 'All members', icon: 'users', count: memberCount },
-    { key: 'admins', label: 'Admins', icon: 'star', count: adminCount },
-    { key: 'engineering', label: 'Engineering', icon: 'layers', count: countByRole['engineer'] || 0 },
-    { key: 'product', label: 'Product', icon: 'flag', count: countByRole['product'] || countByRole['manager'] || 0 },
-    { key: 'design', label: 'Design', icon: 'spark', count: countByRole['design'] || countByRole['designer'] || 0 },
+    { key: 'max', label: 'Max seat', icon: 'spark', count: maxCount },
+    { key: 'power', label: 'Power seat', icon: 'layers', count: powerCount },
     { key: 'pending', label: 'Pending invites', icon: 'mail', count: pendingCount },
   ];
   const railMatch = (m) => {
     switch (filter) {
-      case 'admins': return m.role === 'admin';
-      case 'engineering': return m.role === 'engineer';
-      case 'product': return m.role === 'product' || m.role === 'manager';
-      case 'design': return m.role === 'design' || m.role === 'designer';
+      case 'max': return (m.seat_type || 'chat') !== 'power';
+      case 'power': return (m.seat_type || 'chat') === 'power';
       default: return true; // 'all' (and 'pending', which shows an invitations view, not members)
     }
   };
-  // live-filter the roster by the active rail filter, then by name / email / role
+  // live-filter the roster by the active rail filter, then by name / email
   const needle = q.trim().toLowerCase();
   const shownMembers = members.filter((m) => {
     if (!railMatch(m)) return false;
     if (!needle) return true;
-    return `${m.name || ''} ${m.email || ''} ${roleMeta[m.role]?.label || m.role || ''}`.toLowerCase().includes(needle);
+    return `${m.name || ''} ${m.email || ''}`.toLowerCase().includes(needle);
   });
-  // short human summary of a role's permissions (for the PERMISSION column)
-  const permSummary = (roleKey) => {
-    const enabled = (data.matrix?.[roleKey] || []);
-    if (roleKey === 'owner') return 'Full access';
-    if (!enabled.length) return 'View only';
-    const labels = (data.permissions || []).filter((p) => enabled.includes(p.key)).map((p) => p.label);
-    if (labels.length >= (data.permissions || []).length) return 'Full access';
-    return `${labels.length} permission${labels.length === 1 ? '' : 's'}`;
+  // short human summary of a member's assigned permissions (for the PERMISSIONS column)
+  const permSummary = (m) => {
+    if (m.is_owner) return 'Full access';
+    const n = m.perm_count ?? 0, total = m.total_perms ?? 0;
+    if (n <= 0) return 'No access';
+    if (total && n >= total) return 'Full access';
+    return `${n} permission${n === 1 ? '' : 's'}`;
   };
   const seatTypes = data.seat_types || [{ key: 'chat', label: 'Max seat' }, { key: 'power', label: 'Power seat' }];
   const wsName = data.workspace?.name || 'This workspace';
@@ -269,7 +253,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   const membersLocked = data.plan_allows_members === false; // single-seat plan → invite gated
   const seatStat = seatLimit == null ? '∞' : `${seatUsed}/${seatLimit}`;
 
-  const roleOptions = (data.assignable_roles || []).map((rk) => ({ value: rk, label: roleMeta[rk]?.label || rk, dot: roleMeta[rk]?.color }));
   const seatOptions = seatTypes.map((s) => ({ value: s.key, label: s.label }));
 
   // segmented seat-usage bar cells (for the plan card)
@@ -414,7 +397,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                 </div>
                 <div className="row gap3" style={{ alignItems: 'center' }}>
                   <PillFlag>Pending</PillFlag>
-                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{roleMeta[inv.role]?.label || inv.role} · {seatLabel(inv.seat_type)}</span>
+                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{seatLabel(inv.seat_type)}</span>
                   <Button variant="ghost" size="sm" onClick={() => revokeInvite(inv.id)}>Revoke</Button>
                 </div>
               </div>
@@ -460,8 +443,8 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
             <div className="tm-thead">
               <div className="tm-trow">
                 <div className="tm-th">Member</div>
-                <div className="tm-th">Role</div>
-                <div className="tm-th tm-col--perm">Permission</div>
+                <div className="tm-th">Seat</div>
+                <div className="tm-th tm-col--perm">Permissions</div>
                 <div className="tm-th">Status</div>
                 <div className="tm-th tm-col--last">Last active</div>
                 <div className="tm-th" aria-hidden="true" />
@@ -482,24 +465,24 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                       <div className="tm-member__email">{m.email}</div>
                     </div>
                   </div>
-                  {/* ROLE */}
+                  {/* SEAT — Max (AI) vs Power (no AI); the billing ceiling */}
                   <div>
                     {canManageTeam && !m.is_owner ? (
-                      <Select value={m.role} onChange={(v) => changeRole(m.user_id, v)} disabled={busyUser === m.user_id}
-                        aria-label="Role" options={roleOptions} sm width="100%" />
+                      <Select value={m.seat_type || 'chat'} onChange={(v) => changeSeat(m.user_id, v)} disabled={busyUser === m.user_id}
+                        aria-label="Seat" options={seatOptions} sm width="100%" />
                     ) : (
-                      <span className="tm-role-chip">{roleMeta[m.role]?.label || m.role}</span>
+                      <span className="tm-role-chip">{m.seat_type === 'power' ? 'Power seat' : 'Max seat'}</span>
                     )}
                   </div>
-                  {/* PERMISSION */}
+                  {/* PERMISSIONS — the owner assigns each person their exact set */}
                   <div className="tm-perm tm-col--perm">
                     {canManageTeam && !m.is_owner ? (
                       <button type="button" className="link" style={{ fontWeight: 600 }}
                         onClick={() => setPermMember({ uid: m.user_id, name: m.name || m.email })}>
-                        Manage permissions
+                        {permSummary(m)} · Manage
                       </button>
                     ) : (
-                      <span>{permSummary(m.role)}</span>
+                      <span>{permSummary(m)}</span>
                     )}
                   </div>
                   {/* STATUS */}
@@ -558,7 +541,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                 <Avatar email={inv.email} size={32} />
                 <div className="col" style={{ minWidth: 0 }}>
                   <span style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{inv.email}</span>
-                  <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{roleMeta[inv.role]?.label || inv.role} · {seatLabel(inv.seat_type)}</span>
+                  <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{seatLabel(inv.seat_type)}</span>
                 </div>
               </div>
               <div className="row gap3" style={{ alignItems: 'center' }}>
@@ -577,7 +560,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
 
   // ── Consolidated invite modal — email · link · super invite ──
   const inviteModalNode = (canInvite && !membersLocked) ? (() => {
-    const dirty = codeRole !== (data.default_role || 'engineer') || codeSeat !== (data.default_seat || 'chat');
+    const dirty = codeSeat !== (data.default_seat || 'chat');
     return (
       <Modal
         open={showInvite}
@@ -602,9 +585,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                        value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
               </Field>
               <div className="row gap3">
-                <Field label="Role" className="grow">
-                  <Select value={inviteRole} onChange={setInviteRole} aria-label="Role" options={roleOptions} width="100%" />
-                </Field>
                 <Field label="Seat" className="grow">
                   <Select value={inviteSeat} onChange={setInviteSeat} aria-label="Seat" options={seatOptions} width="100%" />
                 </Field>
@@ -637,11 +617,8 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                 </div>
               </div>
               <div className="col gap3">
-                <Field label="New members join as">
+                <Field label="New members join with this seat">
                   <div className="row gap2" style={{ alignItems: 'center' }}>
-                    <div className="grow">
-                      <Select value={codeRole} onChange={setCodeRole} aria-label="Default role" options={roleOptions} width="100%" />
-                    </div>
                     <div className="grow">
                       <Select value={codeSeat} onChange={setCodeSeat} aria-label="Default seat" options={seatOptions} width="100%" />
                     </div>
@@ -719,12 +696,10 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
           tab="members"
           onTab={setTab}
           memberCount={memberCount}
-          roleCount={roleCount}
           filter={filter}
           onFilter={setFilter}
           railFilters={shownFilters}
           onClear={() => setFilter('all')}
-          hideRoles
         />
         <div className="split__main">
           <div className="view__pad view__pad--wide">

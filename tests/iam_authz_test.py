@@ -1,6 +1,6 @@
 """Regression tests for the tenant-isolation authorization core (iam/authz.py).
-Model: BASELINE (auto) + AI (by seat) + ELEVATED (role/per-user grants). Pure, no DB.
-Run: python3 -m tests.iam_authz_test   (exits non-zero on failure)
+PER-USER model (no roles): each member holds an explicit permission set the owner assigns; AI is a
+seat capability; the owner (creator) always holds everything. Run: python3 -m tests.iam_authz_test
 """
 import sys
 from iam import authz as A
@@ -23,78 +23,81 @@ def main():
     check("elevated includes the admin capabilities",
           {"integrations.manage", "brain.run", "team.manage", "products.edit", "storage.view_all",
            "workspace.settings", "billing.manage"} <= A.ELEVATED)
-    check("view/use perms are BASELINE not toggles",
-          {"data.view", "products.view", "reports.view", "dashboard.view", "mytasks.view_own"} <= A.BASELINE)
+    check("view/use perms are BASELINE",
+          {"data.view", "products.view", "reports.view", "dashboard.view", "mytasks.view_own",
+           "initiative.view"} <= A.BASELINE)
+    check("DEFAULT_MEMBER_PERMS == baseline + AI (Max member chats out of the box; Power strips AI)",
+          set(A.DEFAULT_MEMBER_PERMS) == set(A.BASELINE) | set(A.AI_ACTIONS))
 
-    # --- owner = creator = ALL, immutable, any seat ---
-    check("owner = every permission on a power seat", A.effective("owner", "power") == ALL)
-    check("owner override ignored (immutable)", A.effective("owner", "chat", None, [], ["chat.use", "data.view"]) == ALL)
+    # --- sanitize: unknown keys dropped; initiative.view backfilled from any initiative capability ---
+    check("sanitize drops unknown keys", A.sanitize(["data.view", "bogus", "x.y"]) == {"data.view"})
+    check("sanitize backfills initiative.view from an initiative capability",
+          "initiative.view" in A.sanitize(["initiative.create", "data.view"]))
+    check("sanitize does NOT add initiative.view when no initiative capability",
+          "initiative.view" not in A.sanitize(["data.view", "reports.view"]))
 
-    # --- admin = all except billing, always Max ---
-    check("admin = all except billing.manage", A.effective("admin", "power") == ALL - {"billing.manage"})
-    check("admin gets AI even on a power seat (admin implies Max)", A.can("admin", "power", "chat.use"))
+    # --- seat ceiling: AI only on a Max seat, never on Power (by any means) ---
+    check("apply_seat_ceiling keeps AI on a Max seat",
+          "chat.use" in A.apply_seat_ceiling({"chat.use", "data.view"}, "chat"))
+    check("apply_seat_ceiling strips AI on a Power seat",
+          "chat.use" not in A.apply_seat_ceiling({"chat.use", "data.view"}, "power"))
+    check("effective_preview: full set on Max = everything", A.effective_preview(list(ALL), "chat") == ALL)
+    check("effective_preview: full set on Power = everything minus AI",
+          A.effective_preview(list(ALL), "power") == ALL - set(A.AI_ACTIONS))
 
-    # --- a REGULAR member gets BASELINE ONLY by default (+ AI on Max); admin grants elevated per role/user ---
-    ENG_DEF = set()
-    MGR_DEF = set()
-    eng_max = A.effective("engineer", "chat")
-    check("max engineer = baseline + AI (no elevated by default)", eng_max == set(A.BASELINE) | A.AI_ACTIONS)
-    eng_power = A.effective("engineer", "power")
-    check("power engineer = baseline only (no AI, no elevated)", eng_power == set(A.BASELINE))
-    check("every member has baseline view/use", {"data.view", "products.view", "help.view", "initiative.view"} <= eng_power)
+    # --- per-user resolution (monkeypatched store + billing; no real DB) ---
+    import auth.store as astore
+    import billing.store as bstore
+    _ws = {"id": "w1", "owner_id": "owner1"}
+    astore.get_workspace_by_id = lambda wid: _ws
+    astore.get_membership = lambda uid, wid: {"user_id": uid, "workspace_id": wid}
+    _perm_rows = {}      # (uid,wid) -> {"perms":[...]}
+    astore.get_member_permissions = lambda uid, wid: _perm_rows.get((uid, wid), {})
+    _seats = {}          # (uid,wid) -> 'chat' | 'power'
+    bstore.get_seat_type = lambda uid, wid: _seats.get((uid, wid), "chat")
 
-    # --- SEAT CEILING: a power seat can never get AI, by any means ---
-    check("power+manager cannot chat", not A.can("manager", "power", "chat.use"))
-    check("AI not grantable to a power seat via per-user override",
-          "chat.use" not in A.effective("engineer", "power", None, ["chat.use"], []))
+    # owner = everything, on any seat, ignoring any stored set
+    _seats[("owner1", "w1")] = "power"
+    _perm_rows[("owner1", "w1")] = {"perms": ["data.view"]}
+    check("owner = every permission (even on a Power seat, stored set ignored)",
+          A.effective_for_member("owner1", "w1") == ALL)
 
-    # --- custom ROLE = its FULL explicit set — admin has total freedom, incl. dropping baseline ---
-    an = {"analyst": ["data.view", "reports.view", "integrations.manage"]}
-    check("custom role = exactly its saved set", A.effective("analyst", "chat", an) == {"data.view", "reports.view", "integrations.manage"})
-    check("custom role can DROP a baseline right", "products.view" not in A.effective("analyst", "chat", an))
-    check("custom role AI stripped on a power seat", "chat.use" not in A.effective("x", "power", {"x": ["chat.use", "data.view"]}))
-    check("custom role AI kept on a max seat", "chat.use" in A.effective("x", "chat", {"x": ["chat.use", "data.view"]}))
-    check("role_full sanitizes unknown keys", A.role_full("z", {"z": ["data.view", "bogus"]}) == {"data.view"})
-    # stale OLD-format role_permissions (pre-IAM 9-perm keys) must NOT wipe a role → fall back to defaults
-    check("stale old-format custom falls back to role defaults",
-          A.role_full("manager", {"manager": ["manage_members", "view_data", "run_investigations"]})
-          == set(A.BASELINE) | A.DEFAULT_ELEVATED["manager"] | A.AI_ACTIONS)
-    check("admin-emptied role stays empty (locked)", A.role_full("x", {"x": []}) == set())
+    # a member the owner never configured → baseline (+ AI on a Max seat)
+    _seats[("jay", "w1")] = "chat"
+    check("unconfigured Max member = baseline + AI",
+          A.effective_for_member("jay", "w1") == set(A.BASELINE) | set(A.AI_ACTIONS))
+    _seats[("jay", "w1")] = "power"
+    check("unconfigured Power member = baseline only (no AI)",
+          A.effective_for_member("jay", "w1") == set(A.BASELINE))
 
-    # --- ELEVATED via a PER-USER override (one person) ---
-    check("per-user grant adds an elevated capability",
-          A.can("engineer", "chat", "products.edit", None, ["products.edit"], []))
-    check("per-user revoke removes a baseline capability",
-          not A.can("engineer", "chat", "data.view", None, [], ["data.view"]))
-    check("per-user revoke removes AI from a max member",
-          not A.can("engineer", "chat", "chat.use", None, [], ["chat.use"]))
+    # the owner assigns an explicit set → that's exactly what the member gets (under the seat ceiling)
+    _perm_rows[("jay", "w1")] = {"perms": ["dashboard.view", "products.edit", "chat.use"]}
+    _seats[("jay", "w1")] = "chat"
+    eff = A.effective_for_member("jay", "w1")
+    check("assigned set on Max = exactly that set", eff == {"dashboard.view", "products.edit", "chat.use"})
+    check("member DENIED a section not in their set (dashboard yes, data no)",
+          A.can_member("jay", "w1", "dashboard.view") and not A.can_member("jay", "w1", "data.view"))
+    check("member GRANTED an elevated perm the owner turned on", A.can_member("jay", "w1", "products.edit"))
+    _seats[("jay", "w1")] = "power"
+    check("AI in the assigned set is INERT on a Power seat",
+          "chat.use" not in A.effective_for_member("jay", "w1"))
 
-    # --- default role elevated grants ---
-    check("owner role_elevated = all elevated", A.role_elevated("owner") == set(A.ELEVATED))
-    check("admin role_elevated = all except billing", A.role_elevated("admin") == set(A.ELEVATED) - {"billing.manage"})
-    check("manager default = baseline only (no elevated)", A.role_elevated("manager") == MGR_DEF)
-    check("engineer default = baseline only (no elevated)", A.role_elevated("engineer") == ENG_DEF)
-    check("viewer default = none (read-only)", A.role_elevated("viewer") == set())
-    check("NO non-admin role gets admin/infra/destructive by default",
-          not ((A.role_elevated("manager") | A.role_elevated("engineer")) &
-               {"integrations.manage", "brain.run", "team.manage", "workspace.settings", "billing.manage",
-                "storage.view_all", "products.edit", "data.add_node", "initiative.edit_any"}))
+    # owner can drop a BASELINE right to hide a section for one person
+    _perm_rows[("jay", "w1")] = {"perms": ["products.view", "reports.view"]}   # no dashboard.view
+    _seats[("jay", "w1")] = "chat"
+    check("owner can DROP a baseline right (dashboard hidden for this member)",
+          not A.can_member("jay", "w1", "dashboard.view"))
 
-    # --- admin-only sections truly need an elevated grant ---
-    for perm in ("integrations.manage", "brain.run", "storage.view_all", "team.manage", "workspace.settings"):
-        check(f"plain engineer denied {perm}", not A.can("engineer", "chat", perm))
-        check(f"admin allowed {perm}", A.can("admin", "chat", perm))
-
-    # --- catalog integrity for the UI ---
+    # --- catalog integrity ---
     grouped = A.catalog_grouped()
-    tiers = {p["tier"] for g in grouped for p in g["permissions"]}
-    check("catalog tags every perm with a tier", tiers == {"baseline", "ai", "elevated"})
-    check("grouped catalog covers every permission",
-          sum(len(g["permissions"]) for g in grouped) == len(A.PERMISSION_KEYS))
-
-    print(f"\n{'ALL PASS' if not fails else 'FAILURES: ' + ', '.join(fails)}  ({len(fails)} failed)")
-    sys.exit(1 if fails else 0)
+    keys = {p["key"] for g in grouped for p in g["permissions"]}
+    check("grouped catalog covers every permission", keys == ALL)
+    check("catalog tags every perm with a tier", all(p["tier"] in ("baseline", "ai", "elevated")
+                                                     for g in grouped for p in g["permissions"]))
+    print()
+    print(f"ALL PASS  (0 failed)" if not fails else f"{len(fails)} FAILED: {fails}")
+    return 1 if fails else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
