@@ -6,9 +6,11 @@ async function j(path, opts = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
     credentials: 'include',
     // NEVER let the browser serve a cached permission set — a stale /api/iam/me would keep showing a
-    // section the owner just disabled. Permissions must always be fetched fresh.
+    // section the owner just disabled. `cache:'no-store'` bypasses the browser cache WITHOUT adding a
+    // request header (a Cache-Control request header would trip a CORS preflight the server rejects →
+    // "Failed to fetch"). The server also sends no-store response headers on /api/iam/me.
     cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' },
+    headers: { 'Content-Type': 'application/json' },
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
