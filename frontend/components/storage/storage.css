@@ -419,3 +419,9 @@
   .stg-tbl__head span:nth-child(4),
   .stg-tbl__row > div:nth-child(4){ display:none; }
 }
+
+/* uploader identity on file cards/rows — who uploaded the file + where (source chip already shows where) */
+.stg-ptile__meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.stg-by { display: inline-flex; flex: none; border-radius: 50%; overflow: hidden;
+  box-shadow: 0 0 0 1.5px var(--surface, var(--canvas, #fff)); }
+.stg-tbl__name .stg-by { margin-right: 2px; }

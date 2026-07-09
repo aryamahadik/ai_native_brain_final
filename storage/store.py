@@ -405,9 +405,11 @@ def list_folders(target=None):
 
 
 def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=None,
-                sort="recent", page=1, page_size=60, target=None, own_user_id=None):
+                sort="recent", page=1, page_size=60, target=None, own_user_id=None, share_sources=None):
     """One page of (non-deleted) items, filtered + sorted. Returns {rows,total,page,total_pages,has_more}.
-    own_user_id: when set, return ONLY that user's own uploads (per-user isolation for non-admins)."""
+    own_user_id: when set, return that user's own uploads (per-user isolation for non-admins).
+    share_sources: sources that are workspace-SHARED and visible to everyone (e.g. ['initiative']) — a
+    non-admin sees their own uploads PLUS any file from these sources."""
     target = ensure_schema(target)
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 60), 500))
@@ -427,7 +429,12 @@ def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=N
     if starred:
         where.append("starred = true")
     if own_user_id:
-        where.append("created_by_id = :own")
+        _shared = [str(s) for s in (share_sources or []) if str(s).replace("_", "").isalnum()]
+        if _shared:
+            _lit = ", ".join(f"'{s}'" for s in _shared)
+            where.append(f"(created_by_id = :own OR source IN [{_lit}])")   # own uploads + shared (initiative) files
+        else:
+            where.append("created_by_id = :own")
         params["own"] = str(own_user_id)
     term = (q or "").strip()
     if term:

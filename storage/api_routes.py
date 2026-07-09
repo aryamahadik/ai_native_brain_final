@@ -144,10 +144,13 @@ def register(app):
     def storage_list(request: Request, folder_id: str = "", source: str = "", file_kind: str = "",
                      starred: int = 0, q: str = "", sort: str = "recent",
                      page: int = 1, page_size: int = 60):
-        return store.list_items(
+        own = _own_scope(request)   # None = admin/owner (sees everyone's) · else this user's id
+        res = store.list_items(
             folder_id=folder_id or None, source=source or None, file_kind=file_kind or None,
             starred=bool(starred), q=q or None, sort=sort, page=page, page_size=page_size,
-            own_user_id=_own_scope(request))
+            own_user_id=own, share_sources=(["initiative"] if own else None))   # initiative files are shared to all
+        res["can_view_all"] = own is None
+        return res
 
     @app.get("/api/storage/folders")
     def storage_folders():
@@ -155,7 +158,8 @@ def register(app):
 
     @app.get("/api/storage/usage")
     def storage_usage(request: Request):
-        st = store.stats(own_user_id=_own_scope(request))
+        own = _own_scope(request)   # None = admin/owner → sees the whole workspace's usage + the plan limit
+        st = store.stats(own_user_id=own)   # usage is ALWAYS own-only for a member (what THEY uploaded)
         quota = _plan_quota()
         used = st.get("total_bytes", 0)
         inc_gb = quota.get("included_gb")
@@ -175,6 +179,8 @@ def register(app):
             "pct": round(min(pct, 999), 1),
             "plan": quota.get("plan"),
             "unlimited": inc_gb is None,
+            # non-admin members see only THEIR used amount (no workspace plan limit); admins/owners see the limit
+            "can_view_all": own is None,
         }
 
     @app.get("/api/storage/item/{item_id}")

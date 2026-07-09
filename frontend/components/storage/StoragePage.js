@@ -7,6 +7,7 @@ import {
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner } from '@/components/atmos-ui';
+import { Avatar as RealAvatar } from '@/lib/avatars';
 import FileViewer from './FileViewer';
 import './storage.css';
 
@@ -296,22 +297,30 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
           {!folders.length && <div className="faint" style={{ fontSize: 'var(--t-2xs)', padding: '4px 10px' }}>Folders appear as files arrive.</div>}
         </div>
 
-        {/* quota meter pinned to the rail bottom */}
+        {/* quota meter pinned to the rail bottom. A MEMBER sees only how much THEY uploaded (no plan
+            limit — that's a workspace/owner concern); an admin/owner sees the whole workspace usage
+            against the plan limit + the breakdown. */}
         <div className="stg-quota">
           <div className="stg-quota__head">
             <span className="mono strong" style={{ fontSize: 'var(--t-sm)' }}>{usedGb < 1 ? fmtBytes(usage ? usage.used_bytes : 0) : `${usedGb.toFixed(usedGb < 10 ? 2 : 0)} GB`}</span>
-            <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{usage && usage.unlimited ? 'Unlimited' : (totalGb != null ? `of ${totalGb} GB` : '')}</span>
+            <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>
+              {usage && usage.can_view_all
+                ? (usage.unlimited ? 'Unlimited' : (totalGb != null ? `of ${totalGb} GB` : ''))
+                : 'you’ve uploaded'}
+            </span>
           </div>
-          {!(usage && usage.unlimited) && (
+          {usage && usage.can_view_all && !usage.unlimited && (
             <div className="bar" style={{ marginTop: 8 }}>
               <SegBar usage={usage} pct={pct} />
             </div>
           )}
-          <div className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginTop: 8 }}>
-            {usage && usage.plan ? `${usage.plan} plan` : 'Storage'}
-            {usage && usage.over_bytes > 0 ? <span style={{ color: 'var(--danger)' }}> · {usage.over_gb} GB over{usage.overage_per_gb ? ` ($${usage.overage_cost})` : ''}</span> : null}
-          </div>
-          <StatLegend usage={usage} />
+          {usage && usage.can_view_all && (
+            <div className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginTop: 8 }}>
+              {usage.plan ? `${usage.plan} plan` : 'Storage'}
+              {usage.over_bytes > 0 ? <span style={{ color: 'var(--danger)' }}> · {usage.over_gb} GB over{usage.overage_per_gb ? ` ($${usage.overage_cost})` : ''}</span> : null}
+            </div>
+          )}
+          {usage && usage.can_view_all && <StatLegend usage={usage} />}
         </div>
       </aside>
 
@@ -551,7 +560,14 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
         </div>
       </div>
       <div className="stg-ptile__name" title={it.name}>{midTrunc(it.name, 30)}</div>
-      <div className="row gap1 faint mono" style={{ fontSize: 'var(--t-2xs)' }}><span>{fmtBytes(it.size_bytes)}</span><span>·</span><span>{fmtWhen(it.created_at)}</span></div>
+      <div className="stg-ptile__meta">
+        {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
+          <span className="stg-by" title={`Uploaded by ${it.created_by.name || it.created_by.email || 'someone'}`}>
+            <RealAvatar id={it.created_by.avatar} seed={it.created_by.email || it.created_by.name} size={16} rounded style={{ borderRadius: '50%' }} />
+          </span>
+        ) : null}
+        <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{fmtBytes(it.size_bytes)} · {fmtWhen(it.created_at)}</span>
+      </div>
     </div>
   );
 }
@@ -563,6 +579,11 @@ function FileRow({ it, active, onOpen, onView, onStar, onDelete }) {
     <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}`} onClick={onOpen} onDoubleClick={onView}>
       <div className="stg-tbl__name">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={26} />
+        {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
+          <span className="stg-by" title={`Uploaded by ${it.created_by.name || it.created_by.email || 'someone'}`}>
+            <RealAvatar id={it.created_by.avatar} seed={it.created_by.email || it.created_by.name} size={20} rounded style={{ borderRadius: '50%' }} />
+          </span>
+        ) : null}
         <div className="col" style={{ minWidth: 0 }}>
           <span title={it.name}>{midTrunc(it.name, 48)}</span>
           {it.preview ? <small className="faint">{it.preview.slice(0, 70)}</small> : null}
