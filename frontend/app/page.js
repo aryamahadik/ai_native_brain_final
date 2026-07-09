@@ -282,6 +282,7 @@ export default function App() {
     return () => { live = false; };
   }, [session?.user?.id, activeWorkspaceId]);
   const perms = new Set(iam?.permissions || []);
+  const can = (p) => !iam || perms.has(p);   // ONE gate threaded into every section; fail-open while iam loads
   const NAV_PERM = { integrations: 'integrations.manage' };
   const hiddenSections = [
     ...(canChat ? [] : ['chat']),
@@ -497,7 +498,7 @@ export default function App() {
           <p>Your workspace seat is a Power seat (data &amp; dashboards). Ask a workspace owner or admin for a Max seat to use the AI chat and investigations.</p>
         </div>
       );
-    else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} />;
+    else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} can={can} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = (
       <ProductsPage
@@ -507,6 +508,7 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onNavigate={setActiveSection}
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
+        can={can}
       />
     );
     else if (activeSection === 'initiatives') content = (
@@ -515,6 +517,7 @@ export default function App() {
         onNavigate={setActiveSection}
         deepLink={initiativeDeepLink}
         onDeepLinkConsumed={() => setInitiativeDeepLink(null)}
+        can={can}
       />
     );
     // My tasks — the signed-in user's cross-initiative queue. Clicking a task deep-links into its
@@ -531,9 +534,10 @@ export default function App() {
           setInitiativeDeepLink({ id, tab: 'Measure' });
           setActiveSection('initiatives');
         }}
+        can={can}
       />
     );
-    else if (activeSection === 'reports') content = <ReportsPage />;
+    else if (activeSection === 'reports') content = <ReportsPage can={can} />;
     else if (activeSection === 'help') content = <HelpPage onNavigate={setActiveSection} />;
     else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
@@ -547,8 +551,8 @@ export default function App() {
         onNavigate={setActiveSection}
       />
     );
-    else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} />;
-    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} />;
+    else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} can={can} />;
+    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} can={can} />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage
         initialCategory={activeSection === 'billing' ? 'billing' : settingsCategory}
@@ -562,6 +566,7 @@ export default function App() {
         onDeleteWorkspace={onDeleteWorkspace}
         onLeaveWorkspace={onLeaveWorkspace}
         onNavigate={setActiveSection}
+        can={can}
       />
     );
     else content = (

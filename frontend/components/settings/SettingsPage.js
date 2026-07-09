@@ -114,6 +114,7 @@ export default function SettingsPage({
   onLeaveWorkspace,
   onNavigate,
   initialCategory = 'profile',
+  can = () => true,
 }) {
   const user = session?.user || {};
   const workspaces = session?.workspaces || [];
@@ -122,6 +123,17 @@ export default function SettingsPage({
 
   const [cat, setCat] = useState(ALL_IDS.includes(initialCategory) ? initialCategory : 'profile');
   useEffect(() => { if (ALL_IDS.includes(initialCategory)) setCat(initialCategory); }, [initialCategory]);
+
+  // Gate the WORKSPACE admin panes by permission — a non-admin sees ONLY personal panes. This is what
+  // stops a Viewer from opening Members & roles / Roles & permissions / Workflows / Invitations.
+  const PANE_PERM = {
+    workspace: 'workspace.settings', members: 'team.manage', permissions: 'workspace.settings',
+    workflows: 'workspace.settings', invitations: 'team.manage',
+  };
+  const visibleNav = NAV
+    .map((g) => ({ ...g, items: g.items.filter((it) => !PANE_PERM[it.id] || can(PANE_PERM[it.id])) }))
+    .filter((g) => g.items.length);
+  useEffect(() => { if (cat && PANE_PERM[cat] && !can(PANE_PERM[cat])) setCat('profile'); }, [cat, can]);
 
   // ── toast ──
   const [toast, setToast] = useState(null);   // {kind, msg}
@@ -158,7 +170,7 @@ export default function SettingsPage({
 
       <div className="psettings">
         <nav className="pset-nav">
-          {NAV.map((g) => (
+          {visibleNav.map((g) => (
             <div key={g.group}>
               <div className="pset-nav__group">{g.group}</div>
               {g.items.map((it) => {
