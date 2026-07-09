@@ -7,6 +7,8 @@ import billingApi from '@/lib/billingApi';
 import PlanSelection from '@/components/billing/PlanSelection';
 import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
 import TeamPage from '@/components/team/TeamPage';
+import PermissionEditor from '@/components/iam/PermissionEditor';
+import '@/components/iam/permissions.css';
 import WorkflowsEditor from '@/components/products/WorkflowsEditor';
 import { listProducts } from '@/lib/productsApi';
 import IdentityGrid from '@/components/identity/IdentityGrid';
@@ -52,6 +54,7 @@ const NAV = [
   { group: 'Workspace', items: [
     { id: 'workspace',     label: 'General',           icon: 'grid' },
     { id: 'members',       label: 'Members & roles',   icon: 'users' },
+    { id: 'permissions',   label: 'Roles & permissions', icon: 'settings' },
     { id: 'workflows',     label: 'Workflows',         icon: 'layers' },
     { id: 'invitations',   label: 'Invitations',       icon: 'link' },
     { id: 'billing',       label: 'Plan & usage',      icon: 'card' },
@@ -199,6 +202,13 @@ export default function SettingsPage({
                 <PaneHeader eyebrow="Workspace" title="Members & roles"
                   desc="Who's in this workspace and what each role can do. Owners can change roles and tune permissions." />
                 <TeamPage embedded onUpgrade={() => setCat('billing')} />
+              </div>
+            )}
+            {cat === 'permissions' && (
+              <div className="col gap4">
+                <PaneHeader eyebrow="Workspace" title="Roles & permissions"
+                  desc="Create custom roles and choose exactly what each role can do. ⚡ AI permissions require a Max seat — the seat is a hard ceiling a role can't override." />
+                <PermissionEditor />
               </div>
             )}
             {cat === 'workflows' && (

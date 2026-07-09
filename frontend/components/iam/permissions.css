@@ -1,0 +1,58 @@
+/* PermissionEditor — Roles & permissions control center. Token-driven, dark+light. */
+.pe { display: grid; grid-template-columns: 232px 1fr; gap: 20px; align-items: start; }
+.pe-loading { padding: 40px; color: var(--ink-3, #8a8478); font-size: 14px; }
+
+/* role rail */
+.pe-rail { display: flex; flex-direction: column; gap: 3px; position: sticky; top: 8px; }
+.pe-rail-head { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3, #8a8478); font-weight: 700; padding: 4px 8px 8px; }
+.pe-role { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border: 1px solid transparent; border-radius: 9px;
+  background: none; cursor: pointer; text-align: left; color: var(--ink, #1a1a1a); font-size: 13.5px; width: 100%; }
+.pe-role:hover { background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 5%); }
+.pe-role.is-sel { background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 12%); border-color: color-mix(in oklab, var(--accent, #c96442), transparent 55%); font-weight: 650; }
+.pe-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.pe-role-label { flex: 1; }
+.pe-tag { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3, #8a8478); border: 1px solid var(--hairline, #e2ded6); border-radius: 5px; padding: 1px 5px; }
+.pe-tag--lock { color: color-mix(in oklab, var(--accent, #c96442), var(--ink) 20%); }
+.pe-add { margin-top: 6px; padding: 9px 11px; border: 1px dashed var(--hairline, #d8d4cc); border-radius: 9px; background: none;
+  color: var(--ink-2, #57534d); cursor: pointer; font-size: 13px; }
+.pe-add:hover { border-color: var(--accent, #c96442); color: var(--accent, #c96442); }
+.pe-new { border: 1px solid var(--hairline, #e2ded6); border-radius: 9px; padding: 8px; margin-top: 4px; }
+.pe-new-input { width: 100%; padding: 7px 9px; border: 1px solid var(--hairline, #e2ded6); border-radius: 7px; background: var(--canvas, #fff); color: var(--ink, #1a1a1a); font-size: 13px; }
+.pe-new-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 7px; }
+
+/* main */
+.pe-main { min-width: 0; }
+.pe-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.pe-head-title { display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 700; font-family: var(--font-display, inherit); color: var(--ink, #1a1a1a); }
+.pe-head-desc { font-size: 12.5px; color: var(--ink-3, #8a8478); margin-top: 3px; max-width: 52ch; }
+.pe-head-actions { display: flex; gap: 8px; flex: none; }
+
+.pe-btn { padding: 8px 14px; border-radius: 7px; border: 1px solid transparent; background: var(--accent, #c96442); color: var(--on-accent, #fff); font-size: 13px; font-weight: 600; cursor: pointer; }
+.pe-btn:disabled { opacity: .45; cursor: default; }
+.pe-btn--ghost { background: none; color: var(--ink-2, #57534d); border-color: var(--hairline, #e2ded6); }
+.pe-btn--danger { background: none; color: #c0392b; border-color: color-mix(in oklab, #c0392b, transparent 55%); }
+
+.pe-note { font-size: 12px; color: var(--ink-2, #57534d); background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 3.5%);
+  border: 1px solid var(--hairline, #e2ded6); border-radius: 8px; padding: 9px 12px; margin-bottom: 10px; }
+.pe-note--lock { border-color: color-mix(in oklab, var(--accent, #c96442), transparent 60%); }
+.pe-err { color: #c0392b; font-size: 12.5px; margin-bottom: 10px; }
+
+/* grid */
+.pe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.pe-sec { border: 1px solid var(--hairline, #e2ded6); border-radius: 11px; overflow: hidden; background: var(--canvas, #fff); }
+.pe-sec-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 4%); border-bottom: 1px solid var(--hairline, #e2ded6); }
+.pe-sec-name { font-size: 12.5px; font-weight: 700; color: var(--ink, #1a1a1a); flex: 1; }
+.pe-sec-all { font-size: 11px; color: var(--accent, #c96442); background: none; border: none; cursor: pointer; }
+.pe-sec-count { font-size: 11px; color: var(--ink-3, #8a8478); font-variant-numeric: tabular-nums; }
+.pe-perm { display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; border-top: 1px solid color-mix(in oklab, var(--hairline, #e2ded6), transparent 45%); }
+.pe-perm:first-of-type { border-top: none; }
+.pe-perm.is-lock { cursor: default; }
+.pe-perm input { position: absolute; opacity: 0; width: 0; height: 0; }
+.pe-check { width: 17px; height: 17px; border-radius: 5px; border: 1.5px solid var(--hairline, #cfcabf); flex: none; position: relative; transition: all .12s; }
+.pe-perm.is-on .pe-check { background: var(--accent, #c96442); border-color: var(--accent, #c96442); }
+.pe-perm.is-on .pe-check::after { content: '✓'; color: var(--on-accent, #fff); font-size: 12px; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.pe-perm-label { flex: 1; font-size: 13px; color: var(--ink, #1a1a1a); display: flex; align-items: center; gap: 8px; }
+.pe-ai { font-size: 9.5px; letter-spacing: .03em; color: #7c4bd0; background: color-mix(in oklab, #7c4bd0, transparent 88%); border: 1px solid color-mix(in oklab, #7c4bd0, transparent 65%); border-radius: 5px; padding: 1px 5px; white-space: nowrap; }
+.pe-perm-key { font-size: 10px; color: var(--ink-3, #b3ada0); font-family: var(--font-mono, ui-monospace, monospace); }
+
+@media (max-width: 720px) { .pe { grid-template-columns: 1fr; } .pe-rail { position: static; flex-direction: row; flex-wrap: wrap; } }
