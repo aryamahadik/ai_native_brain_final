@@ -1047,8 +1047,10 @@ def _team_payload(ctx):
             "seat_type": (m.get("seat_type") or "chat"),   # 'chat' (Max) | 'power'
             "is_owner": r == "owner", "is_me": u["id"] == ctx["user_id"],
         })
-    can_manage = is_owner or roles_mod.can(my_role, "manage_members", custom)
-    can_manage_billing = is_owner or roles_mod.can(my_role, "manage_billing", custom)
+    from iam import authz as _authz
+    _eff = _authz.effective_for_ctx(ctx)
+    can_manage = "team.manage" in _eff          # members-only shape for a non-admin (plan/seats hidden below)
+    can_manage_billing = "billing.manage" in _eff
 
     # Plan + seat budget (account-level, on the workspace OWNER) — every member sees which plan is
     # selected and the seat limit; only managers can configure. Best-effort (billing may be off).

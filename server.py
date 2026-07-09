@@ -885,7 +885,7 @@ def list_products_ep():
 
 
 @app.post("/api/products")
-def create_product_ep(req: ProductIn):
+def create_product_ep(req: ProductIn, ctx=Depends(_iam_authz.require("products.edit"))):
     try:
         data = req.dict()
         # default the owner to the person creating the product (the signed-in user)
@@ -902,7 +902,7 @@ def create_product_ep(req: ProductIn):
 
 
 @app.post("/api/products/{pid}")
-def update_product_ep(pid: str, req: ProductIn):
+def update_product_ep(pid: str, req: ProductIn, ctx=Depends(_iam_authz.require("products.edit"))):
     try:
         p = products.update_product(pid, req.dict())
     except Exception as e:
@@ -914,7 +914,7 @@ def update_product_ep(pid: str, req: ProductIn):
 
 
 @app.post("/api/products/{pid}/integration")
-def toggle_product_integration_ep(pid: str, req: ProductIntegrationIn):
+def toggle_product_integration_ep(pid: str, req: ProductIntegrationIn, ctx=Depends(_iam_authz.require("products.edit"))):
     """Add / enable / disable / remove one integration for the product. status ∈
     enabled (added, feeds the product's investigation KG traversal) | disabled (added, paused) |
     removed (un-added)."""
@@ -929,7 +929,7 @@ def toggle_product_integration_ep(pid: str, req: ProductIntegrationIn):
 
 
 @app.post("/api/products/{pid}/workflows")
-def set_product_workflows_ep(pid: str, req: ProductWorkflowsIn):
+def set_product_workflows_ep(pid: str, req: ProductWorkflowsIn, ctx=Depends(_iam_authz.require("products.edit"))):
     """Replace the product's workflow set (the Settings → Workflows editor). Validated/capped in
     the store; invalid input keeps the existing set."""
     try:
@@ -943,7 +943,7 @@ def set_product_workflows_ep(pid: str, req: ProductWorkflowsIn):
 
 
 @app.delete("/api/products/{pid}")
-def delete_product_ep(pid: str):
+def delete_product_ep(pid: str, ctx=Depends(_iam_authz.require("products.edit"))):
     label = ""
     try:
         existing = products.get_product(pid)

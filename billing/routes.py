@@ -15,18 +15,13 @@ router = APIRouter()
 
 
 def _can_manage_billing(ctx):
-    """Owner or a role holding manage_billing in the active workspace."""
-    wid = ctx.get("workspace_id")
-    if not wid:
+    """Whether the caller holds billing.manage (owner-only by default) in the active workspace — via
+    the NEW IAM model (the legacy auth.roles check let non-owners through in some configs)."""
+    try:
+        from iam import authz as _authz
+        return "billing.manage" in _authz.effective_for_ctx(ctx)
+    except Exception:
         return False
-    ws_row = auth_store.get_workspace_by_id(wid)
-    if not ws_row:
-        return False
-    if ws_row.get("owner_id") == ctx["user_id"]:
-        return True
-    m = auth_store.get_membership(ctx["user_id"], wid)
-    custom = auth_store.get_role_permissions(wid)
-    return roles_mod.can(roles_mod.normalize_role((m or {}).get("role")), "manage_billing", custom)
 
 
 def _err(status, detail):
