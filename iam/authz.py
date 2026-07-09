@@ -88,6 +88,9 @@ AI_ACTIONS = frozenset(k for (k, _s, t, _l) in _CATALOG if t == "ai")
 ELEVATED = frozenset(k for (k, _s, t, _l) in _CATALOG if t == "elevated")
 _TIER = {k: t for (k, _s, t, _l) in _CATALOG}
 _LABEL = {k: l for (k, _s, _t, l) in _CATALOG}
+# any initiative capability implies being able to VIEW initiatives (see role_full's initiative.view backfill)
+_INITIATIVE_ACTIONS = frozenset({"initiative.create", "initiative.edit_own", "initiative.task_update",
+                                 "initiative.edit_any", "initiative.measure_act"})
 
 SYSTEM_ROLES = ["owner", "admin", "manager", "engineer", "viewer"]
 ASSIGNABLE_ROLES = ["admin", "manager", "engineer", "viewer"]
@@ -148,6 +151,11 @@ def role_full(role, custom=None):
         # (raw == []). A NON-empty list with ZERO valid keys is STALE old-format data (the pre-IAM
         # 9-permission system used different keys) → ignore it and fall back to the role's defaults.
         if sanitized or not raw:
+            # A role that can DO anything with initiatives must also VIEW them. initiative.view is a newer
+            # baseline key; role sets saved before it existed omit it → re-add it here (so the Initiatives
+            # section isn't hidden for those roles) WITHOUT re-adding any other intentionally-dropped baseline.
+            if sanitized & _INITIATIVE_ACTIONS:
+                sanitized = sanitized | {"initiative.view"}
             return sanitized
     return set(BASELINE) | set(DEFAULT_ELEVATED.get(role, set())) | set(AI_ACTIONS)
 

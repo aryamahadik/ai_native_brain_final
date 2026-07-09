@@ -515,7 +515,7 @@ export default function App() {
     // Chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so a live
     // investigation / streaming turn keeps running and stays visible on return). Here `content` is
     // only the no-seat placeholder; when canChat, content stays null and the persistent chat shows.
-    else if (activeSection === 'chat') content = canChat
+    else if (activeSection === 'chat') content = (canChat && can('chat.use'))
       ? null
       : (
         <div >

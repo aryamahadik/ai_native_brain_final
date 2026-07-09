@@ -110,7 +110,7 @@ def iam_upsert_role(req: RoleUpsertReq, ctx=Depends(authz.require("workspace.set
             labels.append({"key": role, "label": (req.label or role.replace("_", " ").title()),
                            "color": req.color or "#7a7a7a"})
         astore.set_custom_roles(wid, labels)
-    return {"ok": True, "role": role, "permissions": sorted(authz.role_permissions(role, custom))}
+    return {"ok": True, "role": role, "permissions": sorted(authz.role_full(role, custom))}
 
 
 @router.delete("/api/iam/roles/{role}")
