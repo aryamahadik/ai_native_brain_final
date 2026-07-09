@@ -8,7 +8,7 @@ touches the laptop disk. Best-effort activity logging.
 import base64
 import re
 
-from fastapi import File, Form, UploadFile
+from fastapi import File, Form, UploadFile, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -125,22 +125,37 @@ def _plan_quota():
         return {"included_gb": None, "overage_per_gb": 0, "plan": None}
 
 
+def _own_scope(request):
+    """A caller WITHOUT storage.view_all sees ONLY their own uploads → return their user_id; an
+    admin/owner (or unscoped/dev) sees everyone's → return None."""
+    try:
+        from auth import deps as _deps
+        from iam import authz as _authz
+        ctx = _deps.optional_user(request)
+        if not ctx or not ctx.get("workspace_id"):
+            return None
+        return None if "storage.view_all" in _authz.effective_for_ctx(ctx) else ctx.get("user_id")
+    except Exception:
+        return None
+
+
 def register(app):
     @app.get("/api/storage")
-    def storage_list(folder_id: str = "", source: str = "", file_kind: str = "",
+    def storage_list(request: Request, folder_id: str = "", source: str = "", file_kind: str = "",
                      starred: int = 0, q: str = "", sort: str = "recent",
                      page: int = 1, page_size: int = 60):
         return store.list_items(
             folder_id=folder_id or None, source=source or None, file_kind=file_kind or None,
-            starred=bool(starred), q=q or None, sort=sort, page=page, page_size=page_size)
+            starred=bool(starred), q=q or None, sort=sort, page=page, page_size=page_size,
+            own_user_id=_own_scope(request))
 
     @app.get("/api/storage/folders")
     def storage_folders():
         return {"folders": store.list_folders()}
 
     @app.get("/api/storage/usage")
-    def storage_usage():
-        st = store.stats()
+    def storage_usage(request: Request):
+        st = store.stats(own_user_id=_own_scope(request))
         quota = _plan_quota()
         used = st.get("total_bytes", 0)
         inc_gb = quota.get("included_gb")

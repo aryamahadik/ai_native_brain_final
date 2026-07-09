@@ -278,6 +278,7 @@ def register(name, *, source="upload", source_id="", size_bytes=0, mime="", cont
             "starred": bool(starred),
             "deleted": False,
             "created_by": actor,
+            "created_by_id": str((actor or {}).get("id") or ""),   # flat, for per-user (own-uploads) scoping
             "workspace_id": _active_ws_id(),
             "seq": int(time.time() * 1_000_000),
             "created_at": _now(),
@@ -404,8 +405,9 @@ def list_folders(target=None):
 
 
 def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=None,
-                sort="recent", page=1, page_size=60, target=None):
-    """One page of (non-deleted) items, filtered + sorted. Returns {rows,total,page,total_pages,has_more}."""
+                sort="recent", page=1, page_size=60, target=None, own_user_id=None):
+    """One page of (non-deleted) items, filtered + sorted. Returns {rows,total,page,total_pages,has_more}.
+    own_user_id: when set, return ONLY that user's own uploads (per-user isolation for non-admins)."""
     target = ensure_schema(target)
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 60), 500))
@@ -424,6 +426,9 @@ def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=N
         params["fk"] = file_kind
     if starred:
         where.append("starred = true")
+    if own_user_id:
+        where.append("created_by_id = :own")
+        params["own"] = str(own_user_id)
     term = (q or "").strip()
     if term:
         params["q"] = f"%{term}%"
@@ -476,14 +481,20 @@ def usage_bytes(target=None):
         return 0
 
 
-def stats(target=None):
-    """Usage breakdown for the quota meter: total bytes + counts/bytes by source and by file_kind."""
+def stats(target=None, own_user_id=None):
+    """Usage breakdown for the quota meter: total bytes + counts/bytes by source and by file_kind.
+    own_user_id: when set, count ONLY that user's own uploads (per-user isolation for non-admins)."""
     target = ensure_schema(target)
     out = {"total_bytes": 0, "total_items": 0, "by_source": {}, "by_kind": {}}
     try:
+        _w = "(deleted IS NULL OR deleted=false)"
+        _p = None
+        if own_user_id:
+            _w += " AND created_by_id = :own"
+            _p = {"own": str(own_user_id)}
         rows = _arcade(
-            f"SELECT source, file_kind, size_bytes FROM {_ITEMS} WHERE (deleted IS NULL OR deleted=false) LIMIT 200000",
-            None, target)
+            f"SELECT source, file_kind, size_bytes FROM {_ITEMS} WHERE {_w} LIMIT 200000",
+            _p, target)
         for r in rows:
             sz = int(r.get("size_bytes") or 0)
             out["total_bytes"] += sz
