@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Avatar } from '@/lib/avatars';
 import { getMember, openDMWith, openOwnProfileSettings } from '@/lib/userProfile';
 import StatusDot, { usePresenceStatus } from '@/components/StatusDot';
@@ -41,7 +42,13 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
     ? `${cs.emoji ? cs.emoji + ' ' : ''}${cs.text || STATUS_LABEL[liveStatus]}`
     : STATUS_LABEL[liveStatus];
   const iconStyle = { color: 'var(--text-3)', flex: 'none' };
-  return (
+  // Portal to <body>. The app shell (`.app`) carries `zoom: var(--zoom,.8)`, and a CSS `zoom != 1`
+  // establishes a containing block for `position: fixed` — so a fixed scrim rendered inside the shell
+  // is trapped in the zoomed content box (it centred in the content column, offset by the two left
+  // rails) instead of covering the true viewport. Rendering on <body>, OUTSIDE `.app`, is exactly how
+  // the atmos-ui overlays escape the zoom (their `#atmos-overlay-root` host). Guard SSR (no document).
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <div
       className="scrim"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
@@ -122,7 +129,8 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
