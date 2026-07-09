@@ -10,7 +10,10 @@ Routes:
   POST   /api/iam/members/{uid}/permissions  set a member's FULL explicit permission set      [team.manage]
 """
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
+_NO_STORE = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
 
 from . import authz
 from auth import deps
@@ -53,12 +56,13 @@ def iam_me(ctx=Depends(deps.require_user)):
         seat = authz.member_seat(ctx["user_id"], wid)
         is_owner = authz.is_workspace_owner(ctx["user_id"], wid)
     perms = sorted(authz.effective_for_ctx(ctx))
-    return {
+    # never cache a permission set — a stale copy would keep showing a just-disabled section
+    return JSONResponse({
         "seat": authz.norm_seat(seat),
         "permissions": perms,
         "is_owner": is_owner,
         "can_use_ai": ("chat.use" in perms),
-    }
+    }, headers=_NO_STORE)
 
 
 def _require_manage(ctx):

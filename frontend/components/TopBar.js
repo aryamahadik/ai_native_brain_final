@@ -43,6 +43,7 @@ export default function TopBar({
   theme = 'dark',
   onToggleTheme,
   notifications = 0,
+  hiddenSections = [],
 }) {
   const openMenu = useMenu();
   const toast = useToast();
@@ -62,10 +63,13 @@ export default function TopBar({
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const items = useMemo(
-    () => NAV_GROUPS.flatMap((g) => g.items.map((it) => ({ id: it.id, label: it.label, icon: it.icon }))),
-    []
-  );
+  // Only sections the caller can access — a hidden (no-permission) section must not be reachable via ⌘K.
+  const items = useMemo(() => {
+    const hidden = new Set(hiddenSections);
+    return NAV_GROUPS.flatMap((g) => g.items)
+      .filter((it) => !hidden.has(it.id))
+      .map((it) => ({ id: it.id, label: it.label, icon: it.icon }));
+  }, [hiddenSections]);
 
   // Debounced cross-entity backend search (initiatives/tasks/products/events/pages/team/data)
   useEffect(() => {

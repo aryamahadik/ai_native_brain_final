@@ -466,6 +466,7 @@ export default function App() {
               theme={theme}
               onToggleTheme={toggleTheme}
               notifications={inboxCount}
+              hiddenSections={hiddenSections}
             />
           )}
           <div className="view" key={activeWorkspaceId || 'none'}>
@@ -491,6 +492,7 @@ export default function App() {
               theme={theme}
               onToggleTheme={toggleTheme}
               notifications={inboxCount}
+              hiddenSections={hiddenSections}
             />
             {content}
           </main>

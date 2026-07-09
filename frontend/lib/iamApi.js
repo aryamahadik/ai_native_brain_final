@@ -5,7 +5,10 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 async function j(path, opts = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    // NEVER let the browser serve a cached permission set — a stale /api/iam/me would keep showing a
+    // section the owner just disabled. Permissions must always be fetched fresh.
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' },
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
