@@ -92,7 +92,9 @@ export default function PermissionEditor() {
     if (!key) return;
     setBusy(true); setErr('');
     try {
-      await iamApi.upsertRole(key, ['data.view', 'help.view'], newName.trim());
+      // start a new role from the normal-member defaults (all baseline + AI); the admin then customizes.
+      const base = (data.catalog || []).flatMap((g) => g.permissions.filter((p) => p.tier !== 'elevated').map((p) => p.key));
+      await iamApi.upsertRole(key, base, newName.trim());
       const d = await load();
       if (d) setSel(key);
       setCreating(false); setNewName('');
@@ -152,38 +154,37 @@ export default function PermissionEditor() {
 
         {isOwner && <div className="pe-note pe-note--lock">The Owner is the workspace creator — always a Max seat with every permission, including billing. This role can't be edited.</div>}
         <div className="pe-baseline">
-          <b>Every member automatically gets the basic rights</b> — view &amp; use all sections, create their own
-          initiatives, their own tasks/inbox, live chat, pages, calendar, data browse, reports &amp; launches (view),
-          and help. <span className="pe-ai">⚡ AI chat + investigations</span> come automatically with a <b>Max seat</b>
-          (a <b>Power seat</b> never gets AI, and no role can grant it). Below are the extra <b>elevated capabilities</b>
-          this role grants on top.
+          Every permission is a toggle. The <span className="pe-base">default</span> (basic) rights are <b>ON by default</b> —
+          turn any <b>off</b> to restrict this role. <span className="pe-ai">⚡ AI</span> works only on a <b>Max seat</b>
+          (it can never be granted to a Power seat, whatever the role says). You have full control.
         </div>
         {err && <div className="pe-err">{err}</div>}
 
         <div className="pe-grid">
           {(data.catalog || []).map((grp) => {
-            const elev = grp.permissions.filter((p) => p.tier === 'elevated');
-            if (!elev.length) return null;
-            const on = elev.filter((p) => draft?.has(p.key)).length;
+            const perms = grp.permissions;
+            const on = perms.filter((p) => draft?.has(p.key)).length;
             return (
               <div key={grp.section} className="pe-sec">
                 <div className="pe-sec-head">
                   <span className="pe-sec-name">{grp.section}</span>
                   {!isOwner && (
-                    <button className="pe-sec-all" onClick={() => toggleSection(elev, on < elev.length)}>
-                      {on < elev.length ? 'Enable all' : 'Disable all'}
+                    <button className="pe-sec-all" onClick={() => toggleSection(perms, on < perms.length)}>
+                      {on < perms.length ? 'Enable all' : 'Disable all'}
                     </button>
                   )}
-                  <span className="pe-sec-count">{on}/{elev.length}</span>
+                  <span className="pe-sec-count">{on}/{perms.length}</span>
                 </div>
-                {elev.map((p) => {
+                {perms.map((p) => {
                   const checked = isOwner || draft?.has(p.key);
                   return (
                     <label key={p.key} className={`pe-perm${checked ? ' is-on' : ''}${isOwner ? ' is-lock' : ''}`}>
                       <input type="checkbox" checked={!!checked} disabled={isOwner} onChange={() => toggle(p.key)} />
                       <span className="pe-check" />
-                      <span className="pe-perm-label">{p.label}</span>
-                      <code className="pe-perm-key">{p.key}</code>
+                      <span className="pe-perm-label">{p.label}
+                        {p.tier === 'ai' && <span className="pe-ai">⚡ Max seat</span>}
+                        {p.tier === 'baseline' && <span className="pe-base">default</span>}
+                      </span>
                     </label>
                   );
                 })}

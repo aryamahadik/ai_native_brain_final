@@ -47,12 +47,13 @@ def main():
     check("AI not grantable to a power seat via per-user override",
           "chat.use" not in A.effective("engineer", "power", None, ["chat.use"], []))
 
-    # --- ELEVATED via a custom ROLE (many people) ---
-    custom = {"analyst": ["integrations.manage", "data.add_node"]}
-    check("custom role grants elevated on top of baseline",
-          A.effective("analyst", "chat", custom) == set(A.BASELINE) | A.AI_ACTIONS | {"integrations.manage", "data.add_node"})
-    check("custom role sanitizes non-elevated keys",
-          A.role_elevated("analyst", {"analyst": ["integrations.manage", "data.view", "bogus"]}) == {"integrations.manage"})
+    # --- custom ROLE = its FULL explicit set — admin has total freedom, incl. dropping baseline ---
+    an = {"analyst": ["data.view", "reports.view", "integrations.manage"]}
+    check("custom role = exactly its saved set", A.effective("analyst", "chat", an) == {"data.view", "reports.view", "integrations.manage"})
+    check("custom role can DROP a baseline right", "products.view" not in A.effective("analyst", "chat", an))
+    check("custom role AI stripped on a power seat", "chat.use" not in A.effective("x", "power", {"x": ["chat.use", "data.view"]}))
+    check("custom role AI kept on a max seat", "chat.use" in A.effective("x", "chat", {"x": ["chat.use", "data.view"]}))
+    check("role_full sanitizes unknown keys", A.role_full("z", {"z": ["data.view", "bogus"]}) == {"data.view"})
 
     # --- ELEVATED via a PER-USER override (one person) ---
     check("per-user grant adds an elevated capability",

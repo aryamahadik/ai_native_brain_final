@@ -58,6 +58,7 @@
 .pe-perm.is-on .pe-check::after { content: '✓'; color: var(--on-accent, #fff); font-size: 12px; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .pe-perm-label { flex: 1; font-size: 13px; color: var(--ink, #1a1a1a); display: flex; align-items: center; gap: 8px; }
 .pe-ai { font-size: 9.5px; letter-spacing: .03em; color: #7c4bd0; background: color-mix(in oklab, #7c4bd0, transparent 88%); border: 1px solid color-mix(in oklab, #7c4bd0, transparent 65%); border-radius: 5px; padding: 1px 5px; white-space: nowrap; }
+.pe-base { font-size: 9px; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-3, #8a8478); border: 1px solid var(--hairline, #e2ded6); border-radius: 5px; padding: 1px 5px; white-space: nowrap; }
 .pe-perm-key { font-size: 10px; color: var(--ink-3, #b3ada0); font-family: var(--font-mono, ui-monospace, monospace); }
 
 @media (max-width: 720px) { .pe { grid-template-columns: 1fr; } .pe-rail { position: static; flex-direction: row; flex-wrap: wrap; } }

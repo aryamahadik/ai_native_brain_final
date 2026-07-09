@@ -124,19 +124,30 @@ def role_elevated(role, custom=None):
     return set(DEFAULT_ELEVATED.get(role, set()))
 
 
+def role_full(role, custom=None):
+    """A role's FULL explicit permission set (baseline + elevated + AI). Admin/Owner can fully
+    customize this per role — INCLUDING turning OFF baseline rights. When a role has no saved custom
+    set, the default is baseline + the role's default elevated + AI (AI is seat-stripped in effective).
+    owner is immutable = everything."""
+    role = norm_role(role)
+    if role == "owner":
+        return set(PERMISSION_KEYS)
+    custom = custom or {}
+    if isinstance(custom.get(role), list):
+        return {p for p in custom[role] if p in _PERM_SET}          # the admin's explicit set (may drop baseline)
+    return set(BASELINE) | set(DEFAULT_ELEVATED.get(role, set())) | set(AI_ACTIONS)
+
+
 def effective(role, seat, custom=None, grants=None, revokes=None):
-    """THE core: a member's actual permission set.
-    = BASELINE ∪ role-elevated ∪ per-user grants − per-user revokes, then AI applied by seat.
-    owner/admin are always a Max seat (never AI-limited)."""
+    """THE core: a member's actual permission set = the role's full set ∪ per-user grants − revokes,
+    then the seat ceiling strips AI for a Power seat. owner/admin are always a Max seat."""
     role = norm_role(role)
     if role == "owner":
         return set(PERMISSION_KEYS)                       # the creator is immutable — always everything
-    perms = set(BASELINE) | role_elevated(role, custom)
+    perms = role_full(role, custom)
+    perms |= {p for p in (grants or []) if p in _PERM_SET}   # per-user grants (admin turns something ON)
+    perms -= set(revokes or [])                             # per-user revokes (admin turns something OFF)
     is_max = norm_seat(seat) == SEAT_MAX or role in _ADMIN_ROLES
-    if is_max:
-        perms |= AI_ACTIONS
-    perms |= {p for p in (grants or []) if p in _PERM_SET}   # per-user grants
-    perms -= set(revokes or [])                             # per-user revokes = the Admin's final word
     # hard ceiling: AI exists only on a Max seat and can NEVER be granted to a Power seat.
     return {p for p in perms if (p not in AI_ACTIONS) or is_max}
 
@@ -160,16 +171,16 @@ def catalog_grouped():
     return out
 
 
-def role_elevated_display(role, custom=None):
-    """The elevated grants for a role — what the editor toggles (baseline/ai are implicit)."""
-    return sorted(role_elevated(role, custom))
+def role_full_display(role, custom=None):
+    """The role's FULL permission set — what the editor loads as this role's toggle states."""
+    return sorted(role_full(role, custom))
 
 
 def effective_matrix(custom=None):
-    """role → sorted elevated grants (for the roles overview). Includes custom roles."""
+    """role → sorted FULL permission set (for the editor + roles overview). Includes custom roles."""
     custom = custom or {}
     roles = list(SYSTEM_ROLES) + [r for r in custom if r not in SYSTEM_ROLES]
-    return {r: role_elevated_display(r, custom) for r in roles}
+    return {r: role_full_display(r, custom) for r in roles}
 
 
 # ── HTTP adapter (thin; lazy imports) ────────────────────────────────────────

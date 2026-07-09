@@ -91,8 +91,9 @@ def iam_upsert_role(req: RoleUpsertReq, ctx=Depends(authz.require("workspace.set
         raise HTTPException(status_code=400, detail="The owner role is immutable.")
     if not role or not role.replace("_", "").replace("-", "").isalnum():
         raise HTTPException(status_code=400, detail="Invalid role key.")
-    # a role only grants ELEVATED capabilities — baseline rights + AI (by seat) are automatic.
-    perms = sorted({p for p in (req.permissions or []) if p in authz.ELEVATED})
+    # a role carries its FULL explicit permission set — the admin can toggle ANY permission, including
+    # turning OFF a baseline right. AI stays seat-gated at evaluation (never granted to a Power seat).
+    perms = sorted({p for p in (req.permissions or []) if p in authz._PERM_SET})
     custom = astore.get_role_permissions(wid) or {}
     custom[role] = perms
     astore.set_role_permissions(wid, custom)
@@ -137,7 +138,7 @@ def iam_member(uid: str, ctx=Depends(authz.require("team.manage"))):
     return {
         "user_id": uid, "role": authz.norm_role(role), "seat": authz.norm_seat(seat),
         "overrides": {"grants": ov.get("grants", []), "revokes": ov.get("revokes", [])},
-        "role_elevated": authz.role_elevated_display(role, custom),
+        "role_perms": authz.role_full_display(role, custom),
         "effective": sorted(authz.effective(role, seat, custom, ov.get("grants"), ov.get("revokes"))),
         "catalog": authz.catalog_grouped(),
         "is_owner": authz.norm_role(role) == "owner",
@@ -152,8 +153,8 @@ def iam_set_member_perms(uid: str, req: MemberPermsReq, ctx=Depends(authz.requir
     role, seat = authz.member_role_seat(uid, wid)
     if authz.norm_role(role) == "owner":
         raise HTTPException(status_code=400, detail="The owner's permissions can't be overridden.")
-    grants = sorted({p for p in (req.grants or []) if p in authz.ELEVATED})      # only elevated grantable
-    revokes = sorted({p for p in (req.revokes or []) if p in authz._PERM_SET})
+    grants = sorted({p for p in (req.grants or []) if p in authz._PERM_SET})     # turn any perm ON for this user
+    revokes = sorted({p for p in (req.revokes or []) if p in authz._PERM_SET})   # turn any perm OFF for this user
     astore.set_member_permissions(uid, wid, grants, revokes)
     custom = astore.get_role_permissions(wid) or {}
     return {"ok": True, "effective": sorted(authz.effective(role, seat, custom, grants, revokes))}

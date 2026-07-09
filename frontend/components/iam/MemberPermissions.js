@@ -19,13 +19,13 @@ export default function MemberPermissions({ uid, name, onClose, onSaved }) {
     iamApi.member(uid).then((d) => {
       if (!live) return;
       setM(d);
-      const elev = new Set((d.catalog || []).flatMap((g) => g.permissions.filter((p) => p.tier === 'elevated').map((p) => p.key)));
-      setSel(new Set((d.effective || []).filter((k) => elev.has(k))));
+      setSel(new Set(d.effective || []));   // every permission the member effectively has (all tiers)
     }).catch((e) => setErr(String(e.message || e)));
     return () => { live = false; };
   }, [uid]);
 
-  const roleSet = new Set(m?.role_elevated || []);
+  const roleSet = new Set(m?.role_perms || []);
+  const isAdminRole = m && (m.role === 'owner' || m.role === 'admin');
   const toggle = (k) => setSel((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
   const save = async () => {
@@ -60,26 +60,28 @@ export default function MemberPermissions({ uid, name, onClose, onSaved }) {
               </div>
               {err && <div className="pe-err">{err}</div>}
               <div className="mp-grid">
-                {(m.catalog || []).map((grp) => {
-                  const elev = grp.permissions.filter((p) => p.tier === 'elevated');
-                  if (!elev.length) return null;
-                  return (
-                    <div key={grp.section} className="mp-sec">
-                      <div className="mp-sec-name">{grp.section}</div>
-                      {elev.map((p) => {
-                        const on = sel.has(p.key);
-                        const fromRole = roleSet.has(p.key);
-                        return (
-                          <label key={p.key} className={`pe-perm${on ? ' is-on' : ''}`}>
-                            <input type="checkbox" checked={on} onChange={() => toggle(p.key)} />
-                            <span className="pe-check" />
-                            <span className="pe-perm-label">{p.label}{fromRole && <span className="mp-fromrole">from role</span>}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
+                {(m.catalog || []).map((grp) => (
+                  <div key={grp.section} className="mp-sec">
+                    <div className="mp-sec-name">{grp.section}</div>
+                    {grp.permissions.map((p) => {
+                      const isAI = p.tier === 'ai';
+                      const aiBlocked = isAI && m.seat !== 'chat' && !isAdminRole;   // can't give AI to a Power seat
+                      const on = sel.has(p.key);
+                      const fromRole = roleSet.has(p.key);
+                      return (
+                        <label key={p.key} className={`pe-perm${on ? ' is-on' : ''}${aiBlocked ? ' is-lock' : ''}`}>
+                          <input type="checkbox" checked={on} disabled={aiBlocked} onChange={() => toggle(p.key)} />
+                          <span className="pe-check" />
+                          <span className="pe-perm-label">{p.label}
+                            {isAI && <span className="pe-ai">⚡ Max seat</span>}
+                            {p.tier === 'baseline' && <span className="pe-base">default</span>}
+                            {fromRole && <span className="mp-fromrole">from role</span>}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             </div>
             <footer className="mp-foot">
