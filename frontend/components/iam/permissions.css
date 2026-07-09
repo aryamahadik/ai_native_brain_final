@@ -21,6 +21,10 @@
 .pe2-actions { display: flex; gap: 8px; flex: none; }
 .pe2-desc { font-size: 13px; color: var(--ink-3, #8a8478); margin: 0 0 12px; }
 .pe2-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.pe2-creating { border: 1px dashed var(--hairline, #d8d4cc); border-radius: 12px; padding: 30px; text-align: center;
+  background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 2%); }
+.pe2-creating-t { font-size: 15px; font-weight: 650; color: var(--ink, #1a1a1a); }
+.pe2-creating-d { font-size: 13px; color: var(--ink-3, #8a8478); margin: 6px auto 0; max-width: 46ch; }
 
 /* role rail */
 .pe-rail { display: flex; flex-direction: column; gap: 3px; position: sticky; top: 8px; }

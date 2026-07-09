@@ -118,7 +118,7 @@ export default function PermissionEditor() {
       <div className="pe2-bar">
         <div className="pe2-roles">
           {roles.map((r) => (
-            <button key={r.key} className={`pe2-tab${sel === r.key ? ' is-sel' : ''}`} onClick={() => setSel(r.key)}>
+            <button key={r.key} className={`pe2-tab${sel === r.key && !creating ? ' is-sel' : ''}`} onClick={() => { setSel(r.key); setCreating(false); setNewName(''); }}>
               <span className="pe-dot" style={{ background: r.color }} />
               <span>{r.label}</span>
               {r.key === 'owner' && <span className="pe2-mini">owner</span>}
@@ -143,6 +143,12 @@ export default function PermissionEditor() {
         </div>
       </div>
 
+      {creating ? (
+        <div className="pe2-creating">
+          <div className="pe2-creating-t">Create a new role</div>
+          <div className="pe2-creating-d">Type a name above and hit <b>Create</b>. It starts from the standard member permissions — you can then fully customize its toggles.</div>
+        </div>
+      ) : (<>
       <p className="pe2-desc">{ROLE_DESC[sel] || 'Custom role — grant exactly the permissions this role should have.'}</p>
 
       {isOwner && <div className="pe-note pe-note--lock">The Owner is the workspace creator — always a Max seat with every permission, including billing. This role can't be edited.</div>}
@@ -186,6 +192,7 @@ export default function PermissionEditor() {
           );
         })}
       </div>
+      </>)}
     </div>
   );
 }
