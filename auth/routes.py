@@ -1049,17 +1049,63 @@ def _is_ws_owner(ctx, ws_row):
     return bool(ws_row) and ws_row.get("owner_id") == ctx["user_id"]
 
 
+def _ws_custom_role_keys(ws_row):
+    """The admin-created CUSTOM role keys for this workspace (lowercased) — the IAM named roles stored
+    on `workspaces.custom_roles`. These are assignable to members alongside the system roles."""
+    if not ws_row:
+        return set()
+    try:
+        return {(cr.get("key") or "").strip().lower()
+                for cr in (store.get_custom_roles(ws_row["id"]) or [])
+                if (cr.get("key") or "").strip()}
+    except Exception:
+        return set()
+
+
+def _assignable_role_ws(role, ws_row):
+    """Resolve a submitted role to an assignable key for THIS workspace (system assignable + custom named
+    roles), or None if it can't be assigned. Never returns owner."""
+    rl = (role or "").strip().lower()
+    if rl == "member":
+        rl = "engineer"
+    if not rl or rl == "owner":
+        return None
+    if roles_mod.is_assignable(rl) or rl in _ws_custom_role_keys(ws_row):
+        return rl
+    return None
+
+
 def _team_payload(ctx):
     wid = ctx.get("workspace_id")
     ws_row = store.get_workspace_by_id(wid)
     my = store.get_membership(ctx["user_id"], wid)
     is_owner = _is_ws_owner(ctx, ws_row)
-    my_role = "owner" if is_owner else roles_mod.normalize_role((my or {}).get("role") or "viewer")
     custom = store.get_role_permissions(wid)
+    # admin-created CUSTOM named roles (IAM) — surfaced so the member role dropdown + badges show them
+    custom_role_defs = store.get_custom_roles(wid) or []
+    _custom_keys = {(cr.get("key") or "").strip().lower() for cr in custom_role_defs if (cr.get("key") or "").strip()}
+    def _disp(role):
+        """Display key: keep a valid workspace custom role, else normalize (member→engineer, unknown→viewer).
+        Local closure over _custom_keys so we don't re-query the store per member/invite."""
+        rl = (role or "").strip().lower()
+        return rl if (rl and rl in _custom_keys) else roles_mod.normalize_role(role)
+    my_role = "owner" if is_owner else _disp((my or {}).get("role") or "viewer")
+    _sys_keys = {rr["key"] for rr in roles_mod.ROLES}
+    _all_roles = list(roles_mod.ROLES) + [
+        {"key": (cr.get("key") or "").strip().lower(),
+         "label": cr.get("label") or (cr.get("key") or "").replace("_", " ").replace("-", " ").title(),
+         "color": cr.get("color") or "#7a7a7a", "rank": 10, "desc": "Custom role"}
+        for cr in custom_role_defs
+        if (cr.get("key") or "").strip() and (cr.get("key") or "").strip().lower() not in _sys_keys
+    ]
+    _assignable = list(roles_mod.ASSIGNABLE_ROLES) + [
+        r["key"] for r in _all_roles
+        if r["key"] not in roles_mod.ASSIGNABLE_ROLES and r["key"] != "owner"   # never offer owner in the dropdown
+    ]
     members = []
     for mu in store.list_members_with_users(wid):
         m, u = mu["member"], mu["user"]
-        r = "owner" if (ws_row and u["id"] == ws_row.get("owner_id")) else roles_mod.normalize_role(m.get("role"))
+        r = "owner" if (ws_row and u["id"] == ws_row.get("owner_id")) else _disp(m.get("role"))
         members.append({
             "user_id": u["id"], "name": u.get("name"), "email": u.get("email"),
             "avatar": u.get("avatar"), "title": u.get("title") or "", "bio": u.get("bio") or "",
@@ -1093,7 +1139,7 @@ def _team_payload(ctx):
     if can_manage and wid:
         for inv in store.list_invitations(wid):
             invites.append({"id": inv.get("id"), "email": inv.get("email"),
-                            "role": roles_mod.normalize_role(inv.get("role")),
+                            "role": _disp(inv.get("role")),
                             "seat_type": inv.get("seat_type") or "chat",
                             "created_at": inv.get("created_at")})
 
@@ -1102,10 +1148,10 @@ def _team_payload(ctx):
                       if ws_row else None),
         "members": members,
         "invitations": invites,
-        "roles": roles_mod.ROLES,
+        "roles": _all_roles,
         "permissions": roles_mod.PERMISSIONS,
         "matrix": roles_mod.effective_matrix(custom),
-        "assignable_roles": roles_mod.ASSIGNABLE_ROLES,
+        "assignable_roles": _assignable,
         "seat_types": [{"key": "chat", "label": "Max seat", "desc": "Full AI chat + investigations"},
                        {"key": "power", "label": "Power seat", "desc": "Data & dashboards, no AI chat"}],
         # Plan name + seat budget are management info — a plain seat member never sees them.
@@ -1117,7 +1163,7 @@ def _team_payload(ctx):
         "can_manage_billing": can_manage_billing,
         "invite_code": ws_row.get("invite_code") if (can_manage and ws_row) else None,
         "default_seat": ((ws_row.get("default_seat") or "chat") if ws_row else "chat"),  # seat for code-joiners
-        "default_role": ((roles_mod.normalize_role(ws_row.get("default_role")) if ws_row and ws_row.get("default_role") else "engineer")),
+        "default_role": ((_disp(ws_row.get("default_role")) if ws_row and ws_row.get("default_role") else "engineer")),
         "org_domain": (_org_domain(ws_row.get("owner_id")) if ws_row else None),  # None = code is email-invite-only
         "open_invite": (bool(ws_row.get("open_invite")) if ws_row else False),     # super invite: any email may join
         "plan_allows_members": (_plan_allows_members(ws_row.get("owner_id"))[0] if ws_row else False),
@@ -1134,8 +1180,8 @@ def change_member_role(user_id: str, req: RoleReq, ctx=Depends(deps.require_user
     ws_row = store.get_workspace_by_id(ctx["workspace_id"])
     if not _is_ws_owner(ctx, ws_row):
         return _err(403, "Only the workspace owner can change roles.")
-    role = roles_mod.normalize_role(req.role)
-    if not roles_mod.is_assignable(role):
+    role = _assignable_role_ws(req.role, ws_row)
+    if role is None:
         return _err(400, "That role can't be assigned.")
     if user_id == ws_row.get("owner_id"):
         return _err(403, "The owner's role can't be changed.")
@@ -1221,9 +1267,7 @@ def set_join_default_seat(req: JoinDefaultReq, ctx=Depends(deps.require_user)):
     st = (req.seat_type or "").strip().lower()
     if st not in _SEAT_TYPES:
         return _err(400, "Invalid seat type.")
-    role = roles_mod.normalize_role(req.role or ws_row.get("default_role") or "engineer")
-    if not roles_mod.is_assignable(role):
-        role = "engineer"
+    role = _assignable_role_ws(req.role or ws_row.get("default_role") or "engineer", ws_row) or "engineer"
     store.set_join_defaults(ws_row["id"], role, st)
     _act("team.join_defaults_changed", title="Updated invite-link settings", category="team",
          detail=f"{role.title()} · {'Max seat' if st == 'chat' else 'Power seat'}", actor=ctx.get("user"),
@@ -1259,8 +1303,8 @@ def invite_member(req: InviteReq, ctx=Depends(deps.require_user)):
     email = sec.normalize_email(req.email)
     if not sec.valid_email(email):
         return _err(400, "Please enter a valid email address.")
-    role = roles_mod.normalize_role(req.role or "engineer")
-    if not roles_mod.is_assignable(role):
+    role = _assignable_role_ws(req.role or "engineer", ws_row)
+    if role is None:
         return _err(400, "That role can't be assigned.")
     seat_type = (req.seat_type or "chat").strip().lower()
     if seat_type not in _SEAT_TYPES:
