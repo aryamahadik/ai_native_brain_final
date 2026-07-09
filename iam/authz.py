@@ -137,8 +137,14 @@ def role_full(role, custom=None):
     if role == "owner":
         return set(PERMISSION_KEYS)
     custom = custom or {}
-    if isinstance(custom.get(role), list):
-        return {p for p in custom[role] if p in _PERM_SET}          # the admin's explicit set (may drop baseline)
+    raw = custom.get(role)
+    if isinstance(raw, list):
+        sanitized = {p for p in raw if p in _PERM_SET}
+        # Use the saved set when it carries valid new-model keys, OR was genuinely emptied by the admin
+        # (raw == []). A NON-empty list with ZERO valid keys is STALE old-format data (the pre-IAM
+        # 9-permission system used different keys) → ignore it and fall back to the role's defaults.
+        if sanitized or not raw:
+            return sanitized
     return set(BASELINE) | set(DEFAULT_ELEVATED.get(role, set())) | set(AI_ACTIONS)
 
 

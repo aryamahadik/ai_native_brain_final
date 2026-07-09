@@ -55,6 +55,11 @@ def main():
     check("custom role AI stripped on a power seat", "chat.use" not in A.effective("x", "power", {"x": ["chat.use", "data.view"]}))
     check("custom role AI kept on a max seat", "chat.use" in A.effective("x", "chat", {"x": ["chat.use", "data.view"]}))
     check("role_full sanitizes unknown keys", A.role_full("z", {"z": ["data.view", "bogus"]}) == {"data.view"})
+    # stale OLD-format role_permissions (pre-IAM 9-perm keys) must NOT wipe a role → fall back to defaults
+    check("stale old-format custom falls back to role defaults",
+          A.role_full("manager", {"manager": ["manage_members", "view_data", "run_investigations"]})
+          == set(A.BASELINE) | A.DEFAULT_ELEVATED["manager"] | A.AI_ACTIONS)
+    check("admin-emptied role stays empty (locked)", A.role_full("x", {"x": []}) == set())
 
     # --- ELEVATED via a PER-USER override (one person) ---
     check("per-user grant adds an elevated capability",
