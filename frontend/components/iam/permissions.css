@@ -157,7 +157,7 @@
 .pex-hint { font-size: 12.5px; line-height: 1.6; color: var(--ink-2, #57534d);
   background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 4%);
   border: 1px solid color-mix(in oklab, var(--accent, #c96442), transparent 76%); border-radius: 11px;
-  padding: 12px 15px; margin-bottom: 16px; }
+  padding: 8px 13px; margin-bottom: 12px; }
 .pex-hint .pe-base, .pex-hint .pe-ai { margin: 0 2px; }
 
 /* sticky save bar */

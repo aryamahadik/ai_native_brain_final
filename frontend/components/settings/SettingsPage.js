@@ -213,9 +213,11 @@ export default function SettingsPage({
                 onDeleteWorkspace={onDeleteWorkspace} onLeaveWorkspace={onLeaveWorkspace} />
             )}
             {cat === 'permissions' && (
-              <div className="col gap4">
-                <PaneHeader eyebrow="Workspace" title="Members & permissions"
-                  desc="Everyone in the workspace and exactly what each person can do. Pick a member, then flip any permission on or off — sections you turn off disappear from their app. ⚡ AI needs a Max seat (a hard ceiling). The owner always has full access." />
+              <div className="col" style={{ gap: 14 }}>
+                <div className="row between" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <h2 style={{ fontSize: 'var(--t-h3)', fontWeight: 600, letterSpacing: '-.02em', margin: 0 }}>Members &amp; permissions</h2>
+                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Flip any permission on/off · ⚡ AI needs a Max seat · owner has full access</span>
+                </div>
                 <PermissionEditor />
               </div>
             )}
