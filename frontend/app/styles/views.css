@@ -869,9 +869,9 @@
    content sits higher — fixes the "too much top margin when billing opens". */
 .view__pad.set{ padding-top:14px; }
 .set__head{ margin-bottom:22px; }
-.set-grid{ display:grid; grid-template-columns:252px 1fr; gap:28px; align-items:start; }
+.set-grid{ display:grid; grid-template-columns:248px 1fr; gap:38px; align-items:start; }
 .set-aside{ position:sticky; top:24px; display:flex; flex-direction:column; gap:14px; }
-.set-main{ display:flex; flex-direction:column; gap:16px; min-width:0; }
+.set-main{ display:flex; flex-direction:column; gap:22px; min-width:0; }
 
 /* account-at-a-glance card */
 .set-id{ border:1px solid var(--border); border-radius:var(--r-lg); background:var(--over); box-shadow:var(--shadow-sm); padding:18px; }
@@ -894,8 +894,8 @@
 .set-id__chip--off{ color:var(--text-3); }
 
 /* form sections */
-.set-sec{ padding:20px 22px 22px; border:1px solid var(--border); border-radius:var(--r-lg); background:var(--over); box-shadow:var(--shadow-sm); }
-.set-sec__head{ padding-bottom:14px; margin-bottom:16px; border-bottom:1px solid var(--hairline); }
+.set-sec{ padding:26px 28px 28px; border:1px solid var(--border); border-radius:16px; background:var(--over); box-shadow:var(--shadow-sm); }
+.set-sec__head{ padding-bottom:16px; margin-bottom:20px; border-bottom:1px solid var(--hairline); }
 .set-sec__head h3{ font-size:var(--t-subtitle); letter-spacing:-.02em; }
 .set-sec__desc{ font-size:var(--t-sm); color:var(--text-2); margin-top:4px; line-height:1.5; }
 .set-2col{ display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px; }

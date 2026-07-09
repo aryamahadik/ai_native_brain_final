@@ -238,9 +238,9 @@ export default function SettingsPage({
 function PaneHeader({ eyebrow, title, desc }) {
   return (
     <div className="set-sec__head" style={{ border: 0, padding: 0, margin: 0 }}>
-      {eyebrow && <div className="eyebrow">{eyebrow}</div>}
-      <h2 style={{ fontSize: 'var(--t-2xl)', letterSpacing: '-.02em', marginTop: 4 }}>{title}</h2>
-      {desc && <p className="set-sec__desc" style={{ marginTop: 6 }}>{desc}</p>}
+      {eyebrow && <div className="eyebrow eyebrow--accent">{eyebrow}</div>}
+      <h2 style={{ fontSize: 'var(--t-h2)', fontWeight: 500, letterSpacing: '-.025em', marginTop: 7 }}>{title}</h2>
+      {desc && <p className="set-sec__desc" style={{ marginTop: 8, maxWidth: '58ch' }}>{desc}</p>}
     </div>
   );
 }

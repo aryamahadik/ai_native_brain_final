@@ -466,14 +466,16 @@
 .ptabs{ margin:16px 0 4px; }
 .ptabs .tab{ cursor:pointer; }
 .psettings{ display:grid; grid-template-columns:210px minmax(0,1fr); gap:30px; align-items:start; margin-top:22px; }
-.pset-nav{ display:flex; flex-direction:column; gap:2px; position:sticky; top:60px; }
-.pset-nav__group{ font-size:var(--t-2xs); letter-spacing:.13em; text-transform:uppercase; color:var(--text-3); padding:4px 11px 8px; }
-.pset-item{ display:flex; align-items:center; gap:10px; width:100%; text-align:left; padding:8px 11px; border:0; background:transparent; font:inherit; font-size:var(--t-sm); font-weight:500; color:var(--text-2); cursor:pointer; border-radius:var(--r); transition:background var(--d1), color var(--d1); }
+.pset-nav{ display:flex; flex-direction:column; gap:3px; position:sticky; top:60px; }
+.pset-nav__group{ font-size:var(--t-2xs); letter-spacing:.14em; text-transform:uppercase; color:var(--text-3); padding:14px 12px 7px; font-weight:600; }
+.pset-nav__group:first-child{ padding-top:2px; }
+.pset-item{ position:relative; display:flex; align-items:center; gap:11px; width:100%; text-align:left; padding:9px 13px; border:0; background:transparent; font:inherit; font-size:var(--t-sm); font-weight:500; color:var(--text-2); cursor:pointer; border-radius:10px; transition:background var(--d1), color var(--d1); }
 .pset-item__t{ flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .pset-item svg{ color:var(--text-3); flex:none; }
 .pset-item:hover{ background:var(--hover); color:var(--text); }
-.pset-item--active{ background:var(--fill-2); color:var(--text-strong); }
-.pset-item--active svg{ color:var(--text-strong); }
+.pset-item--active{ background:color-mix(in oklab, var(--canvas), var(--accent) 10%); color:var(--text-strong); font-weight:600; }
+.pset-item--active::before{ content:''; position:absolute; left:4px; top:50%; transform:translateY(-50%); width:3px; height:16px; border-radius:2px; background:var(--accent); }
+.pset-item--active svg{ color:var(--accent); }
 .pset-item--danger{ color:var(--danger); }
 .pset-item--danger svg{ color:var(--danger); }
 .pset-item--danger:hover{ background:var(--hover); }
