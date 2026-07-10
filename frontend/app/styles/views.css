@@ -826,7 +826,11 @@
    icon medallion + mono label, big display value, a plain-English meaning line. No charts —
    just the number and its text. Hero (Signals) = accent medallion + accent value + subtle
    accent border; danger (Escalations) = danger medallion + value + subtle danger border. ── */
-.dkpis{ display:grid; grid-template-columns:repeat(5,1fr); gap:14px; }
+/* CONTAINER-responsive: auto-fit tracks with a real min so the strip flows to however many
+   columns fit the CONTENT AREA (viewport minus the sidebar) — never overflowing the app. `1fr`
+   tracks have a min-content floor and would push the whole app wider than the viewport; the
+   minmax(…,1fr) + auto-fit both prevent overflow AND avoid the viewport-vs-sidebar mismatch. */
+.dkpis{ display:grid; grid-template-columns:repeat(auto-fit, minmax(178px, 1fr)); gap:14px; }
 .dkpi{ position:relative; display:flex; flex-direction:column; gap:9px; padding:15px 16px 13px; background:var(--over); border:1px solid var(--border); border-radius:var(--r-xl); box-shadow:var(--shadow-sm); text-align:left; cursor:pointer; font:inherit; color:inherit; min-width:0; transition:border-color var(--d2),box-shadow var(--d2),transform var(--d2); }
 .dkpi:hover{ border-color:var(--frame); box-shadow:var(--shadow-pop); transform:translateY(-2px); }
 .dkpi:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
@@ -852,8 +856,7 @@
 .dkpi__live{ display:inline-flex; align-items:center; gap:5px; color:var(--success); }
 .dkpi__pulse{ width:6px; height:6px; border-radius:50%; background:var(--success); flex:none; animation:dkpi-pulse 1.9s var(--ease) infinite; }
 @keyframes dkpi-pulse{ 0%{ box-shadow:0 0 0 0 var(--success-weak); } 65%{ box-shadow:0 0 0 6px transparent; } 100%{ box-shadow:0 0 0 0 transparent; } }
-@media (max-width:1180px){ .dkpis{ grid-template-columns:repeat(3,1fr); } }
-@media (max-width:760px){ .dkpis{ grid-template-columns:repeat(2,1fr); } }
+/* (.dkpis is now container-responsive via auto-fit above — no viewport breakpoints needed) */
 /* throughput headline trend chip (grounded delta, first→last period) */
 .dash-trend{ display:inline-flex; align-items:center; gap:2px; font-family:var(--mono); font-size:10.5px; font-weight:600; padding:2px 7px; border-radius:var(--r-pill); }
 .dash-trend--up{ color:var(--success); background:var(--success-weak); }

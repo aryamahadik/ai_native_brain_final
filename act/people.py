@@ -1,11 +1,99 @@
-"""act.people — earliest-start computation + role-fit skill ranking.
+"""act.people — earliest-start computation + role-fit skill ranking + AI profile-fit.
 
 Earliest-start is GROUNDED (real workload + real OOO) and never hallucinated. Skill ranking is role-prior +
 Act-history (day-1 reality: a fresh workspace KG is empty, so role is the honest primary signal). The KG
 attribution bonus is an OPEN SEAM (activates only when a workspace KG exists).
+
+AI PROFILE-FIT (`_ai_fit`): scores how well a person's SELF-WRITTEN profile (role/title/bio) matches THIS
+task (title + description) as a 0-10 confidence, so a reporter/owner sees who's the best fit — the same
+"relationship score /10" idea the Initiatives correlations use. It's a cheap cached LLM judge: temp=0 +
+a sha1 disk cache keyed on (profile, task) is the determinism guard (hosted models aren't byte-reproducible
+even at temp=0), and it degrades gracefully to the deterministic role-fit when there's no bio / the LLM is
+unreachable — never blocking assignment.
 """
 
+import os
+import json
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
+
 from . import store, scheduler, availability
+
+_FIT_CACHE_DIR = os.path.expanduser("~/.cache/atmos_kg")
+
+
+def _norm(s):
+    return " ".join((s or "").split()).strip()
+
+
+def _mid(m):
+    """Member id — teamApi rows carry `user_id`; normalized persons carry `id`. Accept either."""
+    return m.get("id") or m.get("user_id")
+
+
+def _profile_text(m):
+    """The person's self-description for the AI judge: name · role · title · bio (whatever they've filled)."""
+    parts = [m.get("name") or "", m.get("role") or "", m.get("title") or "", m.get("bio") or ""]
+    return " · ".join(p for p in (_norm(x) for x in parts) if p)
+
+
+def _task_text(task):
+    parts = [task.get("title") or "", task.get("description") or "",
+             (f"work type: {task.get('flow')}" if task.get("flow") else "")]
+    return "\n".join(p for p in (_norm(x) for x in parts) if p)
+
+
+_FIT_SYS = (
+    "You rate how well a PERSON fits a work TASK, judging their self-written profile (role, title, bio) "
+    "against the task's domain and the actual work it needs. Return ONLY JSON: "
+    '{"score": <integer 0-10>, "reason": "<max 12 words, why they do or do not fit>"}. '
+    "10 = their described background/skills are an ideal match for this task; 5 = partial or adjacent fit; "
+    "0 = no relevant background. Judge on substance (skills/domain), not seniority or wording. "
+    "If the profile is thin, score conservatively."
+)
+
+
+def _fit_cache_path(profile_text, task_text):
+    h = hashlib.sha1(f"v1||{profile_text[:1200]}||{task_text[:1600]}".encode("utf-8")).hexdigest()
+    return os.path.join(_FIT_CACHE_DIR, f"actfit_{h}.json")
+
+
+def _ai_fit(profile_text, task_text):
+    """AI person→task fit as (score 0-10 float, reason str), or None to fall back to role-fit.
+    Deterministic via a sha1 disk cache on (profile, task); the LLM is a cheap json judge (Mistral 3B)."""
+    profile_text, task_text = _norm(profile_text), _norm(task_text)
+    if len(profile_text) < 3 or len(task_text) < 5:
+        return None
+    path = _fit_cache_path(profile_text, task_text)
+    try:
+        with open(path) as f:
+            c = json.load(f)
+            return float(c["score"]), str(c.get("reason") or "")
+    except Exception:
+        pass
+    try:
+        from brain.read import llm
+        from brain import config
+        user = (f"PERSON PROFILE:\n{profile_text[:1200]}\n\n"
+                f"TASK:\n{task_text[:1600]}\n\nHow well does this person fit this task?")
+        obj = llm.complete_safe(user, model=config.JURY_MODEL, system=_FIT_SYS,
+                                json_mode=True, max_tokens=160, default=None)
+    except Exception:
+        return None
+    if not isinstance(obj, dict) or obj.get("score") is None:
+        return None
+    try:
+        score = max(0.0, min(10.0, round(float(obj["score"]), 1)))
+    except (TypeError, ValueError):
+        return None
+    reason = _norm(str(obj.get("reason") or ""))[:140]
+    try:
+        os.makedirs(_FIT_CACHE_DIR, exist_ok=True)
+        with open(path, "w") as f:
+            json.dump({"score": score, "reason": reason}, f)
+    except Exception:
+        pass
+    return score, reason
 
 ROLE_FLOW_FIT = {
     "tech": {"engineer": 1.0, "admin": 0.6, "manager": 0.5, "owner": 0.6, "viewer": 0.2},
@@ -59,20 +147,62 @@ def _role_fit(member, flow):
 
 
 def rank_people(members, task, target=None):
-    """Deterministic role-fit ranking (honest: 'ranked by role'). Returns members best→worst with a score +
-    earliest-start hint. members = [{id,name,email,avatar,role,title}]; task = {flow, dev_hours}."""
+    """Rank teammates best→worst for a task with an AI PROFILE-FIT score (0-10) + one-line reason, plus an
+    earliest-start hint. members = [{id|user_id,name,email,avatar,role,title,bio}]; task = {flow,dev_hours,
+    title,description}. Each candidate carries: `fit` (0-10, the headline confidence), `fit_reason`,
+    `fit_basis` ('ai' when the profile was AI-judged against the task text, else 'role'), and `score` (the
+    0-1 role-fit, kept for compatibility). AI-judged members are scored in parallel + cached; when a task has
+    no text or a member has no bio/title we fall back to deterministic role-fit mapped onto the same 0-10
+    scale, so ranking always works and never blocks assignment."""
     flow = task.get("flow") or "tech"
     hours = task.get("dev_hours") or 0
-    out = []
-    for m in members or []:
-        fit = _role_fit(m, flow)
-        es = earliest_start(m.get("id"), hours, target) if m.get("id") else {}
+    members = members or []
+    task_text = _task_text(task)
+    have_task_text = len(task_text) >= 8
+
+    # AI profile-fit — only members with a real self-description, judged against the task text, in parallel.
+    ai_by_id = {}
+    if have_task_text and members:
+        def _score(m):
+            has_desc = bool(_norm(m.get("title") or "") or _norm(m.get("bio") or ""))
+            if not has_desc:
+                return (_mid(m), None)
+            return (_mid(m), _ai_fit(_profile_text(m), task_text))
+        try:
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                for mid, res in ex.map(_score, members):
+                    if res:
+                        ai_by_id[mid] = res
+        except Exception:
+            ai_by_id = {}
+
+    out, any_ai = [], False
+    for m in members:
+        mid = _mid(m)
+        role_fit = _role_fit(m, flow)                       # 0-1 deterministic prior
+        es = earliest_start(mid, hours, target) if mid else {}
+        ai = ai_by_id.get(mid)
+        if ai:
+            fit, reason, basis = ai[0], ai[1] or "Profile fits this task.", "ai"
+            any_ai = True
+        else:
+            fit = round(role_fit * 10, 1)                   # map role-fit onto the same /10 scale
+            reason = f"{(m.get('role') or 'Member').title()} · role fit for {flow} work"
+            basis = "role"
         out.append({
-            "id": m.get("id"), "name": m.get("name"), "email": m.get("email"),
+            "id": mid, "name": m.get("name"), "email": m.get("email"),
             "avatar": m.get("avatar"), "role": m.get("role"), "title": m.get("title"),
-            "score": fit,
-            "why": f"{(m.get('role') or 'member').title()} · role-fit {int(fit * 100)}% for {flow}",
+            "score": role_fit,          # 0-1 role prior (kept for compatibility)
+            "fit": fit,                 # 0-10 headline confidence (AI or role-mapped)
+            "fit_reason": reason,
+            "fit_basis": basis,
+            "why": reason,
             "earliest": es,
         })
-    out.sort(key=lambda r: (-r["score"], r.get("name") or ""))
-    return {"candidates": out, "basis": "role", "note": "Ranked by role-fit (no work history yet)."}
+    out.sort(key=lambda r: (-(r.get("fit") or 0), r.get("name") or ""))
+    return {
+        "candidates": out,
+        "basis": "ai" if any_ai else "role",
+        "note": ("Ranked by AI profile-fit to this task."
+                 if any_ai else "Ranked by role fit — add a profile bio for a sharper AI match."),
+    }

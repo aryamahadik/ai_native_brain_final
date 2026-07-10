@@ -6,7 +6,9 @@
 //   avatar (people) ▸ brand (tools/sources) ▸ colored dot (status) ▸ glyph icon.
 //
 // Item: { label, sub, avatar|brand|dot|icon, selected, danger, score, scoreBand,
-//         sep, onClick }.
+//         scoreText, scoreTitle, hint, sep, onClick }.
+//   score = 0-100 (drives the bar width). scoreText overrides the "N%" readout
+//   (e.g. "8/10"); scoreTitle sets the score tooltip; hint sets the row tooltip.
 //
 // Use imperatively via useMenu(): const open = useMenu(); open(anchorEl, items, opts).
 import React, { useLayoutEffect, useRef, useState } from 'react';
@@ -35,14 +37,16 @@ function MenuItem({ it, onPick }) {
   if (it.sep) return <div className="menu__sep" />;
   const cls = ['menu__item', it.danger && 'menu__item--danger', it.selected && 'menu__item--on'].filter(Boolean).join(' ');
   return (
-    <div className={cls} onClick={() => onPick(it)}>
+    <div className={cls} onClick={() => onPick(it)} title={it.hint || undefined}>
       <ItemVisual it={it} />
       <span className="menu__item-t">{it.label}</span>
       {it.sub && <span className="menu__item-sub">{it.sub}</span>}
       {it.score != null && (
-        <span className={`menu__item-score menu__item-score--${it.scoreBand || 'mid'}`} title={`${it.score}% match for this ticket`}>
+        <span className={`menu__item-score menu__item-score--${it.scoreBand || 'mid'}`} title={it.scoreTitle || `${it.score}% match for this ticket`}>
           <span className="bar bar--thin menu__item-score-bar"><span className="bar__fill" style={{ width: `${it.score}%` }} /></span>
-          <span className="menu__item-score-n">{it.score}<span className="menu__item-score-pct">%</span></span>
+          <span className="menu__item-score-n">
+            {it.scoreText != null ? it.scoreText : <>{it.score}<span className="menu__item-score-pct">%</span></>}
+          </span>
         </span>
       )}
       {it.selected && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}

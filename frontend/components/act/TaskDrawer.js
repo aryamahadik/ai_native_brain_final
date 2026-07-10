@@ -102,6 +102,7 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
   const [est, setEst] = useState(String(t.dev_hours || 0));
   const [labels, setLabels] = useState(t.labels || []);
   const [bugOpen, setBugOpen] = useState(false);   // the "File a bug" create-modal (a real form popup)
+  const [fitMap, setFitMap] = useState({});         // uid -> { fit, reason, basis }: AI profile-fit for THIS task
 
   useEffect(() => {
     setTitle(t.title || '');
@@ -113,6 +114,26 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
     setLabels(t.labels || []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t.id]);
+
+  /* AI PROFILE-FIT — score every teammate's profile (role/title/bio) against THIS task's title +
+     description, so the assignee dropdown shows a /10 confidence + reason (the same idea as the
+     Initiatives correlation score). Best-effort + non-blocking; the dropdown still works without it. */
+  useEffect(() => {
+    let live = true;
+    setFitMap({});
+    const mem = members || [];
+    if (!mem.length) return undefined;
+    api.rankPeople(iid, { flow: t.flow, dev_hours: t.dev_hours, title: t.title, description: t.description }, mem)
+      .then((r) => {
+        if (!live) return;
+        const map = {};
+        (r?.candidates || []).forEach((c) => { if (c.id != null) map[c.id] = { fit: c.fit, reason: c.fit_reason, basis: c.fit_basis }; });
+        setFitMap(map);
+      })
+      .catch(() => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [iid, t.id, (members || []).length]);
 
   /* ---- persistence helper — best-effort updateTask, reload on success -------- */
   const save = useCallback(async (patch) => {
@@ -144,18 +165,38 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
     } catch (e) { toast(e.message); }
   };
 
-  /* Assignee + Reporter — clean searchable member dropdowns (floating menu, not inline). */
-  const person = (c) => (c ? { id: c.id, name: c.name, email: c.email, avatar: c.avatar } : {});
+  /* Assignee + Reporter — clean searchable member dropdowns (floating menu, not inline), now RANKED by
+     an AI profile→task fit score (/10 + reason) so the reporter sees who's the best fit before assigning. */
+  const person = (c) => (c ? { id: c.id || c.user_id, name: c.name, email: c.email, avatar: c.avatar } : {});
   const pickAssignee = async (c) => {
     try { await api.updateTask(t.id, { assignee: person(c) }); onChanged(); } catch (e) { toast(e.message); }
   };
-  const memberItems = (currentId, onPick, withUnassigned) => [
-    ...(withUnassigned ? [{ label: 'Unassigned', icon: 'user', selected: !currentId, onClick: () => onPick(null) }] : []),
-    ...(members || []).map((m) => ({
-      label: m.name || m.email || 'Member', sub: m.email || m.role || m.title, avatarId: m.avatar, avatarSeed: m.email || m.name,
-      selected: currentId === m.id, onClick: () => onPick(m),
-    })),
-  ];
+  const fitBand = (f) => (f >= 8 ? 'hi' : f >= 5 ? 'mid' : 'lo');   // matches .menu__item-score--hi/mid/lo
+  const memberItems = (currentId, onPick, withUnassigned) => {
+    // best-fit first when scores are in (unscored → bottom, but keeps a stable order otherwise)
+    const ranked = [...(members || [])].sort((a, b) =>
+      ((fitMap[b.id || b.user_id]?.fit) ?? -1) - ((fitMap[a.id || a.user_id]?.fit) ?? -1));
+    return [
+      ...(withUnassigned ? [{ label: 'Unassigned', icon: 'user', selected: !currentId, onClick: () => onPick(null) }] : []),
+      ...ranked.map((m) => {
+        const mid = m.id || m.user_id;
+        const f = fitMap[mid];
+        const item = {
+          label: m.name || m.email || 'Member', sub: m.title || m.role || ((m.email || '').split('@')[0] || undefined),
+          avatarId: m.avatar, avatarSeed: m.email || m.name,
+          selected: currentId === mid, onClick: () => onPick(m),
+        };
+        if (f && typeof f.fit === 'number') {
+          item.score = Math.round(f.fit * 10);       // 0-100 → drives the bar
+          item.scoreText = `${f.fit}/10`;            // the /10 readout (not "%")
+          item.scoreBand = fitBand(f.fit);
+          item.scoreTitle = `Profile fit ${f.fit}/10${f.reason ? ' — ' + f.reason : ''}`;
+          item.hint = f.reason ? `Fit ${f.fit}/10 · ${f.reason}` : `Fit ${f.fit}/10`;
+        }
+        return item;
+      }),
+    ];
+  };
   const assignMenu = (el) => openMenu(el, memberItems(t.assignee?.id, pickAssignee, true), { search: true, placeholder: 'Assign to…' });
 
   /* ---- rail menus ----------------------------------------------------------- */

@@ -1539,7 +1539,32 @@ def register(app):
     # ── people / scheduling ───────────────────────────────────────────────────────
     @app.post("/api/act/{iid}/rank-people")
     def act_rank(iid: str, req: RankIn):
-        return {"ok": True, **people.rank_people(req.members or [], req.task or {})}
+        members = req.members or []
+        # Enrich with the AUTHORITATIVE self-description (title + bio + role) from the workspace so the AI
+        # profile-fit score reads real profiles even if the client sent a thin member list. Best-effort.
+        try:
+            wid = actx.active_workspace_id() if actx else None
+            if wid:
+                from auth import store as _astore
+                by_id = {}
+                for mu in _astore.list_members_with_users(wid):
+                    u, mem = (mu.get("user") or {}), (mu.get("member") or {})
+                    if u.get("id"):
+                        by_id[u["id"]] = {"title": u.get("title") or "", "bio": u.get("bio") or "",
+                                          "role": mem.get("role") or ""}
+                for m in members:
+                    d = by_id.get(m.get("id") or m.get("user_id"))
+                    if not d:
+                        continue
+                    if not m.get("title"):
+                        m["title"] = d["title"]
+                    if not m.get("bio"):
+                        m["bio"] = d["bio"]
+                    if not m.get("role"):
+                        m["role"] = d["role"]
+        except Exception:
+            pass
+        return {"ok": True, **people.rank_people(members, req.task or {})}
 
     @app.get("/api/act/people/{uid}/earliest-start")
     def act_earliest(uid: str, hours: float = 0):

@@ -12,8 +12,8 @@ export default function PeoplePicker({ iid, task, members, onPick, current }) {
   useEffect(() => {
     let live = true;
     setData(null);
-    api.rankPeople(iid, { flow: task.flow, dev_hours: task.dev_hours }, members)
-      .then((r) => { if (live) setData(r); }).catch(() => { if (live) setData({ candidates: members.map((m) => ({ ...m, score: 0 })) }); });
+    api.rankPeople(iid, { flow: task.flow, dev_hours: task.dev_hours, title: task.title, description: task.description }, members)
+      .then((r) => { if (live) setData(r); }).catch(() => { if (live) setData({ candidates: members.map((m) => ({ ...m, fit: 0, why: '' })) }); });
     api.getOverallocation().then((r) => { if (live && r?.ok) setOveralloc(r.overallocation || {}); }).catch(() => {});
     return () => { live = false; };
   }, [iid, task.id, task.flow, task.dev_hours]);
@@ -33,7 +33,8 @@ export default function PeoplePicker({ iid, task, members, onPick, current }) {
           const es = c.earliest || {};
           const over = overalloc[c.id] || 0;
           const isOpen = open === c.id;
-          const pct = Math.round((c.score || 0) * 100);
+          const fit = typeof c.fit === 'number' ? c.fit : Math.round((c.score || 0) * 10);   // 0-10 profile-fit
+          const band = fit >= 8 ? 'var(--success)' : fit >= 5 ? 'var(--accent)' : 'var(--text-3)';
           return (
             <li key={c.id} style={{ borderTop: i === 0 ? 'none' : '1px solid var(--hairline)' }}>
               <div className="row gap2" onClick={() => setOpen(isOpen ? null : c.id)}
@@ -50,9 +51,12 @@ export default function PeoplePicker({ iid, task, members, onPick, current }) {
                   <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{c.name}</span>
                   <span className="faint" style={{ fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.why}</span>
                 </span>
-                <span style={{ width: 54, flex: 'none' }}>
-                  <span style={{ display: 'block', height: 4, borderRadius: 99, background: 'var(--fill-2)', overflow: 'hidden' }}>
-                    <span style={{ display: 'block', height: '100%', width: `${pct}%`, borderRadius: 99, background: 'var(--accent)' }} />
+                <span title={`Profile fit ${fit}/10`} style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end' }}>
+                  <span style={{ display: 'block', width: 28, height: 4, borderRadius: 99, background: 'var(--fill-2)', overflow: 'hidden', flex: 'none' }}>
+                    <span style={{ display: 'block', height: '100%', width: `${fit * 10}%`, borderRadius: 99, background: band }} />
+                  </span>
+                  <span className="mono" style={{ fontSize: 12.5, fontWeight: 700, color: band, letterSpacing: '-.02em', flex: 'none', minWidth: 34, textAlign: 'right' }}>
+                    {fit}<span style={{ fontSize: 8.5, fontWeight: 500, opacity: .55 }}>/10</span>
                   </span>
                 </span>
                 <span className="mono faint" title={es.note || ''} style={{ fontSize: 10, flex: 'none', display: 'flex', alignItems: 'center', gap: 4 }}>

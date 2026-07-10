@@ -373,8 +373,8 @@
 }
 
 /* page header */
-.phead{ display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:18px; }
-.phead__title{ display:flex; flex-direction:column; gap:6px; }
+.phead{ display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:18px; flex-wrap:wrap; }
+.phead__title{ display:flex; flex-direction:column; gap:6px; min-width:0; }
 .phead__sub{ display:flex; align-items:center; gap:10px; font-size:var(--t-xs); color:var(--text-3); }
 
 /* ============================ INITIATIVES =================================== */

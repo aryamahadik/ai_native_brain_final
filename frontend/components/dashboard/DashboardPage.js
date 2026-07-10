@@ -165,14 +165,15 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
             />
           </div>
 
-          {/* ── My tasks + Inbox ── */}
-          <div className="dash-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          {/* ── My tasks + Inbox ── (auto-fit so it collapses to one column on a narrow content area;
+              an inline fixed 2-col grid would override the responsive media query) */}
+          <div className="dash-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
             <MyTasksCard data={data?.tasks} loading={loading} onAll={() => nav('tasks')} />
             <InboxCard items={data?.inbox} unread={data?.inbox_unread} q={actq} setQ={setActq} loading={loading} onAll={() => nav('inbox')} />
           </div>
 
-          {/* ── Decision-ready · Sources · Where time goes ── */}
-          <div className="dash-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+          {/* ── Decision-ready · Sources · Where time goes ── (auto-fit → 3/2/1 cols by container width) */}
+          <div className="dash-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(258px, 1fr))' }}>
             <DecisionReady items={data?.decision_ready_list} loading={loading} onOpen={onOpenInitiative} onAll={() => nav('initiatives')} />
             <Sources items={data?.sources} loading={loading} onAll={() => nav('integrations')} />
             <TimeGoes items={data?.time_allocation} loading={loading} onAll={() => nav('initiatives')} />
