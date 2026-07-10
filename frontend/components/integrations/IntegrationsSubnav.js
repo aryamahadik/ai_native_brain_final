@@ -14,8 +14,20 @@ const TAB_ICON = {
   Webhooks: 'bolt', Logs: 'file', Permissions: 'eye', Settings: 'settings',
 };
 
+// The two top-level destinations of the Integrations section — a real tab switch in the rail
+// (Connect & Sync ⇄ Run AI Brain) so the pipeline runner isn't buried behind a header button.
+function PipelineGroup({ section, onConnect, onBrain }) {
+  return (
+    <>
+      <SubnavGroup>Pipeline</SubnavGroup>
+      <SubItem icon="grid" label="Connect & Sync" active={section === 'connect'} onClick={onConnect} />
+      <SubItem icon="bolt" label="Run AI Brain" active={section === 'brain'} onClick={onBrain} />
+    </>
+  );
+}
+
 export default function IntegrationsSubnav({
-  mode,            // 'catalog' | 'detail'
+  mode,            // 'catalog' | 'detail' | 'brain'
   cats,            // catalog: [{ value, label, count }]
   cat,             // catalog: active category value
   onCat,           // catalog: (value) => void
@@ -24,6 +36,8 @@ export default function IntegrationsSubnav({
   tab,             // detail: active tab
   onTab,           // detail: (tab) => void
   onBack,          // detail: () => void — back to catalog
+  onConnect,       // section switch → Connect & Sync
+  onBrain,         // section switch → Run AI Brain
 }) {
   if (mode === 'detail') {
     return (
@@ -37,8 +51,17 @@ export default function IntegrationsSubnav({
     );
   }
 
+  if (mode === 'brain') {
+    return (
+      <SubnavShell sub="SETUP" title="Integrations">
+        <PipelineGroup section="brain" onConnect={onConnect} onBrain={onBrain} />
+      </SubnavShell>
+    );
+  }
+
   return (
     <SubnavShell sub="SETUP" title="Integrations">
+      <PipelineGroup section="connect" onConnect={onConnect} onBrain={onBrain} />
       <SubnavGroup>Categories</SubnavGroup>
       {(cats || []).map((c) => (
         <SubItem

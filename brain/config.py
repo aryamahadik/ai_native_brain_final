@@ -371,6 +371,9 @@ TOPIC_ENTITY_PROPAGATE = True    # structured signals inherit a topic via their 
 # we refuse to attach by geometry unless the signal has real, multi-word text. This kills the
 # "topic full of unrelated stubs" failure while keeping coverage honest + grounded.
 TOPIC_NOISE_RESCUE_COSINE = 0.56 # a text signal HDBSCAN dropped to noise rejoins nearest leaf if cos ≥ this
+# ONLINE topic assignment (streaming): join a NEW signal to the nearest EXISTING topic centroid ≥ the
+# floor above, without a re-cluster. Additive; the incremental chain runs it. Default ON.
+TOPIC_ONLINE = os.environ.get("BRAIN_TOPIC_ONLINE", "1") not in ("0", "false", "")
 TOPIC_POPULATE_MIN_WORDS = 3     # geometry needs ≥ this many words of REAL normalized_text
 TOPIC_POPULATE_MIN_TEXT_LEN = 12 # …AND ≥ this many chars of normalized_text. Geometry attaches a
                                  # signal to its nearest topic by EMBEDDING distance; a contentless

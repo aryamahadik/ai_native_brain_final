@@ -31,3 +31,13 @@ export const connectIntegration = (slug, credentials, baseUrl) =>
 export const testConnection = (slug) => postJSON(`/api/integrations/${slug}/test`, {});
 export const disconnectIntegration = (slug) => postJSON(`/api/integrations/${slug}/disconnect`, {});
 export const purgeIntegrationData = (slug) => postJSON(`/api/integrations/${slug}/purge`, {});
+
+// ── ETL detail tabs: Events · Settings · Permissions · Webhooks ──
+export const getIntegrationEvents = (slug, { stream = '', search = '', page = 1, pageSize = 40 } = {}) =>
+  getJSON(`/api/integrations/${slug}/events?stream=${encodeURIComponent(stream)}`
+    + `&search=${encodeURIComponent(search)}&page=${page}&page_size=${pageSize}`);
+export const saveIntegrationSettings = (slug, body) => postJSON(`/api/integrations/${slug}/settings`, body);
+export const getIntegrationPermissions = (slug) => getJSON(`/api/integrations/${slug}/permissions`);
+export const getIntegrationWebhook = (slug) => getJSON(`/api/integrations/${slug}/webhook`);
+export const configIntegrationWebhook = (slug, body) => postJSON(`/api/integrations/${slug}/webhook`, body);
+export const testIntegrationWebhook = (slug) => postJSON(`/api/integrations/${slug}/webhook/test`, {});

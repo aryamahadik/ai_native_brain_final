@@ -5,7 +5,8 @@
 export const TYPE_OPTS = [
   ['entity', 'Entity', 'var(--accent)', 'node'],
   ['signal', 'Signal', '#1863dc', 'activity'],
-  ['document', 'Document', 'var(--success)', 'file'],
+  ['topic', 'Topic', '#f5a623', 'layers'],
+  ['umbrella', 'Umbrella', '#f6c46a', 'grid'],
   ['metric', 'Metric', 'var(--warning)', 'chart'],
 ];
 export const STATUS_OPTS = [
@@ -52,9 +53,10 @@ function confidenceFromRow(row, h) {
 
 export function pmDisplayType(nodeType) {
   if (nodeType === 'signal') return 'signal';
+  if (nodeType === 'topic') return 'topic';
+  if (nodeType === 'umbrella') return 'umbrella';
   if (nodeType === 'entity') return 'entity';
-  if (nodeType === 'topic' || nodeType === 'umbrella') return 'document';
-  return 'metric';
+  return 'entity';   // safe fallback (metric is refined from entity_type in enrichRow)
 }
 
 export function enrichRow(row, integNameFn) {
@@ -63,7 +65,8 @@ export function enrichRow(row, integNameFn) {
   const conns = row.source_count || row.member_count || 1 + (h % 12);
   const conf = confidenceFromRow(row, h);
   const hoursAgo = hoursAgoFromDate(row.created_at) ?? (1 + (h * 37) % 600);
-  const pmType = pmDisplayType(row.node_type);
+  let pmType = pmDisplayType(row.node_type);
+  if (pmType === 'entity' && row.entity_type === 'metric') pmType = 'metric';   // metric = a metric-typed entity
   const mockSrc = MOCK_SOURCES[h % MOCK_SOURCES.length];
   const sourceName = row.integration ? integNameFn(row.integration) : mockSrc[0];
   const sourceSlug = row.integration || mockSrc[1];
@@ -135,13 +138,13 @@ function filtersActive(f, exceptKey = null, q = '') {
 
 function corpusTypeCount(facets, value) {
   if (!facets?.totals) return null;
-  if (value === 'signal') return facets.totals.signals ?? 0;
-  if (value === 'entity') return facets.totals.entities ?? 0;
-  if (value === 'document') return facets.totals.topics ?? 0;
-  if (value === 'metric') {
-    const m = facets.entity_types?.find((e) => e.value === 'metric');
-    return m?.count ?? 0;
-  }
+  const nt = (v) => facets.node_types?.find((x) => x.value === v)?.count ?? 0;
+  const metricN = facets.entity_types?.find((e) => e.value === 'metric')?.count ?? 0;
+  if (value === 'signal') return facets.totals.signals ?? nt('signal');
+  if (value === 'entity') return Math.max(0, (facets.totals.entities ?? nt('entity')) - metricN);
+  if (value === 'topic') return nt('topic');
+  if (value === 'umbrella') return nt('umbrella');
+  if (value === 'metric') return metricN;
   return 0;
 }
 

@@ -1942,6 +1942,135 @@ linkBranch/mergeBranch; `icons.js` +commit/pr/merge/build/external/plusbranch; `
 Merge → Verifying → Sentry reads the merged commits → catches the bug → files it on the task. Knobs
 `ACT_GH_*`. Demo/degrade when GitHub isn't connected (mirrors the simulate seam) so it never hard-breaks.
 
+## 0aj. STREAMING WRITE PATH — auto/incremental KG build + scrape→KG + parallel (BUILT 2026-07-09, flag-gated)
+
+The KG build is no longer manual-only. As data arrives (a sync into `integration_raw`, or a web scrape),
+NEW signals flow through the whole write path INCREMENTALLY and join the KG on their own — while the
+manual **Run AI Brain** button (`brain.run_all`, full rebuild) stays for a from-scratch rebuild after
+re-syncing everything. Everything is **flag-gated default OFF → byte-identical to today until enabled**.
+5 phases, each isolated-E2E-verified on scratch DBs (Phase tests in scratchpad).
+
+**Phase 0 — INCREMENTAL ENGINE (`brain/run_incremental.py`).** The streaming counterpart to `run_all`:
+same stages, but NO global `_reset()` and every stage `do_reset=False`, so each stage's existing
+watermark drains ONLY new rows — `integration_raw.pipeline_status` cascade (raw→b1→b2→b3→clean) ·
+`signal_clean.embedding|route|*_extracted IS NULL` · `candidate_triples.status` (relation_extracted→
+verified→resolved→written). The pipeline was ALREADY built for this; the fixes that make it correct
+incrementally: (1) **`stage1_exact._PROCESSED`** now includes `b2_done/b3_done/clean` — else an
+incremental re-scan "self"-resumes a committed `clean` survivor back to `b1_done` and re-cascades it
+into a DUPLICATE `signal_clean` row (no-op in a full rebuild: `_reset` clears every marker first).
+(2) **§1.2/§1.3/§1.4 survivor-seeded dedup** — the MinHash LSH + the semantic HNSW now seed from the
+PERSISTED signatures/embeddings of existing `clean` survivors (`signal_dedup_index.minhash_sig_*` /
+`.semantic_embedding`) so a streamed record dedups against the WHOLE prior corpus, not just its own
+batch (the old batch-local §1.4 would let a cross-batch semantic near-dup through as a fresh survivor).
+`incremental=` param, default False → the manual button is untouched (no seeding; empty seed anyway
+after reset). Writes progress to a SEPARATE `brain_auto_status` doc (never collides with the manual
+`brain_status` singleton). Skips §0 drift / §3b weak edges / §4 batch topic discovery. Verified E2E:
+exact re-sync + semantic near-dup both collapse (not new survivors), novel signal appends to the KG.
+
+**Phase 1 — WEB-SCRAPE → signal_clean (dedup SKIPPED) → KG (`brain/ingest_scrape.py`).** Scraped items
+lived ONLY in `scrape_<id>.json` files (never the DB). Now each item becomes a signal: `integration=
+'web_scrape'` · `stream=item type` · `external_id=sha1(url+title+text)` (idempotent re-scrape) ·
+`normalized_text=title+text` (routes T→NER→triples) · `structured_fields`=a provenance receipt. **Dedup
+skipped with NO change to the dedup stages**: write `integration_raw` at `pipeline_status='clean'` (the
+dedup stages read `raw`/`b*_done` → a `clean` row is invisible to them, but still yields a real raw_id +
+provenance) + INSERT `signal_clean` DIRECTLY (embedding/route/markers NULL), then run the Phase-0 chain.
+Idempotent (existing external_ids skipped). Server wiring (server.py): `POST /api/webscrape/ingest`
+(manual, always on) + flag-gated auto-fire in `_webscrape_register_storage` (`SCRAPE_TO_KG`, default OFF)
+targeting the OWNER workspace's KG (`_kg_db_for_workspace` resolves it from the scrape's `workspace`).
+Verified E2E: 25 items → 25 signal_clean (raw all `clean`, dedup untouched) → 25 nodes + 180 edges.
+
+**Phase 2 — AUTO-TRIGGER (`brain/auto_pipeline.py`).** Two mechanisms, gated by `BRAIN_AUTO_ENABLED`
+(default OFF): (a) a **daemon** mirroring `act/poller.py` — every `BRAIN_AUTO_POLL_SEC` enumerate
+`atmos_auth.workspaces`, and for each workspace with un-drained work + no run in flight, spawn
+`brain.run_incremental` (env `BRAIN_DB=ws.kg_db`); (b) an **end-of-sync fast path** — the `/sync` success
+branch (ingest/api_routes.py) calls `auto_pipeline.trigger(active_kg_db())` so freshly-synced rows join
+immediately. Targets each workspace's KG by EXPLICIT db-name (brain.arcade.query_on for the pending
+check; a BRAIN_DB subprocess for the run — no contextvar juggling). Guards: per-kg_db in-process throttle
++ the `brain_auto_status`/`brain_status` running markers (with pid-liveness) → never double-runs, never
+collides with the manual button. Started from the server startup hook beside `act_poller.start()`.
+Verified: all guards (disabled/throttle/in-flight) + a real auto-triggered subprocess built the KG.
+
+**Phase 3 — ONLINE TOPICS (`brain/stage4_online.py`).** The batch topic stage (whole-corpus HDBSCAN)
+still BIRTHS topics on the manual rebuild; this is its streaming complement (the spec §6 "online join +
+periodic batch"): for each untopiced signal node, geometry-join to the nearest EXISTING topic centroid
+if cosine ≥ `TOPIC_NOISE_RESCUE_COSINE` (0.56, the same floor the batch geometry pass uses), write ONE
+`HAS_TOPIC` edge (method `geometry_online`), refresh `member_count` from the actual edge set. NEVER
+resets / births / re-clusters; content-gated (≥3 words); idempotent (only edge-less signals); no-op when
+no topics exist yet. Runs as the last incremental stage (flag `BRAIN_TOPIC_ONLINE`, default ON). Verified:
+near (cos 0.82) joins, far (0.38) + too-short rejected, re-run idempotent. NOTE: the periodic re-cluster
+still re-mints topic UUIDs (pre-existing behavior; stable-id matching across re-clusters is a noted
+future optimization — it doesn't affect the streaming behavior, only read-path cache churn).
+
+**Phase 4 — CONCURRENCY foundation + cross-workspace parallelism.** (1) **`brain/arcade._post` conflict
+retry** — MVCC `ConcurrentModificationException` / `DuplicatedKeyException` / NeedRetry now retry with
+backoff (a sqlscript batch is one atomic txn → a retry never double-applies); a genuine (non-transient)
+error still raises loudly. NO-OP single-writer (byte-identical) — resilience now + the safety foundation
+for parallel writers. (2) **Cross-workspace parallel worker pool** — the daemon runs up to
+`BRAIN_AUTO_MAX_CONCURRENT` (default 2) workspace incremental subprocesses AT ONCE (each loads the models
+~1GB → a global cap prevents OOM). **Honest scale note (told the user):** on a single MPS device, batched
+single-process per workspace is optimal and the models ARE the serialized bottleneck, so beneficial
+parallelism here is CROSS-workspace (delivered) — a true intra-workspace 10-worker fan-out MAP (embed/
+lane-T/verify sharded) + serialized REDUCE (ER/KG/topics single-writer, else duplicate-entity corruption)
+is the multi-GPU/multi-machine SCALE-OUT design; its foundation (the retry) is built, the full pool is
+not (not beneficial on this hardware, and ER must stay single-writer). Verified: retry regex, the
+concurrency bound (1 running + cap 2 → spawns exactly the fresh one; at cap → 0), write path unaffected.
+
+**Knobs:** `BRAIN_AUTO_ENABLED` (master, default 0) · `BRAIN_AUTO_POLL_SEC` (120) · `BRAIN_AUTO_MIN_RESCAN_SEC`
+(90) · `BRAIN_AUTO_MAX_CONCURRENT` (2) · `BRAIN_AUTO_MAX_WORKSPACES` (500) · `SCRAPE_TO_KG` (scrape auto-fire,
+default 0) · `BRAIN_TOPIC_ONLINE` (default 1). **To turn streaming ON:** run the chat server with
+`BRAIN_AUTO_ENABLED=1 SCRAPE_TO_KG=1`. **New modules:** `brain/run_incremental.py`, `brain/ingest_scrape.py`,
+`brain/auto_pipeline.py`, `brain/stage4_online.py`. **Edited (all additive/back-compat):** `brain/arcade.py`
+(retry), `brain/config.py` (TOPIC_ONLINE), `brain/stage1_exact.py` (_PROCESSED), `brain/minhash_stage.py` +
+`stage1_minhash_{tight,loose}.py` (incremental seed), `brain/stage1_semantic.py` (survivor seed),
+`server.py` (scrape→KG + daemon start), `ingest/api_routes.py` (sync hook). All on branch
+`feat/streaming-pipeline`; the manual full rebuild is byte-identical (run_all calls stages with defaults).
+
+## 0ak. INTEGRATION DETAIL TABS — Airbyte/n8n-grade ETL section (BUILT 2026-07-09)
+
+The per-connection detail workspace (`components/integrations/IntegrationConnect.js` Detail, tabs in the
+`IntegrationsSubnav` "Connection" group) had Overview · Field mapping · Products working and the other 5
+tabs as "Coming soon" placeholders. Now all are real, grounded in live data:
+**Events · Logs · Webhooks · Permissions · Settings** — new module `components/integrations/DetailTabs.js`
+(atmos-ui + the existing `.dbody/.block/.kpis/.tk-prop` design language) + `lib/integrationsApi.js`
+helpers + backend endpoints in `ingest/api_routes.py`. Full E2E tested (webhook receiver 7/7 + authed
+matrix 22/22, via a minted-session harness against an isolated throwaway slug).
+
+- **Events** — the ingested-records feed. `GET /api/integrations/{slug}/events` reads the workspace KG
+  `integration_raw` for the slug (per-stream filter, id search, pagination, 5s live auto-refresh); each row
+  expands to its raw payload JSON. `db.kg_q` (workspace-scoped) — the real data flowing in.
+- **Logs** — Airbyte-style sync-run history from `sync_runs` (already loaded via `getSyncStatus`; runs cap
+  raised 10→60). `engine.sync_connection` now PERSISTS `stream_results` (per-stream JSON) + `run_source` +
+  `error_count` on the run, so each log row expands to a per-stream breakdown (records/source/fields/error).
+  Summary KPIs: runs · success-rate · records · last-run; status filter.
+- **Webhooks** — inbound real-time ingestion (n8n-style). `integration_webhooks` config lives on the
+  connection (`webhook` JSON: token/secret/enabled/stream/**kg_db**/workspace_id, captured at enable time so
+  the unauth receiver can target the right workspace). `GET/POST /api/integrations/{slug}/webhook`
+  (enable/disable/rotate) · `/webhook/test` (self-delivery) · `/webhook/deliveries`. The receiver
+  **`POST /api/webhooks/ingest/{slug}/{token}`** is UNAUTH (whitelisted in `auth/middleware._is_public` like
+  the meeting webhook) — gated by the unguessable path token + `hmac.compare_digest` + OPTIONAL HMAC
+  signature verify (`X-Atmos-Signature: sha256=…`) + a 1 MB body / 500-event cap; writes each event into the
+  mapped workspace KG `integration_raw` (idempotent DELETE+INSERT by external_id, `ingest_source='webhook'`,
+  `pipeline_status='raw'` → flows through the brain) + logs a `webhook_deliveries` row. UI: URL (copy),
+  signing secret (reveal/rotate/copy), enable Switch, Send-test, delivery stats + history.
+- **Permissions** — credentials/access + RBAC governance. `GET /api/integrations/{slug}/permissions` returns
+  auth type, required credential fields (masked — never echoes secrets), status, last-test (+Test-now), and
+  `_governance` (workspace members from `atmos_auth` + per-member `iam.authz.effective_for_member` →
+  `integrations.manage` = can_manage; policy line). UI: Credentials & access card + Who-can-manage rail.
+- **Settings** — persisted connection config (was cosmetic). `POST /api/integrations/{slug}/settings`
+  writes `name` + `auto_sync_interval` + `paused` onto the connection (neutral SQL params per the §0z
+  reserved-word trap); the detail endpoint returns them so Overview's schedule/pause controls now show the
+  TRUTH. Per-stream sync mode (full_refresh|incremental) via the existing `saveStreamSelection`. Danger zone
+  reuses disconnect/purge.
+
+**GOTCHAS:** (1) ingest is registered global-pinned — `q`/`cmd` = `atmos` (config: connections/sync_runs/
+webhook config/deliveries), `db.kg_q`/`db.kg_cmd` + `arcade.command_on(kg_db,…)` = the workspace KG (data:
+integration_raw). (2) The webhook receiver runs OUTSIDE a request context → it can't read the active-workspace
+contextvar, so the target `kg_db` is captured into the webhook config at enable time and the receiver writes
+via `arcade.command_on(that_kg_db, …)`. (3) authed endpoints reuse `_require_manage_integrations` (manage) /
+`require_user` (view) verbatim — the section is already nav-gated to elevated roles. (4) icons `play`/`alert`/
+`eyeOff` are NOT in the atmos-ui set (Icon falls back to `dots`) → used `bolt`/`x`/`eye`. Knobs
+`INGEST_WEBHOOK_MAX_BODY`/`INGEST_WEBHOOK_MAX_EVENTS`, `WEBHOOK_PUBLIC_BASE` (receiver URL base).
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

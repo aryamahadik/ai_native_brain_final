@@ -66,6 +66,11 @@ _PUBLIC_EXACT = {
 def _is_public(path):
     if path in _PUBLIC_EXACT:
         return True
+    # Inbound integration webhooks: server-to-server (no session cookie). Authenticated by the
+    # unguessable per-connection token in the path (+ optional HMAC signature verified in the
+    # handler), not by our session — exactly like the meeting webhook above.
+    if path.startswith("/api/webhooks/ingest/"):
+        return True
     # docs sub-assets only (exact-prefix with a slash, so /docs-secret can't slip through the gate)
     return path.startswith("/docs/")
 

@@ -42,7 +42,7 @@ export default function ProfileSetup({ user, onCompleted, onLogout }) {
   }
 
   return (
-    <div className="row" style={{ minHeight: '100vh', alignItems: 'stretch' }}>
+    <div className="auth-wrap">
       {/* ── LEFT: dark brand rail with the boxy stepper ───────────────────── */}
       <aside
         aria-hidden="true"

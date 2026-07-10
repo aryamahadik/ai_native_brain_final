@@ -49,8 +49,12 @@ GUARD_LEN = 64
 # stream's external_id uniquely identifies a single mutable entity.
 UPDATABLE_STREAMS = frozenset()
 
-# unprocessed = these statuses (None/absent included via the in-memory filter)
-_PROCESSED = {STATUS_NEW, STATUS_DUP, STATUS_UPDATE, STATUS_ERROR}
+# "already ran §1.1 (or beyond)" — skipped on re-scan. Includes the downstream cascade
+# statuses (b2_done/b3_done/clean) so an INCREMENTAL re-run (no global reset) never
+# re-"self"-resumes a committed survivor back to b1_done and re-cascades it into a
+# duplicate signal_clean row. No-op for a full rebuild: _reset() clears every marker to
+# None first, so no row ever carries these statuses when §1.1 runs there.
+_PROCESSED = {STATUS_NEW, STATUS_DUP, STATUS_UPDATE, STATUS_ERROR, "b2_done", "b3_done", "clean"}
 
 
 def now_iso():

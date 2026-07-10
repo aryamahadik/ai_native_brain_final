@@ -529,6 +529,14 @@ def _start_meeting_scheduler():
         _act_poller.start()
     except Exception as e:
         print("[act-sentry-poll] start failed:", e)
+    # the auto-pipeline daemon: sweeps every workspace's KG for NEW un-drained signals and spawns the
+    # INCREMENTAL run (never the full rebuild) so synced/scraped data joins the graph on its own.
+    # Flag-gated (BRAIN_AUTO_ENABLED, default OFF) → no-op unless enabled.
+    try:
+        from brain import auto_pipeline as _auto_pipeline
+        _auto_pipeline.start()
+    except Exception as e:
+        print("[brain-auto] start failed:", e)
 
 
 # ── Auth + per-workspace isolation ───────────────────────────────────────────
@@ -13084,6 +13092,48 @@ def _webscrape_persist():
         print(f"[scrape] state persist failed: {e}")
 
 
+# ── Web-scrape → KG (Phase 1) — join scraped items into the owner workspace's knowledge graph,
+# skipping dedup (they go straight into signal_clean via brain.ingest_scrape). Flag-gated default OFF
+# so existing scrape behavior is byte-identical until enabled. ──
+SCRAPE_TO_KG = os.environ.get("SCRAPE_TO_KG", "0") not in ("0", "false", "")
+
+
+def _kg_db_for_workspace(wid):
+    """Resolve a workspace_id → its KG db name (for a scrape→KG ingest that may fire outside a request
+    context). Falls back to the global default when unscoped/unresolvable."""
+    if not wid:
+        return ARCADE_KG_DB
+    try:
+        _adb = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
+        r = _arcade_http("query", _adb, "SELECT kg_db_name FROM workspaces WHERE id = :w LIMIT 1",
+                         {"w": wid}, timeout=10)
+        if r and r[0].get("kg_db_name"):
+            return r[0]["kg_db_name"]
+    except Exception:
+        pass
+    return ARCADE_KG_DB
+
+
+def _spawn_scrape_ingest(kg_db, scrape_file, scrape_id=None, query=None):
+    """Detached subprocess: brain.ingest_scrape reads the scrape file, writes each item into
+    signal_clean (dedup skipped) and runs the incremental chain so they join the KG. Targets the OWNER
+    workspace KG via BRAIN_DB, exactly like brain_run. Best-effort; logs to BRAIN_LOG."""
+    try:
+        logf = open(BRAIN_LOG, "ab")
+        args = [BRAIN_PYTHON, "-u", "-m", "brain.ingest_scrape", "--scrape-file", str(scrape_file)]
+        if scrape_id:
+            args += ["--scrape-id", str(scrape_id)]
+        if query:
+            args += ["--query", str(query)]
+        subprocess.Popen(args, cwd=str(PROJECT_ROOT), stdout=logf, stderr=logf,
+                         start_new_session=True, env={**os.environ, "BRAIN_DB": kg_db})
+        print(f"[scrape→KG] ingest spawned for scrape={scrape_id} → BRAIN_DB={kg_db}")
+        return True
+    except Exception as e:                                            # noqa: BLE001
+        print("scrape→KG ingest spawn failed:", e)
+        return False
+
+
 def _webscrape_register_storage():
     """Index a COMPLETED scrape as ONE Storage item (Web scrapes folder). Idempotent per scrape id (the
     register() dedup by (source, source_id) + a guard flag). Metadata only; best-effort."""
@@ -13105,6 +13155,13 @@ def _webscrape_register_storage():
             preview=(f"{len(items)} sources scraped for “{qy}”. " + (items[0].get("title") or ""))[:600],
             meta={"scrape_id": sid, "query": qy, "item_count": len(items)})
         _WEBSCRAPE["storage_done_id"] = sid
+        # scrape → KG (flag-gated): fire ONCE per scrape into the owner workspace's graph
+        if SCRAPE_TO_KG and _WEBSCRAPE.get("kg_ingest_done_id") != sid:
+            out = _WEBSCRAPE.get("output")
+            if out:
+                kg_db = _kg_db_for_workspace(_WEBSCRAPE.get("workspace"))
+                if _spawn_scrape_ingest(kg_db, PROJECT_ROOT / out, sid, qy):
+                    _WEBSCRAPE["kg_ingest_done_id"] = sid
     except Exception as e:                                            # noqa: BLE001
         print("scrape storage register failed:", e)
 
@@ -13745,6 +13802,30 @@ def webscrape_stop():
     if _WEBSCRAPE["status"] == "running":
         _WEBSCRAPE["status"] = "stopped"
     return {"ok": True}
+
+
+@app.post("/api/webscrape/ingest")
+def webscrape_ingest():
+    """Join the CURRENT completed scrape's items into THIS workspace's knowledge graph, skipping dedup
+    (they go straight into signal_clean → the incremental chain builds nodes/edges). Owner-gated; runs
+    detached. Works regardless of the SCRAPE_TO_KG auto-fire flag — this is the explicit trigger."""
+    if not _scrape_owned_by_caller():   # SEC-006
+        return {"ok": False, "error": "no_active_scrape"}
+    _webscrape_reconcile()
+    if _WEBSCRAPE.get("status") not in ("done", "stopped"):
+        return {"ok": False, "error": "scrape_not_finished", "status": _WEBSCRAPE.get("status")}
+    out = _WEBSCRAPE.get("output")
+    items = _webscrape_items()
+    if not out or not items:
+        return {"ok": False, "error": "no_items"}
+    sid = _WEBSCRAPE.get("id")
+    qy = (_WEBSCRAPE.get("query") or "").strip()
+    kg_db = _active_kg_db_name()        # owner's request context → the right workspace KG
+    ok = _spawn_scrape_ingest(kg_db, PROJECT_ROOT / out, sid, qy)
+    if ok:
+        _WEBSCRAPE["kg_ingest_done_id"] = sid
+    return {"ok": ok, "status": "ingesting" if ok else "spawn_failed",
+            "item_count": len(items), "kg_db": kg_db}
 
 
 # Detached scrape: reconnect to a run that outlived the previous server process. Done at module END so

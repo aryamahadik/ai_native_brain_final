@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
-import AuthScene from './AuthScene';
 import IdentityGrid from '@/components/identity/IdentityGrid';
 import './auth.css';
 import { Avatar } from '@/lib/avatars';
@@ -43,8 +42,7 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
     <div className="auth-wrap">
 
       {/* ── LEFT: cinematic landscape brand panel with the setup stepper ───── */}
-      <aside className="auth-brand" aria-hidden="true">
-        <AuthScene />
+      <aside className="auth-brand auth-brand--onboard" aria-hidden="true">
         <div className="auth-brand__inner">
           <div className="auth-brand__logo">
             <span className="amark" role="img" aria-label="Atmosphor" />
@@ -93,12 +91,6 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
           <header style={{ marginBottom: 22 }}>
             <div className="eyebrow eyebrow--accent" style={{ marginBottom: 8 }}>{canCreate ? 'New workspace' : 'Join a workspace'}</div>
             <h1 style={{ fontSize: 24, marginBottom: 6 }}>{canCreate ? 'Set up your workspace' : 'Join with an invite code'}</h1>
-            <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>
-              {user?.name ? `Welcome, ${user.name}. ` : ''}
-              {canCreate
-                ? 'A workspace keeps its own data, isolated from every other. Integrations are shared across all of them.'
-                : 'Enter the invite code a teammate shared — no plan needed. You’ll join their workspace as a seat.'}
-            </p>
           </header>
 
           {/* two large stone choice cards (hidden when the account can't create yet — join only) */}
@@ -112,7 +104,6 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
                 <span className="choice__i"><Icon name="plus" size={16} /></span>
                 <span className="choice__b">
                   <span className="choice__t">New workspace</span>
-                  <span className="choice__d">Start fresh &amp; empty</span>
                 </span>
               </button>
               <button
@@ -123,7 +114,6 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
                 <span className="choice__i"><Icon name="link" size={16} /></span>
                 <span className="choice__b">
                   <span className="choice__t">Join with code</span>
-                  <span className="choice__d">Use an invite code</span>
                 </span>
               </button>
             </div>

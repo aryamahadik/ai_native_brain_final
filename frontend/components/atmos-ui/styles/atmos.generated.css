@@ -479,7 +479,7 @@
 /* density: "80% resolution" — 100px normal = 80px ours. Toggleable 80/90/100.
    --vh100 is a zoom-corrected 100vh so full-height surfaces still fill the screen
    (a zoomed 100vh would only cover 80% of the viewport and leave a gap). */
-.atmos-ui .app{ zoom:var(--zoom,.8); --vh100:calc(100vh / var(--zoom,.8)); }
+.atmos-ui .app{ zoom:var(--zoom,1); --vh100:calc(100vh / var(--zoom,1)); }
 /* fixed-height shell: sidebars stay put, ONLY the content area scrolls */
 .atmos-ui .app{ display:flex; height:var(--vh100); overflow:hidden; background:var(--bg); }
 

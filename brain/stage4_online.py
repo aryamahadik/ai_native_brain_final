@@ -1,0 +1,136 @@
+"""§4-online · ONLINE topic assignment — join NEW signals to EXISTING topics (no re-cluster).
+
+The batch topic stage (stage4_topics) is whole-corpus HDBSCAN: it BIRTHS topics + names them and
+must run periodically (the manual full rebuild). This module is its streaming complement — the
+"online join" half of the DenStream shape the spec (§6) prescribes: for each untopiced signal node,
+geometry-join it to the nearest EXISTING topic centroid if cosine ≥ the same floor the batch geometry
+pass uses, write ONE HAS_TOPIC edge, and refresh that topic's member_count. It NEVER resets, NEVER
+births a topic, NEVER re-clusters — so a streamed signal shows up under a relevant topic immediately,
+while genuinely-novel themes wait for the next batch re-cluster to form a new topic (exactly the
+spec's "online join + periodic batch").
+
+Idempotent: only signals with NO HAS_TOPIC edge are considered; a re-run is a no-op. No-op entirely
+when no topics exist yet (a fresh workspace before its first batch topic pass). Reuses stage4_topics'
+_edge / floor knobs. Targets BRAIN_DB (the workspace KG). Additive — flag TOPIC_ONLINE (default ON).
+"""
+import argparse
+import json
+from collections import defaultdict
+
+from . import arcade, config
+from .stage4_topics import _edge, _set_member_count
+
+
+def _load_topic_centroids():
+    import numpy as np
+    tids, vecs = [], []
+    for t in arcade.query("SELECT node_id, embedding FROM kg_nodes "
+                          "WHERE node_type='topic' AND embedding IS NOT NULL ORDER BY node_id ASC"):
+        emb = t.get("embedding")
+        if isinstance(emb, str):
+            try:
+                emb = json.loads(emb)
+            except Exception:
+                emb = None
+        if not emb:
+            continue
+        tids.append(t["node_id"])
+        vecs.append(emb)
+    if not tids:
+        return tids, None
+    C = np.asarray(vecs, dtype="float32")
+    C = C / (np.linalg.norm(C, axis=1, keepdims=True) + 1e-9)
+    return tids, C
+
+
+def _topiced_signal_ids():
+    """Signal node ids that already carry a HAS_TOPIC edge (edge endpoints via outV())."""
+    out = set()
+    try:
+        for r in arcade.query("SELECT outV().node_id AS sid FROM kg_edges WHERE edge_type='HAS_TOPIC'"):
+            if r.get("sid"):
+                out.add(r["sid"])
+    except Exception:
+        pass
+    return out
+
+
+def _member_count(tid):
+    try:
+        r = arcade.query("SELECT count(*) AS c FROM kg_edges WHERE edge_type='HAS_TOPIC' "
+                         "AND inV().node_id = :t", {"t": tid})
+        return (r[0].get("c") if r else 0) or 0
+    except Exception:
+        return None
+
+
+def run(dry_run=False, limit=None):
+    if not config.TOPIC_ONLINE:
+        return {"skipped": "TOPIC_ONLINE off"}
+    import numpy as np
+
+    tids, Cmat = _load_topic_centroids()
+    if not tids:
+        return {"skipped": "no_topics", "assigned": 0}   # fresh workspace → batch stage births topics first
+
+    topiced = _topiced_signal_ids()
+    sigs = arcade.query(
+        "SELECT node_id, embedding, label FROM kg_nodes "
+        "WHERE node_type='signal' AND embedding IS NOT NULL")
+    new_sigs = [s for s in sigs if s["node_id"] not in topiced]
+    if limit:
+        new_sigs = new_sigs[:int(limit)]
+
+    floor = config.TOPIC_NOISE_RESCUE_COSINE      # same floor the batch geometry pass uses for text
+    stats = {"dry_run": dry_run, "topics": len(tids), "untopiced_signals": len(new_sigs),
+             "assigned": 0, "below_floor": 0, "too_short": 0}
+    member_delta = defaultdict(int)
+    bw = arcade.BatchWriter() if not dry_run else None
+
+    for s in new_sigs:
+        # content gate: mirror the batch geometry gate (≥3 words, ≥12 chars of real text; the signal
+        # node's label is normalized_text[:120], a faithful proxy)
+        label = (s.get("label") or "").strip()
+        if len(label.split()) < 3 or len(label) < 12:
+            stats["too_short"] += 1
+            continue
+        emb = s.get("embedding")
+        if isinstance(emb, str):
+            try:
+                emb = json.loads(emb)
+            except Exception:
+                emb = None
+        if not emb:
+            continue
+        v = np.asarray(emb, dtype="float32")
+        v = v / (np.linalg.norm(v) + 1e-9)
+        sims = Cmat @ v
+        j = int(np.argmax(sims))
+        best = float(sims[j])
+        if best < floor:
+            stats["below_floor"] += 1
+            continue
+        stats["assigned"] += 1
+        member_delta[tids[j]] += 1
+        if not dry_run:
+            _edge(s["node_id"], tids[j], "HAS_TOPIC", method="geometry_online", score=best)
+
+    # refresh member_count for touched topics (recompute from the actual edge set — accurate + idempotent)
+    if not dry_run:
+        for tid in member_delta:
+            n = _member_count(tid)
+            if n is not None:
+                _set_member_count(tid, n)
+    return stats
+
+
+def main():
+    ap = argparse.ArgumentParser(description="§4-online · join new signals to existing topics")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--limit", type=int, default=None)
+    args = ap.parse_args()
+    print(json.dumps(run(dry_run=args.dry_run, limit=args.limit), indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

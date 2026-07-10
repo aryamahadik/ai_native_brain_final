@@ -35,6 +35,7 @@ import PlanSelection from '@/components/billing/PlanSelection';
 import WorkspaceSelect from '@/components/auth/WorkspaceSelect';
 import AccountModal from '@/components/auth/AccountModal';
 import WorkspaceTransition from '@/components/WorkspaceTransition';
+import VernaisLoader from '@/components/VernaisLoader';
 import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
 import { inboxUnread } from '@/lib/meetingsApi';
@@ -53,6 +54,9 @@ export default function App() {
   // and reads well on any laptop/desktop. Applied to `.app` via the `--zoom` CSS var (which the
   // `.app{ zoom:var(--zoom,.8) }` + `--vh100` rules already consume).
   const { zoom } = useAtmos();
+  // Mirror the app zoom onto <html> so the auth / onboarding pages — a fixed overlay rendered
+  // OUTSIDE `.app` — render at the SAME scale as the product (they were stuck at 100%).
+  useEffect(() => { document.documentElement.style.setProperty('--zoom', String(zoom)); }, [zoom]);
   // ── Theme ──
   const [theme, setTheme] = useState('dark');
   useEffect(() => {
@@ -130,12 +134,16 @@ export default function App() {
   }, []);
 
   const onLogout = useCallback(async () => {
+    setTransition({ kind: 'signout', phase: 'in' });     // cover the app with the Vernais splash while we sign out
     try { await authApi.logout(); } catch { /* ignore */ }
     setSession(null);
     setShowAddWorkspace(false);
     setEntered(false);
     setCreating(false);
     setActiveSection('chat');
+    await new Promise((r) => setTimeout(r, 850));         // let the splash read before revealing the sign-in screen
+    setTransition((t) => (t ? { ...t, phase: 'out' } : t));
+    setTimeout(() => setTransition(null), 560);
   }, []);
 
   // Wait for the workspace's REAL data to come back from the backend — this is what completes the
@@ -179,8 +187,10 @@ export default function App() {
       if (opts.onSuccess) opts.onSuccess(payload);
     }
     await prefetchWorkspaceData();                       // REAL completion gate (network/backend bound)
-    const FLOOR = 2800;                                  // hold the scene long enough to watch the walk
-    await new Promise((r) => setTimeout(r, Math.max(0, FLOOR - (Date.now() - t0))));
+    // Always show the Vernais splash for a fixed minimum (even if the data loaded instantly); if the
+    // data takes LONGER than the floor, keep showing it until the data is actually ready.
+    const MIN_LOADING_MS = 5000;                         // hard floor (4–6s range) — the loader never flashes
+    await new Promise((r) => setTimeout(r, Math.max(0, MIN_LOADING_MS - (Date.now() - t0))));
     setTransition((t) => (t ? { ...t, phase: 'out' } : t));
     setTimeout(() => setTransition(null), 620);
   }, [applyPayload, prefetchWorkspaceData, wsMeta]);
@@ -628,7 +638,7 @@ export default function App() {
   // ── Gate: auth → choose / create a workspace → the shell ──
   let gate;
   if (authLoading) {
-    gate = <div  aria-busy="true" />;
+    gate = <VernaisLoader kind="boot" />;
   } else if (!session || !session.user) {
     gate = <AuthFlow onAuthed={onAuthed} />;
   } else if (session.billing?.enabled && session.billing?.needs_plan && !pendingInvite) {
@@ -648,7 +658,7 @@ export default function App() {
     gate = <ProfileSetup user={session.user} onCompleted={applyPayload} onLogout={onLogout} />;
   } else if (pendingInvite) {
     // Accepting an email invitation → land straight in the workspace (no plan picker, no onboarding flash).
-    gate = <div  aria-busy="true" />;
+    gate = <VernaisLoader kind="switch" />;
   } else if (!entered) {
     // After login or a delete: PICK an existing workspace, or open the create/join form. With no
     // workspaces (or when the user chose "create"), show the Onboarding form directly.

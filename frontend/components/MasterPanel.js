@@ -14,8 +14,6 @@ import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS,
 // so the square SVG fills it edge-to-edge with no colored fallback peeking at the corners.
 const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0 };
 
-// One-tap emojis for the custom status (clicking one fills the emoji field — you can still type your own).
-const STATUS_EMOJI = ['💬', '🎯', '☕', '🍽️', '🏠', '🌴', '🤒', '🎧', '🚀', '💻', '📅', '✈️'];
 
 // Grouped primary navigation (Pinned · Work · Knowledge · Setup). Items whose id maps to a
 // built page (chat · data · integrations) route there; every other
@@ -182,123 +180,7 @@ export default function MasterPanel({
       <div className="brand" style={collapsed ? { justifyContent: 'center', padding: '16px 0 14px' } : undefined}>
         {collapsed
           ? <AtmosphorMark size={28} />
-          : <AtmosphorLogo height={24} />}
-      </div>
-
-      {/* Workspace switcher — a boxy bordered card; the chevron opens the dropdown.
-          Collapsed rail → keep ONLY the workspace logo, centered (click still expands). */}
-      <div className="ws" ref={wsRef} style={collapsed ? { justifyContent: 'center', padding: '6px 4px', margin: '0 6px 8px' } : undefined}>
-        <button
-          className="row gap2"
-          style={{ width: '100%', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left', alignItems: 'center', ...(collapsed ? { justifyContent: 'center' } : null) }}
-          onClick={() => {
-            if (collapsed) { toggle(); return; }
-            if (!wsOpen && wsRef.current) {
-              const r = wsRef.current.getBoundingClientRect();
-              // /_zoom cancels the ambient re-zoom (see _zoom's declaration above) — otherwise this
-              // dropdown drifts off the workspace card on any viewport where zoom isn't exactly 1.
-              setWsPos({ left: Math.round(r.left / _zoom), top: Math.round((r.bottom + 6) / _zoom), width: Math.round(r.width / _zoom) });
-            }
-            setWsOpen((o) => !o);
-          }}
-          aria-haspopup="menu"
-          aria-expanded={wsOpen}
-          title={collapsed ? 'Expand sidebar' : `${activeName} — workspace`}
-        >
-          <span className="ws__tile" aria-hidden="true">
-            <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={40} rounded />
-          </span>
-          <span className="grow" style={{ minWidth: 0, ...(collapsed ? { display: 'none' } : null) }}>
-            <span className="eyebrow" style={{ display: 'block' }}>Workspace</span>
-            <span className="ws__name" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeName}</span>
-            <span className="ws__plan">{roleLabel}</span>
-          </span>
-          <span className="ws__chev" style={collapsed ? { display: 'none' } : undefined}><Icon name="chevDown" size={14} /></span>
-        </button>
-        {wsOpen && (
-          <div className="menu ws-menu" role="menu"
-            style={wsPos
-              ? { position: 'fixed', top: wsPos.top, left: wsPos.left, width: wsPos.width, zIndex: 'var(--z-modal)' }
-              : { position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 'var(--z-modal)' }}>
-            <div className="ws-menu__head">Switch workspace</div>
-            <div className="menu__list" style={{ maxHeight: 300 }}>
-              {workspaces.length === 0 && (
-                <div className="faint" style={{ padding: '10px 11px' }}>No workspaces yet.</div>
-              )}
-              {workspaces.map((w) => {
-                const isActive = w.id === activeWorkspaceId;
-                return (
-                  <button
-                    key={w.id}
-                    className={'menu__item' + (isActive ? ' menu__item--on' : '')}
-                    style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
-                    role="menuitemradio"
-                    aria-checked={isActive}
-                    onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
-                  >
-                    <span aria-hidden="true" className="ws-menu__tile" style={{ width: 40, height: 40, flex: 'none' }}>
-                      <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={40} rounded />
-                    </span>
-                    <span className="menu__item-t">
-                      <span className="ws-menu__name">{w.name}</span>
-                      <span className="ws-menu__meta">
-                        <span className={'ws-menu__tag ws-menu__tag--' + (w.tag || 'created')}>{w.tag || 'created'}</span>
-                        <span className="ws-menu__slug">{w.slug}</span>
-                      </span>
-                    </span>
-                    {isActive && <span className="menu__item-ck"><Icon name="check" size={15} /></span>}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="menu__sep" />
-
-            <button className="menu__item" style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
-                    role="menuitem"
-                    onClick={() => { setWsOpen(false); onAddWorkspace?.(); }}>
-              <Icon name="plus" size={14} />
-              <span>Create or join workspace</span>
-            </button>
-            {activeWorkspace?.role === 'owner' ? (
-              <button
-                className="menu__item menu__item--danger"
-                style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
-                role="menuitem"
-                onClick={async () => {
-                  setWsOpen(false);
-                  if (activeWorkspaceId && await confirmDialog(
-                    'This permanently erases all of its data. Integrations stay connected.',
-                    { title: `Delete workspace "${activeName}"?`, confirmLabel: 'Delete', danger: true })) {
-                    onDeleteWorkspace?.(activeWorkspaceId);
-                  }
-                }}
-              >
-                <Icon name="trash" size={14} />
-                <span>Delete this workspace</span>
-              </button>
-            ) : (
-              activeWorkspaceId && (
-                <button
-                  className="menu__item menu__item--danger"
-                  style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
-                  role="menuitem"
-                  onClick={async () => {
-                    setWsOpen(false);
-                    if (await confirmDialog(
-                      "You'll lose access until someone invites you again.",
-                      { title: `Leave workspace "${activeName}"?`, confirmLabel: 'Leave', danger: true })) {
-                      onLeaveWorkspace?.(activeWorkspaceId);
-                    }
-                  }}
-                >
-                  <Icon name="x" size={14} />
-                  <span>Leave this workspace</span>
-                </button>
-              )
-            )}
-          </div>
-        )}
+          : <AtmosphorLogo height={28} />}
       </div>
 
       <div className="nav" style={{ position: 'relative' }}>
@@ -314,7 +196,7 @@ export default function MasterPanel({
                 <button
                   key={item.id}
                   className={'nav-item' + (active ? ' nav-item--active' : '')}
-                  style={{ width: '100%', background: active ? undefined : 'transparent', border: 0, cursor: 'pointer', ...(collapsed ? { justifyContent: 'center', padding: 0 } : null) }}
+                  style={{ background: active ? undefined : 'transparent', border: 0, cursor: 'pointer', ...(collapsed ? { justifyContent: 'center', padding: 0 } : { width: '100%' }) }}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => onSectionChange(item.id)}
                   title={item.label}
@@ -338,12 +220,129 @@ export default function MasterPanel({
         })}
       </div>
 
-      {/* Footer — account row + collapse control, pinned to the base */}
-      <div style={{ flex: 'none', position: 'relative' }}>
+      {/* Footer — account row → workspace switcher → collapse control, pinned to the base.
+          flex-column + `order` renders the switcher UNDER the profile row without moving the DOM. */}
+      <div className="side-foot" style={{ flex: 'none', position: 'relative', display: 'flex', flexDirection: 'column' }}>
+        {/* Workspace switcher — a boxy bordered card sitting UNDER the account/profile row;
+            the chevron opens a drop-UP menu aligned flush with the panel. Collapsed rail → only the logo. */}
+        <div className="ws" ref={wsRef} data-open={wsOpen && !collapsed ? 'true' : undefined} style={collapsed ? { order: 2, justifyContent: 'center' } : { order: 2 }}>
+          <button
+            className="row gap2"
+            style={{ width: '100%', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left', alignItems: 'center', ...(collapsed ? { justifyContent: 'center' } : null) }}
+            onClick={() => {
+              if (collapsed) { toggle(); return; }
+              if (!wsOpen && wsRef.current) {
+                const r = wsRef.current.getBoundingClientRect();                         // switcher card → vertical anchor
+                const a = (acctRef.current || wsRef.current).getBoundingClientRect();     // account row (= full panel width) → horizontal
+                // Align the drop-UP FLUSH with the master panel — 8px inset each side, panel width, exactly
+                // like the status menu — and anchor its BOTTOM just above the switcher card. /_zoom cancels
+                // the ambient .app re-zoom so it lands pixel-true on any viewport.
+                setWsPos({ left: Math.round((a.left + 8) / _zoom), bottom: Math.round((window.innerHeight - r.top + 6) / _zoom), width: Math.round((a.width - 16) / _zoom) });
+              }
+              setWsOpen((o) => !o);
+            }}
+            aria-haspopup="menu"
+            aria-expanded={wsOpen}
+            title={collapsed ? 'Expand sidebar' : `${activeName} — workspace`}
+          >
+            <span className="ws__tile" aria-hidden="true">
+              <WorkspaceLogo id={activeWorkspace?.logo} seed={activeWorkspace?.slug || activeName} size={collapsed ? 28 : 36} rounded />
+            </span>
+            <span className="grow ws__id" style={{ minWidth: 0, ...(collapsed ? { display: 'none' } : null) }}>
+              <span className="ws__name" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeName}</span>
+              <span className="ws__plan">{roleLabel}</span>
+            </span>
+            <span className="ws__chev" style={collapsed ? { display: 'none' } : undefined}><Icon name="chevDown" size={14} /></span>
+          </button>
+          {wsOpen && (
+            <div className="menu ws-menu" role="menu"
+              style={wsPos
+                ? { position: 'fixed', bottom: wsPos.bottom, left: wsPos.left, width: wsPos.width, zIndex: 'var(--z-modal)' }
+                : { position: 'absolute', bottom: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 'var(--z-modal)' }}>
+              <div className="ws-menu__head">Switch workspace</div>
+              <div className="menu__list" style={{ maxHeight: 300 }}>
+                {workspaces.length === 0 && (
+                  <div className="faint" style={{ padding: '10px 11px' }}>No workspaces yet.</div>
+                )}
+                {workspaces.map((w) => {
+                  const isActive = w.id === activeWorkspaceId;
+                  return (
+                    <button
+                      key={w.id}
+                      className={'menu__item' + (isActive ? ' menu__item--on' : '')}
+                      style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
+                      role="menuitemradio"
+                      aria-checked={isActive}
+                      onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
+                    >
+                      <span aria-hidden="true" className="ws-menu__tile" style={{ width: 30, height: 30, flex: 'none' }}>
+                        <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={30} rounded />
+                      </span>
+                      <span className="menu__item-t">
+                        <span className="ws-menu__name">{w.name}</span>
+                        <span className="ws-menu__meta">
+                          <span className={'ws-menu__tag ws-menu__tag--' + (w.tag || 'created')}>{w.tag || 'created'}</span>
+                          <span className="ws-menu__slug">{w.slug}</span>
+                        </span>
+                      </span>
+                      {isActive && <span className="menu__item-ck"><Icon name="check" size={15} /></span>}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="menu__sep" />
+
+              <button className="menu__item" style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
+                      role="menuitem"
+                      onClick={() => { setWsOpen(false); onAddWorkspace?.(); }}>
+                <Icon name="plus" size={14} />
+                <span>Create or join workspace</span>
+              </button>
+              {activeWorkspace?.role === 'owner' ? (
+                <button
+                  className="menu__item menu__item--danger"
+                  style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
+                  role="menuitem"
+                  onClick={async () => {
+                    setWsOpen(false);
+                    if (activeWorkspaceId && await confirmDialog(
+                      'This permanently erases all of its data. Integrations stay connected.',
+                      { title: `Delete workspace "${activeName}"?`, confirmLabel: 'Delete', danger: true })) {
+                      onDeleteWorkspace?.(activeWorkspaceId);
+                    }
+                  }}
+                >
+                  <Icon name="trash" size={14} />
+                  <span>Delete this workspace</span>
+                </button>
+              ) : (
+                activeWorkspaceId && (
+                  <button
+                    className="menu__item menu__item--danger"
+                    style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
+                    role="menuitem"
+                    onClick={async () => {
+                      setWsOpen(false);
+                      if (await confirmDialog(
+                        "You'll lose access until someone invites you again.",
+                        { title: `Leave workspace "${activeName}"?`, confirmLabel: 'Leave', danger: true })) {
+                        onLeaveWorkspace?.(activeWorkspaceId);
+                      }
+                    }}
+                  >
+                    <Icon name="x" size={14} />
+                    <span>Leave this workspace</span>
+                  </button>
+                )
+              )}
+            </div>
+          )}
+        </div>
         <button
           ref={acctRef}
           className="acct"
-          style={{ width: '100%', border: 0, borderTop: '1px solid var(--hairline)', textAlign: 'left', ...(collapsed ? { justifyContent: 'center' } : null) }}
+          style={{ order: 1, border: 0, textAlign: 'left', ...(collapsed ? { justifyContent: 'center' } : { width: '100%', borderTop: '1px solid var(--hairline)' }) }}
           type="button"
           title={user?.email ? `Account — ${user.email}` : 'Account'}
           onClick={() => onOpenAccount?.()}
@@ -357,8 +356,8 @@ export default function MasterPanel({
             onClick={toggleStatus}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleStatus(e); } }}
           >
-            <span style={{ ...ART_BOX, width: 32, height: 32, borderRadius: 7, display: 'inline-flex' }}>
-              <Avatar id={user?.avatar} seed={user?.email || user?.name} size={32} rounded={false} />
+            <span style={{ ...ART_BOX, width: collapsed ? 28 : 32, height: collapsed ? 28 : 32, borderRadius: 'var(--r)', display: 'inline-flex' }}>
+              <Avatar id={user?.avatar} seed={user?.email || user?.name} size={collapsed ? 28 : 32} rounded={false} />
             </span>
             <span className="acct__pres" style={{ overflow: 'hidden' }}>
               <StatusDot status={presence} size={9} ring="var(--bg-elev)" />
@@ -390,22 +389,14 @@ export default function MasterPanel({
               <button key={o.id} type="button" className={'menu__item' + (presence === o.id ? ' menu__item--on' : '')}
                       style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
                       onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
-                {/* small status LOGO — the presence icon in its own colour */}
-                <span style={{ color: o.color, display: 'inline-flex', flex: 'none' }}><Icon name={o.icon || 'dot'} size={14} /></span>
+                {/* the actual Discord-style status badge (its shape IS the status) */}
+                <StatusDot status={o.id} size={15} inline ring="var(--over)" />
                 <span className="menu__item-t">{o.label}</span>
                 {presence === o.id && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}
               </button>
             ))}
             <div className="menu__sep" />
             <div className="eyebrow" style={{ padding: '0 11px 5px' }}>Custom status</div>
-            <div className="row wrap gap1" style={{ padding: '0 11px 8px' }}>
-              {STATUS_EMOJI.map((em) => (
-                <button key={em} type="button" title={`Use ${em}`}
-                        className="chip"
-                        style={{ cursor: 'pointer', padding: '3px 7px' }}
-                        onClick={(e) => { e.stopPropagation(); setDraft((d) => ({ ...d, emoji: em })); }}>{em}</button>
-              ))}
-            </div>
             <div className="row gap1" style={{ padding: '0 11px 8px' }}>
               <input className="input" style={{ width: 44, textAlign: 'center', flex: 'none' }} value={draft.emoji} maxLength={8}
                      onChange={(e) => setDraft((d) => ({ ...d, emoji: e.target.value }))}
@@ -425,7 +416,7 @@ export default function MasterPanel({
 
         <button
           className="nav-item"
-          style={{ width: '100%', background: 'transparent', border: 0, borderTop: '1px solid var(--hairline)', borderRadius: 0, cursor: 'pointer', height: 42, display: 'flex', alignItems: 'center', ...(collapsed ? { justifyContent: 'center', padding: 0 } : { padding: '0 14px', gap: 10 }) }}
+          style={{ order: 3, background: 'transparent', border: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', ...(collapsed ? { justifyContent: 'center', padding: 0, width: 36, height: 32, margin: '2px auto', borderRadius: 'var(--r)' } : { width: '100%', borderTop: '1px solid var(--hairline)', borderRadius: 0, height: 42, padding: '0 14px', gap: 10 }) }}
           onClick={toggle}
           aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
           aria-expanded={!collapsed}

@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/chatApi';
 import IntegrationConnect from './integrations/IntegrationConnect';
+import IntegrationsSubnav from './integrations/IntegrationsSubnav';
 import { Button, Chip, Spinner, BrandLogo, Icon } from '@/components/atmos-ui';
 
 function fmt(n) {
@@ -274,7 +275,7 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
     // overflow:visible on these wrappers lets the Connect/Detail .subnav rail rise over the
     // global TopBar (app.css "RAIL CUTS THROUGH THE TOP BAR"). Scroll is unaffected — the
     // catalog scrolls via `.ig-work > .grow`; the Brain tab via its own overflow-y.
-    <div className="view" style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'visible' }}>
+    <div className="view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', overflow: 'visible' }}>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'visible' }}>
         {tab === 'connect' && (
           <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'visible' }}>
@@ -282,8 +283,13 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
           </div>
         )}
         {tab === 'brain' && (
-          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-            <BrainRun onExit={() => setTab('connect')} />
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'visible' }}>
+            <div className="row ig-work" style={{ flex: 1, minHeight: 0, overflow: 'visible' }}>
+              <IntegrationsSubnav mode="brain" onConnect={() => setTab('connect')} onBrain={() => {}} />
+              <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+                <BrainRun onExit={() => setTab('connect')} />
+              </div>
+            </div>
           </div>
         )}
       </div>

@@ -40,7 +40,7 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
         ? { gap: 24 }
         : { minHeight: '100vh', background: 'var(--bg)', padding: '40px 24px 64px' }}
     >
-      <div className="row between" style={{ maxWidth: 1040, width: '100%', margin: '0 auto' }}>
+      <div className="row between" style={{ maxWidth: onClose ? 'none' : 1040, width: '100%', margin: '0 auto' }}>
         {onClose ? <span /> : <AtmosphorLogo height={26} />}
         {onClose ? (
           <Button variant="ghost" size="sm" pill onClick={onClose}>Cancel</Button>
@@ -84,7 +84,7 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
       {!plans ? (
         <div className="faint mono" style={{ textAlign: 'center', marginTop: 40, fontSize: 'var(--t-sm)' }}>Loading plans…</div>
       ) : (
-        <div className="bill-plans" style={{ maxWidth: 1160, width: '100%', margin: '28px auto 0' }}>
+        <div className="bill-plans" style={{ maxWidth: onClose ? 'none' : 1160, width: '100%', margin: '28px auto 0' }}>
           <div className="bill-plans__row">
             {plans.map((p) => {
               const isCurrent = currentPlan && currentPlan === p.key;
@@ -147,11 +147,6 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
             <p className="bill-plans__disclaimer">
               Payments aren&apos;t wired yet — selecting a plan applies it immediately for testing. Stripe checkout drops in here later.
             </p>
-            {onClose && (
-              <div className="row center">
-                <Button variant="ghost" size="sm" pill onClick={onClose}>Cancel</Button>
-              </div>
-            )}
           </div>
         </div>
       )}

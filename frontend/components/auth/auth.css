@@ -106,19 +106,40 @@
 /* fixed full-screen takeover used when onboarding opens OVER the app (in-shell "add workspace"),
    so it covers the shell instead of stacking below it in normal flow. */
 .auth-overlay { position: fixed; inset: 0; z-index: var(--z-modal, 500); overflow-y: auto; background: var(--bg); }
-.auth-wrap { display: flex; min-height: 100vh; align-items: stretch; background: var(--bg); }
+/* Match the product's adaptive zoom (the auth pages live OUTSIDE `.app`, so they don't inherit its
+   zoom — they used to render at a bigger 100%). Correct width/height by 1/zoom (the `.app` --vh100
+   trick) so the zoomed layout still fills the viewport exactly. */
+.auth-wrap {
+  zoom: var(--zoom, 1);
+  width: calc(100vw / var(--zoom, 1));
+  min-height: calc(100vh / var(--zoom, 1));
+  display: flex; align-items: stretch; background: var(--bg);
+}
 .auth-brand {
   position: relative; flex: 0 0 46%; min-width: 440px; overflow: hidden;
   display: flex; color: #fff;
+  /* premium wallpaper — a per-section watercolor under a neutral-dark scrim so the white logo + copy
+     stay legible over any hue. Each auth section swaps only `--auth-img` (see the modifiers below). */
+  --auth-img: url(/auth-login.jpg);
+  background:
+    linear-gradient(154deg, rgba(14,12,18,.50) 0%, rgba(10,9,14,.64) 56%, rgba(6,6,10,.76) 100%),
+    var(--auth-img) center / cover no-repeat;
 }
+/* one distinct premium image per auth section */
+.auth-brand--login   { --auth-img: url(/auth-login.jpg); }
+.auth-brand--signup  { --auth-img: url(/auth-signup.jpg); }
+.auth-brand--forgot  { --auth-img: url(/auth-forgot.jpg); }
+.auth-brand--reset   { --auth-img: url(/auth-reset.jpg); }
+.auth-brand--onboard { --auth-img: url(/auth-onboard.jpg); }
+.auth-brand--select  { --auth-img: url(/auth-select.jpg); }
 .auth-brand__inner {
   position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column;
   justify-content: space-between; padding: 52px 52px;
 }
 .auth-brand__logo { display: inline-flex; align-items: center; gap: 10px; }
 .auth-brand__logo .amark {
-  width: 30px; height: 30px; display: inline-block; background-image: url(/atmosphor-mark.png);
-  background-size: 158%; background-position: center; background-repeat: no-repeat; filter: invert(1) brightness(2.2);
+  width: 34px; height: 34px; display: inline-block; background-image: url(/vernais-mark.png);
+  background-size: contain; background-position: center; background-repeat: no-repeat; filter: brightness(0) invert(1);
 }
 .auth-brand__name { font-size: 18px; font-weight: 600; letter-spacing: -.02em; color: #fff; }
 .auth-brand__eyebrow {
@@ -206,35 +227,5 @@
 .wpick__row:hover .wpick__go { color: var(--accent); transform: translateX(2px); }
 .wpick__tag { font-family: var(--mono); font-size: 8px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-3); background: var(--fill-2); border: 1px solid var(--hairline); border-radius: 999px; padding: 1.5px 6px; }
 
-/* ============================================================================
-   WORKSPACE LOADING — clean, premium, Atlassian-style (Jira / Confluence): a
-   subtle brand-tinted background, a spinning accent ring around the workspace
-   mark, the workspace name, an animated action line, and a soft rotating quote.
-   Theme-aware (works in light + dark), keyed to --accent.
-   ============================================================================ */
-.wload2 { position: fixed; inset: 0; z-index: var(--z-modal, 500); display: flex; align-items: center; justify-content: center; background: var(--canvas); transition: opacity .5s var(--ease, ease); }
-.wload2__bg { position: absolute; inset: 0; pointer-events: none; background:
-    radial-gradient(80% 52% at 50% 4%, var(--accent-weak) 0%, transparent 56%),
-    radial-gradient(60% 40% at 50% 104%, color-mix(in srgb, var(--accent) 8%, transparent) 0%, transparent 60%); }
-.wload2__center { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 24px; }
-.wload2__mark { position: relative; width: 88px; height: 88px; display: grid; place-items: center; margin-bottom: 24px; }
-.wload2__mark::before {
-  content: ""; position: absolute; inset: 0; border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 6%, color-mix(in srgb, var(--accent) 30%, transparent) 38%, var(--accent) 92%, transparent 100%);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
-  animation: wload2-spin 1.05s linear infinite;
-}
-.wload2--still .wload2__mark::before { animation: none; opacity: .5; }
-.wload2__tile { width: 60px; height: 60px; border-radius: 15px; overflow: hidden; box-shadow: var(--shadow-pop); background: var(--over); display: grid; place-items: center; }
-.wload2__name { font-size: 27px; font-weight: 550; letter-spacing: -.02em; color: var(--text-strong); line-height: 1.15; }
-.wload2__action { display: inline-flex; align-items: center; gap: 7px; margin-top: 9px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-3); }
-.wload2__dots { display: inline-flex; gap: 3px; }
-.wload2__dots i { width: 3px; height: 3px; border-radius: 50%; background: var(--accent); animation: wload2-dot 1.2s ease-in-out infinite; }
-.wload2__dots i:nth-child(2) { animation-delay: .18s; }
-.wload2__dots i:nth-child(3) { animation-delay: .36s; }
-.wload2--still .wload2__dots i { animation: none; opacity: .6; }
-.wload2__quote { font-size: var(--t-sm); color: var(--text-2); margin-top: 20px; min-height: 20px; max-width: 340px; line-height: 1.5; animation: wload2-fade .5s ease; }
-@keyframes wload2-spin { to { transform: rotate(360deg); } }
-@keyframes wload2-dot { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
-@keyframes wload2-fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+/* Workspace / boot / sign-out loading is now the shared Vernais splash — see
+   components/VernaisLoader.js + vernais-loader.css (the old .wload2 loader was removed). */

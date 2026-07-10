@@ -22,10 +22,10 @@ DEDUP_STAGE = "minhash_tight"
 SIG_COLUMN = "minhash_sig_tight"
 
 
-def run(dry_run=False, do_reset=False, limit=None):
+def run(dry_run=False, do_reset=False, limit=None, incremental=False):
     return minhash_stage.run_stage(
         THRESHOLD, STATUS_IN, STATUS_OUT, DEDUP_STAGE, SIG_COLUMN,
-        dry_run=dry_run, do_reset=do_reset, limit=limit,
+        dry_run=dry_run, do_reset=do_reset, limit=limit, incremental=incremental,
     )
 
 

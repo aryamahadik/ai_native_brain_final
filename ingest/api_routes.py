@@ -6,7 +6,11 @@ connection handling, and stays fully isolated — no server.py bloat). Read endp
 grounded field schema (discovery ⊕ overlay); write endpoints persist the user's per-stream
 enable + field selection into connection_streams.field_map. Sync is dry-run-safe here.
 """
+import hashlib
+import hmac
 import json
+import os
+import secrets
 import uuid
 from datetime import datetime, timezone
 
@@ -16,7 +20,13 @@ from pydantic import BaseModel
 from . import schema as schema_mod
 from . import live_fetch as lf
 from . import purge as purge_mod
-from .db import RAW_TABLE
+from . import db
+from .db import RAW_TABLE, KG_DB
+from brain import arcade as _arcade   # explicit-DB targeting (auth-DB governance + webhook workspace writes)
+
+_AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
+_WEBHOOK_MAX_BODY = int(os.environ.get("INGEST_WEBHOOK_MAX_BODY", str(1_000_000)))   # 1 MB inbound cap
+_WEBHOOK_MAX_EVENTS = int(os.environ.get("INGEST_WEBHOOK_MAX_EVENTS", "500"))         # events per delivery
 
 try:
     import activity as _activity   # per-workspace activity log (best-effort)
@@ -157,6 +167,17 @@ class ConnectBody(BaseModel):
     base_url: str | None = None                     # optional region override
 
 
+class SettingsBody(BaseModel):
+    name: str | None = None                         # rename the connection
+    auto_sync_interval: str | None = None           # off | 15m | 1h | 6h | 24h
+    paused: bool | None = None                       # pause auto-sync
+
+
+class WebhookBody(BaseModel):
+    action: str = "enable"                          # enable | disable | rotate
+    stream: str | None = None                        # which stream inbound events land in
+
+
 def register(app, q, cmd):
     """Attach all integration routes to `app`. q=arcade_query, cmd=arcade_command."""
 
@@ -286,13 +307,18 @@ def register(app, q, cmd):
             "dlt_source": cat.get("dlt_source"), "docs_url": cat.get("docs_url"),
             "api_base_url": cat.get("api_base_url"), "icon": cat.get("icon"),
             "connection": ({"id": conn["id"], "status": conn.get("status"),
+                            "name": conn.get("name") or cat.get("name") or slug,
                             "last_sync_at": conn.get("last_sync_at"),
                             "last_sync_status": conn.get("last_sync_status"),
                             "total_records": conn.get("total_records"),
                             "has_credentials": bool(_jload(conn.get("auth_config"), None)),
                             "credentials_masked": _mask(_jload(conn.get("auth_config"), {})),
                             "last_test_at": conn.get("last_test_at"),
-                            "last_test_status": conn.get("last_test_status")} if conn else None),
+                            "last_test_status": conn.get("last_test_status"),
+                            # persisted settings (were previously cosmetic/local-only)
+                            "auto_sync_interval": conn.get("auto_sync_interval") or "off",
+                            "paused": bool(conn.get("paused")),
+                            "webhook_enabled": bool((_jload(conn.get("webhook"), {}) or {}).get("enabled"))} if conn else None),
             "streams": summaries,
         }
 
@@ -403,6 +429,15 @@ def register(app, q, cmd):
                          target_type="integration", target_id=slug, target_label=_slug_label(slug),
                          meta={"records": _n, "source": r.get("source")})
                     _meter_signals(_n)   # roll synced records into the account's daily signal usage
+                    # AUTO-PIPELINE fast path: fire the incremental KG build for THIS workspace so the
+                    # freshly-synced rows join the graph immediately (flag-gated BRAIN_AUTO_ENABLED; a
+                    # no-op when disabled / nothing pending / a run is already in flight). Best-effort.
+                    try:
+                        from brain import auto_pipeline as _auto
+                        from auth import context as _actx
+                        _auto.trigger(_actx.active_kg_db())
+                    except Exception as _te:
+                        print("auto-pipeline trigger (sync hook) failed:", _te)
                 return r
         except Exception as _e:
             print("engine sync failed, using inline summary:", _e)
@@ -460,9 +495,12 @@ def register(app, q, cmd):
         conn = _connection_for(slug)
         if not conn:
             return {"runs": [], "connection": None}
-        runs = q("SELECT id, status, records_total, started_at, finished_at, dry_run "
-                 "FROM sync_runs WHERE connection_id = :c ORDER BY started_at DESC LIMIT 10",
+        runs = q("SELECT id, status, records_total, started_at, finished_at, dry_run, "
+                 "stream_results, run_source, error_count "
+                 "FROM sync_runs WHERE connection_id = :c ORDER BY started_at DESC LIMIT 60",
                  {"c": conn["id"]})
+        for r in runs:
+            r["stream_results"] = _jload(r.get("stream_results"), [])
         return {"runs": runs, "connection": {"id": conn["id"], "status": conn.get("status"),
                 "last_sync_at": conn.get("last_sync_at")}}
 
@@ -571,5 +609,294 @@ def register(app, q, cmd):
             return res
         except Exception as e:
             return {"ok": False, "slug": slug, "error": str(e)}
+
+    # ══════════════════════════════════════════════════════════════════════════════════════
+    #  ETL detail tabs — Events · Settings · Permissions · Webhooks (Airbyte / n8n grade)
+    # ══════════════════════════════════════════════════════════════════════════════════════
+
+    def _require_view(request):
+        """Read-level gate: a signed-in user. The Integrations SECTION is already nav-gated to
+        elevated roles, so signed-in is the right floor here (mirrors the other read endpoints)."""
+        from auth.deps import require_user
+        return require_user(request)
+
+    def _safe_id(i):
+        return isinstance(i, str) and 0 < len(i) <= 64 and i.replace("-", "").replace("_", "").isalnum()
+
+    # ── EVENTS: the ingested-records feed (real integration_raw, workspace-scoped) ──────
+    @app.get("/api/integrations/{slug}/events")
+    def integration_events(slug: str, request: Request, stream: str = "", search: str = "",
+                           page: int = 1, page_size: int = 40):
+        _require_view(request)
+        page = max(1, int(page or 1)); page_size = max(1, min(int(page_size or 40), 100))
+        off = (page - 1) * page_size
+        where, params = ["integration = :s"], {"s": slug}
+        if stream:
+            where.append("stream = :st"); params["st"] = stream
+        if (search or "").strip():
+            where.append("external_id.toLowerCase() LIKE :q"); params["q"] = f"%{search.strip().lower()}%"
+        wc = " WHERE " + " AND ".join(where)
+        events, total, streams = [], 0, []
+        try:
+            tc = db.kg_q(f"SELECT count(*) as c FROM {RAW_TABLE}{wc}", params)
+            total = (tc[0]["c"] if tc else 0) or 0
+            rows = db.kg_q(f"SELECT raw_id, stream, external_id, fetched_at, pipeline_status, payload "
+                           f"FROM {RAW_TABLE}{wc} ORDER BY fetched_at DESC SKIP {off} LIMIT {page_size}", params)
+            for r in rows:
+                events.append({"raw_id": r.get("raw_id"), "stream": r.get("stream"),
+                               "external_id": r.get("external_id"), "fetched_at": r.get("fetched_at"),
+                               "pipeline_status": r.get("pipeline_status"),
+                               "payload": _jload(r.get("payload"), r.get("payload"))})
+            for s in db.kg_q(f"SELECT stream, count(*) as c FROM {RAW_TABLE} WHERE integration = :s "
+                             "GROUP BY stream ORDER BY c DESC", {"s": slug}):
+                if s.get("stream"):
+                    streams.append({"stream": s["stream"], "count": s["c"]})
+        except Exception as e:
+            print("integration_events failed:", e)
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        return {"events": events, "total": total, "page": page, "page_size": page_size,
+                "total_pages": total_pages, "has_more": page < total_pages, "streams": streams}
+
+    # ── SETTINGS: persist connection name + auto-sync schedule + pause (was cosmetic) ───
+    @app.post("/api/integrations/{slug}/settings")
+    def integration_settings(slug: str, request: Request, body: SettingsBody):
+        ctx = _require_manage_integrations(request)
+        _rl(ctx, "settings")
+        conn = _connection_for(slug)
+        if not conn:
+            return {"ok": False, "error": "no connection", "slug": slug}
+        sets, params = [], {"id": conn["id"]}
+        if body.name is not None and body.name.strip():
+            sets.append("name = :nm"); params["nm"] = body.name.strip()[:80]
+        if body.auto_sync_interval is not None:
+            iv = body.auto_sync_interval if body.auto_sync_interval in ("off", "15m", "1h", "6h", "24h") else "off"
+            sets.append("auto_sync_interval = :asi"); params["asi"] = iv
+        if body.paused is not None:
+            sets.append("paused = :pz"); params["pz"] = bool(body.paused)
+        if not sets:
+            return {"ok": True, "slug": slug, "note": "nothing to update"}
+        sets.append("updated_at = :u"); params["u"] = _now()
+        cmd(f"UPDATE connections SET {', '.join(sets)} WHERE id = :id", params)
+        _act("integration.settings_updated", title=f"Updated {_slug_label(slug)} settings",
+             category="integration", detail="Connection settings changed",
+             target_type="integration", target_id=slug, target_label=_slug_label(slug))
+        return {"ok": True, "slug": slug, "updated": [s.split(" =")[0] for s in sets if "updated_at" not in s]}
+
+    # ── PERMISSIONS: credentials/access + who can manage (RBAC governance) ──────────────
+    def _governance(wid):
+        out = {"members": [],
+               "policy": "Owners and admins can connect, sync, disconnect and purge this integration. "
+                         "All workspace members can view its synced data."}
+        if not wid:
+            return out
+        try:
+            mem = _arcade.query_on(_AUTH_DB, "SELECT user_id, role FROM workspace_members WHERE workspace_id = :w",
+                                   {"w": wid}) or []
+            ids = [m.get("user_id") for m in mem if _safe_id(m.get("user_id"))]
+            users = {}
+            if ids:
+                inlist = ",".join(f"'{i}'" for i in ids)
+                for u in _arcade.query_on(_AUTH_DB, f"SELECT id, name, email, avatar FROM users WHERE id IN [{inlist}]") or []:
+                    users[u.get("id")] = u
+            from iam import authz as _authz
+            for m in mem:
+                uid = m.get("user_id"); u = users.get(uid, {})
+                try:
+                    can_manage = "integrations.manage" in _authz.effective_for_member(uid, wid)
+                except Exception:
+                    can_manage = (m.get("role") in ("owner", "admin"))
+                out["members"].append({
+                    "user_id": uid, "name": u.get("name") or u.get("email") or "Member",
+                    "email": u.get("email"), "avatar": u.get("avatar"),
+                    "role": m.get("role") or "member", "can_manage": can_manage, "can_view": True})
+            out["members"].sort(key=lambda x: (not x["can_manage"], (x.get("name") or "").lower()))
+        except Exception as e:
+            print("integration governance failed:", e)
+        return out
+
+    @app.get("/api/integrations/{slug}/permissions")
+    def integration_permissions(slug: str, request: Request):
+        ctx = _require_view(request)
+        conn = _connection_for(slug)
+        cat = q("SELECT auth_type, auth_fields, docs_url FROM integrations WHERE slug = :s LIMIT 1", {"s": slug})
+        cat = cat[0] if cat else {}
+        creds = _dec_creds(_jload(conn.get("auth_config"), {})) if conn else {}
+        return {
+            "slug": slug,
+            "auth_type": cat.get("auth_type"),
+            "auth_fields": _jload(cat.get("auth_fields"), []),
+            "credential_keys": _mask(creds),
+            "has_credentials": bool(creds),
+            "docs_url": cat.get("docs_url"),
+            "last_test_at": conn.get("last_test_at") if conn else None,
+            "last_test_status": conn.get("last_test_status") if conn else None,
+            "governance": _governance(ctx.get("workspace_id") if isinstance(ctx, dict) else _active_wsid()),
+        }
+
+    # ── WEBHOOKS: inbound real-time ingestion (token-gated receiver + delivery log) ─────
+    def _ensure_wh_types():
+        try:
+            cmd("CREATE DOCUMENT TYPE webhook_deliveries IF NOT EXISTS")
+        except Exception:
+            pass
+
+    def _webhook_url(slug, token):
+        base = (os.environ.get("WEBHOOK_PUBLIC_BASE") or os.environ.get("AUTH_APP_URL") or "").rstrip("/")
+        # default to the API origin the frontend already talks to (server default :8000)
+        base = base or "http://localhost:8000"
+        return f"{base}/api/webhooks/ingest/{slug}/{token}"
+
+    def _log_delivery(slug, cid, wid, status, nbytes, records, error):
+        _ensure_wh_types()
+        try:
+            cmd("INSERT INTO webhook_deliveries CONTENT " + json.dumps({
+                "id": str(uuid.uuid4()), "integration_slug": slug, "connection_id": cid,
+                "workspace_id": wid, "received_at": _now(), "status": status,
+                "bytes": int(nbytes or 0), "records": int(records or 0), "error": (error or "")[:300]}))
+        except Exception as e:
+            print("webhook delivery log failed:", e)
+
+    @app.get("/api/integrations/{slug}/webhook")
+    def webhook_get(slug: str, request: Request):
+        _require_view(request)
+        conn = _connection_for(slug)
+        wh = _jload(conn.get("webhook"), {}) if conn else {}
+        deliveries, stats = [], {"total": 0, "delivered": 0, "rejected": 0, "records": 0}
+        if conn:
+            try:
+                _ensure_wh_types()
+                deliveries = q("SELECT received_at, status, bytes, records, error FROM webhook_deliveries "
+                               "WHERE connection_id = :c ORDER BY received_at DESC LIMIT 40", {"c": conn["id"]}) or []
+                for d in q("SELECT status, records FROM webhook_deliveries WHERE connection_id = :c", {"c": conn["id"]}) or []:
+                    stats["total"] += 1
+                    if d.get("status") == "delivered":
+                        stats["delivered"] += 1; stats["records"] += (d.get("records") or 0)
+                    else:
+                        stats["rejected"] += 1
+            except Exception as e:
+                print("webhook_get failed:", e)
+        enabled = bool(wh.get("enabled"))
+        token = wh.get("token")
+        return {"slug": slug, "enabled": enabled, "connected": bool(conn),
+                "url": _webhook_url(slug, token) if (enabled and token) else None,
+                "has_secret": bool(wh.get("secret")),
+                "secret": wh.get("secret") if enabled else None,      # shown so the user can configure the sender
+                "stream": wh.get("stream") or "webhook",
+                "created_at": wh.get("created_at"),
+                "deliveries": deliveries, "stats": stats}
+
+    @app.post("/api/integrations/{slug}/webhook")
+    def webhook_config(slug: str, request: Request, body: WebhookBody):
+        ctx = _require_manage_integrations(request)
+        _rl(ctx, "webhook")
+        conn = _connection_for(slug)
+        if not conn:
+            return {"ok": False, "error": "connect the integration first", "slug": slug}
+        wh = _jload(conn.get("webhook"), {}) or {}
+        action = (body.action or "enable").lower()
+        if action == "disable":
+            wh["enabled"] = False
+        else:
+            if action == "rotate" or not wh.get("token"):
+                wh["token"] = secrets.token_urlsafe(24)
+                wh["secret"] = secrets.token_urlsafe(32)
+            wh["enabled"] = True
+            wh["stream"] = (body.stream or wh.get("stream") or "webhook")[:60]
+            wh["kg_db"] = db._kg_db()                     # capture the workspace KG so the unauth receiver can target it
+            wh["workspace_id"] = _active_wsid()
+            wh.setdefault("created_at", _now())
+        cmd("UPDATE connections SET webhook = :w, updated_at = :u WHERE id = :id",
+            {"w": json.dumps(wh), "u": _now(), "id": conn["id"]})
+        _act("integration.webhook_" + ("disabled" if action == "disable" else "configured"),
+             title=f"{'Disabled' if action == 'disable' else 'Configured'} {_slug_label(slug)} webhook",
+             category="integration", target_type="integration", target_id=slug, target_label=_slug_label(slug))
+        token = wh.get("token")
+        return {"ok": True, "slug": slug, "enabled": bool(wh.get("enabled")),
+                "url": _webhook_url(slug, token) if (wh.get("enabled") and token) else None,
+                "secret": wh.get("secret") if wh.get("enabled") else None,
+                "stream": wh.get("stream")}
+
+    @app.post("/api/integrations/{slug}/webhook/test")
+    def webhook_test(slug: str, request: Request):
+        """Fire a synthetic delivery through the real receiver so the user can verify the pipe end-to-end."""
+        ctx = _require_manage_integrations(request)
+        _rl(ctx, "webhook")
+        conn = _connection_for(slug)
+        wh = _jload(conn.get("webhook"), {}) if conn else {}
+        if not (conn and wh.get("enabled") and wh.get("token")):
+            return {"ok": False, "error": "enable the webhook first"}
+        sample = {"id": f"test-{uuid.uuid4().hex[:8]}", "_test": True, "message": "Atmos webhook test event", "at": _now()}
+        n = _ingest_webhook_events(slug, conn, wh, [sample], nbytes=len(json.dumps(sample)))
+        return {"ok": True, "ingested": n, "sample": sample}
+
+    def _ingest_webhook_events(slug, conn, wh, events, nbytes):
+        """Write inbound webhook events into the mapped workspace's integration_raw + log the delivery."""
+        kg = wh.get("kg_db") or KG_DB
+        stream = wh.get("stream") or "webhook"
+        cid = conn["id"]; wid = wh.get("workspace_id")
+        n = 0
+        try:
+            _arcade.command_on(kg, f"CREATE DOCUMENT TYPE {RAW_TABLE} IF NOT EXISTS")
+        except Exception:
+            pass
+        for ev in (events or [])[:_WEBHOOK_MAX_EVENTS]:
+            if not isinstance(ev, dict):
+                ev = {"value": ev}
+            ext = str(ev.get("id") or ev.get("uuid") or ev.get("key")
+                      or hashlib.sha256(json.dumps(ev, sort_keys=True, default=str).encode()).hexdigest()[:24])
+            env = {"raw_id": str(uuid.uuid4()), "connection_id": cid, "integration": slug,
+                   "stream": stream, "external_id": ext, "payload": ev,
+                   "content_hash": hashlib.sha256(json.dumps(ev, sort_keys=True, default=str).encode()).hexdigest()[:32],
+                   "fetched_at": _now(), "ingest_source": "webhook", "pipeline_status": "raw"}
+            try:
+                _arcade.command_on(kg, f"DELETE FROM {RAW_TABLE} WHERE integration = :i AND stream = :s AND external_id = :e",
+                                   {"i": slug, "s": stream, "e": ext})
+                _arcade.command_on(kg, f"INSERT INTO {RAW_TABLE} CONTENT " + json.dumps(env, default=str))
+                n += 1
+            except Exception as e:
+                print("webhook ingest row failed:", e)
+        _log_delivery(slug, cid, wid, "delivered", nbytes, n, None)
+        return n
+
+    @app.get("/api/integrations/{slug}/webhook/deliveries")
+    def webhook_deliveries(slug: str, request: Request):
+        _require_view(request)
+        conn = _connection_for(slug)
+        if not conn:
+            return {"deliveries": []}
+        _ensure_wh_types()
+        rows = q("SELECT received_at, status, bytes, records, error FROM webhook_deliveries "
+                 "WHERE connection_id = :c ORDER BY received_at DESC LIMIT 60", {"c": conn["id"]}) or []
+        return {"deliveries": rows}
+
+    # ── the UNAUTHENTICATED inbound receiver (token-gated; workspace resolved from the token) ──
+    @app.post("/api/webhooks/ingest/{slug}/{token}")
+    async def webhook_receiver(slug: str, token: str, request: Request):
+        raw = await request.body()
+        if len(raw) > _WEBHOOK_MAX_BODY:
+            raise HTTPException(status_code=413, detail="payload too large")
+        # find the connection whose ENABLED webhook token matches (token is the unguessable gate)
+        conn, wh = None, None
+        for c in (q("SELECT id, webhook FROM connections WHERE integration_slug = :s", {"s": slug}) or []):
+            w = _jload(c.get("webhook"), {}) or {}
+            if w.get("enabled") and w.get("token") and hmac.compare_digest(str(w.get("token")), str(token)):
+                conn, wh = c, w; break
+        if not conn:
+            raise HTTPException(status_code=404, detail="webhook not found")
+        # optional HMAC verification (X-Atmos-Signature / X-Hub-Signature-256: sha256=<hex>)
+        secret = wh.get("secret")
+        sig = (request.headers.get("x-atmos-signature") or request.headers.get("x-hub-signature-256") or "").strip()
+        if secret and sig:
+            expected = "sha256=" + hmac.new(str(secret).encode(), raw, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expected, sig):
+                _log_delivery(slug, conn["id"], wh.get("workspace_id"), "rejected", len(raw), 0, "bad signature")
+                raise HTTPException(status_code=401, detail="signature mismatch")
+        try:
+            payload = json.loads(raw or b"{}")
+        except Exception:
+            payload = {"_raw": raw.decode("utf-8", "replace")[:10000]}
+        events = payload if isinstance(payload, list) else [payload]
+        n = _ingest_webhook_events(slug, conn, wh, events, nbytes=len(raw))
+        return {"ok": True, "ingested": n}
 
     return app

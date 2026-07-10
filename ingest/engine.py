@@ -233,8 +233,14 @@ def sync_connection(slug, dry_run=True, limit_per_stream=None):
         per_stream.append(result)
 
     status = "dry_run" if dry_run else "completed"
-    db.cmd("UPDATE sync_runs SET status = :st, records_total = :n, finished_at = :f "
-                   "WHERE id = :id", {"st": status, "n": total, "f": _now(), "id": run_id})
+    # Persist the per-stream breakdown + run source + error count so the Logs tab can render a
+    # rich, grounded run detail (Airbyte-style) without recomputing. Additive/schemaless columns.
+    _errs = [r for r in per_stream if r.get("error")]
+    _src = next((r.get("source") for r in per_stream if r.get("source")), ("snapshot" if dry_run else None))
+    db.cmd("UPDATE sync_runs SET status = :st, records_total = :n, finished_at = :f, "
+           "stream_results = :sr, run_source = :src, error_count = :ec WHERE id = :id",
+           {"st": status, "n": total, "f": _now(), "sr": json.dumps(per_stream, default=str),
+            "src": _src, "ec": len(_errs), "id": run_id})
     if dry_run:
         db.cmd("UPDATE connections SET last_sync_at = :t, last_sync_status = :st WHERE id = :id",
                        {"t": _now(), "st": status, "id": cid})

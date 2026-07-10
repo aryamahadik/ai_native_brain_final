@@ -31,20 +31,24 @@
 .bill-plans__card {
   display: flex;
   flex-direction: column;
-  padding: 22px 20px;
+  padding: 24px 22px;
   position: relative;
   min-width: 0;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--border);
   background: var(--over);
-  border-radius: 16px;
+  border-radius: var(--r-lg);              /* boxy — matches the Atmosphor square radius system */
+  box-shadow: var(--shadow-sm);            /* lift the white card off the white modal → reads as a box */
   transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
 }
-.bill-plans__card:hover { border-color: color-mix(in oklab, var(--accent), transparent 58%); }
+.bill-plans__card:hover {
+  border-color: color-mix(in oklab, var(--accent), transparent 55%);
+  box-shadow: 0 4px 16px color-mix(in oklab, var(--frame), transparent 55%);
+}
 
-/* Most-popular = the hero card (accent ring + soft glow, lifted slightly). */
+/* Most-popular = the hero card (crisp accent frame, gently lifted). */
 .bill-plans__card.is-popular {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 14px 34px color-mix(in oklab, var(--accent), transparent 84%);
+  box-shadow: 0 0 0 1px var(--accent), 0 8px 24px color-mix(in oklab, var(--accent), transparent 86%);
 }
 /* Current plan = a calm accent-tinted surface. */
 .bill-plans__card.is-current {
@@ -53,9 +57,9 @@
 }
 
 .bill-plans__badge {
-  position: absolute; top: -11px; left: 50%; transform: translateX(-50%);
-  font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
-  color: var(--on-accent); background: var(--accent); padding: 3px 12px; border-radius: 20px;
+  position: absolute; top: -10px; left: 50%; transform: translateX(-50%);
+  font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap;
+  color: var(--on-accent); background: var(--accent); padding: 3px 11px; border-radius: var(--r);
 }
 .bill-plans__badge--current {
   color: var(--accent); background: color-mix(in oklab, var(--accent), transparent 88%);

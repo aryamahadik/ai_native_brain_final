@@ -1,7 +1,6 @@
 'use client';
 
 import { AtmosphorLogo } from '../AtmosphorLogo';
-import AuthScene from './AuthScene';
 import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Button, Icon, EmptyState } from '@/components/atmos-ui';
 import './auth.css';
@@ -13,8 +12,7 @@ export default function WorkspaceSelect({ user, workspaces = [], onEnter, onCrea
   return (
     <div className="auth-wrap">
       {/* ── LEFT: landscape brand panel ── */}
-      <aside className="auth-brand" aria-hidden="true">
-        <AuthScene />
+      <aside className="auth-brand auth-brand--select" aria-hidden="true">
         <div className="auth-brand__inner">
           <div className="auth-brand__logo">
             <span className="amark" role="img" aria-label="Atmosphor" />
@@ -37,10 +35,6 @@ export default function WorkspaceSelect({ user, workspaces = [], onEnter, onCrea
           <header style={{ marginBottom: 22 }}>
             <div className="eyebrow eyebrow--accent" style={{ marginBottom: 8 }}>Your workspaces</div>
             <h1 style={{ fontSize: 27, marginBottom: 7, letterSpacing: '-.02em' }}>Choose a workspace</h1>
-            <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>
-              {user?.name ? `Welcome, ${user.name}. ` : ''}
-              Open one of your workspaces, or create / join a new one.
-            </p>
           </header>
 
           <div className="wpick" style={{ marginBottom: 16 }}>
@@ -74,10 +68,8 @@ export default function WorkspaceSelect({ user, workspaces = [], onEnter, onCrea
             Create or join a workspace
           </Button>
 
-          <div style={{ display: 'flex', justifyContent: 'center', marginTop: 22 }}>
-            <button type="button" className="auth-btn2" onClick={onLogout}>
-              <Icon name="share" size={14} /> Sign out
-            </button>
+          <div className="auth-alt">
+            <button type="button" className="auth-link" onClick={onLogout}>Sign out</button>
           </div>
         </div>
       </main>

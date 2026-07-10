@@ -1,11 +1,11 @@
 'use client';
 
-// Full wordmark. Dark-on-transparent PNG; dark theme inverts it via a global rule.
+// Full wordmark (Vernais). Dark-navy-on-transparent PNG; dark theme inverts it via a global rule.
 export function AtmosphorLogo({ height = 28, className = '' }) {
   return (
     <img
-      src="/atmosphor-logo-trim.png"
-      alt="Atmosphor"
+      src="/vernais-logo.png"
+      alt="Vernais"
       className={`atmosphor-logo ${className}`.trim()}
       style={{ height, width: 'auto', display: 'block' }}
     />
@@ -20,14 +20,14 @@ export function AtmosphorMark({ size = 28, className = '' }) {
     <span
       className={`atmosphor-mark atmosphor-mark--solo ${className}`.trim()}
       role="img"
-      aria-label="Atmosphor"
+      aria-label="Vernais"
       style={{
         width: size,
         height: size,
         flexShrink: 0,
         display: 'inline-block',
-        backgroundImage: 'url(/atmosphor-mark.png)',
-        backgroundSize: '158%',
+        backgroundImage: 'url(/vernais-mark.png)',
+        backgroundSize: 'contain',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat',
       }}

@@ -96,8 +96,9 @@ function pmTypesToNodeTypes(types) {
   for (const t of types || []) {
     if (t === 'entity') out.add('entity');
     if (t === 'signal') out.add('signal');
-    if (t === 'document') { out.add('topic'); out.add('umbrella'); }
-    if (t === 'metric') out.add('entity');
+    if (t === 'topic') out.add('topic');
+    if (t === 'umbrella') out.add('umbrella');
+    if (t === 'metric') out.add('entity');   // metric = a metric-typed entity → scope to entity, refined client-side
   }
   return [...out];
 }

@@ -4,6 +4,7 @@ import './integrations.css';
 import FieldSelector from './FieldSelector';
 import ConnectModal from './ConnectModal';
 import IntegrationsSubnav from './IntegrationsSubnav';
+import { EventsTab, LogsTab, WebhooksTab, PermissionsTab, SettingsTab } from './DetailTabs';
 import {
   getCatalog, getIntegrationDetail, getStreamFields,
   saveStreamSelection, syncIntegration, getSyncStatus,
@@ -480,6 +481,9 @@ function Detail({ slug, onBack, toast, connectedCount }) {
     const s0 = {};
     (d.streams || []).forEach((st) => { s0[st.stream] = st.selection || { enabled: st.default_selected, selected_fields: null }; });
     setSel(s0);
+    // reflect the PERSISTED sync schedule/pause (Settings tab writes these; Overview now shows the truth)
+    setIntervalVal(d.connection?.auto_sync_interval || 'off');
+    setPaused(!!d.connection?.paused);
     setActive((prev) => prev || ((d.streams || []).find((s) => s.total_records > 0) || d.streams?.[0])?.stream || null);
   }, []);
 
@@ -796,14 +800,16 @@ function Detail({ slug, onBack, toast, connectedCount }) {
         </div>
       )}
 
-      {/* ── other tabs: scaffolded placeholders ───────────────────────────── */}
-      {tab !== 'Overview' && tab !== 'Field mapping' && tab !== 'Products' && (
-        <div className="dbody ig-dbody">
-        <EmptyState icon="file" title={tab}>
-          <p className="faint" style={{ maxWidth: 340, margin: '6px auto 0', fontSize: 'var(--t-sm)' }}>{tabBlurb[tab]}</p>
-          <Chip mono className="au-chip" style={{ marginTop: 12 }}>Coming soon</Chip>
-        </EmptyState>
-        </div>
+      {/* ── ETL tabs (Events · Logs · Webhooks · Permissions · Settings) ───── */}
+      {tab === 'Events' && <EventsTab slug={slug} />}
+      {tab === 'Logs' && <LogsTab runs={runs} onSync={connected ? doSync : null} syncing={syncing} />}
+      {tab === 'Webhooks' && <WebhooksTab slug={slug} connected={connected} toast={toast} />}
+      {tab === 'Permissions' && <PermissionsTab slug={slug} onTest={connected ? doTest : null} testing={testing} />}
+      {tab === 'Settings' && (
+        <SettingsTab slug={slug} detail={detail} streams={detail.streams} toast={toast}
+          onSaved={() => { reload(); }}
+          onDisconnect={() => setConfirm({ kind: 'disconnect' })}
+          onPurge={() => setConfirm({ kind: 'purge' })} />
       )}
 
       {showConnect && (
@@ -896,7 +902,8 @@ export default function IntegrationConnect({ onRunBrain }) {
         <Detail slug={openSlug} onBack={() => { setOpenSlug(null); getCatalog().then(setCatalog); }} toast={toast} connectedCount={stats.connected} />
       ) : (
         <div className="row ig-work">
-          <IntegrationsSubnav mode="catalog" cats={cats} cat={cat} onCat={setCat} />
+          <IntegrationsSubnav mode="catalog" cats={cats} cat={cat} onCat={setCat}
+                              onConnect={() => setOpenSlug(null)} onBrain={onRunBrain} />
           <Catalog items={catalog.integrations} cat={cat} onOpen={setOpenSlug} onAdd={() => setPickerOpen(true)} stats={stats}
                    onSyncAll={onSyncAll} syncingAll={syncingAll} onRunBrain={onRunBrain} />
         </div>

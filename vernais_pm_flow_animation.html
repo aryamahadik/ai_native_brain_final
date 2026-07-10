@@ -1,0 +1,1389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Vernais — the PM operating system, in motion</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700;800&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+/* ============================================================================
+   VERNAIS — Product-management flow, cinematic self-playing demo
+   One file. No dependencies. A virtual cursor walks the whole
+   Identify → Validate → Decide → Act → Measure loop.
+   ========================================================================== */
+
+:root{
+  /* palette (warm editorial light) */
+  --paper:#efece5;
+  --paper2:#e7e3da;
+  --win:#ffffff;
+  --ink:#1f1e1b;
+  --ink2:#524d46;
+  --ink3:#8b867d;
+  --ink4:#b3aea4;
+  --line:#ece8e1;
+  --line2:#f4f1ec;
+  --rail:#ffffff;
+  --chip:#f4f1eb;
+  --chip2:#eeeae2;
+
+  --accent:#12a074;   /* emerald — active / confidence / phase */
+  --accent-d:#0b8a62;
+  --accent-w:#e7f6ef;
+  --mint:#35cf95;     /* CTA fill */
+  --mint-d:#22bd84;
+  --terra:#c15b38;    /* grounding / warm bars */
+  --terra-w:#f6e7df;
+  --amber:#d19a35;
+  --red:#e0574d;
+  --blue:#3f6fd6;
+  --violet:#7c6cf0;
+
+  --ease:cubic-bezier(.22,1,.36,1);
+  --ease-io:cubic-bezier(.76,0,.24,1);
+  --cur-ease:cubic-bezier(.62,.03,.16,1);
+
+  --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  --serif:'Fraunces',Georgia,'Times New Roman',serif;
+  --mono:'JetBrains Mono',ui-monospace,'SF Mono',Menlo,monospace;
+
+  --DW:1400px;  /* design width  */
+  --DH:900px;   /* design height */
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  font-family:var(--sans);
+  color:var(--ink);
+  background:
+    radial-gradient(120% 90% at 10% -10%, #f7f4ee 0%, #e9e5dc 46%, #ddd8cd 100%);
+  overflow:hidden;
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+}
+
+/* ---- ambient background --------------------------------------------------- */
+.ambient{position:fixed;inset:0;overflow:hidden;z-index:0}
+.blob{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;mix-blend-mode:multiply;will-change:transform}
+.blob.b1{width:760px;height:760px;left:-180px;top:-220px;background:radial-gradient(circle at 40% 40%,#bfe9d8,#d9efe4 60%,transparent 72%);animation:drift1 26s ease-in-out infinite}
+.blob.b2{width:680px;height:680px;right:-160px;bottom:-200px;background:radial-gradient(circle at 50% 50%,#f4dccf,#efe2d6 60%,transparent 72%);animation:drift2 30s ease-in-out infinite}
+.blob.b3{width:520px;height:520px;left:46%;top:52%;background:radial-gradient(circle at 50% 50%,#e6dffb,#efe9f8 58%,transparent 70%);opacity:.4;animation:drift3 34s ease-in-out infinite}
+@keyframes drift1{50%{transform:translate(90px,70px) scale(1.08)}}
+@keyframes drift2{50%{transform:translate(-80px,-60px) scale(1.1)}}
+@keyframes drift3{50%{transform:translate(-60px,40px) scale(.92)}}
+.grain{position:fixed;inset:0;z-index:1;pointer-events:none;opacity:.035;mix-blend-mode:multiply;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");}
+
+/* ---- stage / scaling ------------------------------------------------------ */
+#viewport{position:fixed;inset:0;display:grid;place-items:center;z-index:2}
+#stage{
+  width:var(--DW);height:var(--DH);position:relative;
+  transform-origin:center center;
+  will-change:transform;
+}
+
+/* ---- app window ----------------------------------------------------------- */
+/* .frame = fixed, clipped "screen"; .camera zooms/pans inside it; .appgrid = the app */
+.frame{
+  position:absolute;left:22px;top:14px;right:22px;height:760px;
+  background:var(--win);border-radius:17px;overflow:hidden;
+  border:1px solid rgba(30,28,24,.06);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,.9) inset,
+    0 34px 70px -30px rgba(40,34,26,.44),
+    0 12px 26px -16px rgba(40,34,26,.28);
+  animation:winIn 1s var(--ease) both;
+}
+@keyframes winIn{from{opacity:0;transform:translateY(20px) scale(.985)}to{opacity:1;transform:none}}
+.camera{position:absolute;inset:0;transform-origin:0 0;will-change:transform;background:var(--win)}
+.appgrid{position:absolute;inset:0;display:grid;grid-template-columns:210px 222px 1fr}
+
+/* =========================== LEFT RAIL ==================================== */
+.rail{border-right:1px solid var(--line);display:flex;flex-direction:column;background:var(--rail);min-height:0}
+.brand{display:flex;align-items:center;gap:9px;padding:16px 16px 12px}
+.brand .mark{width:26px;height:26px;flex:none}
+.brand .word{font-weight:700;font-size:16.5px;letter-spacing:-.02em;color:var(--ink)}
+.rail-scroll{flex:1;overflow:hidden;padding:2px 10px 8px}
+.grp-label{font-size:9.5px;letter-spacing:.13em;font-weight:600;color:var(--ink4);padding:11px 8px 5px;text-transform:uppercase}
+.nav{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:8px;color:var(--railtx,#5c574f);cursor:default;position:relative;font-size:12.5px;font-weight:500;color:var(--ink2)}
+.nav svg{width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round;color:var(--ink3)}
+.nav.active{background:var(--chip);color:var(--ink);font-weight:600}
+.nav.active svg{color:var(--ink)}
+.nav.active::before{content:"";position:absolute;left:-10px;top:50%;transform:translateY(-50%);width:3px;height:16px;border-radius:2px;background:var(--accent)}
+.railfoot{border-top:1px solid var(--line);padding:9px 12px;display:flex;flex-direction:column;gap:8px}
+.acct{display:flex;align-items:center;gap:9px}
+.av{width:26px;height:26px;border-radius:50%;flex:none;background:linear-gradient(135deg,#f0c9a8,#e6a279);display:grid;place-items:center;font-size:12px;color:#7a3f19;font-weight:700}
+.acct .who{font-size:11.5px;font-weight:600;color:var(--ink);line-height:1.2}
+.acct .who small{display:block;font-weight:400;color:var(--ink4);font-size:10px}
+.ws{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:9px;background:var(--chip);}
+.ws .wsav{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#caa27a,#a06a3c)}
+.ws .wsname{font-size:11.5px;font-weight:600}
+.ws .wsname small{display:block;font-weight:400;color:var(--ink4);font-size:9.5px}
+.ws .chev{margin-left:auto;color:var(--ink4)}
+
+/* =========================== SUB RAIL ==================================== */
+.subrail{border-right:1px solid var(--line);background:#fcfbf9;padding:14px 12px;display:flex;flex-direction:column;gap:2px;min-height:0}
+.sr-eyebrow{font-size:9.5px;letter-spacing:.13em;font-weight:600;color:var(--ink4);text-transform:uppercase;padding:2px 6px}
+.sr-title{font-size:12.5px;font-weight:600;color:var(--ink);padding:1px 6px 12px;line-height:1.3;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sr-glabel{font-size:9.5px;letter-spacing:.13em;font-weight:600;color:var(--ink4);text-transform:uppercase;padding:12px 6px 5px}
+.sr-item{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:9px;color:var(--ink2);font-size:12.5px;font-weight:500;position:relative;transition:background .25s,color .25s}
+.sr-item svg{width:15px;height:15px;flex:none;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round;color:var(--ink3)}
+.sr-item .badge{margin-left:auto;width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:9px;border:1.4px solid var(--line);color:var(--ink4)}
+.sr-item .badge.done{background:var(--accent-w);border-color:transparent;color:var(--accent)}
+.sr-item .badge.dot{background:var(--mint);border:none;width:9px;height:9px;box-shadow:0 0 0 4px rgba(53,207,149,.18)}
+.sr-item.active{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(30,28,24,.05),0 0 0 1px var(--line)}
+.sr-item.active svg{color:var(--ink)}
+.sr-item.hoverpulse{background:#fff;box-shadow:0 0 0 2px rgba(18,160,116,.32)}
+
+/* =========================== MAIN COL ==================================== */
+.maincol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--win)}
+.topbar{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 18px;border-bottom:1px solid var(--line)}
+.crumb{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink3)}
+.crumb b{color:var(--ink);font-weight:600}
+.crumb .sep{color:var(--ink4)}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:9px}
+.search{display:flex;align-items:center;gap:8px;width:230px;height:32px;padding:0 11px;border:1px solid var(--line);border-radius:9px;background:#fcfbf9;color:var(--ink4);font-size:12px}
+.search svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.8;fill:none}
+.search .kbd{margin-left:auto;font-size:10px;background:#f0ece5;border-radius:4px;padding:1px 5px;color:var(--ink3)}
+.tb-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;border:1px solid var(--line);background:#fcfbf9;color:var(--ink3)}
+.tb-ic svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round}
+
+.stage-body{position:relative;flex:1;overflow:hidden;min-height:0;display:flex;flex-direction:column}
+
+/* persistent initiative header ------------------------------------------- */
+.iniheader{padding:15px 26px 11px;border-bottom:1px solid var(--line2);position:relative;z-index:3;background:var(--win);flex:none;
+  opacity:0;transform:translateY(-6px);transition:opacity .5s var(--ease),transform .5s var(--ease);pointer-events:none}
+.iniheader.show{opacity:1;transform:none}
+.back{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink3);margin-bottom:8px}
+.back svg{width:13px;height:13px;stroke:currentColor;stroke-width:1.8;fill:none}
+.ini-top{display:flex;align-items:flex-start;gap:18px}
+.ini-title{font-size:25px;font-weight:600;letter-spacing:-.02em;line-height:1.12;color:var(--ink);flex:1;font-family:var(--serif)}
+.ini-stats{display:flex;gap:26px;padding-top:2px}
+.stat .lbl{font-size:9px;letter-spacing:.12em;color:var(--ink4);font-weight:600;text-transform:uppercase}
+.stat .val{font-size:19px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+.stat .val.mono{font-family:var(--mono);color:var(--accent);font-weight:500}
+.phase-dashes{display:flex;gap:4px;margin-top:8px}
+.phase-dashes i{width:15px;height:5px;border-radius:3px;background:var(--line);transition:background .5s var(--ease)}
+.phase-dashes i.on{background:var(--accent)}
+.ini-tags{display:flex;align-items:center;gap:14px;margin-top:11px;flex-wrap:wrap}
+.tg{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);font-weight:500}
+.tg .k{font-family:var(--mono);font-size:11px;background:var(--chip);border-radius:5px;padding:2px 6px;color:var(--ink2)}
+.tg .rd{width:7px;height:7px;border-radius:50%;background:var(--red)}
+.tg .sq{width:11px;height:11px;border-radius:3px;background:linear-gradient(135deg,#e0a06a,#c67434)}
+.tg .bars{display:flex;gap:2px;align-items:flex-end;height:12px}
+.tg .bars i{width:3px;background:var(--accent);border-radius:1px}
+.tg .who{display:flex;align-items:center;gap:6px}
+.tg .who .a{width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#f0c9a8,#dc9463)}
+.tg .who .r{font-size:8.5px;letter-spacing:.1em;color:var(--ink4);text-transform:uppercase;font-weight:600}
+.divider{width:1px;height:22px;background:var(--line)}
+
+/* body region where scenes live ------------------------------------------ */
+.body{position:relative;flex:1;min-height:0}
+.scene{position:absolute;inset:0;opacity:0;visibility:hidden;transform:translateY(10px) scale(.994);
+  transition:opacity .5s var(--ease),transform .55s var(--ease);overflow:hidden;padding:20px 26px}
+.scene.show{opacity:1;visibility:visible;transform:none;z-index:2}
+/* list overlays the whole stage-body (covers the header region) */
+.scene.list{position:absolute;inset:0;z-index:6;padding:22px 30px}
+
+/* reveal children */
+.rv{opacity:0;transform:translateY(15px)}
+.scene.show .rv{animation:rvIn .6s var(--ease) forwards;animation-delay:calc(var(--i,0)*58ms + var(--b,0ms))}
+@keyframes rvIn{to{opacity:1;transform:none}}
+
+/* ---------- SCENE: initiatives list -------------------------------------- */
+.list-head{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+.list-head h1{font-family:var(--serif);font-size:26px;font-weight:600;letter-spacing:-.02em}
+.list-head p{color:var(--ink3);font-size:13px;margin-top:4px}
+.newbtn{display:flex;align-items:center;gap:7px;background:var(--ink);color:#fff;font-size:12.5px;font-weight:600;padding:9px 15px;border-radius:9px}
+.newbtn svg{width:14px;height:14px;stroke:#fff;stroke-width:2;fill:none}
+.igrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}
+.icard{border:1px solid var(--line);border-radius:14px;padding:16px;background:#fff;transition:transform .3s var(--ease),box-shadow .3s var(--ease),border-color .3s}
+.icard .ic-k{font-family:var(--mono);font-size:10.5px;color:var(--ink4);letter-spacing:.04em}
+.icard .ic-t{font-size:14.5px;font-weight:600;line-height:1.28;margin:8px 0 12px;color:var(--ink);min-height:38px}
+.icard .ic-meta{display:flex;align-items:center;gap:8px;margin-bottom:13px}
+.pill{font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:20px}
+.pill.prob{background:#fdeae8;color:#c0463c}
+.pill.disc{background:#eef4ff;color:#3f6fd6}
+.pill.grow{background:var(--accent-w);color:var(--accent-d)}
+.icard .ic-foot{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line2);padding-top:11px}
+.mini{display:flex;flex-direction:column;gap:3px}
+.mini .mk{font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink4);font-weight:600}
+.mini .mv{font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.mini .mv.acc{color:var(--accent);font-family:var(--mono);font-weight:500}
+.icard .ph{display:flex;gap:3px}
+.icard .ph i{width:11px;height:4px;border-radius:2px;background:var(--line)}
+.icard .ph i.on{background:var(--accent)}
+.icard--target{position:relative}
+.icard.hoverpulse{transform:translateY(-4px);box-shadow:0 18px 34px -18px rgba(40,34,26,.32);border-color:rgba(18,160,116,.4)}
+
+/* ---------- SCENE: identify ---------------------------------------------- */
+.two-col{display:grid;grid-template-columns:1fr 268px;gap:20px;height:100%}
+.card{border:1px solid var(--line);border-radius:14px;background:#fff}
+.ai-card{padding:18px 20px;position:relative;overflow:hidden}
+.ai-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(var(--accent),var(--mint))}
+.eyebrow{display:flex;align-items:center;gap:8px;font-size:9.5px;letter-spacing:.13em;font-weight:600;color:var(--ink4);text-transform:uppercase;margin-bottom:10px}
+.eyebrow .spark{color:var(--accent)}
+.ai-statement{font-size:15.5px;line-height:1.5;color:var(--ink);font-weight:450}
+.ai-statement b{font-weight:650}
+.wwi{display:flex;flex-direction:column;gap:7px;margin-top:14px}
+.wwi .row{display:flex;gap:10px;font-size:12.5px;color:var(--ink2);line-height:1.4}
+.wwi .row .k{font-size:9px;letter-spacing:.1em;font-weight:700;color:var(--ink4);min-width:42px;padding-top:2px}
+.src-chips{display:flex;gap:8px;margin-top:16px}
+.src-chip{font-size:11px;font-weight:600;background:var(--chip);color:var(--ink2);padding:5px 10px;border-radius:7px;letter-spacing:.02em}
+.summary{padding:16px;height:max-content}
+.summary h4{font-size:9.5px;letter-spacing:.13em;color:var(--ink4);text-transform:uppercase;margin-bottom:14px;font-weight:600}
+.sgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 10px}
+.sgrid .cell .k{font-size:9px;letter-spacing:.1em;color:var(--ink4);text-transform:uppercase;font-weight:600}
+.sgrid .cell .v{font-size:24px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums}
+.sgrid .cell .v.acc{color:var(--accent)}
+.clusters-h{display:flex;align-items:center;justify-content:space-between;margin:20px 0 4px}
+.clusters-h .lt{display:flex;align-items:center;gap:9px}
+.clusters-h h3{font-family:var(--serif);font-size:17px;font-weight:600}
+.count-chip{background:var(--chip);border-radius:6px;font-size:11px;font-weight:700;padding:2px 8px;color:var(--ink2)}
+.seg{display:flex;background:var(--chip);border-radius:8px;padding:3px;font-size:11px;font-weight:600}
+.seg span{padding:5px 11px;border-radius:6px;color:var(--ink3)}
+.seg span.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.clusters-h p{font-size:12px;color:var(--ink3);margin-top:4px}
+.cl{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:11px;background:#fff}
+.cl-top{display:flex;align-items:center;justify-content:space-between}
+.cl-name{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:600}
+.cl-name .dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.tovbtn{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:600;color:var(--ink3);border:1px solid var(--line);border-radius:7px;padding:5px 9px}
+.cl-bar{height:6px;border-radius:4px;background:var(--terra-w);margin:12px 0 10px;overflow:hidden;position:relative}
+.cl-bar .fill{height:100%;width:0;background:linear-gradient(90deg,var(--terra),#d47b56);border-radius:4px;transition:width 1.1s var(--ease)}
+.cl-foot{display:flex;align-items:center;justify-content:space-between}
+.cl-src{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--ink2);font-weight:600}
+.cl-src .glyph{width:20px;height:20px;border-radius:5px;display:grid;place-items:center;color:#fff;font-size:11px;font-weight:700}
+.cl-records{display:flex;flex-direction:column}
+.cl-records .rk{font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink4);font-weight:600}
+.cl-records .recv{font-size:15px;font-weight:700}
+.spark-mini{display:flex;align-items:flex-end;gap:2px;height:22px}
+.spark-mini i{width:3px;background:var(--accent);border-radius:1px;opacity:.85}
+
+/* ---------- SCENE: hypotheses list --------------------------------------- */
+.hy-head{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:6px}
+.hy-head h2{font-family:var(--serif);font-size:22px;font-weight:600;display:flex;align-items:center;gap:10px}
+.hy-head h2 .n{font-size:13px;font-weight:600;color:var(--ink4);font-family:var(--sans)}
+.hy-head .anc{font-size:12px;color:var(--ink3);font-weight:600}
+.hy-sub{font-size:12.5px;color:var(--ink3);margin-bottom:16px}
+.hrow{display:flex;align-items:center;gap:18px;border:1px solid var(--line);border-radius:13px;padding:17px 20px;margin-bottom:11px;background:#fff;transition:transform .3s var(--ease),box-shadow .3s var(--ease),border-color .3s}
+.hrow.hoverpulse{transform:translateY(-3px);box-shadow:0 16px 30px -18px rgba(40,34,26,.3);border-color:rgba(18,160,116,.4)}
+.hrow .hicon{width:26px;height:26px;flex:none;border-radius:8px;display:grid;place-items:center;color:var(--ink4);font-weight:700;font-size:12px;background:var(--chip)}
+.hrow.anchored .hicon{background:var(--accent-w);color:var(--accent)}
+.hrow .hbody{flex:1;min-width:0}
+.hrow .htext{font-size:14.5px;font-weight:600;line-height:1.3;color:var(--ink)}
+.hrow .hmeta{display:flex;align-items:center;gap:9px;margin-top:7px;font-size:11.5px;color:var(--ink3)}
+.hrow .hmeta .hk{font-family:var(--mono);font-size:10.5px;color:var(--ink4)}
+.hrow .hmeta .anctag{font-size:9.5px;font-weight:700;letter-spacing:.06em;background:var(--accent-w);color:var(--accent-d);padding:2px 7px;border-radius:5px}
+.hconf{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:180px}
+.hconf .hlbl{font-size:8.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink4);font-weight:600}
+.hconf .htrack{width:150px;height:6px;border-radius:4px;background:var(--line2);overflow:hidden}
+.hconf .htrack .hf{height:100%;width:0;background:var(--accent);border-radius:4px;transition:width 1.1s var(--ease)}
+.hconf .hnum{display:flex;align-items:baseline;gap:8px}
+.hconf .hnum .big{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.hconf .hnum .r{font-size:11px;color:var(--ink4);font-family:var(--mono)}
+.hrow .arrow{color:var(--ink4);font-size:16px}
+
+/* ---------- SCENE: hypothesis detail ------------------------------------- */
+.det-back{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink3);margin-bottom:12px}
+.det-grid{display:grid;grid-template-columns:1fr 264px;gap:20px}
+.det-hero{border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:16px}
+.det-hero .tags{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.badge2{font-size:10px;font-weight:700;padding:3px 8px;border-radius:6px;letter-spacing:.04em}
+.badge2.poss{background:var(--chip);color:var(--ink3)}
+.badge2.anc{background:var(--accent-w);color:var(--accent-d);display:flex;align-items:center;gap:5px}
+.badge2.inv{background:#eef1f6;color:var(--ink3)}
+.badge2 .k{font-family:var(--mono)}
+.det-hero h2{font-size:19px;font-weight:600;line-height:1.32;color:var(--ink);font-family:var(--serif)}
+.blk{margin-top:20px}
+.blk .bt{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink4);font-weight:600;margin-bottom:7px}
+.blk .bhint{font-size:11.5px;color:var(--ink4);margin-bottom:10px}
+.chain{font-size:13px;line-height:1.55;color:var(--ink2)}
+.chain b{color:var(--ink);font-weight:600}
+.ev-head{display:flex;align-items:center;justify-content:space-between}
+.linkchip{font-size:10.5px;font-weight:600;color:var(--ink3);border:1px solid var(--line);border-radius:7px;padding:4px 9px;display:flex;align-items:center;gap:6px}
+.ev-toggle{display:flex;background:var(--chip);border-radius:8px;padding:3px;font-size:11px;font-weight:600;margin:12px 0}
+.ev-toggle span{padding:5px 11px;border-radius:6px;color:var(--ink3);display:flex;align-items:center;gap:6px}
+.ev-toggle span.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.ev-toggle .c{background:var(--chip2);border-radius:20px;font-size:9.5px;padding:0 6px}
+.evrow{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid var(--line2)}
+.evrow .jira{width:22px;height:22px;border-radius:6px;background:#2f6fe0;display:grid;place-items:center;flex:none}
+.evrow .jira svg{width:12px;height:12px;fill:#fff}
+.evrow .etxt{flex:1;font-size:12.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.evrow .etag{font-size:9.5px;font-family:var(--mono);background:var(--chip);color:var(--ink3);padding:2px 6px;border-radius:5px}
+.evrow .esrc{font-size:11px;color:var(--ink4)}
+.evrow .ear{color:var(--ink4)}
+/* right confidence panel */
+.conf-panel{border:1px solid var(--line);border-radius:14px;padding:18px 16px;height:max-content;align-self:start}
+.conf-panel h4{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink4);font-weight:600;text-align:center}
+.gauge-wrap{position:relative;width:190px;height:112px;margin:8px auto 4px}
+.gauge-wrap svg{width:190px;height:112px;overflow:visible}
+.gauge-num{position:absolute;left:0;right:0;bottom:6px;text-align:center}
+.gauge-num .g{font-size:34px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.gauge-num .u{font-size:10px;color:var(--ink4);font-family:var(--mono);margin-top:2px}
+.gauge-thr{text-align:center;font-size:10.5px;color:var(--ink4);margin-bottom:14px}
+.cf-title{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink4);font-weight:600;margin:6px 0 10px}
+.cf{margin-bottom:12px}
+.cf .top{display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:5px}
+.cf .top .ck{color:var(--ink2);font-weight:500}
+.cf .top .cv{color:var(--ink3);font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:10.5px}
+.cf .tr{height:5px;border-radius:3px;background:var(--line2);overflow:hidden}
+.cf .tr .cfill{height:100%;width:0;border-radius:3px;transition:width 1s var(--ease)}
+.cf .tr .cfill.g{background:var(--accent)}
+.cf .tr .cfill.t{background:var(--terra)}
+.anchored-btn{margin-top:18px;width:100%;background:var(--mint);color:#0a5c40;font-weight:700;font-size:13px;padding:11px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .18s var(--ease),box-shadow .3s}
+.anchored-btn svg{width:15px;height:15px;stroke:#0a5c40;stroke-width:2.4;fill:none}
+.anchored-btn.pressed{transform:scale(.96)}
+
+/* ---------- SCENE: decide ------------------------------------------------ */
+.dec-grid{display:grid;grid-template-columns:1fr 264px;gap:20px}
+.sol-hero{border:1px solid var(--line);border-radius:14px;padding:18px 22px;background:linear-gradient(180deg,#fff, #fcfdfc);margin-bottom:16px}
+.sol-hero .tags{display:flex;gap:8px;margin-bottom:12px}
+.sol-hero h2{font-size:22px;font-weight:600;line-height:1.28;font-family:var(--serif);color:var(--ink)}
+.sol-hero p{font-size:12.5px;line-height:1.5;color:var(--ink2);margin-top:12px}
+.northstar{border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin-bottom:16px}
+.ns-eye{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink4);font-weight:600;margin-bottom:8px}
+.ns-name{font-size:16px;font-weight:600;font-family:var(--serif)}
+.ns-body{display:grid;grid-template-columns:auto 1fr;gap:22px;margin-top:12px;align-items:start}
+.ns-body .ns-at .k{font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink4);font-weight:600}
+.ns-body .ns-at .v{font-size:26px;font-weight:700;margin-top:3px}
+.ns-body .ns-def .k{font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink4);font-weight:600}
+.ns-body .ns-def .v{font-size:12.5px;color:var(--ink2);margin-top:3px;line-height:1.4}
+.ns-formula{margin-top:14px;padding-top:12px;border-top:1px solid var(--line2);font-family:var(--mono);font-size:11.5px;color:var(--ink3)}
+.impact{border:1px solid var(--line);border-radius:14px;padding:16px 20px}
+.impact h4{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink4);font-weight:600;margin-bottom:4px}
+.impact h3{font-family:var(--serif);font-size:17px;font-weight:600;margin-bottom:10px}
+.impact p{font-size:12.5px;line-height:1.55;color:var(--ink2);margin-bottom:8px}
+.impact p b{color:var(--ink);font-weight:650}
+/* decide right rail */
+.glance{border:1px solid var(--line);border-radius:14px;padding:18px 16px;margin-bottom:14px}
+.glance h4{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink4);font-weight:600;margin-bottom:14px}
+.gg{display:grid;grid-template-columns:1fr 1fr;gap:16px 10px}
+.gg .c .k{font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink4);font-weight:600}
+.gg .c .v{font-size:18px;font-weight:700;margin-top:3px}
+.gg .c .v.ring{display:flex;align-items:center;gap:8px}
+.ringmini{width:26px;height:26px;flex:none}
+.addr{border:1px solid var(--line);border-radius:14px;padding:16px}
+.addr .ah{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink4);font-weight:600;margin-bottom:12px}
+.addr .atag{display:flex;gap:7px;margin-bottom:10px}
+.addr .htext2{font-size:13px;font-weight:600;line-height:1.35;color:var(--ink);margin-bottom:12px}
+.addr .cbar{display:flex;justify-content:space-between;font-size:10px;color:var(--ink4);margin-bottom:5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.addr .cbar .p{color:var(--ink);font-size:12px}
+.addr .ctr{height:6px;border-radius:4px;background:var(--line2);overflow:hidden}
+.addr .ctr .cf2{height:100%;width:0;background:var(--accent);border-radius:4px;transition:width 1.1s var(--ease)}
+.addr .note{font-size:11px;color:var(--ink4);line-height:1.45;margin-top:10px}
+.actions-box{border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+.actions-box .ah{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--ink4);font-weight:600;margin-bottom:12px}
+.moveact{width:100%;background:var(--mint);color:#0a5c40;font-weight:700;font-size:13.5px;padding:12px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .18s var(--ease),box-shadow .3s}
+.moveact svg{width:15px;height:15px;stroke:#0a5c40;stroke-width:2.4;fill:none}
+.moveact.pressed{transform:scale(.96)}
+
+/* ---------- SCENE: act (board) ------------------------------------------- */
+.board-top{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.viewseg{display:flex;background:var(--chip);border-radius:9px;padding:3px;font-size:12px;font-weight:600}
+.viewseg span{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;color:var(--ink3)}
+.viewseg span.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.viewseg svg{width:13px;height:13px;stroke:currentColor;stroke-width:1.8;fill:none}
+.filterseg{display:flex;align-items:center;gap:8px;background:var(--chip);border-radius:9px;padding:5px 10px;font-size:11.5px;font-weight:600}
+.filterseg .lft{background:#fff;border-radius:5px;padding:3px 7px;color:var(--ink2);font-size:9.5px;letter-spacing:.04em}
+.board-top .grow{flex:1}
+.searchmini{display:flex;align-items:center;gap:7px;width:180px;height:32px;border:1px solid var(--line);border-radius:9px;padding:0 10px;color:var(--ink4);font-size:11.5px}
+.searchmini svg{width:13px;height:13px;stroke:currentColor;stroke-width:1.8;fill:none}
+.newtaskbtn{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink2);border:1px solid var(--line);border-radius:9px;padding:8px 12px}
+.newtaskbtn svg{width:13px;height:13px;stroke:currentColor;stroke-width:2;fill:none}
+.shipbtn{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;color:#0a5c40;background:var(--mint);border-radius:9px;padding:9px 15px;transition:transform .18s var(--ease),box-shadow .3s}
+.shipbtn svg{width:14px;height:14px;stroke:#0a5c40;stroke-width:2.2;fill:none}
+.shipbtn.pressed{transform:scale(.95)}
+.cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px}
+.col .col-h{display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--ink3)}
+.col .col-h svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.8;fill:none}
+.col .col-h .cnt{margin-left:auto;color:var(--ink4)}
+.col .col-h .plus{color:var(--ink4);font-size:15px}
+.tcard{border:1px solid var(--line);border-radius:12px;padding:14px 15px;background:#fff;margin-bottom:12px;opacity:0;transform:translateY(16px) scale(.97);box-shadow:0 1px 2px rgba(30,28,24,.03)}
+.tcard.in{animation:cardIn .6s var(--ease) forwards}
+@keyframes cardIn{to{opacity:1;transform:none}}
+.tcard .tk{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.tcard .tk .id{font-family:var(--mono);font-size:10px;color:var(--ink4)}
+.tcard .tk .nt{font-size:9px;font-weight:700;letter-spacing:.05em;background:var(--accent-w);color:var(--accent-d);padding:2px 7px;border-radius:5px}
+.tcard .tt{font-size:13.5px;font-weight:600;line-height:1.32;color:var(--ink);margin-bottom:11px}
+.tcard .tf{display:flex;align-items:center;gap:12px;font-size:11px;color:var(--ink3);font-weight:600}
+.tcard .tf .pr{display:flex;align-items:center;gap:5px}
+.tcard .tf .pr i{width:7px;height:7px;border-radius:50%;background:var(--amber)}
+.tcard .tf .est{display:flex;align-items:center;gap:4px}
+.tcard .tf .est svg{width:12px;height:12px;stroke:currentColor;stroke-width:1.8;fill:none}
+.tcard .tf .grip{margin-left:auto;color:var(--ink4)}
+.col .empty{border:1.5px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--ink4);font-size:12px}
+
+/* celebration */
+.celebrate{position:absolute;inset:0;pointer-events:none;z-index:20;display:grid;place-items:center;opacity:0}
+.celebrate.on{opacity:1}
+.burst{position:relative;width:0;height:0}
+.confetti{position:absolute;width:9px;height:9px;border-radius:2px;opacity:0}
+.celebrate.on .confetti{animation:conf 1.15s var(--ease) forwards}
+@keyframes conf{0%{opacity:1;transform:translate(0,0) scale(.4) rotate(0)}100%{opacity:0;transform:translate(var(--x),var(--y)) scale(1) rotate(var(--rot))}}
+.toast{position:absolute;left:50%;bottom:30px;transform:translate(-50%,20px);display:flex;align-items:center;gap:10px;background:var(--ink);color:#fff;padding:12px 18px;border-radius:12px;font-size:13px;font-weight:600;opacity:0;box-shadow:0 20px 40px -18px rgba(0,0,0,.5);z-index:21}
+.toast.on{animation:toastIn .5s var(--ease) forwards}
+@keyframes toastIn{to{opacity:1;transform:translate(-50%,0)}}
+.toast .ckc{width:22px;height:22px;border-radius:50%;background:var(--mint);display:grid;place-items:center}
+.toast .ckc svg{width:12px;height:12px;stroke:#0a5c40;stroke-width:3;fill:none}
+
+/* ======================= CURSOR (lives inside .camera) =================== */
+.cursor{position:absolute;left:0;top:0;z-index:60;width:26px;height:26px;pointer-events:none;
+  transform:translate(120px,120px);will-change:transform;filter:drop-shadow(0 4px 6px rgba(30,24,16,.32))}
+/* svg carries the zoom counter-scale (--cz = 1/cameraZoom) so the arrow stays constant size */
+.cursor svg{width:26px;height:26px;display:block;transform-origin:5px 4px;transform:scale(var(--cz,1))}
+.cursor.click{animation:curClick .32s var(--ease)}
+@keyframes curClick{40%{transform-origin:top left}}
+.cursor .dot-scale{transform-origin:6px 6px;transition:transform .18s var(--ease)}
+.cursor.press .dot-scale{transform:scale(.8)}
+.ripple{position:absolute;z-index:59;width:20px;height:20px;border-radius:50%;border:2px solid rgba(18,160,116,.9);pointer-events:none;transform:translate(-50%,-50%) scale(.3);opacity:.9}
+.ripple.go{animation:rip .55s var(--ease) forwards}
+@keyframes rip{to{transform:translate(-50%,-50%) scale(2.4);opacity:0}}
+
+/* ======================= caption + progress + controls ================== */
+.underbar{position:absolute;left:22px;right:22px;top:788px;height:104px;display:flex;align-items:center;gap:20px}
+.caption{flex:1;min-width:0}
+.caption .step-k{display:inline-flex;align-items:center;gap:8px;font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:var(--accent-d);margin-bottom:7px}
+.caption .step-k .num{width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:10px;letter-spacing:0}
+.caption .cap-t{font-family:var(--serif);font-size:20px;font-weight:500;color:var(--ink);line-height:1.28;max-width:640px}
+.caption.swap .step-k,.caption.swap .cap-t{animation:capSwap .5s var(--ease)}
+@keyframes capSwap{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+.progress{display:flex;align-items:center;gap:6px}
+.pstep{display:flex;flex-direction:column;align-items:center;gap:7px;position:relative}
+.pstep .pd{width:34px;height:5px;border-radius:3px;background:rgba(30,28,24,.14);transition:background .5s var(--ease)}
+.pstep .pl{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--ink4);transition:color .5s}
+.pstep.done .pd{background:var(--accent)}
+.pstep.active .pd{background:var(--accent);box-shadow:0 0 0 3px rgba(18,160,116,.18)}
+.pstep.active .pl,.pstep.done .pl{color:var(--ink2)}
+.pstep.active .pl{color:var(--accent-d)}
+
+.controls{display:flex;align-items:center;gap:8px}
+.ctl{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:rgba(255,255,255,.7);border:1px solid rgba(30,28,24,.08);color:var(--ink2);cursor:pointer;backdrop-filter:blur(6px);transition:background .2s,transform .2s}
+.ctl:hover{background:#fff;transform:translateY(-1px)}
+.ctl:active{transform:scale(.94)}
+.ctl svg{width:16px;height:16px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+
+/* ======================= brand intro ==================================== */
+.intro{position:absolute;inset:0;z-index:80;background:
+  radial-gradient(120% 100% at 50% 0%, #ffffff 0%, #f4f1ea 58%, #ece7dd 100%);
+  display:grid;place-items:center;transition:opacity .8s var(--ease),visibility .8s}
+.intro.hide{opacity:0;visibility:hidden}
+.intro-inner{display:flex;flex-direction:column;align-items:center;gap:18px}
+.intro-mark{width:78px;height:78px;animation:markPop 1s var(--ease) both}
+@keyframes markPop{0%{opacity:0;transform:scale(.6) rotate(-20deg)}100%{opacity:1;transform:none}}
+.intro-word{font-size:44px;font-weight:700;letter-spacing:-.03em;color:var(--ink);opacity:0;animation:fadeUp .8s var(--ease) .35s both}
+.intro-tag{font-size:14px;color:var(--ink3);letter-spacing:.02em;opacity:0;animation:fadeUp .8s var(--ease) .6s both}
+@keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.intro-line{width:0;height:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent);animation:lineGrow 1.4s var(--ease) .7s both}
+@keyframes lineGrow{to{width:240px}}
+
+/* pause dim + freeze CSS animations */
+body.is-paused #stage .frame{filter:saturate(.96)}
+body.is-paused #stage *{animation-play-state:paused!important}
+.paused-badge{position:absolute;top:26px;left:50%;transform:translateX(-50%);z-index:70;background:rgba(31,30,27,.9);color:#fff;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;padding:6px 14px;border-radius:20px;opacity:0;transition:opacity .3s;pointer-events:none}
+body.is-paused .paused-badge{opacity:1}
+
+.hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:5;font-size:11px;color:var(--ink4);letter-spacing:.04em}
+
+@media (prefers-reduced-motion: reduce){
+  .blob{animation:none}
+}
+</style>
+</head>
+<body>
+
+<div class="ambient" aria-hidden="true">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+</div>
+<div class="grain" aria-hidden="true"></div>
+
+<div id="viewport">
+  <div id="stage">
+
+    <!-- ============ APP WINDOW ============ -->
+    <div class="frame">
+     <div class="camera" id="camera">
+      <div class="appgrid">
+
+      <!-- LEFT RAIL -->
+      <aside class="rail">
+        <div class="brand">
+          <svg class="mark" viewBox="0 0 32 32" fill="none">
+            <defs><linearGradient id="vg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#16b083"/><stop offset="1" stop-color="#0e7d5b"/></linearGradient></defs>
+            <path d="M16 3C9 3 4 8 4 15c0 6 4 9 8 9 3 0 5-2 5-4 0-3-3-3-3-6 0-4 4-6 8-4" stroke="url(#vg)" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="23.5" cy="9" r="2.6" fill="url(#vg)"/>
+          </svg>
+          <span class="word">vernais</span>
+        </div>
+        <div class="rail-scroll" id="railScroll"></div>
+        <div class="railfoot">
+          <div class="acct">
+            <div class="av">A</div>
+            <div class="who">Arya<small>mahadikarya2@gmail.c…</small></div>
+          </div>
+          <div class="ws">
+            <div class="wsav"></div>
+            <div class="wsname">Atmos Test<small>Owner</small></div>
+            <div class="chev">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- SUB RAIL -->
+      <aside class="subrail">
+        <div class="sr-eyebrow">Initiative</div>
+        <div class="sr-title">Fix mobile checkout crash c…</div>
+        <div class="sr-glabel">Workspace</div>
+        <div class="sr-item" data-nav="overview">
+          <svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v10h12V10"/></svg> Overview</div>
+        <div class="sr-glabel">Workflow</div>
+        <div class="sr-item" data-nav="identify">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg> Identify
+          <span class="badge done" data-b="identify">✓</span></div>
+        <div class="sr-item" data-nav="validate">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.4"/><circle cx="17" cy="6" r="2.4"/><circle cx="17" cy="18" r="2.4"/><path d="M8.2 11l6.6-3.6M8.2 13l6.6 3.6"/></svg> Validate
+          <span class="badge done" data-b="validate">✓</span></div>
+        <div class="sr-item" data-nav="decide">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg> Decide
+          <span class="badge done" data-b="decide">✓</span></div>
+        <div class="sr-item" data-nav="act">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg> Act
+          <span class="badge dot" data-b="act"></span></div>
+        <div class="sr-item" data-nav="measure">
+          <svg viewBox="0 0 24 24"><path d="M5 20V12M12 20V6M19 20v-5"/></svg> Measure
+          <span class="badge" data-b="measure"></span></div>
+        <div class="sr-glabel">Attachments</div>
+        <div class="sr-item" data-nav="files">
+          <svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg> Files</div>
+      </aside>
+
+      <!-- MAIN -->
+      <section class="maincol">
+        <div class="topbar">
+          <div class="crumb"><b>Atmos Test</b><span class="sep">›</span><span id="crumbLast">Initiatives</span></div>
+          <div class="tb-right">
+            <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search or jump to…<span class="kbd">⌘K</span></div>
+            <div class="tb-ic"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div>
+            <div class="tb-ic"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg></div>
+            <div class="tb-ic"><svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></div>
+          </div>
+        </div>
+
+        <div class="stage-body">
+          <!-- persistent initiative header -->
+          <div class="iniheader" id="iniheader">
+            <div class="back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg> All initiatives</div>
+            <div class="ini-top">
+              <div class="ini-title">Fix mobile checkout crash causing failed checkouts</div>
+              <div class="ini-stats">
+                <div class="stat"><div class="lbl">Signals</div><div class="val" data-count="12" data-dec="0" id="hSignals">0</div></div>
+                <div class="stat"><div class="lbl">Confidence</div><div class="val mono" data-count="0.45" data-dec="2" id="hConf">0.00</div></div>
+                <div class="stat"><div class="lbl">Phase</div>
+                  <div class="phase-dashes" id="phaseDashes"><i></i><i></i><i></i><i></i></div>
+                </div>
+              </div>
+            </div>
+            <div class="ini-tags">
+              <span class="tg"><span class="k">IN-7</span></span>
+              <span class="tg"><span class="rd"></span> Problem</span>
+              <span class="tg"><span class="sq"></span> jiffy dtf</span>
+              <span class="tg"><span class="bars"><i style="height:5px"></i><i style="height:8px"></i><i style="height:12px"></i></span> High impact</span>
+              <span class="divider"></span>
+              <span class="tg who"><span class="a"></span><span><span class="r">Owner</span> jay</span></span>
+              <span class="tg who"><span class="a"></span><span><span class="r">Reporter</span> jay</span></span>
+            </div>
+          </div>
+
+          <!-- LIST scene overlays the whole stage-body (covers the header) -->
+            <!-- ============ SCENE: LIST ============ -->
+            <div class="scene list" data-scene="list">
+              <div class="list-head">
+                <div class="rv" style="--i:0"><h1>Initiatives</h1><p>Signals become problems. Problems become shipped work.</p></div>
+                <div class="newbtn rv" style="--i:1"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New initiative</div>
+              </div>
+              <div class="igrid">
+                <div class="icard rv" style="--i:2">
+                  <div class="ic-k">IN-4</div>
+                  <div class="ic-t">Reduce onboarding drop-off on step 3</div>
+                  <div class="ic-meta"><span class="pill disc">Discovery</span></div>
+                  <div class="ic-foot"><div class="mini"><span class="mk">Confidence</span><span class="mv acc">0.62</span></div>
+                    <div class="ph"><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+                </div>
+                <div class="icard rv icard--target" style="--i:3">
+                  <div class="ic-k">IN-7</div>
+                  <div class="ic-t">Fix mobile checkout crash causing failed checkouts</div>
+                  <div class="ic-meta"><span class="pill prob">Problem</span></div>
+                  <div class="ic-foot"><div class="mini"><span class="mk">Confidence</span><span class="mv acc">0.45</span></div>
+                    <div class="ph"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></div>
+                </div>
+                <div class="icard rv" style="--i:4">
+                  <div class="ic-k">IN-9</div>
+                  <div class="ic-t">Refund SLA breaches during peak traffic</div>
+                  <div class="ic-meta"><span class="pill grow">Growth</span></div>
+                  <div class="ic-foot"><div class="mini"><span class="mk">Confidence</span><span class="mv acc">0.71</span></div>
+                    <div class="ph"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div></div>
+                </div>
+              </div>
+            </div>
+            <!-- initiative scenes live below the persistent header -->
+            <div class="body">
+
+            <!-- ============ SCENE: IDENTIFY ============ -->
+            <div class="scene" data-scene="identify">
+              <div class="two-col">
+                <div>
+                  <div class="card ai-card rv" style="--i:0">
+                    <div class="eyebrow"><span class="spark">✦</span> AI Problem Statement</div>
+                    <div class="ai-statement">Checkout failures stem from operational and fulfillment issues starting <b>April 19</b> and a suspected <b>mobile checkout crash in version 2.2.1v</b> appearing early-to-mid May.</div>
+                    <div class="wwi">
+                      <div class="row"><span class="k">WHO</span><span>Mobile users attempting to complete checkout are experiencing failures.</span></div>
+                      <div class="row"><span class="k">WHEN</span><span>Operational issues began April 19, 2026; the code-related cluster emerged early-to-mid May.</span></div>
+                      <div class="row"><span class="k">IMPACT</span><span>These failures reduce conversion rates and contribute to the observed checkout drop.</span></div>
+                    </div>
+                    <div class="src-chips"><span class="src-chip">Synthesized from 12 signals</span><span class="src-chip">2 sources</span></div>
+                  </div>
+
+                  <div class="clusters-h">
+                    <div class="lt rv" style="--i:2"><h3>Signal clusters</h3><span class="count-chip">3</span></div>
+                    <div class="seg rv" style="--i:2"><span class="on">Pre-initiative</span><span>Post-initiative</span></div>
+                  </div>
+                  <p class="cl-hint rv" style="--i:2;font-size:12px;color:var(--ink3);margin-top:4px">Signals Atmos clustered <b>before this initiative was created</b> — the evidence that surfaced the problem.</p>
+
+                  <div class="cl rv" style="--i:3">
+                    <div class="cl-top"><div class="cl-name"><span class="dot"></span> Customers When Placed signals</div>
+                      <div class="tovbtn">→ To validate</div></div>
+                    <div class="cl-bar"><div class="fill" data-w="86%"></div></div>
+                    <div class="cl-foot"><div class="cl-src"><span class="glyph" style="background:#7c6cf0">✈</span> 8</div>
+                      <div style="display:flex;align-items:center;gap:14px">
+                        <div class="cl-records"><span class="rk">Records</span><span class="recv">8</span></div>
+                        <div class="spark-mini"><i style="height:8px"></i><i style="height:14px"></i><i style="height:10px"></i><i style="height:18px"></i><i style="height:12px"></i><i style="height:20px"></i></div>
+                      </div></div>
+                  </div>
+                  <div class="cl rv" style="--i:4">
+                    <div class="cl-top"><div class="cl-name"><span class="dot"></span> Checkout Crash Mobile signals</div>
+                      <div class="tovbtn">→ To validate</div></div>
+                    <div class="cl-bar"><div class="fill" data-w="58%"></div></div>
+                    <div class="cl-foot"><div class="cl-src"><span class="glyph" style="background:#111">N</span> 3</div>
+                      <div style="display:flex;align-items:center;gap:14px">
+                        <div class="cl-records"><span class="rk">Records</span><span class="recv">3</span></div>
+                        <div class="spark-mini"><i style="height:10px"></i><i style="height:8px"></i><i style="height:16px"></i><i style="height:9px"></i><i style="height:14px"></i><i style="height:11px"></i></div>
+                      </div></div>
+                  </div>
+                </div>
+
+                <div class="card summary rv" style="--i:1">
+                  <h4>Signal summary</h4>
+                  <div class="sgrid">
+                    <div class="cell"><div class="k">Captured</div><div class="v" data-count="12">0</div></div>
+                    <div class="cell"><div class="k">Clusters</div><div class="v" data-count="3">0</div></div>
+                    <div class="cell"><div class="k">→ Validate</div><div class="v acc" data-count="3">0</div></div>
+                    <div class="cell"><div class="k">Statements</div><div class="v" data-count="1">0</div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ============ SCENE: HYPOTHESES LIST ============ -->
+            <div class="scene" data-scene="vlist">
+              <div class="hy-head rv" style="--i:0">
+                <h2>Hypotheses <span class="n">4</span></h2>
+                <span class="anc">2 anchored</span>
+              </div>
+              <p class="hy-sub rv" style="--i:0">Each hypothesis is a possible cause. Open one to see the signals that support or contradict it.</p>
+
+              <div class="hrow rv" style="--i:1">
+                <div class="hicon">H1</div>
+                <div class="hbody"><div class="htext">A mobile checkout crash is causing checkouts to fail and lowering conversion.</div>
+                  <div class="hmeta"><span class="hk">IN-7-H1</span> · 4 supporting · 2 against</div></div>
+                <div class="hconf"><span class="hlbl">Confidence</span>
+                  <div class="htrack"><div class="hf" data-w="27%"></div></div>
+                  <div class="hnum"><span class="big">0.27</span><span class="r">R 2.7</span></div></div>
+                <div class="arrow">›</div>
+              </div>
+
+              <div class="hrow rv" style="--i:2">
+                <div class="hicon">H2</div>
+                <div class="hbody"><div class="htext">A bug that defaults to payment failure is causing checkouts to abort.</div>
+                  <div class="hmeta"><span class="hk">IN-7-H2</span> · 3 supporting · 2 against</div></div>
+                <div class="hconf"><span class="hlbl">Confidence</span>
+                  <div class="htrack"><div class="hf" data-w="18%"></div></div>
+                  <div class="hnum"><span class="big">0.18</span><span class="r">R 1.8</span></div></div>
+                <div class="arrow">›</div>
+              </div>
+
+              <div class="hrow rv anchored" id="hypH3" style="--i:3">
+                <div class="hicon">◎</div>
+                <div class="hbody"><div class="htext">Permitting orders to proceed to checkout when inventory is unavailable results in unfulfilled orders and drives customer churn.</div>
+                  <div class="hmeta"><span class="hk">IN-7-H3</span> <span class="anctag">Anchored</span> · 4 supporting · 2 against</div></div>
+                <div class="hconf"><span class="hlbl">Confidence</span>
+                  <div class="htrack"><div class="hf" data-w="18%"></div></div>
+                  <div class="hnum"><span class="big">0.18</span><span class="r">R 1.8</span></div></div>
+                <div class="arrow">›</div>
+              </div>
+
+              <div class="hrow rv anchored" style="--i:4">
+                <div class="hicon">◎</div>
+                <div class="hbody"><div class="htext">Inadequate post-purchase communication—missing notifications, incorrect refund defaults, and unresolved order issues—undermines loyalty.</div>
+                  <div class="hmeta"><span class="hk">IN-7-H4</span> <span class="anctag">Anchored</span> · 5 supporting · 4 against</div></div>
+                <div class="hconf"><span class="hlbl">Confidence</span>
+                  <div class="htrack"><div class="hf" data-w="17%"></div></div>
+                  <div class="hnum"><span class="big">0.17</span><span class="r">R 1.7</span></div></div>
+                <div class="arrow">›</div>
+              </div>
+            </div>
+
+            <!-- ============ SCENE: HYPOTHESIS DETAIL ============ -->
+            <div class="scene" data-scene="vdetail">
+              <div class="det-back rv" style="--i:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M15 18l-6-6 6-6"/></svg> All hypotheses</div>
+              <div class="det-grid">
+                <div>
+                  <div class="det-hero rv" style="--i:0">
+                    <div class="tags"><span class="badge2 inv"><span class="k">IN-7-H3</span></span><span class="badge2 poss">● Possible</span><span class="badge2 anc">◎ Anchored</span><span class="badge2 inv">From investigation</span></div>
+                    <h2>Permitting orders to proceed to checkout when inventory is unavailable results in unfulfilled orders and drives customer churn.</h2>
+                  </div>
+
+                  <div class="blk rv" style="--i:1">
+                    <div class="bt">Causal chain</div>
+                    <div class="bhint">From cause, through mechanism, to the conclusion we believe follows.</div>
+                    <div class="chain"><b>F4</b> and <b>F3</b> show that the system lets checkout proceed with out-of-stock items and provides no proactive notice (<b>F2</b>), resulting in delayed fulfillment (<b>F8</b>). These issues occur before the May-2 bug reports and could erode trust.</div>
+                  </div>
+
+                  <div class="blk rv" style="--i:2">
+                    <div class="ev-head"><div class="bt">Evidence</div><div class="linkchip">6 linked</div></div>
+                    <div class="ev-toggle"><span class="on">Supporting evidence <span class="c">4</span></span><span>Counter-evidence <span class="c">2</span></span></div>
+                    <div class="evrow"><div class="jira"><svg viewBox="0 0 24 24"><path d="M12 2l10 10-10 10L2 12z"/></svg></div><div class="etxt">system allowed order to complete checkout despite item being unavailable. no backorder…</div><span class="etag">Issues</span><span class="esrc">jira · 80d ago</span><span class="ear">›</span></div>
+                    <div class="evrow"><div class="jira"><svg viewBox="0 0 24 24"><path d="M12 2l10 10-10 10L2 12z"/></svg></div><div class="etxt">items shown as in stock at checkout but not fulfilled or shipped. customers receive no…</div><span class="etag">Issues</span><span class="esrc">jira · 80d ago</span><span class="ear">›</span></div>
+                    <div class="evrow"><div class="jira"><svg viewBox="0 0 24 24"><path d="M12 2l10 10-10 10L2 12z"/></svg></div><div class="etxt">when delivery slips, no proactive notification is sent. customers find out only when they…</div><span class="etag">Issues</span><span class="esrc">jira · 80d ago</span><span class="ear">›</span></div>
+                  </div>
+                </div>
+
+                <div class="conf-panel rv" style="--i:1">
+                  <h4>Confidence</h4>
+                  <div class="gauge-wrap">
+                    <svg viewBox="0 0 190 112">
+                      <path id="gtrack" d="M15 105 A80 80 0 0 1 175 105" fill="none" stroke="#eee7de" stroke-width="12" stroke-linecap="round"/>
+                      <path id="gval" d="M15 105 A80 80 0 0 1 175 105" fill="none" stroke="#12a074" stroke-width="12" stroke-linecap="round"/>
+                    </svg>
+                    <div class="gauge-num"><div class="g" data-count="1.8" data-dec="1">0.0</div><div class="u">R / 10</div></div>
+                  </div>
+                  <div class="gauge-thr">· threshold 60</div>
+                  <div class="cf-title">Confidence factors</div>
+                  <div class="cf"><div class="top"><span class="ck">Evidence volume</span><span class="cv">2/25</span></div><div class="tr"><div class="cfill g" data-w="8%"></div></div></div>
+                  <div class="cf"><div class="top"><span class="ck">Source diversity</span><span class="cv">5/15</span></div><div class="tr"><div class="cfill g" data-w="33%"></div></div></div>
+                  <div class="cf"><div class="top"><span class="ck">Grounding strength</span><span class="cv">11/25</span></div><div class="tr"><div class="cfill t" data-w="44%"></div></div></div>
+                  <div class="cf"><div class="top"><span class="ck">Outcome signal</span><span class="cv">0/15</span></div><div class="tr"><div class="cfill g" data-w="2%"></div></div></div>
+                  <div class="cf"><div class="top"><span class="ck">Internal corroboration</span><span class="cv">2/10</span></div><div class="tr"><div class="cfill g" data-w="20%"></div></div></div>
+                  <div class="cf"><div class="top"><span class="ck">Graph connectivity</span><span class="cv">7/10</span></div><div class="tr"><div class="cfill g" data-w="70%"></div></div></div>
+                  <div class="anchored-btn" id="anchoredBtn"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg> Anchored</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ============ SCENE: DECIDE ============ -->
+            <div class="scene" data-scene="decide">
+              <div class="det-back rv" style="--i:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M15 18l-6-6 6-6"/></svg> All solutions</div>
+              <div class="dec-grid">
+                <div>
+                  <div class="sol-hero rv" style="--i:0">
+                    <div class="tags"><span class="badge2 inv"><span class="k">IN-7-S1</span></span><span class="badge2 anc" style="background:var(--chip);color:var(--ink3)">Current</span></div>
+                    <h2>Enable detailed crash logging for the mobile checkout flow in v2.2.1v, analyze the logs to find root cause, and deploy a fix or roll back.</h2>
+                    <p>The mobile engineering team adds comprehensive crash-reporting (stack traces, device OS, app version) to the checkout screens, collects logs over a one-week window, triages the most frequent crash signatures, and patches the offending code or reverts to the previous stable release.</p>
+                  </div>
+
+                  <div class="northstar rv" style="--i:1">
+                    <div class="ns-eye">North star · what we're targeting</div>
+                    <div class="ns-name">GitHub 404 error count</div>
+                    <div class="ns-body">
+                      <div class="ns-at"><div class="k">At investigation</div><div class="v" data-count="1">0</div></div>
+                      <div class="ns-def"><div class="k">Definition</div><div class="v">Number of times the model returns a hard 404 error during the instrumented checkout window.</div></div>
+                    </div>
+                    <div class="ns-formula">GitHub 404 error count = count(model is giving hard 404 error)</div>
+                  </div>
+
+                  <div class="impact rv" style="--i:2">
+                    <h4>The impact</h4><h3>What changes if we ship this</h3>
+                    <p><b>Problem:</b> Checkout failures stem from operational and fulfillment issues starting April 19 and a suspected mobile checkout crash in v2.2.1v appearing early-to-mid May.</p>
+                    <p><b>Root cause:</b> The evidence does not support a single clear cause. Two disconnected clusters — operational/fulfillment issues from April 19, and a code cluster (mobile crash, v2.2.1v) in early-to-mid May. Confident causal attribution isn't yet possible, so we instrument and measure first.</p>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="glance rv" style="--i:1">
+                    <h4>At a glance</h4>
+                    <div class="gg">
+                      <div class="c"><div class="k">Signals</div><div class="v">0</div></div>
+                      <div class="c"><div class="k">Support</div><div class="v">0</div></div>
+                      <div class="c"><div class="k">Confidence</div><div class="v ring"><svg class="ringmini" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="#eee7de" stroke-width="5"/><circle id="decRing" cx="18" cy="18" r="15" fill="none" stroke="#12a074" stroke-width="5" stroke-linecap="round" transform="rotate(-90 18 18)"/></svg>30%</div></div>
+                      <div class="c"><div class="k">Origin</div><div class="v" style="font-size:14px">Default</div></div>
+                    </div>
+                  </div>
+                  <div class="addr rv" style="--i:2">
+                    <div class="ah">Addresses hypothesis</div>
+                    <div class="atag"><span class="badge2 inv"><span class="k">IN-7-H1</span></span><span class="badge2 anc">Grounded fit</span></div>
+                    <div class="htext2">A mobile checkout crash is causing checkouts to fail and lowering conversion.</div>
+                    <div class="cbar"><span>Confidence</span><span class="p">27%</span></div>
+                    <div class="ctr"><div class="cf2" data-w="27%"></div></div>
+                    <div class="note">This solution inherits <b>30%</b> confidence from this hypothesis. As new signals corroborate it, this rises.</div>
+                  </div>
+                  <div class="actions-box rv" style="--i:3">
+                    <div class="ah">Actions</div>
+                    <div class="moveact" id="toActBtn">Move to Act <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ============ SCENE: ACT ============ -->
+            <div class="scene" data-scene="act">
+              <div class="board-top rv" style="--i:0">
+                <div class="viewseg"><span class="on"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="16"/><rect x="10" y="4" width="6" height="16"/><rect x="17" y="4" width="4" height="16"/></svg>Board</span><span><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>List</span><span><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16"/><path d="M3 10h18M9 4v16"/></svg>Table</span></div>
+                <div class="filterseg"><span class="lft">NON-TECH</span> Content <span style="color:var(--ink4)">▾</span></div>
+                <div class="filterseg">Priority <span style="color:var(--ink4)">▾</span></div>
+                <div class="searchmini"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search tasks…</div>
+                <div class="grow"></div>
+                <div class="newtaskbtn"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New task</div>
+                <div class="shipbtn" id="shipBtn"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h7l-1 8 10-12h-7z"/></svg>Ship it</div>
+              </div>
+
+              <div class="cols">
+                <div class="col">
+                  <div class="col-h rv" style="--i:0"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> To do <span class="cnt">3</span><span class="plus">+</span></div>
+                  <div class="tcard" data-card="0">
+                    <div class="tk"><span class="id">IN-7-T2</span><span class="nt">NON-TECH</span></div>
+                    <div class="tt">Release instrumented build to production for a one-week logging window</div>
+                    <div class="tf"><span class="pr"><i></i>P2</span><span class="est"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>6h</span><span class="grip">⠿</span></div>
+                  </div>
+                  <div class="tcard" data-card="1">
+                    <div class="tk"><span class="id">IN-7-T3</span><span class="nt">NON-TECH</span></div>
+                    <div class="tt">Collect and aggregate crash logs from Datadog over the one-week window</div>
+                    <div class="tf"><span class="pr"><i></i>P2</span><span class="est"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>6h</span><span class="grip">⠿</span></div>
+                  </div>
+                  <div class="tcard" data-card="2">
+                    <div class="tk"><span class="id">IN-7-T4</span><span class="nt">NON-TECH</span></div>
+                    <div class="tt">Triage crash logs to identify top crash signatures and root cause</div>
+                    <div class="tf"><span class="pr"><i></i>P2</span><span class="est"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>6h</span><span class="grip">⠿</span></div>
+                  </div>
+                </div>
+                <div class="col">
+                  <div class="col-h rv" style="--i:1"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 8-8M20 12a8 8 0 0 1-8 8"/></svg> In progress <span class="cnt">0</span><span class="plus">+</span></div>
+                  <div class="empty rv" style="--i:2">None</div>
+                </div>
+                <div class="col">
+                  <div class="col-h rv" style="--i:2"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg> Done <span class="cnt">0</span><span class="plus">+</span></div>
+                  <div class="empty rv" style="--i:3">None</div>
+                </div>
+              </div>
+
+              <div class="celebrate" id="celebrate"><div class="burst" id="burst"></div></div>
+              <div class="toast" id="toast"><div class="ckc"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></div>Shipped — moved to Measure</div>
+            </div>
+
+          </div><!-- /body -->
+        </div><!-- /stage-body -->
+      </section>
+
+      </div><!-- /appgrid -->
+
+      <!-- cursor + ripples live INSIDE the camera so they stay glued to targets while zooming -->
+      <div class="cursor" id="cursor">
+        <svg viewBox="0 0 24 24" fill="none"><g class="dot-scale">
+          <path d="M5 3l14 7-6 1.6L10 20z" fill="#fff" stroke="#1f1e1b" stroke-width="1.4" stroke-linejoin="round"/></g></svg>
+      </div>
+     </div><!-- /camera -->
+    </div><!-- /frame -->
+
+    <div class="paused-badge">Paused</div>
+
+    <!-- ============ UNDER BAR ============ -->
+    <div class="underbar">
+      <div class="caption" id="caption">
+        <div class="step-k"><span class="num" id="capNum">1</span><span id="capKicker">The initiative</span></div>
+        <div class="cap-t" id="capText">Every product decision starts as a question. Open one.</div>
+      </div>
+      <div class="progress" id="progress">
+        <div class="pstep" data-p="identify"><div class="pd"></div><div class="pl">Identify</div></div>
+        <div class="pstep" data-p="validate"><div class="pd"></div><div class="pl">Validate</div></div>
+        <div class="pstep" data-p="decide"><div class="pd"></div><div class="pl">Decide</div></div>
+        <div class="pstep" data-p="act"><div class="pd"></div><div class="pl">Act</div></div>
+        <div class="pstep" data-p="measure"><div class="pd"></div><div class="pl">Measure</div></div>
+      </div>
+      <div class="controls">
+        <div class="ctl" id="btnPlay" title="Pause / play">
+          <svg id="playIco" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+        </div>
+        <div class="ctl" id="btnReplay" title="Replay">
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- brand intro -->
+    <div class="intro" id="intro">
+      <div class="intro-inner">
+        <svg class="intro-mark" viewBox="0 0 32 32" fill="none">
+          <defs><linearGradient id="vg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16b083"/><stop offset="1" stop-color="#0e7d5b"/></linearGradient></defs>
+          <path d="M16 3C9 3 4 8 4 15c0 6 4 9 8 9 3 0 5-2 5-4 0-3-3-3-3-6 0-4 4-6 8-4" stroke="url(#vg2)" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="23.5" cy="9" r="2.6" fill="url(#vg2)"/>
+        </svg>
+        <div class="intro-word">vernais</div>
+        <div class="intro-line"></div>
+        <div class="intro-tag">The product-management operating system — from signal to shipped.</div>
+      </div>
+    </div>
+
+  </div><!-- /stage -->
+</div><!-- /viewport -->
+
+<div class="hint">A self-playing product tour · click ⏸ to pause, ⟳ to replay</div>
+
+<script>
+/* =====================================================================
+   BUILD LEFT RAIL
+   ===================================================================== */
+const IC = {
+  chat:'<path d="M4 5h16v10H10l-4 4v-4H4z"/>',
+  dashboard:'<path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/>',
+  tasks:'<path d="M4 5h16v14H4z"/><path d="M8 12l3 3 5-6"/>',
+  inbox:'<path d="M4 13l3-8h10l3 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',
+  products:'<path d="M12 3l8 4-8 4-8-4z"/><path d="M4 7v10l8 4 8-4V7"/>',
+  star:'<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.3l6.1-.7z"/>',
+  rocket:'<path d="M5 15c-1 2-1 4-1 4s2 0 4-1M14 4c3 0 6 3 6 6l-8 8-4-4z"/><circle cx="14.5" cy="9.5" r="1.6"/>',
+  users:'<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M16 6a3 3 0 0 1 0 6"/>',
+  doc:'<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>',
+  calendar:'<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9h16M8 3v4M16 3v4"/>',
+  data:'<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.6 3 3 7 3s7-1.4 7-3V6"/>',
+  reports:'<path d="M5 20V10M12 20V4M19 20v-7"/>',
+  activity:'<path d="M3 12h4l2-6 4 12 2-6h6"/>',
+  plug:'<path d="M9 3v6M15 3v6M7 9h10v3a5 5 0 0 1-10 0zM12 17v4"/>',
+  storage:'<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M7 14h6"/>',
+  card:'<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4 12H1M23 12h-3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+  help:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.9.4-1.5 1-1.5 2M12 17h.01"/>'
+};
+const RAIL = [
+  ['Pinned', [['Chat','chat'],['Dashboard','dashboard'],['My tasks','tasks'],['Inbox','inbox']]],
+  ['Work',   [['Products','products'],['Initiatives','star',true],['Launches','rocket'],['Live chat','users'],['Pages','doc'],['Calendar','calendar']]],
+  ['Knowledge',[['Data','data'],['Reports','reports']]],
+  ['Setup',  [['Team','users'],['Activity log','activity'],['Integrations','plug'],['Storage','storage'],['Billing','card'],['Settings','gear'],['Help & docs','help']]]
+];
+(function buildRail(){
+  const box = document.getElementById('railScroll');
+  let html='';
+  RAIL.forEach(([grp,items])=>{
+    html+=`<div class="grp-label">${grp}</div>`;
+    items.forEach(([name,ic,active])=>{
+      html+=`<div class="nav${active?' active':''}"><svg viewBox="0 0 24 24">${IC[ic]}</svg>${name}</div>`;
+    });
+  });
+  box.innerHTML=html;
+})();
+
+/* =====================================================================
+   STAGE SCALING
+   ===================================================================== */
+const DW=1400, DH=900, stage=document.getElementById('stage');
+function fit(){
+  const pad=28;
+  const s=Math.min((window.innerWidth-pad)/DW,(window.innerHeight-pad)/DH);
+  stage.style.transform=`scale(${s})`;
+  scale=s;
+}
+let scale=1;
+window.addEventListener('resize',fit); fit();
+
+/* =====================================================================
+   TIMELINE PRIMITIVES (pause-aware waits + WAAPI cursor)
+   ===================================================================== */
+let paused=false, runId=0, curAnim=null;
+const cursor=document.getElementById('cursor');
+let curX=140, curY=150;
+cursor.style.transform=`translate(${curX}px,${curY}px)`;
+
+function wait(ms){
+  return new Promise(res=>{
+    let remaining=ms, last=performance.now(), raf;
+    (function tick(now){
+      if(!paused) remaining-=(now-last);
+      last=now;
+      if(remaining<=0){res();return;}
+      raf=requestAnimationFrame(tick);
+    })(last);
+  });
+}
+const CUR='cubic-bezier(.62,.03,.16,1)';
+const CAM='cubic-bezier(.5,.02,.18,1)';
+const camera=document.getElementById('camera');
+const curSvg=cursor.querySelector('svg');
+const FRAME_W=1356, FRAME_H=760, FCX=FRAME_W/2, FCY=FRAME_H/2;
+let cam={z:1,x:0,y:0};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+/* element center in the camera's LOCAL (untransformed) space — valid at ANY zoom */
+function localCenter(sel){
+  const el=typeof sel==='string'?document.querySelector(sel):sel;
+  if(!el) return {x:curX,y:curY,el:null};
+  const c=camera.getBoundingClientRect(), r=el.getBoundingClientRect();
+  const spl=c.width/FRAME_W;               // screen px per local px (stageScale × camZoom)
+  return { x:(r.left-c.left)/spl + el.offsetWidth/2, y:(r.top-c.top)/spl + el.offsetHeight/2, el };
+}
+
+async function moveCursor(x,y,dur=760){
+  const from=cursor.style.transform||`translate(${curX}px,${curY}px)`;
+  const a=cursor.animate(
+    [{transform:from},{transform:`translate(${x}px,${y}px)`}],
+    {duration:dur,easing:CUR,fill:'forwards'});
+  curAnim=a; if(paused)a.pause();
+  try{ await a.finished; }catch(e){}
+  try{ a.commitStyles(); a.cancel(); }catch(e){}
+  cursor.style.transform=`translate(${x}px,${y}px)`;
+  curX=x; curY=y; curAnim=null;
+}
+async function moveTo(sel,{dur=760,offX=0,offY=0}={}){
+  const c=localCenter(sel);
+  await moveCursor(c.x+offX-6, c.y+offY-4, dur); // -6/-4 puts the arrow tip on target
+  return c.el;
+}
+
+/* ---- CAMERA — Screen-Studio-style zoom-to-click ---- */
+function applyCam(dur){
+  camera.style.transition=`transform ${dur}ms ${CAM}`;
+  camera.style.transform=`translate(${cam.x}px,${cam.y}px) scale(${cam.z})`;
+  curSvg.style.transition=`transform ${dur}ms ${CAM}`;
+  cursor.style.setProperty('--cz', 1/cam.z);      // keep the arrow a constant on-screen size
+}
+async function zoomToEl(sel,{z=1.7,dur=950,focusY=null,focusX=null}={}){
+  const c=localCenter(sel);
+  const fx=(focusX!=null?focusX:c.x), fy=(focusY!=null?focusY:c.y);
+  cam.z=z;
+  cam.x=clamp(FCX-fx*z, FRAME_W*(1-z), 0);        // clamp so the app always fills the frame
+  cam.y=clamp(FCY-fy*z, FRAME_H*(1-z), 0);
+  applyCam(dur); await wait(dur);
+}
+async function zoomReset(dur=850){ cam={z:1,x:0,y:0}; applyCam(dur); await wait(dur); }
+
+function ripple(){
+  const r=document.createElement('div');
+  r.className='ripple';
+  r.style.left=(curX+6)+'px'; r.style.top=(curY+4)+'px';
+  camera.appendChild(r);
+  requestAnimationFrame(()=>r.classList.add('go'));
+  setTimeout(()=>r.remove(),650);
+}
+async function clickFx(pressEl){
+  cursor.classList.add('press');
+  ripple();
+  if(pressEl) pressEl.classList.add('pressed');
+  await wait(170);
+  cursor.classList.remove('press');
+  if(pressEl) setTimeout(()=>pressEl.classList.remove('pressed'),160);
+  await wait(120);
+}
+
+/* =====================================================================
+   REVEALS / COUNTERS / BARS
+   ===================================================================== */
+const q=(s,r=document)=>r.querySelector(s);
+const qa=(s,r=document)=>[...r.querySelectorAll(s)];
+function sceneEl(name){return q(`.scene[data-scene="${name}"]`);}
+
+function resetScene(name){
+  const sc=sceneEl(name);
+  qa('[data-w]',sc).forEach(b=>b.style.width='0');
+  qa('.cl-bar .fill',sc).forEach(b=>b.style.width='0');
+  qa('[data-count]',sc).forEach(c=>c.textContent=(0).toFixed(+c.dataset.dec||0));
+  qa('.tcard',sc).forEach(c=>c.classList.remove('in'));
+}
+function countUp(el){
+  const to=parseFloat(el.dataset.count), dec=+el.dataset.dec||0, dur=1050;
+  let t0=null;
+  function step(t){
+    if(paused){requestAnimationFrame(step);return;}
+    if(t0===null)t0=t;
+    let p=Math.min(1,(t-t0)/dur); p=1-Math.pow(1-p,3);
+    el.textContent=(to*p).toFixed(dec);
+    if(p<1)requestAnimationFrame(step); else el.textContent=to.toFixed(dec);
+  }
+  requestAnimationFrame(step);
+}
+function playCounters(scope){ qa('[data-count]',scope).forEach(countUp); }
+function playBars(scope){
+  requestAnimationFrame(()=>qa('[data-w]',scope).forEach(b=>b.style.width=b.dataset.w));
+}
+
+/* header confidence gauge (validate) */
+function playGauge(){
+  const val=q('#gval');
+  const len=val.getTotalLength();
+  val.style.strokeDasharray=len;
+  val.style.strokeDashoffset=len;
+  val.style.transition='none';
+  // R 1.8 / 10 => 18%
+  requestAnimationFrame(()=>{
+    val.style.transition='stroke-dashoffset 1.25s cubic-bezier(.22,1,.36,1)';
+    val.style.strokeDashoffset=len*(1-0.18);
+  });
+}
+function resetGauge(){
+  const val=q('#gval'); const len=val.getTotalLength();
+  val.style.transition='none'; val.style.strokeDasharray=len; val.style.strokeDashoffset=len;
+}
+/* decide confidence ring 30% */
+function playRing(){
+  const r=q('#decRing'); const C=2*Math.PI*15;
+  r.style.strokeDasharray=C; r.style.strokeDashoffset=C; r.style.transition='none';
+  requestAnimationFrame(()=>{ r.style.transition='stroke-dashoffset 1.1s cubic-bezier(.22,1,.36,1)'; r.style.strokeDashoffset=C*(1-0.30); });
+}
+
+/* =====================================================================
+   SCENE SWITCHING
+   ===================================================================== */
+const header=q('#iniheader');
+let currentScene=null;
+function setScene(name){
+  if(currentScene===name) return;
+  const prev=currentScene?sceneEl(currentScene):null;
+  currentScene=name;
+  qa('.scene').forEach(s=>{ if(s.dataset.scene!==name){ s.classList.remove('show'); } });
+  const sc=sceneEl(name);
+  // header visibility
+  if(name==='list'){ header.classList.remove('show'); }
+  else { header.classList.add('show'); }
+  resetScene(name);
+  if(name==='vdetail') resetGauge();
+  // force reflow to restart reveal animations
+  void sc.offsetWidth;
+  sc.classList.add('show');
+}
+
+/* subrail active state + badges */
+function setWorkflow(active){
+  qa('.sr-item').forEach(i=>i.classList.toggle('active', i.dataset.nav===active));
+}
+function markCrumb(t){ q('#crumbLast').textContent=t; }
+
+/* phase progress (header dashes + underbar steps) */
+const PHASE_ORDER=['identify','validate','decide','act','measure'];
+function setProgress(step){
+  const idx=PHASE_ORDER.indexOf(step);
+  qa('#progress .pstep').forEach((el,i)=>{
+    el.classList.toggle('active', i===idx);
+    el.classList.toggle('done', i<idx);
+  });
+  // header dashes: light up to current (max 4 shown)
+  qa('#phaseDashes i').forEach((d,i)=>d.classList.toggle('on', i<=Math.min(idx,3)));
+  // subrail badge for measure lights when reached
+}
+
+/* caption */
+function setCaption(num,kicker,text){
+  const cap=q('#caption');
+  q('#capNum').textContent=num;
+  q('#capKicker').textContent=kicker;
+  q('#capText').textContent=text;
+  cap.classList.remove('swap'); void cap.offsetWidth; cap.classList.add('swap');
+}
+
+/* hover pulse helper */
+async function hover(el){ if(el) el.classList.add('hoverpulse'); await wait(360); }
+function unhover(el){ if(el) el.classList.remove('hoverpulse'); }
+
+/* =====================================================================
+   CELEBRATION
+   ===================================================================== */
+function celebrate(){
+  const box=q('#celebrate'), burst=q('#burst');
+  burst.innerHTML='';
+  const colors=['#35cf95','#12a074','#d19a35','#c15b38','#7c6cf0','#3f6fd6'];
+  for(let i=0;i<26;i++){
+    const s=document.createElement('span');
+    s.className='confetti';
+    const ang=Math.random()*Math.PI*2, dist=60+Math.random()*130;
+    s.style.setProperty('--x',Math.cos(ang)*dist+'px');
+    s.style.setProperty('--y',(Math.sin(ang)*dist - 30)+'px');
+    s.style.setProperty('--rot',(Math.random()*540-270)+'deg');
+    s.style.background=colors[i%colors.length];
+    s.style.animationDelay=(Math.random()*.12)+'s';
+    burst.appendChild(s);
+  }
+  box.classList.add('on');
+  q('#toast').classList.add('on');
+}
+function clearCelebrate(){
+  q('#celebrate').classList.remove('on');
+  q('#toast').classList.remove('on');
+}
+
+/* =====================================================================
+   DIRECTOR — the master timeline
+   ===================================================================== */
+const SR=k=>`.sr-item[data-nav="${k}"]`;
+
+async function guard(id){ return id===runId && !destroyed; }
+let destroyed=false;
+
+async function director(id){
+  // ---- intro ----
+  await wait(2600);
+  if(!await guard(id))return;
+  q('#intro').classList.add('hide');
+  await wait(500);
+
+  // begin every run at full view
+  cam={z:1,x:0,y:0}; camera.style.transition='none'; camera.style.transform='none';
+  cursor.style.setProperty('--cz',1);
+
+  while(await guard(id)){
+    let el;
+
+    /* ---------- 1 · LIST ---------- */
+    setWorkflow('identify'); markCrumb('Initiatives');
+    setCaption('1','The initiative','Every product decision starts as a question. Open the one that matters.');
+    setProgress('identify');
+    qa('#phaseDashes i').forEach(d=>d.classList.remove('on'));
+    setScene('list');
+    await wait(1500);
+    if(!await guard(id))break;
+    el=await moveTo('.icard--target',{dur:840,offY:-30});
+    await zoomToEl('.icard--target',{z:1.5,dur:1000});     // punch into the card
+    el.classList.add('hoverpulse'); await wait(380);
+    if(!await guard(id))break;
+    await clickFx(); el.classList.remove('hoverpulse');
+    await wait(520);
+    await zoomReset(760);                                  // pull back out
+
+    /* ---------- 2 · IDENTIFY ---------- */
+    setWorkflow('identify'); markCrumb('Identify');
+    setCaption('2','Identify','The AI reads every signal and synthesizes one clear, cited problem statement.');
+    setProgress('identify');
+    setScene('identify');
+    await wait(160);
+    playCounters(header); playCounters(sceneEl('identify'));
+    await wait(500); playBars(sceneEl('identify'));
+    await zoomToEl('.ai-card',{z:1.3,dur:1100});           // focus the AI problem statement
+    await wait(1700);
+    if(!await guard(id))break;
+    await zoomReset(760); await wait(160);
+    el=await moveTo(SR('validate'),{dur:820});
+    await zoomToEl(SR('validate'),{z:1.75,dur:900});       // punch into the Validate nav
+    el.classList.add('hoverpulse'); await wait(340);
+    if(!await guard(id))break;
+    await clickFx(); el.classList.remove('hoverpulse');
+    await wait(380); await zoomReset(720);
+
+    /* ---------- 3 · VALIDATE (list) ---------- */
+    setWorkflow('validate'); markCrumb('Validate');
+    setCaption('3','Validate','Each possible cause becomes a hypothesis, scored on grounded evidence for and against.');
+    setProgress('validate');
+    setScene('vlist');
+    await wait(650); playBars(sceneEl('vlist'));
+    await wait(1900);
+    if(!await guard(id))break;
+    el=await moveTo('#hypH3',{dur:840,offY:-4});
+    await zoomToEl('#hypH3',{z:1.5,dur:950});              // punch into hypothesis H3
+    el.classList.add('hoverpulse'); await wait(380);
+    if(!await guard(id))break;
+    await clickFx(); el.classList.remove('hoverpulse');
+    await wait(440); await zoomReset(720);
+
+    /* ---------- 4 · VALIDATE (detail) ---------- */
+    setWorkflow('validate'); markCrumb('Hypothesis');
+    setCaption('4','Validate','Open a hypothesis — its causal chain, linked evidence, and a live confidence score.');
+    setProgress('validate');
+    setScene('vdetail');
+    await wait(400);
+    playBars(sceneEl('vdetail')); playCounters(sceneEl('vdetail')); playGauge();
+    await zoomToEl('.conf-panel',{z:1.4,dur:1100});        // focus the confidence gauge as it sweeps
+    await wait(2000);
+    if(!await guard(id))break;
+    await zoomReset(760); await wait(160);
+    el=await moveTo(SR('decide'),{dur:820});
+    await zoomToEl(SR('decide'),{z:1.75,dur:900});
+    el.classList.add('hoverpulse'); await wait(340);
+    if(!await guard(id))break;
+    await clickFx(); el.classList.remove('hoverpulse');
+    await wait(380); await zoomReset(720);
+
+    /* ---------- 5 · DECIDE ---------- */
+    setWorkflow('decide'); markCrumb('Decide');
+    setCaption('5','Decide','The anchored cause becomes a solution — with a North-Star metric to move.');
+    setProgress('decide');
+    setScene('decide');
+    await wait(400);
+    playCounters(sceneEl('decide')); playBars(sceneEl('decide')); playRing();
+    await zoomToEl('.northstar',{z:1.32,dur:1100});        // focus the North-Star metric
+    await wait(1700);
+    if(!await guard(id))break;
+    await zoomReset(760); await wait(160);
+    el=await moveTo('#toActBtn',{dur:840});
+    await zoomToEl('#toActBtn',{z:1.75,dur:900});          // punch into Move-to-Act
+    el.classList.add('hoverpulse'); await wait(340);
+    if(!await guard(id))break;
+    await clickFx(q('#toActBtn')); el.classList.remove('hoverpulse');
+    await wait(440); await zoomReset(720);
+
+    /* ---------- 6 · ACT ---------- */
+    setWorkflow('act'); markCrumb('Act');
+    setCaption('6','Act','The plan ships as tracked tasks — branch, build, verify, done. End to end.');
+    setProgress('act');
+    setScene('act');
+    const cards=qa('.tcard',sceneEl('act'));
+    await wait(500);
+    for(let i=0;i<cards.length;i++){ cards[i].classList.add('in'); await wait(180); }
+    await wait(1300);
+    if(!await guard(id))break;
+    el=await moveTo('#shipBtn',{dur:820});
+    await zoomToEl('#shipBtn',{z:1.68,dur:900});           // punch into Ship it
+    el.classList.add('hoverpulse'); await wait(340);
+    if(!await guard(id))break;
+    await clickFx(q('#shipBtn')); el.classList.remove('hoverpulse');
+    await wait(220);
+    await zoomReset(700);                                  // pull back to reveal the whole board
+    celebrate();
+    setProgress('measure');
+    q('.badge[data-b="measure"]').classList.add('done');
+    q('.badge[data-b="measure"]').textContent='✓';
+    setCaption('7','Measure','Shipped. Now watch the North-Star metric move — the loop closes, and starts again.');
+    await wait(2600);
+    if(!await guard(id))break;
+    clearCelebrate();
+    q('.badge[data-b="measure"]').classList.remove('done');
+    q('.badge[data-b="measure"]').textContent='';
+    await wait(400);
+    // loop
+  }
+}
+
+/* =====================================================================
+   CONTROLS
+   ===================================================================== */
+function setPaused(p){
+  paused=p;
+  document.body.classList.toggle('is-paused',p);
+  if(curAnim){ p?curAnim.pause():curAnim.play(); }
+  q('#playIco').innerHTML = p
+    ? '<path d="M8 5v14l11-7z"/>'                                   // play triangle
+    : '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>'; // pause
+}
+q('#btnPlay').addEventListener('click',()=>setPaused(!paused));
+q('#btnReplay').addEventListener('click',()=>{
+  runId++; setPaused(false); clearCelebrate();
+  cam={z:1,x:0,y:0}; camera.style.transition='none'; camera.style.transform='none'; cursor.style.setProperty('--cz',1);
+  q('.badge[data-b="measure"]').classList.remove('done'); q('.badge[data-b="measure"]').textContent='';
+  q('#intro').classList.remove('hide');
+  const id=runId;
+  // small delay so intro shows again briefly
+  setTimeout(()=>{ if(id===runId) director(id); }, 60);
+});
+
+/* kick off */
+window.addEventListener('load',()=>{ fit(); requestAnimationFrame(()=>director(runId)); });
+</script>
+</body>
+</html>

@@ -28,16 +28,17 @@ let _oid = 0;
 let _tid = 0;
 
 // Adaptive app zoom — fit the whole app to the viewport so it reads well on any laptop/desktop.
-// Small laptops stay compact (~0.8 → more fits); larger monitors scale up toward 1.0 (readable,
-// fills the screen). Clamped to [0.8, 1]. Mirrors the reference's "Auto — adapts to screen size".
-// Driven through the same density the overlays use, so anchored popovers stay pixel-consistent.
+// Baseline bumped +25% (2026-07-09) so the product reads comfortably at Chrome 100% zoom — what
+// used to require the user manually running the browser at 125%. Small laptops sit at ~1.0 (was
+// 0.8), larger monitors scale up toward 1.25 (was 1.0). Clamped to [1.0, 1.25]. Driven through the
+// same density the overlays use, so anchored popovers stay pixel-consistent.
 export function computeAutoZoom(w) {
-  if (!w || w <= 1200) return 0.8;
-  if (w >= 2000) return 1;
-  return Math.round((0.8 + (w - 1200) * (0.2 / 800)) * 1000) / 1000; // 0.8@1200 → 1.0@2000
+  if (!w || w <= 1200) return 1;
+  if (w >= 2000) return 1.25;
+  return Math.round((1 + (w - 1200) * (0.25 / 800)) * 1000) / 1000; // 1.0@1200 → 1.25@2000
 }
 
-export function AtmosProvider({ children, density: densityProp = 0.8 }) {
+export function AtmosProvider({ children, density: densityProp = 1 }) {
   const [density, setDensityState] = useState(densityProp);
   const manualRef = useRef(false);
   // Density follows the viewport width (auto) until a manual density is explicitly chosen.

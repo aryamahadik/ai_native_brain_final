@@ -1,36 +1,18 @@
-/* Discord-style presence dots — overlaid bottom-right on an avatar. The dot punches out of the surface
-   behind it via a ring (--dot-ring). Each status has a distinct GLYPH, not just a colour:
-     online  → solid green   ·  away → amber crescent  ·  dnd → red minus bar
-     in_call → violet centre ·  offline / invisible → hollow ring                                       */
-.av-dot {
-  /* Sit on the avatar's bottom-right EDGE. Avatars are circles, so the bounding-box corner is empty —
-     a small % inset (scales with avatar size) lands the dot flush on the circle's 4–5 o'clock edge
-     instead of floating in the corner gap. */
+/* Discord-accurate presence badge — an inline <svg> (components/StatusDot.js) whose shape IS the
+   status: solid = online · crescent moon = idle/away · minus bar = dnd/in-call · hollow ring =
+   offline/invisible. The moon bite / bar / hole are punched with a mask and filled with the surface
+   colour (--dot-ring), so the glyph reads crisply at any size. Default = overlaid on an avatar's
+   bottom-right edge; `.sd--inline` sits it inline in a menu/list. */
+.sd {
+  display: block;
   position: absolute; bottom: 6%; right: 6%;
-  width: var(--dot-size, 12px); height: var(--dot-size, 12px);
+  z-index: 2; pointer-events: none;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--dot-ring, var(--canvas, #fff));
-  pointer-events: none; z-index: 2;
+  box-shadow: 0 0 0 2px var(--dot-ring, var(--bg));
 }
-.av-dot::after { content: ''; position: absolute; border-radius: 50%; }
-/* a standalone (non-overlay) glyph for menus/lists — sits inline (relative, so its ::after glyph still
-   sizes against the 13px dot, NOT a distant positioned ancestor), not pinned to a corner. */
-.av-dot--inline { position: relative; bottom: auto; right: auto; flex: 0 0 auto; margin-top: 3px; }
-
-.av-dot--online  { background: #2fb867; }
-
-.av-dot--away    { background: #e3a91f; }
-/* crescent: a ring-coloured circle cut out of the top-right leaves a moon shape */
-.av-dot--away::after { width: 72%; height: 72%; top: -22%; right: -22%; background: var(--dot-ring, var(--canvas, #fff)); }
-
-.av-dot--dnd     { background: #e0484d; }
-/* the do-not-disturb minus bar */
-.av-dot--dnd::after { width: 58%; height: 20%; min-height: 2px; top: 40%; left: 21%; border-radius: 2px; background: #fff; }
-
-.av-dot--in_call { background: #9b6ef5; }
-.av-dot--in_call::after { width: 36%; height: 36%; top: 32%; left: 32%; background: #fff; }
-
-.av-dot--offline, .av-dot--invisible { background: #b6b8bf; }
-/* hollow centre */
-.av-dot--offline::after, .av-dot--invisible::after { width: 44%; height: 44%; top: 28%; left: 28%; background: var(--dot-ring, var(--canvas, #fff)); }
-[data-theme="dark"] .av-dot--offline, [data-theme="dark"] .av-dot--invisible { background: #71747d; }
+/* inline (status menu / lists): no corner pin, a slightly thinner surface ring */
+.sd--inline {
+  position: static; bottom: auto; right: auto;
+  flex: 0 0 auto;
+  box-shadow: 0 0 0 1.5px var(--dot-ring, var(--over));
+}

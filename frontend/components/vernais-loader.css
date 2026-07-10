@@ -1,0 +1,121 @@
+/* ============================================================================
+   VERNAIS LOADER — one premium, minimal splash for every full-screen loader.
+   Fixed warm off-white canvas (both themes). The "vernais" wordmark is the exact
+   brand PNG — untouched + static. ONLY the concentric "circle" mark animates: its
+   arc lines spin smoothly around the mark's own centre, like a clean loading spinner.
+   ============================================================================ */
+.vload {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 2000);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f6f5f1;                 /* fixed warm off-white — same on light + dark */
+  transition: opacity .55s cubic-bezier(.4, 0, .2, 1);
+
+  /* palette knobs */
+  --vl-ink: #181818;                    /* matches the logo ink */
+  --vl-accent: var(--accent, #ff6300);  /* brand accent (loader dots + ambient glow) */
+  --vl-muted: #a49f97;
+}
+
+/* a whisper of depth behind the mark — never competes with the logo */
+.vload::before {
+  content: "";
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 620px; height: 620px;
+  transform: translate(-50%, -58%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--vl-accent) 6%, transparent) 0%, transparent 62%);
+  pointer-events: none;
+}
+
+.vload__center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 24px;
+}
+
+/* ── the brand lockup: a spinning mark + the static "vernais" wordmark ── */
+.vload__lockup {
+  --vl-h: 76px;                          /* lockup height; drives mark + text sizing */
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--vl-h) * 0.11);         /* reconstructs the wordmark's mark→text spacing */
+  overflow: visible;                     /* let the spinning mark sweep past its box, un-clipped */
+}
+
+/* the concentric "circle" mark — a traditional loader: nested arc lines, each rotating about the
+   SAME fixed centre, adjacent lines in OPPOSITE directions (so the mark never drifts as a whole) */
+.vload__mark {
+  height: var(--vl-h);
+  width: var(--vl-h);                    /* square — the arcs are concentric */
+  display: block;
+  flex: none;
+}
+.vload__rings {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.vload__ring {
+  fill: none;
+  stroke: var(--vl-ink);
+  stroke-width: 5;                       /* viewBox units — matches the brand line weight */
+  stroke-linecap: round;
+  transform-box: fill-box;               /* rotate about the circle's OWN centre (50,50) */
+  transform-origin: center;
+  will-change: transform;
+}
+/* each line = a partial arc (dash + gap), counter-rotating with its neighbours */
+.vload__ring--1 { stroke-dasharray: 60 40; animation: vload-cw  2.0s linear infinite; }
+.vload__ring--2 { stroke-dasharray: 70 30; animation: vload-ccw 2.6s linear infinite; }
+.vload__ring--3 { stroke-dasharray: 64 36; animation: vload-cw  2.3s linear infinite; }
+.vload__ring--4 { stroke-dasharray: 74 26; animation: vload-ccw 3.0s linear infinite; }
+
+/* the "vernais" text — the exact brand wordmark, cropped to the letters, static */
+.vload__word {
+  height: var(--vl-h);
+  width: calc(var(--vl-h) * 2.544);      /* = (1218-320)/353 → the text region of the wordmark */
+  background: url(/vernais-logo.png) no-repeat;
+  background-size: auto var(--vl-h);
+  background-position: calc(var(--vl-h) * -0.9065) center;  /* shift off the mark, show only "vernais" */
+}
+
+/* ── status line — centred under the logo ── */
+.vload__label {
+  margin-top: 34px;
+  padding-left: .16em;                   /* mirror the trailing letter-spacing → text centres under the logo */
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--vl-muted);
+  text-align: center;
+}
+
+@keyframes vload-cw  { to { transform: rotate(360deg); } }
+@keyframes vload-ccw { to { transform: rotate(-360deg); } }
+
+/* smaller screens */
+@media (max-width: 560px) {
+  .vload__lockup { --vl-h: 60px; }
+}
+
+/* respect reduced-motion: hold the calm, static concentric mark (no rotation) */
+.vload--still .vload__ring {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vload__ring { animation: none; }
+}

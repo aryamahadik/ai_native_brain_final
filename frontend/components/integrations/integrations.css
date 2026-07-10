@@ -72,3 +72,51 @@
 @media (max-width: 980px){
   .detail .ig-dbody{ padding: 20px 20px 32px; }
 }
+
+/* ══ ETL detail tabs (Events · Logs · Webhooks · Permissions · Settings) ══════════
+   Uses the app's tokens + rhythm so the tabs read hand-crafted, not bolted-on. */
+.ellipsis{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.detail .ig-dbody .ig-tab{ display:flex; flex-direction:column; gap:26px; }
+.detail .ig-dbody .ig-tab--narrow{ max-width:680px; }
+
+/* toolbar above a table (search / filters / actions) */
+.ig-tbar{ display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+.ig-tbar__l{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+
+/* aligned data table — CSS grid so every column lines up */
+.ig-tbl{ border:1px solid var(--hairline); border-radius:var(--r); overflow:hidden; }
+.ig-tbl__h,.ig-tbl__r{ display:grid; align-items:center; gap:14px; padding:11px 16px; }
+.ig-tbl__h{ background:var(--fill); border-bottom:1px solid var(--hairline);
+  font-family:var(--mono); font-size:var(--t-2xs); text-transform:uppercase; letter-spacing:.11em; color:var(--text-3); }
+.ig-tbl__r{ border-top:1px solid var(--hairline); font-size:var(--t-sm); cursor:pointer; transition:background var(--d1); }
+.ig-tbl__r:first-of-type{ border-top:0; }
+.ig-tbl__r:hover{ background:var(--hover); }
+.ig-tbl__json{ padding:13px 16px; margin:0; background:var(--fill); border-top:1px solid var(--hairline);
+  font-family:var(--mono); font-size:var(--t-micro); line-height:1.65; white-space:pre-wrap; word-break:break-word; max-height:360px; overflow:auto; color:var(--text-2); }
+.ig-tbl--evt .ig-tbl__h,.ig-tbl--evt .ig-tbl__r{ grid-template-columns:120px 132px minmax(0,1fr) 100px 18px; }
+.ig-tbl--del .ig-tbl__h,.ig-tbl--del .ig-tbl__r{ grid-template-columns:18px 158px 92px minmax(0,1fr); }
+
+/* sync-log run rows — clean grid, expandable per-stream detail */
+.ig-run{ border-top:1px solid var(--hairline); }
+.ig-run:first-of-type{ border-top:0; }
+.ig-run__h{ display:grid; grid-template-columns:20px 168px 92px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:11px 4px; cursor:pointer; transition:background var(--d1); border-radius:var(--r-sm); }
+.ig-run__h:hover{ background:var(--hover); }
+.ig-run__body{ padding:2px 0 13px 34px; display:flex; flex-direction:column; gap:8px; }
+.ig-run__s{ display:grid; grid-template-columns:14px 156px 1fr; align-items:center; gap:10px; font-size:var(--t-xs); }
+
+/* stacked field (label over full-width value) — URLs, secrets, inputs. NOTE: named .ig-sfield,
+   NOT .ig-field — .ig-field is the field-mapping TREE ROW (views.css, a horizontal flex row);
+   reusing it here silently clobbered the field selector (checkboxes stacked over names). */
+.ig-sfield{ display:flex; flex-direction:column; gap:7px; padding:12px 0; border-top:1px solid var(--hairline); }
+.ig-sfield:first-child{ border-top:0; padding-top:2px; }
+.ig-sfield__l{ font-family:var(--mono); font-size:var(--t-2xs); text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); }
+.ig-sfield__row{ display:flex; align-items:center; gap:8px; }
+.ig-code{ flex:1; min-width:0; font-family:var(--mono); font-size:var(--t-xs); background:var(--fill);
+  border:1px solid var(--hairline); border-radius:var(--r-sm); padding:7px 10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* governance member row + danger-zone row */
+.ig-mem{ display:flex; align-items:center; gap:10px; padding:8px 0; border-top:1px solid var(--hairline); }
+.ig-mem:first-of-type{ border-top:0; }
+.ig-danger-row{ display:flex; align-items:center; justify-content:space-between; gap:16px; padding:13px 0; border-top:1px solid var(--hairline); }
+.ig-danger-row:first-of-type{ border-top:0; padding-top:4px; }

@@ -93,17 +93,22 @@
 
 /* per-user permission modal */
 .mp-overlay { position: fixed; inset: 0; background: color-mix(in oklab, #000, transparent 45%); z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 24px; }
-.mp-modal { width: min(720px, 96vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--canvas, #fff); border: 1px solid var(--hairline, #e2ded6); border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.28); overflow: hidden; }
-.mp-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 18px; border-bottom: 1px solid var(--hairline, #e2ded6); }
+/* max-height is the ZOOM-CORRECTED viewport (var(--vh100) = 100vh / --zoom, set on .app) minus the
+   overlay's 24px×2 padding — a raw 88vh renders past the real screen once the app's adaptive zoom
+   scales it, which cut off the header/footer at 100% browser zoom. */
+.mp-modal { width: min(720px, 96vw); max-height: calc(var(--vh100, 100vh) - 48px); display: flex; flex-direction: column; background: var(--canvas, #fff); border: 1px solid var(--hairline, #e2ded6); border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,.28); overflow: hidden; }
+.mp-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 15px 18px; border-bottom: 1px solid var(--hairline, #e2ded6); }
 .mp-title { font-size: 16px; font-weight: 700; color: var(--ink, #1a1a1a); font-family: var(--font-display, inherit); }
 .mp-sub { font-size: 12px; color: var(--ink-3, #8a8478); margin-top: 2px; }
 .mp-x { background: none; border: none; font-size: 22px; line-height: 1; color: var(--ink-3, #8a8478); cursor: pointer; }
-.mp-body { padding: 16px 18px; overflow-y: auto; }
+/* the ONLY scrolling region — grows to fill the capped modal, min-height:0 lets it shrink below its
+   content so overflow-y actually scrolls (the header + footer stay pinned via flex:none). */
+.mp-body { flex: 1 1 auto; min-height: 0; padding: 16px 18px; overflow-y: auto; }
 .mp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .mp-sec { border: 1px solid var(--hairline, #e2ded6); border-radius: 10px; overflow: hidden; }
 .mp-sec-name { font-size: 12px; font-weight: 700; padding: 8px 11px; background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 4%); border-bottom: 1px solid var(--hairline, #e2ded6); color: var(--ink, #1a1a1a); }
 .mp-fromrole { font-size: 9.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--ink-3, #8a8478); border: 1px solid var(--hairline, #e2ded6); border-radius: 5px; padding: 1px 5px; margin-left: 7px; }
-.mp-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 13px 18px; border-top: 1px solid var(--hairline, #e2ded6); }
+.mp-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 13px 18px; border-top: 1px solid var(--hairline, #e2ded6); }
 
 /* ── Members & permissions — premium master-detail (pex) ──────────────────────── */
 .pex { display: grid; grid-template-columns: 268px 1fr; gap: 0; align-items: stretch;
@@ -197,3 +202,15 @@
   background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 4%); }
 .pex-quick button.pex-quick--role:hover { border-color: var(--accent, #c96442);
   background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 10%); color: var(--accent, #c96442); }
+
+/* ── BOXY: square corners across the whole Members & permissions / roles UI ──────────────
+   Every panel, card, tab, button, badge, checkbox and pill goes to border-radius:0. Circular
+   avatars (.pe-avatar) and status dots (.pe-dot) are deliberately left round. Placed last so
+   it wins by source order; the .pex .* selectors match the earlier re-declarations' specificity. */
+.pe2-tab, .pe2-mini, .pe2-creating,
+.pe-role, .pe-tag, .pe-add, .pe-new, .pe-new-input,
+.pe-btn, .pe-note, .pe-baseline, .pe-sec, .pe-check, .pe-ai, .pe-base,
+.mp-modal, .mp-sec, .mp-fromrole,
+.pex, .pex-rail-count, .pex-m, .pex-you, .pex-seat, .pex-remove, .pex-lock, .pex-hint,
+.pex-quick button,
+.pex .pe-sec, .pex .pe-check { border-radius: 0; }

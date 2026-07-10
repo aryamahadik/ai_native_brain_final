@@ -223,7 +223,14 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
     // Create a fresh folder under the current location, then drop straight into inline-rename
     // (no native prompt — §0 notify rule). You can make as many as you like.
     const r = await createFolder('New folder', isFolderView ? view : '');
-    if (r && r.ok) { await loadFolders(); setRenamingId(r.id); }
+    if (r && r.ok) {
+      // Folder tiles only render in Home or inside a folder — the flat 'all'/'recent'/'starred'
+      // views list files only, so a folder created there would be invisible and its rename input
+      // unreachable. Land on Home so the new (root) folder shows and can be renamed right away.
+      if (!isFolderView && !isHome) setView('home');
+      await loadFolders();
+      setRenamingId(r.id);
+    }
   };
   const commitRename = async (fid, name) => {
     setRenamingId(null);
@@ -330,7 +337,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
           {/* single compact row: breadcrumb · count · search · sort · layout · Folder */}
           <div className="stg-head__bar">
             <div className="stg-crumbs">
-              <button className="stg-crumbs__home" onClick={() => setView('all')}><Icon name="home" size={15} /></button>
+              <button className="stg-crumbs__home" onClick={() => setView('home')}><Icon name="home" size={15} /></button>
               {crumbs.map((c) => (
                 <span key={c.id} className="stg-crumbs__i">
                   <Icon name="chevRight" size={13} className="faint" />
@@ -564,7 +571,7 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
         {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
           <span className="stg-by" title={`Uploaded by ${it.created_by.name || it.created_by.email || 'someone'}`}>
             <UserAvatar user={{ id: it.created_by.id, name: it.created_by.name, email: it.created_by.email, avatar: it.created_by.avatar }}
-                        size={16} showStatus dotRing="var(--surface)" avatarStyle={{ borderRadius: '50%' }} />
+                        size={16} showStatus={false} avatarStyle={{ borderRadius: '50%' }} />
           </span>
         ) : null}
         <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{fmtBytes(it.size_bytes)} · {fmtWhen(it.created_at)}</span>
@@ -583,7 +590,7 @@ function FileRow({ it, active, onOpen, onView, onStar, onDelete }) {
         {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
           <span className="stg-by" title={`Uploaded by ${it.created_by.name || it.created_by.email || 'someone'}`}>
             <UserAvatar user={{ id: it.created_by.id, name: it.created_by.name, email: it.created_by.email, avatar: it.created_by.avatar }}
-                        size={20} showStatus dotRing="var(--surface)" avatarStyle={{ borderRadius: '50%' }} />
+                        size={20} showStatus={false} avatarStyle={{ borderRadius: '50%' }} />
           </span>
         ) : null}
         <div className="col" style={{ minWidth: 0 }}>

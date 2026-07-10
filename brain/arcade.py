@@ -25,6 +25,14 @@ class ArcadeError(RuntimeError):
     """Raised when ArcadeDB rejects a statement or is unreachable."""
 
 
+# Transient WRITE conflicts under concurrency — safe to retry with backoff (a sqlscript batch is one
+# atomic transaction, so a retry never double-applies). NEVER occurs single-writer, so this is a no-op
+# for the current pipeline and the concurrency-safety foundation for parallel writers (Phase 4).
+_TRANSIENT_CONFLICT = re.compile(
+    r"ConcurrentModification|DuplicatedKey|NeedRetry|record .*(was|has been) (modified|deleted)|MVCC",
+    re.IGNORECASE)
+
+
 # ── pooled client ────────────────────────────────────────────────────────────
 _CLIENT = None
 
@@ -82,9 +90,14 @@ def _post(kind, sql, params=None, language="sql", db=None):
             raise ArcadeError(f"ArcadeDB returned non-JSON: {r.text[:300]}") from e
 
         if isinstance(j, dict) and j.get("error"):
-            raise ArcadeError(
-                f"ArcadeDB error — {j.get('error')}: {j.get('detail', '')}\nSQL: {sql[:500]}"
-            )
+            err = f"{j.get('error')}: {j.get('detail', '')}"
+            # retry a transient write conflict (MVCC / concurrent unique-key race) with backoff;
+            # everything else fails loudly with the offending SQL.
+            if _TRANSIENT_CONFLICT.search(err) and attempt < config.HTTP_RETRIES - 1:
+                last_exc = ArcadeError(err)
+                time.sleep(config.HTTP_BACKOFF * (2 ** attempt))
+                continue
+            raise ArcadeError(f"ArcadeDB error — {err}\nSQL: {sql[:500]}")
         return j.get("result", []) if isinstance(j, dict) else []
 
     raise ArcadeError(

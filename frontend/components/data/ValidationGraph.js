@@ -10,7 +10,8 @@ import './validationGraph.css';
 // PM node-type → creative glyph (mirrors the live canvas graph's type icons)
 const PMTYPE_GLYPH = {
   entity: 'tabler:cube',
-  document: 'tabler:file-text',
+  topic: 'tabler:category',
+  umbrella: 'tabler:stack-2',
   metric: 'tabler:chart-line',
   signal: 'tabler:antenna-bars-5',
 };
@@ -215,7 +216,7 @@ export default function ValidationGraph({ nodes, onNodeClick, selectedId }) {
         })}
       </svg>
       <div className="data-valgraph-legend">
-        {['entity', 'signal', 'document', 'metric'].map((t) => {
+        {['entity', 'signal', 'topic', 'umbrella', 'metric'].map((t) => {
           const meta = pmTypeMeta(t);
           return (
             <span key={t} className="data-valgraph-legend-item">

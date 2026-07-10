@@ -112,6 +112,47 @@ def assign_near_dups(items, threshold):
     return result
 
 
+def _load_survivor_sig_seeds(sig_column, scope_keys, seen_raw_ids):
+    """Incremental mode: committed survivors' PERSISTED MinHash signatures, grouped by
+    (integration, stream), only for the batch's scopes. A final survivor is 'clean' (past
+    status_out) so it's absent from the normal seed set (status_in OR status_out); loading
+    its stored signature lets a streamed near-dup collapse onto it instead of surviving as
+    a duplicate. Reconstructs the MinHash from the stored hashvalues (no re-shingling). Rows
+    already in the batch are excluded (dedup). No-op after a full rebuild (sig column wiped)."""
+    import numpy as np
+    seeds = defaultdict(list)
+    if not scope_keys:
+        return seeds
+    rows = arcade.query(
+        f"SELECT first_seen_raw_id, integration, stream, external_id, {sig_column} "
+        f"FROM signal_dedup_index WHERE {sig_column} IS NOT NULL ORDER BY first_seen_raw_id ASC"
+    )
+    i = 0
+    for s in rows:
+        sk = (s.get("integration"), s.get("stream"))
+        if sk not in scope_keys:
+            continue
+        rid = s.get("first_seen_raw_id")
+        if rid in seen_raw_ids:
+            continue
+        sig = s.get(sig_column)
+        if isinstance(sig, str):
+            try:
+                sig = json.loads(sig)
+            except Exception:
+                sig = None
+        if not sig:
+            continue
+        i += 1
+        mh = MinHash(num_perm=NUM_PERM, hashvalues=np.array(sig, dtype=np.uint64))
+        seeds[sk].append({
+            "key": rid, "order": -i, "minhash": mh, "has_text": True,
+            "preexisting_survivor": True,
+            "ext": (str(s.get("external_id")) if s.get("external_id") not in (None, "") else None),
+        })
+    return seeds
+
+
 # ── shared stage orchestration (used by Stage 1.2 tight + Stage 1.3 loose) ─────
 def _reset(status_in, status_out, dedup_stage, sig_column):
     """Revert this stage's output back to status_in (payloads untouched)."""
@@ -126,7 +167,7 @@ def _reset(status_in, status_out, dedup_stage, sig_column):
 
 
 def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
-              dry_run=False, do_reset=False, limit=None):
+              dry_run=False, do_reset=False, limit=None, incremental=False):
     """Run one MinHash near-dup stage.
 
     Reads integration_raw rows at `status_in` (to process) plus `status_out`
@@ -153,15 +194,24 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
     for idx, r in enumerate(rows):
         scopes[(r.get("integration"), r.get("stream"))].append((idx, r))
 
+    # INCREMENTAL: seed each scope with committed ('clean') survivors' persisted signatures
+    # so a streamed near-dup collapses onto the prior corpus, not just its own batch. No-op
+    # in a full rebuild (sig column wiped by reset → empty seeds).
+    seed_by_scope = {}
+    if incremental:
+        seen = {r.get("raw_id") for r in rows}
+        seed_by_scope = _load_survivor_sig_seeds(sig_column, set(scopes.keys()), seen)
+
     stats = {
         "dry_run": dry_run, "reset": bool(do_reset), "threshold": threshold,
         "scanned": len(rows), "scopes": len(scopes), "survivors": 0,
         "near_dups": 0, "no_text_passthrough": 0, "kept_existing": 0,
+        "seeded_survivors": sum(len(v) for v in seed_by_scope.values()),
     }
 
     bw = arcade.BatchWriter() if not dry_run else None
-    for members in scopes.values():
-        items = []
+    for scope_key, members in scopes.items():
+        items = list(seed_by_scope.get(scope_key, []))
         for order, r in members:
             text = normalize.normalized_text(r.get("payload"))
             pre = (r.get("pipeline_status") == status_out)

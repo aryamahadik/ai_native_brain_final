@@ -50,26 +50,39 @@ def reset():
     arcade.command("UPDATE signal_dedup_index REMOVE semantic_embedding")
 
 
-def _hnsw_dedup(items, threshold):
+def _hnsw_dedup(items, threshold, seed=None):
     """Greedy per-scope semantic dedup. items: [{key, order, vec(np|None)}].
     Returns {key: ('survivor'|'dup', dup_of_key_or_None)} — deterministic.
 
     Survivors are added to the HNSW index in order; each later record collapses
-    onto its nearest survivor when cosine >= threshold, else becomes a survivor."""
+    onto its nearest survivor when cosine >= threshold, else becomes a survivor.
+
+    `seed` (incremental mode): a list of {key, vec, ext} for EXISTING 'clean'
+    survivors of this scope. They are added to the index FIRST (older → a new record
+    collapses onto them, never vice-versa) but are NOT re-emitted in the result, so a
+    streamed record dedups against the whole prior corpus, not just its own batch.
+    seed=None/[] reproduces the original batch-only behavior byte-for-byte."""
     import hnswlib
 
     guard = config.DEDUP_EXTERNAL_ID_IDENTITY
+    seed = seed or []
     text_items = [it for it in items if it["vec"] is not None]
     result = {}
     index = None
     label_to_key = {}
     label_to_ext = {}
     next_label = 0
-    if text_items:
+    if text_items or seed:
         index = hnswlib.Index(space="cosine", dim=config.EMBED_DIM)
-        index.init_index(max_elements=len(text_items), M=config.HNSW_M,
+        index.init_index(max_elements=len(seed) + len(text_items), M=config.HNSW_M,
                          ef_construction=config.HNSW_EF_CONSTRUCTION, random_seed=100)
         index.set_num_threads(1)
+        # pre-seed committed survivors (labels 0..len(seed)-1) so new records collapse onto them
+        for s in seed:
+            index.add_items(s["vec"].reshape(1, -1), [next_label])
+            label_to_key[next_label] = s["key"]
+            label_to_ext[next_label] = s.get("ext")
+            next_label += 1
 
     for it in sorted(items, key=lambda x: (x["order"], x["key"])):
         if it["vec"] is None:
@@ -113,7 +126,39 @@ def _insert_signal_clean(bw, rec):
     bw.add(f"INSERT INTO signal_clean SET {cols}", params)
 
 
-def run(dry_run=False, do_reset=False, limit=None):
+def _load_survivor_seeds(scope_keys):
+    """Existing 'clean' survivors' semantic vectors, grouped by (integration, stream) —
+    only for the scopes present in the current batch. Feeds the incremental HNSW so a new
+    record dedups against the whole prior corpus. Empty after a full rebuild (reset wiped
+    signal_dedup_index.semantic_embedding), so it's a no-op there."""
+    import numpy as np
+    seed_by_scope = defaultdict(list)
+    if not scope_keys:
+        return seed_by_scope
+    for s in arcade.query(
+        "SELECT first_seen_raw_id, integration, stream, external_id, semantic_embedding "
+        "FROM signal_dedup_index WHERE semantic_embedding IS NOT NULL"
+    ):
+        sk = (s.get("integration"), s.get("stream"))
+        if sk not in scope_keys:
+            continue
+        emb = s.get("semantic_embedding")
+        if isinstance(emb, str):
+            try:
+                emb = json.loads(emb)
+            except Exception:
+                emb = None
+        if not emb:
+            continue
+        seed_by_scope[sk].append({
+            "key": s.get("first_seen_raw_id"),
+            "vec": np.asarray(emb, dtype="float32"),
+            "ext": (str(s.get("external_id")) if s.get("external_id") not in (None, "") else None),
+        })
+    return seed_by_scope
+
+
+def run(dry_run=False, do_reset=False, limit=None, incremental=False):
     if do_reset and not dry_run:
         reset()
 
@@ -138,18 +183,23 @@ def run(dry_run=False, do_reset=False, limit=None):
     for idx, r in enumerate(rows):
         scopes[(r.get("integration"), r.get("stream"))].append((idx, r))
 
+    # INCREMENTAL: seed each scope's HNSW with existing survivors so a streamed record
+    # dedups against the whole prior corpus (fixes the batch-local gap). No-op in a full rebuild.
+    seed_by_scope = _load_survivor_seeds(set(scopes.keys())) if incremental else {}
+
     stats = {
-        "dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
-        "scopes": len(scopes), "embedded": len(text_rows), "survivors": 0,
-        "semantic_dups": 0, "no_text_passthrough": 0,
+        "dry_run": dry_run, "reset": bool(do_reset), "incremental": bool(incremental),
+        "scanned": len(rows), "scopes": len(scopes), "embedded": len(text_rows),
+        "seeded_survivors": sum(len(v) for v in seed_by_scope.values()),
+        "survivors": 0, "semantic_dups": 0, "no_text_passthrough": 0,
     }
 
     bw = arcade.BatchWriter() if not dry_run else None
-    for members in scopes.values():
+    for scope_key, members in scopes.items():
         items = [{"key": r["raw_id"], "order": order, "vec": r["_vec"],
                   "ext": (str(r.get("external_id")) if r.get("external_id") not in (None, "") else None)}
                  for order, r in members]
-        verdicts = _hnsw_dedup(items, config.SEMANTIC_THRESHOLD)
+        verdicts = _hnsw_dedup(items, config.SEMANTIC_THRESHOLD, seed=seed_by_scope.get(scope_key))
         by_id = {r["raw_id"]: r for _, r in members}
 
         for key, (verdict, dup_of) in verdicts.items():
@@ -189,8 +239,10 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="embed + classify without writing")
     ap.add_argument("--reset", action="store_true", help="remove Stage-1.4 output first")
     ap.add_argument("--limit", type=int, default=None, help="cap rows scanned")
+    ap.add_argument("--incremental", action="store_true", help="seed HNSW from existing survivors (stream mode)")
     args = ap.parse_args()
-    print(json.dumps(run(dry_run=args.dry_run, do_reset=args.reset, limit=args.limit), indent=2, default=str))
+    print(json.dumps(run(dry_run=args.dry_run, do_reset=args.reset, limit=args.limit,
+                         incremental=args.incremental), indent=2, default=str))
 
 
 if __name__ == "__main__":

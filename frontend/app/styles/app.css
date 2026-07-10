@@ -5,7 +5,7 @@
 /* density: "80% resolution" — 100px normal = 80px ours. Toggleable 80/90/100.
    --vh100 is a zoom-corrected 100vh so full-height surfaces still fill the screen
    (a zoomed 100vh would only cover 80% of the viewport and leave a gap). */
-.app{ zoom:var(--zoom,.8); --vh100:calc(100vh / var(--zoom,.8)); }
+.app{ zoom:var(--zoom,1); --vh100:calc(100vh / var(--zoom,1)); }
 /* fixed-height shell: sidebars stay put, ONLY the content area scrolls */
 .app{ display:flex; height:var(--vh100); overflow:hidden; background:var(--bg); }
 
@@ -18,7 +18,7 @@
 .app[data-collapsed="1"] .side{ width:64px; }
 
 /* left padding (18px) aligns the wordmark's "A" with the workspace tile + nav icons below it */
-.brand{ display:flex; align-items:center; gap:10px; padding:18px 16px 14px 18px; }
+.brand{ display:flex; align-items:center; gap:10px; padding:16px 16px 8px 18px; }
 .brand__mark{ width:26px; height:26px; border-radius:7px; background:var(--ink-panel); display:flex; align-items:center; justify-content:center; flex:none; }
 .brand__mark i{ width:11px; height:11px; background:var(--accent); transform:rotate(45deg); border-radius:2px; }
 .brand__name{ font-size:14px; font-weight:600; letter-spacing:-.02em; color:var(--text-strong); }
@@ -32,50 +32,58 @@
 .app[data-collapsed="1"] .nav-item{ justify-content:center; padding:0; }
 .app[data-collapsed="1"] .acct{ justify-content:center; }
 
-/* workspace switcher */
-.ws{ position:relative; margin:0 10px 8px; padding:8px 10px; border-radius:var(--r-lg); border:1px solid var(--hairline); display:flex; align-items:center; gap:10px; cursor:pointer; transition:background var(--d1), border-color var(--d1), box-shadow var(--d1); }
+/* ══ workspace switcher — trigger card (clean 2-line: name + role) ══════════════ */
+.ws{ position:relative; margin:0 10px 10px; padding:8px 9px; border-radius:var(--r-lg);
+  border:1px solid var(--hairline); background:var(--over);
+  display:flex; align-items:center; gap:10px; cursor:pointer;
+  transition:background var(--d1), border-color var(--d1); }
 .ws:hover{ background:var(--hover); border-color:var(--border); }
-/* accent focus ring on the card (replaces the harsh browser-default blue outline on the button) */
 .ws button{ outline:none; }
-.ws:focus-within{ border-color:var(--frame); box-shadow:none; }
-.ws__tile{ width:40px; height:40px; flex:none; display:flex; align-items:center; justify-content:center; }
-.ws__tile svg{ display:block; width:40px; height:40px; }
-.ws__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); line-height:1.15; }
-.ws__plan{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); }
-.ws__chev{ margin-left:auto; color:var(--text-3); display:flex; transition:color var(--d1); }
+.ws:focus-within{ border-color:var(--accent-line); }
+.ws__tile{ width:36px; height:36px; flex:none; border-radius:var(--r); overflow:hidden; display:flex; align-items:center; justify-content:center; }
+.ws__tile svg{ display:block; width:36px; height:36px; }
+.ws__id{ display:flex; flex-direction:column; justify-content:center; gap:1px; }
+.ws__name{ font-size:var(--t-sm); font-weight:600; color:var(--text-strong); line-height:1.3; letter-spacing:-.006em; }
+.ws__plan{ display:block; font-size:var(--t-2xs); color:var(--text-3); line-height:1.3; }
+.ws__chev{ margin-left:auto; color:var(--text-3); display:flex; flex:none; transition:transform var(--d1), color var(--d1); }
 .ws:hover .ws__chev{ color:var(--text-2); }
+.ws[data-open="true"] .ws__chev{ transform:rotate(180deg); color:var(--text-2); }
 
-/* premium workspace-switcher dropdown (scoped so other .menu popovers are untouched) */
-.ws-menu{ padding:7px; border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-modal); background:var(--over); }
-.ws-menu__head{ font-family:var(--mono); font-size:9px; font-weight:600; text-transform:uppercase; letter-spacing:.14em; color:var(--text-3); padding:7px 8px 8px; }
-.ws-menu .menu__list{ display:flex; flex-direction:column; gap:2px; overflow-y:auto; }
-.ws-menu .menu__item{ align-items:center; gap:10px; padding:8px 9px; border-radius:var(--r); transition:background var(--d1), color var(--d1); }
+/* ══ workspace-switcher dropdown (scoped so other .menu popovers are untouched) ══ */
+/* NO min-width — it must honor the JS-computed width (panel − 16px inset) so the drop-up stays
+   flush INSIDE the 216px master panel instead of overflowing past its right edge. */
+.ws-menu{ padding:6px; min-width:0; border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-modal); background:var(--over); }
+.ws-menu__head{ font-family:var(--mono); font-size:var(--t-2xs); font-weight:600; text-transform:uppercase; letter-spacing:.12em; color:var(--text-3); padding:8px 9px 7px; }
+.ws-menu .menu__list{ display:flex; flex-direction:column; gap:1px; overflow-y:auto; }
+.ws-menu .menu__item{ align-items:center; gap:10px; padding:7px 8px; border-radius:var(--r); transition:background var(--d1), color var(--d1); }
 .ws-menu .menu__item:hover{ background:var(--hover); }
 .ws-menu .menu__item--on, .ws-menu .menu__item--on:hover{ background:var(--accent-weak); }
-.ws-menu__tile{ width:40px; height:40px; flex:none; display:flex; align-items:center; justify-content:center; }
-.ws-menu__tile svg{ display:block; width:40px; height:40px; }
-/* the workspace entry — name on its own line (never crowded/truncated), tag + slug beneath it */
+.ws-menu__tile{ width:30px; height:30px; flex:none; border-radius:var(--r-sm); overflow:hidden; display:flex; align-items:center; justify-content:center; }
+.ws-menu__tile svg{ display:block; width:30px; height:30px; }
+/* workspace entry — name on its own line, created/joined tag + slug beneath it */
 .ws-menu .menu__item-t{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
-.ws-menu__name{ display:block; min-width:0; font-size:var(--t-sm); font-weight:600; color:var(--text-strong); line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ws-menu__meta{ display:flex; align-items:center; gap:7px; min-width:0; }
-.ws-menu__slug{ min-width:0; font-family:var(--mono); font-size:10px; color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ws-menu__name{ display:block; min-width:0; font-size:var(--t-sm); font-weight:500; color:var(--text-strong); line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ws-menu .menu__item--on .ws-menu__name{ font-weight:600; }
+.ws-menu__meta{ display:flex; align-items:center; gap:6px; min-width:0; }
+.ws-menu__slug{ min-width:0; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ws-menu .menu__item-ck{ margin-left:auto; color:var(--accent); display:flex; flex:none; align-self:center; }
-/* the created / joined badge — a subtle sharp pill, accent-tinted when the workspace is active */
-.ws-menu__tag{ flex:none; font-family:var(--mono); font-size:8px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--text-3); background:var(--fill-2); border:1px solid var(--hairline); border-radius:4px; padding:1px 5px; line-height:1.5; }
-.ws-menu .menu__item--on .ws-menu__tag{ color:var(--accent); background:var(--accent-weak); border-color:var(--accent-line); }
-.ws-menu .menu__sep{ height:1px; background:var(--hairline); margin:7px 4px; }
-/* action rows (create / delete) — single-line, never wrapped */
-.ws-menu > .menu__item{ font-weight:500; gap:10px; padding:9px 10px; }
-.ws-menu > .menu__item svg{ flex:none; }
+/* created / joined badge — a subtle sharp pill, outlined-accent when active */
+.ws-menu__tag{ flex:none; font-family:var(--mono); font-size:8px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:var(--text-3); background:var(--fill-2); border:1px solid var(--hairline); border-radius:4px; padding:1.5px 5px; line-height:1.5; }
+.ws-menu .menu__item--on .ws-menu__tag{ color:var(--accent); background:transparent; border-color:var(--accent-line); }
+.ws-menu .menu__sep{ height:1px; background:var(--hairline); margin:6px 4px; }
+/* action rows (create / delete / leave) — single-line, muted → strong on hover */
+.ws-menu > .menu__item{ font-weight:500; gap:10px; padding:8px 9px; font-size:var(--t-sm); }
+.ws-menu > .menu__item svg{ flex:none; color:var(--text-3); transition:color var(--d1); }
 .ws-menu > .menu__item span{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ws-menu > .menu__item:not(.menu__item--danger){ color:var(--text-2); }
 .ws-menu > .menu__item:not(.menu__item--danger):hover{ color:var(--text-strong); }
+.ws-menu > .menu__item:not(.menu__item--danger):hover svg{ color:var(--text-2); }
 .ws-menu > .menu__item.menu__item--danger{ color:var(--danger); }
 .ws-menu > .menu__item.menu__item--danger svg{ color:var(--danger); }
 .ws-menu > .menu__item.menu__item--danger:hover{ background:var(--danger-weak); }
 
 /* nav */
-.nav{ flex:1; padding:6px 10px; overflow-y:auto; }
+.nav{ flex:1; padding:2px 10px 6px; overflow-y:auto; }
 .nav-group{ margin-bottom:4px; }
 .nav-group__title{ height:22px; padding:7px 9px 3px; font-family:var(--mono); font-size:9px; font-weight:500; text-transform:uppercase; letter-spacing:.14em; color:var(--text-3); }
 .nav-item{
@@ -101,6 +109,42 @@
 .acct__meta{ display:flex; flex-direction:column; line-height:1.15; min-width:0; }
 .acct__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .acct__status{ font-size:var(--t-xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   COLLAPSED RAIL — one unified 36×32 icon-tile language for EVERY element
+   (nav · active · profile · workspace · collapse toggle). Shared states:
+   rest transparent (icon --text-3) → hover --fill-2 (icon --text-2) → active
+   grey --fill-2 fill (the base .nav-item--active rule above — unchanged from the original).
+   Kills the mismatched backgrounds: the bordered
+   workspace card, and the radius-7 avatar box. One .side-foot hairline replaces the
+   two stacked footer border-tops. `data-collapsed` lives on `.side` itself.
+   ═══════════════════════════════════════════════════════════════════════════════ */
+.side[data-collapsed="1"] .nav{ padding:2px 0 6px; }
+.side[data-collapsed="1"] .nav-group{ margin-bottom:6px; }
+/* every nav tile: identical centered 36×32 box at the app's boxy radius */
+.side[data-collapsed="1"] .nav-item{
+  width:36px; height:32px; margin:2px auto; padding:0; border-radius:var(--r); justify-content:center;
+}
+.side[data-collapsed="1"] .nav-item:hover{ background:var(--fill-2); color:var(--text); }
+.side[data-collapsed="1"] .nav-item:hover .nav-item__icon{ color:var(--text-2); }
+
+/* footer — ONE hairline above the whole cluster (profile · workspace · toggle) */
+.side[data-collapsed="1"] .side-foot{ border-top:1px solid var(--hairline); padding:5px 0 7px; }
+
+/* profile + workspace = bare sibling tiles, no card chrome, sharing the nav hover */
+.side[data-collapsed="1"] .acct,
+.side[data-collapsed="1"] .ws{
+  width:36px; height:32px; margin:2px auto; padding:0;
+  border:0; background:transparent; border-radius:var(--r);
+  display:flex; align-items:center; justify-content:center;
+}
+.side[data-collapsed="1"] .acct:hover,
+.side[data-collapsed="1"] .ws:hover{ background:var(--fill-2); border-color:transparent; }
+/* the workspace tile is still a menu/expand trigger → reuse the active-ring on focus */
+.side[data-collapsed="1"] .ws:focus-within{ box-shadow:inset 0 0 0 1px var(--accent-line); }
+/* the pixel logo inside the workspace tile — matched 28px at the one boxy radius */
+.side[data-collapsed="1"] .ws__tile,
+.side[data-collapsed="1"] .ws__tile svg{ width:28px; height:28px; border-radius:var(--r); }
 
 /* CENTERED overlays — a working-indicator (initiative generation) + the avatar status picker.
    `.toast-overlay` was UNDEFINED (the loading card floated top-right); the status menu had no
@@ -485,8 +529,12 @@
   /* the left nav = a colored rail that cuts through the TopBar (the [data-route] rise pattern) */
   .app[data-route="settings"] .set .pset-nav, .app[data-route="billing"] .set .pset-nav{
     flex:none; width:236px; gap:3px;
-    margin-top:-52px; height:var(--vh100); min-height:0;
-    position:relative; z-index:calc(var(--z-sticky, 200) + 1);
+    /* rise OVER the 52px TopBar. margin-top:-52 fails here — the rail is an oversized flex item
+       under align-items:stretch, so a negative cross-axis margin feeds back into the flex line
+       size and it lands BELOW the bar. A position:relative visual offset lifts it without
+       perturbing the flex line (the right pane stays put). */
+    position:relative; top:-52px; height:var(--vh100); min-height:0;
+    z-index:calc(var(--z-sticky, 200) + 1);
     background:var(--bg); border-right:1px solid var(--hairline);
     padding:12px 12px 16px; overflow-y:auto;
   }
@@ -514,6 +562,28 @@
 .pset-head{ margin-bottom:16px; }
 .pset-head h2{ font-size:var(--t-h3); letter-spacing:-.02em; color:var(--text-strong); }
 @media (max-width:980px){ .psettings{ grid-template-columns:1fr; } .pset-nav{ position:static; flex-flow:row wrap; gap:4px; } .pset-nav__group{ width:100%; } }
+
+/* ── Settings / Billing — BOXY across ALL panes (Profile · Login & security · Notifications ·
+   General · Invitations · Plan & usage · Appearance · Chat & AI). Squares every card, field, chip,
+   button, tag, rail item and plan card so nothing has a rounded corner; Members & permissions is
+   squared in permissions.css. Circular avatars, status dots, the toggle switch and the thin usage
+   bars deliberately keep their shape. Route-scoped, so nothing outside Settings is affected. */
+.app[data-route="settings"] :is(.pset-item, .set-sec, .set-id, .set-id__chip, .set-cur-tag, .set-dev, .set-danger, .set-item, .cswatch, .role-pill, .savebar, .au-list, .usage-bar, .usage-bar__fill, .callout),
+.app[data-route="billing"]  :is(.pset-item, .set-sec, .set-id, .set-id__chip, .set-cur-tag, .set-dev, .set-danger, .set-item, .cswatch, .role-pill, .savebar, .au-list, .usage-bar, .usage-bar__fill, .callout),
+.app[data-route="settings"] [class*="bill__"],
+.app[data-route="billing"]  [class*="bill__"],
+.app[data-route="settings"] .bill-plans :is(.cta, .badge, .spec, .bracket),
+.app[data-route="billing"]  .bill-plans :is(.cta, .badge, .spec, .bracket),
+.app[data-route="settings"] :is(.set-main, .pset-nav) :is(.btn, .chip, .input, .select, .textarea, .seg, .seg__item, .card, .box, .dd, .dd-menu, .menu, .au-menu),
+.app[data-route="billing"]  :is(.set-main, .pset-nav) :is(.btn, .chip, .input, .select, .textarea, .seg, .seg__item, .card, .box, .dd, .dd-menu, .menu, .au-menu){
+  border-radius:0;
+}
+
+/* The top page head ("CONTROL CENTER / Settings / <workspace>") is already spaced from the pane by
+   the .set-main flex gap; its generic .phead margin-bottom:18px DOUBLED that to ~40px (too much /
+   inconsistent). Drop it so the header sits a consistent one-gap (22px) above the content. */
+.app[data-route="settings"] .set-main > .phead,
+.app[data-route="billing"]  .set-main > .phead{ margin-bottom:0; }
 
 /* clickable list rows (Validate hypotheses · Decide candidates) */
 .hyplist{ border:1px solid var(--hairline); border-radius:var(--r); overflow:hidden; }
@@ -725,6 +795,13 @@
 /* product detail — graphic as full-width hero banner at top of overview */
 .pdetail-hero{ margin-top:18px; border:1px solid var(--hairline); border-radius:var(--r-lg); background:var(--fill-2); overflow:hidden; }
 .ptile__art--banner{ aspect-ratio:auto; height:230px; border-bottom:0; }
+
+/* Products CATALOG cards a little smaller — shorter art + slightly tighter body/columns. Scoped to
+   the products route's catalog grid so the shared .ptile / .ptile-grid elsewhere (Storage folders,
+   the product-detail banner, etc.) is untouched. */
+.app[data-route="products"] .ptile-grid{ grid-template-columns:repeat(auto-fill,minmax(276px,1fr)); gap:14px; }
+.app[data-route="products"] .ptile-grid .ptile__art{ aspect-ratio:560/262; }
+.app[data-route="products"] .ptile-grid .ptile__body{ padding:11px 13px 12px; gap:8px; }
 
 /* ===== correlation / grounding graph card ===== */
 .cgraph-card{ border:1px solid var(--hairline); border-radius:var(--r-lg); background:var(--bg-elev); padding:8px 10px 0; overflow:hidden; }
