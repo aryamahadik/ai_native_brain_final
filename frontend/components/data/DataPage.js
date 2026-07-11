@@ -24,6 +24,7 @@ import {
   enrichRow, emptyPmFilters, passesPmFilters, buildFilterDefs, sourceSlugByName,
   pmTypeMeta, pmStatusMeta, formatFresh,
 } from './dataPmMeta';
+import NodeDetailBody from './NodeDetailBody';
 
 
 const PAGE_SIZE = 50;
@@ -519,7 +520,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
           eyebrow={detailKind(detail, detailLoading)}
           title={cleanLabel(detail?.node?.label || detail?.label) || (detailLoading ? 'Loading…' : 'Record')}
         >
-          <DetailDrawerBody detail={detail} loading={detailLoading} onOpen={openRow} />
+          <NodeDetailBody detail={detail} loading={detailLoading} onNavigate={(e) => openRow(e.id)} />
         </Drawer>
       )}
       {scrapedSel && (
@@ -717,125 +718,3 @@ function ScrapedDrawerBody({ item }) {
   );
 }
 
-/* ── KG node detail drawer body ── */
-const PAYLOAD_KEYS = ['summary', 'title', 'subject', 'name', 'status', 'state', 'priority', 'type',
-  'issuetype', 'amount', 'currency', 'level', 'assignee', 'reporter', 'author', 'event', 'event_type',
-  'channel', 'space', 'project', 'team', 'labels', 'tags', 'merged', 'created', 'created_at',
-  'created_time', 'createdAt', 'event_time', 'timestamp', 'customer', 'description', 'message', 'culprit'];
-
-function DetailDrawerBody({ detail, loading, onOpen }) {
-  const node = detail?.node || detail || {};
-  const src = detail?.source || {};
-  const payloadRows = useMemo(() => {
-    const p = src.payload || {};
-    const out = [];
-    for (const k of PAYLOAD_KEYS) {
-      if (p[k] != null) { const v = toScalar(p[k]); if (v) out.push([k, v]); }
-      if (out.length >= 12) break;
-    }
-    return out;
-  }, [src.payload]);
-  const fieldRows = useMemo(() => {
-    const sf = src.structured_fields;
-    if (!sf || typeof sf !== 'object') return [];
-    return Object.entries(sf)
-      .map(([k, v]) => [k, toScalar(v)])
-      .filter(([, v]) => v != null && v !== '');
-  }, [src.structured_fields]);
-  const neighbors = [...(detail?.outbound || []).map((e) => ({ ...e, dir: 'out' })),
-    ...(detail?.inbound || []).map((e) => ({ ...e, dir: 'in' }))].slice(0, 40);
-
-  return (
-    <div className="col gap4">
-      {loading ? (
-        <div className="col gap2"><div className="skel" style={{ height: 14 }} /><div className="skel" style={{ height: 14, width: '70%' }} /></div>
-      ) : !detail ? (
-        <div className="muted">Could not load this record.</div>
-      ) : (
-        <>
-          <div className="row gap4" style={{ flexWrap: 'wrap' }}>
-            {node.node_type && <Meta k="Type" v={NODE_TYPE_LABEL[node.node_type] || node.node_type} />}
-            {node.integration && <Meta k="Integration" v={integName(node.integration)} />}
-            {node.stream && <Meta k="Stream" v={titleCase(node.stream)} />}
-            {node.route && <Meta k="Lane" v={ROUTE_NAME[node.route] || node.route} />}
-            {node.entity_type && <Meta k="Entity type" v={titleCase(node.entity_type)} />}
-            {node.degree != null && <Meta k="Connections" v={fmtNum(node.degree)} />}
-            {node.source_count != null && <Meta k="Mentions" v={fmtNum(node.source_count)} />}
-            {node.member_count != null && <Meta k="Members" v={fmtNum(node.member_count)} />}
-          </div>
-
-          {src.normalized_text && (
-            <div className="field"><span className="label">Signal text</span><p style={{ fontSize: 'var(--t-sm)', lineHeight: 1.55 }}>{src.normalized_text}</p></div>
-          )}
-
-          {fieldRows.length > 0 && (
-            <div className="field">
-              <span className="label">{integName(node.integration) || 'Integration'} fields</span>
-              <div className="col gap1">{fieldRows.map(([k, v]) => (
-                <div className="row between" key={k}><span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{titleCase(k)}</span><span className="mono" style={{ fontSize: 'var(--t-xs)' }}>{v}</span></div>
-              ))}</div>
-            </div>
-          )}
-
-          {fieldRows.length === 0 && payloadRows.length > 0 && (
-            <div className="field">
-              <span className="label">Source</span>
-              <div className="col gap1">{payloadRows.map(([k, v]) => (
-                <div className="row between" key={k}><span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{titleCase(k)}</span><span className="mono" style={{ fontSize: 'var(--t-xs)' }}>{v}</span></div>
-              ))}</div>
-            </div>
-          )}
-
-          {Array.isArray(src.resolved_from) && src.resolved_from.length > 0 && (
-            <div className="field">
-              <span className="label">Resolved from</span>
-              <div className="tchip-row">{src.resolved_from.slice(0, 30).map((m, i) => (
-                <span className="tchip" key={i}>{m.mention_text}</span>
-              ))}</div>
-            </div>
-          )}
-
-          {Array.isArray(src.keywords) && src.keywords.length > 0 && (
-            <div className="field">
-              <span className="label">Keywords</span>
-              <div className="tchip-row">{src.keywords.slice(0, 24).map((k, i) => <span className="tchip" key={i}>{k}</span>)}</div>
-            </div>
-          )}
-
-          {Array.isArray(detail.facts) && detail.facts.length > 0 && (
-            <div className="field">
-              <span className="label">Facts</span>
-              <div className="col gap1">{detail.facts.slice(0, 30).map((f, i) => (
-                <div className="row between" key={i}><span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{titleCase(f.predicate)}</span><span className="mono" style={{ fontSize: 'var(--t-xs)' }}>{toScalar(f.value)}</span></div>
-              ))}</div>
-            </div>
-          )}
-
-          {neighbors.length > 0 && (
-            <div className="field">
-              <span className="label">Connections ({neighbors.length})</span>
-              <div className="col gap1">{neighbors.map((e, i) => (
-                <button key={i} className="tres" style={{ cursor: 'pointer', width: '100%', textAlign: 'left' }} onClick={() => onOpen(e.id)}>
-                  <span className="dot" style={{ background: nodeColor(e) }} />
-                  <span className="muted" style={{ fontSize: 'var(--t-xs)' }}>{e.dir === 'out' ? '→' : '←'} {(e.predicate || e.edge_type || '').toLowerCase().replace(/_/g, ' ')}</span>
-                  <span style={{ fontSize: 'var(--t-xs)' }}>{cleanLabel(e.label)}</span>
-                </button>
-              ))}</div>
-            </div>
-          )}
-
-          {src.payload && (
-            <details className="field">
-              <summary className="label" style={{ cursor: 'pointer', listStyle: 'revert' }}>Raw payload</summary>
-              <pre className="mono" style={{ fontSize: 'var(--t-micro)', whiteSpace: 'pre-wrap', background: 'var(--fill-2)', padding: 10, borderRadius: 'var(--r-md)', overflow: 'auto', marginTop: 6 }}>
-                {JSON.stringify(src.payload, null, 2)}
-              </pre>
-            </details>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function Meta({ k, v }) { return <div className="col gap1"><span className="metric__label">{k}</span><span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{v}</span></div>; }

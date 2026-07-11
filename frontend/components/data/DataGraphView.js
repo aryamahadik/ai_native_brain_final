@@ -3,12 +3,14 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import ForceGraph2D from '@/lib/forceGraphDynamic';
 import { getGraph, getGraphNode } from '@/lib/dataApi';
-import { getKgTheme, edgeColor, displayLabel, ENTITY_COLORS, signalColor, nodeRingColor } from '@/lib/kgGraphPalette';
+import { getKgTheme, edgeColor, displayLabel, ENTITY_COLORS, nodeRingColor } from '@/lib/kgGraphPalette';
 import { preloadLogo } from '@/lib/kgGraphLogos';
 import { drawKgNode, kgNodeRadius, shouldDrawKgLabel, resetLabelFrame } from '@/lib/kgGraphDraw';
 import { glyphSlugFor, glyphUrl, preloadGlyph, glyphTint, TYPE_GLYPH, SIGNAL_GLYPH } from '@/lib/kgGraphIcons';
 import DataBrandLogo from './DataBrandLogo';
 import { Icon, Select, useAtmos } from '@/components/atmos-ui';
+import NodeDetailBody from './NodeDetailBody';
+import { detailKind } from '@/lib/kgNode';
 import './DataGraphView.css';
 
 // react-force-graph-2d touches window → loaded via forceGraphDynamic (client-only)
@@ -22,12 +24,6 @@ import './DataGraphView.css';
    when nothing is filtered, narrowed as filters apply).
    ──────────────────────────────────────────────────────────────────────────── */
 
-function nodeColor(n) {
-  if (n.node_type === 'entity') return ENTITY_COLORS[n.entity_type] || '#9aa0a6';
-  if (n.node_type === 'topic' || n.node_type === 'umbrella') return ENTITY_COLORS[n.node_type];
-  return signalColor(n.integration);
-}
-function fmt(n) { return n == null ? '…' : n.toLocaleString(); }
 function cleanLabel(s) { return (s || '').replace(/\*\*/g, '').replace(/`/g, ''); }
 
 // small inline glyph (same Iconify source the canvas draws — the legend mirrors the graph exactly)
@@ -427,179 +423,23 @@ export default function DataGraphView({
   );
 }
 
-// ── source payload renderer (per-integration friendly summary + raw) ─────────
-const SUMMARY_KEYS = {
-  jira: ['key', 'summary', 'status', 'priority', 'issuetype', 'assignee', 'reporter', 'project', 'created'],
-  linear: ['number', 'title', 'state', 'priority', 'assignee', 'team', 'labels'],
-  zendesk: ['subject', 'status', 'priority', 'type', 'channel', 'tags', 'createdAt'],
-  intercom: ['title', 'state', 'type', 'priority', 'author', 'tags'],
-  github: ['title', 'merged', 'labels', 'additions', 'deletions', 'changed_files', 'created_at', 'body'],
-  gitlab: ['title', 'state', 'sha', 'author', 'labels', 'web_url', 'merged_at', 'created_at'],
-  stripe: ['amount', 'currency', 'status', 'customer', 'description', 'payment_method', 'created', 'id'],
-  sentry: ['title', 'level', 'status', 'count', 'culprit', 'platform', 'firstSeen'],
-  datadog: ['title', 'priority', 'message', 'tags', 'groups', 'created'],
-  amplitude: ['event_type', 'user_id', 'platform', 'country', 'event_time'],
-  posthog: ['event', 'distinct_id', 'timestamp'],
-  mixpanel: ['event', 'distinct_id', 'time'],
-  notion: ['title', 'object', 'url', 'created_time', 'last_edited_time'],
-  confluence: ['title', 'type', 'space', 'status', 'version', 'created'],
-  figma: ['name', 'editorType', 'role', 'version', 'lastModified'],
-  gdrive: ['name', 'mimeType', 'size', 'owners', 'createdTime', 'modifiedTime'],
-  slack: ['text', 'user', 'channel', 'ts', 'type'],
-  teams: ['body', 'from', 'createdDateTime'],
-};
-function toScalar(v) {
-  if (v == null) return null;
-  if (typeof v !== 'object') return v;
-  if (Array.isArray(v)) {
-    const flat = v.map((x) => (x && typeof x === 'object' ? x.name || x.title || x.text || x.displayName : x)).filter((x) => x != null && x !== '');
-    return flat.length ? flat.join(', ') : null;
-  }
-  return v.name || v.displayName || v.login || v.title || v.email || v.value || null;
-}
-function summarizeSource(src) {
-  if (!src) return null;
-  const p = src.payload || {};
-  if (!p || typeof p !== 'object' || Array.isArray(p)) return [];
-  const integ = src.integration;
-  const fields = p.fields && typeof p.fields === 'object' ? p.fields : null;
-  const seen = new Set();
-  const rows = [];
-  const add = (k, raw) => {
-    const v = toScalar(raw);
-    if (v != null && String(v).length && !seen.has(k)) { seen.add(k); rows.push([k, v]); }
-  };
-  for (const k of SUMMARY_KEYS[integ] || []) add(k, p[k] !== undefined ? p[k] : fields ? fields[k] : undefined);
-  const extra = fields || p;
-  for (const k of Object.keys(extra)) {
-    if (rows.length >= 12) break;
-    if (k === 'fields') continue;
-    add(k, extra[k]);
-  }
-  return rows;
-}
-
 function NodeDetail({ node, detail, onClose, onOpen, themeName = 'dark' }) {
-  const isEntity = node.node_type === 'entity';
-  const src = detail?.source;
-  const summary = !isEntity ? summarizeSource(src) : null;
+  const hn = detail?.node || node || {};
   return (
     <aside className="node-detail">
       <div className="nd-head">
         <div className="nd-head-top">
-          <span className="eyebrow">Node detail</span>
+          <span className="eyebrow">{detailKind(detail || { node }, !detail)}</span>
           <button type="button" className="nd-close" onClick={onClose} aria-label="Close panel"><Icon name="x" size={16} /></button>
         </div>
-        <div className="nd-type" style={{ color: nodeColor(node) }}>
-          {isEntity ? node.entity_type : (node.integration || 'signal')} · {node.node_type}
-        </div>
         <div className="nd-title-row">
-          <NodeMark node={node} size={26} isLight={themeName === 'light'} />
-          <div className="nd-title">{cleanLabel(node.label)}</div>
+          <NodeMark node={hn} size={22} isLight={themeName === 'light'} />
+          <div className="nd-title">{cleanLabel(hn.label) || (!detail ? 'Loading…' : 'Record')}</div>
         </div>
       </div>
-
-      <div className="nd-meta">
-        <div className="nd-metric">
-          <span className="nd-metric-v">{fmt(node.degree)}</span>
-          <span className="nd-metric-l">connections</span>
-        </div>
-        {node.source_count != null && (
-          <div className="nd-metric">
-            <span className="nd-metric-v">{fmt(node.source_count)}</span>
-            <span className="nd-metric-l">sources</span>
-          </div>
-        )}
-        {node.stream && (
-          <div className="nd-metric nd-metric--text">
-            <span className="nd-metric-v nd-metric-v--text">{node.stream}</span>
-            <span className="nd-metric-l">stream</span>
-          </div>
-        )}
+      <div className="nd-body">
+        <NodeDetailBody detail={detail} loading={!detail} onNavigate={onOpen} />
       </div>
-
-      {!detail && <div className="nd-loading">Loading detail…</div>}
-
-      {detail && (
-        <div className="nd-body">
-          {!isEntity && src?.normalized_text && (
-            <div className="nd-section">
-              <div className="nd-section-title">Signal text</div>
-              <div className="nd-text">{src.normalized_text}</div>
-            </div>
-          )}
-          {summary && summary.length > 0 && (
-            <div className="nd-section">
-              <div className="nd-section-title">{src.integration} · source</div>
-              <div className="nd-kv">
-                {summary.map(([k, v]) => (
-                  <div key={k} className="nd-kv-row"><span className="nd-k">{k}</span><span className="nd-v">{String(v).slice(0, 240)}</span></div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {isEntity && src?.resolved_from && (
-            <div className="nd-section">
-              <div className="nd-section-title">Resolved from {src.resolved_from.length} mention(s)</div>
-              <div className="nd-chips">
-                {src.resolved_from.slice(0, 30).map((m, i) => (
-                  <span key={i} className="nd-chip" title={`${m.mention_type} · ${m.method}`}>{m.mention_text}</span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {detail.facts?.length > 0 && (
-            <div className="nd-section">
-              <div className="nd-section-title">Facts ({detail.facts.length})</div>
-              <div className="nd-kv">
-                {detail.facts.slice(0, 40).map((f, i) => (
-                  <div key={i} className="nd-kv-row">
-                    <span className="nd-k">{f.predicate}</span>
-                    <span className="nd-v">{String(f.value ?? '').slice(0, 120)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="nd-section">
-            <div className="nd-section-title">Outbound ({detail.outbound?.length || 0})</div>
-            <div className="nd-edges">
-              {(detail.outbound || []).slice(0, 60).map((e, i) => (
-                <button key={i} className="nd-edge" onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
-                  <span className="nd-edge-pred">{e.predicate || e.edge_type}</span>
-                  <Icon name="arrowR" size={13} className="nd-edge-arrow" />
-                  <span className="nd-edge-target">{e.label}</span>
-                </button>
-              ))}
-              {!detail.outbound?.length && <span className="nd-empty">none</span>}
-            </div>
-          </div>
-
-          <div className="nd-section">
-            <div className="nd-section-title">Inbound ({detail.inbound?.length || 0})</div>
-            <div className="nd-edges">
-              {(detail.inbound || []).slice(0, 60).map((e, i) => (
-                <button key={i} className="nd-edge" onClick={() => onOpen({ id: e.id, label: e.label, node_type: e.node_type, entity_type: e.entity_type, integration: e.integration, degree: 0 })}>
-                  <span className="nd-edge-target">{e.label}</span>
-                  <Icon name="arrowR" size={13} className="nd-edge-arrow" />
-                  <span className="nd-edge-pred">{e.predicate || e.edge_type}</span>
-                </button>
-              ))}
-              {!detail.inbound?.length && <span className="nd-empty">none</span>}
-            </div>
-          </div>
-
-          {!isEntity && src?.payload && (
-            <details className="nd-raw">
-              <summary>Raw payload</summary>
-              <pre>{JSON.stringify(src.payload, null, 2)}</pre>
-            </details>
-          )}
-        </div>
-      )}
     </aside>
   );
 }
