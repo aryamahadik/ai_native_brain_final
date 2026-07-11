@@ -47,3 +47,8 @@ app 2/.data/
 # scratch / agent scratchpad dirs (never commit)
 $SP/
 **/$SP/
+
+# per-workspace web-scrape corpora/status (runtime output — may contain a tenant's scraped data; never commit)
+scrape_ws*.json
+_webscrape*.json
+_scrape_*.json

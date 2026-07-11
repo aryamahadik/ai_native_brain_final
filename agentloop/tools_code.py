@@ -196,11 +196,14 @@ def _bash_injection(cmd):
 # ADD a positive allowlist: the leading binary of EVERY sub-command must be a known read-only tool, no
 # control chars / $-expansion, and every path argument must stay inside the active root. sed/awk are
 # DELIBERATELY excluded (`sed -i` writes, `awk`/`sed …e` execute — awk is also in the interpreter deny).
+# NOTE: `xxd` is DELIBERATELY excluded (V4) — `xxd -r` + a 2nd positional WRITE a file (RCE via overwriting
+# an imported module under uvicorn reload); `od`/`strings` cover read-only hex/string inspection. `sort` and
+# `uniq` stay but their output-file mechanisms (`sort -o`, `uniq IN OUT`) are refused in _check_subcommand.
 _BASH_ALLOW = {
     "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "tree", "find", "sort",
     "uniq", "diff", "stat", "file", "echo", "printf", "git", "cut", "tr", "nl", "tac", "column",
     "fold", "fmt", "realpath", "dirname", "basename", "readlink", "which", "type", "date", "pwd",
-    "du", "comm", "join", "paste", "rev", "seq", "cmp", "look", "od", "xxd", "strings", "expand",
+    "du", "comm", "join", "paste", "rev", "seq", "cmp", "look", "od", "strings", "expand",
     "unexpand", "jq",
 }
 _BASH_WRAPPERS = {"command", "nohup", "time", "builtin"}                 # benign prefixes to skip
@@ -218,7 +221,8 @@ _GIT_READONLY_SUB = {"log", "show", "diff", "blame", "status", "rev-parse", "ls-
 # --open-files-in-pager (OVERRIDES the pager with an arbitrary command → sh -c), handled in _check_subcommand.
 _GIT_DANGER_FLAG = re.compile(r"(?i)^(-c|-C|--config(-env)?|--exec-path|--namespace|--git-dir|--work-tree)(=.*)?$")
 _ASSIGN_RX = re.compile(r"^[A-Za-z_]\w*=")                              # a leading VAR=val assignment
-_FIND_EXEC_RX = re.compile(r"(?i)^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)\b")
+# V4: catch -fprint0 too (a WRITE action) and drop the brittle \b (never matched between 't' and '0').
+_FIND_EXEC_RX = re.compile(r"(?i)^-(exec|execdir|ok|okdir|delete|fls|fprintf|fprint0|fprint)(?=$|[=\s])")
 
 
 def _path_token_safe(tok, root, real_root):
@@ -246,6 +250,11 @@ def _path_token_safe(tok, root, real_root):
         real = os.path.realpath(os.path.join(root, tok))
         if not (real == real_root or real.startswith(real_root + os.sep)) or _is_sensitive(real):
             return False
+        # V4: mirror _resolve — never read OR write a path inside a skip dir (.git/config, .cache,
+        # .chat_backup cross-tenant dumps). Blocks `git log --output=.git/config` and reads of .git internals.
+        inside = os.path.relpath(real, real_root)
+        if inside != "." and any(part in _SKIP_DIRS for part in inside.split(os.sep)):
+            return False
     return True
 
 
@@ -260,13 +269,20 @@ def _check_subcommand(words, root, real_root):
     if leading not in _BASH_ALLOW:
         return False                                                    # shells/env/xargs/interpreters/net → refuse
     if leading == "find" and any(_FIND_EXEC_RX.match(w) for w in words[1:]):
-        return False                                                    # find -exec/-delete → code exec / mutation
+        return False                                                    # find -exec/-delete/-fprint* → code exec / file WRITE
+    # V4: refuse tool-native OUTPUT-FILE mechanisms (no shell `>` needed) — writing into the root can
+    # overwrite server.py / an imported module → RCE under uvicorn reload. run_bash is READ-ONLY.
+    if leading == "sort" and any(w == "-o" or w.startswith("-o") or w.startswith("--output") for w in words[1:]):
+        return False                                                    # sort -o FILE / --output=FILE writes
+    if leading == "uniq" and len([w for w in words[1:] if not w.startswith("-") and not w.isdigit()]) >= 2:
+        return False                                                    # uniq INPUT OUTPUT — the 2nd positional is written
     if leading == "git":
         for w in words[1:]:                                             # V001/V013: -c/-C/--config/--exec-path re-enter /bin/sh (alias '!', hooks) or escape root
             # V2-1: `git grep -O<pager>` / `--open-files-in-pager=<pager>` runs the pager via `sh -c` →
             # a per-command shell-exec that bypasses GIT_PAGER=cat. Refuse it (all attached/`=`/spaced forms).
             if (w.lower() in _GIT_NET_SUB or _GIT_DANGER_FLAG.match(w)
-                    or w.startswith("-O") or w.startswith("--open-files-in-pager")):
+                    or w.startswith("-O") or w.startswith("--open-files-in-pager")
+                    or w == "--output" or w.startswith("--output=")):   # V4: git --output=FILE writes a file
                 return False
             # V3: `git show/cat-file <rev>:<path>` reads a file from the OBJECT DB, bypassing the on-disk
             # _is_sensitive gate. The slash form (HEAD:config/secret.key) is caught by _path_token_safe's
