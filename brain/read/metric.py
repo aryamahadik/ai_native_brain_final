@@ -476,7 +476,13 @@ def _scope_and_menu(query, partial, event_scan, measure_window):
            and (int(m.get("success") or 0) + int(m.get("failure") or 0)) > 0]
     event_integs = [m["integration"] for m in sorted(bio, key=lambda m: -int(m.get("total") or 0))]
     frame_integs = [i for i in (frame.get("integrations") or []) if i]
-    integrations = list(dict.fromkeys(event_integs or frame_integs))[: int(getattr(config, "MEASURE_MAX_INTEGRATIONS", 6))]
+    # GROUND the metric on the DIAGNOSED funnel: prefer the outcome-bearing integrations that are ALSO in the
+    # investigation's survivor frame (the checkout funnel mixpanel/stripe/posthog), NOT whatever has the most
+    # raw events. Otherwise a workspace's high-volume infra telemetry (e.g. github's lone 404 failure) wins the
+    # closed menu and the north-star metric degrades to a bogus "GitHub 404 Error Count". Fall back to raw
+    # event volume, then the frame, only when there's no overlap.
+    relevant = [i for i in event_integs if i in set(frame_integs)]
+    integrations = list(dict.fromkeys(relevant or event_integs or frame_integs))[: int(getattr(config, "MEASURE_MAX_INTEGRATIONS", 6))]
     if not integrations:
         return None, None, None
     window = measure_window or frame.get("window") or {}

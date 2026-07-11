@@ -311,14 +311,26 @@ def update_profile(user_id, *, name=None, email=None, email_verified=None, actor
 def stamp_impersonation_session(session_token, *, admin_id, ttl_seconds):
     """SEC-016: mark a minted session as an impersonation session — attributable to the issuing admin
     and time-boxed to a SHORT TTL (not the normal 30-day session). Additive columns on the schemaless
-    `sessions` row; the normal session resolver is unaffected (it reads expires_at, which we tighten)."""
+    `sessions` row; the normal session resolver is unaffected (it reads expires_at, which we tighten).
+
+    FAIL CLOSED (F043): create_session() mints with the 30-day default TTL, so if this tightening UPDATE
+    does not actually land, the caller must NOT hand out a link to a long-lived impersonation session. On
+    any failure (exception OR 0 rows tightened) we delete the just-minted session and raise, so
+    impersonate() aborts issuance instead of returning a begin_url for a 30-day session."""
+    sid = sec.sha256_hex(session_token)
+    exp = time.time() + int(ttl_seconds)
     try:
-        sid = sec.sha256_hex(session_token)
-        exp = time.time() + int(ttl_seconds)
-        db.ac("UPDATE sessions SET impersonated_by=:by, is_impersonation=true, expires_at=:exp WHERE id=:id",
-              {"by": admin_id or "", "exp": exp, "id": sid})
+        res = db.ac("UPDATE sessions SET impersonated_by=:by, is_impersonation=true, expires_at=:exp WHERE id=:id",
+                    {"by": admin_id or "", "exp": exp, "id": sid})
+        tightened = auth_store._affected(res) >= 1
     except Exception as e:
-        print("[admin.store] stamp_impersonation_session warning:", e)
+        # log the exception TYPE only (never the body — it can echo the failing SQL + params) (F099).
+        print("[admin.store] stamp_impersonation_session error:", type(e).__name__)
+        auth_store.delete_session(session_token)
+        raise
+    if not tightened:
+        auth_store.delete_session(session_token)
+        raise RuntimeError("impersonation session tightening affected 0 rows")
     return True
 
 
@@ -396,11 +408,12 @@ def delete_user(user_id):
                     db.drop_database(ws_row.get("db_name"))
                     db.drop_database(ws_row.get("kg_db_name"))
                 except Exception as e:
-                    print(f"[admin.delete_user] drop DB warning {wid}: {e}")
+                    # exception TYPE only — the DB error body can echo statements/params (F099).
+                    print(f"[admin.delete_user] drop DB warning {wid}: {type(e).__name__}")
                 auth_store.clear_workspace_from_sessions(wid)
                 auth_store.delete_workspace_row(wid)
     except Exception as e:
-        print(f"[admin.delete_user] workspace cleanup warning: {e}")
+        print(f"[admin.delete_user] workspace cleanup warning: {type(e).__name__}")
     db.ac("DELETE FROM subscriptions WHERE user_id=:u", {"u": user_id})
     db.ac("DELETE FROM usage_events WHERE account_id=:u", {"u": user_id})
     db.ac("DELETE FROM admin_notes WHERE user_id=:u", {"u": user_id})

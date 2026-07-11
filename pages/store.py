@@ -649,7 +649,7 @@ def save_blocks(pid, blocks, rev=None, target=None):
             brows = _arcade(f"SELECT blocks, rev FROM {_BLOCKS} WHERE page_id=:id LIMIT 1", {"id": pid}, target)
         except Exception as e:
             print("[pages] save read failed:", e)
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": "save failed"}   # generic to client; full error logged above
         cur_rev = _int(brows[0].get("rev")) if brows else 0
         if rev is not None and _int(rev, -1) != cur_rev:
             cur_blocks = brows[0].get("blocks") if (brows and isinstance(brows[0].get("blocks"), list)) else []
@@ -670,7 +670,7 @@ def save_blocks(pid, blocks, rev=None, target=None):
                     {"pgup": now, "pgrev": new_rev, "id": pid}, target, kind="command")
         except Exception as e:
             print("[pages] save_blocks failed:", e)
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": "save failed"}   # generic to client; full error logged above
         return {"ok": True, "rev": new_rev, "blocks": clean, "updated_at": now}
 
 

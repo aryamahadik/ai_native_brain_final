@@ -81,6 +81,13 @@ def _active_db():
         return None
 
 
+def _active_kg_db():
+    try:
+        return _ws_context.active_kg_db() if _ws_context else None
+    except Exception:
+        return None
+
+
 def _active_user():
     try:
         return _ws_context.active_user() if _ws_context else None
@@ -348,13 +355,20 @@ def _derive(result):
 
 def _read_scope_cache(thread_id):
     """The investigation POPS scope_records out of the shipped result and writes them to
-    ~/.cache/atmos_kg/inv_events_<thread_id>.json (so follow-ups can enumerate them). The full
+    ~/.cache/atmos_kg/inv_events_<kg_db>__<thread_id>.json (so follow-ups can enumerate them). The full
     per-signal records (id/integration/stream/name/outcome/version/actor/time) live there — read
-    them back to cluster on the REAL signals, not just the bounded subgraph."""
+    them back to cluster on the REAL signals, not just the bounded subgraph.
+
+    SECURITY (cross-tenant isolation): the cache is keyed by the ACTIVE workspace KG db, mirroring the
+    writer brain.read.investigate_all._inv_events_cache_path (whose BRAIN_DB IS that same db in the
+    spawned run), so a workspace only ever reads ITS OWN investigation cache. The legacy FLAT name
+    (inv_events_<tid>.json) is host-global and keyed on the client-mintable thread_id alone — reading it
+    would leak another workspace's scoped event records — so it is deliberately NOT read here."""
     if not thread_id:
         return []
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
-    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{safe}.json")
+    db = re.sub(r"[^A-Za-z0-9_-]", "_", _active_kg_db() or "atmos_kg")[:80] or "atmos_kg"
+    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{db}__{safe}.json")
     try:
         with open(path, "r", encoding="utf-8") as fh:
             recs = (json.load(fh).get("records")) or []

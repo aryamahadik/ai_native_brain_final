@@ -25,7 +25,12 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 LIVEKIT_URL = (os.environ.get("LIVEKIT_URL") or "").strip()           # wss://<project>.livekit.cloud
 LIVEKIT_API_KEY = (os.environ.get("LIVEKIT_API_KEY") or "").strip()
 LIVEKIT_API_SECRET = (os.environ.get("LIVEKIT_API_SECRET") or "").strip()
-LIVEKIT_TOKEN_TTL = int(os.environ.get("LIVEKIT_TOKEN_TTL", "21600"))  # 6h — long enough for any meeting
+# Default token lifetime. Lowered from 6h to bound the window in which an already-issued join token can be
+# reused to reconnect to the SFU after a meeting is ended or a participant is removed (the app only enforces
+# join authz at mint time; the SFU accepts any unexpired token). Callers SHOULD pass an even tighter,
+# meeting-bound ttl (e.g. seconds until the event's ends_at + a small grace). 2h comfortably covers long
+# meetings while cutting the post-end/post-removal rejoin window by 3x; override via env if needed.
+LIVEKIT_TOKEN_TTL = int(os.environ.get("LIVEKIT_TOKEN_TTL", "7200"))  # 2h default (was 6h)
 
 try:
     import jwt as _pyjwt

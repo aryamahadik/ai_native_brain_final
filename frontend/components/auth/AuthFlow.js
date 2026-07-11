@@ -30,7 +30,14 @@ export default function AuthFlow({ onAuthed }) {
     try {
       const params = new URLSearchParams(window.location.search);
       const t = params.get('reset_token');
-      if (t) { setResetToken(t); setMode('reset'); }
+      if (t) {
+        setResetToken(t);
+        setMode('reset');
+        // Strip the reset token from the URL immediately (it's now held in state) so the
+        // single-use secret doesn't linger in the address bar / browser history / access
+        // logs while the user picks a new password — not only after the reset succeeds.
+        try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+      }
       const ae = params.get('auth_error');
       if (ae) {
         const MAP = {

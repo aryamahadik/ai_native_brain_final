@@ -194,8 +194,13 @@ def catalog_grouped():
 
 # ── HTTP adapter (thin; lazy imports) ────────────────────────────────────────
 def _prod():
+    # Fail closed: treat the instance as production if EITHER canonical env var says so (mirrors
+    # auth/email.py::_is_production). ATMOS_ENV is the project-wide production flag; ENV is the legacy
+    # one. A real deploy that sets only ENV (or forgets ATMOS_ENV) must NOT let the no-workspace branch
+    # of require() silently fail OPEN and skip the permission check.
     import os
-    return os.environ.get("ATMOS_ENV", "").strip().lower() in ("production", "prod")
+    return (os.environ.get("ATMOS_ENV", "").strip().lower() in ("production", "prod")
+            or os.environ.get("ENV", "").strip().lower() in ("production", "prod"))
 
 
 def effective_for_ctx(ctx):

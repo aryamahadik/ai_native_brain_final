@@ -7,6 +7,7 @@ import { Avatar, fmtTime, fmtFull, colorFor } from './util';
 import Icon from './icons';
 import ExpressionPicker from './ExpressionPicker';
 import { fileUrl } from '@/lib/livechatApi';
+import { safeHref } from '@/lib/safeHref';
 
 // split plain text into nodes with <mark> around case-insensitive matches of q
 function highlightNodes(text, q) {
@@ -259,12 +260,17 @@ function Attachment({ att, onOpenImage }) {
 
 function Embed({ embed }) {
   if (!embed) return null;
+  // embed.url/image are derived from another user's posted/unfurled content and shown to every
+  // member — gate the href scheme (safeHref → http(s)/relative only) so a javascript:/data: value
+  // can't render as a clickable cross-user XSS sink; restrict the image to http(s)/data:image.
+  const href = safeHref(embed.url);
+  const img = (typeof embed.image === 'string' && /^(https?:|data:image\/)/i.test(embed.image.trim())) ? embed.image : '';
   return (
     <div className="card card--pad" style={{ maxWidth: 380, marginTop: 6, borderLeft: '3px solid var(--accent-line)' }}>
-      {embed.site && <a style={{ color: 'var(--text-3)', fontSize: 9, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '.06em' }} href={embed.url} target="_blank" rel="noopener noreferrer">{embed.site}</a>}
-      {embed.title && <a style={{ display: 'block', color: 'var(--accent)', fontSize: 'var(--t-sm)', fontWeight: 500, marginTop: 2 }} href={embed.url} target="_blank" rel="noopener noreferrer">{embed.title}</a>}
+      {embed.site && <a style={{ color: 'var(--text-3)', fontSize: 9, fontFamily: 'var(--mono)', textTransform: 'uppercase', letterSpacing: '.06em' }} href={href} target="_blank" rel="noopener noreferrer">{embed.site}</a>}
+      {embed.title && <a style={{ display: 'block', color: 'var(--accent)', fontSize: 'var(--t-sm)', fontWeight: 500, marginTop: 2 }} href={href} target="_blank" rel="noopener noreferrer">{embed.title}</a>}
       {embed.description && <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>{embed.description}</div>}
-      {embed.image && <img src={embed.image} alt="" style={{ marginTop: 6, maxWidth: '100%', borderRadius: 'var(--r-sm)' }} />}
+      {img && <img src={img} alt="" style={{ marginTop: 6, maxWidth: '100%', borderRadius: 'var(--r-sm)' }} />}
     </div>
   );
 }

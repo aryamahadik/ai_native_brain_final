@@ -69,6 +69,63 @@ def _organizer_fields():
             "email": email, "avatar": u.get("avatar") or ""}
 
 
+def _current_uid():
+    u = _active_user() or {}
+    return str(u.get("id") or u.get("user_id") or "")
+
+
+def _is_super_admin():
+    """A platform super-admin (data god-mode) may read/manage any event — mirrors iam.core precedence."""
+    try:
+        from iam.core import is_platform_admin
+        return is_platform_admin(_active_user() or {})
+    except Exception:
+        return False
+
+
+def _event_uids(ev):
+    """The user-ids granted access to an event: the organizer + every guest that is a workspace member."""
+    org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
+    uids = {str(org.get("id") or "")}
+    for g in (ev.get("guests") or []):
+        if isinstance(g, dict) and g.get("user_id"):
+            uids.add(str(g.get("user_id")))
+    uids.discard("")
+    return uids
+
+
+def _can_see(ev):
+    """Read gate: a PRIVATE event is visible only to its organizer + invited guests; default/public events
+    are visible to the whole workspace (workspace isolation already scopes them). Fail OPEN only when the
+    caller is unidentified (auth off / single-user dev), matching pages/store._can_see."""
+    vis = ev.get("visibility") if ev.get("visibility") in _VIS else "default"
+    if vis != "private":
+        return True
+    uid = _current_uid()
+    if not uid:
+        return os.environ.get("ATMOS_ENV", "").lower() not in ("production", "prod")
+    if _is_super_admin():
+        return True
+    return uid in _event_uids(ev)
+
+
+def _can_manage(ev):
+    """Write gate (update/delete): only the ORGANIZER (or a platform super-admin) may change or delete an
+    event. Fail OPEN only when the caller is unidentified (auth off / single-user dev / an internal automated
+    flow with no request context), matching pages/store._is_owner. Act task→calendar mirror events
+    (`from_task` set) are system-owned and edited only by the Act sync → allowed so re-assign mirroring works;
+    they carry no confidential content (auto-synced busy blocks) and are read-only in the UI."""
+    uid = _current_uid()
+    if not uid:
+        return True
+    if _is_super_admin():
+        return True
+    if (ev.get("from_task") or "").strip():
+        return True
+    org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
+    return bool(org.get("id")) and str(org.get("id")) == uid
+
+
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
@@ -193,7 +250,9 @@ def list_events(target=None):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_TYPE} ORDER BY starts_at ASC LIMIT {_CAP}", None, target)
-        return [_shape(r) for r in rows]
+        # SECURITY: drop PRIVATE events the caller doesn't organize / isn't invited to (per-user layer on
+        # top of the per-workspace DB isolation). Shape first so guests/organizer are normalized for _can_see.
+        return [ev for ev in (_shape(r) for r in rows) if _can_see(ev)]
     except Exception as e:
         print("[calevents] list failed:", e)
         return []
@@ -261,6 +320,8 @@ def update_event(eid, data, target=None):
     existing = get_event(eid, target)
     if not existing:
         return None
+    if not _can_manage(existing):     # SECURITY: only the organizer (or super-admin) may edit an event
+        return None
     # keep an existing meet link unless explicitly toggled (meet flag) or replaced
     want_meet = bool(data.get("meet")) or bool(existing.get("meet_link"))
     if data.get("meet") is False:
@@ -302,6 +363,9 @@ def update_event(eid, data, target=None):
 
 def delete_event(eid, target=None):
     target = ensure_schema(target)
+    existing = get_event(eid, target)
+    if existing and not _can_manage(existing):   # SECURITY: only the organizer (or super-admin) may delete
+        return False
     try:
         _arcade(f"DELETE FROM {_TYPE} WHERE id=:id", {"id": eid}, target, kind="command")
         return True

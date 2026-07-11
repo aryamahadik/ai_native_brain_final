@@ -723,7 +723,8 @@ def _run_two_tier(spec, msgs, trace, force_search=False):
             yield ev
     except Exception as e:                                       # noqa: BLE001 — selected model died mid-synthesis
         if answer_parts:                                        # already streamed some answer → keep it, note the cut
-            yield {"type": "content", "delta": f"\n\n_(synthesis was cut short: {str(e)[:120]})_"}
+            print(f"[webtool] synthesis cut short: {type(e).__name__}: {e}", flush=True)  # full detail → server log only
+            yield {"type": "content", "delta": "\n\n_(synthesis was cut short, please retry.)_"}  # generic → client
         else:                                                   # nothing yet → fall back to a RELIABLE model
             trace.append(("synth-fallback", type(e).__name__))
             for ev in _stream_answer(_fallback_spec(spec), synth_msgs):
@@ -805,10 +806,13 @@ def stream_web_chat(spec, msgs, last_user, thread_id=None, force_search=False):
             yield ev
     except Exception as e:                                       # noqa: BLE001
         if produced:
+            # Full exception (may carry internal hostnames / upstream provider error bodies) → server log only;
+            # the client gets a generic note so no internal infra detail is streamed back (SOC2 error hygiene).
+            print(f"[webtool] web search interrupted: {type(e).__name__}: {e}", flush=True)
             yield {"type": "content", "delta":
-                   f"\n\n_(Web search was interrupted: {str(e)[:160]}. The above reflects what I gathered.)_"}
+                   "\n\n_(Web search was interrupted, please retry. The above reflects what I gathered.)_"}
         else:
-            _trace(last_user, spec, trace, err=str(e)[:160])
+            _trace(last_user, spec, trace, err=f"{type(e).__name__}: {e}")
             raise
     # FALLBACK seen-in-search footer — only when the closed-set (read-keyed) footer was NOT emitted
     # (e.g. no page was successfully read, only snippets). Otherwise the read-keyed footer stands.

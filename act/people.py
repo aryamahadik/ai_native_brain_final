@@ -45,16 +45,19 @@ def _task_text(task):
 
 _FIT_SYS = (
     "You rate how well a PERSON fits a work TASK, judging their self-written profile (role, title, bio) "
-    "against the task's domain and the actual work it needs. Return ONLY JSON: "
+    "against the task's domain and the work it needs. Return ONLY JSON: "
     '{"score": <integer 0-10>, "reason": "<max 12 words, why they do or do not fit>"}. '
-    "10 = their described background/skills are an ideal match for this task; 5 = partial or adjacent fit; "
-    "0 = no relevant background. Judge on substance (skills/domain), not seniority or wording. "
-    "If the profile is thin, score conservatively."
+    "Scale: 9-10 = clear expert match (their stated skills/domain directly cover this work); "
+    "6-8 = strong, has most of the needed background; 4-5 = partial or ADJACENT fit (some relevant context "
+    "but not the core skill — e.g. a PM or founder on an engineering task understands the product but not "
+    "the implementation); 2-3 = weak overlap; 0-1 = genuinely unrelated. Give partial credit for adjacent "
+    "and leadership relevance — reserve 0-1 for truly irrelevant profiles, not merely non-specialist ones. "
+    "Judge on substance, not seniority or wording; if the profile is thin, score around the middle, not zero."
 )
 
 
 def _fit_cache_path(profile_text, task_text):
-    h = hashlib.sha1(f"v1||{profile_text[:1200]}||{task_text[:1600]}".encode("utf-8")).hexdigest()
+    h = hashlib.sha1(f"v2||{profile_text[:1200]}||{task_text[:1600]}".encode("utf-8")).hexdigest()
     return os.path.join(_FIT_CACHE_DIR, f"actfit_{h}.json")
 
 
@@ -158,7 +161,9 @@ def rank_people(members, task, target=None):
     hours = task.get("dev_hours") or 0
     members = members or []
     task_text = _task_text(task)
-    have_task_text = len(task_text) >= 8
+    # AI-score only when the task carries real TITLE/DESCRIPTION content (not just a bare flow) — otherwise
+    # there's nothing to judge a profile against, so fall back to the honest role-fit.
+    have_task_text = len(_norm((task.get("title") or "") + " " + (task.get("description") or ""))) >= 8
 
     # AI profile-fit — only members with a real self-description, judged against the task text, in parallel.
     ai_by_id = {}

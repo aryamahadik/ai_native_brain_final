@@ -34,7 +34,11 @@ except Exception:  # pragma: no cover
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BRAIN_PYTHON = os.environ.get("BRAIN_PYTHON", "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3")
-BRAIN_LOG = os.environ.get("BRAIN_LOG", "/tmp/atmos_brain_run.log")
+# Per-user, non-world-writable log (NOT the shared /tmp): the fixed /tmp path let another local user
+# harvest pipeline logs/stack traces or pre-plant a symlink to redirect our appended writes. Opened
+# 0600 + O_NOFOLLOW in _open_log so we never follow a symlink and never widen perms.
+BRAIN_LOG = os.environ.get("BRAIN_LOG",
+                           os.path.join(os.path.expanduser("~"), ".cache", "atmos_kg", "brain_run.log"))
 _AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
 _KG_DEFAULT = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")
 
@@ -116,9 +120,22 @@ def _run_in_flight(kg_db):
     return _marker_running(kg_db, "brain_auto_status") or _marker_running(kg_db, "brain_status")
 
 
+def _open_log():
+    """Append-open BRAIN_LOG with restrictive perms (0600) and refusing to follow a symlink
+    (O_NOFOLLOW) — defeats the classic shared-/tmp symlink-redirect + log-harvest attack. Ensures
+    the parent dir exists (0700). Falls back to os.devnull if the log can't be safely opened."""
+    d = os.path.dirname(BRAIN_LOG) or "."
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        return os.fdopen(os.open(BRAIN_LOG, flags, 0o600), "ab")
+    except Exception:                                                # noqa: BLE001
+        return open(os.devnull, "ab")
+
+
 def _spawn_incremental(kg_db):
     try:
-        logf = open(BRAIN_LOG, "ab")
+        logf = _open_log()
         subprocess.Popen([BRAIN_PYTHON, "-u", "-m", "brain.run_incremental"],
                          cwd=str(PROJECT_ROOT), stdout=logf, stderr=logf,
                          start_new_session=True, env={**os.environ, "BRAIN_DB": kg_db})

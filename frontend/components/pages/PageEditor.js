@@ -9,7 +9,7 @@
 */
 
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, memo } from 'react';
-import { createPortal } from 'react-dom';
+import Floating from './Floating';
 import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, pageAi, listComments, tagPageToInitiatives } from '@/lib/pagesApi';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
@@ -54,6 +54,17 @@ function setCaret(el, offset) {
     acc += len;
   }
   range.selectNodeContents(el); range.collapse(false); sel.removeAllRanges(); sel.addRange(range);
+}
+// real caret position (falls back to the block's own rect) — used to anchor the slash/mention popovers.
+// `x` mirrors `left` (a real DOMRect carries both) since <Floating> reads `anchor.x` for its horizontal clamp.
+function caretRect(el) {
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount && el.contains(sel.focusNode)) {
+    const rr = sel.getRangeAt(0).getBoundingClientRect();
+    if (rr && (rr.left || rr.top || rr.bottom)) return { top: rr.top, bottom: rr.bottom, left: rr.left, x: rr.left };
+  }
+  const er = el.getBoundingClientRect();
+  return { top: er.top, bottom: er.bottom, left: er.left, x: er.left };
 }
 
 // ── block-type registry (slash menu + turn-into) ──
@@ -153,18 +164,13 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
     const sc = mdShortcut(t);
     if (sc) { onMd(block.id, sc); onSlash(null); return; }   // markdown auto-format
     last.current = t; onChange(block.id, { text: t });
-    onSlash(t.startsWith('/') ? { id: block.id, el: ref.current, q: t.slice(1) } : null);
+    onSlash(t.startsWith('/') ? { id: block.id, el: ref.current, q: t.slice(1), rect: caretRect(ref.current) } : null);
     // @-mention detection: an @ at the start or after whitespace, followed by an in-progress name
     if (onMention) {
       const off = caretOffset(ref.current);
       const m = t.slice(0, off).match(/(?:^|\s)@([\p{L}\p{N}_.'-]*)$/u);
-      if (m) {
-        let rect = null;
-        const sel = window.getSelection();
-        if (sel && sel.rangeCount) { const rr = sel.getRangeAt(0).getBoundingClientRect(); if (rr && (rr.left || rr.top)) rect = { bottom: rr.bottom, left: rr.left }; }
-        if (!rect) { const er = ref.current.getBoundingClientRect(); rect = { bottom: er.bottom, left: er.left }; }
-        onMention({ id: block.id, q: m[1], at: off, start: off - m[1].length - 1, rect });
-      } else onMention(null);
+      if (m) onMention({ id: block.id, q: m[1], at: off, start: off - m[1].length - 1, rect: caretRect(ref.current) });
+      else onMention(null);
     }
   };
   const onKeyDown = (e) => {
@@ -293,13 +299,16 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else body = text;
 
   const pad = (block.depth || 0) * 24;
-  // The block menu is position:fixed (computed from the ⋮ rect). It is PORTALED to
-  // <body> so it escapes the .doc__handle's hover-opacity (which used to make the
-  // menu translucent → content bled through) and any gutter clipping. All the
+  // The block menu is anchored via <Floating> — PORTALED to <body> so it escapes the
+  // .doc__handle's hover-opacity (which used to make the menu translucent → content
+  // bled through), the .app zoom-density ancestor (app.css `.app{zoom:...}`, which
+  // mis-scales a plain position:fixed popover left nested inside it), and any gutter
+  // clipping — and measured against its OWN real height so it flips above / clamps
+  // horizontally instead of running off the bottom/edge of the screen. All the
   // onMouseDown/onAction/setMenu handlers are unchanged, so every item still fires.
-  const blockMenu = menu && menuRect ? createPortal(
-    <div className="menu pg-block-menu" style={{ position: 'fixed', top: menuRect.top, left: menuRect.left, zIndex: 320, minWidth: 208, maxHeight: 340, overflowY: 'auto' }}
-      onMouseDown={(e) => e.preventDefault()}>
+  const blockMenu = menu && menuRect ? (
+    <Floating anchor={menuRect} className="menu pg-block-menu" zIndex={320} gap={6} onDismiss={() => setMenu(null)}
+      onMouseDown={(e) => e.preventDefault()} style={{ minWidth: 208, maxHeight: 340, overflowY: 'auto' }}>
       {menu === 'main' && (<>
         {!NON_TEXT_TYPES.includes(block.type) ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span>✦</span><span className="menu__item-t">Ask AI</span><span className="faint">›</span></div> : null}
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span>⇄</span><span className="menu__item-t">Turn into</span><span className="faint">›</span></div>
@@ -318,8 +327,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
       </>)}
       {menu === 'turn' && TYPES.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span>{t.icon}</span><span className="menu__item-t">{t.label}</span></div>))}
       {menu === 'color' && COLORS.map((c) => (<div key={c.key} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: c.sw, display: 'inline-block' }} /><span className="menu__item-t">{c.label}</span></div>))}
-    </div>,
-    document.body,
+    </Floating>
   ) : null;
   return (
     <div className="doc__row" style={{ paddingLeft: pad }}>
@@ -327,7 +335,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
         <button type="button" className="pg-gutter-btn" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}><Icon name="plus" size={14} /></button>
         <button type="button" className="pg-gutter-btn pg-gutter-btn--grab" title="Drag beside a block to make columns, or above/below to move · click for actions"
           onPointerDown={(e) => { if (onMoveStart) onMoveStart(e); }}
-          onClick={(e) => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } const r = e.currentTarget.getBoundingClientRect(); setMenuRect({ top: r.bottom + 6, left: r.left }); setMenu((m) => (m ? null : 'main')); }}
+          onClick={(e) => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } setMenuRect(e.currentTarget.getBoundingClientRect()); setMenu((m) => (m ? null : 'main')); }}
           onBlur={() => setTimeout(() => setMenu(null), 160)}><Icon name="dots" size={14} /></button>
         {blockMenu}
         {aiBusy ? <span className="thinking" title="AI is writing…"><i /><i /><i /></span> : null}
@@ -346,11 +354,14 @@ function SlashMenu({ state, onPick, onClose }) {
   const items = TYPES.filter((t) => !q || t.label.toLowerCase().includes(q) || t.type.includes(q));
   useEffect(() => { const h = (e) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [onClose]);
   if (!items.length) return null;
-  const r = state.el.getBoundingClientRect();
+  const r = state.rect || state.el.getBoundingClientRect();
+  // Anchored via <Floating> — PORTALED to <body> (escapes the .app zoom-density ancestor, see
+  // app.css `.app{zoom:...}`, which mis-scales a position:fixed popover left nested inside it) and
+  // measured against its OWN real height so it flips above / clamps instead of running off-screen.
   return (
-    <div className="menu" style={{ position: 'fixed', top: r.bottom + 6, left: r.left, zIndex: 300, minWidth: 260, maxHeight: 320, overflowY: 'auto' }}>
+    <Floating anchor={r} className="menu" zIndex={1100} gap={6} onDismiss={onClose} style={{ minWidth: 260, maxHeight: 320, overflowY: 'auto' }}>
       {items.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onPick(state.id, t.type); }}><span style={{ width: 20, textAlign: 'center', flex: 'none' }}>{t.icon}</span><span className="menu__item-t"><span style={{ display: 'block' }}>{t.label}</span><span className="faint" style={{ display: 'block', fontSize: 'var(--t-xs)' }}>{t.hint}</span></span></div>))}
-    </div>
+    </Floating>
   );
 }
 

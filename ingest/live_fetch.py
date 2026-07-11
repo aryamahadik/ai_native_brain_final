@@ -72,6 +72,44 @@ def assert_request_url_safe(url, catalog_base, *, require_vetted_host=True):
         raise SsrfError(f"host '{host}' is not the integration's known API host")
     return vetted
 
+
+# ── F042 / SEC-010: pin the SSRF-validated IP so the address CHECKED is the address DIALED ───────
+# assert_request_url_safe validates the host by resolving it ONCE via net_guard; httpx would
+# otherwise INDEPENDENTLY re-resolve the name at connect time, so a host that returns a public A
+# record during validation and 127.0.0.1 / 169.254.169.254 at connect (DNS rebinding / TOCTOU)
+# would slip past the check. This transport re-validates every request URL via net_guard, rewrites
+# the connection to dial the EXACT validated public IP, and keeps the real host as TLS SNI (so cert
+# validation is preserved) — no independent re-resolution happens, closing the gap. The dev
+# private-bypass (resolve_public_ip -> None) leaves the request untouched.
+class _PinnedTransport(httpx.HTTPTransport):
+    def handle_request(self, request):
+        from security.net_guard import resolve_public_ip
+        host = request.url.host
+        pinned = resolve_public_ip(str(request.url))     # raises SsrfError if unsafe; None in dev bypass
+        if pinned and host and host != pinned:
+            ext = dict(request.extensions or {})
+            ext.setdefault("sni_hostname", host)         # keep TLS SNI + cert hostname check on the real host
+            request.extensions = ext
+            request.url = request.url.copy_with(host=pinned)   # dial the validated IP (Host header unchanged)
+        return super().handle_request(request)
+
+
+def _pinned_client(timeout=LIVE_TIMEOUT, follow_redirects=False):
+    """An httpx.Client whose every request is pinned to its net_guard-validated IP (F042/SEC-010)."""
+    return httpx.Client(timeout=timeout, follow_redirects=follow_redirects,
+                        transport=_PinnedTransport())
+
+
+def _get(url, *, timeout=LIVE_TIMEOUT, follow_redirects=False, **kw):
+    with _pinned_client(timeout=timeout, follow_redirects=follow_redirects) as c:
+        return c.get(url, **kw)
+
+
+def _post(url, *, timeout=LIVE_TIMEOUT, follow_redirects=False, **kw):
+    with _pinned_client(timeout=timeout, follow_redirects=follow_redirects) as c:
+        return c.post(url, **kw)
+
+
 # A few well-known headers some APIs require beyond plain auth (kept tiny + honest).
 _EXTRA_HEADERS = {
     "notion": {"Notion-Version": "2022-06-28"},
@@ -196,8 +234,8 @@ def test_connection(slug, creds, integ):
             return {"live": False, "status_code": None, "message": f"Could not reach the API ({type(e).__name__})."}
     try:
         if probe and imeta.get("graphql"):
-            r = httpx.post(base, headers=headers, auth=auth, json={"query": probe[1].get("graphql")},
-                           timeout=LIVE_TIMEOUT, follow_redirects=False)   # SEC-010: no redirects
+            r = _post(base, headers=headers, auth=auth, json={"query": probe[1].get("graphql")},
+                      timeout=LIVE_TIMEOUT, follow_redirects=False)   # SEC-010: no redirects
         elif probe:
             ctx["stream"] = probe[0]
             endpoint = _fill(probe[1].get("endpoint") or "", ctx).lstrip("/")
@@ -209,13 +247,13 @@ def test_connection(slug, creds, integ):
                 return {"live": False, "status_code": None,
                         "message": f"Refusing to test an untrusted URL ({type(e).__name__})."}
             if (probe[1].get("method") or "GET").upper() == "POST":
-                r = httpx.post(url, headers=headers, auth=auth, json=probe[1].get("body"),
-                               timeout=LIVE_TIMEOUT, follow_redirects=False)
+                r = _post(url, headers=headers, auth=auth, json=probe[1].get("body"),
+                          timeout=LIVE_TIMEOUT, follow_redirects=False)
             else:
-                r = httpx.get(url, headers=headers, auth=auth, params=dict(probe[1].get("params") or {}),
-                              timeout=LIVE_TIMEOUT, follow_redirects=False)
+                r = _get(url, headers=headers, auth=auth, params=dict(probe[1].get("params") or {}),
+                         timeout=LIVE_TIMEOUT, follow_redirects=False)
         else:
-            r = httpx.get(base, headers=headers, auth=auth, timeout=LIVE_TIMEOUT, follow_redirects=False)
+            r = _get(base, headers=headers, auth=auth, timeout=LIVE_TIMEOUT, follow_redirects=False)
     except Exception as e:                              # network / DNS / TLS
         return {"live": False, "status_code": None, "message": f"Could not reach the API ({type(e).__name__})."}
     sc = r.status_code
@@ -258,7 +296,7 @@ def _extract(body, data_key):
 def _resolve_org(base, headers, auth):
     """Sentry needs the org slug in the path — fetch the first org."""
     try:
-        r = httpx.get(f"{base}/organizations/", headers=headers, auth=auth, timeout=LIVE_TIMEOUT)
+        r = _get(f"{base}/organizations/", headers=headers, auth=auth, timeout=LIVE_TIMEOUT)
         orgs = r.json() if r.status_code < 400 else []
         if isinstance(orgs, list) and orgs:
             return orgs[0].get("slug")
@@ -294,8 +332,8 @@ def _amplitude_export(base, creds):
     start = _t.strftime("%Y%m%dT00", _t.gmtime(now - days * 86400))
     end = _t.strftime("%Y%m%dT%H", _t.gmtime(now))
     auth = (creds.get("api_key", ""), creds.get("secret_key", ""))
-    r = httpx.get(f"{base.rstrip('/')}/export", params={"start": start, "end": end},
-                  auth=auth, timeout=LIVE_TIMEOUT * 5)
+    r = _get(f"{base.rstrip('/')}/export", params={"start": start, "end": end},
+             auth=auth, timeout=LIVE_TIMEOUT * 5)
     if r.status_code == 404:                              # 404 = no data in the window
         return
     if r.status_code >= 400:
@@ -337,8 +375,9 @@ def _mixpanel_export(creds):
               "to_date": _t.strftime("%Y-%m-%d", _t.gmtime(now))}
     auth = _mp_auth(creds)
     n = 0
-    with httpx.stream("GET", "https://data.mixpanel.com/api/2.0/export", params=params,
-                      auth=auth, timeout=LIVE_TIMEOUT * 5) as r:
+    with _pinned_client(timeout=LIVE_TIMEOUT * 5) as client, \
+            client.stream("GET", "https://data.mixpanel.com/api/2.0/export", params=params,
+                          auth=auth) as r:
         if r.status_code >= 400:
             raise RuntimeError(f"mixpanel export HTTP {r.status_code}")
         for line in r.iter_lines():
@@ -359,8 +398,8 @@ def _mixpanel_engage(creds):
     """Mixpanel Engage (user profiles): POST /api/query/engage → {results:[...]}."""
     params = {"project_id": creds["project_id"]} if creds.get("project_id") else {}
     auth = _mp_auth(creds)
-    r = httpx.post("https://mixpanel.com/api/query/engage", params=params, auth=auth,
-                   timeout=LIVE_TIMEOUT * 2)
+    r = _post("https://mixpanel.com/api/query/engage", params=params, auth=auth,
+              timeout=LIVE_TIMEOUT * 2)
     if r.status_code >= 400:
         raise RuntimeError(f"mixpanel engage HTTP {r.status_code}: {r.text[:80]}")
     for rec in (r.json().get("results") or []):
@@ -439,7 +478,8 @@ def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
     # SEC-010: redirects are NOT followed (a 30x could point at an internal host); each next_url
     # (incl. server-supplied Link-header pages) is re-validated, and auth is sent ONLY to the
     # vetted integration host.
-    with httpx.Client(timeout=LIVE_TIMEOUT, follow_redirects=False) as client:
+    with httpx.Client(timeout=LIVE_TIMEOUT, follow_redirects=False,
+                      transport=_PinnedTransport()) as client:
         while next_url and page < LIVE_MAX_PAGES and emitted < LIVE_MAX_RECORDS:
             page += 1
             try:

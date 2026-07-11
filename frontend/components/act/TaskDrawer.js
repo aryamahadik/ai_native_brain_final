@@ -182,7 +182,8 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
         const mid = m.id || m.user_id;
         const f = fitMap[mid];
         const item = {
-          label: m.name || m.email || 'Member', sub: m.title || m.role || ((m.email || '').split('@')[0] || undefined),
+          // sub = a REAL role/title only (never the email username — that read as noise & broke alignment)
+          label: m.name || m.email || 'Member', sub: (m.title || m.role || '').trim() || undefined,
           avatarId: m.avatar, avatarSeed: m.email || m.name,
           selected: currentId === mid, onClick: () => onPick(m),
         };

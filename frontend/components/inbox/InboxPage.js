@@ -280,6 +280,96 @@ function MeetingHero({ n }) {
   );
 }
 
+// ── meeting-status hero (meeting_ready / meeting_live / meeting_overtime / invite /
+//    rsvp / proposal / time_changed / declined — every notification carrying a real
+//    `n.meeting` event). ONE defined card: status pill · title · when · attendee
+//    facepile · a single row of premium actions. Owns its own CTAs so the outer
+//    `.nxr__cta` never repeats Join/Transcript/Recording underneath it. ──
+const MEETING_STATUS = {
+  meeting_ready:     { label: 'Ready to join',            tone: 'accent' },
+  meeting_live:      { label: 'Live now',                 tone: 'success' },
+  meeting_overtime:  { label: 'Time is up',                tone: 'warn' },
+  invite:            { label: 'Invited',                  tone: 'neutral' },
+  meeting_invite:    { label: 'Invited',                  tone: 'neutral' },
+  rsvp:              { label: 'RSVP requested',           tone: 'neutral' },
+  proposal:          { label: 'New time proposed',        tone: 'accent' },
+  time_changed:      { label: 'Time changed',             tone: 'warn' },
+  proposal_declined: { label: 'Declined',                 tone: 'danger' },
+  ooo_declined:      { label: 'Declined · out of office',  tone: 'danger' },
+};
+const MEETING_TONE_COLOR = { accent: 'var(--accent)', warn: 'var(--warn)', danger: 'var(--danger)', success: 'var(--success)', neutral: 'var(--text-3)' };
+
+function fmtMeetingWhen(mt) {
+  if (!mt || !mt.starts_at) return '';
+  const parse = (s) => new Date(s.includes('Z') || s.includes('+') ? s : `${s}Z`);
+  const start = parse(mt.starts_at);
+  if (Number.isNaN(start.getTime())) return '';
+  const dateStr = start.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const timeStr = start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const end = mt.ends_at ? parse(mt.ends_at) : null;
+  if (end && !Number.isNaN(end.getTime())) {
+    return `${dateStr} · ${timeStr} – ${end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  }
+  return `${dateStr} · ${timeStr}`;
+}
+
+function MeetingEventHero({ n, onJoin, onOpenCalendar }) {
+  const mt = n.meeting || {};
+  const rawTitle = (mt.title || '').trim();
+  const title = rawTitle && rawTitle.toLowerCase() !== '(no title)' ? rawTitle : 'Untitled meeting';
+  const s = MEETING_STATUS[n.kind] || (mt.meeting_state === 'ended' ? { label: 'Ended', tone: 'neutral' } : { label: 'Scheduled', tone: 'neutral' });
+  const col = MEETING_TONE_COLOR[s.tone] || MEETING_TONE_COLOR.neutral;
+  const when = fmtMeetingWhen(mt);
+  const attendees = mt.attendees || [];
+  const hasActions = n.joinable || n.meeting_id;
+
+  return (
+    <div className="card card--pad nhero nmeet">
+      <div className="row between" style={{ marginBottom: 14 }}>
+        <span className="eyebrow">MEETING</span>
+        <span className="pill-flag" style={{ color: col, background: `color-mix(in srgb,${col} 14%,transparent)` }}>
+          <span className="dot" style={{ background: col }} />{s.label}
+        </span>
+      </div>
+      <div className="row gap3" style={{ alignItems: 'center' }}>
+        <span className={`nmedal nmedal--${s.tone}`} style={{ width: 38, height: 38, borderRadius: 11 }}>
+          <Icon name="video" size={17} />
+        </span>
+        <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
+          <span className="strong" style={{ fontSize: 15 }}>{title}</span>
+          {when ? <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{when}</span> : null}
+        </div>
+      </div>
+      {attendees.length ? (
+        <div className="row" style={{ marginTop: 14, marginLeft: 2 }}>
+          {attendees.slice(0, 6).map((a, i) => (
+            <RealAvatar
+              key={a.id || a.name || i}
+              id={a.avatar} seed={a.name || a.id} size={24} rounded
+              title={a.name}
+              style={{ marginLeft: i ? -8 : 0, border: '2px solid var(--bg-elev)', borderRadius: '50%', boxShadow: 'var(--shadow-sm)' }}
+            />
+          ))}
+          {attendees.length > 6 ? (
+            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginLeft: 6, alignSelf: 'center' }}>+{attendees.length - 6}</span>
+          ) : null}
+        </div>
+      ) : null}
+      {hasActions ? (
+        <div className="row gap2" style={{ marginTop: 16, flexWrap: 'wrap' }}>
+          {n.joinable ? <Button variant="accent" pill icon="video" onClick={onJoin}>Join now</Button> : null}
+          {n.meeting_id ? (
+            <>
+              <Button pill icon="file" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>
+              <Button pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function MentionHero({ n, reply, onReplyChange, onReplySend, replyBusy }) {
   const m = n.meta || {};
   const quote = m.quote || n.body;
@@ -491,6 +581,7 @@ function ReadingPane({
   const initName = m.initiative_name || '';
 
   let hero = null;
+  let heroOwnsMeetingActions = false;
   if (cat === 'meeting' && (n.kind === 'meeting' || m.action_items)) hero = <MeetingHero n={n} />;
   else if (cat === 'mention') hero = <MentionHero n={n} reply={reply} onReplyChange={onReplyChange} onReplySend={onReplySend} replyBusy={replyBusy} />;
   else if (cat === 'signal') hero = <SignalHero n={n} />;
@@ -500,15 +591,8 @@ function ReadingPane({
   else if (cat === 'integration') hero = <IntegrationHero n={n} />;
   else if (cat === 'digest') hero = <DigestHero n={n} />;
   else if (n.meeting) {
-    hero = (
-      <div className="card card--pad nhero">
-        <div className="strong" style={{ fontSize: 15 }}>{n.meeting.title}</div>
-        <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>{n.body}</p>
-        {n.joinable ? (
-          <Button variant="accent" pill icon="video" onClick={onJoin}>Join now</Button>
-        ) : null}
-      </div>
-    );
+    hero = <MeetingEventHero n={n} onJoin={onJoin} onOpenCalendar={onOpenCalendar} />;
+    heroOwnsMeetingActions = true;
   }
 
   return (
@@ -566,9 +650,9 @@ function ReadingPane({
         {cat === 'meeting' && m.page_id ? (
           <Button variant="accent" pill icon="file" onClick={() => onOpenInitiative(initId, 'Identify')}>Open summary</Button>
         ) : null}
-        {cat === 'meeting' && n.meeting_id ? (
+        {cat === 'meeting' && n.meeting_id && !heroOwnsMeetingActions ? (
           <>
-            <Button pill onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>
+            <Button pill icon="file" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>
             <Button pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>
           </>
         ) : null}
@@ -590,7 +674,7 @@ function ReadingPane({
         {cat === 'integration' ? (
           <Button variant="accent" pill icon="plug" onClick={() => onNavigate && onNavigate('integrations')}>Reconnect</Button>
         ) : null}
-        {n.joinable ? (
+        {n.joinable && !heroOwnsMeetingActions ? (
           <Button variant="accent" pill icon="video" onClick={onJoin}>Join meeting</Button>
         ) : null}
       </div>

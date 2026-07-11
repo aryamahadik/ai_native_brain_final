@@ -27,6 +27,8 @@ from brain import arcade as _arcade   # explicit-DB targeting (auth-DB governanc
 _AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
 _WEBHOOK_MAX_BODY = int(os.environ.get("INGEST_WEBHOOK_MAX_BODY", str(1_000_000)))   # 1 MB inbound cap
 _WEBHOOK_MAX_EVENTS = int(os.environ.get("INGEST_WEBHOOK_MAX_EVENTS", "500"))         # events per delivery
+_WEBHOOK_RL_LIMIT = int(os.environ.get("INGEST_WEBHOOK_RL_LIMIT", "120"))             # inbound deliveries per window
+_WEBHOOK_RL_WINDOW = float(os.environ.get("INGEST_WEBHOOK_RL_WINDOW", "60"))          # seconds
 
 try:
     import activity as _activity   # per-workspace activity log (best-effort)
@@ -67,6 +69,33 @@ def _dec_creds(creds):
     out = {}
     for k, v in creds.items():
         out[k] = _secretbox.decrypt(v) if isinstance(v, str) and not str(k).startswith("_") else v
+    return out
+
+
+def _enc_webhook(wh):
+    """SEC-009 parity with auth_config: encrypt the webhook token+secret at rest before persisting.
+    secretbox.encrypt is idempotent (never double-wraps) and passes through when crypto is
+    unavailable, so this is safe to re-run and never corrupts existing rows."""
+    if not isinstance(wh, dict):
+        return wh
+    out = dict(wh)
+    for k in ("token", "secret"):
+        v = out.get(k)
+        if isinstance(v, str) and v:
+            out[k] = _secretbox.encrypt(v)
+    return out
+
+
+def _dec_webhook(wh):
+    """Decrypt the webhook token+secret for in-request use. Legacy plaintext (no sb1: prefix)
+    passes through unchanged."""
+    if not isinstance(wh, dict):
+        return wh
+    out = dict(wh)
+    for k in ("token", "secret"):
+        v = out.get(k)
+        if isinstance(v, str) and v:
+            out[k] = _secretbox.decrypt(v)
     return out
 
 
@@ -328,7 +357,10 @@ def register(app, q, cmd):
         try:
             m = schema_mod.merged_schema(slug, stream, sample=sample)
         except Exception as e:
-            return {"error": str(e), "integration": slug, "stream": stream, "fields": []}
+            # Log the internal detail (SQL/DB error) server-side; return a generic client message so
+            # ArcadeDB SQL / schema internals aren't disclosed to the caller.
+            print(f"stream_fields schema load failed for {slug}/{stream}: {e}")
+            return {"error": "Could not load field schema", "integration": slug, "stream": stream, "fields": []}
         # attach current selection for this stream if a connection exists
         conn = _connection_for(slug)
         if conn:
@@ -341,7 +373,9 @@ def register(app, q, cmd):
 
     # ── save per-stream enable + field selection ──────────────────────────────────────
     @app.post("/api/integrations/{slug}/streams/{stream}/selection")
-    def save_selection(slug: str, stream: str, body: SelectionBody):
+    def save_selection(slug: str, stream: str, request: Request, body: SelectionBody):
+        ctx = _require_manage_integrations(request)   # SEC-008b RBAC (mutates connection config)
+        _rl(ctx, "selection")                          # SEC-030 rate limit
         conn = _connection_for(slug)
         if not conn:
             cid = str(uuid.uuid4())
@@ -373,7 +407,9 @@ def register(app, q, cmd):
 
     # ── bulk save (whole-integration apply, the "first sync" submit) ───────────────────
     @app.post("/api/integrations/{slug}/selection")
-    def save_bulk(slug: str, body: dict):
+    def save_bulk(slug: str, request: Request, body: dict):
+        ctx = _require_manage_integrations(request)   # SEC-008b RBAC (mutates connection config)
+        _rl(ctx, "selection")                          # SEC-030 rate limit
         conn = _connection_for(slug)
         if not conn:
             cid = str(uuid.uuid4())
@@ -582,7 +618,8 @@ def register(app, q, cmd):
     # ── disconnect: tear the connection down (data is purged separately) ────────────────
     @app.post("/api/integrations/{slug}/disconnect")
     def disconnect(slug: str, request: Request):
-        _require_manage_integrations(request)         # SEC-008b RBAC
+        ctx = _require_manage_integrations(request)   # SEC-008b RBAC
+        _rl(ctx, "disconnect")                         # SEC-030 rate limit
         conn = _connection_for(slug)
         if not conn:
             return {"ok": True, "slug": slug, "note": "no connection"}
@@ -608,7 +645,9 @@ def register(app, q, cmd):
                  target_id=slug, target_label=_slug_label(slug))
             return res
         except Exception as e:
-            return {"ok": False, "slug": slug, "error": str(e)}
+            # Log the internal detail server-side; return a generic client message (no DB/SQL leak).
+            print(f"integration purge failed for {slug}: {e}")
+            return {"ok": False, "slug": slug, "error": "purge failed"}
 
     # ══════════════════════════════════════════════════════════════════════════════════════
     #  ETL detail tabs — Events · Settings · Permissions · Webhooks (Airbyte / n8n grade)
@@ -619,6 +658,24 @@ def register(app, q, cmd):
         elevated roles, so signed-in is the right floor here (mirrors the other read endpoints)."""
         from auth.deps import require_user
         return require_user(request)
+
+    def _can_manage(request):
+        """Non-raising counterpart of _require_manage_integrations (SEC-008b) — True when the caller
+        may manage integrations. Used to decide whether a READER is allowed to see write-capability
+        secrets (the webhook token+signing secret). Mirrors the manage gate's legacy-global fallback:
+        an unscoped session (no active workspace) keeps the pre-isolation behavior."""
+        try:
+            from auth.deps import require_user
+            ctx = require_user(request)
+        except Exception:
+            return False
+        if not ctx.get("workspace_id"):
+            return True                           # unscoped: legacy global behavior
+        try:
+            from iam import authz as _authz
+            return "integrations.manage" in _authz.effective_for_ctx(ctx)
+        except Exception:
+            return False
 
     def _safe_id(i):
         return isinstance(i, str) and 0 < len(i) <= 64 and i.replace("-", "").replace("_", "").isalnum()
@@ -760,7 +817,8 @@ def register(app, q, cmd):
     def webhook_get(slug: str, request: Request):
         _require_view(request)
         conn = _connection_for(slug)
-        wh = _jload(conn.get("webhook"), {}) if conn else {}
+        # SEC-009: token+secret are stored encrypted at rest — decrypt for in-request use.
+        wh = _dec_webhook(_jload(conn.get("webhook"), {})) if conn else {}
         deliveries, stats = [], {"total": 0, "delivered": 0, "rejected": 0, "records": 0}
         if conn:
             try:
@@ -777,10 +835,15 @@ def register(app, q, cmd):
                 print("webhook_get failed:", e)
         enabled = bool(wh.get("enabled"))
         token = wh.get("token")
+        # SEC-008b: the receiver URL embeds the unguessable ingest token and the raw HMAC signing
+        # secret are WRITE capabilities (they let a holder POST events into integration_raw). Only a
+        # manage-capable caller may see them; a plain viewer gets delivery stats + has_secret only.
+        can_manage = _can_manage(request)
         return {"slug": slug, "enabled": enabled, "connected": bool(conn),
-                "url": _webhook_url(slug, token) if (enabled and token) else None,
+                "url": (_webhook_url(slug, token) if (enabled and token) else None) if can_manage else None,
                 "has_secret": bool(wh.get("secret")),
-                "secret": wh.get("secret") if enabled else None,      # shown so the user can configure the sender
+                "secret": (wh.get("secret") if enabled else None) if can_manage else None,  # shown so the user can configure the sender
+                "can_manage": can_manage,
                 "stream": wh.get("stream") or "webhook",
                 "created_at": wh.get("created_at"),
                 "deliveries": deliveries, "stats": stats}
@@ -792,7 +855,8 @@ def register(app, q, cmd):
         conn = _connection_for(slug)
         if not conn:
             return {"ok": False, "error": "connect the integration first", "slug": slug}
-        wh = _jload(conn.get("webhook"), {}) or {}
+        # SEC-009: decrypt the stored token/secret for in-memory use; re-encrypt before persisting.
+        wh = _dec_webhook(_jload(conn.get("webhook"), {})) or {}
         action = (body.action or "enable").lower()
         if action == "disable":
             wh["enabled"] = False
@@ -806,7 +870,7 @@ def register(app, q, cmd):
             wh["workspace_id"] = _active_wsid()
             wh.setdefault("created_at", _now())
         cmd("UPDATE connections SET webhook = :w, updated_at = :u WHERE id = :id",
-            {"w": json.dumps(wh), "u": _now(), "id": conn["id"]})
+            {"w": json.dumps(_enc_webhook(wh)), "u": _now(), "id": conn["id"]})
         _act("integration.webhook_" + ("disabled" if action == "disable" else "configured"),
              title=f"{'Disabled' if action == 'disable' else 'Configured'} {_slug_label(slug)} webhook",
              category="integration", target_type="integration", target_id=slug, target_label=_slug_label(slug))
@@ -822,7 +886,7 @@ def register(app, q, cmd):
         ctx = _require_manage_integrations(request)
         _rl(ctx, "webhook")
         conn = _connection_for(slug)
-        wh = _jload(conn.get("webhook"), {}) if conn else {}
+        wh = _dec_webhook(_jload(conn.get("webhook"), {})) if conn else {}
         if not (conn and wh.get("enabled") and wh.get("token")):
             return {"ok": False, "error": "enable the webhook first"}
         sample = {"id": f"test-{uuid.uuid4().hex[:8]}", "_test": True, "message": "Atmos webhook test event", "at": _now()}
@@ -872,17 +936,27 @@ def register(app, q, cmd):
     # ── the UNAUTHENTICATED inbound receiver (token-gated; workspace resolved from the token) ──
     @app.post("/api/webhooks/ingest/{slug}/{token}")
     async def webhook_receiver(slug: str, token: str, request: Request):
+        # SEC-030: the token gate is not an abuse control — rate-limit the unauthenticated receiver
+        # per source-IP + slug BEFORE the DB scan, so slug-enumeration/flood spam is cheap to reject.
+        try:
+            _ip = request.client.host if request.client else "?"
+        except Exception:
+            _ip = "?"
+        _rl_check(f"webhook:{slug}:{_ip}", _WEBHOOK_RL_LIMIT, _WEBHOOK_RL_WINDOW)
         raw = await request.body()
         if len(raw) > _WEBHOOK_MAX_BODY:
             raise HTTPException(status_code=413, detail="payload too large")
-        # find the connection whose ENABLED webhook token matches (token is the unguessable gate)
+        # find the connection whose ENABLED webhook token matches (token is the unguessable gate).
+        # SEC-009: the stored token/secret are encrypted at rest — decrypt before comparing/HMAC.
         conn, wh = None, None
         for c in (q("SELECT id, webhook FROM connections WHERE integration_slug = :s", {"s": slug}) or []):
-            w = _jload(c.get("webhook"), {}) or {}
+            w = _dec_webhook(_jload(c.get("webhook"), {})) or {}
             if w.get("enabled") and w.get("token") and hmac.compare_digest(str(w.get("token")), str(token)):
                 conn, wh = c, w; break
         if not conn:
             raise HTTPException(status_code=404, detail="webhook not found")
+        # per-connection throttle bounds the accepted deliveries that feed the brain pipeline
+        _rl_check(f"webhook:conn:{conn['id']}", _WEBHOOK_RL_LIMIT, _WEBHOOK_RL_WINDOW)
         # optional HMAC verification (X-Atmos-Signature / X-Hub-Signature-256: sha256=<hex>)
         secret = wh.get("secret")
         sig = (request.headers.get("x-atmos-signature") or request.headers.get("x-hub-signature-256") or "").strip()

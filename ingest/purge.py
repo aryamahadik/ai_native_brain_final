@@ -68,8 +68,41 @@ def _del_in(qfn, cmdfn, table, field, ids):
     return total
 
 
-def purge_integration(slug):
-    """Delete `slug`'s data from both DBs, keep the connection, reset cursors."""
+def _resolve_connection_id(slug, connection_id):
+    """The connection row id to reset, SCOPED to the active workspace (SEC / P4 cross-tenant fix).
+
+    The `connections` table is GLOBAL and holds one row PER workspace for a slug, so an unscoped
+    `WHERE integration_slug = :s LIMIT 1` could reset ANOTHER tenant's cursors/totals. Resolution,
+    fail-closed and mirroring api_routes._connection_for:
+      • a caller-scoped `connection_id` (already resolved for the active workspace) wins outright;
+      • else prefer the row owned by the active workspace, then a LEGACY-GLOBAL (no workspace_id) row;
+      • when there is NO active workspace (AUTH disabled / legacy global) keep the old first-row pick.
+    """
+    if connection_id:
+        return connection_id
+    try:
+        from auth import context as _ctx
+        wid = _ctx.active_workspace_id()
+    except Exception:
+        wid = None
+    rows = db.q("SELECT id, workspace_id FROM connections WHERE integration_slug = :s", {"s": slug})
+    if not rows:
+        return None
+    if wid is None:
+        return rows[0].get("id")
+    owned = [r for r in rows if r.get("workspace_id") == wid]
+    if owned:
+        return owned[0].get("id")
+    legacy = [r for r in rows if not r.get("workspace_id")]
+    return legacy[0].get("id") if legacy else None
+
+
+def purge_integration(slug, connection_id=None):
+    """Delete `slug`'s data from both DBs, keep the connection, reset cursors.
+
+    `connection_id`, when provided, is the caller-scoped connection row (resolved for the active
+    workspace) whose cursors/totals to reset — pass it to avoid re-resolving; omitted, the reset is
+    scoped to the active workspace here (never an arbitrary tenant's row)."""
     report = {"slug": slug, "atmos": {}, "atmos_kg": {}, "cursors_reset": 0, "connection_kept": False}
 
     # ── atmos_kg (KG / read DB) — derived first, scoped by the slug's signals ────────────
@@ -104,9 +137,10 @@ def purge_integration(slug):
     at["signal_dedup_index"] = _del(db.q, db.cmd, "signal_dedup_index", "integration = :s", {"s": slug})
 
     # ── keep the connection, reset its cursors so the next Sync re-pulls everything ──────
-    conn = db.q("SELECT id FROM connections WHERE integration_slug = :s LIMIT 1", {"s": slug})
-    if conn:
-        cid = conn[0]["id"]
+    #    Scope the reset to the CALLER'S workspace connection row (P4): resetting the LIMIT-1
+    #    winner could zero another tenant's cursors/last_sync state.
+    cid = _resolve_connection_id(slug, connection_id)
+    if cid:
         report["connection_kept"] = True
         report["cursors_reset"] = _count(db.q, "connection_streams", "connection_id = :c", {"c": cid})
         try:

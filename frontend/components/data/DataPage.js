@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { getDataFacets, getDataRows, getGraph, getGraphNode, getScrapedData } from '@/lib/dataApi';
+import { safeHref } from '@/lib/safeHref';
 import DataSubnav from './DataSubnav';
 import DataBrandLogo from './DataBrandLogo';
 import StewardAvatar from './StewardAvatar';
@@ -457,17 +458,16 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
 
           <div className={isGraphView ? 'data-viewbody--graph' : undefined}>
             {sectionTab === 'nodes' && view === 'graph' ? (
+              // embedDetail = the graph's OWN non-modal side panel (no modal Drawer scrim over the
+              // graph), so it stays un-blurred, clickable and draggable while a node is open.
               <DataGraphView
                 integrations={graphIntegrations}
                 nodeTypes={graphNodeTypes}
                 search={searchQ}
                 nodeIds={nodeIds}
                 corpusTotal={nodesTotal}
-                selectedId={selected}
-                onNodeSelect={openRow}
-                onBackgroundClick={closeDetail}
                 onStats={setGraphStats}
-                embedDetail={false}
+                embedDetail
               />
             ) : (
               <>
@@ -510,7 +510,9 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
         </div>
       </div>
 
-      {selected && (
+      {/* modal Drawer is for the TABLE view only — the graph view uses its own embedded side panel
+          (a modal scrim over the graph was blurring it + blocking clicks/drag). */}
+      {selected && !isGraphView && (
         <Drawer
           open
           onClose={closeDetail}
@@ -698,7 +700,7 @@ function ScrapedDrawerBody({ item }) {
       {item._url && (
         <div className="field">
           <span className="label">Link</span>
-          <a className="tres" href={item._url} target="_blank" rel="noreferrer noopener">
+          <a className="tres" href={safeHref(item._url)} target="_blank" rel="noreferrer noopener">
             <Icon name="globe" size={13} />
             <span className="mono" style={{ fontSize: 'var(--t-xs)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item._url}</span>
             <span className="tres__d">open</span>

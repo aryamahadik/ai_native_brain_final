@@ -7,15 +7,15 @@
   width: 100%;
 }
 
-/* ── Graph canvas — framed like the reference graph-card ── */
+/* ── Graph canvas — same flat receipt frame as every other tool-output box in
+   chat (.ro/.card: hairline border, small radius, plain surface) so it reads
+   as part of the answer, not a separate decorated widget. No grid texture. */
 .iviz-graph-canvas {
   width: 100%;
   border: 1px solid var(--hairline);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-sm);
   overflow: hidden;
-  background: var(--canvas);
-  background-image: radial-gradient(color-mix(in srgb, var(--ink) 4%, transparent) 1px, transparent 1px);
-  background-size: 22px 22px;
+  background: var(--over);
   transition: opacity var(--dur-3) var(--ease-out);
 }
 

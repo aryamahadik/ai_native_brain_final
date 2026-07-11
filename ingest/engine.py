@@ -118,14 +118,44 @@ def _decrypt_creds(creds):
     return out
 
 
-def _load_integration_auth(slug):
-    """(integrations-row, credentials-dict) for `slug`. creds come from connections.auth_config
-    and are DECRYPTED here for use (encrypted at rest by the /connect endpoint, SEC-009)."""
+def _resolve_connection(slug, connection_id=None):
+    """Resolve the ONE connection row to sync, SCOPED to the caller's workspace (P4: cross-tenant
+    isolation). A `connection_id` — threaded from the workspace-scoped API route — pins the EXACT
+    caller-owned row. Without one, fall back to the active-workspace-owned row (then a legacy-global
+    row whose `workspace_id` is NULL/absent, for pre-isolation connections) — NEVER an arbitrary
+    cross-tenant row picked by `integration_slug LIMIT 1` (which would load another tenant's stored
+    credential and pull their private 3rd-party data into the caller's KG). Mirrors the API route's
+    `_connection_for` scoping."""
+    if connection_id:
+        rows = db.q("SELECT FROM connections WHERE id = :cid LIMIT 1", {"cid": connection_id})
+        return rows[0] if rows else None
+    rows = db.q("SELECT FROM connections WHERE integration_slug = :s", {"s": slug})
+    if not rows:
+        return None
+    try:
+        from auth import context as _ctx
+        wid = _ctx.active_workspace_id()
+    except Exception:
+        wid = None
+    if wid is None:
+        return rows[0]
+    owned = [r for r in rows if r.get("workspace_id") == wid]
+    if owned:
+        return owned[0]
+    legacy = [r for r in rows if not r.get("workspace_id")]
+    return legacy[0] if legacy else None
+
+
+def _load_integration_auth(slug, conn=None):
+    """(integrations-row, credentials-dict) for `slug`. creds come from the WORKSPACE-SCOPED
+    connection row's auth_config (resolved via `_resolve_connection` when not passed in) and are
+    DECRYPTED here for use (encrypted at rest by the /connect endpoint, SEC-009)."""
     integ = db.q("SELECT auth_type, api_base_url, pagination FROM integrations WHERE slug = :s LIMIT 1",
                  {"s": slug})
     integ = integ[0] if integ else {}
-    conn = db.q("SELECT auth_config FROM connections WHERE integration_slug = :s LIMIT 1", {"s": slug})
-    creds = _jload(conn[0].get("auth_config"), {}) if conn else {}
+    if conn is None:
+        conn = _resolve_connection(slug)
+    creds = _jload(conn.get("auth_config"), {}) if conn else {}
     return integ, _decrypt_creds(creds or {})
 
 
@@ -144,13 +174,14 @@ def _ensure_source_snapshot(slug):
            {"s": slug})
 
 
-def _fetch_records(slug, stream, meta, since_cursor):
+def _fetch_records(slug, stream, meta, since_cursor, conn=None):
     """Return (records, source). A REAL connection (has credentials) is authoritative: the live
     API result is used even when empty (0 rows = the stream is genuinely empty) and a fetch error
     propagates so the stream is marked errored — we NEVER inject the seed snapshot into a real
     connection. Only a credential-less DEMO connection uses the immutable integration_source seed.
-    `source` ∈ {'live','snapshot'}."""
-    integ, creds = _load_integration_auth(slug)
+    `source` ∈ {'live','snapshot'}. `conn` is the workspace-scoped connection row (its auth_config
+    is used) so the credential can never come from another tenant's row (P4)."""
+    integ, creds = _load_integration_auth(slug, conn)
     if lf.has_credentials(creds):
         # buffered so a mid-stream failure can't leave a partial load; exceptions propagate to
         # the engine (→ records=0 + error on that stream), never a silent seed fallback.
@@ -159,13 +190,16 @@ def _fetch_records(slug, stream, meta, since_cursor):
     return list(lf.fetch_from_snapshot(slug, stream, since_cursor)), "snapshot"
 
 
-def sync_connection(slug, dry_run=True, limit_per_stream=None):
+def sync_connection(slug, dry_run=True, limit_per_stream=None, connection_id=None):
     """Sync all enabled streams of `slug`'s connection. dry_run re-projects stored data and
-    reports; live fetches + upserts. Returns a run summary (also written to sync_runs)."""
-    conn = db.q("SELECT FROM connections WHERE integration_slug = :s LIMIT 1", {"s": slug})
+    reports; live fetches + upserts. Returns a run summary (also written to sync_runs).
+
+    `connection_id` (threaded from the workspace-scoped API route) pins the EXACT caller-owned
+    connection; without it the row is resolved scoped to the ACTIVE workspace — never an arbitrary
+    cross-tenant row picked by `integration_slug LIMIT 1` (P4 isolation)."""
+    conn = _resolve_connection(slug, connection_id)
     if not conn:
         return {"ok": False, "error": "no connection", "slug": slug}
-    conn = conn[0]
     cid = conn["id"]
     meta = _stream_meta(slug)
     run_id = str(uuid.uuid4())
@@ -209,7 +243,7 @@ def sync_connection(slug, dry_run=True, limit_per_stream=None):
             else:
                 # live path: fetch → project (selected fields) → upsert by external_id
                 n, last_cur = 0, s.get("last_cursor_value")
-                records, source = _fetch_records(slug, st, m, s.get("last_cursor_value"))
+                records, source = _fetch_records(slug, st, m, s.get("last_cursor_value"), conn)
                 for rec in records:
                     proj = pj.project(rec, selected, keep_always=keep)
                     env = build_envelope(proj, slug, st, cid, m, run_id)

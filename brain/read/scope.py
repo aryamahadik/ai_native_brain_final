@@ -30,8 +30,12 @@ _HYP_CACHE_DIR = os.path.expanduser(os.environ.get("READ_HYP_CACHE_DIR", "~/.cac
 
 def _hyp_cache_key(query, sig, model, k):
     """Stable signature: same query + same KG state (sig) → same key → same cached hypotheses.
-    Adding data changes the KG counts → new key → fresh hypotheses ('same until new data')."""
-    basis = f"{(query or '').strip().lower()}|{sig}|{model}|{k}"
+    Adding data changes the KG counts → new key → fresh hypotheses ('same until new data').
+    The workspace KG db is part of the basis so two workspaces that coincidentally share the
+    same query text AND the same (nodes,edges,signals) counts never read each other's cache
+    (cross-tenant isolation — the cached VALUE is seeded from this workspace's topic/anchor labels)."""
+    db = os.environ.get("BRAIN_DB", "atmos_kg")
+    basis = f"{db}|{(query or '').strip().lower()}|{sig}|{model}|{k}"
     return hashlib.sha256(basis.encode()).hexdigest()[:24]
 
 

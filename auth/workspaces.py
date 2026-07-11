@@ -11,6 +11,7 @@ delete  → owner-only; drop both workspace DBs and the membership/workspace row
 Reuses brain/clone_db.py::clone_schema (the existing blank-schema cloner) and the ArcadeDB
 server-admin helpers in auth/db.py.
 """
+import os
 import re
 
 from brain import clone_db
@@ -20,6 +21,13 @@ from . import store
 
 GLOBAL_DB = db.GLOBAL_DB         # atmos
 GLOBAL_KG_DB = db.GLOBAL_KG_DB   # atmos_kg
+
+# Hard absolute ceiling on the number of workspaces a single account may OWN, enforced
+# UNCONDITIONALLY here — independent of the billing plan check in the route, which is bypassed
+# entirely when BILLING_ENABLED=0. Defense-in-depth (F091) against a create-loop that spams
+# ArcadeDB CREATE DATABASE + full schema clones. Sits well above every finite plan (max 3) so it
+# never blocks legitimate use; tune via env for a rare account that genuinely needs more.
+MAX_OWNED_WORKSPACES = int(os.environ.get("AUTH_MAX_OWNED_WORKSPACES", "100") or "100")
 
 # Integration CONFIG types are shared across every workspace (read from the global atmos), so the
 # workspace DB keeps these blank. Listed here for documentation + the post-clone index assertion.
@@ -71,11 +79,22 @@ def _assert_no_signal_clean_index(db_name):
         print(f"[workspaces] signal_clean index check skipped: {e}")
 
 
+def _count_owned_workspaces(user_id):
+    """How many workspaces this account already OWNS (the DDL-provisioning unit)."""
+    rows = db.aq("SELECT count(*) as c FROM workspaces WHERE owner_id = :u", {"u": user_id})
+    return int((rows[0] or {}).get("c", 0)) if rows else 0
+
+
 def create_workspace(user_id, name, logo=None):
     """Provision a brand-new, isolated, blank workspace owned by user_id."""
     name = (name or "").strip()
     if not name:
         raise ValueError("Workspace name is required.")
+    # F091: hard per-account cap, enforced even when billing is disabled — a create-loop can't
+    # spam CREATE DATABASE + schema clones past this ceiling. Fail CLOSED: if the owned-count
+    # can't be read the query raises and the create is denied (never silently uncapped).
+    if MAX_OWNED_WORKSPACES > 0 and _count_owned_workspaces(user_id) >= MAX_OWNED_WORKSPACES:
+        raise ValueError("You've reached the maximum number of workspaces for this account.")
     slug = _unique_slug(name)
     db_name = f"ws_{slug}"
     kg_db_name = f"ws_{slug}_kg"

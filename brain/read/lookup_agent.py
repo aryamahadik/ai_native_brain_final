@@ -800,6 +800,15 @@ def _outcome_answer(kg, query, em, scope, member_ids, source, intent, understand
     return res
 
 
+def _cache_db_tag():
+    """The active workspace KG db (BRAIN_DB) folded into a single safe path component. Per-thread
+    cache filenames are namespaced with it so two workspaces NEVER cross-read each other's cache
+    even if a thread id collides (SEC-F010: thread ids are client-mintable, so the filename must
+    carry the workspace). Matches the writers in investigate_all.py / chat_lookup.py exactly."""
+    import os
+    return re.sub(r"[^A-Za-z0-9_-]", "_", os.environ.get("BRAIN_DB") or "atmos_kg")[:80] or "atmos_kg"
+
+
 def _prior_inv_events():
     """The scoped event records the LAST investigation in THIS thread measured (written to a
     per-thread cache by the runner, keyed on READ_THREAD_ID). The 'memory' a follow-up like 'what
@@ -810,7 +819,9 @@ def _prior_inv_events():
     if not tid:
         return []
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(tid))[:80]
-    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{safe}.json")
+    # Read ONLY the workspace-namespaced file the runner writes (never the legacy flat name a
+    # different workspace could have written under the same colliding thread id).
+    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{_cache_db_tag()}__{safe}.json")
     try:
         with open(path, "r", encoding="utf-8") as fh:
             return (json.load(fh) or {}).get("records") or []
@@ -820,14 +831,15 @@ def _prior_inv_events():
 
 def _cache_path(kind):
     """Path of a per-thread event cache (kind='inv' = last investigation's scoped events;
-    kind='lookup' = last data-lookup's result rows). Keyed on READ_THREAD_ID so memory is
-    per chat thread. Returns None if no thread id (then there is simply no memory to recall)."""
+    kind='lookup' = last data-lookup's result rows). Keyed on READ_THREAD_ID AND the active
+    workspace db so memory is per chat thread AND per workspace (thread ids are client-mintable —
+    the db tag is what actually isolates tenants). Returns None if no thread id."""
     import os
     tid = os.environ.get("READ_THREAD_ID")
     if not tid:
         return None
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(tid))[:80]
-    return os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"{kind}_events_{safe}.json")
+    return os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"{kind}_events_{_cache_db_tag()}__{safe}.json")
 
 
 def _write_lookup_cache(records, query, intent=None, scope=None):
@@ -843,11 +855,18 @@ def _write_lookup_cache(records, query, intent=None, scope=None):
              "name": r.get("name") or r.get("label"), "outcome": r.get("outcome") or (intent or ""),
              "version": r.get("version"), "actor": r.get("actor"),
              "time": r.get("time") or r.get("timestamp")} for r in records]
+    blob = json.dumps({"query": query, "intent": intent, "scope": scope, "records": rows[:1000]},
+                      default=str)
+    # Primary write = the workspace-namespaced path (what our db-aware readers resolve). Also write
+    # the legacy FLAT name (`lookup_events_<tid>.json`) for the cross-file readers not yet db-aware
+    # (server._thread_has_data_cache / memory.datalookup) — same dual-write the other writers do.
+    safe_tid = re.sub(r"[^A-Za-z0-9_-]", "_", str(os.environ.get("READ_THREAD_ID")))[:80]
+    legacy = os.path.join(os.path.dirname(path), f"lookup_events_{safe_tid}.json")
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"query": query, "intent": intent, "scope": scope, "records": rows[:1000]},
-                      fh, default=str)
+        for p in (path, legacy):
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(blob)
     except Exception:
         pass
 

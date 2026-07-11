@@ -133,8 +133,11 @@ def run_all():
             state["counts"] = _counts()
             _flush(state)
             print(f"[run_all] {sid} done: {json.dumps(stats, default=str)}", flush=True)
-    except Exception as e:
-        state["error"] = f"{type(e).__name__}: {e}"
+    except Exception:
+        # Do NOT surface the raw exception (ArcadeDB errors embed the offending
+        # SQL template + internal DB detail) to clients via /api/brain/status.
+        # Persist a generic message; the full traceback is logged server-side below.
+        state["error"] = f"Stage {state['current']} failed — see server logs"
         if state["current"] and state["current"] in by_id:
             by_id[state["current"]]["status"] = "failed"
         state["running"] = False

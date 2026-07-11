@@ -5,6 +5,7 @@
    Not linked in the product nav; this page is the build + verify surface. */
 
 import React, { useState, useEffect } from 'react';
+import { notFound } from 'next/navigation';
 import ReportView from '@/components/report/ReportView';
 import InvestigationFlow from '@/components/InvestigationFlow';
 import { buildEvidenceCitations } from '@/lib/parseCaseFile';
@@ -44,6 +45,14 @@ class Boundary extends React.Component {
 }
 
 export default function ReportPreviewPage() {
+  // Dev/verify-only harness: never expose this build+verify surface in a
+  // production bundle. `process.env.NODE_ENV` is statically inlined at build
+  // time, so in a production build this short-circuits to a 404 before any
+  // renderer/fixture loads; in dev it renders normally.
+  if (process.env.NODE_ENV === 'production') {
+    notFound();
+  }
+
   // `?lead=0` previews the CHAT mode (leadWithProse=false): the redundant prose
   // verdict/TL;DR sections are suppressed, the report leads with the template.
   // Read the param AFTER mount (in an effect) so SSR + first client render agree

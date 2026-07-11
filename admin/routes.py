@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from auth import deps as auth_deps, store as auth_store, security as auth_sec
+from auth import deps as auth_deps, store as auth_store, security as auth_sec, email as auth_email
 from billing import plans as plans_mod
 from security.ratelimit import rate_limit
 from . import deps, store, metrics, audit, roles as admin_roles
@@ -270,18 +270,28 @@ def revoke_sessions(user_id: str, request: Request,
 @router.post("/api/admin/users/{user_id}/reset-link")
 def reset_link(user_id: str, request: Request,
                admin=Depends(deps.require_perm("manage_sessions")), _rl=_ADMIN_MUTATE_RL):
-    if not auth_store.get_user_by_id(user_id):
+    u = auth_store.get_user_by_id(user_id)
+    if not u:
         return _err(404, "User not found")
     g = _guard_target_admin(admin, user_id, action="reset the password of")
     if g: return g
-    link = store.issue_reset_link(user_id)
+    # SEC-017 / F097: DELIVER the single-use reset link to the USER's own email — never hand the raw
+    # token back to the admin. Returning it made this a silent account-takeover primitive: any
+    # manage_sessions admin (support/admin roles) could consume the token themselves and log in AS a
+    # non-admin victim, with nothing delivered to the real owner. Now the token goes to the account
+    # owner (who sees an unexpected reset email), mirroring the /api/auth/forgot flow. The raw link is
+    # surfaced in the API response ONLY in dev (no SMTP, non-production) via dev_links_enabled(), which
+    # FAILS CLOSED in production so a prod build can never leak a token to the admin. SEC-026: any dev
+    # surface uses the URL FRAGMENT (#…), not the query string (kept out of Referer / history / logs).
+    token = auth_store.create_reset_token(user_id)
+    delivered, _ = auth_email.send_password_reset(u.get("email"), token)
     _audit(admin, request, "user.reset_link", target_type="user", target_id=user_id,
            target_label=_target_label(user_id), title="Issued a password-reset link")
-    # SEC-017: the raw reset token is returned ONLY in the JSON body of this authenticated, audited,
-    # permission-gated, rate-limited admin call (it is never logged or placed in a server-side URL the
-    # browser navigates). The token itself is single-use + time-boxed by auth.store.create_reset_token.
-    # `sensitive` flags the field so callers/clients treat it as a secret (don't persist/echo).
-    return {"ok": True, "reset_link": link, "sensitive": True}
+    out = {"ok": True, "delivered": bool(delivered)}
+    if not delivered and auth_email.dev_links_enabled():
+        out["reset_link"] = f"{auth_email.APP_URL}/#reset_token={token}"
+        out["sensitive"] = True
+    return out
 
 
 # ── plan / discounts / limits ────────────────────────────────────────────────

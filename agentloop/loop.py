@@ -351,12 +351,16 @@ def _exec(name, args, trace):
     ('__result__', result_string). Mirrors webtool/agent.py::_exec_tool but registry-driven."""
     h = registry.handler(name)
     if h is None:
-        yield ("__result__", f"Unknown tool {name!r}. Available: {registry.names()}.")
+        # Don't expose the full internal tool inventory back into model/user context (F111).
+        yield ("__result__", f"Unknown or unavailable tool {name!r}.")
         return
     try:
         yield from h(args, trace)
     except Exception as e:                                       # noqa: BLE001 — a tool error must not crash the loop
-        yield ("__result__", f"{name} failed: {type(e).__name__}: {str(e)[:160]}")
+        # Log the full exception SERVER-SIDE only; return a generic message so raw exception text
+        # (internal paths, DB/SQL fragments, connection details) never leaks into model/user context (F111).
+        print(f"[agentloop] tool {name!r} failed: {type(e).__name__}: {e}", flush=True)
+        yield ("__result__", f"{name} failed — the tool could not complete.")
 
 
 # ── the loop (structure lifted from webtool/agent.py::_run_single) ─────────────────────────────
@@ -506,6 +510,10 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 yield {"type": "reasoning", "delta": streamed}
             results = []
             for _ci, c in enumerate(calls):
+                # STOP between tool executions (F110): a cancel must halt the in-flight batch BEFORE the
+                # next (possibly side-effecting) tool runs — otherwise queued calls still fire post-STOP.
+                if _stop():
+                    return
                 _sid = f"{_turn}_{_ci}"                 # stable per-CALL id → its start+complete steps pair,
                 #                                          and DISTINCT calls never collapse onto one timeline row
                 _args = _parse_args(c["arguments"])
@@ -610,12 +618,26 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
             sc = _salvage_leaked(leaked)
             if sc:
                 for c in sc:
-                    res = ""
-                    for ev in _exec(c["name"], _parse_args(c["arguments"]), trace):
-                        if isinstance(ev, tuple) and ev[0] == "__result__":
-                            res = ev[1]
-                        else:
-                            yield ev
+                    # Route synthesis-round salvaged calls through the SAME stuck/cycle guard as the main
+                    # path (F109) — a model that leaks the same call each synthesis round must NOT re-run
+                    # the tool unbounded; no execution path may skip the loop guard.
+                    sig = _call_sig(c["name"], c["arguments"])
+                    seen_calls[sig] = seen_calls.get(sig, 0) + 1
+                    _cyc = _is_cycling(call_history, sig)
+                    call_history.append(sig)
+                    if len(call_history) > 24:
+                        call_history = call_history[-24:]
+                    if seen_calls[sig] > STUCK_LIMIT or _cyc:
+                        res = ("[LOOP GUARD] You are repeating a pattern of tool calls — the results will "
+                               "not change. Do NOT repeat it. Write your final answer now using what you "
+                               "already gathered.")
+                    else:
+                        res = ""
+                        for ev in _exec(c["name"], _parse_args(c["arguments"]), trace):
+                            if isinstance(ev, tuple) and ev[0] == "__result__":
+                                res = ev[1]
+                            else:
+                                yield ev
                     record([c], [res])
                 nudge(_SYNTH_NUDGE)
                 continue

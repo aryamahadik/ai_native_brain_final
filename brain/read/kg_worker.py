@@ -440,12 +440,20 @@ def _make_app():
             return {"ok": True, "result": result, "steps": steps, "receipt": receipt,
                     "data": data, "error": None}
         except Exception as e:                # a tool error must return cleanly, never 500 the loop
+            # Log the FULL exception (which may embed the offending SQL + internal table/column names via
+            # brain.arcade.ArcadeError) to the worker's SERVER-SIDE log ONLY. Never echo it in the response
+            # body: tools_kg relays `result`/`error` into the agent loop and it can surface in the user's
+            # chat timeline, disclosing internal schema + SQL fragments (SEC F117).
+            print(f"[kg_worker] tool {name!r} failed: {type(e).__name__}: {e}", flush=True)
             # ALWAYS surface a visible step for the FAILED attempt so a crashing tool isn't INVISIBLE in
-            # the timeline (the user couldn't see kg_who_is being tried when it 500'd on the SQL bug).
-            return {"ok": False, "result": f"{name} failed: {type(e).__name__}: {str(e)[:200]}",
+            # the timeline (the user couldn't see kg_who_is being tried when it 500'd on the SQL bug) — but
+            # keep the user-facing text GENERIC (only the exception class, never its message/SQL).
+            return {"ok": False,
+                    "result": f"the {name} lookup failed and returned no data — report the failure, "
+                              f"do not cite or invent a number.",
                     "steps": [{"kind": "graph", "title": name, "state": "err",
                                "detail": f"error: {type(e).__name__}"}],
-                    "receipt": None, "data": None, "error": str(e)[:300]}
+                    "receipt": None, "data": None, "error": type(e).__name__}
 
     # ── /embed — batch text → L2-normalized EmbeddingGemma vectors (same 768-d space as the KG).
     # Reused by the codebase semantic index (brain/code/index.py) so the chat server (.venv, no torch)

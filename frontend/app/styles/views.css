@@ -1654,7 +1654,7 @@
 .cal-sugg-row.sel .cal-sugg-time{font-weight:600;}
 .cal-sugg-reason{font-size:11px;color:var(--ink-4);}
 
-.cal-sched-footer{display:flex;align-items:center;gap:8px;margin-top:16px;padding:12px 0 4px;border-top:1px solid var(--hairline);position:sticky;bottom:0;background:var(--parchment);}
+.cal-sched-footer{display:flex;align-items:center;gap:8px;margin-top:16px;padding:12px 0;border-top:1px solid var(--hairline);position:sticky;bottom:0;background:var(--bg);}
 .cal-sched-footer-sp{flex:1;}
 .cal-btn-ghost{border:1px solid transparent;background:transparent;color:var(--ink-2);font-weight:600;font-size:var(--t-sm);padding:7px 14px;border-radius:var(--r-sm);}
 .cal-btn-ghost:hover{background:var(--pearl);}

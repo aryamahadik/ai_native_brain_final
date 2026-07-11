@@ -22,6 +22,41 @@ _ENABLED = os.environ.get("RATELIMIT_ENABLED", "1").strip() not in ("0", "false"
 _lock = threading.Lock()
 _hits = defaultdict(deque)  # key -> deque[timestamps]
 _MAX_KEYS = 50000  # backstop against unbounded growth
+_EVICT_TO = 40000  # after an overflow eviction, prune back down to this many keys
+_STALE_HORIZON = 3600  # a bucket untouched this long is expired for any real window (max in use ~300s)
+
+
+def _evict_locked(now):
+    """Bound `_hits` without resetting live throttles. Call under `_lock` on overflow.
+
+    A blanket `_hits.clear()` would let an attacker who floods distinct keys reset EVERY bucket
+    process-wide (the key namespace is attacker-controlled — login/forgot buckets are keyed by
+    client-supplied email + socket IP), neutralizing the brute-force and DoS limits. Instead evict
+    only keys that are safe to drop: empty or long-idle deques first, then — if still over cap —
+    evict the oldest keys from the FULLEST scope(s) only. Scope = the prefix before the first ':'
+    (login/forgot/investigate/scrape/brain_run/extract/...). A flood on one scope can therefore
+    never reset buckets belonging to an unrelated scope, and within a scope the oldest (idle) keys
+    go first so an actively-throttled bucket is retained. Eviction is never a total wipe.
+    """
+    stale_before = now - _STALE_HORIZON
+    # 1) self-prune empty deques and buckets whose newest event predates any real window.
+    for k in [k for k, dq in _hits.items() if not dq or dq[-1] < stale_before]:
+        del _hits[k]
+    if len(_hits) <= _MAX_KEYS:
+        return
+    # 2) hard memory backstop: evict oldest keys from the fullest scopes first, so the flooding
+    #    scope is bounded without disturbing other scopes' live throttles.
+    by_scope = defaultdict(list)
+    for k in _hits:
+        by_scope[k.split(":", 1)[0]].append(k)
+    need = len(_hits) - _EVICT_TO
+    for scope in sorted(by_scope, key=lambda s: len(by_scope[s]), reverse=True):
+        if need <= 0:
+            break
+        oldest = sorted(by_scope[scope], key=lambda k: _hits[k][-1])  # least-recently-active first
+        for k in oldest[:need]:
+            _hits.pop(k, None)
+            need -= 1
 
 
 def _client_key(request, scope):
@@ -54,7 +89,7 @@ def allowed(key, limit, window):
     cutoff = now - window
     with _lock:
         if len(_hits) > _MAX_KEYS:
-            _hits.clear()
+            _evict_locked(now)
         dq = _hits[key]
         while dq and dq[0] < cutoff:
             dq.popleft()

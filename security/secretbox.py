@@ -18,13 +18,33 @@ from pathlib import Path
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     _HAVE_CRYPTO = True
-except Exception:  # pragma: no cover
+except Exception:  # pragma: no cover - cryptography is a hard dep, but degrade in dev only
     AESGCM = None
     _HAVE_CRYPTO = False
 
 _PREFIX = "sb1:"
 _KEY_FILE = Path(__file__).resolve().parent.parent / ".atmos_secret_key"
 _key_cache = None
+
+
+class EncryptionUnavailable(Exception):
+    """Raised in production when at-rest encryption was required but no key/cipher is available,
+    so integration credentials are NEVER silently persisted as plaintext (SOC 2 encryption-at-rest
+    control). Mirrors livechat.crypto.EncryptionUnavailable."""
+
+
+def _is_production():
+    """True unless we're explicitly in a dev/test environment. Fails CLOSED (treat unknown as prod)
+    so the silent-plaintext fallback only ever happens when someone deliberately opts into dev.
+    Mirrors livechat.crypto._is_production; the dev escape hatch is ATMOS_ALLOW_PLAINTEXT."""
+    env = (os.environ.get("ENV") or os.environ.get("ATMOS_ENV")
+           or os.environ.get("ENVIRONMENT") or "").strip().lower()
+    if env in ("dev", "development", "local", "test", "testing", "ci"):
+        return False
+    # explicit dev escape hatch for the silent-plaintext fallback
+    if (os.environ.get("ATMOS_ALLOW_PLAINTEXT", "").strip() in ("1", "true", "yes")):
+        return False
+    return True
 
 
 def _pad(s):
@@ -78,21 +98,33 @@ def is_encrypted(value):
 
 
 def encrypt(plaintext):
-    """Encrypt a string. Returns the original if crypto is unavailable, or already-encrypted
-    values untouched (never double-wrap)."""
+    """Encrypt a string for at-rest storage. Already-encrypted values pass through untouched
+    (never double-wrap). If no key/cipher is available this FAILS CLOSED in production — it raises
+    EncryptionUnavailable rather than silently persisting a credential in plaintext (SEC-018).
+    Only a deliberate dev/test env (see _is_production) may fall back to plaintext."""
     if not isinstance(plaintext, str) or plaintext == "":
         return plaintext
     if is_encrypted(plaintext):
         return plaintext
     key = _load_key()
     if not key:
+        # A key was expected but is unavailable (cryptography missing, or FS unwritable). In prod
+        # this is a HARD error — we must not silently store a 3rd-party API credential as cleartext.
+        if _is_production():
+            raise EncryptionUnavailable(
+                "at-rest encryption key unavailable — refusing to store plaintext credential "
+                "(set ATMOS_SECRET_KEY and install cryptography, or ATMOS_ALLOW_PLAINTEXT=1 for dev)")
+        print("[secretbox] no key available — storing plaintext (dev only)")
         return plaintext
     try:
         nonce = secrets.token_bytes(12)
         ct = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
         return _PREFIX + base64.urlsafe_b64encode(nonce + ct).decode()
     except Exception as e:
-        print("[secretbox] encrypt failed — storing plaintext:", e)
+        # The cipher itself failed though a key resolved. Never downgrade to plaintext in prod.
+        if _is_production():
+            raise EncryptionUnavailable(f"at-rest encryption failed — refusing to store plaintext: {e}")
+        print("[secretbox] encrypt failed — storing plaintext (dev only):", e)
         return plaintext
 
 
@@ -108,7 +140,11 @@ def decrypt(value):
         nonce, ct = blob[:12], blob[12:]
         return AESGCM(key).decrypt(nonce, ct, None).decode("utf-8")
     except Exception as e:
-        print("[secretbox] decrypt failed:", e)
+        # A genuinely-encrypted (sb1:) value could not be decrypted — almost always a lost/rotated
+        # key (InvalidTag). Do NOT silently return the ciphertext (would leak the envelope) nor
+        # quietly blank it; log LOUD so an operator catches the credential-blanking (SEC-128).
+        print("[secretbox] WARNING: decrypt FAILED for an sb1: value — the at-rest key may be "
+              "lost/rotated; the stored credential is unreadable and reads as blank:", e)
         return ""
 
 

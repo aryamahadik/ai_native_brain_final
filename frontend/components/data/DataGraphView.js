@@ -8,7 +8,7 @@ import { preloadLogo } from '@/lib/kgGraphLogos';
 import { drawKgNode, kgNodeRadius, shouldDrawKgLabel, resetLabelFrame } from '@/lib/kgGraphDraw';
 import { glyphSlugFor, glyphUrl, preloadGlyph, glyphTint, TYPE_GLYPH, SIGNAL_GLYPH } from '@/lib/kgGraphIcons';
 import DataBrandLogo from './DataBrandLogo';
-import { Icon, Select } from '@/components/atmos-ui';
+import { Icon, Select, useAtmos } from '@/components/atmos-ui';
 import './DataGraphView.css';
 
 // react-force-graph-2d touches window → loaded via forceGraphDynamic (client-only)
@@ -158,6 +158,15 @@ export default function DataGraphView({
   const onStatsRef = useRef(onStats);
   onStatsRef.current = onStats;
   const [dims, setDims] = useState({ w: 800, h: 600 });
+
+  // The whole app renders inside a CSS `zoom` on .app (app.css: .app{ zoom:var(--zoom) },
+  // value 1.0–1.25 by viewport width, page.js sets it from this same useAtmos().zoom).
+  // react-force-graph maps a click via canvas.getBoundingClientRect() (which IS scaled by the
+  // ancestor zoom) but samples its hit-buffer in the UN-zoomed logical px we feed as width/height
+  // → clicks land Z× off-origin and open a neighbouring node. We counter-zoom an inner wrapper by
+  // 1/Z so the canvas's NET zoom is 1 (rect == logical px again), and feed width/height × Z so it
+  // still fills the slot. On ≤1200px screens Z==1 → this is a no-op (byte-identical to before).
+  const { zoom = 1 } = useAtmos() || {};   // fallback so 1/zoom + dims*zoom can never be NaN
 
   // theme (reactive to the app-wide data-theme on <html>)
   const [themeName, setThemeName] = useState('dark');
@@ -339,11 +348,12 @@ export default function DataGraphView({
           </div>
         </div>
         {dims.w > 0 && (
+          <div className="graph-zoomfix" style={{ position: 'absolute', inset: 0, zoom: 1 / zoom }}>
           <ForceGraph2D
             ref={fgRef}
             graphData={data}
-            width={dims.w}
-            height={dims.h}
+            width={dims.w * zoom}
+            height={dims.h * zoom}
             backgroundColor={t.canvas}
             nodeRelSize={3}
             nodeVal={(n) => 0.35 + Math.sqrt(Math.min(n.degree || 1, 48)) * 0.12}
@@ -373,6 +383,16 @@ export default function DataGraphView({
             }}
             onNodeClick={openNode}
             onBackgroundClick={handleBgClick}
+            /* CLICK/HOVER hit-area = the DRAWN node radius (drawKgNode uses kgNodeRadius) + a hair for the
+               ring, NOT the tiny default nodeVal circle (clicks missed) and NOT an over-generous margin
+               (adjacent nodes are only ~4px apart, so a big margin makes hit-areas OVERLAP → clicking one
+               node opens a neighbour). Matching the visible node exactly = precise clicks, no overlap. */
+            nodePointerAreaPaint={(node, color, ctx) => {
+              ctx.fillStyle = color;
+              ctx.beginPath();
+              ctx.arc(node.x, node.y, kgNodeRadius(node) + 1, 0, 2 * Math.PI);
+              ctx.fill();
+            }}
             cooldownTicks={120}
             d3AlphaDecay={0.022}
             d3VelocityDecay={0.35}
@@ -389,6 +409,7 @@ export default function DataGraphView({
               drawKgNode(n, ctx, scale, t, neighbors, { labels });
             }}
           />
+          </div>
         )}
         {!loading && data.nodes.length === 0 && (
           <div className="data-graph-empty">

@@ -104,6 +104,9 @@ def iam_member(uid: str, ctx=Depends(deps.require_user)):
     wid = _wid(ctx)
     ws_row = astore.get_workspace_by_id(wid)
     is_owner = bool(ws_row and uid == ws_row.get("owner_id"))
+    # confine the lookup to the caller's own workspace: never leak a non-member's PII cross-tenant
+    if not is_owner and astore.get_membership(uid, wid) is None:
+        raise HTTPException(status_code=404, detail="That person isn't a member of this workspace.")
     seat = authz.member_seat(uid, wid)
     u = astore.get_user_by_id(uid) or {}
     assigned = authz.member_permission_set(uid, wid)   # what the owner configured (owner → all)
@@ -133,6 +136,12 @@ def iam_set_member_perms(uid: str, req: MemberPermsReq, ctx=Depends(deps.require
     if astore.get_membership(uid, wid) is None:
         raise HTTPException(status_code=404, detail="That person isn't a member of this workspace.")
     perms = sorted(authz.sanitize(req.permissions))
+    # anti-escalation: a delegate may only grant permissions it itself holds. effective_for_ctx returns
+    # the FULL set for the workspace owner + platform super-admin (so they stay unrestricted); a non-owner
+    # team.manage delegate is bounded to its own effective set — it can't hand out elevated rights it lacks.
+    over = set(perms) - authz.effective_for_ctx(ctx)
+    if over:
+        raise HTTPException(status_code=403, detail="You can only grant permissions you hold yourself.")
     astore.set_member_permissions(uid, wid, perms)
     return {"ok": True, "user_id": uid,
             "permissions": perms,

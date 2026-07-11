@@ -407,15 +407,18 @@ input,select,textarea{font-family:inherit;}
 .menu__item--on{ color:var(--text-strong); font-weight:500; }
 .menu__item-ck{ display:flex; flex:none; }
 .menu__item-ck svg{ color:var(--accent); }
-/* ticket-assignment match score column (people ranked best-match first) */
-.menu--scored{ min-width:288px; }
-.menu__item-score{ display:flex; align-items:center; gap:7px; flex:none; }
-.menu__item-score-bar{ width:30px; flex:none; background:var(--fill-2); }
-.menu__item-score-n{ font-family:var(--mono); font-size:11px; font-weight:600; letter-spacing:-.02em; color:var(--text-2); min-width:30px; text-align:right; }
+/* assignee fit-score column (people ranked best-fit first) — right-anchored so every row's /10 lines up */
+.menu--scored{ min-width:300px; }
+.menu__item-score{ display:flex; align-items:center; gap:8px; flex:none; margin-left:8px; }
+.menu__item-score-bar{ width:32px; height:4px; flex:none; background:var(--accent-weak); border-radius:99px; overflow:hidden; }
+.menu__item-score-n{ font-family:var(--mono); font-size:12px; font-weight:700; letter-spacing:-.03em; color:var(--text-2); min-width:40px; text-align:right; }
 .menu__item-score-pct{ font-size:8px; font-weight:500; opacity:.6; margin-left:1px; }
-.menu__item-score--hi  .bar__fill{ background:var(--success); } .menu__item-score--hi  .menu__item-score-n{ color:var(--success); }
-.menu__item-score--mid .bar__fill{ background:var(--accent);  } .menu__item-score--mid .menu__item-score-n{ color:var(--text); }
-.menu__item-score--lo  .bar__fill{ background:var(--text-3); } .menu__item-score--lo  .menu__item-score-n{ color:var(--text-3); }
+/* the FILL always uses the site accent (the colour the user picks in Appearance = var(--accent)),
+   over the --accent-weak track. Only the /10 number tints by band so the fit level still reads. */
+.menu__item-score .bar__fill{ background:var(--accent); }
+.menu__item-score--hi  .menu__item-score-n{ color:var(--success); }
+.menu__item-score--mid .menu__item-score-n{ color:var(--text); }
+.menu__item-score--lo  .menu__item-score-n{ color:var(--text-2); }
 
 /* calendar date picker — sharp-corner month grid, opens inside the due-date dropdown */
 .cal{ position:fixed; z-index:var(--z-drop); width:250px; background:var(--over); border:1px solid var(--hairline); border-radius:0; box-shadow:var(--shadow-pop); padding:10px; opacity:0; transform:translateY(-4px); animation:menu-in var(--d1) var(--ease) forwards; }

@@ -109,6 +109,10 @@
 .nxr .nhero--risk{ background:color-mix(in srgb, var(--danger) 6%, var(--bg-elev)); border-color:color-mix(in srgb, var(--danger) 26%, transparent); }
 .nxr .nrouted{ margin-bottom:14px; border:1px dashed var(--accent-line); background:color-mix(in srgb, var(--accent-weak) 45%, var(--bg)); border-radius:var(--r-xl); }
 
+/* meeting-status hero (Join/Transcript/Recording live inside ONE defined card) */
+.nxr .nmeet .pill-flag{ font-weight:600; }
+.nxr .nmeet .pill-flag .dot{ width:6px; height:6px; }
+
 .nxr__tags{ margin-bottom:14px; }
 .nxr__cta{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding-top:2px; }
 .nxr__hint{ font-size:var(--t-2xs); color:var(--text-3); margin-top:16px; padding-top:12px; border-top:1px solid var(--hairline); }

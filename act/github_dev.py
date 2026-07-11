@@ -41,9 +41,31 @@ _REPO_URL_RX = re.compile(r"github\.com[:/]+([^/]+)/([^/#?]+?)(?:\.git)?(?:/|$)"
 
 
 # ── credentials (the connected GitHub PAT, read once per call from global connections) ───────────
+def _scoped_github_connection(rows):
+    """Pick the github connection row for the CALLER'S ACTIVE workspace (P4/SEC-008 cross-tenant
+    isolation): prefer the active-workspace-owned row, then a legacy-global (NULL workspace_id) row for
+    pre-isolation shared connections — NEVER an arbitrary cross-tenant row (which would hand another
+    workspace's write-capable PAT to this workspace's branch-create / merge / repo-enumeration ops).
+    Mirrors ingest.engine._resolve_connection. When there is no active workspace (auth off / single-user
+    dev) the first row is returned, matching the prior behavior."""
+    try:
+        from auth import context as _ctx
+        wid = _ctx.active_workspace_id()
+    except Exception:
+        wid = None
+    if wid is None:
+        return rows[0]
+    owned = [r for r in rows if r.get("workspace_id") == wid]
+    if owned:
+        return owned[0]
+    legacy = [r for r in rows if not r.get("workspace_id")]
+    return legacy[0] if legacy else None
+
+
 def _token():
     """The connected GitHub PAT (decrypted), or '' when GitHub isn't connected. Prefers the canonical
-    ingest reader (handles at-rest encryption); falls back to a direct plaintext read."""
+    ingest reader (handles at-rest encryption + workspace scoping); falls back to a direct read that is
+    ALSO scoped to the active workspace (never an arbitrary cross-tenant credential)."""
     if _ingest_auth is not None:
         try:
             _integ, creds = _ingest_auth("github")
@@ -54,12 +76,15 @@ def _token():
             pass
     try:
         rows = arcade.query_on(GLOBAL_DB,
-            "SELECT auth_config FROM connections WHERE integration_slug = 'github' LIMIT 1")
+            "SELECT auth_config, workspace_id FROM connections WHERE integration_slug = 'github'")
     except Exception:
         return ""
     if not rows:
         return ""
-    ac = rows[0].get("auth_config")
+    conn = _scoped_github_connection(rows)
+    if not conn:
+        return ""
+    ac = conn.get("auth_config")
     if isinstance(ac, str):
         try:
             ac = json.loads(ac)

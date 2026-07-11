@@ -9,7 +9,7 @@ import { fmtTokens } from '@/lib/chatMeta';
 import { safeHref } from '@/lib/safeHref';
 import { extractFile, fileKind, shortFileName } from '@/lib/chatFiles';
 import { RjrTimeline, RjrDetails } from '@/components/Investigation';
-import { VizPanel } from '@/components/InvestigationViz';
+import { VizPanel, InvestigationViz } from '@/components/InvestigationViz';
 // atmos-ui — re-skin presentation onto the shared design system (Path A: data/logic UNCHANGED,
 // only markup + which components render). The whole view is scoped under `.atmos-ui` (see the root
 // <div> in ChatWorkspace), and discrete presentational surfaces (avatar, file badges, icon buttons,
@@ -880,9 +880,11 @@ function findViz(result, key) {
 }
 
 // Render the investigation answer with its charts: each [[CHART:xxx]] marker becomes the live
-// chart inline (via VizPanel — handles timeline/flow/graph/impact/hypotheses), and any chart the
-// model didn't place inline is appended after, so no diagram is lost. Adaptive to whatever the
-// investigation emits.
+// chart inline (via VizPanel — handles timeline/flow/graph/impact/hypotheses), styled as the
+// same flat `.ro` receipt used for every other tool-output box in chat (web results, bash output,
+// etc.) so it doesn't read as a separate "card" competing with the answer. Any chart the model
+// didn't place inline is consolidated into ONE tabbed InvestigationViz panel below (not one boxed
+// card per chart — that was the stacked-boxes clutter) so no diagram is lost.
 function AnswerWithCharts({ text, result, theme }) {
   const [selectedId, setSelectedId] = useState(null);
   const used = new Set();
@@ -890,10 +892,12 @@ function AnswerWithCharts({ text, result, theme }) {
     if (!viz) return null;
     used.add(viz.id || viz.type);
     return (
-      <div className="card card--fill" style={{ margin: '14px 0', padding: 14 }} key={key}>
-        {viz.title ? <div className="eyebrow" style={{ marginBottom: 8 }}>{viz.title}</div> : null}
-        <VizPanel viz={viz} selectedId={selectedId} onSelect={setSelectedId} />
-        {viz.reason ? <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 8 }}>{viz.reason}</div> : null}
+      <div className="ro" style={{ margin: '10px 0' }} key={key}>
+        {viz.title ? <div className="ro__h">{viz.title}</div> : null}
+        <div style={{ padding: 12 }}>
+          <VizPanel viz={viz} selectedId={selectedId} onSelect={setSelectedId} />
+        </div>
+        {viz.reason ? <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '0 12px 10px' }}>{viz.reason}</div> : null}
       </div>
     );
   };
@@ -903,10 +907,13 @@ function AnswerWithCharts({ text, result, theme }) {
     if (m) return chart(findViz(result, m[1]), `c${i}`);
     return seg.trim() ? <ChatMarkdown key={`t${i}`} text={seg} theme={theme} /> : null;
   });
-  const extras = (result?.visualizations || [])
-    .filter((v) => !used.has(v.id || v.type))
-    .map((v, i) => chart(v, `e${i}`));
-  return <div className="msg__answer">{body}{extras}</div>;
+  const extras = (result?.visualizations || []).filter((v) => !used.has(v.id || v.type));
+  return (
+    <div className="msg__answer">
+      {body}
+      {extras.length > 0 ? <InvestigationViz visualizations={extras} /> : null}
+    </div>
+  );
 }
 
 

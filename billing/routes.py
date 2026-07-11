@@ -4,6 +4,8 @@ Stripe is NOT wired yet: selecting a plan just sets it (a mock checkout) so feat
 can be tested end-to-end. The Phase-3 swap is `POST /api/billing/select` → a Stripe Checkout
 redirect + a webhook that calls `store.set_plan` on `checkout.session.completed`.
 """
+import os
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -22,6 +24,25 @@ def _can_manage_billing(ctx):
         return "billing.manage" in _authz.effective_for_ctx(ctx)
     except Exception:
         return False
+
+
+def _is_production():
+    # Fail closed: production if EITHER canonical env var says so (mirrors auth/email.py::_is_production
+    # and security/db_creds.py). A cloud deploy that sets only ATMOS_ENV must be treated as production.
+    return (os.environ.get("ATMOS_ENV", "").strip().lower() in ("production", "prod")
+            or os.environ.get("ENV", "").strip().lower() in ("production", "prod"))
+
+
+def _mock_checkout_allowed():
+    """The pre-Stripe mock (POST /api/billing/select sets a plan with NO payment / NO webhook verify)
+    is a dev/test convenience. It MUST NEVER run in production — assigning e.g. 'enterprise' with no
+    charge defeats every entitlement limit. Fail closed: refused whenever ATMOS_ENV/ENV is production,
+    and gated by BILLING_MOCK_CHECKOUT (default on in non-prod so local end-to-end testing keeps
+    working; set BILLING_MOCK_CHECKOUT=0 to disable). Real checkout must go through a Stripe Checkout
+    session + a signature-verified webhook that calls store.set_plan (the Phase-3 swap)."""
+    if _is_production():
+        return False
+    return os.environ.get("BILLING_MOCK_CHECKOUT", "1") == "1"
 
 
 def _err(status, detail):
@@ -77,6 +98,11 @@ def select_plan(req: SelectPlanReq, ctx=Depends(deps.require_user)):
     session payload so the frontend updates plan + entitlements immediately."""
     if not ent.billing_enabled():
         return _err(400, "Billing is not enabled.")
+    # SECURITY: this is a payment-less mock. Never let it assign a plan in production — that would be a
+    # complete billing/entitlement bypass (any billing.manage holder could grant themselves unlimited
+    # 'enterprise'). Real plan changes must come from a signature-verified Stripe webhook (Phase-3 swap).
+    if not _mock_checkout_allowed():
+        return _err(403, "Plan changes require a completed checkout.")
     if not _can_manage_billing(ctx):
         return _err(403, "You don't have permission to manage billing.")
     key = (req.plan or "").strip().lower()

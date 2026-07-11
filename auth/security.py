@@ -23,7 +23,12 @@ from argon2.exceptions import VerifyMismatchError, InvalidHashError
 
 # ── tunables (env-overridable) ───────────────────────────────────────────────
 SESSION_COOKIE = "atmos_session"
-SESSION_TTL_SECONDS = int(os.environ.get("AUTH_SESSION_TTL", str(30 * 24 * 3600)))   # 30 days
+SESSION_TTL_SECONDS = int(os.environ.get("AUTH_SESSION_TTL", str(30 * 24 * 3600)))   # 30 days (absolute hard cap)
+# SEC-P4: sliding idle window. A session must be USED within this window or it expires, even though
+# the absolute lifetime above still hard-caps it. The store refreshes `expires_at` on each
+# authenticated use via `sliding_session_expiry()` (below); an idle/stolen cookie then dies after
+# this window instead of surviving the full absolute TTL. Set == SESSION_TTL to disable idle timeout.
+SESSION_IDLE_TTL_SECONDS = int(os.environ.get("AUTH_SESSION_IDLE_TTL", str(7 * 24 * 3600)))  # 7 days
 RESET_TTL_SECONDS = int(os.environ.get("AUTH_RESET_TTL", str(3600)))                  # 1 hour
 EMAIL_CHANGE_TTL_SECONDS = int(os.environ.get("AUTH_EMAIL_CHANGE_TTL", str(3600)))    # 1 hour
 OAUTH_STATE_TTL_SECONDS = int(os.environ.get("AUTH_OAUTH_STATE_TTL", str(600)))       # 10 min (Google flow)
@@ -90,6 +95,22 @@ def constant_time_eq(a, b):
     return hmac.compare_digest(str(a), str(b))
 
 
+def sliding_session_expiry(abs_expires_at, now_epoch=None):
+    """SEC-P4: the sliding `expires_at` (epoch) to persist on session activity.
+
+    Returns min(now + SESSION_IDLE_TTL_SECONDS, absolute_cap) so an idle session times out after the
+    idle window while never outliving the absolute cap. Pass `abs_expires_at` = the session's stored
+    hard cap (created_epoch + SESSION_TTL_SECONDS); the store persists this on create and refreshes
+    `expires_at` from it on each authenticated use. Pure/no-I/O — safe to call per request.
+    """
+    now = now_epoch if now_epoch is not None else time.time()
+    try:
+        cap = float(abs_expires_at) if abs_expires_at else (now + SESSION_TTL_SECONDS)
+    except (TypeError, ValueError):
+        cap = now + SESSION_TTL_SECONDS
+    return min(now + SESSION_IDLE_TTL_SECONDS, cap)
+
+
 def invite_code():
     """A short, human-shareable workspace invite code."""
     return secrets.token_urlsafe(9)
@@ -128,12 +149,37 @@ def is_free_email_domain(domain):
     return (domain or "").lower() in FREE_EMAIL_DOMAINS
 
 
+# SEC-P3: trivially-compromised / most-breached passwords. Length alone (NIST 800-63B) accepts
+# 'password', '12345678', 'qwerty123', etc.; NIST *also* requires rejecting known-breached values.
+# A bundled top-N blocklist keeps the check offline (no HIBP round-trip, no new dependency) and
+# closes credential-stuffing on the plaintext. Compared case-insensitively against normalized input.
+_COMMON_PASSWORDS = frozenset({
+    "password", "password1", "password12", "password123", "password1234", "passw0rd", "p@ssw0rd",
+    "passwordpassword", "password!", "password@123", "pass1234", "passw0rd1",
+    "12345678", "123456789", "1234567890", "12345678910", "123456781", "1234567", "1234567a",
+    "111111111", "000000000", "11111111", "00000000", "12341234", "123412341234", "12121212",
+    "123123123", "112233", "11223344", "1122334455", "123456789a", "147258369", "159753",
+    "qwerty123", "qwerty1234", "qwertyuiop", "qwertyui", "qwerty12", "qwerty123456", "asdfghjkl",
+    "1qaz2wsx", "1qazxsw2", "zaq12wsx", "qazwsxedc", "1q2w3e4r", "1q2w3e4r5t", "q1w2e3r4",
+    "asdf1234", "abcd1234", "1234abcd", "abcdefgh", "abcdef123", "aaaaaaaa", "asdfasdf", "zxcvbnm1",
+    "iloveyou", "iloveyou1", "iloveyou2", "sunshine", "sunshine1", "princess", "princess1",
+    "football", "football1", "baseball", "baseball1", "superman", "superman1", "batman123",
+    "trustno1", "starwars", "welcome1", "welcome123", "welcome@123", "letmein1", "letmein123",
+    "monkey12", "monkey123", "dragon123", "master123", "shadow123", "michael1", "jordan23",
+    "computer", "internet", "whatever", "chocolate", "liverpool", "pokemon1", "minecraft",
+    "admin123", "administrator", "adminadmin", "changeme", "changeme123", "root1234", "toor1234",
+    "secret123", "qwe12345", "test1234", "testtest", "temp1234", "login123", "abc12345",
+})
+
+
 def password_problem(password):
     """Return a human reason the password is too weak, or None if acceptable."""
     if not password or len(password) < 8:
         return "Password must be at least 8 characters."
     if len(password) > 256:
         return "Password is too long."
+    if password.strip().lower() in _COMMON_PASSWORDS:
+        return "That password is too common or has appeared in a data breach. Choose a different one."
     return None
 
 

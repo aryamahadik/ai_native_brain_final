@@ -95,6 +95,29 @@ def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+# ── Safe error handling (SEC F020/F024) ──────────────────────────────────────
+# NEVER echo str(e) to an HTTP client: an ArcadeDB/httpx exception embeds raw SQL, table/index names,
+# the internal DB host:port, workspace DB names, and absolute file paths — a recon map. Instead log the
+# full exception server-side under a short opaque ref and return only a GENERIC message + that ref.
+def _log_exc(e, where=""):
+    """Log the full exception server-side with a short opaque correlation id; return the id so a caller
+    can hand it back to the client (for support) without leaking any internal detail."""
+    ref = uuid.uuid4().hex[:12]
+    try:
+        import traceback as _tb
+        print(f"[err {ref}] {where or ''} {type(e).__name__}: {e}", flush=True)
+        _tb.print_exc()
+    except Exception:
+        pass
+    return ref
+
+
+def _err(e, msg="internal error", where=""):
+    """Generic error body for a caught exception (same {ok:False,error:...} shape callers already return,
+    plus an opaque ref) — logs the real detail server-side, never surfaces str(e)."""
+    return {"ok": False, "error": msg, "ref": _log_exc(e, where)}
+
+
 # ArcadeDB rejects CONCURRENT writes/reads with a transient 503 (and occasionally 502/504/429 or a
 # 500 carrying a concurrent-modification/rollback message). Two fire-and-forget saves (user +
 # assistant turn) used to race → one got a 503 → was silently dropped → a USER MESSAGE went missing
@@ -207,11 +230,55 @@ def _ratelimit_heavy(scope, limit=None, window=60):
     box by flooding expensive subprocess work. Raises HTTPException(429) when exceeded."""
     from security.ratelimit import check as _rl_check
     try:
-        who = _auth_ctx.active_workspace_id() or _auth_ctx.active_user() or "anon"
+        # SEC (F029): an agent self-call is cookie-less/unscoped → fall back to the turn's captured
+        # workspace so agent-driven work isn't lumped into one shared 'anon' bucket (cross-workspace throttle).
+        who = (_auth_ctx.active_workspace_id() or _AGENT_TURN.get("workspace")
+               or _auth_ctx.active_user() or "anon")
     except Exception:
         who = "anon"
     lim = limit if limit is not None else int(os.environ.get(f"RL_{scope.upper()}_LIMIT", "10"))
     _rl_check(f"{scope}:{who}", lim, window)
+
+
+# SEC (F035): hard cap the bytes an upload buffers into memory BEFORE any parsing, so a multi-GB body
+# can't OOM the single worker. The extractor's own 25 MB cap still applies afterward.
+_UPLOAD_MAX_BYTES = int(os.environ.get("UPLOAD_MAX_BYTES", str(26 * 1024 * 1024)))
+
+
+async def _read_upload_capped(file):
+    """Read an UploadFile bounded to _UPLOAD_MAX_BYTES+1 into memory → reject oversize with a 413-style body
+    instead of buffering the whole request. Returns (data, None) on success or (None, error_dict)."""
+    _name = getattr(file, "filename", "attachment")
+    try:
+        data = await file.read(_UPLOAD_MAX_BYTES + 1)
+    except Exception as e:                                    # noqa: BLE001
+        return None, {"ok": False, "name": _name, "error": "upload read failed", "ref": _log_exc(e, "upload")}
+    if data is not None and len(data) > _UPLOAD_MAX_BYTES:
+        return None, {"ok": False, "name": _name, "error": "file too large"}
+    return data, None
+
+
+def _has_perm(perm):
+    """Imperative permission check for non-route execution paths (agent tools / chat escalations) that
+    bypass the require() FastAPI dependency. Mirrors iam.authz.require: platform super-admin OR a workspace
+    member holding `perm`. Fail-open only when unscoped in dev (identical to require()'s dev behavior)."""
+    try:
+        if _is_platform_admin():
+            return True
+        wid = _auth_ctx.active_workspace_id()
+        uid = _my_id()
+    except Exception:
+        return True
+    try:
+        _prod = _iam_authz._prod()
+    except Exception:
+        _prod = False
+    if not wid or not uid:
+        return not _prod            # fail-closed in prod when unscoped; fail-open in dev
+    try:
+        return _iam_authz.can_member(uid, wid, perm)
+    except Exception:
+        return True
 
 
 def _require_workspace_member():
@@ -607,6 +674,61 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
+
+# SEC (F021/F068/F072/F078): baseline security response headers on EVERY response (clickjacking,
+# MIME-sniff, referrer leak of session-bearing URLs, TLS downgrade). Pure ASGI (not BaseHTTPMiddleware)
+# so it never buffers the SSE streams; added AFTER CORS so it wraps outermost and stamps headers on all
+# responses — CORS still wraps AuthMiddleware, so its ACAO headers still reach the gate's 401.
+class _SecurityHeadersMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        _https = scope.get("scheme") == "https"
+        if not _https:
+            for _k, _v in scope.get("headers") or []:
+                if _k == b"x-forwarded-proto" and _v.split(b",")[0].strip() == b"https":
+                    _https = True
+                    break
+
+        async def _send(message):
+            if message.get("type") == "http.response.start":
+                headers = message.setdefault("headers", [])
+                have = {k.lower() for k, _ in headers}
+
+                def _set(name, value):
+                    if name.lower().encode() not in have:
+                        headers.append((name.encode(), value.encode()))
+
+                _set("X-Content-Type-Options", "nosniff")
+                _set("X-Frame-Options", "DENY")
+                _set("Content-Security-Policy", "frame-ancestors 'none'")
+                _set("Referrer-Policy", "no-referrer")
+                _set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+                if _https:
+                    _set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+            await send(message)
+
+        await self.app(scope, receive, _send)
+
+
+app.add_middleware(_SecurityHeadersMiddleware)
+
+
+# SEC (F024): global fallback handler for UNCAUGHT exceptions — log the full traceback server-side under
+# an opaque ref and return a generic message, so a stray error never ships stack/DB/path detail to a client.
+# HTTPExceptions (intentional 401/403/404/409 with curated detail) keep Starlette's own handler — unaffected.
+from fastapi.responses import JSONResponse as _JSONResponse
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exc_handler(request, exc):
+    ref = _log_exc(exc, f"unhandled {getattr(request, 'url', '')}")
+    return _JSONResponse(status_code=500, content={"ok": False, "error": "internal error", "ref": ref})
+
 # Integration field-selection + sync API (isolated module; shares this server's DB helpers).
 # Pinned to the GLOBAL atmos (via the *_global helpers) so a tool connected once is shared across
 # EVERY workspace — integrations are the one thing preserved when you switch/create workspaces.
@@ -793,7 +915,7 @@ def add_message(tid: str, req: MessageCreate):
         touch_thread(tid)
     except Exception as e:
         print("add_message failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return {"ok": True, "id": mid}
 
 
@@ -812,7 +934,7 @@ def rename_thread(tid: str, req: ThreadRename):
             _backup_conv(tid, title, rows[0].get("created_at") or now_iso(), rows[0].get("updated_at") or now_iso())
     except Exception as e:
         print("rename_thread failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return {"ok": True, "id": tid, "title": title}
 
 
@@ -903,7 +1025,7 @@ def create_product_ep(req: ProductIn, ctx=Depends(_iam_authz.require("products.e
         p = products.create_product(data)
     except Exception as e:
         print("create_product failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     activity.record("product.created", title="Created a product", detail=p.get("name") or "",
                     target_type="product", target_id=p.get("id"), target_label=p.get("name") or "")
     return {"ok": True, "product": p}
@@ -915,7 +1037,7 @@ def update_product_ep(pid: str, req: ProductIn, ctx=Depends(_iam_authz.require("
         p = products.update_product(pid, req.dict())
     except Exception as e:
         print("update_product failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not p:
         return {"ok": False, "error": "not found"}
     return {"ok": True, "product": p}
@@ -930,7 +1052,7 @@ def toggle_product_integration_ep(pid: str, req: ProductIntegrationIn, ctx=Depen
         p = products.set_integration(pid, req.slug, req.status)
     except Exception as e:
         print("toggle_product_integration failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not p:
         return {"ok": False, "error": "not found"}
     return {"ok": True, "product": p}
@@ -944,7 +1066,7 @@ def set_product_workflows_ep(pid: str, req: ProductWorkflowsIn, ctx=Depends(_iam
         p = products.set_workflows(pid, req.workflows)
     except Exception as e:
         print("set_product_workflows failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not p:
         return {"ok": False, "error": "not found"}
     return {"ok": True, "product": p}
@@ -962,7 +1084,7 @@ def delete_product_ep(pid: str, ctx=Depends(_iam_authz.require("products.edit"))
         products.delete_product(pid)
     except Exception as e:
         print("delete_product failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     activity.record("product.deleted", title="Deleted a product", detail=label,
                     target_type="product", target_id=pid, target_label=label)
     return {"ok": True}
@@ -1164,7 +1286,7 @@ def create_cal_event_ep(req: CalEventIn):
         ev = calevents.create_event(data)
     except Exception as e:
         print("create_cal_event failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     _notify_event_invites(ev)
     _auto_decline_ooo(ev)                                         # auto-decline guests who are out of office
     return {"ok": True, "event": calevents.get_event(ev.get("id")) or ev}
@@ -1179,7 +1301,7 @@ def update_cal_event_ep(eid: str, req: CalEventIn):
         ev = calevents.update_event(eid, data)
     except Exception as e:
         print("update_cal_event failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not ev:
         return {"ok": False, "error": "not found"}
     _notify_event_invites(ev)                                     # newly-added guests get invited
@@ -1193,7 +1315,7 @@ def delete_cal_event_ep(eid: str):
         calevents.delete_event(eid)
     except Exception as e:
         print("delete_cal_event failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return {"ok": True}
 
 
@@ -1454,6 +1576,8 @@ class CaptionIn(BaseModel):
 def meeting_caption_ep(eid: str, req: CaptionIn):
     """A participant's browser POSTs one finalized speech utterance (its OWN speech). Buffered for the
     transcript ONLY while recording is on, and only for people allowed in the meeting."""
+    # SEC (F139): cap caption ingest so a member can't flood meeting_transcript_buffer in a tight loop.
+    _ratelimit_heavy("captions", limit=int(os.environ.get("RL_CAPTIONS_LIMIT", "600")), window=60)
     uid = _my_id()
     if not uid:
         return {"ok": False, "error": "Not signed in."}
@@ -2409,7 +2533,7 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                     "applied": bool((applied or {}).get("updated"))}
         except Exception as e:                                    # noqa: BLE001
             print("route meeting transcript failed:", e)
-            return {"ok": False, "error": str(e)}
+            return _err(e)
 
 
 def _finalize_pending_transcripts():
@@ -2610,7 +2734,7 @@ def launches_ep():
         return {"ok": False, "metrics": [], "candidates": [],
                 "counts": {"all": 0, "improving": 0, "regressing": 0, "awaiting": 0, "candidates": 0},
                 "by_owner": [], "by_impact": [], "by_product": [], "initiative_count": 0,
-                "error": str(e)}
+                "error": "internal error", "ref": _log_exc(e, "launches")}
 
 
 def _is_initiative_owner(it):
@@ -2666,7 +2790,7 @@ def get_initiative_ep(iid: str):
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:
         print("get_initiative failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     it["is_owner"] = _is_initiative_owner(it)   # gate the per-row delete in the cluster table (owner/reporter/admin)
@@ -2874,7 +2998,7 @@ def initiative_delete_signal_ep(iid: str, sid: str):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     if not _is_initiative_owner(it):
@@ -2890,7 +3014,7 @@ def initiative_delete_signal_ep(iid: str, sid: str):
             if not ok:
                 return {"ok": False, "error": "signal not found"}
     except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     activity.record("initiative.signal_deleted", title="Deleted a signal from an initiative",
                     detail=sid[:120], target_type="initiative", target_id=iid, target_label=it.get("name") or "")
     return get_initiative_ep(iid)
@@ -3537,7 +3661,7 @@ def create_initiative_ep(req: InitiativeCreate):
             })
     except Exception as e:
         print("create_initiative failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     activity.record("initiative.created", title="Created an initiative", detail=it.get("name") or "",
                     target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "",
                     meta={"product": it.get("product_name") or "", "signals": it.get("signals")})
@@ -3578,7 +3702,7 @@ def update_initiative_ep(iid: str, req: InitiativeUpdate):
         it = initiatives.update_initiative(iid, patch, override=override)   # override lets god-mode/single-user set owner/reporter
     except Exception as e:
         print("update_initiative failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     for _field in ("owner", "reporter"):
@@ -3612,7 +3736,7 @@ def delete_initiative_ep(iid: str):
         ok = initiatives.delete_initiative(iid)
     except Exception as e:
         print("delete_initiative failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     # VERIFY the delete actually removed the doc. delete_initiative() catches its own errors and returns a
     # BOOL, so a silent non-delete (False, or a DB quirk that leaves the row) previously still reported ok:true
     # → the frontend dropped the initiative optimistically while the DB kept it, and its Launches candidate +
@@ -3649,7 +3773,7 @@ def get_initiative_report_ep(iid: str):
         rep = _reports.ensure_report(iid, target=_auth_ctx.active_db())
     except Exception as e:
         print("get_report failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if rep is None:
         return {"ok": False, "error": "not found"}
     return {"ok": True, "report": rep}
@@ -3664,7 +3788,7 @@ def regenerate_initiative_report_ep(iid: str, ctx=Depends(_iam_authz.require("re
         rep = _reports.regenerate(iid, target=_auth_ctx.active_db(), with_narrative=True)
     except Exception as e:
         print("regenerate_report failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if rep is None:
         return {"ok": False, "error": "not found"}
     _meta = rep.get("meta") or {}
@@ -3684,8 +3808,7 @@ def download_initiative_report_pdf_ep(iid: str):
     try:
         rep = _reports.ensure_report(iid, target=db)
     except Exception as e:
-        print("report pdf ensure failed:", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"internal error (ref {_log_exc(e, 'report_pdf')})")
     if not rep or not (rep.get("spec") or {}).get("sections"):
         raise HTTPException(status_code=404, detail="report not available")
     try:
@@ -3918,7 +4041,7 @@ def measure_lock_ep(iid: str, ctx=Depends(_iam_authz.require("launch.take_readin
         res = initiatives.lock_measure(iid)
     except Exception as e:
         print("measure_lock failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if res.get("ok"):
         tm = ((res.get("initiative") or {}).get("measure") or {}).get("metric") or {}
         activity.record("initiative.metric_locked", title="Locked a tracking metric",
@@ -3933,7 +4056,7 @@ def measure_unlock_ep(iid: str, ctx=Depends(_iam_authz.require("launch.take_read
         return initiatives.unlock_measure(iid)
     except Exception as e:
         print("measure_unlock failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
 
 
 @app.post("/api/initiatives/{iid}/measure/status")
@@ -3942,7 +4065,7 @@ def measure_status_ep(iid: str, req: MeasureStatusReq, ctx=Depends(_iam_authz.re
         res = initiatives.set_measure_status(iid, (req.status or "tracking").strip())
     except Exception as e:
         print("measure_status failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if res.get("ok"):
         activity.record("initiative.metric_status", title="Updated metric status",
                         detail=(req.status or ""), target_type="initiative", target_id=iid)
@@ -3995,7 +4118,7 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
                 env={**os.environ, "BRAIN_DB": kgdb, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"})
         except Exception as e:
             print("measure_reading spawn failed:", e)
-            return {"ok": False, "error": f"recompute failed to start ({e})"}
+            return {"ok": False, "error": "recompute failed to start", "ref": _log_exc(e, "measure_recompute")}
         parsed = None
         for ln in reversed((proc.stdout or "").splitlines()):
             ln = ln.strip()
@@ -4024,7 +4147,7 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
                 initiatives.add_measure_snapshot(iid, snap, slot_id=b["id"])
                 readings.append({"slot_id": b["id"], **snap})
             except Exception as e:
-                errors.append({"slot_id": b["id"], "error": str(e)})
+                errors.append({"slot_id": b["id"], "error": "reading failed", "ref": _log_exc(e, "measure_snapshot")})
     # ── external slot: in-process (the server owns the scrape corpus) ──
     for s in external:
         m = s["metric"]
@@ -4039,7 +4162,7 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
             initiatives.add_measure_snapshot(iid, snap, slot_id=s["slot_id"])
             readings.append({"slot_id": s["slot_id"], **snap})
         except Exception as e:
-            errors.append({"slot_id": s["slot_id"], "error": str(e)})
+            errors.append({"slot_id": s["slot_id"], "error": "reading failed", "ref": _log_exc(e, "measure_snapshot")})
 
     if not readings:
         return {"ok": False, "error": (errors[0]["error"] if errors else "no readings produced"),
@@ -4987,7 +5110,7 @@ def initiative_hypotheses_ep(iid: str):
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:
         print("get hypotheses failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     overall, threshold = _hyp_overall(it)
@@ -5017,7 +5140,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     overall, threshold = _hyp_overall(it)
@@ -5034,7 +5157,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
         initiatives.set_hypotheses(iid, cards, touch=True, version=_HYP_BUILD_VERSION, polish=polish)
     except Exception as e:
         print("anchor hypothesis failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     activity.record("initiative.hypothesis_anchored" if req.anchored else "initiative.hypothesis_unanchored",
                     title="Anchored a hypothesis" if req.anchored else "Un-anchored a hypothesis",
                     detail=(next((c.get("statement") for c in cards if c.get("id") == hid), "") or "")[:160],
@@ -5061,7 +5184,7 @@ def initiative_remove_hypothesis_ep(iid: str, hid: str):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                            # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     stmt = next((h.get("statement") for h in (it.get("hypotheses_src") or [])
@@ -5481,7 +5604,7 @@ def initiative_solutions_ep(iid: str):
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                            # noqa: BLE001
         print("get solutions failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     # LAZY BACKFILL: an initiative created BEFORE Decide existed has no solutions_src — generate the default
@@ -5524,7 +5647,7 @@ def initiative_remove_solution_ep(iid: str, sid: str):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                            # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     row = initiatives.remove_solution(iid, sid)
@@ -5544,7 +5667,7 @@ def initiative_remove_attachment_ep(iid: str, sid: str, fid: str):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                            # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     row = initiatives.dismiss_solution_signal(iid, fid)
@@ -5567,7 +5690,7 @@ def initiative_move_signal_ep(iid: str, sid: str, req: MoveSignalIn):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                            # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     sig = (req.signal_id or "").strip()
@@ -5604,7 +5727,7 @@ def initiative_solution_detail_ep(iid: str, sid: str):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                            # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     # Ensure solution clusters are integrated (same as list view) so attachments are fresh
@@ -5626,7 +5749,7 @@ def initiative_select_solution_ep(iid: str, sid: str, req: SolutionSelect):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                            # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
@@ -6567,7 +6690,7 @@ def initiative_evidence_ep(iid: str):
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                        # noqa: BLE001
         print("get evidence failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     try:
@@ -6653,13 +6776,13 @@ def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     try:
         f = initiatives.files.get_file(iid, fid)
     except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not f or not _file_visible(f):
         return {"ok": False, "error": "signal not found"}
     if req.marked:
@@ -6694,7 +6817,7 @@ def initiative_mark_solution_cluster_ep(iid: str, req: SolutionClusterMark):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     ids = [s for s in (req.member_signal_ids or []) if s][:50]
@@ -7079,7 +7202,7 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None):
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "initiative not found"}
     ext = os.path.splitext(filename or "")[1].lower().lstrip(".")
@@ -7161,10 +7284,10 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None):
 async def initiative_upload_file_ep(iid: str, file: UploadFile = File(...)):
     """Attach a file to an initiative: read it in full (PP-OCRv5/Kreuzberg) → Notion-like page → LLM
     freshness check → update the initiative if the evidence is fresh. Heavy work runs in a threadpool."""
-    try:
-        data = await file.read()
-    except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": f"upload read failed: {e}"}
+    _ratelimit_heavy("extract", window=60)   # SEC-030/F036: cap heavy OCR/extraction per workspace
+    data, _too_big = await _read_upload_capped(file)   # SEC F035: bounded read (no unbounded buffering)
+    if _too_big:
+        return _too_big
     if not data:
         return {"ok": False, "error": "empty file"}
     return await run_in_threadpool(_process_initiative_file, iid, file.filename, data)
@@ -7184,8 +7307,7 @@ def initiative_list_files_ep(iid: str):
         files = [f for f in initiatives.files.list_files(iid) if _file_visible(f)]
         return {"ok": True, "files": files}
     except Exception as e:                                    # noqa: BLE001
-        print("list initiative files failed:", e)
-        return {"ok": False, "error": str(e), "files": []}
+        return {"ok": False, "error": "internal error", "ref": _log_exc(e, "list_initiative_files"), "files": []}
 
 
 @app.get("/api/initiatives/{iid}/files/{fid}")
@@ -7193,7 +7315,7 @@ def initiative_get_file_ep(iid: str, fid: str):
     try:
         f = initiatives.files.get_file(iid, fid)
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if f and not _file_visible(f):                            # a transcript you weren't in the meeting for
         return {"ok": False, "error": "not found"}
     return {"ok": True, "file": f} if f else {"ok": False, "error": "not found"}
@@ -7201,13 +7323,26 @@ def initiative_get_file_ep(iid: str, fid: str):
 
 @app.delete("/api/initiatives/{iid}/files/{fid}")
 def initiative_delete_file_ep(iid: str, fid: str):
-    label = ""
     try:
         existing = initiatives.files.get_file(iid, fid)
-        label = (existing or {}).get("name", "") or ""
+    except Exception as e:                                    # noqa: BLE001
+        return _err(e)
+    # SEC (F083): a 'restricted' transcript you cannot even READ, you cannot delete — mirror the read gate.
+    if existing and not _file_visible(existing):
+        return {"ok": False, "error": "not found"}
+    # SEC (F060): only the initiative owner/reporter (or a platform super-admin) may delete initiative files —
+    # the same authorization the signal-delete route enforces (a low-privilege member could destroy evidence).
+    try:
+        _it = initiatives.get_initiative(iid, detail=True)
+    except Exception:                                        # noqa: BLE001
+        _it = None
+    if _it and not _is_initiative_owner(_it):
+        return {"ok": False, "error": "Only the initiative owner or reporter can delete its files."}
+    label = (existing or {}).get("name", "") or ""
+    try:
         initiatives.files.delete_file(iid, fid)
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     activity.record("initiative.file_removed", title="Removed a file from an initiative", detail=label,
                     target_type="initiative", target_id=iid)
     return {"ok": True}
@@ -7219,8 +7354,7 @@ def list_pages_ep():
     try:
         return {"ok": True, "pages": pages_store.list_pages()}
     except Exception as e:                                    # noqa: BLE001
-        print("list pages failed:", e)
-        return {"ok": False, "error": str(e), "pages": []}
+        return {"ok": False, "error": "internal error", "ref": _log_exc(e, "list_pages"), "pages": []}
 
 
 @app.post("/api/pages")
@@ -7231,7 +7365,7 @@ def create_page_ep(req: PageCreate):
                                      visibility=(req.visibility or "private"), is_folder=is_folder)
     except Exception as e:                                    # noqa: BLE001
         print("create page failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     activity.record("page.created", title=("Created a folder" if is_folder else "Created a page"),
                     detail=pg.get("title") or ("Untitled folder" if is_folder else "Untitled"),
                     target_type="page", target_id=pg.get("id"), target_label=pg.get("title") or "Untitled")
@@ -7245,7 +7379,7 @@ def transcript_folder_ep():
         return {"ok": True, "folder": pages_store.ensure_transcript_folder()}
     except Exception as e:                                    # noqa: BLE001
         print("transcript folder failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
 
 
 @app.get("/api/pages/initiatives-folder")
@@ -7255,7 +7389,7 @@ def initiatives_folder_ep():
         return {"ok": True, "folder": pages_store.ensure_initiatives_folder()}
     except Exception as e:                                    # noqa: BLE001
         print("initiatives folder failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
 
 
 @app.get("/api/initiatives/{iid}/summary")
@@ -7268,7 +7402,7 @@ def initiative_summary_ep(iid: str):
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                    # noqa: BLE001
         print("initiative summary failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
@@ -7351,19 +7485,15 @@ def initiative_messages_ep(iid: str):
 @app.post("/api/initiatives/{iid}/messages")
 def initiative_post_message_ep(iid: str, body: dict):
     """Post a discussion message to an initiative."""
+    _require_workspace_member()
     text = (body.get("text") or "").strip()
     if not text:
         return {"ok": False, "error": "empty message"}
-    user_id = body.get("user_id") or "anon"
-    # resolve the poster's real name + avatar from the auth store (the client sends only user_id) so the
-    # discussion renders the user's chosen DiceBear avatar, not a name-seeded fallback.
-    _poster = {}
-    try:
-        from auth import store as _astore
-        _poster = (_astore.get_user_by_id(user_id) if user_id and user_id != "anon" else (_me() or {})) or {}
-    except Exception:                                                    # noqa: BLE001
-        _poster = _me() or {}
-    user_name = body.get("user_name") or _poster.get("name") or "Anonymous"
+    # SEC (F034): the author is derived SERVER-SIDE from the signed-in user — NEVER from a client-supplied
+    # user_id/user_name (which allowed impersonating any platform user, even from another workspace).
+    _poster = _me() or {}
+    user_id = str(_poster.get("id") or _poster.get("user_id") or "anon")
+    user_name = _poster.get("name") or "Anonymous"
     import time as _time
     import datetime as _dt
     msg = {
@@ -7385,7 +7515,7 @@ def get_page_ep(pid: str):
     try:
         pg = pages_store.get_page(pid)
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return {"ok": True, "page": pg} if pg else {"ok": False, "error": "not found"}
 
 
@@ -7395,7 +7525,7 @@ def update_page_ep(pid: str, req: PageMetaUpdate):
     try:
         pg = pages_store.update_page_meta(pid, patch)
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return {"ok": True, "page": pg} if pg else {"ok": False, "error": "not found"}
 
 
@@ -7410,7 +7540,7 @@ def save_page_blocks_ep(pid: str, req: BlocksSave):
         res = pages_store.save_blocks(pid, req.blocks or [], rev=req.rev)
     except Exception as e:                                    # noqa: BLE001
         print("save page blocks failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return res
 
 
@@ -7426,7 +7556,7 @@ def tag_page_initiatives_ep(pid: str, req: PageTagInitiatives):
     try:
         page = pages_store.get_page(pid)
     except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not page:
         return {"ok": False, "error": "not found"}
     try:
@@ -7461,7 +7591,7 @@ def list_page_comments_ep(pid: str):
     try:
         return {"ok": True, "comments": pages_store.list_comments(pid)}
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e), "comments": []}
+        return {"ok": False, "error": "internal error", "ref": _log_exc(e, "list_comments"), "comments": []}
 
 
 @app.post("/api/pages/{pid}/comments")
@@ -7473,7 +7603,7 @@ def add_page_comment_ep(pid: str, req: PageCommentReq):
     try:
         c = pages_store.add_comment(pid, req.text or "", block_id=req.block_id or "")
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return {"ok": True, "comment": c} if c else {"ok": False, "error": "Empty comment"}
 
 
@@ -7483,7 +7613,7 @@ def update_page_comment_ep(cid: str, req: PageCommentUpdate):
     try:
         c = pages_store.update_comment(cid, patch)
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return {"ok": True, "comment": c} if c else {"ok": False, "error": "not found"}
 
 
@@ -7492,7 +7622,7 @@ def delete_page_comment_ep(cid: str):
     try:
         ok = pages_store.delete_comment(cid)
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     return {"ok": ok}
 
 
@@ -7501,7 +7631,7 @@ def page_backlinks_ep(pid: str):
     try:
         return {"ok": True, "backlinks": pages_store.list_backlinks(pid)}
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e), "backlinks": []}
+        return {"ok": False, "error": "internal error", "ref": _log_exc(e, "backlinks"), "backlinks": []}
 
 
 @app.post("/api/pages/{pid}/upload")
@@ -7510,10 +7640,10 @@ async def upload_page_doc_ep(pid: str, file: UploadFile = File(...)):
     → parse to Notion blocks → append to the page. So any uploaded doc lands as native, editable page
     content (tables/headings preserved), exactly like Notion's 'import'."""
     import chat_files
-    try:
-        data = await file.read()
-    except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": f"upload read failed: {e}"}
+    _ratelimit_heavy("extract", window=60)   # SEC-030/F036: cap heavy OCR/extraction per workspace
+    data, _too_big = await _read_upload_capped(file)   # SEC F035: bounded read (no unbounded buffering)
+    if _too_big:
+        return _too_big
     page = pages_store.get_page(pid)
     if not page:
         return {"ok": False, "error": "not found"}
@@ -7639,7 +7769,7 @@ def delete_page_ep(pid: str):
         label = (existing or {}).get("title", "") or "Untitled"
         ok = pages_store.delete_page(pid)
     except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not ok:   # the store refused (pinned system folder, or not visible) — don't report a phantom delete
         return {"ok": False, "error": "This page can’t be deleted."}
     activity.record("page.deleted", title="Deleted a page", detail=label, target_type="page", target_id=pid)
@@ -8237,7 +8367,7 @@ def initiative_correlations_ep(iid: str):
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:
         print("correlations: load failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
     try:
@@ -8286,7 +8416,7 @@ def initiative_correlations_ep(iid: str):
                 "note": ""}
     except Exception as e:
         print("correlations failed:", e)
-        return {"ok": False, "error": str(e)}
+        return _err(e)
 
 
 # ── Chat completion — NVIDIA open models + Gemini, model selector + live reasoning ──
@@ -8354,6 +8484,17 @@ CHAT_AGENT_LANE = os.environ.get("CHAT_AGENT_LANE", "1") == "1"
 CHAT_ALWAYS_AGENTIC = os.environ.get("CHAT_ALWAYS_AGENTIC", "1") == "1"   # DEFAULT ON — the single agentic loop IS the chat
 if CHAT_ALWAYS_AGENTIC:
     CHAT_AGENT_LANE = True
+# Under ALWAYS-AGENTIC the pre-turn router is skipped for speed — BUT a causal root-cause "why" question
+# must still reach the RICH investigation (RJR timeline + cited case file + graphs + north-star metric),
+# not the agent loop's terse deep_investigate summary. This is a PERMISSIVE PERF GATE (whether to spend a
+# router call), NOT the routing decision — the pure-LLM router still owns the verdict. It fires on
+# question-shaped / causal turns so obvious statements ("hi", "thanks") skip the router and enter the loop.
+_INV_HINT_RX = re.compile(
+    r"\bwhy\b|\broot[\s-]*cause|\bwhat'?s\s+(driving|causing|behind|going\s+(on|wrong))"
+    r"|\breasons?\s+(for|behind|why)|\bcause[ds]?\s+(of|by|for|the)\b|\bdiagnos"
+    r"|what\s+caused|what\s+is\s+(driving|causing|behind)"
+    r"|\bwhy\s+(is|are|did|do|does|has|have|isn|aren|won|can'?t)",
+    re.I)
 # CODE GROUNDING GATE (Phase 5/6): after a CODE turn, verify every cited path:line against what the tools
 # actually read (agentloop/code_verify). SERVER-LEVEL + code-turn-only (the trace must contain code_*
 # tools) → loop.py is untouched, so web/lookup/investigation/scrape/chat are byte-identical. Default ON in
@@ -8551,7 +8692,10 @@ _CHAT_DEBUG_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat
 
 
 def _chatdbg(msg):
-    """TEMP diagnostic: append a line to chat_debug.log so we can see the EXACT chat error path."""
+    """Diagnostic: append a line to chat_debug.log so we can see the EXACT chat error path. SEC (F073):
+    the log can hold message-derived content (PII) → gate the on-disk write behind CHAT_DEBUG (default OFF)."""
+    if os.environ.get("CHAT_DEBUG", "") not in ("1", "true", "True"):
+        return
     try:
         with open(_CHAT_DEBUG_LOG, "a") as f:
             f.write(f"{datetime.now().isoformat(timespec='seconds')} {msg}\n")
@@ -8657,10 +8801,9 @@ async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(defau
     _ratelimit_heavy("extract", window=60)   # SEC-030: cap heavy OCR/extraction per workspace
     import chat_files
     import chat_meta
-    try:
-        data = await file.read()
-    except Exception as e:                                    # noqa: BLE001
-        return {"ok": False, "name": getattr(file, "filename", "attachment"), "error": f"upload read failed: {e}"}
+    data, _too_big = await _read_upload_capped(file)   # SEC F035: bounded read (no unbounded buffering)
+    if _too_big:
+        return _too_big
     res = await run_in_threadpool(chat_files.extract_text, file.filename, data)
     if res.get("ok") and res.get("text"):
         res["tokens"] = chat_meta.count_tokens(res["text"])
@@ -9601,7 +9744,10 @@ def _route_chat_turn(msgs, last_user, thread_id):
             d = {**next((b for b in ballots if b["intent"] == win_i and b["scope"] == win_s), d),
                  "intent": win_i, "scope": win_s}
             print(f"[router] vote {dict(tally)} -> {win_i}/{win_s}")
-    print(f"[router] {d['intent']}/{d['scope']} ({d.get('confidence')}): {d.get('thought', '')[:140]}")
+    # SEC (F073): the router `thought` restates the user's message (workspace PII) — only log it when
+    # CHAT_DEBUG is on; the routing decision itself (intent/scope/confidence) is always safe to log.
+    _rt = (d.get('thought', '') or '')[:140] if os.environ.get("CHAT_DEBUG", "") in ("1", "true", "True") else ""
+    print(f"[router] {d['intent']}/{d['scope']} ({d.get('confidence')}): {_rt}")
     if cpath is not None:
         try:
             _ROUTE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -9620,7 +9766,9 @@ _KG_WORKER_LOCK = threading.Lock()
 _KG_WORKER_PIDFILE = Path(os.path.expanduser("~/.cache/atmos_kg/kg_worker.pid"))
 # current agent turn's thread id, so the server-side deep_investigate tool can scope the investigation
 # subprocess (READ_THREAD_ID) + persist its case file. Set at the start of the gen() agent branch.
-_AGENT_TURN = {"thread_id": None}
+# `workspace` (SEC F029): the caller's workspace captured at the turn start so cookie-less agent self-calls
+# (web-scrape tools) can tag the scrape's owning workspace instead of leaving it None (cross-workspace read).
+_AGENT_TURN = {"thread_id": None, "workspace": None}
 
 
 def _internal_headers():
@@ -9916,6 +10064,12 @@ def _deep_investigate_summary(result):
             parts.append("[MEASURED TELEMETRY] " + json.dumps(nums, default=str)[:800])
     if result.get("confidence"):
         parts.append(f"[investigation confidence: {result.get('confidence')}]")
+    # surface the REAL grounded north-star metric so the agent never fabricates one (e.g. the bogus
+    # "GitHub 404 Error Count = count(model is giving hard 404 error)").
+    tm = result.get("tracking_metric") or {}
+    if isinstance(tm, dict) and tm.get("formula"):
+        parts.append(f"[NORTH-STAR METRIC] {tm.get('metric_name') or tm.get('name') or ''}: "
+                     f"{tm.get('formula')} = {tm.get('value_display', '—')} ({tm.get('confidence', '')})")
     return "\n\n".join(parts)
 
 
@@ -9927,6 +10081,12 @@ def _deep_investigate_handler(args, trace):
     q = (args.get("query") or "").strip()
     if not q:
         yield ("__result__", "deep_investigate needs a 'query' — the why / root-cause question to investigate.")
+        return
+    # SEC (F025): the chat agent's deep_investigate spawns the SAME root-cause investigation as the
+    # permission-gated /api/investigate route — enforce the same permission on THIS path so a role that
+    # omits investigation.run can't reach it via chat.
+    if not _has_perm("investigation.run"):
+        yield ("__result__", "[TOOL ERROR] You don't have permission to run investigations in this workspace.")
         return
     tid = _AGENT_TURN.get("thread_id")
     yield {"type": "step", "step": {"kind": "graph", "title": "Deep investigation", "detail": q[:140], "sid": "inv_intro"}}
@@ -10605,6 +10765,9 @@ def chat_complete(req: CompleteReq):
     Google Gemini (gemini-3.1-flash-lite, max thinking). Forwards live reasoning + answer as
     SSE so the frontend shows the thinking then the reply. Persists nothing — the frontend
     saves the finished assistant message via POST /api/chat/threads/{tid}/messages."""
+    # SEC (F026): rate-limit the single most expensive endpoint (per turn it can spawn kg_worker /
+    # deep_investigate / a scrape + several LLM calls). Keyed per workspace/user like the other heavy routes.
+    _ratelimit_heavy("chat", limit=int(os.environ.get("RL_CHAT_LIMIT", "30")), window=60)
     # SEAT GATE: a 'power' seat ($10, "no chat") can't use the AI chat lanes. FAIL-CLOSED — a billing
     # error blocks (with a retry message) rather than silently granting access. Owner / chat-seat /
     # bypass accounts pass; other sections (data/graph) stay available regardless.
@@ -10743,12 +10906,20 @@ def chat_complete(req: CompleteReq):
                  "thought": f"(You selected the {_forced} button — the router is bypassed and this turn "
                             f"is forced to the {_forced} lane.)"}
     elif CHAT_ALWAYS_AGENTIC:
-        # ALWAYS-AGENTIC: skip the pre-turn router entirely — this turn enters the single tool-calling loop,
-        # which reasons and decides FOR ITSELF (per message, in a loop) to chit-chat, look up data, web-search,
-        # delegate a deep investigation, or analyze the codebase. No lane is pre-committed; "chat" = the loop
-        # choosing to call no tool. This is the Hermes/Claude-Code/Codex architecture.
-        route = {"intent": "agent", "query": last, "scope": "fresh", "reason": False,
-                 "confidence": "high", "thought": ""}
+        # ALWAYS-AGENTIC: the turn normally enters the single tool-calling loop, which reasons and decides FOR
+        # ITSELF (chit-chat / look up data / web-search / analyze code). BUT a causal root-cause "why" must
+        # still escalate to the RICH investigation — the live RJR timeline + cited case file + InvestigationViz
+        # graphs + a grounded north-star metric — NOT the loop's in-tool deep_investigate summary (terse, no
+        # timeline/graphs). So on a question-shaped/causal turn we run the pure-LLM router ONLY to DETECT a true
+        # 'investigation' verdict (the router still owns the decision; the regex is just a perf gate that skips
+        # the router call on obvious non-questions). Every other verdict collapses into the agentic loop.
+        _lastq = last or ""
+        _r = _route_chat_turn(msgs, _lastq, req.thread_id) if (("?" in _lastq) or _INV_HINT_RX.search(_lastq)) else None
+        if isinstance(_r, dict) and _r.get("intent") == "investigation":
+            route = _r   # -> route_investigation True -> emits {type:'route', to:'investigation'} → rich UI
+        else:
+            route = {"intent": "agent", "query": last, "scope": "fresh", "reason": False,
+                     "confidence": "high", "thought": ""}
     else:
         route = _route_chat_turn(msgs, last, req.thread_id)
     # HARD OVERRIDE: an explicit VISUAL request ("build/show me a dashboard/chart/graph", incl. a
@@ -10915,6 +11086,10 @@ def chat_complete(req: CompleteReq):
             if _thought_sse:
                 yield _thought_sse
             _AGENT_TURN["thread_id"] = req.thread_id        # scope deep_investigate to this turn's thread
+            try:                                            # SEC F029: capture the caller's workspace for cookie-less self-calls
+                _AGENT_TURN["workspace"] = _auth_ctx.active_workspace_id()
+            except Exception:
+                _AGENT_TURN["workspace"] = None
             _scrape_gate_reset(req.thread_id)
             import agentloop
             _ensure_agent_bound()                           # register tool handlers (the orchestrator calls them)
@@ -11747,8 +11922,9 @@ def brain_run(ctx=Depends(_iam_authz.require("brain.run"))):
                                         "stages": [], "counts": {}}), "t": now_iso()})
         except Exception:
             pass
+        print(f"[brain_run_spawn] BRAIN_PYTHON={BRAIN_PYTHON}: {e}", flush=True)
         return {"ok": False, "status": "spawn_failed",
-                "message": f"Could not start the pipeline ({e}). Check BRAIN_PYTHON={BRAIN_PYTHON}."}
+                "message": "Could not start the pipeline.", "ref": _log_exc(e, "brain_run_spawn")}
     activity.record("brain.run", title="Ran the AI Brain pipeline", category="data",
                     detail=f"on {raw:,} raw records", target_type="pipeline",
                     target_label="AI Brain", meta={"raw_count": raw})
@@ -11877,6 +12053,7 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
               stream: str = "", route: str = "", q: str = "", node_ids: str = "",
               page: int = 1, page_size: int = 50, sort: str = "label"):
     """One page of KG nodes matching the filters. Pagination is page/page_size (default 50)."""
+    _ratelimit_heavy("graph", limit=int(os.environ.get("RL_GRAPH_LIMIT", "60")), window=60)  # SEC F080
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 50), 5000))
     offset = (page - 1) * page_size
@@ -12079,6 +12256,7 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
       • edge_type        → seed the endpoints of those edges; show only those edges.
     Filters compose. Every node added past the seed respects the entity-type + integration
     guards (the old code leaked: completion/expand ignored entity_type entirely)."""
+    _ratelimit_heavy("graph", limit=int(os.environ.get("RL_GRAPH_LIMIT", "60")), window=60)  # SEC F080
     limit = max(20, min(int(limit or 350), 5000))
     integ = _split_csv(integrations)
     ntypes = _split_csv(node_types)
@@ -12388,7 +12566,7 @@ def graph_node(node_id: str):
             "source_count, aliases, provenance, keywords, member_count, both().size() as degree "
             "FROM kg_nodes WHERE node_id=:n", {"n": node_id})
     except Exception as e:
-        return {"error": str(e), **out}
+        return {"error": "internal error", "ref": _log_exc(e, "graph_node"), **out}
     if not rows:
         return {"error": "node not found", **out}
     n = rows[0]
@@ -12854,8 +13032,9 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                 text=True, bufsize=1, env=_inv_env, start_new_session=True,
             )
         except Exception as e:
+            print(f"[investigate_spawn] BRAIN_PYTHON={BRAIN_PYTHON}: {e}", flush=True)
             yield sse({"type": "error",
-                       "message": f"Could not start the investigator ({e}). Check BRAIN_PYTHON={BRAIN_PYTHON}."})
+                       "message": "Could not start the investigator.", "ref": _log_exc(e, "investigate_spawn")})
             return
         yield sse({"type": "started", "query": query})
 
@@ -13062,12 +13241,15 @@ def _scrape_owned_by_caller() -> bool:
     Fail-OPEN only when either side is unscoped (single-user / unauthenticated) so behavior is identical
     for the normal single-workspace case."""
     owner = _WEBSCRAPE.get("workspace")
-    if not owner:
-        return True
     try:
         cur = _auth_ctx.active_workspace_id()
     except Exception:
         cur = None
+    if not owner:
+        # SEC (F029): a SCOPED caller must NOT see an unscoped/leftover scrape (agent scrapes were tagged
+        # owner=None → any workspace could read/control/ingest them). Fail CLOSED when the request is scoped
+        # but the scrape is unowned; only the genuinely-unscoped single-user case (both None) stays open.
+        return cur is None
     if not cur:
         return True
     return str(cur) == str(owner)
@@ -13086,7 +13268,8 @@ def _webscrape_persist():
     try:
         _WEBSCRAPE_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         keep = {k: _WEBSCRAPE.get(k) for k in
-                ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file")}
+                ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file",
+                 "workspace")}  # SEC F029: keep the owner so a restored scrape stays scoped to its workspace
         _WEBSCRAPE_STATE_FILE.write_text(json.dumps(keep), encoding="utf-8")
     except Exception as e:
         print(f"[scrape] state persist failed: {e}")
@@ -13494,6 +13677,8 @@ async def webscrape_search(req: WebScrapeSearchReq):
     q = (req.query or "").strip()
     if not q:
         return {"ok": False, "error": "Enter a search query."}
+    # SEC (F075): /search runs multiple SearXNG fetches + an LLM URL-quality filter — cap it per workspace/user.
+    _ratelimit_heavy("scrape_search", limit=int(os.environ.get("RL_SCRAPE_SEARCH_LIMIT", "20")), window=300)
     # IDEMPOTENT (state-based, NOT exact-query): if a search already produced results that haven't been
     # scraped yet, return them cached (cached=True) instead of re-running SearXNG. Keyed on STATE — not the
     # query string — because the model often REPHRASES the query between calls ('jiffy.com shirts' →
@@ -13511,7 +13696,7 @@ async def webscrape_search(req: WebScrapeSearchReq):
         cl = aws.classify_urls(urls)
         _WEBSCRAPE.update({"search_query": q, "public_urls": cl["public"], "paid": cl["paid"],
                            "paid_sources": cl["paid_sources"],
-                           "workspace": _auth_ctx.active_workspace_id(),   # SEC-006: tag owner workspace
+                           "workspace": _auth_ctx.active_workspace_id() or _AGENT_TURN.get("workspace"),   # SEC-006/F029: tag owner workspace (agent self-call fallback)
                            # remember the intended settings so the scrape can be started deterministically
                            # even if the model later narrates "starting" without emitting the start tool call.
                            "pending": {"intensity": req.intensity or "low",
@@ -13523,7 +13708,7 @@ async def webscrape_search(req: WebScrapeSearchReq):
                 "public_count": len(cl["public"]), "public_urls": cl["public"],
                 "paid": cl["paid"], "paid_sources": cl["paid_sources"]}
     except Exception as e:                                        # noqa: BLE001
-        return {"ok": False, "error": str(e)[:300]}
+        return {"ok": False, "error": "search failed, try again", "ref": _log_exc(e, "webscrape_search")}
 
 
 @app.post("/api/webscrape/start")
@@ -13619,16 +13804,16 @@ async def webscrape_start(req: WebScrapeReq):
                 cwd=str(_base), env=_env, start_new_session=True,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as e:                                    # noqa: BLE001
-            return {"ok": False, "error": f"could not start detached scrape: {e}"}
+            return {"ok": False, "error": "could not start the scrape", "ref": _log_exc(e, "webscrape_start_detached")}
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": _proc.pid, "log_file": log_file, "stop_file": stop_file,
-                           "done_file": done_file, "workspace": _auth_ctx.active_workspace_id(),  # SEC-006
+                           "done_file": done_file, "workspace": _auth_ctx.active_workspace_id() or _AGENT_TURN.get("workspace"),  # SEC-006/F029
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
         _webscrape_persist()
     else:
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": None, "log_file": None, "stop_file": None, "done_file": None,
-                           "workspace": _auth_ctx.active_workspace_id(),  # SEC-006
+                           "workspace": _auth_ctx.active_workspace_id() or _AGENT_TURN.get("workspace"),  # SEC-006/F029
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
 
         async def _run():
@@ -13656,7 +13841,8 @@ async def webscrape_start(req: WebScrapeReq):
                 import traceback
                 traceback.print_exc()
                 _WEBSCRAPE["status"] = "error"
-                _WEBSCRAPE["error"] = str(e)[:300]
+                _WEBSCRAPE["error"] = "scrape failed"
+                _log_exc(e, "webscrape_run")
             finally:
                 _WEBSCRAPE["task"] = None
 
@@ -13839,6 +14025,14 @@ if SCRAPE_DETACHED:
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=True)
+    # SEC (F022/F028/F031/F066/F070): production-safe run config.
+    #  • reload= is a DEV-only file-watcher (drops in-flight SSE and, on a writable tree, can escalate a
+    #    file-write to code execution) → FORCE it OFF in production; keep the dev default for local work.
+    #  • bind loopback by default (put the public listener behind a TLS reverse proxy); override via env for LAN dev.
+    _prod = os.environ.get("ATMOS_ENV", "").strip().lower() in ("production", "prod")
+    _reload = (not _prod) and os.environ.get("DEV_RELOAD", "1") == "1"
+    _host = os.environ.get("UVICORN_HOST", "127.0.0.1")
+    _port = int(os.environ.get("UVICORN_PORT", "8000"))
+    uvicorn.run("server:app", host=_host, port=_port, reload=_reload)
 
 

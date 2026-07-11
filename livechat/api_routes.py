@@ -5,10 +5,8 @@ HTTP routes (session + active workspace) and binds the workspace-DB contextvar; 
 route is NOT gated by that middleware (it only handles http scopes), so /ws authenticates the
 handshake itself from the session cookie and binds the context for the connection's lifetime.
 """
-import ipaddress
 import os
 import re
-import socket
 import threading
 import uuid
 from pathlib import Path
@@ -32,10 +30,13 @@ except Exception:  # pragma: no cover
         pass
 
 try:
-    from security.ratelimit import check as _rl_check
+    from security.ratelimit import check as _rl_check, allowed as _rl_allowed
 except Exception:  # pragma: no cover
     def _rl_check(*_a, **_k):
         return None
+
+    def _rl_allowed(*_a, **_k):
+        return True
 
 try:
     from auth import context as actx
@@ -83,6 +84,37 @@ def _ws_origin_ok(ws):
     if not origin:
         return True  # native/non-browser clients send no Origin; cookie auth still gates them
     return origin in _WS_ORIGINS
+
+
+# content types a browser (or an embedding consumer) can execute as active markup/script — never
+# reflect the client-supplied MIME for these when serving an attachment; hand back an opaque
+# download instead (defense in depth on top of the attachment disposition + nosniff).
+_UNSAFE_SERVE_TYPES = {
+    "text/html", "application/xhtml+xml", "image/svg+xml", "application/xml", "text/xml",
+    "application/javascript", "text/javascript", "application/x-javascript", "application/ecmascript",
+}
+
+
+def _scope_for_attachment(aid):
+    """Resolve the (scope, parent_id) of the conversation a stored attachment was posted in, by
+    finding the live (non-deleted) message that references it. Attachment metadata is denormalized
+    onto message rows (store.create_message) and the lc_attachments row's message_id is empty at
+    upload time, so authz has to resolve via the referencing message. Scoped to the ACTIVE workspace
+    DB (ensure_schema()). Returns (None, None) — fail CLOSED — when no live message references it or
+    the lookup errors, so the caller denies access."""
+    try:
+        target = store.ensure_schema()
+        rows = store._arcade(
+            "SELECT scope, parent_id FROM lc_messages "
+            "WHERE attachments CONTAINS (id = :aid) AND deleted=false LIMIT 1",
+            {"aid": aid}, target)
+    except Exception as e:  # noqa: BLE001 — fail closed on any lookup error
+        print("[livechat] attachment scope lookup failed:", e)
+        return (None, None)
+    if not rows:
+        return (None, None)
+    r = rows[0]
+    return (r.get("scope") or "channel", r.get("parent_id") or "")
 
 
 # ── context / auth helpers ──────────────────────────────────────────────────────
@@ -502,6 +534,11 @@ def register(app):
         if not existing:
             raise HTTPException(404, "Message not found")
         _guard_scope(existing.get("scope"), existing.get("parent_id"))
+        # SEC: pin/unpin is a moderation action — restrict it to the message author or a workspace
+        # admin (mirrors delete's author-or-admin model). A plain viewer must not pin arbitrary
+        # messages or unpin others' pinned announcements (pin-spam / de-pin abuse).
+        if existing.get("author_id") != _me().get("id") and not _is_admin():
+            raise HTTPException(403, "You cannot pin this message")
         msg = store.set_pin(mid, pinned)
         _publish(_recips_for_msg(msg), {"type": "message_update", "message": msg})
         return {"ok": True, "message": msg}
@@ -612,11 +649,28 @@ def register(app):
             raise HTTPException(404, "Not found")
         # workspace isolation: the attachment lives in the active workspace DB, so a foreign
         # attachment id is simply not found above.
+        # object-level authz: the raw bytes are served ONLY if the caller can VIEW the conversation
+        # the file was posted in — gate exactly like every message endpoint. The attachment row's
+        # message_id is empty at upload time, so recover scope/parent from the referencing message.
+        # An orphaned/unreferenced (or deleted-only) attachment is denied. A former private-channel
+        # / DM member (or anyone who leaked the id) is 403'd here even though the id resolves.
+        scope, parent_id = _scope_for_attachment(aid)
+        if not parent_id:
+            raise HTTPException(404, "Not found")
+        _guard_scope(scope, parent_id)
         path = meta.get("stored_path") or ""
         if not path or not os.path.exists(path):
             raise HTTPException(404, "File missing")
-        return FileResponse(path, media_type=meta.get("content_type") or "application/octet-stream",
-                            filename=meta.get("filename") or "file")
+        # never reflect a client-supplied MIME that a browser / embedding consumer could execute as
+        # active content (html/svg/xml/js) — serve those as an opaque download. + X-Content-Type-
+        # Options: nosniff so a sniffing intermediary can't re-derive an active type. FileResponse
+        # already defaults to an attachment content-disposition.
+        ctype = (meta.get("content_type") or "application/octet-stream")
+        if ctype.split(";")[0].strip().lower() in _UNSAFE_SERVE_TYPES:
+            ctype = "application/octet-stream"
+        return FileResponse(path, media_type=ctype,
+                            filename=meta.get("filename") or "file",
+                            headers={"X-Content-Type-Options": "nosniff"})
 
     # ── GIFs (Tenor) ──────────────────────────────────────────────────────────────
     @app.get("/api/livechat/gifs")
@@ -767,13 +821,41 @@ def register(app):
         if t == "ping":
             await conn.enqueue({"type": "pong", "t": msg.get("t")})
         elif t == "presence":
+            # SEC: per-connection rate limit on the workspace-wide presence fan-out (one inbound
+            # frame amplifies to every socket) — drop excess frames, don't kill the connection.
+            if not _rl_allowed(f"lc_ws_presence:{conn.id}", 10, 5):
+                return
             realtime.manager.set_status(conn, msg.get("status") or "online")
             _publish(None, realtime.presence_payload(conn.workspace_id))
         elif t == "typing":
-            # ephemeral; broadcast to the workspace, clients filter by their open view
-            _publish(None, {"type": "typing", "scope": msg.get("scope"),
-                            "parent_id": msg.get("parent_id"),
-                            "user": {"id": conn.user_id, "name": conn.user.get("name")}})
+            # SEC: rate-limit the typing fan-out (broadcast amplification), and deliver this
+            # ephemeral event ONLY to the conversation's real recipients — never workspace-wide.
+            # A workspace-wide broadcast leaked a private channel/DM's existence + who is active in
+            # it to non-members, and let anyone spoof a typing event for a scope they cannot view.
+            if not _rl_allowed(f"lc_ws_typing:{conn.id}", 12, 5):
+                return
+            scope = msg.get("scope") or "channel"
+            pid = msg.get("parent_id") or ""
+            if not pid:
+                return
+
+            def _typing_recips():
+                uid = conn.user_id
+                if scope == "room":
+                    room = store.get_room(pid)
+                    if not (room and uid in (room.get("member_ids") or [])):
+                        return (False, None)
+                    return (True, room.get("member_ids") or [])
+                if not store.can_view_channel(pid, uid, False):
+                    return (False, None)
+                # public channel → _channel_recipients returns None (everyone); private → members only
+                return (True, _channel_recipients(store.get_channel(pid)))
+
+            ok, recips = await to_thread.run_sync(_typing_recips)
+            if not ok:
+                return
+            _publish(recips, {"type": "typing", "scope": scope, "parent_id": pid,
+                              "user": {"id": conn.user_id, "name": conn.user.get("name")}})
         elif t == "read":
             scope, pid, seq = msg.get("scope"), msg.get("parent_id"), int(msg.get("last_seq") or 0)
             if scope and pid:
@@ -792,26 +874,14 @@ _OG_RX = {
 _TITLE_RX = re.compile(r"<title[^>]*>([^<]+)</title>", re.I)
 
 
-def _is_public_host(host):
-    try:
-        for fam, _, _, _, sockaddr in socket.getaddrinfo(host, None):
-            ip = ipaddress.ip_address(sockaddr[0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                return False
-        return True
-    except Exception:
-        return False
-
-
 def _assert_unfurl_safe(u):
-    """Validate a URL/redirect hop is a public http(s) target. Prefers the shared SSRF guard
-    (validates resolved IPs + ipv6/decimal-ip bypasses); falls back to the local host check."""
-    if assert_public_url is not None:
-        assert_public_url(u)  # raises SsrfError on anything internal/blocked
-        return
-    p = urlparse(u)
-    if p.scheme not in ("http", "https") or not p.hostname or not _is_public_host(p.hostname):
-        raise SsrfError("url is not a public http(s) target")
+    """Validate a URL/redirect hop is a public http(s) target via the shared SSRF guard, which
+    validates the RESOLVED IPs (closing the ipv6/decimal-ip + DNS-rebinding bypasses). If that guard
+    is unavailable we FAIL CLOSED and refuse the fetch — the old local getaddrinfo fallback was
+    TOCTOU/rebinding-susceptible (the IP it validated is not the IP httpx would later connect to)."""
+    if assert_public_url is None:
+        raise SsrfError("SSRF guard unavailable — refusing server-side fetch")
+    assert_public_url(u)  # raises SsrfError on anything internal/blocked
 
 
 async def _unfurl(url):

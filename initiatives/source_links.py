@@ -14,6 +14,18 @@ def _g(payload, *keys):
     return None
 
 
+def _http_url(u):
+    """Return u only if it is an absolute http(s) URL; else None. A 3rd-party payload URL field
+    (e.g. github html_url) becomes a clickable href, so reject javascript:/data:/other schemes."""
+    if not isinstance(u, str):
+        return None
+    s = u.strip()
+    low = s.lower()
+    if low.startswith("http://") or low.startswith("https://"):
+        return s
+    return None
+
+
 # integrations whose payload already carries a usable URL field (in priority order)
 _DIRECT = {
     "gitlab": ("web_url",), "linear": ("url",), "sentry": ("permalink", "url"),
@@ -30,7 +42,7 @@ def build_source_url(integration, stream, external_id, payload, auth=None):
     auth = auth if isinstance(auth, dict) else {}
 
     if ig in _DIRECT:
-        u = _g(payload, *_DIRECT[ig])
+        u = _http_url(_g(payload, *_DIRECT[ig]))
         if u:
             return u
 

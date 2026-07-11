@@ -9,6 +9,7 @@ import html as _html
 import ipaddress
 import re
 import socket
+import threading
 import time
 import random
 from concurrent.futures import ThreadPoolExecutor
@@ -19,10 +20,13 @@ import httpx
 from . import config
 
 try:
-    # SEC-005: robust SSRF guard — re-validates every redirect hop (decimal/ipv6/dns aware).
-    from security.net_guard import assert_public_url, SsrfError
+    # SEC-005 / F050: robust SSRF guard — re-validates every redirect hop (decimal/ipv6/dns aware);
+    # `safe_get` additionally PINS the connection by re-checking the real peer IP after connect, which
+    # is what actually closes the DNS-rebinding/TOCTOU gap that a plain validate-then-reconnect leaves.
+    from security.net_guard import assert_public_url, safe_get, SsrfError
 except Exception:  # pragma: no cover — fail safe: fall back to the local is_public_url check below
     assert_public_url = None
+    safe_get = None
 
     class SsrfError(Exception):
         pass
@@ -30,6 +34,14 @@ except Exception:  # pragma: no cover — fail safe: fall back to the local is_p
 
 _REDIRECT_CODES = (301, 302, 303, 307, 308)
 _MAX_REDIRECTS = 5
+
+# F051: hard per-fetch body-size cap (bytes) — bound memory so a multi-GB / slow-loris page body can't
+# be buffered whole into RAM and OOM the shared chat server. Honors config.READ_MAX_BYTES if set, else
+# 4 MB (ample for a text page; READ_MAX_CHARS truncation happens afterward on the capped body).
+_READ_MAX_BYTES = int(getattr(config, "READ_MAX_BYTES", 4 * 1024 * 1024))
+# F051: bound TOTAL concurrent outbound page reads across ALL turns/tracks (not just per turn), so the
+# deep-research fan-out (tracks × waves × READ_CONCURRENCY) can't stack unbounded simultaneous fetches.
+_GLOBAL_READ_SEM = threading.BoundedSemaphore(int(getattr(config, "GLOBAL_READ_CONCURRENCY", 40)))
 
 
 def _assert_public(url):
@@ -42,21 +54,76 @@ def _assert_public(url):
         raise SsrfError("url is not a public address (blocked private/localhost/metadata host)")
 
 
-def _get_no_redirect(client, url, headers, params=None):
-    """SEC-005: httpx GET that follows redirects MANUALLY, re-validating every hop's Location
-    against the SSRF guard before connecting to it. `client` MUST be built with
-    follow_redirects=False. Returns the final non-redirect httpx.Response. Raises SsrfError if
-    any hop (including the initial url) is not a public address, or after too many redirects."""
+class _CappedResp:
+    """Minimal response view (status/headers/text) for the local httpx fallback path, carrying a body
+    that was streamed under the F051 size cap. Exposes the same .status_code/.headers/.text surface the
+    read callers use, so it is interchangeable with an httpx / requests Response."""
+    __slots__ = ("status_code", "headers", "text")
+
+    def __init__(self, status_code, headers, text):
+        self.status_code = status_code
+        self.headers = headers
+        self.text = text
+
+
+def _get_no_redirect(client, url, headers, params=None, max_bytes=None):
+    """SEC-005 + F051: httpx GET that follows redirects MANUALLY, re-validating every hop's Location
+    against the SSRF guard before connecting, and STREAMS the final body under a hard byte cap (so a
+    huge/slow body can't be buffered whole into RAM). `client` MUST be built with
+    follow_redirects=False. Returns a _CappedResp. Raises SsrfError if any hop (including the initial
+    url) is not a public address, the body exceeds the cap, or after too many redirects.
+
+    NOTE: this local path re-resolves DNS at connect (a residual rebinding TOCTOU); it runs ONLY when
+    security.net_guard.safe_get is unavailable. The primary read path pins the peer IP via safe_get."""
+    if max_bytes is None:
+        max_bytes = _READ_MAX_BYTES
     current = url
     for _hop in range(_MAX_REDIRECTS + 1):
         _assert_public(current)                # validate BEFORE every connection
-        r = client.get(current, headers=headers, params=params)
-        if r.status_code in _REDIRECT_CODES and "location" in r.headers:
-            current = str(httpx.URL(current).join(r.headers["location"]))
-            params = None                      # only the first request carries query params
-            continue
-        return r
+        with client.stream("GET", current, headers=headers, params=params) as r:
+            if r.status_code in _REDIRECT_CODES and "location" in r.headers:
+                current = str(httpx.URL(current).join(r.headers["location"]))
+                params = None                  # only the first request carries query params
+                continue
+            clen = r.headers.get("content-length")
+            if clen and clen.strip().isdigit() and int(clen) > max_bytes:
+                raise SsrfError(f"response body exceeds cap ({max_bytes} bytes)")
+            total, chunks = 0, []
+            for chunk in r.iter_bytes(65536):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise SsrfError(f"response body exceeds cap ({max_bytes} bytes)")
+                chunks.append(chunk)
+            body = b"".join(chunks)
+            enc = r.encoding or "utf-8"
+            try:
+                text = body.decode(enc, errors="replace")
+            except (LookupError, UnicodeDecodeError):
+                text = body.decode("utf-8", errors="replace")
+            return _CappedResp(r.status_code, r.headers, text)
     raise SsrfError("too many redirects")
+
+
+def _safe_fetch(url, headers, timeout, max_bytes=None):
+    """SSRF- + DNS-rebinding-safe GET with a hard body-size cap for a MODEL-CHOSEN url (F050 + F051).
+    Primary: security.net_guard.safe_get — validates the url AND every redirect hop and PINS the
+    connection by re-checking the ACTUAL connected peer IP (closes the DNS-rebinding TOCTOU that a
+    plain validate-then-reconnect leaves open), while capping the body. Fallback (net_guard / requests
+    unavailable): the local httpx manual-redirect path, also byte-capped. Returns a response exposing
+    .status_code/.headers/.text. Raises SsrfError on an unsafe hop or an oversized body.
+
+    The `_GLOBAL_READ_SEM` here bounds TOTAL concurrent outbound reads process-wide (F051); it is held
+    only for the fetch (released across the caller's retry backoff sleeps)."""
+    if max_bytes is None:
+        max_bytes = _READ_MAX_BYTES
+    with _GLOBAL_READ_SEM:
+        if safe_get is not None:
+            try:
+                return safe_get(url, timeout=timeout, headers=headers, max_bytes=max_bytes)
+            except RuntimeError:
+                pass                           # `requests` not installed → degrade to local httpx path
+        with httpx.Client(timeout=timeout, follow_redirects=False) as c:
+            return _get_no_redirect(c, url, headers, max_bytes=max_bytes)
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────────────────
@@ -108,6 +175,8 @@ def is_public_url(url):
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return False
+        if addr.version == 6 and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped                       # F050: unwrap ::ffff:127.0.0.1 → re-check as v4
         if (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
                 or addr.is_multicast or addr.is_unspecified):
             return False
@@ -326,10 +395,10 @@ def _jina_read(url):
         headers["Authorization"] = f"Bearer {config.JINA_API_KEY}"
     for attempt in range(2):
         try:
-            # SEC-005: follow redirects manually, re-validating every hop's host (the Jina reader
-            # endpoint itself is the seed; redirects off the reader are re-checked too).
-            with httpx.Client(timeout=config.JINA_TIMEOUT, follow_redirects=False) as c:
-                r = _get_no_redirect(c, config.JINA_READER_URL + url, headers)
+            # SEC-005/F050/F051: peer-IP-pinned fetch (re-validates every redirect hop, defeats
+            # DNS-rebinding TOCTOU, and caps the body). The reader endpoint is the seed; redirects
+            # off the reader are re-checked too.
+            r = _safe_fetch(config.JINA_READER_URL + url, headers, config.JINA_TIMEOUT)
             if r.status_code == 429:
                 _sleep_backoff(attempt); continue
             if r.status_code != 200:
@@ -351,6 +420,37 @@ def _jina_read(url):
     return None
 
 
+_SENSITIVE_QS_KEYS = frozenset((
+    "token", "access_token", "refresh_token", "id_token", "api_key", "apikey", "api-key",
+    "auth", "authorization", "key", "secret", "client_secret", "password", "passwd", "pwd",
+    "sig", "signature", "session", "sessionid", "session_id", "sid", "jwt", "bearer", "code",
+    "otp", "credential", "credentials", "x-api-key"))
+_SENSITIVE_QS_SUBSTR = ("token", "secret", "password", "passwd", "apikey", "api_key",
+                        "signature", "session", "bearer", "oauth")
+
+
+def _url_is_sensitive(url):
+    """F112: True if `url` may carry a secret/PII that must NOT be handed to the external r.jina.ai
+    reader — embedded credentials (user:pass@host) or a token-like query parameter. Such URLs are read
+    via the in-house httpx path only, keeping their secrets off a third-party SaaS."""
+    try:
+        parts = urlparse(url)
+    except Exception:
+        return True                            # unparseable → be conservative, keep it in-house
+    if parts.username or parts.password:
+        return True
+    q = (parts.query or "").lower()
+    if not q:
+        return False
+    for pair in re.split(r"[&;]", q):
+        k = pair.split("=", 1)[0].strip()
+        if not k:
+            continue
+        if k in _SENSITIVE_QS_KEYS or any(sub in k for sub in _SENSITIVE_QS_SUBSTR):
+            return True
+    return False
+
+
 def read_page(url):
     """Read a URL's full readable text (capped). Jina reader first (clean, JS-rendered), raw httpx
     fallback. Returns {ok,url,domain,favicon,title,text,chars,error,via}. On a hard bot-block / login
@@ -359,15 +459,17 @@ def read_page(url):
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
         return _result(url, False, error="url must be http(s)")
-    # SEC-005: gate the initial url with the robust guard (decimal/ipv6/dns aware). Redirect hops
-    # are re-validated per-request inside _get_no_redirect below.
+    # SEC-005/F050: gate the initial url with the robust guard (decimal/ipv6/dns aware). Redirect
+    # hops are re-validated AND the peer IP is pinned per-request inside _safe_fetch below.
     try:
         _assert_public(url)
     except SsrfError as e:
         return _result(url, False, error=f"url must be a public address (blocked: {str(e)[:80]})")
 
-    # 1) Jina reader (primary) — the real "read the page" path
-    if config.USE_JINA:
+    # 1) Jina reader (primary) — the real "read the page" path. F112: never proxy a url that may carry
+    # a secret/PII (embedded creds or a token-like query param) through the external r.jina.ai reader —
+    # those are read via the in-house httpx path (step 2) only.
+    if config.USE_JINA and not _url_is_sensitive(url):
         j = _jina_read(url)
         if j:
             text = j["text"]
@@ -380,10 +482,10 @@ def read_page(url):
     raw = None
     for attempt in range(config.MAX_RETRIES):
         try:
-            # SEC-005: follow redirects manually, re-validating every Location before connecting.
-            with httpx.Client(timeout=config.HTTP_TIMEOUT, follow_redirects=False) as c:
-                r = _get_no_redirect(c, url, {"User-Agent": config.USER_AGENT,
-                                              "Accept": "text/html,application/xhtml+xml"})
+            # SEC-005/F050/F051: peer-IP-pinned fetch (re-validates every redirect hop, defeats
+            # DNS-rebinding TOCTOU, caps the body). Follows redirects internally & safely.
+            r = _safe_fetch(url, {"User-Agent": config.USER_AGENT,
+                                  "Accept": "text/html,application/xhtml+xml"}, config.HTTP_TIMEOUT)
             if r.status_code == 429:
                 last_err = "429 rate-limited"; _sleep_backoff(attempt); continue
             if r.status_code == 999 or r.status_code == 403:
@@ -396,8 +498,11 @@ def read_page(url):
                 return _result(url, False, error=f"non-text content ({ctype[:40]})")
             raw = r.text
             break
-        except SsrfError as e:                                  # SEC-005: a redirect hit a private/blocked host — stop, don't retry
-            return _result(url, False, error=f"redirect to a non-public address blocked ({str(e)[:80]})")
+        except SsrfError as e:                                  # SEC-005/F051: an unsafe redirect hop OR an oversized body — stop, don't retry
+            msg = str(e)
+            if "cap" in msg or "max_bytes" in msg:
+                return _result(url, False, error="page too large to read safely (exceeds size cap)")
+            return _result(url, False, error=f"redirect to a non-public address blocked ({msg[:80]})")
         except Exception as e:                                  # noqa: BLE001
             last_err = f"{type(e).__name__}: {str(e)[:120]}"
             if attempt < config.MAX_RETRIES - 1:

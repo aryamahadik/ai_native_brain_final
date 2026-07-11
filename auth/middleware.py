@@ -21,6 +21,7 @@ from anyio import to_thread
 from . import context as ctxmod
 from . import deps
 from . import security as sec
+from security.db_creds import _is_production
 
 
 def _auth_required():
@@ -59,8 +60,13 @@ _PUBLIC_EXACT = {
     # The transcription agent → our transcript ingest: server-to-server, authenticated by a shared
     # X-Agent-Token (== MEETING_AGENT_TOKEN), not a session.
     "/api/meetings/transcript",
-    "/docs", "/openapi.json", "/redoc",
 }
+
+# OpenAPI schema + Swagger/ReDoc UI. These enumerate the ENTIRE route/param/schema surface (admin,
+# billing, webhook receivers, …) — pure reconnaissance if exposed anonymously. So they are public
+# ONLY outside production; in production they inherit the auth gate (require a session), which the
+# app's built-in docs routes then serve only to authenticated callers.
+_DOCS_EXACT = {"/docs", "/openapi.json", "/redoc"}
 
 
 def _is_public(path):
@@ -71,8 +77,12 @@ def _is_public(path):
     # handler), not by our session — exactly like the meeting webhook above.
     if path.startswith("/api/webhooks/ingest/"):
         return True
-    # docs sub-assets only (exact-prefix with a slash, so /docs-secret can't slip through the gate)
-    return path.startswith("/docs/")
+    # Docs/schema/UI: exposed WITHOUT a session only in dev (exact-prefix with a slash on the
+    # sub-assets, so /docs-secret can't slip through). In production they require auth.
+    if not _is_production():
+        if path in _DOCS_EXACT or path.startswith("/docs/"):
+            return True
+    return False
 
 
 def _allowed_without_workspace(path):
@@ -95,6 +105,30 @@ def _cookie_token(scope):
     return None
 
 
+def _security_headers_send(send):
+    """Wrap the ASGI send so every response (incl. the gate's own 401/409) carries baseline
+    security headers the app sets nowhere else: MIME-sniff, clickjacking and referrer hardening,
+    plus HSTS in production. Idempotent — never overrides a header a downstream route already set."""
+    async def _wrapped(message):
+        if message.get("type") == "http.response.start":
+            headers = list(message.get("headers", []))
+            present = {name.lower() for name, _ in headers}
+            extra = [
+                (b"x-content-type-options", b"nosniff"),
+                (b"x-frame-options", b"DENY"),
+                (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                (b"content-security-policy", b"frame-ancestors 'none'"),
+            ]
+            if _is_production():
+                extra.append((b"strict-transport-security", b"max-age=63072000; includeSubDomains"))
+            for name, value in extra:
+                if name not in present:
+                    headers.append((name, value))
+            message = {**message, "headers": headers}
+        await send(message)
+    return _wrapped
+
+
 async def _send_json(send, status, payload):
     body = json.dumps(payload).encode()
     await send({
@@ -113,6 +147,9 @@ class AuthMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+
+        # Baseline security headers on EVERY http response, including the gate's 401/409 below.
+        send = _security_headers_send(send)
 
         path = scope.get("path", "")
         method = scope.get("method", "GET")

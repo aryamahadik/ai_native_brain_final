@@ -16,6 +16,7 @@ a way to wreck the machine. Nothing here writes to the codebase.
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 
@@ -26,7 +27,7 @@ from . import registry
 # repo via clone_repo — then that thread's tools operate on the clone (see _active_root below).
 _DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODE_ROOT = os.path.abspath(os.environ.get("CODE_AGENT_ROOT", _DEFAULT_ROOT))
-BASH_ENABLED = os.environ.get("CODE_AGENT_BASH", "1") == "1"            # run_bash on (set 0 to harden multi-tenant)
+BASH_ENABLED = os.environ.get("CODE_AGENT_BASH", "0") == "1"            # run_bash OFF by default (SEC: raw shell is unsafe multi-tenant; set 1 to enable)
 BASH_TIMEOUT = int(os.environ.get("CODE_AGENT_BASH_TIMEOUT", "30"))      # seconds per run_bash
 OUTPUT_CAP = int(os.environ.get("CODE_AGENT_OUTPUT_CAP", "16000"))       # chars per tool result
 SEARCH_MAX = int(os.environ.get("CODE_AGENT_SEARCH_MAX", "200"))         # ceiling on matches a search returns
@@ -138,7 +139,9 @@ _BASH_STANDALONE_DENY = re.compile(
     r"(?:env\s+\S+=\S+\s+)*"                                   # skip leading VAR=val assignments
     r"(?:command\s+|exec\s+|nohup\s+|time\s+|\\)?"             # skip common wrappers
     r"(?:/\S*/)?"                                              # skip an absolute path prefix (/usr/bin/python3)
-    r"(python|python2|python3|node|nodejs|deno|bun|ruby|perl|php|awk|gawk|lua|luajit|tclsh|Rscript|"
+    r"(sh|bash|zsh|ksh|fish|dash|csh|tcsh|env|xargs|watch|parallel|make|nice|timeout|stdbuf|setsid|"
+    r"script|expect|"                                          # shells + command RUNNERS/wrappers → re-entry
+    r"python|python2|python3|node|nodejs|deno|bun|ruby|perl|php|awk|gawk|lua|luajit|tclsh|Rscript|"
     r"osascript|groovy|scala|ghc|runghc|"                      # interpreters → arbitrary code execution
     r"curl|wget|nc|ncat|socat|ssh|scp|sftp|ftp|tftp|telnet|"   # network / egress / exfil binaries
     r"nslookup|dig|host)"
@@ -180,6 +183,109 @@ def _bash_injection(cmd):
         safe = safe.replace(tok, " ")
     # after removing the allowed stderr forms, any remaining substitution/process-sub/redirect is unsafe
     return bool(re.search(r"\$\(|`|<\(|>\(|>>|>", safe))
+
+
+# ── run_bash POSITIVE ALLOWLIST + path confinement (SEC: F001/F002/F011/F053) ─────────────────────
+# A denylist over shell=True can NOT be made sound: `sh -c '…'` / `env python3 …` / `echo url | xargs
+# curl` re-enter an interpreter, a NEWLINE 2nd line hides a command from the position-anchored denylist,
+# and glob/quote/$-indirection (`cat .en*`, `cat .en''v`, `c=.env;cat $c`) or an absolute path
+# (`cat /Users/x/y`) read a secret the basename check can't see. run_bash is READ-ONLY inspection, so we
+# ADD a positive allowlist: the leading binary of EVERY sub-command must be a known read-only tool, no
+# control chars / $-expansion, and every path argument must stay inside the active root. sed/awk are
+# DELIBERATELY excluded (`sed -i` writes, `awk`/`sed …e` execute — awk is also in the interpreter deny).
+_BASH_ALLOW = {
+    "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "tree", "find", "sort",
+    "uniq", "diff", "stat", "file", "echo", "printf", "git", "cut", "tr", "nl", "tac", "column",
+    "fold", "fmt", "realpath", "dirname", "basename", "readlink", "which", "type", "date", "pwd",
+    "du", "comm", "join", "paste", "rev", "seq", "cmp", "look", "od", "xxd", "strings", "expand",
+    "unexpand", "jq",
+}
+_BASH_WRAPPERS = {"command", "nohup", "time", "builtin"}                 # benign prefixes to skip
+_GIT_NET_SUB = {"clone", "fetch", "pull", "push", "remote", "ls-remote", "submodule"}  # network git → refuse
+_ASSIGN_RX = re.compile(r"^[A-Za-z_]\w*=")                              # a leading VAR=val assignment
+_FIND_EXEC_RX = re.compile(r"(?i)^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)\b")
+
+
+def _path_token_safe(tok, root, real_root):
+    """One argv token must not reference a path OUTSIDE the active root or a secret (SEC: F011/F053).
+    Absolute/home paths are refused; a glob is expanded and each match re-checked; a relative path is
+    realpath-confined so `../` can't escape and `cat .en*` can't glob to `.env`."""
+    if not tok or tok.startswith("-"):
+        return True
+    if tok in ("/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr"):
+        return True
+    if tok.startswith("/") or tok.startswith("~"):
+        return False                                                    # absolute / home path → outside the repo
+    if any(ch in tok for ch in "*?[]"):                                 # a glob → expand + re-check each match
+        try:
+            import glob as _glob
+            matches = _glob.glob(os.path.join(root, tok), recursive=True)
+        except Exception:                                               # noqa: BLE001
+            return False
+        for m in matches:
+            real = os.path.realpath(m)
+            if not (real == real_root or real.startswith(real_root + os.sep)) or _is_sensitive(real):
+                return False
+        return True
+    if "/" in tok or tok.startswith("."):                              # a plain path → confine + sensitivity
+        real = os.path.realpath(os.path.join(root, tok))
+        if not (real == real_root or real.startswith(real_root + os.sep)) or _is_sensitive(real):
+            return False
+    return True
+
+
+def _check_subcommand(words, root, real_root):
+    i = 0
+    while i < len(words) and (_ASSIGN_RX.match(words[i]) or os.path.basename(words[i]) in _BASH_WRAPPERS):
+        i += 1                                                          # skip leading VAR=val + benign wrappers
+    words = words[i:]
+    if not words:
+        return True                                                     # a bare VAR=val / empty group is harmless
+    leading = os.path.basename(words[0]).lower()
+    if leading not in _BASH_ALLOW:
+        return False                                                    # shells/env/xargs/interpreters/net → refuse
+    if leading == "find" and any(_FIND_EXEC_RX.match(w) for w in words[1:]):
+        return False                                                    # find -exec/-delete → code exec / mutation
+    if leading == "git" and any(w.lower() in _GIT_NET_SUB for w in words[1:]):
+        return False                                                    # git clone/fetch/pull/push/… → network
+    for w in words[1:]:
+        cands = [w] + ([w.split("=", 1)[1]] if w.startswith("-") and "=" in w else [])
+        if any(not _path_token_safe(c, root, real_root) for c in cands):
+            return False
+    return True
+
+
+def _bash_allowed(cmd):
+    """POSITIVE allowlist gate for run_bash — the sound replacement for a shell=True denylist. True only
+    if the command is a read-only inspection tree confined to the active root; False → refuse. Closes the
+    shell/env/xargs (F001), newline-2nd-line (F002), glob/quote/$-indirection (F011) and absolute-path
+    (F053) bypasses. Kept alongside the denylists as belt-and-suspenders."""
+    if not cmd:
+        return False
+    if any(ch in cmd for ch in "\n\r\f\v\0"):                          # F002: a 2nd line bypasses anchored denylists
+        return False
+    if re.search(r"\$[\w{(]", cmd):                                    # F011: $VAR / ${…} / $(…) indirection
+        return False
+    safe = cmd
+    for tok in _BASH_SAFE_REDIR:                                       # drop the SAFE stderr redirects so shlex is clean
+        safe = safe.replace(tok, " ")
+    try:
+        lex = shlex.shlex(safe, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return False                                                   # unbalanced quotes / malformed → refuse
+    root = _active_root()
+    real_root = os.path.realpath(root)
+    sub = []
+    for tok in tokens + [";"]:                                         # sentinel flushes the final sub-command
+        if tok and all(ch in ";|&()" for ch in tok):                  # a shell operator → sub-command boundary
+            if not _check_subcommand(sub, root, real_root):
+                return False
+            sub = []
+        else:
+            sub.append(tok)
+    return True
 
 
 # ── path helpers (confine reads/listing to the ACTIVE codebase root) ──────────────────────────────
@@ -448,6 +554,14 @@ def _find_files(args, trace):
                              "`Checkout*` (a bare word matches that substring anywhere).")
         return
     import glob as _glob
+    # SEC (F049): strip absolute + '..'/'.' path components so a glob like `../../../etc/*` can't escape the
+    # active root (the result loop below ALSO realpath-confines every match, defeating ../ AND symlinks).
+    pattern = "/".join(seg for seg in re.split(r"[\\/]+", pattern) if seg not in ("", ".", ".."))
+    if not pattern:
+        yield {"type": "step", "step": {"kind": "code_find", "title": "Glob", "detail": "invalid", "pattern": ""}}
+        yield ("__result__", "Glob needs a pattern INSIDE the codebase — parent-directory escapes (`../`) "
+                             "and absolute paths are not allowed.")
+        return
     # bare token (no glob meta, no slash) → match it as a substring anywhere; bare `*.ext` → also recurse
     if not any(ch in pattern for ch in "*?[/"):
         pats = [f"**/*{pattern}*"]
@@ -455,13 +569,17 @@ def _find_files(args, trace):
         pats = [pattern, f"**/{pattern}"]
     else:
         pats = [pattern]
+    real_root = os.path.realpath(root)
     found, seen = [], set()
     for pat in pats:
         for ap in _glob.glob(os.path.join(root, pat), recursive=True):
             if not os.path.isfile(ap):
                 continue
+            real = os.path.realpath(ap)                   # SEC (F049): drop any match resolving OUTSIDE the root
+            if not (real == real_root or real.startswith(real_root + os.sep)):
+                continue
             rel = _rel(ap)
-            if rel in seen or any(part in _SKIP_DIRS for part in rel.split(os.sep)) or _is_sensitive(ap):
+            if rel in seen or any(part in _SKIP_DIRS for part in rel.split(os.sep)) or _is_sensitive(real):
                 continue
             seen.add(rel)
             found.append(ap)
@@ -532,8 +650,8 @@ def _run_bash(args, trace):
         yield ("__result__", "The shell tool is disabled in this deployment. Use code_search / read_file / "
                              "find_files / trace_calls to inspect the code instead.")
         return
-    if (_BASH_DENY.search(cmd) or _BASH_STANDALONE_DENY.search(cmd) or _bash_injection(cmd)
-            or _cmd_touches_secret(cmd) or _BASH_PATH_DENY.search(cmd)):
+    if (not _bash_allowed(cmd) or _BASH_DENY.search(cmd) or _BASH_STANDALONE_DENY.search(cmd)
+            or _bash_injection(cmd) or _cmd_touches_secret(cmd) or _BASH_PATH_DENY.search(cmd)):
         trace.append(("code_bash", "DENIED"))
         yield ("__result__", f"Refused to run {cmd!r}: it is destructive/system-mutating, invokes a code "
                              "INTERPRETER (python/node/ruby/perl/php/awk/lua/Rscript — arbitrary code "

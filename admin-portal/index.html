@@ -4,6 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex,nofollow" />
+    <!--
+      Defense-in-depth for a destructive back-office (ban/delete/plan/discount).
+      The meta CSP below carries only the directives a browser honors from markup and that are
+      safe across Vite dev (HMR) + the built bundle (no default-src/script-src/connect-src so
+      module scripts, HMR, styles, Google Fonts, and the configurable cross-origin API still load).
+      frame-ancestors / X-Frame-Options / X-Content-Type-Options only take effect as RESPONSE
+      HEADERS — the host serving this bundle MUST also send:
+        Content-Security-Policy: default-src 'self'; connect-src 'self' <VITE_ADMIN_API origin>; frame-ancestors 'none'; object-src 'none'; base-uri 'self'
+        X-Frame-Options: DENY
+        X-Content-Type-Options: nosniff
+        Referrer-Policy: no-referrer
+    -->
+    <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <meta name="referrer" content="no-referrer" />
     <title>Atmos · Control</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

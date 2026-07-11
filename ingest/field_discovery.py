@@ -15,7 +15,7 @@ and very wide objects.
 import json
 from collections import defaultdict
 
-from brain import arcade
+from . import db
 
 # Depth + breadth guards so a pathological payload (notion.properties, jira.fields) can't
 # explode the tree or the response. All env-tunable — nothing hardcoded.
@@ -165,7 +165,7 @@ def discover(integration, stream, sample=None, cursor_field=None, primary_key=No
     sample = int(sample or DISCOVER_SAMPLE)
     total_records = 0
     try:
-        total_records = arcade.query(
+        total_records = db.kg_q(
             "SELECT count(*) as c FROM integration_raw WHERE integration = :i AND stream = :s",
             {"i": integration, "s": stream})[0]["c"]
     except Exception:
@@ -174,7 +174,7 @@ def discover(integration, stream, sample=None, cursor_field=None, primary_key=No
         return {"integration": integration, "stream": stream, "records_sampled": 0,
                 "total_records": 0, "fields": []}
 
-    rows = arcade.query(
+    rows = db.kg_q(
         "SELECT payload FROM integration_raw WHERE integration = :i AND stream = :s "
         f"LIMIT {sample}", {"i": integration, "s": stream})
     root = _Node("", "")

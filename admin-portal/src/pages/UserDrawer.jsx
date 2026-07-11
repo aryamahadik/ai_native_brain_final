@@ -260,7 +260,7 @@ function SecurityTab({ d, can, setModal, toast, reload }) {
     setBusy('imp')
     try {
       const r = await api.impersonate(d.user.id)
-      window.open(r.begin_url, '_blank', 'noopener')
+      window.open(r.begin_url, '_blank', 'noopener,noreferrer')
       toast.info('Impersonation link opened', 'Use a separate browser profile — it swaps the shared session cookie.')
     } catch (e) { toast.error(e) } finally { setBusy('') }
   }

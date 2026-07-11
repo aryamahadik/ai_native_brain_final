@@ -14,6 +14,14 @@ _SKIP_DIRS = {".git", "node_modules", ".next", "__pycache__", ".venv", "venv", "
               "site-packages", ".idea", ".vscode", "admin-portal"}
 _CODE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rb", ".java", ".rs",
              ".c", ".h", ".cpp", ".cc"}
+# sensitive files never surfaced (mirrors brain.code.index._SENSITIVE_RX / agentloop.tools_code —
+# never hand the model a hardcoded secret/credential line from a walked source file)
+_SENSITIVE_RX = re.compile(
+    r"(?i)(^\.env($|\.)|env\.(local|production|development|prod)$|^\.envrc$|\.(pem|key|p12|pfx)$|"
+    r"(^|_)id_rsa|(^|_)id_ed25519|secret|credential|(^|[._-])creds?([._-]|$)|"
+    r"(^|[._-])(token|apikey|api_key|passwd|password)([._-]|$)|\.npmrc$|\.pypirc$|\.netrc$|"
+    r"\.htpasswd$|^chat_messages\.jsonl$|\.jsonl$|\.bak$|backup|_enc_key$|\.enc_key$|"
+    r"service.?account.*\.json$|\.sqlite\d?$|\.db$)")
 MAX_HITS = int(os.environ.get("CODE_NAV_MAX_HITS", "60"))
 # language keywords / globals that look like calls but aren't user functions (filtered from callees)
 _NOISE = {"if", "for", "while", "switch", "catch", "return", "function", "def", "class", "print",
@@ -29,11 +37,15 @@ _NOISE = {"if", "for", "while", "switch", "catch", "return", "function", "def", 
           "values", "lower", "upper", "replace", "startswith", "endswith", "encode", "decode"}
 
 
+def _is_sensitive(path):
+    return bool(_SENSITIVE_RX.search(os.path.basename(path or "")))
+
+
 def _iter_files(root):
     for dp, dn, fn in os.walk(root):
         dn[:] = [d for d in dn if d not in _SKIP_DIRS]
         for f in fn:
-            if os.path.splitext(f)[1].lower() in _CODE_EXT:
+            if os.path.splitext(f)[1].lower() in _CODE_EXT and not _is_sensitive(f):
                 yield os.path.join(dp, f)
 
 

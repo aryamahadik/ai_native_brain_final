@@ -432,6 +432,14 @@ def google_callback(request: Request):
             if existing is not None:
                 if existing.get("google_sub") and existing.get("google_sub") != sub:
                     return _google_fail("google")   # never rebind to a different Google identity
+                # SEC (F004 — OAuth pre-hijacking guard): only auto-merge Google into a pre-existing
+                # LOCAL account when that account already PROVED ownership of this email. A password
+                # signup starts email_verified=false (no verification gate), so an attacker who
+                # pre-registered the victim's email must NOT have the victim's Google login silently
+                # merged into (and thus grant them access to) that unverified account. Fail CLOSED —
+                # the user signs in with their password (or verifies their email) to link Google.
+                if not existing.get("email_verified"):
+                    return _google_fail("google_link_verify")
                 if not store.link_google(existing["id"], sub, picture=claims.get("picture")):
                     return _google_fail("google")   # lost a concurrent link race → fail closed
                 user = store.get_user_by_id(existing["id"])
@@ -479,7 +487,10 @@ def forgot(req: ForgotReq, request: Request):
 
 
 @router.post("/api/auth/reset")
-def reset(req: ResetReq):
+def reset(req: ResetReq, request: Request):
+    # SEC-030-auth (F084): throttle this UNAUTHENTICATED endpoint (ip-keyed) — a valid token triggers
+    # an Argon2 hash + a token lookup runs on every call. Mirrors signup/login/forgot.
+    _auth_rl(request, "reset")
     pw_problem = sec.password_problem(req.password)
     if pw_problem:
         return _err(400, pw_problem)
@@ -493,6 +504,8 @@ def reset(req: ResetReq):
 
 @router.post("/api/auth/change-password")
 def change_password(req: ChangePasswordReq, request: Request, ctx=Depends(deps.require_user)):
+    # SEC-030-auth (F084): throttle the per-call Argon2 verify (ip-keyed), like the other auth endpoints.
+    _auth_rl(request, "change-password")
     pw_problem = sec.password_problem(req.new_password)
     if pw_problem:
         return _err(400, pw_problem)
@@ -682,9 +695,23 @@ def set_my_presence(req: PresenceReq, ctx=Depends(deps.require_user)):
 
 @router.get("/api/presence")
 def get_presence(ids: str = "", ctx=Depends(deps.require_user)):
-    """Batch-fetch effective presence for a comma-separated set of user ids → {presence:{id:{...}}}."""
+    """Batch-fetch effective presence for a comma-separated set of user ids → {presence:{id:{...}}}.
+    SEC (F086): only ids the caller can SEE are returned — self + members of the caller's active
+    workspace. Presence/custom-status of users in other tenants is never disclosed (uuid ids are
+    unguessable, but a former co-member could still know one); unknown ids are dropped. Fail CLOSED."""
     id_list = [x.strip() for x in (ids or "").split(",") if x.strip()][:300]
     me = ctx["user_id"]
+    visible = {me}
+    wsid = ctx.get("workspace_id")
+    if wsid:
+        try:
+            for mu in store.list_members_with_users(wsid):
+                uid = (mu.get("user") or {}).get("id")
+                if uid:
+                    visible.add(uid)
+        except Exception:
+            pass   # fail closed to self-only on a lookup hiccup
+    id_list = [u for u in id_list if u in visible]
     rows = store.get_presence_many(id_list)
     now = time.time()
     out = {uid: _effective_presence(rows.get(uid), now, is_me=(uid == me)) for uid in id_list}
@@ -745,9 +772,11 @@ def revoke_other_sessions(ctx=Depends(deps.require_user)):
 
 
 @router.delete("/api/auth/account")
-def delete_account(req: DeleteAccountReq, ctx=Depends(deps.require_user)):
+def delete_account(req: DeleteAccountReq, request: Request, ctx=Depends(deps.require_user)):
     """Permanently delete the signed-in user. Workspaces they OWN are deleted (data + DBs);
     membership in workspaces owned by others is removed. Password-confirmed."""
+    # SEC-030-auth (F084): throttle the per-call Argon2 verify (ip-keyed), like the other auth endpoints.
+    _auth_rl(request, "delete-account")
     user = store.get_user_by_id(ctx["user_id"])
     if not user:
         return _err(404, "Account not found.")
@@ -819,9 +848,14 @@ def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
 @router.post("/api/workspaces/join")
 def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
     # Resolve the target workspace first so we can lock on its OWNER + check the OWNER's seat budget.
+    # `by_invite` records whether the target was resolved by the SECRET invite code (vs an enumerable
+    # slug) — a NEW join requires the code (F092).
     target = None
+    by_invite = False
     if req.invite_code:
         target = store.get_workspace_by_invite(req.invite_code.strip())
+        if target is not None:
+            by_invite = True
     if target is None and req.slug:
         target = store.get_workspace_by_slug(ws.slugify(req.slug))
     owner = (target or {}).get("owner_id")
@@ -829,6 +863,13 @@ def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
     # teammates (Growth+), and (2) the joiner's email must be on the workspace's ORG DOMAIN — the
     # open code is domain-locked; a free-provider workspace admits people by email invite only.
     if target is not None and owner and store.get_membership(ctx["user_id"], target["id"]) is None:
+        # SEC (F092): a NEW membership MUST present the workspace's SECRET invite code. A name-derived
+        # slug is enumerable and returned in serialize(), so a matching org domain alone is
+        # necessary-but-not-sufficient — otherwise any same-domain user could self-join a private
+        # workspace (corp-finance vs corp-eng) by guessing its slug. Existing members re-entering by
+        # slug are exempt (they already passed the membership check above). Fail CLOSED.
+        if not by_invite:
+            return _err(403, "You need this workspace's invite code to join.")
         ok_plan, why_plan = _plan_allows_members(owner)
         if not ok_plan:
             return _err(402, why_plan)

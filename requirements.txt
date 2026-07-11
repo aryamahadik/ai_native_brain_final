@@ -1,18 +1,30 @@
-fastapi
-uvicorn[standard]
+# core API server
+fastapi==0.128.0
+uvicorn[standard]==0.34.0
+# FastAPI multipart file uploads (UploadFile) — hard requirement, else uploads fail
+python-multipart==0.0.22
+# HTTP client used across server.py + web tools
+httpx==0.28.1
+# security — Argon2id password hashing (auth/security.py)
+argon2-cffi==25.1.0
+# security — at-rest secret/PII encryption (security/secretbox.py, livechat/crypto.py); if undeclared, secrets/credentials are stored as PLAINTEXT
+cryptography==46.0.4
+# LiveKit access-token signing (meetings/livekit.py)
+PyJWT==2.12.1
 mistralai>=1.0,<2
 # real token counting for the context meter (offline Mistral/tekken tokenizer)
-mistral-common
-python-dotenv
+mistral-common==1.11.1
+python-dotenv==1.0.1
 
 # write-path brain — §0 drift
-genson
+genson==1.3.0
 # write-path brain — §1.1 exact dedup
-xxhash
+xxhash==3.7.0
 # write-path brain — §1.2/§1.3 near-dup (MinHash-LSH)
-datasketch
+datasketch==1.10.0
 # write-path brain — §1.4 semantic dedup + §2 embed (run in system python3, has torch)
-sentence-transformers
-hnswlib
+torch==2.11.0
+sentence-transformers==5.5.1
+hnswlib==0.8.0
 # write-path brain — §2.T Lane T extraction (NER + relation extraction)
-gliner2
+gliner2==1.3.1

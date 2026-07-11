@@ -163,19 +163,31 @@ def store_case_file(thread_id, payload):
     return handle
 
 
-def _row(handle, version=None):
+def _row(handle, version=None, thread_id=None):
+    # Object-level scoping: when `thread_id` is supplied the read is bound to the owning
+    # thread so a (derivable) handle alone can't read another thread's case file. Values are
+    # always parameterized; the WHERE clause is assembled from fixed literals only.
+    where = "handle=:h"
+    params = {"h": handle}
+    if thread_id:
+        where += " AND thread_id=:t"
+        params["t"] = thread_id
     if version is not None:
-        rows = arcade("SELECT FROM casefile_artifacts WHERE handle=:h AND version=:v LIMIT 1",
-                      {"h": handle, "v": int(version)})
+        rows = arcade(f"SELECT FROM casefile_artifacts WHERE {where} AND version=:v LIMIT 1",
+                      {**params, "v": int(version)})
     else:
-        rows = arcade("SELECT FROM casefile_artifacts WHERE handle=:h ORDER BY version DESC LIMIT 1",
-                      {"h": handle})
+        rows = arcade(f"SELECT FROM casefile_artifacts WHERE {where} ORDER BY version DESC LIMIT 1",
+                      params)
     return rows[0] if rows else None
 
 
-def get_case_file(handle, version=None):
+def get_case_file(handle, version=None, thread_id=None):
+    """Read a stored case file by handle. When `thread_id` is provided the read is SCOPED to
+    that owning thread (object-level authz): the caller must supply the owning thread_id, so a
+    handle — which is a derivable uuid5 over thread_id:query, not a capability secret — cannot
+    by itself read another thread's case file within the workspace. Returns None on mismatch."""
     ensure_schema()
-    row = _row(handle, version)
+    row = _row(handle, version, thread_id)
     if not row:
         return None
     for col, empty in (("payload", "{}"), ("grounded", "{}"), ("node_ids", "[]")):
@@ -186,9 +198,10 @@ def get_case_file(handle, version=None):
     return row
 
 
-def grounded_of(handle, version=None):
-    """The trust-class GROUNDED substrate of a stored case file (what micro-tools cite)."""
-    cf = get_case_file(handle, version)
+def grounded_of(handle, version=None, thread_id=None):
+    """The trust-class GROUNDED substrate of a stored case file (what micro-tools cite).
+    Pass `thread_id` to scope the read to the owning thread (see get_case_file)."""
+    cf = get_case_file(handle, version, thread_id)
     return (cf or {}).get("grounded") or {}
 
 

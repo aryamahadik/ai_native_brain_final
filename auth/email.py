@@ -67,8 +67,17 @@ def send_email(to_addr, subject, body):
         except Exception as e:
             print(f"[auth.email] SMTP send failed: {e}")
             return False, body
-    # dev fallback — never logs a password; the link is a single-use token, dev-only.
-    print(f"[auth.email] (dev, no SMTP) to={to_addr} subject={subject!r}\n{body}")
+    # dev fallback — no mailer configured. NEVER log the body: it carries a single-use
+    # account-takeover token (reset/invite/email-change link). The token-bearing dev_body is
+    # returned to the caller and surfaced ONLY via dev_links_enabled() in non-production.
+    if _is_production():
+        # Production with no SMTP: the email cannot be delivered. Log a token-free, PII-free
+        # marker only — never the recipient, the link, or the body.
+        print(f"[auth.email] no SMTP configured — email NOT delivered (subject={subject!r}).")
+    else:
+        # Dev: token-free line only (no body/link); the link is available via the API response.
+        print(f"[auth.email] (dev, no SMTP) to={to_addr} subject={subject!r} "
+              "(body withheld; dev link via API response)")
     return False, body
 
 

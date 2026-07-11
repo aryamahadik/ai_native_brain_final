@@ -3,8 +3,10 @@
 Workspace-scoped via the same ASGI AuthMiddleware contextvar as the rest of the app (store/engine resolve the
 active DB automatically). All mutations are POST/DELETE (no PATCH — CORS). Best-effort activity logging.
 
-The incoming-data wire is OPEN: /api/act/hooks/{kind} feeds act.autostate.apply_event(...) — ready for a future
-git/Sentry producer (poll/webhook); for now it's driveable manually (also how the auto-bug loop is demoed).
+The incoming-data wire /api/act/hooks feeds act.autostate.apply_event(...) — ready for a future git/Sentry
+producer (poll/webhook); for now it's driveable manually (also how the auto-bug loop is demoed). It requires
+the same manage_products role tier as every other Act mutation; a real server-to-server producer should be
+gated with a path-token + HMAC (like /api/webhooks/ingest) instead of a session role.
 """
 import os
 import re
@@ -60,6 +62,25 @@ try:
 except Exception:  # pragma: no cover
     _iam = None
 
+try:
+    from security import ratelimit as _ratelimit
+except Exception:  # pragma: no cover
+    _ratelimit = None
+
+
+def _rl(scope, limit, window):
+    """Per-user rate-limit guard for expensive / outbound-PAT / LLM-fanout Act endpoints. Keys on the
+    active user id (a shared 'anon' bucket when unauthenticated). Raises HTTPException(429) when the
+    caller exceeds `limit` calls in `window` seconds. No-op when the limiter is unavailable/disabled."""
+    if _ratelimit is None:
+        return
+    try:
+        u = _me()
+        uid = u.get("id") or u.get("user_id") or "anon"
+    except Exception:
+        uid = "anon"
+    _ratelimit.check(f"act:{scope}:{uid}", limit=limit, window=window)
+
 
 def _act_is_admin():
     """Is the active user a platform SUPER-ADMIN (in-app god-mode over Act)? Fail closed (False)."""
@@ -88,17 +109,21 @@ def _require_act_perm():
     uid = u.get("id") or u.get("user_id")
     if not uid or not wid:
         return  # unauthenticated / no workspace (dev / auth off) → do not block
+    # A user+workspace ARE identified → the role gate must FAIL CLOSED. A transient auth-store error
+    # must NOT silently skip the check (an authz control that fails open on error is a SOC2 weakness).
     try:
         mem = _auth_store.get_membership(uid, wid)
     except Exception:
-        return  # membership lookup unavailable → don't hard-fail a normal request
+        raise HTTPException(status_code=403, detail="Permission check failed")
     if not mem:
         raise HTTPException(status_code=403, detail="Not a workspace member")
     role = _auth_roles.normalize_role(mem.get("role"))
     try:
         custom = _auth_store.get_role_permissions(wid)
     except Exception:
-        custom = None
+        # Falling back to the default matrix could re-allow a permission the workspace CUSTOMIZED to
+        # deny for this role → fail closed rather than skip the custom override.
+        raise HTTPException(status_code=403, detail="Permission check failed")
     if not _auth_roles.can(role, "manage_products", custom):
         raise HTTPException(status_code=403, detail="Insufficient permissions")
 
@@ -937,8 +962,9 @@ def register(app):
         try:
             c = _cockpit(iid)
         except Exception as e:                                   # noqa: BLE001
-            print("[act] cockpit build failed:", repr(e))
-            return {"ok": False, "error": "cockpit_error", "detail": f"Could not build the Act cockpit: {e}"}
+            print("[act] cockpit build failed:", repr(e))   # real error stays server-side only
+            return {"ok": False, "error": "cockpit_error",
+                    "detail": "Could not build the Act cockpit — please retry."}
         if not c:
             return {"ok": False, "error": "not_found"}
         return c
@@ -1367,7 +1393,7 @@ def register(app):
     @app.get("/api/act/github/repos")
     def act_github_repos():
         """The connected account's push-able repos — powers the Create-branch repo picker."""
-        _require_act_perm()
+        _require_act_perm(); _rl("github_repos", limit=30, window=60)
         repos = github_dev.list_repos() if github_dev else []
         return {"ok": True, "connected": bool(github_dev and github_dev.connected()), "repos": repos}
 
@@ -1375,7 +1401,7 @@ def register(app):
     def act_github_create_branch(tid: str, req: CreateBranchIn):
         """Create a branch on GitHub linked to this task (Jira "Create branch"). Advances Todo→In Progress.
         Degrades to a demo stamp when GitHub isn't connected so the flow never hard-breaks."""
-        _require_act_perm(); _verify_act_task(tid)
+        _require_act_perm(); _rl("github_write", limit=20, window=60); _verify_act_task(tid)
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
@@ -1416,7 +1442,9 @@ def register(app):
     @app.post("/api/act/tasks/{tid}/github/refresh")
     def act_github_refresh(tid: str):
         """Pull the branch's live commits / pull-requests / CI builds from GitHub and stamp them on the task."""
-        _require_act_perm(); _verify_act_task(tid)
+        # refresh fires ~3 GitHub calls/request on the shared PAT → a tighter per-user throttle (also
+        # debounces rapid re-refreshes of the same panel).
+        _require_act_perm(); _rl("github_refresh", limit=15, window=30); _verify_act_task(tid)
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
@@ -1453,7 +1481,7 @@ def register(app):
     @app.post("/api/act/tasks/{tid}/github/link")
     def act_github_link(tid: str, req: LinkBranchIn):
         """Attach an EXISTING branch (repo + branch) to this task, then refresh its dev data."""
-        _require_act_perm(); _verify_act_task(tid)
+        _require_act_perm(); _rl("github_write", limit=20, window=60); _verify_act_task(tid)
         t = store.get_task(tid)
         if not t or not req.branch:
             return {"ok": False, "error": "bad_request"}
@@ -1474,7 +1502,7 @@ def register(app):
     def act_github_merge(tid: str, req: MergeIn):
         """Merge the task's branch into its base (Jira/GitHub "Merge"). On success, advances the task to
         Verifying — which opens the Sentry gate + pushes the merged commits to Sentry (set_commits)."""
-        _require_act_perm(); _verify_act_task(tid)
+        _require_act_perm(); _rl("github_merge", limit=15, window=60); _verify_act_task(tid)
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
@@ -1539,6 +1567,10 @@ def register(app):
     # ── people / scheduling ───────────────────────────────────────────────────────
     @app.post("/api/act/{iid}/rank-people")
     def act_rank(iid: str, req: RankIn):
+        # rank_people fans out one Mistral judge call PER member (ThreadPoolExecutor) — gate it to an
+        # editing role and throttle per user so a member can't force cache-miss LLM fanout on the shared
+        # keys by varying the task text every call.
+        _require_act_perm(); _rl("rank_people", limit=20, window=60)
         members = req.members or []
         # Enrich with the AUTHORITATIVE self-description (title + bio + role) from the workspace so the AI
         # profile-fit score reads real profiles even if the client sent a thin member list. Best-effort.
@@ -1594,7 +1626,16 @@ def register(app):
                  and "canceled" not in (t.get("cross_flags") or [])]
         return {"ok": True, "bugs": loose}
 
-    # ── incoming-data SEAM (open; no automatic producer yet) ──────────────────────
+    # ── incoming-data SEAM (session-auth; no automatic external producer yet) ─────
     @app.post("/api/act/hooks")
     def act_hook(req: HookIn):
-        return autostate.apply_event(req.kind, req.payload or {}, actor=_me())
+        # apply_event is a full state reducer (branch/pr/ci/sentry → transitions, bug-filing, gate-bounce),
+        # so it MUST require the same manage_products role tier as every other Act mutation — otherwise a
+        # low-privilege member (viewer/engineer) could force lifecycle changes / file bugs. If this ever
+        # becomes a server-to-server producer, gate it like /api/webhooks/ingest (path-token + HMAC) instead.
+        _require_act_perm()
+        pl = req.payload or {}
+        tid = pl.get("task_id")
+        if tid:
+            _verify_act_task(tid)   # defense-in-depth: the target task must exist in the caller's workspace
+        return autostate.apply_event(req.kind, pl, actor=_me())

@@ -15,54 +15,81 @@ from auth import db
 _TYPE = "admin_audit"
 _READ_CAP = 1000
 
+# SOC2 accountability: a MISSING audit event for one of these high-value categories is an
+# accountability gap, so a lost write for them is surfaced as a distinct, greppable ALERT (a
+# metric/alert hook can trip on it) rather than a quiet log line. (user/billing/platform cover
+# every sensitive mutation in routes.py; `admin` is defensive for an un-categorized admin.* action.)
+_SENSITIVE_CATEGORIES = {"user", "admin", "billing", "platform"}
+
 
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _insert(row):
+    db.ac(
+        f"INSERT INTO {_TYPE} SET id=:id, ts=:ts, seq=:seq, actor_id=:actor_id, "
+        "actor_name=:actor_name, actor_email=:actor_email, actor_role=:actor_role, "
+        "category=:category, action=:action, title=:title, detail=:detail, "
+        "target_type=:target_type, target_id=:target_id, target_label=:target_label, "
+        "before_json=:before_json, after_json=:after_json, reason=:reason, ip=:ip, ua=:ua, "
+        "success=:success",
+        row,
+    )
 
 
 def record(action, *, actor=None, target_type=None, target_id=None, target_label=None,
            title=None, detail=None, before=None, after=None, reason=None, category=None,
            ip=None, ua=None, ok=True):
     """Append one audit event. actor = the admin user dict {id,name,email,admin_role}."""
+    a = actor or {}
+    cat = category or (action or "").split(".", 1)[0] or "other"
+    row = {
+        "id": str(uuid.uuid4()),
+        "ts": _now(),
+        "seq": int(time.time() * 1_000_000),
+        "actor_id": a.get("id") or "",
+        "actor_name": a.get("name") or (a.get("email") or "").split("@")[0] or "admin",
+        "actor_email": a.get("email") or "",
+        "actor_role": a.get("admin_role") or "",
+        "category": cat,
+        "action": action or "event",
+        "title": (title or action or "Admin action")[:240],
+        "detail": (detail or "")[:1000],
+        "target_type": target_type or "",
+        "target_id": target_id or "",
+        "target_label": (target_label or "")[:240],
+        # NB: `before`/`after`/`ok` are ArcadeDB reserved keywords — a SET clause named after one
+        # ("before=:before") misparses ("mismatched input ','", like the :name/:desc gotcha). Store
+        # under neutral column names.
+        "before_json": json.dumps(before)[:4000] if before is not None else None,
+        "after_json": json.dumps(after)[:4000] if after is not None else None,
+        "reason": (reason or "")[:500],
+        "ip": (ip or "")[:64],
+        "ua": (ua or "")[:300],
+        "success": bool(ok),
+    }
     try:
-        a = actor or {}
-        row = {
-            "id": str(uuid.uuid4()),
-            "ts": _now(),
-            "seq": int(time.time() * 1_000_000),
-            "actor_id": a.get("id") or "",
-            "actor_name": a.get("name") or (a.get("email") or "").split("@")[0] or "admin",
-            "actor_email": a.get("email") or "",
-            "actor_role": a.get("admin_role") or "",
-            "category": category or (action or "").split(".", 1)[0] or "other",
-            "action": action or "event",
-            "title": (title or action or "Admin action")[:240],
-            "detail": (detail or "")[:1000],
-            "target_type": target_type or "",
-            "target_id": target_id or "",
-            "target_label": (target_label or "")[:240],
-            # NB: `before`/`after`/`ok` are ArcadeDB reserved keywords — a SET clause named after one
-            # ("before=:before") misparses ("mismatched input ','", like the :name/:desc gotcha). Store
-            # under neutral column names.
-            "before_json": json.dumps(before)[:4000] if before is not None else None,
-            "after_json": json.dumps(after)[:4000] if after is not None else None,
-            "reason": (reason or "")[:500],
-            "ip": (ip or "")[:64],
-            "ua": (ua or "")[:300],
-            "success": bool(ok),
-        }
-        db.ac(
-            f"INSERT INTO {_TYPE} SET id=:id, ts=:ts, seq=:seq, actor_id=:actor_id, "
-            "actor_name=:actor_name, actor_email=:actor_email, actor_role=:actor_role, "
-            "category=:category, action=:action, title=:title, detail=:detail, "
-            "target_type=:target_type, target_id=:target_id, target_label=:target_label, "
-            "before_json=:before_json, after_json=:after_json, reason=:reason, ip=:ip, ua=:ua, "
-            "success=:success",
-            row,
-        )
+        _insert(row)
         return row["id"]
     except Exception as e:
-        print("[admin.audit] record failed:", e)
+        # A failed insert can mean the type/index isn't provisioned yet — ensure it and retry once so
+        # a first-write / transient error doesn't silently drop the event (also covers startup races).
+        try:
+            from admin.schema import ensure_admin_schema
+            ensure_admin_schema()
+            _insert(row)
+            return row["id"]
+        except Exception as e2:
+            e = e2
+        # Best-effort contract: NEVER raise into the request path. But a LOST audit event for a
+        # sensitive mutation is a SOC2 accountability gap, so make it DETECTABLE — emit a distinct,
+        # greppable ALERT the monitoring/alerting layer can trip on (vs a quiet, easily-missed log).
+        if cat in _SENSITIVE_CATEGORIES:
+            print(f"[admin.audit][ALERT] sensitive audit LOST cat={cat} action={action!r} "
+                  f"actor={row['actor_id']!r} target={row['target_id']!r}: {e}")
+        else:
+            print("[admin.audit] record failed:", e)
         return None
 
 

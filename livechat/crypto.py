@@ -11,10 +11,14 @@ stored verbatim with an `e2e:` marker; this module never touches them.
 
 Key resolution (in order):
   1. env LIVECHAT_ENC_KEY  — base64-urlsafe 32 bytes (the production path; rotate-able).
-  2. a generated key persisted to `.livechat_enc_key` at the repo root — so at-rest encryption
-     works out-of-the-box in dev and is STABLE across uvicorn reloads. The file is gitignored.
-LOSING THE KEY = message history becomes unreadable. In production set LIVECHAT_ENC_KEY and back
-it up like any other secret.
+  2. a generated key persisted to `.livechat_enc_key` at the repo root — DEV ONLY, so at-rest
+     encryption works out-of-the-box in dev and is STABLE across uvicorn reloads. The file is
+     gitignored. In production this fallback is DISABLED: if no LIVECHAT_ENC_KEY resolves,
+     _load_key() returns None and encrypt() raises EncryptionUnavailable (fail-closed) rather than
+     silently minting a key on the same disk as the ciphertext.
+LOSING THE KEY = message history becomes unreadable. In production set LIVECHAT_ENC_KEY (ideally
+from a KMS / secret store) and store it OFF the DB volume/backup — never on the same disk as the
+ArcadeDB data — and back it up like any other secret.
 
 Wire format of an encrypted field:  "lc1:" + base64url(nonce[12] || AES-256-GCM ciphertext+tag)
 Anything without the "lc1:" / "e2e:" prefix is treated as legacy plaintext and returned as-is, so
@@ -84,6 +88,15 @@ def _load_key():
                 return key
     except Exception as e:
         print("[livechat.crypto] could not read key file:", e)
+    # Auto-generate + persist a per-install key ONLY in dev. In production we NEVER mint a key
+    # next to the ciphertext (co-locating key + data on the same volume/backup nullifies the
+    # at-rest control). Return None so encrypt() raises EncryptionUnavailable (SOC 2 fail-closed),
+    # forcing ops to supply an externally-managed (ideally KMS/secret-store) LIVECHAT_ENC_KEY.
+    if _is_production():
+        _key_cache = b""
+        print("[livechat.crypto] no at-rest key resolved in production — refusing to auto-generate "
+              "one next to the data; set LIVECHAT_ENC_KEY (externally managed, off the DB volume)")
+        return None
     try:
         key = secrets.token_bytes(32)
         _KEY_FILE.write_text(base64.urlsafe_b64encode(key).decode())

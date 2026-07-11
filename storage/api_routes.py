@@ -139,6 +139,27 @@ def _own_scope(request):
         return None
 
 
+# Sources that are workspace-SHARED (visible to every member regardless of uploader) — mirrors the
+# share_sources allowance in storage_list / store.list_items.
+_SHARED_SOURCES = ("initiative",)
+
+
+def _forbidden_item(request, item):
+    """Per-user (storage.view_all) ownership gate for the object-addressed item endpoints — the same
+    boundary storage_list enforces, so item read/download/rename/delete-by-id can't bypass it (SEC-IDOR).
+    A caller WITHOUT storage.view_all may only touch their OWN uploads plus workspace-shared (initiative)
+    files. Returns True when the caller must NOT see/act on this item (the route then returns 404 to avoid
+    existence leakage). `item` is a get_item()-shaped dict (carries created_by.id + source)."""
+    own = _own_scope(request)
+    if own is None:               # admin/owner/unscoped → no per-user restriction
+        return False
+    if (item or {}).get("source") in _SHARED_SOURCES:
+        return False
+    cb = (item or {}).get("created_by") or {}
+    owner_id = str(cb.get("id") or (item or {}).get("created_by_id") or "")
+    return owner_id != str(own)
+
+
 def _refresh_uploader_avatars(rows):
     """Overwrite each item's uploader (created_by) avatar + name with the LIVE value from atmos_auth —
     the stored copy is a snapshot from upload time (it can be stale or empty), but the UI must show the
@@ -211,9 +232,9 @@ def register(app):
         }
 
     @app.get("/api/storage/item/{item_id}")
-    def storage_item(item_id: str):
+    def storage_item(request: Request, item_id: str):
         it = store.get_item(item_id)
-        if not it:
+        if not it or _forbidden_item(request, it):   # per-user ownership gate (SEC-IDOR); 404 hides existence
             return {"ok": False, "error": "not_found"}
         return {"ok": True, "item": it}
 
@@ -244,7 +265,7 @@ def register(app):
         return {"ok": True, "id": iid, "stored": bool(content_b64), "over_cap": over}
 
     @app.get("/api/storage/item/{item_id}/download")
-    def storage_download(item_id: str, inline: int = 0):
+    def storage_download(request: Request, item_id: str, inline: int = 0):
         """Serve a file's bytes for view (inline=1) or download (inline=0). Uploads serve their stored
         bytes; a file with no stored bytes (registered from another surface) serves its text preview.
 
@@ -260,7 +281,12 @@ def register(app):
         c = store.get_content(item_id)
         if not c or c.get("deleted"):
             return Response(status_code=404)
-        # per-item ownership/workspace check
+        # per-USER ownership gate (SEC-IDOR): a non-admin may download only their OWN uploads (plus
+        # shared initiative files) — the same boundary storage_list enforces. get_content carries no
+        # uploader, so resolve it via get_item; 404 to avoid existence leakage.
+        if _forbidden_item(request, store.get_item(item_id)):
+            return Response(status_code=404)
+        # per-item workspace check (defense in depth)
         item_ws = c.get("workspace_id") or ""
         active_ws = _active_ws_id()
         if item_ws and active_ws and item_ws != active_ws:
@@ -305,13 +331,18 @@ def register(app):
         return {"ok": ok}
 
     @app.post("/api/storage/item/{item_id}")
-    def storage_update_item(item_id: str, req: ItemPatch):
+    def storage_update_item(request: Request, item_id: str, req: ItemPatch):
+        it = store.get_item(item_id)
+        if not it or _forbidden_item(request, it):   # per-user ownership gate (SEC-IDOR); 404 hides existence
+            return {"ok": False, "error": "not_found"}
         ok = store.update_item(item_id, name=req.name, folder_id=req.folder_id, starred=req.starred)
         return {"ok": ok, "item": store.get_item(item_id)}
 
     @app.delete("/api/storage/item/{item_id}")
-    def storage_delete_item(item_id: str):
+    def storage_delete_item(request: Request, item_id: str):
         it = store.get_item(item_id)
+        if not it or _forbidden_item(request, it):   # per-user ownership gate (SEC-IDOR); 404 hides existence
+            return {"ok": False, "error": "not_found"}
         ok = store.delete_item(item_id)
         if ok and it:
             _log("storage.deleted", title=f"Removed “{it.get('name')}”",

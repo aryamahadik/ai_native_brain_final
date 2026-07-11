@@ -80,6 +80,19 @@ DEEP_STOP_CONF = float(os.environ.get("READ_WEB_DEEP_STOP_CONF", "0.7"))  # LEAD
 DEEP_BUDGET_SEC = float(os.environ.get("READ_WEB_DEEP_BUDGET_SEC", "240"))  # hard wall-clock budget for the whole deep run
 DEEP_MIN_NEW = int(os.environ.get("READ_WEB_DEEP_MIN_NEW", "3"))          # no-progress guard: a wave must add ≥ this many new pages, else stop
 
+# ── Outbound-fetch budget (F113) — bound how many server-side requests ONE user turn can drive so
+# the web + deep lanes can't be abused as an origin-hiding proxy / reflected-request amplifier (a
+# user asking to "read these 500 URLs" or hammering one victim domain). Enforced at the read_page
+# choke point (search.read_page) + the gather/deep layers via security.ratelimit. A per-turn cap on
+# DISTINCT targets read, a per-domain cap (the strongest lever against single-victim amplification),
+# and a global server-wide outbound-read rate ceiling shared across BOTH lanes (protects the egress
+# IP from blocklisting). Any cap set to 0 disables that individual limit. Defaults leave a legit deep
+# run (≤ DEEP_TRACKS·waves·rounds·reads ≈ 120 pages across many domains) fully intact. ─────────────
+OUTBOUND_BUDGET_ENABLED = _flag("READ_WEB_OUTBOUND_BUDGET", "1")
+OUTBOUND_MAX_READS_PER_TURN = int(os.environ.get("READ_WEB_OUTBOUND_MAX_READS", "150"))     # max DISTINCT URLs a single web/deep turn may fetch (0 = unlimited)
+OUTBOUND_MAX_PER_DOMAIN = int(os.environ.get("READ_WEB_OUTBOUND_MAX_PER_DOMAIN", "12"))     # max fetches to any one host per turn — stops pointing the whole turn at one third-party site (0 = unlimited)
+OUTBOUND_GLOBAL_RPS = float(os.environ.get("READ_WEB_OUTBOUND_GLOBAL_RPS", "20"))           # server-wide outbound-read rate ceiling (reqs/sec) across the web + deep lanes (0 = unlimited)
+
 # Favicon/logo for the timeline — Google's free favicon service (what Claude effectively uses).
 # {domain} is substituted with the result's hostname. Configurable so you can self-host later.
 FAVICON_TMPL = os.environ.get(

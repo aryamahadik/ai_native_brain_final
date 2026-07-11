@@ -150,39 +150,60 @@ def _like_escape(s):
     return str(s).replace("%", "").replace("_", "").replace("\\", "")
 
 
-def _pair_like(key, val):
-    """Exact JSON-pair LIKE alternatives for one key=value (string + bare for num/bool)."""
+def _pair_like(key, val, params, pfx):
+    """Exact JSON-pair LIKE alternatives for one key=value (string + bare for num/bool).
+    The whole LIKE pattern is BOUND as a parameter (the value is never inlined into the SQL
+    string), so the query structure no longer rests on _esc string-stripping. _esc is kept on
+    the embedded leaf key as belt-and-suspenders."""
     k = _esc(key).split(".")[-1]          # match leaf key regardless of nesting
-    alts = [f"structured_fields LIKE '%\"{k}\": \"{_esc(val)}\"%'"]
+    v = _esc(val)
+    params[pfx + "s"] = f'%"{k}": "{v}"%'
+    alts = [f"structured_fields LIKE :{pfx}s"]
     if isinstance(val, (int, float, bool)) or (isinstance(val, str) and re.fullmatch(r"-?\d+(\.\d+)?|true|false", val or "")):
-        alts.append(f"structured_fields LIKE '%\"{k}\": {_esc(val).lower() if str(val).lower() in ('true','false') else _esc(val)}%'")
+        params[pfx + "n"] = f'%"{k}": {v.lower() if str(val).lower() in ("true", "false") else v}%'
+        alts.append(f"structured_fields LIKE :{pfx}n")
     return "(" + " OR ".join(alts) + ")"
 
 
 def compile_filters(f):
-    """→ (where_sql, params, residual: {time_from, time_to} or None, recipe dict)."""
+    """→ (where_sql, params, residual: {time_from, time_to} or None, recipe dict).
+
+    Every agent-controlled filter value is passed to ArcadeDB as a BOUND parameter (:name) —
+    IN-lists and LIKE patterns alike — so the query structure never depends on string-escaping
+    (mirrors the parameterized queries in field_index()/topics()/who_is())."""
     f = dict(f or {})
     where, params, notes = [], {}, []
     integs = [x for x in (f.get("integrations") or []) if x]
     if integs:
-        where.append("integration IN [" + ",".join("'" + _esc(x) + "'" for x in integs) + "]")
+        params["_integs"] = [_esc(x) for x in integs]
+        where.append("integration IN :_integs")
     streams = [x for x in (f.get("streams") or []) if x]
     if streams:
-        where.append("stream IN [" + ",".join("'" + _esc(x) + "'" for x in streams) + "]")
+        params["_streams"] = [_esc(x) for x in streams]
+        where.append("stream IN :_streams")
+    pi = 0
     for k, v in (f.get("pairs") or {}).items():
         vals = v if isinstance(v, list) else [v]
-        ors = [_pair_like(k, one) for one in vals if one is not None and str(one) != ""]
+        ors = []
+        for one in vals:
+            if one is None or str(one) == "":
+                continue
+            ors.append(_pair_like(k, one, params, f"_p{pi}"))
+            pi += 1
         if ors:
             where.append("(" + " OR ".join(ors) + ")")
     if f.get("text"):
-        t = _esc(f["text"]).lower()
-        where.append(f"(normalized_text.toLowerCase() LIKE '%{t}%' OR structured_fields.toLowerCase() LIKE '%{t}%')")
+        # Neutralize LIKE wildcards (%/_) in the user's free-text so it matches as a literal
+        # substring (a stray '%' can't turn into "match every row"); the pattern is bound.
+        params["_txt"] = "%" + _like_escape(_esc(f["text"]).lower()) + "%"
+        where.append("(normalized_text.toLowerCase() LIKE :_txt OR structured_fields.toLowerCase() LIKE :_txt)")
     ids = [x for x in (f.get("ids") or []) if x]
     if ids:
         capped = ids[: int(config.EVIDENCE_MAX_IDS_IN)]
         if len(capped) < len(ids):
             notes.append(f"ids capped {len(ids)}→{len(capped)}")
-        where.append("signal_id IN [" + ",".join("'" + _esc(x) + "'" for x in capped) + "]")
+        params["_ids"] = [_esc(x) for x in capped]
+        where.append("signal_id IN :_ids")
     residual = None
     if f.get("time_from") or f.get("time_to"):
         residual = {"time_from": _to_ts(f.get("time_from")), "time_to": _to_ts(f.get("time_to"))}

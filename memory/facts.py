@@ -59,9 +59,14 @@ def extract(user_text, assistant_text):
 
 
 # ── row helpers ─────────────────────────────────────────────────────────────
-def _all_facts():
+# `db` threads the caller's ACTIVE workspace DB explicitly. remember_turn runs on a detached
+# background thread that does NOT inherit the auth.context contextvar, so store.arcade() would
+# silently fall back to the GLOBAL atmos DB (cross-tenant PII sink). The request-thread spawn
+# site captures active_db() and passes it here; None preserves the contextvar-based behaviour
+# on the request path (recall).
+def _all_facts(db=None):
     return arcade("SELECT id, text, embedding, updated_at FROM memory_facts WHERE user_id=:u",
-                  {"u": USER_ID})
+                  {"u": USER_ID}, db=db)
 
 
 def _vec(row):
@@ -75,20 +80,20 @@ def _emb_json(vec):
     return json.dumps([round(float(z), 6) for z in vec])
 
 
-def _insert(thread_id, text, vec):
+def _insert(thread_id, text, vec, db=None):
     arcade("INSERT INTO memory_facts SET id=:id, user_id=:u, thread_id=:t, text=:x, "
            "embedding=:e, created_at=:c, updated_at=:c",
            {"id": str(uuid.uuid4()), "u": USER_ID, "t": thread_id or "", "x": text,
-            "e": _emb_json(vec), "c": now()}, kind="command")
+            "e": _emb_json(vec), "c": now()}, kind="command", db=db)
 
 
-def _update(fid, text, vec):
+def _update(fid, text, vec, db=None):
     arcade("UPDATE memory_facts SET text=:x, embedding=:e, updated_at=:c WHERE id=:id",
-           {"id": fid, "x": text, "e": _emb_json(vec), "c": now()}, kind="command")
+           {"id": fid, "x": text, "e": _emb_json(vec), "c": now()}, kind="command", db=db)
 
 
-def _delete(fid):
-    arcade("DELETE FROM memory_facts WHERE id=:id", {"id": fid}, kind="command")
+def _delete(fid, db=None):
+    arcade("DELETE FROM memory_facts WHERE id=:id", {"id": fid}, kind="command", db=db)
 
 
 # ── reconcile (ADD / UPDATE / DELETE / NOOP) ─────────────────────────────────
@@ -118,7 +123,7 @@ def _reconcile(candidates, related):
     return clean
 
 
-def _apply(thread_id, ops, existing_vecs):
+def _apply(thread_id, ops, existing_vecs, db=None):
     """existing_vecs: list of np vectors already in memory (for ADD dedup)."""
     added = updated = deleted = 0
     for o in ops:
@@ -127,21 +132,26 @@ def _apply(thread_id, ops, existing_vecs):
             vec = embed.embed(o["text"])
             if any(ev.size and embed.cosine(vec, ev) >= DEDUP for ev in existing_vecs):
                 continue  # near-duplicate safety net
-            _insert(thread_id, o["text"], vec)
+            _insert(thread_id, o["text"], vec, db=db)
             existing_vecs.append(vec)
             added += 1
         elif op == "UPDATE":
-            _update(o["id"], o["text"], embed.embed(o["text"]))
+            _update(o["id"], o["text"], embed.embed(o["text"]), db=db)
             updated += 1
         elif op == "DELETE":
-            _delete(o["id"])
+            _delete(o["id"], db=db)
             deleted += 1
     return added, updated, deleted
 
 
-def remember_turn(thread_id, user_text, assistant_text):
+def remember_turn(thread_id, user_text, assistant_text, db=None):
     """Extract candidate facts, reconcile them against memory, and apply. Background-safe.
-    Returns the number of facts changed (added + updated + deleted)."""
+    Returns the number of facts changed (added + updated + deleted).
+
+    `db` MUST be the caller's ACTIVE workspace DB (captured on the request thread). This runs on
+    a detached background thread that does not inherit the auth.context contextvar, so without an
+    explicit db every write silently falls back to the global atmos DB — leaking one tenant's PII
+    into a shared cross-tenant store. None keeps the legacy contextvar behaviour (unscoped paths)."""
     try:
         ensure_schema()
         candidates = extract(user_text, assistant_text)
@@ -149,7 +159,7 @@ def remember_turn(thread_id, user_text, assistant_text):
             return 0
         if not embed.ensure_model():
             return 0
-        rows = _all_facts()
+        rows = _all_facts(db=db)
         existing = [(r["id"], r.get("text") or "", _vec(r)) for r in rows]
         existing_vecs = [v for _, _, v in existing]
         # entity resolution: gather existing facts "about the same thing" as any candidate
@@ -163,7 +173,7 @@ def remember_turn(thread_id, user_text, assistant_text):
             ops = _reconcile(candidates, related) or [{"op": "ADD", "text": c} for c in candidates]
         else:
             ops = [{"op": "ADD", "text": c} for c in candidates]
-        a, u, d = _apply(thread_id, ops, existing_vecs)
+        a, u, d = _apply(thread_id, ops, existing_vecs, db=db)
         if a or u or d:
             print(f"[memory] facts thread={thread_id}: +{a} ~{u} -{d}")
         return a + u + d
@@ -186,9 +196,11 @@ def _recency(updated_at):
     return max(0.5, 0.5 ** (_age_days(updated_at) / FACT_HALFLIFE_DAYS))
 
 
-def recall_facts(query, k=None, floor=None):
+def recall_facts(query, k=None, floor=None, db=None):
     """Top facts relevant to `query`: gate on raw cosine ≥ floor, rank by cosine × recency.
-    Returns [] (and warms the model) if the embedder isn't loaded yet — never blocks."""
+    Returns [] (and warms the model) if the embedder isn't loaded yet — never blocks.
+    Recall runs on the request thread (contextvar propagates), so `db` normally stays None;
+    it is accepted for callers that hold the workspace DB explicitly."""
     if not (query or "").strip():
         return []
     ensure_schema()
@@ -199,7 +211,7 @@ def recall_facts(query, k=None, floor=None):
     floor = RECALL_FLOOR if floor is None else floor
     try:
         qv = embed.embed(query)
-        rows = _all_facts()
+        rows = _all_facts(db=db)
     except Exception as e:
         print("[memory] recall failed:", e)
         return []
