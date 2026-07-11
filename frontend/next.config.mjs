@@ -4,10 +4,18 @@
 // that can't break normal app behavior (framing, plugins, base-uri) and permissive
 // where the app genuinely needs it: cross-origin API + WebSockets (connect-src),
 // data-URI avatars (img-src), inline styles, and srcDoc widget iframes.
+const isProd = process.env.NODE_ENV === 'production';
+
+// Next.js ships inline hydration scripts (needs 'unsafe-inline' until CSP is moved to
+// per-request nonces via middleware). 'unsafe-eval' is ONLY needed by dev HMR — a
+// production build uses no eval() — so it is dropped in prod to remove that XSS sink.
+const scriptSrc = isProd
+  ? "script-src 'self' 'unsafe-inline'"
+  : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+
 const csp = [
   "default-src 'self'",
-  // Next.js ships inline hydration scripts; dev HMR uses eval.
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+  scriptSrc,
   // The app uses inline style props throughout.
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https: http:",

@@ -18,8 +18,20 @@ import numpy as np
 from . import embed
 from .store import arcade, ensure_schema, now, USER_ID, EPISODIC_FLOOR
 
+try:                                             # per-user partition resolver (round-2/3); older stores lack it
+    from .store import active_user_id as _active_user_id
+except Exception:                                # pragma: no cover
+    _active_user_id = lambda: None               # noqa: E731
 
-def record(thread_id, payload, handle):
+
+def _uid(user_id=None):
+    """Per-USER partition key (V003-class): the signed-in user within the active workspace DB, so member B
+    never recalls member A's investigation digests. Falls back to the request contextvar, then 'default'
+    (unscoped/AUTH_REQUIRED=0). Mirrors facts._uid."""
+    return user_id or _active_user_id() or USER_ID
+
+
+def record(thread_id, payload, handle, user_id=None):
     """Write the P2-safe digest for a stored case file. No cause/confidence, ever."""
     q = ((payload or {}).get("query") or "").strip()
     if not q:
@@ -33,14 +45,14 @@ def record(thread_id, payload, handle):
     arcade(
         "INSERT INTO episodic_investigations SET id=:id, user_id=:u, thread_id=:t, question=:q, "
         "intent=:e, node_fingerprint=:n, handle=:h, created_at=:c",
-        {"id": str(uuid.uuid4()), "u": USER_ID, "t": thread_id or "", "q": q,
+        {"id": str(uuid.uuid4()), "u": _uid(user_id), "t": thread_id or "", "q": q,
          "e": json.dumps([round(float(z), 6) for z in vec]),
          "n": json.dumps(node_ids), "h": handle, "c": now()},
         kind="command",
     )
 
 
-def recall(query, k=3, floor=None):
+def recall(query, k=3, floor=None, user_id=None):
     """Advisory list of similar PAST investigations: [{question, handle, fresh}]. Never any
     cause/confidence. Staleness-checked. Returns [] (and warms) if the model is cold."""
     floor = EPISODIC_FLOOR if floor is None else floor
@@ -52,7 +64,7 @@ def recall(query, k=3, floor=None):
         return []
     try:
         rows = arcade("SELECT question, intent, node_fingerprint, handle FROM episodic_investigations "
-                      "WHERE user_id=:u", {"u": USER_ID})
+                      "WHERE user_id=:u", {"u": _uid(user_id)})
         qv = embed.embed(query)
     except Exception as e:
         print("[memory] episodic recall failed:", e)

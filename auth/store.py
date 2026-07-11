@@ -29,6 +29,27 @@ def _now():
 _SLIDE_MIN_DELTA_SECONDS = 60
 
 
+def _legacy_abs_cap(row):
+    """Absolute hard cap for a pre-SEC-P4 session that has no `abs_expires_at`.
+
+    Such a row's `expires_at` was minted as created_at + SESSION_TTL (the OLD 30-day absolute value with
+    no idle window), so that IS its original cap. Clamp defensively to created_at + SESSION_TTL when the
+    timestamp parses, and never exceed now + SESSION_TTL so a bogus/oversized legacy value can't grant an
+    unbounded lifetime. Pure + never raises (falls back to the existing expires_at)."""
+    now = _now()
+    exp = float(row.get("expires_at") or 0) or (now + sec.SESSION_TTL_SECONDS)
+    cap = exp
+    created = row.get("created_at")
+    if created:
+        try:
+            c = datetime.strptime(str(created)[:19], "%Y-%m-%dT%H:%M:%S").replace(
+                tzinfo=timezone.utc).timestamp()
+            cap = min(cap, c + sec.SESSION_TTL_SECONDS)
+        except Exception:
+            pass
+    return min(cap, now + sec.SESSION_TTL_SECONDS)
+
+
 # ── users ────────────────────────────────────────────────────────────────────
 def create_user(email, password_hash, name=None):
     uid = _uuid()
@@ -252,10 +273,24 @@ def get_session_by_token(token):
         return None
     if not row.get("is_impersonation"):
         try:
-            new_exp = sec.sliding_session_expiry(row.get("abs_expires_at"))
-            if new_exp - float(row.get("expires_at") or 0) > _SLIDE_MIN_DELTA_SECONDS:
-                db.ac("UPDATE sessions SET expires_at=:exp WHERE id=:id", {"exp": new_exp, "id": sid})
+            abs_exp = row.get("abs_expires_at")
+            if not abs_exp:
+                # Legacy session minted before SEC-P4: no absolute cap recorded and its `expires_at` is
+                # the OLD 30-day absolute value with NO idle window. Backfill the absolute cap from the
+                # original lifetime and clamp `expires_at` DOWN to the idle window so the SEC-P4 idle
+                # timeout applies retroactively (the throttled slide-forward below would never fire here
+                # because the legacy expires_at is far in the future).
+                abs_exp = _legacy_abs_cap(row)
+                new_exp = sec.sliding_session_expiry(abs_exp)
+                db.ac("UPDATE sessions SET abs_expires_at=:abs, expires_at=:exp WHERE id=:id",
+                      {"abs": abs_exp, "exp": new_exp, "id": sid})
+                row["abs_expires_at"] = abs_exp
                 row["expires_at"] = new_exp
+            else:
+                new_exp = sec.sliding_session_expiry(abs_exp)
+                if new_exp - float(row.get("expires_at") or 0) > _SLIDE_MIN_DELTA_SECONDS:
+                    db.ac("UPDATE sessions SET expires_at=:exp WHERE id=:id", {"exp": new_exp, "id": sid})
+                    row["expires_at"] = new_exp
         except Exception:
             pass
     return row

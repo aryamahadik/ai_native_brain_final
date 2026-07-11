@@ -9863,7 +9863,36 @@ _KG_WORKER_PIDFILE = Path(os.path.expanduser("~/.cache/atmos_kg/kg_worker.pid"))
 # subprocess (READ_THREAD_ID) + persist its case file. Set at the start of the gen() agent branch.
 # `workspace` (SEC F029): the caller's workspace captured at the turn start so cookie-less agent self-calls
 # (web-scrape tools) can tag the scrape's owning workspace instead of leaving it None (cross-workspace read).
-_AGENT_TURN = {"thread_id": None, "workspace": None}
+class _TurnState:
+    """Per-turn identity (thread_id, workspace) for agent tool handlers. Backed by a ContextVar so
+    CONCURRENT agent turns in the same process no longer CLOBBER each other (V017/V028): each request
+    context sees its OWN value, so user A's deep_investigate/artifact/casefile can't be mis-keyed to user
+    B's thread when their tool calls interleave. The cookie-less scrape SELF-CALL runs in a SEPARATE
+    request context (the auth contextvar is empty there), so a module-global snapshot is retained as the
+    ONLY fallback for that one path — and that path's workspace is independently validated by the SEC-006
+    scrape-ownership check. Presents the same .get()/[k]= dict interface the call sites already use."""
+    _var = contextvars.ContextVar("agent_turn", default=None)
+    _global = {"thread_id": None, "workspace": None}
+
+    def _ctx(self):
+        d = self._var.get()
+        if d is None:
+            d = {}
+            self._var.set(d)
+        return d
+
+    def __setitem__(self, k, v):
+        self._ctx()[k] = v
+        _TurnState._global[k] = v            # best-effort snapshot for the separate-context self-call path
+
+    def get(self, k, default=None):
+        d = self._ctx()
+        if k in d:
+            return d[k]
+        return _TurnState._global.get(k, default)   # empty context (self-call) → the global snapshot
+
+
+_AGENT_TURN = _TurnState()
 
 
 def _internal_headers():
@@ -11618,8 +11647,11 @@ class CaseFileIn(BaseModel):
 
 
 @app.get("/api/casefile/{handle}")
-def casefile_get(handle: str, version: int | None = None):
-    return memory.get_case_file(handle, version) or {"error": "not found"}
+def casefile_get(handle: str, version: int | None = None, thread_id: str | None = None):
+    # V018: pass thread_id so get_case_file's object-level scoping is actually applied (a handle is a
+    # derivable uuid5 over thread_id:query, not a capability secret). Cross-workspace is already blocked
+    # by the active-workspace DB resolution; thread_id adds within-workspace owning-thread scoping.
+    return memory.get_case_file(handle, version, thread_id=thread_id) or {"error": "not found"}
 
 
 @app.post("/api/casefile")

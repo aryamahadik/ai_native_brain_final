@@ -89,6 +89,9 @@ _SENSITIVE_RX = re.compile(
     r"(^|[._-])(token|apikey|api_key|passwd|password)([._-]|$)|\.npmrc$|\.pypirc$|\.netrc$|\.htpasswd$|"
     # chat/data backups (cross-tenant) — .chat_backup files, JSONL dumps, raw backup files (SEC-003)
     r"^chat_messages\.jsonl$|^chat_conversations\.jsonl$|\.jsonl$|\.bak$|backup|"
+    # per-workspace scrape corpora/state dumped at the repo root (V025/V031) — one tenant's code agent
+    # must never read another workspace's scraped content/query via read_file/code_search/find_files
+    r"^scrape_ws.*\.json$|^_webscrape.*\.json$|^_scrape_.*\.json$|"
     r"_enc_key$|\.enc_key$|service.?account.*\.json$|\.sqlite\d?$|\.db$)")
 
 
@@ -202,6 +205,15 @@ _BASH_ALLOW = {
 }
 _BASH_WRAPPERS = {"command", "nohup", "time", "builtin"}                 # benign prefixes to skip
 _GIT_NET_SUB = {"clone", "fetch", "pull", "push", "remote", "ls-remote", "submodule"}  # network git → refuse
+# Read-only git subcommands the code agent may run. Anything else (incl. an unknown = a repo-defined ALIAS)
+# is refused — an alias whose value starts with '!' runs the raw string in /bin/sh (V001/V013 RCE).
+_GIT_READONLY_SUB = {"log", "show", "diff", "blame", "status", "rev-parse", "ls-files", "ls-tree",
+                     "cat-file", "describe", "shortlog", "rev-list", "name-rev", "symbolic-ref",
+                     "for-each-ref", "grep", "reflog", "whatchanged", "count-objects", "var", "help",
+                     "show-ref", "merge-base", "diff-tree", "diff-index"}
+# git GLOBAL options that re-enter a shell or escape the root — -c key=val (alias '!', core.fsmonitor,
+# diff.external, core.pager, core.sshCommand), -C/--git-dir/--work-tree (dir escape), --exec-path (V001/V013).
+_GIT_DANGER_FLAG = re.compile(r"(?i)^(-c|-C|--config(-env)?|--exec-path|--namespace|--git-dir|--work-tree|-p|--paginate)(=.*)?$")
 _ASSIGN_RX = re.compile(r"^[A-Za-z_]\w*=")                              # a leading VAR=val assignment
 _FIND_EXEC_RX = re.compile(r"(?i)^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)\b")
 
@@ -246,8 +258,13 @@ def _check_subcommand(words, root, real_root):
         return False                                                    # shells/env/xargs/interpreters/net → refuse
     if leading == "find" and any(_FIND_EXEC_RX.match(w) for w in words[1:]):
         return False                                                    # find -exec/-delete → code exec / mutation
-    if leading == "git" and any(w.lower() in _GIT_NET_SUB for w in words[1:]):
-        return False                                                    # git clone/fetch/pull/push/… → network
+    if leading == "git":
+        for w in words[1:]:                                             # V001/V013: -c/-C/--config/--exec-path re-enter /bin/sh (alias '!', hooks) or escape root
+            if w.lower() in _GIT_NET_SUB or _GIT_DANGER_FLAG.match(w):
+                return False
+        subs = [w for w in words[1:] if not w.startswith("-")]          # the subcommand (or an alias name)
+        if subs and subs[0].lower() not in _GIT_READONLY_SUB:
+            return False                                                # only read-only git subcommands; an unknown name = a shell-exec alias → refuse
     for w in words[1:]:
         cands = [w] + ([w.split("=", 1)[1]] if w.startswith("-") and "=" in w else [])
         if any(not _path_token_safe(c, root, real_root) for c in cands):
@@ -264,7 +281,9 @@ def _bash_allowed(cmd):
         return False
     if any(ch in cmd for ch in "\n\r\f\v\0"):                          # F002: a 2nd line bypasses anchored denylists
         return False
-    if re.search(r"\$[\w{(]", cmd):                                    # F011: $VAR / ${…} / $(…) indirection
+    if "$" in cmd:                                                     # F011/V030: reject ALL $-expansion incl. ANSI-C $'\x2e\x65\x6e\x76' (bash expands it to .env after shlex)
+        return False
+    if "{" in cmd or "}" in cmd:                                       # V002: brace expansion `cat {.env,x}` reaches secrets past the basename/glob checks
         return False
     safe = cmd
     for tok in _BASH_SAFE_REDIR:                                       # drop the SAFE stderr redirects so shlex is clean

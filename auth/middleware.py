@@ -12,6 +12,7 @@ BEFORE the CORS add (Starlette makes the last-added middleware outermost).
 The gate is controlled by AUTH_REQUIRED (default ON). When OFF, no request is ever blocked and an
 unauthenticated request simply runs unscoped (global atmos) — the app behaves exactly as before.
 """
+import ipaddress
 import json
 import os
 from http.cookies import SimpleCookie
@@ -28,13 +29,39 @@ def _auth_required():
     return os.environ.get("AUTH_REQUIRED", "1") == "1"
 
 
+def _is_loopback_client(scope):
+    """True only when the ASGI peer address is loopback (127.0.0.0/8 or ::1, incl. IPv4-mapped IPv6).
+    Fails CLOSED: a missing/undecodable client tuple is treated as non-loopback."""
+    client = scope.get("client")
+    if not client:
+        return False
+    host = client[0]
+    if not host:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return ip.is_loopback
+
+
 def _internal_ok(scope):
     """A LOOPBACK self-call from the agent's own tools (agentloop -> local /api endpoints, e.g. the web-scrape
     search/start/status) carries a per-process secret header set by server.py. When it matches, the request
     bypasses the user gate — the token never leaves the process, so it cannot be forged by an external client.
-    Without this the cookie-less self-calls are 401'd and the scrape never runs."""
+    Without this the cookie-less self-calls are 401'd and the scrape never runs.
+
+    Defense-in-depth: the token is honored ONLY from a loopback peer (127.0.0.1/::1). The self-calls always
+    originate in-process on loopback, so this preserves functionality while making the "cannot be forged by an
+    external client" guarantee hold unconditionally — even if the listener is ever bound to a non-loopback
+    interface and the token leaks (logs/env/subprocess), a remote client's header can no longer bypass auth."""
     tok = os.environ.get("ATMOS_INTERNAL_TOKEN")
     if not tok:
+        return False
+    if not _is_loopback_client(scope):
         return False
     import hmac
     for name, value in scope.get("headers", []):

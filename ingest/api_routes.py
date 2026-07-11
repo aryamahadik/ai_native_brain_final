@@ -992,14 +992,19 @@ def register(app, q, cmd):
             raise HTTPException(status_code=404, detail="webhook not found")
         # per-connection throttle bounds the accepted deliveries that feed the brain pipeline
         _rl_check(f"webhook:conn:{conn['id']}", _WEBHOOK_RL_LIMIT, _WEBHOOK_RL_WINDOW)
-        # optional HMAC verification (X-Atmos-Signature / X-Hub-Signature-256: sha256=<hex>)
+        # HMAC verification (X-Atmos-Signature / X-Hub-Signature-256: sha256=<hex>).
+        # V021/V029: when a signing secret IS configured, a valid signature is REQUIRED — an
+        # unsigned (or mismatched) delivery is rejected so the secret actually binds payload
+        # origin/integrity. The unguessable path token remains the mandatory first factor; the
+        # signature check is skipped only when no secret is configured for the connection.
         secret = wh.get("secret")
         sig = (request.headers.get("x-atmos-signature") or request.headers.get("x-hub-signature-256") or "").strip()
-        if secret and sig:
+        if secret:
             expected = "sha256=" + hmac.new(str(secret).encode(), raw, hashlib.sha256).hexdigest()
-            if not hmac.compare_digest(expected, sig):
-                _log_delivery(slug, conn["id"], wh.get("workspace_id"), "rejected", len(raw), 0, "bad signature")
-                raise HTTPException(status_code=401, detail="signature mismatch")
+            if not sig or not hmac.compare_digest(expected, sig):
+                _log_delivery(slug, conn["id"], wh.get("workspace_id"), "rejected", len(raw), 0,
+                              "missing signature" if not sig else "bad signature")
+                raise HTTPException(status_code=401, detail="signature required")
         try:
             payload = json.loads(raw or b"{}")
         except Exception:

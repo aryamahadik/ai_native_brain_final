@@ -99,6 +99,43 @@ _VALID_SENTIMENTS = {"positive", "neutral", "negative"}
 SCRAPER_MAX_ITEM_TEXT_LEN  = int(os.getenv("SCRAPER_MAX_ITEM_TEXT_LEN", "20000"))
 SCRAPER_MAX_ITEMS_PER_PAGE = int(os.getenv("SCRAPER_MAX_ITEMS_PER_PAGE", "500"))
 
+# ── Headless-browser SSRF egress hardening (V009 / V014 / V016) ───────────────────
+# The urllib probe path is IP-PINNED (net_guard.resolve_public_ip → dial the validated IP), but a
+# headless-Chrome cannot be pinned from Python: it does its OWN DNS resolution at connect time, so a
+# low-TTL DNS-rebinding host that validated public can flip to 127.0.0.1 / 169.254.169.254 (cloud
+# metadata) / an RFC1918 address before the browser dials — and the post-nav location.href check does
+# NOT catch it (rebinding keeps the same public hostname). Two operator-selectable, default-OFF
+# network-layer mitigations close the residual (see _get_driver); INDEPENDENT of them, every navigation
+# re-resolves + validates the target via _ssrf_pin() (fail-closed) right before it dials, refusing any
+# non-public target and narrowing the validate→connect TOCTOU window to the smallest in-process gap:
+#   • SCRAPER_EGRESS_PROXY=<host:port> → Chrome '--proxy-server=<...>' so ALL browser egress traverses a
+#     forward proxy that can deny RFC1918 + link-local + loopback + CGNAT + ULA (the COMPLETE mitigation
+#     and the one a SOC 2 network-egress sandbox provides).
+#   • SCRAPER_CHROME_PIN_DNS=1 → the browser is (re)launched pinned to the validated public IP of the
+#     TARGET host via '--host-resolver-rules=MAP <host> <ip>', so it connects to exactly the address
+#     net_guard validated (defeats rebinding of the primary document). It costs a Chrome relaunch when
+#     the target host changes, so it is opt-in (default OFF keeps the fast shared cross-host session and
+#     is byte-identical to today). For the common single-domain-many-pages scrape this is one relaunch.
+# RESIDUAL when both are OFF: full browser IP-pinning is not feasible for a shared cross-host Chrome (a
+# stale global MAP would misroute other hosts), so the complete fix is a network-egress sandbox.
+SCRAPER_EGRESS_PROXY   = os.getenv("SCRAPER_EGRESS_PROXY", "").strip()
+SCRAPER_CHROME_PIN_DNS = os.getenv("SCRAPER_CHROME_PIN_DNS", "").strip().lower() in ("1", "true", "yes")
+
+
+def _ssrf_pin(url: str):
+    """Re-resolve + validate `url` IMMEDIATELY before a Chrome navigation (V009/V014/V016).
+
+    Returns (host, pinned_ip). Raises SsrfError when the host is non-public / unresolvable so the
+    caller skips the navigation (fail-closed). resolve_public_ip() performs a FRESH DNS resolution and
+    rejects every non-global address — RFC1918, loopback, link-local incl. 169.254 metadata, CGNAT,
+    reserved, IPv4-mapped-IPv6 — which is both the "refuse obvious internal targets" gate and the
+    narrowest possible validate→connect window in-process. `pinned_ip` is None only under the
+    NET_GUARD_ALLOW_PRIVATE dev bypass (then no browser pin is applied and dev localhost scraping works).
+    """
+    host = (urlparse(url).hostname or "")
+    pinned = resolve_public_ip(url)   # raises SsrfError on a non-public / unresolvable target
+    return host, pinned
+
 # API Keys for Mistral
 API_KEYS = [os.getenv(f"MISTRAL_API_KEY_{i}", os.getenv("MISTRAL_API_KEY", "")) for i in range(1, 6)]
 API_KEYS = [k for k in API_KEYS if k]

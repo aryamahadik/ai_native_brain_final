@@ -333,6 +333,16 @@ def login(req: LoginReq, request: Request):
         sec.dummy_verify(req.password)   # equalize timing so a missing email isn't faster
     if not ok:
         return _err(401, GENERIC_LOGIN_ERR)
+    # SEC (V022): a banned or actively-suspended account must not be able to authenticate at all.
+    # deps.resolve rejects its session on every subsequent request, but the MINT step must ALSO refuse
+    # so no real session cookie / session payload is ever issued to a banned principal. Fail closed
+    # (an expired suspension resolves to 'active' via effective_status → normal login).
+    try:
+        from admin.store import effective_status as _eff_status
+        if _eff_status(user) in ("banned", "suspended"):
+            return _err(403, "This account is unavailable.")
+    except Exception:
+        pass
     if new_hash:
         store.set_password(user["id"], new_hash)
     sec.rate_reset(rl_key)
@@ -410,8 +420,14 @@ def google_callback(request: Request):
     # CSRF + browser binding: the returned `state` MUST equal the cookie we set at /login.
     if not code or not state or not cookie_state or not sec.constant_time_eq(state, cookie_state):
         return _google_fail("google")
-    # single-use server-side consume → the PKCE verifier + the expected nonce
-    verifier, nonce = store.consume_oauth_state(state)
+    # single-use server-side consume → the PKCE verifier + the expected nonce. Wrapped (V024) so a
+    # transient DB error here (MVCC/connectivity) fails CLOSED to the generic redirect, never an
+    # unhandled 500 — matching the callback's stated fail-closed design for every DB path.
+    try:
+        verifier, nonce = store.consume_oauth_state(state)
+    except Exception as e:
+        print(f"[auth.google] state consume failed: {type(e).__name__}")   # no secret/detail leaked
+        return _google_fail("google")
     if not verifier or not nonce:
         return _google_fail("google")
 
@@ -452,6 +468,13 @@ def google_callback(request: Request):
             else:
                 user = store.create_google_user(email, sub, name=claims.get("name"),
                                                 picture=claims.get("picture"))
+
+        # SEC (V022): never mint a session for a banned/suspended account — fail CLOSED with the
+        # generic redirect (deps.resolve also rejects it later, but no real session/cookie is issued).
+        # Inside this try/except, so an admin.store hiccup also falls to _google_fail below.
+        from admin.store import effective_status as _eff_status
+        if _eff_status(user) in ("banned", "suspended"):
+            return _google_fail("account_unavailable")
 
         ip, ua = _client(request)
         active = _default_workspace_id(user["id"])

@@ -58,9 +58,19 @@ def _ip_is_public(ip_str):
     if ip.version == 4:
         if ip in ipaddress.ip_network("169.254.0.0/16") or ip in ipaddress.ip_network("100.64.0.0/10"):
             return False
-    # IPv4-mapped IPv6 (::ffff:127.0.0.1) — unwrap and re-check.
-    if ip.version == 6 and ip.ipv4_mapped is not None:
-        return _ip_is_public(str(ip.ipv4_mapped))
+    if ip.version == 6:
+        # IPv6 belt-and-suspenders: Python's ipaddress does NOT flag the deprecated site-local
+        # range fec0::/10 (RFC 3879) as private/reserved, so it slips through the is_global check
+        # below — reject it explicitly (mirrors the IPv4 169.254/100.64 handling above). The
+        # documentation ranges are also covered here so the guard holds across Python versions that
+        # may not classify them as private. ULA fc00::/7 and link-local fe80::/10 are already
+        # rejected by the is_private/is_link_local checks above.
+        for _net in ("fec0::/10", "2001:db8::/32", "3fff::/20"):
+            if ip in ipaddress.ip_network(_net):
+                return False
+        # IPv4-mapped IPv6 (::ffff:127.0.0.1) — unwrap and re-check.
+        if ip.ipv4_mapped is not None:
+            return _ip_is_public(str(ip.ipv4_mapped))
     return ip.is_global
 
 
@@ -147,8 +157,8 @@ def _peer_ip(resp):
     """Best-effort extract the actual connected peer IP from a streaming requests.Response.
 
     Digs through urllib3 internals (attribute paths vary by version) to reach the live socket.
-    Returns None if it can't be determined (fail-open on introspection only — the pre-connect
-    validation already ran).
+    Returns None if it can't be determined; ``safe_get`` treats a None result as fail-CLOSED
+    (rejects the response) so an unverifiable peer never leaks internal content.
     """
     raw = getattr(resp, "raw", None)
     if raw is None:
@@ -191,12 +201,21 @@ def safe_get(url, *, timeout=15, headers=None, max_bytes=_DEFAULT_MAX_BYTES,
         # Force stream=True so we can (a) inspect the real peer IP and (b) cap the body ourselves.
         resp = sess.get(current, timeout=timeout, headers=headers, allow_redirects=False,
                         stream=True, **kwargs)
-        # DNS-rebinding pin: the address DNS handed the connection must itself be public.
-        peer = _peer_ip(resp)
-        if peer is not None and not _ip_is_public(peer) and not (
-                _ALLOW_PRIVATE if allow_private is None else allow_private):
-            resp.close()
-            raise SsrfError(f"connected to non-public ip {peer} (dns rebinding blocked)")
+        # DNS-rebinding pin: the address DNS actually handed this connection must itself be public.
+        # requests re-resolves DNS independently at sess.get (a SEPARATE resolution from the
+        # assert_public_url validation above), so this post-connect recheck is the TOCTOU defense
+        # and MUST fail CLOSED: reject when the peer IP is private OR cannot be introspected
+        # (_peer_ip returns None) — returning a body read from an unverifiable/internal peer is the
+        # exact rebinding leak this guard exists to stop. Only the explicit dev private-bypass
+        # relaxes this.
+        dev_bypass = _ALLOW_PRIVATE if allow_private is None else allow_private
+        if not dev_bypass:
+            peer = _peer_ip(resp)
+            if peer is None or not _ip_is_public(peer):
+                resp.close()
+                raise SsrfError(
+                    f"could not verify connected peer ip is public (peer={peer!r}); "
+                    "dns rebinding blocked")
         if resp.is_redirect or resp.status_code in (301, 302, 303, 307, 308):
             loc = resp.headers.get("Location")
             resp.close()

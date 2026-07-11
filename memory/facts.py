@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from . import embed, llm
-from .store import (arcade, ensure_schema, now, USER_ID, RECALL_K, RECALL_FLOOR,
+from .store import (arcade, ensure_schema, now, USER_ID, active_user_id, RECALL_K, RECALL_FLOOR,
                     DEDUP, SAME_SUBJECT, MAX_FACTS_PER_TURN, FACT_HALFLIFE_DAYS)
 
 _EXTRACT_SYS = (
@@ -74,8 +74,15 @@ def extract(user_text, assistant_text):
 # make recall silently miss. Explicit-param-only keeps both sides symmetric: per-user activates
 # atomically once the value is threaded through both remember_turn AND recall_facts.
 def _uid(user_id=None):
+    # An explicit user_id (threaded from the request thread through the public wrappers) wins.
+    # When absent, fall back to the SIGNED-IN user via active_user_id() — NOT the raw USER_ID
+    # constant — so a caller that forgot to thread it (e.g. the agent memory tools) still lands
+    # in the current member's partition instead of a shared 'default'. active_user_id() itself
+    # returns USER_ID only when there is genuinely no request user (unauth job / AUTH_REQUIRED=0),
+    # keeping the single-user/legacy behaviour. Read/write stay symmetric because both the recall
+    # (request thread) and the daemon remember_turn (copy_context) have the active_user contextvar.
     uid = str(user_id).strip() if user_id else ""
-    return uid or USER_ID
+    return uid or active_user_id()
 
 
 def _all_facts(db=None, user_id=None):

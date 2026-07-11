@@ -17,7 +17,7 @@ ORCHESTRATES them — pure read/observe of the conversation; never writes the KG
 """
 
 from .store import MEMORY_ENABLED
-from . import facts, casefile, session, profile, grounding, freshness, episodic, datalookup
+from . import facts, casefile, session, profile, grounding, freshness, episodic, datalookup, store
 from .casefile import store_case_file, get_case_file, active_header, case_file_header  # noqa: F401
 
 __all__ = ["recall_context", "remember_turn", "store_case_file", "get_case_file",
@@ -75,15 +75,20 @@ def recall_context(thread_id, query):
     Every tier is best-effort and isolated — one failing never breaks the turn."""
     if not MEMORY_ENABLED:
         return ""
+    # Per (workspace-db, signed-in user): scope the profile + facts injected into THIS turn's system
+    # prompt to the current member, so member B never recalls member A's private facts/bio within a
+    # shared workspace (I028/I038). Resolved on the request thread where the active_user contextvar is
+    # set; falls back to the legacy 'default' only when genuinely unscoped (unauth / AUTH_REQUIRED=0).
+    uid = store.active_user_id()
     blocks = []
     try:
-        prof = profile.profile_text()
+        prof = profile.profile_text(user_id=uid)
         if prof:
             blocks.append("[USER PROFILE]\n" + prof)
     except Exception as e:
         print("[memory] profile recall error:", e)
     try:
-        f = facts.recall_facts(query)
+        f = facts.recall_facts(query, user_id=uid)
         if f:
             blocks.append("[WHAT YOU REMEMBER ABOUT THE USER]\n" + "\n".join(f"- {x}" for x in f))
     except Exception as e:
@@ -113,10 +118,14 @@ def remember_turn(thread_id, user_text, assistant_text):
     (Case-file storage + episodic digest happen in store_case_file — the investigation seam.)"""
     if not MEMORY_ENABLED:
         return
-    changed = facts.remember_turn(thread_id, user_text, assistant_text) or 0
+    # Same per-user partition as recall (see recall_context). This runs inside the request's copied
+    # context (server._spawn_remember_turn → copy_context().run), so active_user_id() resolves to the
+    # signing member here on the daemon thread — write and read stay symmetric under 'default'.
+    uid = store.active_user_id()
+    changed = facts.remember_turn(thread_id, user_text, assistant_text, user_id=uid) or 0
     if changed:
         try:
-            profile.rebuild()
+            profile.rebuild(user_id=uid)
         except Exception as e:
             print("[memory] profile rebuild error:", e)
     try:

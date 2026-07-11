@@ -1,12 +1,23 @@
 """LiveKit access tokens, room admin, and webhook verification — PyJWT + httpx only (no LiveKit SDK).
 
 A LiveKit access token is a JWT (HS256, signed with the API SECRET) carrying a `video` grant. Room admin
-(end-for-all) is a signed Twirp HTTP call. Webhooks arrive with an Authorization JWT whose `sha256` claim
-must equal the base64 SHA-256 of the raw body. All of this is reproducible with PyJWT, so we avoid the
-heavier `livekit-api` dependency.
+(end-for-all via DeleteRoom, kick-one via RemoveParticipant) is a signed Twirp HTTP call. Webhooks arrive
+with an Authorization JWT whose `sha256` claim must equal the base64 SHA-256 of the raw body. All of this is
+reproducible with PyJWT, so we avoid the heavier `livekit-api` dependency.
 
 Fully env-gated: `is_configured()` is False until LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET are
 set, and every function no-ops/returns None when not configured — the app never breaks for lack of keys.
+
+REVOCATION MODEL (SOC 2). The SFU accepts any unexpired token and LiveKit has NO server-side token
+blocklist, so a join token can reconnect to the room until it expires even after the meeting ends or the
+holder is removed. We defend on two fronts here: (1) `meeting_ttl()` / `access_token(ends_at=…)` mint
+tokens whose lifetime is bound to the meeting window plus only a SMALL grace, so the post-end/post-removal
+reconnect window is minutes, not hours; (2) `delete_room()` (end-for-all) and `remove_participant()`
+(kick-one) forcibly disconnect the live session immediately. Callers SHOULD invoke `remove_participant`
+when an attendee is removed and `delete_room` when a meeting ends, and MUST stop minting new tokens for an
+ended meeting / removed identity (the join endpoint already refuses ended meetings). True token revocation
+would require an SFU-side blocklist LiveKit does not expose — the tight `ends_at`-bound TTL is the
+in-process mitigation for the residual reconnect window.
 """
 import os
 import time
@@ -25,12 +36,19 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 LIVEKIT_URL = (os.environ.get("LIVEKIT_URL") or "").strip()           # wss://<project>.livekit.cloud
 LIVEKIT_API_KEY = (os.environ.get("LIVEKIT_API_KEY") or "").strip()
 LIVEKIT_API_SECRET = (os.environ.get("LIVEKIT_API_SECRET") or "").strip()
-# Default token lifetime. Lowered from 6h to bound the window in which an already-issued join token can be
-# reused to reconnect to the SFU after a meeting is ended or a participant is removed (the app only enforces
-# join authz at mint time; the SFU accepts any unexpired token). Callers SHOULD pass an even tighter,
-# meeting-bound ttl (e.g. seconds until the event's ends_at + a small grace). 2h comfortably covers long
-# meetings while cutting the post-end/post-removal rejoin window by 3x; override via env if needed.
+# Default token lifetime (fallback only — meeting joins should pass `ends_at=` so the token is bound to the
+# meeting window). Lowered from 6h to bound the window in which an already-issued join token can be reused to
+# reconnect to the SFU after a meeting is ended or a participant is removed (the app only enforces join authz
+# at mint time; the SFU accepts any unexpired token). 2h comfortably covers a long meeting with no known end.
 LIVEKIT_TOKEN_TTL = int(os.environ.get("LIVEKIT_TOKEN_TTL", "7200"))  # 2h default (was 6h)
+# Grace added past a meeting's `ends_at` when minting a meeting-bound token. Small on purpose: it is the
+# entire post-end reconnect window a leaked/retained token buys, so keep it tight (default 5 min). It absorbs
+# clock skew + a meeting running slightly over, without leaving the room reachable for hours after it ends.
+LIVEKIT_TOKEN_GRACE = int(os.environ.get("LIVEKIT_TOKEN_GRACE", "300"))  # 5 min
+# Absolute ceiling on ANY minted token, even a caller-supplied ttl — a defense-in-depth cap so no code path
+# can accidentally mint a multi-hour join token (the residual-rejoin window the audit flagged). 3h > the 2h
+# default so it never truncates a normal long meeting; override via env only if you genuinely need longer.
+LIVEKIT_TOKEN_TTL_MAX = int(os.environ.get("LIVEKIT_TOKEN_TTL_MAX", "10800"))  # 3h hard cap
 
 try:
     import jwt as _pyjwt
@@ -40,6 +58,30 @@ except Exception:   # pragma: no cover
 
 def is_configured():
     return bool(LIVEKIT_URL and LIVEKIT_API_KEY and LIVEKIT_API_SECRET and _pyjwt)
+
+
+def meeting_ttl(ends_at, grace=None):
+    """Seconds from now until `ends_at` + a SMALL grace (LIVEKIT_TOKEN_GRACE), floored to 60s so a token
+    minted right at/after the end still works briefly. `ends_at` may be an ISO-8601 string (optionally with a
+    trailing 'Z') or epoch seconds. Returns None if it can't be parsed (caller then falls back to the default
+    TTL). This is the canonical way to bind a join token to the meeting window so an already-issued token
+    can't reconnect to the SFU long after the meeting is over (LiveKit has no token revocation)."""
+    if ends_at is None or ends_at == "":
+        return None
+    try:
+        if isinstance(ends_at, (int, float)):
+            end_epoch = float(ends_at)
+        else:
+            from datetime import datetime, timezone
+            dt = datetime.fromisoformat(str(ends_at).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            end_epoch = dt.timestamp()
+    except Exception:
+        return None
+    remaining = int(end_epoch - time.time())
+    g = LIVEKIT_TOKEN_GRACE if grace is None else int(grace)
+    return max(60, remaining + g)
 
 
 def public_url():
