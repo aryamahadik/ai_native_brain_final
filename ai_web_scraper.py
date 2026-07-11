@@ -140,7 +140,8 @@ def _ssrf_pin(url: str):
     # The only complete in-code stop is an egress proxy / DNS-pin. In PRODUCTION, fail CLOSED: refuse the
     # navigation unless one is configured (dev keeps working; NET_GUARD_ALLOW_PRIVATE dev bypass → pinned
     # is None → skip). SOC 2: no unmitigated browser-SSRF vector ships to prod.
-    _prod = (os.getenv("ATMOS_ENV", "") or os.getenv("ENV", "")).strip().lower() in ("prod", "production")
+    _prod = (os.getenv("ATMOS_ENV", "") or os.getenv("ENV", "")
+             or os.getenv("ENVIRONMENT", "")).strip().lower() in ("prod", "production")   # honor secretbox's ENVIRONMENT too
     if pinned and _prod and not (SCRAPER_EGRESS_PROXY or SCRAPER_CHROME_PIN_DNS):
         raise SsrfError("browser scraping disabled in production without SCRAPER_EGRESS_PROXY or "
                         "SCRAPER_CHROME_PIN_DNS (DNS-rebinding mitigation required)")

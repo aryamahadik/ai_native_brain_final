@@ -200,7 +200,7 @@ def _bash_injection(cmd):
 # an imported module under uvicorn reload); `od`/`strings` cover read-only hex/string inspection. `sort` and
 # `uniq` stay but their output-file mechanisms (`sort -o`, `uniq IN OUT`) are refused in _check_subcommand.
 _BASH_ALLOW = {
-    "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "tree", "find", "sort",
+    "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "find", "sort",
     "uniq", "diff", "stat", "file", "echo", "printf", "git", "cut", "tr", "nl", "tac", "column",
     "fold", "fmt", "realpath", "dirname", "basename", "readlink", "which", "type", "date", "pwd",
     "du", "comm", "join", "paste", "rev", "seq", "cmp", "look", "od", "strings", "expand",
@@ -223,6 +223,14 @@ _GIT_DANGER_FLAG = re.compile(r"(?i)^(-c|-C|--config(-env)?|--exec-path|--namesp
 _ASSIGN_RX = re.compile(r"^[A-Za-z_]\w*=")                              # a leading VAR=val assignment
 # V4: catch -fprint0 too (a WRITE action) and drop the brittle \b (never matched between 't' and '0').
 _FIND_EXEC_RX = re.compile(r"(?i)^-(exec|execdir|ok|okdir|delete|fls|fprintf|fprint0|fprint)(?=$|[=\s])")
+# V5 (GENERAL, not per-tool): any long flag that makes an allowlisted tool SPAWN A PROGRAM or WRITE A FILE
+# without a shell metachar → refused for EVERY sub-command. This is the class fix for the run_bash
+# allowlist whack-a-mole (rg --pre / --hostname-bin / --search-zip, sort|tar --compress-program, git
+# --output, any --<x>-program/-bin/-cmd/-command, --output/--output-file). Short ambiguous flags (-o, -z,
+# -C) mean READ for some tools (grep -o/-C null-sep/context, sort -z) so they stay TOOL-SCOPED, not here.
+_DANGER_ARG_RX = re.compile(
+    r"(?i)^--(pre|pre-glob|hostname-bin|search-zip|compress-program|use-compress-program|"
+    r"output|output-file|[a-z][a-z0-9-]*-(program|bin|cmd|command))(=.*)?$")
 
 
 def _path_token_safe(tok, root, real_root):
@@ -268,6 +276,15 @@ def _check_subcommand(words, root, real_root):
     leading = os.path.basename(words[0]).lower()
     if leading not in _BASH_ALLOW:
         return False                                                    # shells/env/xargs/interpreters/net → refuse
+    # V5: GENERAL exec-a-program / write-a-file flag denylist (rg --pre, sort --compress-program, git
+    # --output, any --*-program/-bin/-cmd/-command, --output*) — applied to EVERY tool, not per-tool.
+    if any(_DANGER_ARG_RX.match(w) for w in words[1:]):
+        return False
+    # tool-SCOPED short flags that mean exec/write here but READ elsewhere (grep -o/-C, sort -z are fine):
+    if leading == "rg" and any(w in ("-z", "--search-zip") for w in words[1:]):
+        return False                                                    # ripgrep zip-search spawns a decompressor
+    if leading == "file" and any(w in ("-C", "--compile") for w in words[1:]):
+        return False                                                    # file -C compiles/writes a magic DB
     if leading == "find" and any(_FIND_EXEC_RX.match(w) for w in words[1:]):
         return False                                                    # find -exec/-delete/-fprint* → code exec / file WRITE
     # V4: refuse tool-native OUTPUT-FILE mechanisms (no shell `>` needed) — writing into the root can

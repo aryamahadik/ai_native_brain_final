@@ -10605,6 +10605,16 @@ def _scrape_state_context(thread_id=None):
     search/scrape already happened (tool calls aren't persisted across chat turns, so without this the agent
     re-runs web_scrape_search every turn and never starts). Returns '' when there's nothing to report."""
     ws = _WEBSCRAPE
+    # V5 (cross-tenant): _WEBSCRAPE is a process global carrying the scrape QUERY — only surface it to the
+    # workspace that OWNS the scrape. This runs in-request (the agent turn), so active_workspace_id() is
+    # reliable; a different (or, when the scrape is owned, an unresolved) workspace gets nothing.
+    _owner = ws.get("workspace")
+    try:
+        _cur = _auth_ctx.active_workspace_id()
+    except Exception:
+        _cur = None
+    if _owner and str(_owner) != str(_cur or ""):
+        return ""
     status = ws.get("status")
     public_urls = ws.get("public_urls") or []
     paid_sources = ws.get("paid_sources") or []
@@ -13430,23 +13440,22 @@ _WEBSCRAPE = {"id": None, "status": "idle", "query": "", "output": None, "error"
               "pid": None, "log_file": None, "stop_file": None, "done_file": None}
 
 
-def _scrape_owned_by_caller() -> bool:
-    """SEC-006: True iff the current request may see/control the in-flight scrape. The scrape state is a
+def _scrape_owned_by_caller(request=None) -> bool:
+    """SEC-006 / V5: True iff the current request may see/control the in-flight scrape. The scrape state is a
     process global; a request from a DIFFERENT workspace than the one that started it must not read it.
-    Fail-OPEN only when either side is unscoped (single-user / unauthenticated) so behavior is identical
-    for the normal single-workspace case."""
+    Resolve the caller's workspace the SAME way the owner is stamped — _scrape_owner_ws (contextvar → the
+    unforgeable X-Atmos-Internal-gated X-Atmos-Workspace header on the agent's cookie-less self-call →
+    _AGENT_TURN). The old code read only the contextvar and FAILED OPEN (`if not cur: return True`) on that
+    self-call, letting workspace B's agent read/control workspace A's scrape. Now FAIL CLOSED when an owner
+    exists but the caller's workspace can't be determined or differs; only the genuinely-unscoped single-user
+    case (both None) stays open."""
     owner = _WEBSCRAPE.get("workspace")
-    try:
-        cur = _auth_ctx.active_workspace_id()
-    except Exception:
-        cur = None
+    cur = _scrape_owner_ws(request)
     if not owner:
-        # SEC (F029): a SCOPED caller must NOT see an unscoped/leftover scrape (agent scrapes were tagged
-        # owner=None → any workspace could read/control/ingest them). Fail CLOSED when the request is scoped
-        # but the scrape is unowned; only the genuinely-unscoped single-user case (both None) stays open.
+        # a SCOPED caller must NOT see an unscoped/leftover scrape (both None = single-user → open).
         return cur is None
     if not cur:
-        return True
+        return False                                                    # V5: owner exists, caller unresolved → FAIL CLOSED
     return str(cur) == str(owner)
 
 # When SCRAPE_DETACHED=1 the scrape runs as a DETACHED OS subprocess (start_new_session) instead of an
@@ -13884,7 +13893,7 @@ async def webscrape_search(req: WebScrapeSearchReq, request: Request):
     # 'jiffy shirts public sources'), which would slip past an exact-query check and re-show the paid question
     # every turn. A NEW scrape request clears these results (the STEP-1 wizard), so this only caches WITHIN one
     # flow (search → confirm → start). The tool uses `cached` to NOT re-emit the paid Include/Skip question.
-    if (_scrape_owned_by_caller() and _WEBSCRAPE.get("public_urls") and _WEBSCRAPE.get("status") != "running"
+    if (_scrape_owned_by_caller(request) and _WEBSCRAPE.get("public_urls") and _WEBSCRAPE.get("status") != "running"
             and (_WEBSCRAPE.get("query") or "").strip().lower() != (_WEBSCRAPE.get("search_query") or "").strip().lower()):
         return {"ok": True, "query": q, "cached": True,
                 "total": len(_WEBSCRAPE["public_urls"]) + len(_WEBSCRAPE.get("paid") or []),
@@ -13922,7 +13931,7 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
         return {"ok": False, "error": "A scrape is already running — stop it first."}
     # SEC-006: don't let workspace A reuse / overwrite workspace B's pending search state. If the held
     # state belongs to a different workspace, ignore its preset/cached URLs (treated as a fresh search).
-    _own = _scrape_owned_by_caller()
+    _own = _scrape_owned_by_caller(request)
     q = (req.query or "").strip()
     if not q:
         return {"ok": False, "error": "Enter a search query."}
@@ -14084,10 +14093,10 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
 
 
 @app.get("/api/webscrape/status")
-def webscrape_status():
+def webscrape_status(request: Request):
     """Live status + the scraper's log lines (the UI polls this while running)."""
     import ai_web_scraper as aws
-    if not _scrape_owned_by_caller():   # SEC-006: another workspace's scrape is invisible here
+    if not _scrape_owned_by_caller(request):   # SEC-006: another workspace's scrape is invisible here
         return {"ok": True, "status": "idle", "query": "", "scrape_id": None, "error": None, "logs": []}
     # detached: the run is a separate process — read logs from its file (the in-process buffer belongs to
     # another process), and reconcile status via PID only WHILE a pid is set. Gating on log_file (not pid)
@@ -14109,9 +14118,9 @@ def webscrape_status():
 
 
 @app.get("/api/webscrape/result")
-def webscrape_result():
+def webscrape_result(request: Request):
     """The scraped JSON so far — both the raw per-page structure and a flat item list for the UI."""
-    if not _scrape_owned_by_caller():   # SEC-006
+    if not _scrape_owned_by_caller(request):   # SEC-006
         return {"ok": True, "status": "idle", "page_count": 0, "item_count": 0, "pages": [], "items": []}
     out = _WEBSCRAPE.get("output")
     path = (Path(__file__).parent / out) if out else None
@@ -14147,11 +14156,11 @@ def _webscrape_items() -> list:
 
 
 @app.get("/api/webscrape/lookup")
-def webscrape_lookup(q: str = "", limit: int = 25):
+def webscrape_lookup(request: Request, q: str = "", limit: int = 25):
     """EXTERNAL_SCRAPE_SOURCES lookup — search the scraped web data by keyword(s) over each item's title +
     text + source, ranked by match count. This is how the chat agent answers questions about the scraped
     web data (vs the KG tools, which answer about the user's own connected/internal data)."""
-    if not _scrape_owned_by_caller():   # SEC-006
+    if not _scrape_owned_by_caller(request):   # SEC-006
         return {"ok": True, "query": q, "total_corpus": 0, "match_count": 0, "items": []}
     items = _webscrape_items()
     terms = [t for t in re.split(r"\s+", (q or "").lower().strip()) if len(t) > 1]
@@ -14170,12 +14179,12 @@ def webscrape_lookup(q: str = "", limit: int = 25):
 
 
 @app.post("/api/webscrape/stop")
-def webscrape_stop():
+def webscrape_stop(request: Request):
     """Stop the scrape NOW. Sets the cooperative flag AND hard-cancels the background task so it aborts at
     the next await (Chrome nav / sleep / Mistral) instead of only between URLs — the old flag-only stop
     could take 30s+ when a slow page or captcha-bypass was mid-flight."""
     import ai_web_scraper as aws
-    if not _scrape_owned_by_caller():   # SEC-006: can't stop another workspace's scrape
+    if not _scrape_owned_by_caller(request):   # SEC-006: can't stop another workspace's scrape
         return {"ok": False, "error": "no_active_scrape"}
     # detached: signal the subprocess via its stop-sentinel file, then SIGTERM it (it aborts at the next
     # await — Chrome nav / sleep / Mistral). The partial scraped data already written stays available.
@@ -14205,11 +14214,11 @@ def webscrape_stop():
 
 
 @app.post("/api/webscrape/ingest")
-def webscrape_ingest():
+def webscrape_ingest(request: Request):
     """Join the CURRENT completed scrape's items into THIS workspace's knowledge graph, skipping dedup
     (they go straight into signal_clean → the incremental chain builds nodes/edges). Owner-gated; runs
     detached. Works regardless of the SCRAPE_TO_KG auto-fire flag — this is the explicit trigger."""
-    if not _scrape_owned_by_caller():   # SEC-006
+    if not _scrape_owned_by_caller(request):   # SEC-006
         return {"ok": False, "error": "no_active_scrape"}
     _webscrape_reconcile()
     if _WEBSCRAPE.get("status") not in ("done", "stopped"):
