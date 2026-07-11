@@ -105,19 +105,20 @@ SCRAPER_MAX_ITEMS_PER_PAGE = int(os.getenv("SCRAPER_MAX_ITEMS_PER_PAGE", "500"))
 # low-TTL DNS-rebinding host that validated public can flip to 127.0.0.1 / 169.254.169.254 (cloud
 # metadata) / an RFC1918 address before the browser dials — and the post-nav location.href check does
 # NOT catch it (rebinding keeps the same public hostname). Two operator-selectable, default-OFF
-# network-layer mitigations close the residual (see _get_driver); INDEPENDENT of them, every navigation
-# re-resolves + validates the target via _ssrf_pin() (fail-closed) right before it dials, refusing any
-# non-public target and narrowing the validate→connect TOCTOU window to the smallest in-process gap:
+# network-layer mitigations reduce the residual (see _get_driver). INDEPENDENT of them, the two Chrome
+# navigation entry points (scrape / bypass_and_extract) NOW call _ssrf_pin() — a FRESH resolve +
+# fail-closed on any non-public target — right before they dial, narrowing the validate→connect window
+# to the smallest in-process gap and refusing static-internal targets outright:
 #   • SCRAPER_EGRESS_PROXY=<host:port> → Chrome '--proxy-server=<...>' so ALL browser egress traverses a
 #     forward proxy that can deny RFC1918 + link-local + loopback + CGNAT + ULA (the COMPLETE mitigation
 #     and the one a SOC 2 network-egress sandbox provides).
-#   • SCRAPER_CHROME_PIN_DNS=1 → the browser is (re)launched pinned to the validated public IP of the
-#     TARGET host via '--host-resolver-rules=MAP <host> <ip>', so it connects to exactly the address
-#     net_guard validated (defeats rebinding of the primary document). It costs a Chrome relaunch when
-#     the target host changes, so it is opt-in (default OFF keeps the fast shared cross-host session and
-#     is byte-identical to today). For the common single-domain-many-pages scrape this is one relaunch.
-# RESIDUAL when both are OFF: full browser IP-pinning is not feasible for a shared cross-host Chrome (a
-# stale global MAP would misroute other hosts), so the complete fix is a network-egress sandbox.
+#   • SCRAPER_CHROME_PIN_DNS=1 → adds a broad '--host-resolver-rules' that maps the metadata / loopback
+#     hostnames to NOTFOUND, so the browser resolver itself can't route to 169.254.169.254 /
+#     metadata.google.internal / localhost (defense-in-depth; host-agnostic on the shared driver).
+# PRODUCTION: _ssrf_pin() FAILS CLOSED (refuses the navigation) unless one of the two mitigations is set,
+# so no unmitigated browser-SSRF/DNS-rebinding vector ships to prod. Full per-host IP-pinning is not
+# feasible on a shared cross-host singleton Chrome (a stale global MAP would misroute other hosts), so the
+# complete production fix remains a network-egress sandbox / filtering proxy (now wired above).
 SCRAPER_EGRESS_PROXY   = os.getenv("SCRAPER_EGRESS_PROXY", "").strip()
 SCRAPER_CHROME_PIN_DNS = os.getenv("SCRAPER_CHROME_PIN_DNS", "").strip().lower() in ("1", "true", "yes")
 
@@ -134,6 +135,15 @@ def _ssrf_pin(url: str):
     """
     host = (urlparse(url).hostname or "")
     pinned = resolve_public_ip(url)   # raises SsrfError on a non-public / unresolvable target
+    # DNS-REBINDING RESIDUAL: this validates the CURRENT resolution, but the reused-singleton Chrome
+    # re-resolves independently at connect time, so a fast-flip rebind could still reach an internal IP.
+    # The only complete in-code stop is an egress proxy / DNS-pin. In PRODUCTION, fail CLOSED: refuse the
+    # navigation unless one is configured (dev keeps working; NET_GUARD_ALLOW_PRIVATE dev bypass → pinned
+    # is None → skip). SOC 2: no unmitigated browser-SSRF vector ships to prod.
+    _prod = (os.getenv("ATMOS_ENV", "") or os.getenv("ENV", "")).strip().lower() in ("prod", "production")
+    if pinned and _prod and not (SCRAPER_EGRESS_PROXY or SCRAPER_CHROME_PIN_DNS):
+        raise SsrfError("browser scraping disabled in production without SCRAPER_EGRESS_PROXY or "
+                        "SCRAPER_CHROME_PIN_DNS (DNS-rebinding mitigation required)")
     return host, pinned
 
 # API Keys for Mistral
@@ -433,9 +443,11 @@ async def _assert_final_url_public(driver, original_url: str) -> bool:
 
 async def scrape(url: str) -> str:
     """Fetch HTML using the shared selenium-driverless Chrome (async CDP, no WebDriver)."""
-    # SSRF guard (SEC-004): never let Chrome fetch a private/loopback/metadata/file URL.
+    # SSRF guard (SEC-004 / V009): _ssrf_pin does a FRESH resolve + fail-closed on non-public, and (in
+    # production) refuses browser navigation unless an egress proxy / DNS-pin mitigation is configured —
+    # never let Chrome fetch a private/loopback/metadata/file URL or ship an unmitigated rebind vector.
     try:
-        assert_public_url(url)
+        _ssrf_pin(url)
     except SsrfError as e:
         log.warning(f"🚫 SSRF: refusing to scrape non-public URL {url!r}: {e}")
         return None
@@ -1420,6 +1432,20 @@ async def _get_driver() -> driverless_webdriver.Chrome:
         # Visible mode: keep GPU; helps real rendering and debugging
         options.add_argument("--window-size=1280,900")
 
+    # V009/V014/V016 — browser-egress SSRF mitigations (make the documented knobs REAL, not dead code):
+    #  • SCRAPER_EGRESS_PROXY → route ALL browser traffic through a filtering proxy that can deny
+    #    RFC1918/link-local/loopback (the COMPLETE anti-DNS-rebinding fix, since Chrome re-resolves at
+    #    connect time and can't be pinned per-host on this reused-singleton driver).
+    #  • SCRAPER_CHROME_PIN_DNS → block Chrome's built-in resolver from reaching link-local/loopback via
+    #    a broad host-resolver rule (defense-in-depth; a proxy/sandbox is still the full fix).
+    if SCRAPER_EGRESS_PROXY:
+        options.add_argument(f"--proxy-server={SCRAPER_EGRESS_PROXY}")
+        log.info(f"   Browser egress via proxy: {SCRAPER_EGRESS_PROXY}")
+    if SCRAPER_CHROME_PIN_DNS:
+        # Deny the browser resolver a route to the metadata/loopback ranges (broad, host-agnostic).
+        options.add_argument("--host-resolver-rules=MAP 169.254.169.254 ~NOTFOUND,"
+                             "MAP metadata.google.internal ~NOTFOUND,MAP localhost ~NOTFOUND")
+
     # Assign before __aenter__ so that on failure we can clear it
     candidate = driverless_webdriver.Chrome(
         options=options,
@@ -1469,9 +1495,9 @@ async def bypass_and_extract(
         (success: bool, extracted_json_str: str | None, fail_reason: str | None)
     """
     log.info(f"🔓 Attempting bypass for: {url}")
-    # SSRF guard (SEC-004): refuse a non-public target before any Chrome navigation.
+    # SSRF guard (SEC-004 / V009): _ssrf_pin = fresh resolve + fail-closed + prod egress-mitigation gate.
     try:
-        assert_public_url(url)
+        _ssrf_pin(url)
     except SsrfError as e:
         log.warning(f"🚫 SSRF: refusing bypass for non-public URL {url!r}: {e}")
         return False, None, "blocked_non_public_url"

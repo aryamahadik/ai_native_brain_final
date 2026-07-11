@@ -43,7 +43,11 @@ def _norm(s):
 
 
 def _cache_key(query, kg_sig, root_cause):
-    basis = f"{_norm(query)}|{kg_sig}|{_norm(root_cause)}|{getattr(config, 'METRIC_MODEL', '')}"
+    # V2 (cross-tenant): fold the active workspace KG db (BRAIN_DB) into the key so two workspaces with a
+    # colliding (query, kg_sig, root_cause) never read each other's grounded metric from the shared
+    # ~/.cache/atmos_kg dir — mirrors scope.py hyp_* / events.py evtopic_* / chat_lookup chatlk_*.
+    _db = os.environ.get("BRAIN_DB", "atmos_kg")
+    basis = f"{_db}|{_norm(query)}|{kg_sig}|{_norm(root_cause)}|{getattr(config, 'METRIC_MODEL', '')}"
     return hashlib.sha256(basis.encode()).hexdigest()[:24]
 
 

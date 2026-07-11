@@ -260,7 +260,10 @@ def _check_subcommand(words, root, real_root):
         return False                                                    # find -exec/-delete → code exec / mutation
     if leading == "git":
         for w in words[1:]:                                             # V001/V013: -c/-C/--config/--exec-path re-enter /bin/sh (alias '!', hooks) or escape root
-            if w.lower() in _GIT_NET_SUB or _GIT_DANGER_FLAG.match(w):
+            # V2-1: `git grep -O<pager>` / `--open-files-in-pager=<pager>` runs the pager via `sh -c` →
+            # a per-command shell-exec that bypasses GIT_PAGER=cat. Refuse it (all attached/`=`/spaced forms).
+            if (w.lower() in _GIT_NET_SUB or _GIT_DANGER_FLAG.match(w)
+                    or w.startswith("-O") or w.startswith("--open-files-in-pager")):
                 return False
         subs = [w for w in words[1:] if not w.startswith("-")]          # the subcommand (or an alias name)
         if subs and subs[0].lower() not in _GIT_READONLY_SUB:

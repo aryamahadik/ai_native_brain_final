@@ -26,7 +26,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import httpx
 
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
-ARCADE_AUTH = (os.environ.get("ARCADEDB_USER", "root"), os.environ.get("ARCADEDB_PASSWORD", "playwithdata"))
+# V2: inherit the same fail-closed credential posture as production (no hardcoded root/playwithdata default).
+from security.db_creds import get_arcade_auth
+ARCADE_AUTH = get_arcade_auth()
 
 PASS, FAIL = 0, 0
 def check(label, cond, extra=""):

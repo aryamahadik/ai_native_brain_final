@@ -105,9 +105,14 @@ def _scope_for_attachment(aid):
     the lookup errors, so the caller denies access."""
     try:
         target = store.ensure_schema()
+        # V2 (attachment authz bypass): bind to the EARLIEST (lowest seq) message that referenced this
+        # attachment — the original upload post. An unordered LIMIT 1 let an attacker post a LATER message
+        # in their OWN conversation referencing a victim's attachment id and win the lookup (→ their scope
+        # passes _guard_scope). The first reference is the legitimate owner; a later manufactured reference
+        # can never precede it, so the caller is authorized against the real owning conversation.
         rows = store._arcade(
             "SELECT scope, parent_id FROM lc_messages "
-            "WHERE attachments CONTAINS (id = :aid) AND deleted=false LIMIT 1",
+            "WHERE attachments CONTAINS (id = :aid) AND deleted=false ORDER BY seq ASC LIMIT 1",
             {"aid": aid}, target)
     except Exception as e:  # noqa: BLE001 — fail closed on any lookup error
         print("[livechat] attachment scope lookup failed:", e)

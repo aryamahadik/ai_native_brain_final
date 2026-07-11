@@ -32,7 +32,18 @@ def _auth_headers():
     # the per-process internal token (set by server.py) lets these LOOPBACK self-calls pass the /api auth gate
     # — without it the cookie-less httpx call is 401'd and the scrape search/start/status never run.
     tok = os.environ.get("ATMOS_INTERNAL_TOKEN", "")
-    return {"X-Atmos-Internal": tok} if tok else {}
+    h = {"X-Atmos-Internal": tok} if tok else {}
+    # V2: pass the CURRENT (in-context) workspace so the endpoint can attribute the scrape owner reliably —
+    # the loopback self-call has no auth cookie, so without this the endpoint falls back to a racy process
+    # global. Trustworthy because the endpoint requires the unforgeable X-Atmos-Internal token above.
+    try:
+        from auth import context as _actx
+        wid = _actx.active_workspace_id()
+        if wid:
+            h["X-Atmos-Workspace"] = str(wid)
+    except Exception:
+        pass
+    return h
 
 
 def _post(path, body):

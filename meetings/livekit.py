@@ -114,7 +114,9 @@ def access_token(identity, room, *, name="", metadata="", can_publish=True, can_
         grant["roomCreate"] = True
     claims = {
         "iss": LIVEKIT_API_KEY, "sub": str(identity), "nbf": now - 10,
-        "exp": now + int(ttl or LIVEKIT_TOKEN_TTL), "jti": f"{identity}:{now}",
+        # V2: enforce the LIVEKIT_TOKEN_TTL_MAX hard cap (was dead code) — a caller-supplied ttl can never
+        # mint a token that outlives the cap, bounding how long a removed/uninvited participant's token works.
+        "exp": now + min(int(ttl or LIVEKIT_TOKEN_TTL), LIVEKIT_TOKEN_TTL_MAX), "jti": f"{identity}:{now}",
         "name": (name or str(identity))[:120], "metadata": (metadata or "")[:2000],
         "video": grant,
     }

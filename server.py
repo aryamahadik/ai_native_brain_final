@@ -9900,6 +9900,21 @@ def _internal_headers():
     return {"X-Atmos-Internal": os.environ.get("ATMOS_INTERNAL_TOKEN", "")}
 
 
+def _scrape_owner_ws(request=None):
+    """V2 (scrape owner attribution): the reliable owning workspace for a scrape state stamp. Prefers the
+    in-context contextvar; on the cookie-less agent SELF-CALL (contextvar empty) it uses the X-Atmos-
+    Workspace header the in-context tool passes — which is trustworthy because the endpoint is gated by the
+    unforgeable X-Atmos-Internal token — and only then falls back to the racy _AGENT_TURN process global."""
+    wid = _auth_ctx.active_workspace_id()
+    if wid:
+        return wid
+    if request is not None:
+        h = (request.headers.get("X-Atmos-Workspace") or "").strip()
+        if h:
+            return h
+    return _AGENT_TURN.get("workspace")
+
+
 def _kg_worker_probe(url, timeout=2.0):
     """Full /health fingerprint dict for a REAL kg_worker, or None. Sends the internal-auth header
     (the worker requires it). Used to both health-check AND read the worker's loaded db identity."""
@@ -13853,7 +13868,7 @@ def _attach_scraper_log_capture(aws):
 
 
 @app.post("/api/webscrape/search")
-async def webscrape_search(req: WebScrapeSearchReq):
+async def webscrape_search(req: WebScrapeSearchReq, request: Request):
     """SEARCH ONLY — SearXNG over genre-aware variations → quality URL filter → classify into PUBLIC
     (scrapable) vs PAID (API-gated platforms). Does NOT scrape. The chat agent calls this first so it can
     show the user the paid sources and ask whether to include them before committing to the scrape."""
@@ -13880,7 +13895,7 @@ async def webscrape_search(req: WebScrapeSearchReq):
         cl = aws.classify_urls(urls)
         _WEBSCRAPE.update({"search_query": q, "public_urls": cl["public"], "paid": cl["paid"],
                            "paid_sources": cl["paid_sources"],
-                           "workspace": _auth_ctx.active_workspace_id() or _AGENT_TURN.get("workspace"),   # SEC-006/F029: tag owner workspace (agent self-call fallback)
+                           "workspace": _scrape_owner_ws(request),   # SEC-006/F029/V2: reliable owner (contextvar → internal-token'd header → turn snapshot)
                            # remember the intended settings so the scrape can be started deterministically
                            # even if the model later narrates "starting" without emitting the start tool call.
                            "pending": {"intensity": req.intensity or "low",
@@ -13896,7 +13911,7 @@ async def webscrape_search(req: WebScrapeSearchReq):
 
 
 @app.post("/api/webscrape/start")
-async def webscrape_start(req: WebScrapeReq):
+async def webscrape_start(req: WebScrapeReq, request: Request):
     """Kick off a scrape (in-process background task). Returns immediately with the scrape id."""
     _ratelimit_heavy("scrape", limit=int(os.environ.get("RL_SCRAPE_LIMIT", "20")), window=300)  # SEC-030
     import asyncio
@@ -13991,7 +14006,7 @@ async def webscrape_start(req: WebScrapeReq):
             return {"ok": False, "error": "could not start the scrape", "ref": _log_exc(e, "webscrape_start_detached")}
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": _proc.pid, "log_file": log_file, "stop_file": stop_file,
-                           "done_file": done_file, "workspace": _auth_ctx.active_workspace_id() or _AGENT_TURN.get("workspace"),  # SEC-006/F029
+                           "done_file": done_file, "workspace": _scrape_owner_ws(request),  # SEC-006/F029/V2: reliable owner attribution
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
         _webscrape_persist()
     else:
@@ -14012,7 +14027,7 @@ async def webscrape_start(req: WebScrapeReq):
             pass
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": None, "log_file": None, "stop_file": None, "done_file": None,
-                           "workspace": _auth_ctx.active_workspace_id() or _AGENT_TURN.get("workspace"),  # SEC-006/F029
+                           "workspace": _scrape_owner_ws(request),  # SEC-006/F029/V2: reliable owner attribution
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
 
         async def _run():
