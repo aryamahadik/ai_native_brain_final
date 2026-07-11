@@ -213,7 +213,10 @@ _GIT_READONLY_SUB = {"log", "show", "diff", "blame", "status", "rev-parse", "ls-
                      "show-ref", "merge-base", "diff-tree", "diff-index"}
 # git GLOBAL options that re-enter a shell or escape the root — -c key=val (alias '!', core.fsmonitor,
 # diff.external, core.pager, core.sshCommand), -C/--git-dir/--work-tree (dir escape), --exec-path (V001/V013).
-_GIT_DANGER_FLAG = re.compile(r"(?i)^(-c|-C|--config(-env)?|--exec-path|--namespace|--git-dir|--work-tree|-p|--paginate)(=.*)?$")
+# NOTE: -p/--paginate are NOT here — they only invoke the pager, which _BASH_ENV forces to `cat` (harmless),
+# and blocking them breaks legit read-only `git log -p` / `git cat-file -p`. The real vector is -O/
+# --open-files-in-pager (OVERRIDES the pager with an arbitrary command → sh -c), handled in _check_subcommand.
+_GIT_DANGER_FLAG = re.compile(r"(?i)^(-c|-C|--config(-env)?|--exec-path|--namespace|--git-dir|--work-tree)(=.*)?$")
 _ASSIGN_RX = re.compile(r"^[A-Za-z_]\w*=")                              # a leading VAR=val assignment
 _FIND_EXEC_RX = re.compile(r"(?i)^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)\b")
 
@@ -264,6 +267,11 @@ def _check_subcommand(words, root, real_root):
             # a per-command shell-exec that bypasses GIT_PAGER=cat. Refuse it (all attached/`=`/spaced forms).
             if (w.lower() in _GIT_NET_SUB or _GIT_DANGER_FLAG.match(w)
                     or w.startswith("-O") or w.startswith("--open-files-in-pager")):
+                return False
+            # V3: `git show/cat-file <rev>:<path>` reads a file from the OBJECT DB, bypassing the on-disk
+            # _is_sensitive gate. The slash form (HEAD:config/secret.key) is caught by _path_token_safe's
+            # basename check, but a no-slash object path (HEAD:.env) is not — so confine it here too.
+            if not w.startswith("-") and ":" in w and _is_sensitive(os.path.basename(w.split(":", 1)[1])):
                 return False
         subs = [w for w in words[1:] if not w.startswith("-")]          # the subcommand (or an alias name)
         if subs and subs[0].lower() not in _GIT_READONLY_SUB:

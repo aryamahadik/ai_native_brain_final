@@ -2535,10 +2535,12 @@ async def _dismiss_non_captcha_popups(driver) -> int:
 
 async def _rendered_chrome_captcha_probe(url: str, follow_next: bool = True) -> dict:
     """Load a URL in the shared Chrome scraper and detect rendered captcha/challenge state."""
-    # SSRF guard (SEC-004): skip a non-public probe target (incl. a scraped next/page link
-    # that points internal). Return a benign non-captcha result so the preflight continues.
+    # SSRF guard (SEC-004 / V3): _ssrf_pin = fresh resolve + fail-closed + the SAME production egress-
+    # mitigation gate as scrape()/bypass_and_extract() — so this THIRD Chrome nav entry point (and its
+    # recursive attacker-derived next_url probe, which re-enters here) can't ship an unmitigated browser
+    # DNS-rebinding vector to prod. Skip a non-public/gated target with a benign non-captcha result.
     try:
-        assert_public_url(url)
+        _ssrf_pin(url)
     except SsrfError as e:
         log.warning(f"🚫 SSRF: skipping captcha probe for non-public URL {url!r}: {e}")
         return {
