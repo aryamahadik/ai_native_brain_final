@@ -309,6 +309,12 @@ def _check_subcommand(words, root, real_root):
         return False                                                    # file -C compiles/writes a magic DB
     if leading == "find" and any(_FIND_EXEC_RX.match(w) for w in words[1:]):
         return False                                                    # find -exec/-delete/-fprint* → code exec / file WRITE
+    # V7: -L/-H/-follow dereference symlinks DURING the walk, so an in-root symlink (planted by a cloned repo)
+    # walks find/du OUT of the confined root and lists external path names. Arg-confinement can't see this.
+    if leading == "find" and any(w in ("-L", "-H", "-follow") for w in words[1:]):
+        return False
+    if leading == "du" and any(w in ("-L", "-H", "-D", "--dereference", "--dereference-args") for w in words[1:]):
+        return False
     # V4: refuse tool-native OUTPUT-FILE mechanisms (no shell `>` needed) — writing into the root can
     # overwrite server.py / an imported module → RCE under uvicorn reload. run_bash is READ-ONLY.
     if leading == "sort" and any(w == "-o" or w.startswith("-o") or w.startswith("--output") for w in words[1:]):
@@ -740,8 +746,11 @@ def _run_bash(args, trace):
     # --compress-program spawn a program). So even when enabled, run_bash FAILS CLOSED in PRODUCTION unless
     # the operator attests an external sandbox (container/nsjail/seccomp — no secrets, no network). The
     # allowlist below stays as hardened defense-in-depth for dev; default-OFF + this guard is the real boundary.
-    _prod = (os.getenv("ATMOS_ENV", "") or os.getenv("ENV", "")
-             or os.getenv("ENVIRONMENT", "")).strip().lower() in ("prod", "production")
+    # Broadened prod detection (V7): match many conventional env vars AND non-exact values ('prod' substring /
+    # 'live') so a prod deployment that names its env differently still fails closed.
+    _prod = any(("prod" in (os.getenv(k, "").strip().lower()) or os.getenv(k, "").strip().lower() == "live")
+                for k in ("ATMOS_ENV", "ENV", "ENVIRONMENT", "NODE_ENV", "APP_ENV", "DEPLOY_ENV",
+                          "FLASK_ENV", "RAILS_ENV", "DJANGO_ENV"))
     if _prod and os.getenv("CODE_AGENT_BASH_SANDBOX", "").strip().lower() not in ("1", "true", "yes"):
         yield ("__result__", "run_bash is disabled in production without an attested external sandbox "
                              "(set CODE_AGENT_BASH_SANDBOX=1 only when it runs in a container/nsjail with no "
