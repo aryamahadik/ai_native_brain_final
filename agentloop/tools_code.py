@@ -268,14 +268,36 @@ def _path_token_safe(tok, root, real_root):
 
 def _check_subcommand(words, root, real_root):
     i = 0
-    while i < len(words) and (_ASSIGN_RX.match(words[i]) or os.path.basename(words[i]) in _BASH_WRAPPERS):
-        i += 1                                                          # skip leading VAR=val + benign wrappers
+    while i < len(words) and os.path.basename(words[i]) in _BASH_WRAPPERS:
+        i += 1                                                          # skip benign wrappers (command/nohup/time/builtin)
     words = words[i:]
     if not words:
-        return True                                                     # a bare VAR=val / empty group is harmless
+        return True                                                     # an empty group is harmless
+    # V6: refuse a leading VAR=val env assignment. With shell=True the shell APPLIES it to the allowlisted
+    # binary's environment, and git/rg honor env vars that spawn a program — GIT_EXTERNAL_DIFF runs via
+    # `sh -c`, plus RIPGREP_CONFIG_PATH / GIT_PAGER / GIT_SSH* / LD_* / DYLD_* / BASH_ENV / IFS — i.e.
+    # arbitrary RCE on an allowlisted read-only tool. A read-only inspector never needs an inline assignment.
+    if _ASSIGN_RX.match(words[0]):
+        return False
     leading = os.path.basename(words[0]).lower()
     if leading not in _BASH_ALLOW:
         return False                                                    # shells/env/xargs/interpreters/net → refuse
+    # V6: bare `-` (stdin) enables `uniq - OUT` and other stdin→output-positional WRITES; never needed for
+    # read-only inspection, so refuse it for every tool.
+    if any(w == "-" for w in words[1:]):
+        return False
+    # V6: recursion that DEFEATS ignore/hidden reads the repo-root .env (a hidden, gitignored regular file)
+    # even though `.` is a non-sensitive token. grep -r doesn't honor ignore at all; rg's default DOES skip
+    # hidden+gitignored files (so plain `rg pat` is fine) — only its ignore-defeating flags reach secrets.
+    if leading in ("grep", "egrep", "fgrep") and any(
+            w in ("--recursive", "-d", "--directories")
+            or (w.startswith("-") and not w.startswith("--") and "r" in w[1:].lower())  # -r/-R even inside a cluster (-rh/-rn)
+            for w in words[1:]):
+        return False                                                    # use rg / code_search (ignore-honoring) for a recursive search
+    if leading == "rg" and any(
+            w == "--hidden" or w == "--unrestricted" or w.startswith("--no-ignore")
+            or (w.startswith("-") and not w.startswith("--") and "u" in w[1:]) for w in words[1:]):
+        return False                                                    # rg --hidden/--no-ignore/-u* would read .env / gitignored secrets
     # V5: GENERAL exec-a-program / write-a-file flag denylist (rg --pre, sort --compress-program, git
     # --output, any --*-program/-bin/-cmd/-command, --output*) — applied to EVERY tool, not per-tool.
     if any(_DANGER_ARG_RX.match(w) for w in words[1:]):
@@ -713,6 +735,18 @@ def _run_bash(args, trace):
         yield ("__result__", "The shell tool is disabled in this deployment. Use code_search / read_file / "
                              "find_files / trace_calls to inspect the code instead.")
         return
+    # V6 STRUCTURAL BOUNDARY: a denylist over shell=True cannot be proven sound — each audit round surfaced a
+    # NEW quirk (grep -r reads .env, GIT_EXTERNAL_DIFF execs via sh -c, uniq - writes a file, tool --pre/
+    # --compress-program spawn a program). So even when enabled, run_bash FAILS CLOSED in PRODUCTION unless
+    # the operator attests an external sandbox (container/nsjail/seccomp — no secrets, no network). The
+    # allowlist below stays as hardened defense-in-depth for dev; default-OFF + this guard is the real boundary.
+    _prod = (os.getenv("ATMOS_ENV", "") or os.getenv("ENV", "")
+             or os.getenv("ENVIRONMENT", "")).strip().lower() in ("prod", "production")
+    if _prod and os.getenv("CODE_AGENT_BASH_SANDBOX", "").strip().lower() not in ("1", "true", "yes"):
+        yield ("__result__", "run_bash is disabled in production without an attested external sandbox "
+                             "(set CODE_AGENT_BASH_SANDBOX=1 only when it runs in a container/nsjail with no "
+                             "secrets and no network). Use code_search / read_file / find_files instead.")
+        return
     if (not _bash_allowed(cmd) or _BASH_DENY.search(cmd) or _BASH_STANDALONE_DENY.search(cmd)
             or _bash_injection(cmd) or _cmd_touches_secret(cmd) or _BASH_PATH_DENY.search(cmd)):
         trace.append(("code_bash", "DENIED"))
@@ -725,7 +759,7 @@ def _run_bash(args, trace):
                              "$()/``, output redirection, pipe-to-interpreter, sudo, installs). This is a "
                              "READ-ONLY code-analysis terminal scoped to the codebase — use plain "
                              "inspection: grep, find, cat a SOURCE file, git log/diff/blame, wc, head, "
-                             "tail, ls, tree (a pipe into head/grep/wc is fine).")
+                             "tail, ls (a pipe into head/grep/wc is fine).")
         return
     try:
         # SCRUBBED env (no secrets) — see _BASH_ENV. Never {**os.environ}.
@@ -1099,7 +1133,7 @@ def register_all():
         "run_bash",
         description=("Run a READ-ONLY shell command inside the codebase (a real terminal, like Claude "
                      "Code). Use for inspection the other tools don't cover: `git log`/`git diff`/`git "
-                     "blame`, `grep`/`rg`, `find`, `wc -l`, `head`/`tail`, `tree`, `cat`. Destructive or "
+                     "blame`, `grep`/`rg`, `find`, `wc -l`, `head`/`tail`, `cat`. Destructive or "
                      "system-changing commands (rm, mkfs, shutdown, sudo, installs, pipe-to-shell) are "
                      "refused. Output is capped; commands time out."),
         parameters={"type": "object", "properties": {

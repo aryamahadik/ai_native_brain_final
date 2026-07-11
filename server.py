@@ -9776,7 +9776,15 @@ def _route_chat_turn(msgs, last_user, thread_id):
     # web scrape is running, a bare "stop it" / "give me live status" / "show its widget" is about THAT scrape
     # (→ agent), not a web search. Injecting the state lets the LLM STUDY the query in context (dynamic, not a
     # keyword rule). Without it the router guessed `web` for "stop everything"/"give me live" → random search.
-    _sc_st = _WEBSCRAPE.get("status")
+    # V6 (cross-tenant): only inject the scrape LIVE CONTEXT (which carries the scrape QUERY) when the
+    # process-global scrape is OWNED by the current workspace (or unscoped). The router runs in-request, so
+    # active_workspace_id() is reliable; a different tenant must not see another workspace's scrape query.
+    _sc_owner = _WEBSCRAPE.get("workspace")
+    try:
+        _sc_wid = _auth_ctx.active_workspace_id()
+    except Exception:
+        _sc_wid = None
+    _sc_st = None if (_sc_owner and str(_sc_owner) != str(_sc_wid or "")) else _WEBSCRAPE.get("status")
     _sc_ctx = ""
     if _sc_st == "running":
         _sc_ctx = (f"\n\n[LIVE CONTEXT: a web scrape is RUNNING RIGHT NOW for \"{_WEBSCRAPE.get('query','')}\". "
@@ -10884,8 +10892,17 @@ def _platform_knowledge_block() -> str:
     # ── AI web scraping (last / current run) ──────────────────────────────────────────────────────
     try:
         ws = _WEBSCRAPE
-        wst = ws.get("status")
-        q = (ws.get("query") or ws.get("search_query") or "").strip()
+        # V6 (cross-tenant): _WEBSCRAPE is a process global carrying the scrape QUERY + counts — only surface
+        # it to the OWNING workspace (this runs in-request, so active_workspace_id() is reliable). A different
+        # (or, when owned, an unresolved) workspace sees "none run yet", never another tenant's scrape.
+        _sowner = ws.get("workspace")
+        try:
+            _scur = _auth_ctx.active_workspace_id()
+        except Exception:
+            _scur = None
+        _hidden = bool(_sowner) and str(_sowner) != str(_scur or "")
+        wst = None if _hidden else ws.get("status")
+        q = "" if _hidden else (ws.get("query") or ws.get("search_query") or "").strip()
         if wst in (None, "", "idle") and not q:
             lines.append("- AI web scraping: none run yet.")
         else:
