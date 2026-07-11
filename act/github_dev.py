@@ -39,6 +39,39 @@ _HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "20
 _SLUG_RX = re.compile(r"[^a-z0-9]+")
 _REPO_URL_RX = re.compile(r"github\.com[:/]+([^/]+)/([^/#?]+?)(?:\.git)?(?:/|$)", re.I)
 
+# ── outbound client: pin every dial to net_guard's validated public IP (F042/SEC-010 parity) ──────
+# api.github.com is a fixed, low-risk host, but for consistency with the rest of the outbound layer
+# (ingest.live_fetch._PinnedTransport) the client dials the EXACT IP net_guard validated instead of
+# letting httpx INDEPENDENTLY re-resolve the name at connect time — closing the DNS-rebinding/TOCTOU
+# gap. The real host is kept as TLS SNI so cert validation is unchanged; a dev private-bypass
+# (resolve_public_ip -> None) leaves the request untouched. Falls back to a plain client if
+# net_guard/transport is unavailable, so the GitHub calls never hard-break.
+try:
+    from security.net_guard import resolve_public_ip as _pin_ip
+except Exception:  # pragma: no cover
+    _pin_ip = None
+
+
+class _PinnedTransport(httpx.HTTPTransport):
+    def handle_request(self, request):
+        if _pin_ip is not None:
+            host = request.url.host
+            pinned = _pin_ip(str(request.url))           # raises SsrfError if unsafe; None in dev bypass
+            if pinned and host and host != pinned:
+                ext = dict(request.extensions or {})
+                ext.setdefault("sni_hostname", host)     # keep TLS SNI + cert hostname on the real host
+                request.extensions = ext
+                request.url = request.url.copy_with(host=pinned)   # dial the validated IP (Host unchanged)
+        return super().handle_request(request)
+
+
+def _pinned_client():
+    """An httpx.Client whose every request is pinned to its net_guard-validated IP (F042/SEC-010)."""
+    try:
+        return httpx.Client(timeout=GH_TIMEOUT, follow_redirects=False, transport=_PinnedTransport())
+    except Exception:  # pragma: no cover — never break the GitHub calls over a transport hiccup
+        return httpx.Client(timeout=GH_TIMEOUT, follow_redirects=False)
+
 
 # ── credentials (the connected GitHub PAT, read once per call from global connections) ───────────
 def _scoped_github_connection(rows):
@@ -113,7 +146,8 @@ def _gh(method, path, *, token=None, params=None, body=None):
             return {"ok": False, "status": 0, "data": None, "error": f"blocked: {e}"}
     headers = {**_HEADERS, "Authorization": f"Bearer {tok}"}
     try:
-        r = httpx.request(method, url, headers=headers, params=params, json=body, timeout=GH_TIMEOUT, follow_redirects=False)
+        with _pinned_client() as c:                       # dials the net_guard-validated IP (no re-resolve)
+            r = c.request(method, url, headers=headers, params=params, json=body)
     except Exception as e:
         return {"ok": False, "status": 0, "data": None, "error": f"github unreachable: {e}"}
     try:

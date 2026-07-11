@@ -244,10 +244,16 @@ def get_channel(cid, target=None):
 
 
 def can_view_channel(cid, user_id, is_admin=False, target=None):
+    # SEC (I057): a PRIVATE channel's content is confidential to its member_ids only.
+    # Channel MANAGEMENT (create/update/delete) is gated separately by _require_admin() at the
+    # route layer, so we deliberately do NOT honor is_admin here on the READ/view path — a
+    # non-member admin may manage a private channel but must not read its messages/pins/
+    # attachments/files or forward its plaintext. (is_admin is kept in the signature for the
+    # existing positional callers and remains meaningful for the channel LIST, list_channels.)
     ch = get_channel(cid, target)
     if not ch:
         return False
-    if not ch.get("is_private") or is_admin:
+    if not ch.get("is_private"):
         return True
     return user_id in (ch.get("member_ids") or [])
 

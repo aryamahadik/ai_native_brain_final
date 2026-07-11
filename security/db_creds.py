@@ -52,6 +52,22 @@ def _arcade_host_is_local():
     return host in _LOCAL_HOSTS
 
 
+_warned_dev_fallback = False
+
+
+def _warn_dev_fallback():
+    """Emit a ONE-TIME loud warning when the well-known dev credential is actually handed out, so a
+    misconfigured deploy that (legitimately) fell back is visible in logs. Matches the print style of
+    security/secretbox.py; guarded so a hot path can't spam the log."""
+    global _warned_dev_fallback
+    if _warned_dev_fallback:
+        return
+    _warned_dev_fallback = True
+    print("[db_creds] WARNING: ARCADEDB_PASSWORD is unset — using the well-known LOCAL DEV ArcadeDB "
+          "credential. Expected ONLY for local development against a loopback ArcadeDB. Set "
+          "ARCADEDB_PASSWORD for any shared/remote/production deployment.")
+
+
 def get_arcade_auth():
     """Return (user, password). Fails closed: raises unless ARCADEDB_PASSWORD is set OR this is an
     unambiguously local dev environment (loopback ArcadeDB host, or an explicit dev opt-in)."""
@@ -62,6 +78,7 @@ def get_arcade_auth():
     # No ARCADEDB_PASSWORD configured — only fall back for a genuinely local dev deployment, and
     # never when the env explicitly says production.
     if not _is_production() and (_arcade_host_is_local() or _is_explicit_dev()):
+        _warn_dev_fallback()
         return (user, os.environ.get("ARCADEDB_DEV_PASSWORD") or _DEV_FALLBACK_PASSWORD)
     raise RuntimeError(
         "ARCADEDB_PASSWORD must be set for a non-local ArcadeDB deployment. Refusing to start with "

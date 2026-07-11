@@ -23,6 +23,7 @@ import re
 import json
 import hashlib
 import threading
+import contextvars
 import queue as _queue
 import time
 import uuid
@@ -222,6 +223,25 @@ def _arcade_command_global(sql, params=None):
 # leaking the global demo KG.
 def _active_kg_db_name():
     return _auth_ctx.active_kg_db() or ARCADE_KG_DB
+
+
+def _spawn_remember_turn(thread_id, user_text, assistant_text):
+    """I002/I003/I013/I019: persist chat-turn memory (facts/profile/compaction) on a daemon thread
+    WITHOUT losing the request's workspace binding. A bare threading.Thread does NOT inherit the
+    auth.context contextvars, so memory.store._active_db() would fall back to the GLOBAL atmos DB
+    (a cross-tenant PII sink). We snapshot the CURRENT request context here (active_db/active_kg_db/
+    active_workspace_id/active_user are all ContextVars) and run remember_turn inside a copy of it,
+    so the write lands in the ACTIVE workspace's memory. Mirrors the activity.record / meeting-
+    transcript / livechat tag-router idiom of binding the workspace before spawning."""
+    ctx = contextvars.copy_context()
+
+    def _run():
+        try:
+            ctx.run(memory.remember_turn, thread_id, user_text, assistant_text)
+        except Exception as e:
+            print("[memory] remember_turn error:", e)
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def _ratelimit_heavy(scope, limit=None, window=60):
@@ -604,6 +624,24 @@ def _start_meeting_scheduler():
         _auto_pipeline.start()
     except Exception as e:
         print("[brain-auto] start failed:", e)
+    # F128: at-rest credential encryption must be available in production. If secretbox has no usable key
+    # (e.g. the `cryptography` lib is missing so integration credentials / secrets would be stored in
+    # PLAINTEXT) while running as production, refuse to start — mirroring the SEC-021 auth-mount
+    # fail-closed. In dev (or with the ATMOS_ALLOW_PLAINTEXT escape hatch) just warn loudly.
+    try:
+        from security import secretbox as _secretbox
+        if not _secretbox.available():
+            if _secretbox._is_production():
+                raise RuntimeError(
+                    "security.secretbox has no encryption key available while running in PRODUCTION — "
+                    "refusing to start with at-rest credential encryption disabled. Install `cryptography` "
+                    "and set ATMOS_SECRET_KEY, or set ATMOS_ALLOW_PLAINTEXT=1 to explicitly opt into "
+                    "plaintext at-rest (NEVER for production).")
+            print("[secretbox] WARNING: no at-rest encryption key available — secrets stored in PLAINTEXT (dev only).")
+    except RuntimeError:
+        raise
+    except Exception as _sbe:
+        print("[secretbox] availability check failed:", _sbe)
 
 
 # ── Auth + per-workspace isolation ───────────────────────────────────────────
@@ -868,13 +906,19 @@ def list_threads():
 
 @app.post("/api/chat/threads")
 def create_thread(req: ThreadCreate = ThreadCreate()):
-    tid = (req.id or "").strip() or str(uuid.uuid4())
+    # Defense-in-depth: a client-minted thread id flows into per-thread cache filenames (inv_events_*/
+    # lookup_events_*) and SQL keys, so accept it ONLY when it's a safe, bounded token (a UUID passes).
+    # Anything else (path characters, absurd length) is ignored and the server mints a fresh id, so a
+    # client can't force a thread id that traverses paths or collides across tenants. The per-workspace
+    # cache db-namespacing already closes the cross-workspace read; this hardens the id at the source.
+    _cid = (req.id or "").strip()
+    tid = _cid if (_cid and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", _cid)) else str(uuid.uuid4())
     ts = now_iso()
     raw = (req.title or "").strip()
     # AI-name the thread from the first user message (Mistral-Small) — falls back to a clean truncation
     # if the model/key is unavailable. So the sidebar shows a real title, not the raw message.
     title = generate_thread_title(raw) if raw and raw.lower() != "new chat" else "New chat"
-    if req.id:
+    if _cid and tid == _cid:
         # client-minted id (optimistic create): a thread-list heal may already have reconstructed this
         # row from its messages → delete first so the INSERT can't duplicate it (emulated upsert; the
         # project forbids the unique index a real UPSERT needs). list_threads rebuilds from messages,
@@ -1508,7 +1552,21 @@ def meeting_join_ep(eid: str):
     room = _meeting_room(eid)
     me = _me()
     name = (me.get("name") or me.get("email") or "Guest")[:80]
-    token = meetings.livekit.access_token(uid, room, name=name, metadata=json.dumps({"name": name, "uid": uid}))
+    # Bind the join token's lifetime to the MEETING window (end + 1h grace, floor 5 min) instead of the
+    # default long-lived TTL, so a leaked/forwarded token can't grant room access indefinitely after the
+    # meeting is over. `ends_at` is already fetched above.
+    _mtok_ttl = None
+    try:
+        _end = ev.get("ends_at")
+        if _end:
+            _end_dt = datetime.fromisoformat(str(_end).replace("Z", "+00:00"))
+            if _end_dt.tzinfo is None:
+                _end_dt = _end_dt.replace(tzinfo=timezone.utc)
+            _mtok_ttl = max(300, int((_end_dt - datetime.now(timezone.utc)).total_seconds()) + 3600)
+    except Exception:
+        _mtok_ttl = None
+    token = meetings.livekit.access_token(uid, room, name=name,
+                                          metadata=json.dumps({"name": name, "uid": uid}), ttl=_mtok_ttl)
     if not token:
         return {"ok": False, "error": "Could not mint a meeting token."}
     if (ev.get("meeting_state") or "scheduled") != "live":   # the FIRST person to join flips it live + tells the rest
@@ -3682,6 +3740,25 @@ def update_initiative_ep(iid: str, req: InitiativeUpdate):
     # identified user (AUTH_REQUIRED=0 / single-user dev / internal write) — mirroring _require_perm's fail-open
     # so single-user behavior is UNCHANGED (a lone user can still (re)assign owner exactly like the old assignee).
     override = is_admin or not _my_id()
+    # I010: enforce per-user EDIT permission, not just workspace membership. The owner can revoke
+    # `initiative.edit_own` to make a member read-only, and a default member must not edit an initiative
+    # they don't own/report. Require `initiative.edit_own` for your own/reported initiative, else
+    # `initiative.edit_any` for someone else's — mirroring the products.edit gate on the sibling endpoints.
+    # Fail-open only when there's no identified user / platform admin (override), matching _is_initiative_owner.
+    _uid = _my_id()
+    if _uid and not is_admin:
+        _existing = initiatives.get_initiative(iid)
+        if not _existing:
+            return {"ok": False, "error": "not found"}
+        _owned = _is_initiative_owner(_existing)    # owner OR reporter (baseline edit_own scope)
+        _wid = _auth_ctx.active_workspace_id()
+        try:
+            _perm_ok = _iam_authz.can_member(_uid, _wid, "initiative.edit_own" if _owned else "initiative.edit_any")
+        except Exception:                                                # noqa: BLE001
+            _perm_ok = _owned    # IAM error → allow the owner/reporter, deny a non-owned edit (fail closed for others)
+        if not _perm_ok:
+            raise HTTPException(status_code=403,
+                                detail="forbidden: you don't have permission to edit this initiative")
     # The OWNER, the REPORTER (fixed creator), or a super-admin may reassign the owner. 403 anyone else before
     # the store sees it (the store ALSO ignores a non-privileged owner patch — defense in depth).
     if "owner" in patch and not override:
@@ -7783,12 +7860,16 @@ def delete_page_ep(pid: str):
 # "cross-relation" between nodes the user asked for), and explained by ONE cheap LLM call (prose only;
 # every number is computed, nothing invented). Read-only; never writes; fallback-safe end to end.
 def _corr_scope_cache(thread_id):
-    """The investigation's full timestamped scope records (~/.cache/atmos_kg/inv_events_<thread>.json) —
-    richer than the doc's capped signals_list for building a daily series."""
+    """The investigation's full timestamped scope records — richer than the doc's capped signals_list
+    for building a daily series. I036/I011: read ONLY the workspace-db-namespaced cache file
+    (inv_events_<active_kg_db>__<tid>.json); NEVER the legacy flat inv_events_<tid>.json (that was a
+    cross-tenant read — a client-mintable thread id could collide with another workspace's cache). A
+    miss safely recomputes; falling back to the flat name would re-open the leak."""
     if not thread_id:
         return []
-    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
-    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{safe}.json")
+    safe_tid = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
+    DBTAG = re.sub(r"[^A-Za-z0-9_-]", "_", (_active_kg_db_name() or "atmos_kg"))[:80] or "atmos_kg"
+    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{DBTAG}__{safe_tid}.json")
     try:
         with open(path, "r", encoding="utf-8") as fh:
             recs = (json.load(fh).get("records")) or []
@@ -9277,12 +9358,16 @@ _REFERENT_RX = re.compile(
 
 def _thread_has_data_cache(thread_id):
     """True if this thread has a scoped-event cache (a prior investigation or a prior fresh lookup),
-    so a referent like 'those' actually refers to a DATA result worth contextualizing."""
+    so a referent like 'those' actually refers to a DATA result worth contextualizing.
+    I036/I011: probe ONLY the workspace-db-namespaced cache files, never the legacy flat names, so a
+    client-mintable thread id can't collide with another workspace's cached scope."""
     if not thread_id:
         return False
     cdir = memory.datalookup.CACHE_DIR
-    return (cdir / f"inv_events_{thread_id}.json").exists() or \
-           (cdir / f"lookup_events_{thread_id}.json").exists()
+    safe_tid = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
+    DBTAG = re.sub(r"[^A-Za-z0-9_-]", "_", (_active_kg_db_name() or "atmos_kg"))[:80] or "atmos_kg"
+    return (cdir / f"inv_events_{DBTAG}__{safe_tid}.json").exists() or \
+           (cdir / f"lookup_events_{DBTAG}__{safe_tid}.json").exists()
 
 
 _DATA_ANSWER_RX = re.compile(r"_Source:|\*\*\d+\*\*[^\n]*event", re.I)
@@ -9716,7 +9801,17 @@ def _route_chat_turn(msgs, last_user, thread_id):
         # CHAT_AGENT_LANE *or* editing the routing prompt invalidates every cached decision (a stale
         # pre-fix 'lookup' for 'tell me about myself' must not replay after the prompt is corrected).
         prompt_sig = hashlib.sha1(sys.encode("utf-8")).hexdigest()[:8]
+        # I049: bind the cache key to the active WORKSPACE (defense-in-depth so a future router that reads
+        # workspace data can never cross-serve a decision), and fold the live-scrape state (which IS injected
+        # into the router prompt via _sc_ctx but wasn't in the key) so a route computed under a running/
+        # finished scrape can't replay onto a turn with different scrape state.
+        try:
+            _wsid = _auth_ctx.active_workspace_id() or ""
+        except Exception:
+            _wsid = ""
+        _sc_flag = "R" if _WEBSCRAPE.get("status") == "running" else ("F" if _sc_ctx else "-")
         ckey = hashlib.sha1((re.sub(r"\s+", " ", t.lower()) + "||" + ctx_sig + "||" + prompt_sig
+                             + "||" + str(_wsid) + "||" + _sc_flag
                              + ("||agent" if CHAT_AGENT_LANE else "")).encode("utf-8")).hexdigest()[:20]
         cpath = _ROUTE_CACHE_DIR / f"route_{ckey}.json"
         if cpath.exists():
@@ -9865,6 +9960,23 @@ def _kg_worker_url():
     agent turns don't serialize ~40s behind each other — they all poll the same booting worker."""
     url = f"http://127.0.0.1:{AGENT_KG_WORKER_PORT}"
     want = _active_kg_db_name()   # the ACTIVE workspace's KG — never serve workspace A from B's worker
+
+    def _spawn_for(want_db):
+        """Kill any resident worker and spawn a fresh one for `want_db`. Caller MUST hold the lock."""
+        _kill_kg_worker()
+        _KG_WORKER["kg_db"] = want_db
+        env = {**os.environ, "BRAIN_DB": want_db, "READ_SERVER_SPAWN": "1",
+               "PYTHONUNBUFFERED": "1", "AGENT_KG_WORKER_PORT": str(AGENT_KG_WORKER_PORT)}
+        p = subprocess.Popen([BRAIN_PYTHON, "-m", "brain.read.kg_worker"],
+                             cwd=str(PROJECT_ROOT), env=env, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        _KG_WORKER["proc"] = p
+        try:
+            _KG_WORKER_PIDFILE.parent.mkdir(parents=True, exist_ok=True)
+            _KG_WORKER_PIDFILE.write_text(str(p.pid))
+        except Exception:
+            pass
+
     with _KG_WORKER_LOCK:
         # A resident worker is reusable ONLY if it loaded the SAME workspace KG we need now. On a
         # mismatch (or after a hot-reload where the loaded KG is unknown), kill it and respawn for
@@ -9886,29 +9998,36 @@ def _kg_worker_url():
         proc = _KG_WORKER.get("proc")
         if proc is None or proc.poll() is not None:   # nobody has spawned a live one yet → spawn ONE
             try:
-                _KG_WORKER["kg_db"] = want
-                env = {**os.environ, "BRAIN_DB": want, "READ_SERVER_SPAWN": "1",
-                       "PYTHONUNBUFFERED": "1", "AGENT_KG_WORKER_PORT": str(AGENT_KG_WORKER_PORT)}
-                proc = subprocess.Popen([BRAIN_PYTHON, "-m", "brain.read.kg_worker"],
-                                        cwd=str(PROJECT_ROOT), env=env, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, start_new_session=True)
-                _KG_WORKER["proc"] = proc
-                try:
-                    _KG_WORKER_PIDFILE.parent.mkdir(parents=True, exist_ok=True)
-                    _KG_WORKER_PIDFILE.write_text(str(proc.pid))
-                except Exception:
-                    pass
+                _spawn_for(want)
             except Exception as e:
                 print("kg_worker spawn failed:", e)
                 return None
-    # poll for readiness OUTSIDE the lock (KG load + embedder warm ≈ 40s) — concurrent callers wait here
+    # poll for readiness OUTSIDE the lock (KG load + embedder warm ≈ 40s) — concurrent callers wait here.
+    # I004/I031: NEVER return a worker on this shared port until we have PROVEN (via /health) that it
+    # loaded `want` (and current code). Under concurrency another workspace's turn can respawn the worker
+    # on the same fixed port; returning a bare-healthy url without the db check would hand this workspace
+    # another workspace's KG. A wrong-db worker → re-acquire the lock, respawn for `want`, keep polling.
     deadline = time.time() + AGENT_KG_WORKER_BOOT_SEC
     while time.time() < deadline:
-        if _kg_worker_health(url):
+        probe = _kg_worker_probe(url)
+        if probe is not None:
+            if _worker_db_ok(probe, want) and _worker_code_ok(probe):
+                with _KG_WORKER_LOCK:
+                    _KG_WORKER["url"] = url
+                print("kg_worker ready at", url)
+                return url
+            # healthy worker but for the WRONG workspace KG (or stale code) — a concurrent turn took the
+            # port. Respawn for `want` under the lock (unless another caller already re-pointed it at want).
             with _KG_WORKER_LOCK:
-                _KG_WORKER["url"] = url
-            print("kg_worker ready at", url)
-            return url
+                _re = _kg_worker_probe(url)
+                if not (_re and _worker_db_ok(_re, want) and _worker_code_ok(_re)):
+                    try:
+                        _spawn_for(want)
+                    except Exception as e:
+                        print("kg_worker respawn failed:", e)
+                        return None
+            time.sleep(0.5)
+            continue
         p = _KG_WORKER.get("proc")
         if p is not None and p.poll() is not None:
             print("kg_worker exited during boot (code", p.returncode, ")")
@@ -9967,7 +10086,9 @@ def _ensure_agent_bound():
     try:
         import agentloop                                   # registers all tools on import
         import agentloop.tools_kg as _tk
-        _tk.bind(_kg_worker_url, lambda: None)             # the 8 KG tools don't use thread-id (verified)
+        # SEC I001/I022/I024: pass want_db_fn so every KG RPC declares the caller's ACTIVE workspace KG →
+        # the resident worker's per-RPC 409 guard can reject a wrong-workspace worker (cross-tenant read).
+        _tk.bind(_kg_worker_url, lambda: None, want_db_fn=_active_kg_db_name)  # 8 KG tools don't use thread-id
         try:
             import agentloop.tools_knowledge as _tkn
             _tkn.bind(lambda: _AGENT_TURN.get("thread_id"))  # memory_write provenance
@@ -10823,7 +10944,11 @@ def chat_complete(req: CompleteReq):
             # Cooperative cancel: the STOP button aborts the HTTP request → the client disconnects →
             # uvicorn closes this generator → GeneratorExit → we SET the cancel Event so the deep
             # research wave loop + its worker threads stop fast (not just the stream).
-            cancel_ev = webtool.cancel.register(req.thread_id)
+            try:
+                _cs = _auth_ctx.active_workspace_id()   # F115: namespace the cancel slot per workspace
+            except Exception:
+                _cs = None
+            cancel_ev = webtool.cancel.register(req.thread_id, scope=_cs)
             try:
                 for ev in webtool.stream_deep_research(spec, msgs, last_user,
                                                        thread_id=req.thread_id, cancel=cancel_ev):
@@ -10842,18 +10967,17 @@ def chat_complete(req: CompleteReq):
                         dacc.append(ev["delta"])
                     yield sse(ev)
             except GeneratorExit:
-                webtool.cancel.cancel(req.thread_id)     # client disconnected (STOP) → stop the threads
+                webtool.cancel.cancel(req.thread_id, scope=_cs)     # client disconnected (STOP) → stop the threads
                 raise
             except Exception as e:
                 print("deep research failed:", e)
                 yield sse({"type": "content", "delta": "Deep research hit an error — please try again."})
             finally:
-                webtool.cancel.cancel(req.thread_id)     # belt-and-suspenders: stop threads on any exit
-                webtool.cancel.clear(req.thread_id)
+                webtool.cancel.cancel(req.thread_id, scope=_cs)     # belt-and-suspenders: stop threads on any exit
+                webtool.cancel.clear(req.thread_id, scope=_cs)
             yield sse({"type": "done"})
             if req.thread_id and "".join(dacc).strip():
-                threading.Thread(target=memory.remember_turn,
-                                 args=(req.thread_id, last_user, "".join(dacc)), daemon=True).start()
+                _spawn_remember_turn(req.thread_id, last_user, "".join(dacc))
         return StreamingResponse(gen_deep(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
     # DATA LOOKUP fast path: a count/list/breakdown follow-up ("how many successful mixpanel
@@ -11120,6 +11244,17 @@ def chat_complete(req: CompleteReq):
                             if _ev.get("type") == "elicit":
                                 seen["elicit"] = True       # a real paid/start popup fired → the search succeeded
                             yield _ev
+                    # I039/I041: re-stamp the SEC-006 owner from the RELIABLE in-context workspace. The
+                    # cookie-less self-call INSIDE the handler resolves active_workspace_id()=None and falls
+                    # back to the racy _AGENT_TURN global (a concurrent cross-workspace turn can clobber it),
+                    # so a mis-attributed owner would let the wrong tenant read/control the scrape. The
+                    # orchestrator runs in THIS request's context, so this value is authoritative.
+                    try:
+                        _owid = _auth_ctx.active_workspace_id()
+                        if _owid and _WEBSCRAPE.get("public_urls"):
+                            _WEBSCRAPE["workspace"] = _owid
+                    except Exception:
+                        pass
 
                 if _fresh and _inline_cfg:                  # one-shot ("scrape X, 5 pages, med") → search (topic from router)
                     _cfg_one = {"query": _topic, "max_pages": _inline_cfg["max_pages"],
@@ -11190,6 +11325,14 @@ def chat_complete(req: CompleteReq):
                                             "include_paid": _inc}, []):
                             if isinstance(_ev, dict) and _ev.get("type") != "widget":
                                 yield sse(_ev)
+                        # I039/I041: re-stamp the SEC-006 owner from the reliable in-context workspace (the
+                        # start self-call also falls back to the racy _AGENT_TURN global for the owner tag).
+                        try:
+                            _owid = _auth_ctx.active_workspace_id()
+                            if _owid and _WEBSCRAPE.get("status") == "running":
+                                _WEBSCRAPE["workspace"] = _owid
+                        except Exception:
+                            pass
                         # the deterministic path has no model text → emit the one-line confirmation ourselves
                         # (the live view lives in the ScrapeDock panel, not an in-chat dashboard)
                         yield sse({"type": "content", "delta": "Starting web scraping now — you can watch it "
@@ -11200,11 +11343,19 @@ def chat_complete(req: CompleteReq):
             if _scrape_handled:
                 yield sse({"type": "done"})
                 if req.thread_id:
-                    threading.Thread(target=memory.remember_turn,
-                                     args=(req.thread_id, last_user, "[web scrape flow]"), daemon=True).start()
+                    _spawn_remember_turn(req.thread_id, last_user, "[web scrape flow]")
                 return
-            threading.Thread(target=_kg_worker_url, daemon=True).start()  # pre-warm worker while the model reasons
-            cancel_ev = webtool.cancel.register(req.thread_id)
+            # I023/I025/I032/I044: pre-warm the worker while the model reasons — but a bare thread would
+            # LOSE the request contextvar, so _active_kg_db_name() inside it would resolve the GLOBAL
+            # atmos_kg and warm/thrash the wrong KG. Snapshot the current request context and run the
+            # pre-warm inside it so it targets THIS workspace's KG.
+            _pw_ctx = contextvars.copy_context()
+            threading.Thread(target=lambda: _pw_ctx.run(_kg_worker_url), daemon=True).start()
+            try:
+                _cs = _auth_ctx.active_workspace_id()   # F115: namespace the cancel slot per workspace
+            except Exception:
+                _cs = None
+            cancel_ev = webtool.cancel.register(req.thread_id, scope=_cs)
             a_acc, a_trace, got, agent_gen, errored, widget_seen = [], [], False, None, False, False
             _cites, _cite_seen = [], set()      # ordered web sources → a `citations` SSE (clean [n] chips)
             elicit_seen = False                            # did the agent ask the user a question this turn?
@@ -11260,15 +11411,15 @@ def chat_complete(req: CompleteReq):
                     yield sse(ev)
             except GeneratorExit:
                 stopped = True
-                webtool.cancel.cancel(req.thread_id)      # client STOP/disconnect → stop the loop
+                webtool.cancel.cancel(req.thread_id, scope=_cs)      # client STOP/disconnect → stop the loop
                 raise
             except Exception as e:
                 print("agent lane failed:", e)
                 errored = True
                 err_msg = str(e)
             finally:
-                webtool.cancel.cancel(req.thread_id)
-                webtool.cancel.clear(req.thread_id)
+                webtool.cancel.cancel(req.thread_id, scope=_cs)
+                webtool.cancel.clear(req.thread_id, scope=_cs)
             # A 429 is the NVIDIA free-tier rate limit (the agent lane makes several model calls per turn);
             # surface a CLEAR, specific retry message instead of a silent hang — even if some partial
             # content streamed before the failure. Never message on a user STOP.
@@ -11336,8 +11487,7 @@ def chat_complete(req: CompleteReq):
                     print("code-verify skipped:", _ve)
             yield sse({"type": "done"})
             if req.thread_id and "".join(a_acc).strip():
-                threading.Thread(target=memory.remember_turn,
-                                 args=(req.thread_id, last_user, "".join(a_acc)), daemon=True).start()
+                _spawn_remember_turn(req.thread_id, last_user, "".join(a_acc))
             return
         started = False
         grounded = None   # the lookup's exact grounded answer (verbatim, or fed to the model to reason)
@@ -11419,8 +11569,7 @@ def chat_complete(req: CompleteReq):
                 if got_content:
                     yield sse({"type": "done"})
                     if req.thread_id:
-                        threading.Thread(target=memory.remember_turn,
-                                         args=(req.thread_id, last_user, "".join(acc)), daemon=True).start()
+                        _spawn_remember_turn(req.thread_id, last_user, "".join(acc))
                     return
                 # model produced nothing usable → fall through to the plain streamer (safe fallback)
             except Exception as e:
@@ -11453,8 +11602,7 @@ def chat_complete(req: CompleteReq):
         yield sse({"type": "done"})
         # Learn durable facts from the finished turn (background; never blocks the reply).
         if req.thread_id:
-            threading.Thread(target=memory.remember_turn,
-                             args=(req.thread_id, last_user, "".join(acc)), daemon=True).start()
+            _spawn_remember_turn(req.thread_id, last_user, "".join(acc))
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -13395,7 +13543,11 @@ def _webscrape_restore():
         return
     if not isinstance(d, dict) or not d.get("id"):
         return
-    for k in ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file"):
+    # I018/I030: restore the SEC-006 owner `workspace` too (persist keeps it) so a restarted server
+    # re-enforces the scrape's ownership — the legitimate owner reconnects, and (paired with the
+    # fail-CLOSED _scrape_owned_by_caller) no other workspace can read/control/ingest the restored scrape.
+    for k in ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file",
+              "workspace"):
         if k in d:
             _WEBSCRAPE[k] = d[k]
     if d.get("status") == "running":
@@ -13811,6 +13963,21 @@ async def webscrape_start(req: WebScrapeReq):
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
         _webscrape_persist()
     else:
+        # I056: the in-process path also leaves scrape_<sid>.json at the repo root — sweep stale ones (>6h,
+        # not the run we're starting) so possibly-cross-workspace scraped corpora don't accumulate on disk
+        # indefinitely (the detached branch already sweeps; the in-process branch didn't).
+        try:
+            import time as _time
+            _base_ip = Path(__file__).parent
+            _cut_ip = _time.time() - 6 * 3600
+            for _old in _base_ip.glob("scrape_ws*.json"):
+                try:
+                    if _old.name != out and _old.stat().st_mtime < _cut_ip:
+                        _old.unlink()
+                except Exception:
+                    pass
+        except Exception:
+            pass
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": None, "log_file": None, "stop_file": None, "done_file": None,
                            "workspace": _auth_ctx.active_workspace_id() or _AGENT_TURN.get("workspace"),  # SEC-006/F029

@@ -21,7 +21,7 @@ from . import schema as schema_mod
 from . import live_fetch as lf
 from . import purge as purge_mod
 from . import db
-from .db import RAW_TABLE, KG_DB
+from .db import RAW_TABLE   # KG_DB deliberately not imported: webhook ingest never defaults to the global KG (I055)
 from brain import arcade as _arcade   # explicit-DB targeting (auth-DB governance + webhook workspace writes)
 
 _AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
@@ -271,9 +271,15 @@ def register(app, q, cmd):
                  "dlt_source_name, docs_url, description, icon, api_base_url FROM integrations "
                  "ORDER BY slug")
         # records are counted from the LANDING table (where syncs land) — NOT the backup, so the
-        # grid reflects real synced data, not the static seed.
-        raw = {r["integration"]: r["c"] for r in q(
-            f"SELECT integration, count(*) as c FROM {RAW_TABLE} GROUP BY integration")}
+        # grid reflects real synced data, not the static seed. I052: count the ACTIVE WORKSPACE's KG
+        # (db.kg_q → ws_<slug>_kg.integration_raw), NOT the global atmos, so a blank workspace shows 0
+        # instead of the shared-seed counts. Fail-soft to {} (a fresh workspace KG may lack the type).
+        try:
+            raw = {r["integration"]: r["c"] for r in db.kg_q(
+                f"SELECT integration, count(*) as c FROM {RAW_TABLE} GROUP BY integration")}
+        except Exception as _e:
+            print("catalog raw_count (workspace KG) failed:", _e)
+            raw = {}
         conns = {r["integration_slug"]: r for r in q(
             "SELECT integration_slug, status, auth_config, last_sync_at, last_sync_status, total_records "
             "FROM connections")}
@@ -454,7 +460,8 @@ def register(app, q, cmd):
         try:
             from . import engine as _engine
             r = _engine.sync_connection(slug, dry_run=dry_run,
-                                        limit_per_stream=body.get("limit_per_stream"))
+                                        limit_per_stream=body.get("limit_per_stream"),
+                                        connection_id=conn["id"])   # I053: pin the caller-owned row
             if r.get("ok"):
                 r["note"] = ("Dry-run: projected stored records to the selected fields. Live API "
                              "sync is user-triggered." if dry_run else "Live sync completed.")
@@ -569,8 +576,16 @@ def register(app, q, cmd):
         conn = _connection_for(slug)
         if conn:
             cid = conn["id"]
-            cmd("UPDATE connections SET auth_config = :a, status = 'connected', updated_at = :u "
-                "WHERE id = :id", {"a": creds_json, "u": _now(), "id": cid})
+            _wid = _active_wsid()
+            if _wid and not conn.get("workspace_id"):
+                # I054: a scoped workspace writing credentials CLAIMS a legacy (workspace_id-NULL)
+                # connection so two workspaces can never share one row's stored creds / webhook target.
+                cmd("UPDATE connections SET auth_config = :a, status = 'connected', workspace_id = :wid, "
+                    "updated_at = :u WHERE id = :id",
+                    {"a": creds_json, "wid": _wid, "u": _now(), "id": cid})
+            else:
+                cmd("UPDATE connections SET auth_config = :a, status = 'connected', updated_at = :u "
+                    "WHERE id = :id", {"a": creds_json, "u": _now(), "id": cid})
         else:
             cid = str(uuid.uuid4())
             cmd("INSERT INTO connections CONTENT " + json.dumps({
@@ -869,8 +884,15 @@ def register(app, q, cmd):
             wh["kg_db"] = db._kg_db()                     # capture the workspace KG so the unauth receiver can target it
             wh["workspace_id"] = _active_wsid()
             wh.setdefault("created_at", _now())
-        cmd("UPDATE connections SET webhook = :w, updated_at = :u WHERE id = :id",
-            {"w": json.dumps(_enc_webhook(wh)), "u": _now(), "id": conn["id"]})
+        _wid = _active_wsid()
+        if _wid and not conn.get("workspace_id"):
+            # I054: claim a legacy (workspace_id-NULL) row so two workspaces can't share/clobber its
+            # webhook kg_db target; owned/unscoped rows are updated unchanged.
+            cmd("UPDATE connections SET webhook = :wb, workspace_id = :wid, updated_at = :u WHERE id = :id",
+                {"wb": json.dumps(_enc_webhook(wh)), "wid": _wid, "u": _now(), "id": conn["id"]})
+        else:
+            cmd("UPDATE connections SET webhook = :wb, updated_at = :u WHERE id = :id",
+                {"wb": json.dumps(_enc_webhook(wh)), "u": _now(), "id": conn["id"]})
         _act("integration.webhook_" + ("disabled" if action == "disable" else "configured"),
              title=f"{'Disabled' if action == 'disable' else 'Configured'} {_slug_label(slug)} webhook",
              category="integration", target_type="integration", target_id=slug, target_label=_slug_label(slug))
@@ -895,9 +917,22 @@ def register(app, q, cmd):
 
     def _ingest_webhook_events(slug, conn, wh, events, nbytes):
         """Write inbound webhook events into the mapped workspace's integration_raw + log the delivery."""
-        kg = wh.get("kg_db") or KG_DB
         stream = wh.get("stream") or "webhook"
         cid = conn["id"]; wid = wh.get("workspace_id")
+        # I055: NEVER default inbound tenant events to the GLOBAL atmos_kg. webhook_config always
+        # captures kg_db at enable time; a config missing it (pre-existing/hand-made/migrated) is
+        # re-derived from the stored workspace_id, and FAILS CLOSED (skip) rather than mis-route the
+        # events into the shared global KG where unscoped/global readers could see them.
+        kg = wh.get("kg_db")
+        if not kg and wid:
+            try:
+                from auth import store as _astore
+                kg = (_astore.get_workspace_by_id(wid) or {}).get("kg_db_name")
+            except Exception as _e:
+                print("webhook kg_db re-derive failed:", _e)
+        if not kg:
+            _log_delivery(slug, cid, wid, "rejected", nbytes, 0, "no target workspace KG (kg_db missing)")
+            return 0
         n = 0
         try:
             _arcade.command_on(kg, f"CREATE DOCUMENT TYPE {RAW_TABLE} IF NOT EXISTS")

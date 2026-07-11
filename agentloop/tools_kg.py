@@ -8,8 +8,11 @@ so these handlers don't call those functions directly — they POST to the long-
 tool number (the recipe is in the result string + the raw receipt goes to `trace` for audit), so the
 anti-hallucination contract (CLAUDE.md §0h NUMBER PROTOCOL) holds.
 
-The worker URL + current thread id are injected by the server via `bind(url_fn, thread_id_fn)` so this
-module stays import-safe and env-agnostic (loop.py runs in .venv; `httpx` is lazy-imported).
+The worker URL, current thread id, and the ACTIVE workspace KG db name are injected by the server via
+`bind(url_fn, thread_id_fn, want_db_fn)` so this module stays import-safe and env-agnostic (loop.py runs
+in .venv; `httpx` is lazy-imported). `want_db_fn` is load-bearing for tenant isolation: the resident
+worker is a single shared process on a fixed port, so every RPC declares which workspace KG it expects
+and the worker rejects a wrong-workspace worker with 409 (SEC I001/I022/I024) — see `_make_handler`.
 
 ADDITIVE: registering these is inert until `agentloop.run(..., tool_names=[...])` is called with their
 names — the live chat path never does that unless the agent lane is on.
@@ -21,6 +24,7 @@ from . import registry
 # Injected from server.py at agent-lane setup (defaults make the tools degrade gracefully when unset).
 _WORKER_URL_FN = lambda: None          # noqa: E731
 _THREAD_ID_FN = lambda: None           # noqa: E731
+_WANT_DB_FN = lambda: None             # noqa: E731  # → the ACTIVE workspace's KG db name (tenant guard)
 _RPC_TIMEOUT = 120
 
 
@@ -31,13 +35,20 @@ def _internal_headers():
     return {"X-Atmos-Internal": os.environ.get("ATMOS_INTERNAL_TOKEN", "")}
 
 
-def bind(url_fn, thread_id_fn=None):
-    """Wire the worker-url resolver (and optional thread-id resolver) from the server."""
-    global _WORKER_URL_FN, _THREAD_ID_FN
+def bind(url_fn, thread_id_fn=None, want_db_fn=None):
+    """Wire the worker-url resolver (and optional thread-id + workspace-KG-db resolvers) from the server.
+
+    `want_db_fn` should return the caller's ACTIVE workspace KG db name (e.g. `_active_kg_db_name()`,
+    read from the request contextvar). It is sent as `want_db` on every RPC so the shared worker can
+    reject a wrong-workspace worker with 409 (SEC I001/I022/I024). If left unbound the tools still work
+    but WITHOUT the cross-workspace guard (single-user / unscoped deploy)."""
+    global _WORKER_URL_FN, _THREAD_ID_FN, _WANT_DB_FN
     if callable(url_fn):
         _WORKER_URL_FN = url_fn
     if callable(thread_id_fn):
         _THREAD_ID_FN = thread_id_fn
+    if callable(want_db_fn):
+        _WANT_DB_FN = want_db_fn
 
 
 def _safe(fn):
@@ -63,16 +74,61 @@ def _make_handler(name):
         if isinstance(args, dict) and "semantic_query" in args:
             args = {k: v for k, v in args.items() if k != "semantic_query"}
         import httpx
+        # SEC (I001/I022/I024): declare the ACTIVE workspace's KG db so the resident worker's per-RPC
+        # identity guard (kg_worker /tool → 409 on db mismatch) can reject a wrong-workspace worker.
+        # Without want_db that guard is dead code, and a concurrent kill+respawn on the shared worker
+        # port lets this RPC land on ANOTHER workspace's KG (cross-tenant read). We FAIL CLOSED — never
+        # surface a mismatched worker's numbers. (Unbound resolver → want_db falsy → guard inert, same
+        # behavior as before for single-user/unscoped deploys.)
+        want_db = _safe(_WANT_DB_FN)
+        body = {"args": args or {}, "thread_id": _safe(_THREAD_ID_FN)}
+        if want_db:
+            body["want_db"] = want_db
+        resp = None
+        for _attempt in range(2):
+            try:
+                resp = httpx.post(f"{url}/tool/{name}", json=body,
+                                  headers=_internal_headers(), timeout=_RPC_TIMEOUT)
+            except Exception as e:                              # noqa: BLE001
+                yield ("__result__", f"[TOOL ERROR] `{name}` could not reach the data worker "
+                                     f"({type(e).__name__}). This is a system failure, NOT data — report "
+                                     f"that the lookup failed; do not invent a number.")
+                return
+            # 409 = the shared worker is bound to a DIFFERENT workspace's KG (a concurrent respawn raced
+            # our url resolution). Re-resolve the url (which kills+respawns the worker for OUR db) and
+            # retry ONCE; never accept the mismatched worker's data.
+            if resp.status_code == 409 and want_db and _attempt == 0:
+                url = _safe(_WORKER_URL_FN)
+                if not url:
+                    yield {"type": "step", "step": {"kind": "graph", "title": name,
+                                                    "detail": "data worker unavailable"}}
+                    yield ("__result__", f"[TOOL ERROR] `{name}` is unavailable (the KG data worker isn't "
+                                         f"running). This is a system failure, NOT data — tell the user the "
+                                         f"lookup failed; do not cite it as a number or guess one.")
+                    return
+                continue
+            break
+        if resp is not None and resp.status_code == 409:
+            # Still the wrong workspace after a respawn+retry → FAIL CLOSED. Surfacing this worker's
+            # numbers would be a cross-tenant read.
+            yield {"type": "step", "step": {"kind": "graph", "title": name, "state": "err",
+                                            "detail": "workspace data worker mismatch"}}
+            yield ("__result__", f"[TOOL ERROR] `{name}` could not reach THIS workspace's data worker "
+                                 f"(it is serving a different workspace). This is a system failure, NOT "
+                                 f"data — report that the lookup failed; do not invent or cite a number.")
+            return
         try:
-            resp = httpx.post(f"{url}/tool/{name}",
-                              json={"args": args or {}, "thread_id": _safe(_THREAD_ID_FN)},
-                              headers=_internal_headers(),
-                              timeout=_RPC_TIMEOUT)
             d = resp.json()
         except Exception as e:                                  # noqa: BLE001
             yield ("__result__", f"[TOOL ERROR] `{name}` could not reach the data worker "
                                  f"({type(e).__name__}). This is a system failure, NOT data — report "
                                  f"that the lookup failed; do not invent a number.")
+            return
+        # Belt-and-suspenders: if the worker echoes its bound db, refuse a mismatch (defense in depth if
+        # the 409 guard is ever bypassed). No-op today — the /tool success body carries no `db`.
+        if want_db and isinstance(d, dict) and d.get("db") and str(d.get("db")) != str(want_db):
+            yield ("__result__", f"[TOOL ERROR] `{name}` returned data from the wrong workspace and was "
+                                 f"discarded. This is a system failure, NOT data — do not cite a number.")
             return
         for st in (d.get("steps") or []):
             if isinstance(st, dict):

@@ -340,10 +340,15 @@ def revoke_sessions(user_id):
 
 
 def issue_reset_link(user_id):
-    """Mint a single-use reset token and return the app reset link (dev-delivered)."""
+    """Mint a single-use reset token and return the app reset link (dev-delivered).
+
+    The token is delivered in the URL FRAGMENT (#reset_token=...), never the query string
+    (F097/F142/F144): a fragment is stripped by the browser before the request is sent, so the
+    single-use reset token can never land in server/proxy access logs or a cross-origin Referer
+    header. (This helper is currently unused; hardened so a future re-wire inherits the safe form.)"""
     token = auth_store.create_reset_token(user_id)
     base = os.environ.get("AUTH_APP_URL", "http://localhost:3000").rstrip("/")
-    return f"{base}/?reset_token={token}"
+    return f"{base}/#reset_token={token}"
 
 
 def set_admin(user_id, *, is_admin, admin_role=None):

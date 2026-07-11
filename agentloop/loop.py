@@ -147,14 +147,13 @@ def _salvage_leaked(text):
             except Exception:                                    # noqa: BLE001
                 a = {}
         return [{"id": "salv_n", "name": name, "arguments": json.dumps(a if isinstance(a, dict) else {})}]
-    # bare {"url": …} / {"query": …} shorthand for the web tools, when registered
-    if isinstance(obj.get("url"), str) and registry.has("read_page"):
-        return [{"id": "salv_r", "name": "read_page", "arguments": json.dumps({"url": obj["url"]})}]
-    if isinstance(obj.get("query"), str) and registry.has("web_search"):
-        args = {"query": obj["query"]}
-        if obj.get("time_range") in ("day", "week", "month", "year"):
-            args["time_range"] = obj["time_range"]
-        return [{"id": "salv_s", "name": "web_search", "arguments": json.dumps(args)}]
+    # SECURITY (egress-sink hardening): the bare {"url": …} / {"query": …} shorthand salvage is REMOVED.
+    # It promoted any stray JSON object with a `url`/`query` key that the model echoed into its content
+    # channel into a real read_page/web_search egress — with NO explicit, schema-validated tool call. That
+    # is an SSRF/exfiltration sink: attacker-controlled tool output (a scraped/fetched page, a KG record)
+    # echoed as {"url":"http://internal/…"} would trigger an unauthenticated outbound fetch. Egress may now
+    # fire ONLY from a structured tool_calls field or an EXPLICITLY-NAMED leaked call (the `name` branch
+    # above, e.g. {"name":"read_page","arguments":{…}}) — never from bare free-text shorthand.
     return None
 
 

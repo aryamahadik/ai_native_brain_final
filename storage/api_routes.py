@@ -9,7 +9,7 @@ import base64
 import re
 
 from fastapi import File, Form, UploadFile, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, JSONResponse
 from pydantic import BaseModel
 
 from . import store
@@ -158,6 +158,15 @@ def _forbidden_item(request, item):
     cb = (item or {}).get("created_by") or {}
     owner_id = str(cb.get("id") or (item or {}).get("created_by_id") or "")
     return owner_id != str(own)
+
+
+def _forbidden_folder(request):
+    """Folders are workspace-SHARED structure — list_folders returns EVERY folder and store.delete_folder
+    detaches EVERY member's files in the folder (workspace-wide) — so create/rename/delete require the
+    elevated `storage.view_all` permission. A scoped member without it (viewer/engineer) must NOT be able
+    to reorganize/flatten the whole workspace's file tree (I040). Unscoped/dev (no active workspace) is
+    allowed, matching the fail-open posture of _own_scope. Returns True when the caller is forbidden."""
+    return _own_scope(request) is not None
 
 
 def _refresh_uploader_avatars(rows):
@@ -311,19 +320,25 @@ def register(app):
                         headers=_download_headers("attachment", f"{fname}.txt", inline=False))
 
     @app.post("/api/storage/folders")
-    def storage_create_folder(req: FolderIn):
+    def storage_create_folder(request: Request, req: FolderIn):
+        if _forbidden_folder(request):   # shared workspace structure → needs storage.view_all (I040)
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
         fid = store.create_folder(req.name, parent_id=req.parent_id or "")
         _log("storage.folder_created", title=f"Created folder “{req.name}”",
              target_type="storage_folder", target_id=fid, target_label=req.name)
         return {"ok": bool(fid), "id": fid}
 
     @app.post("/api/storage/folders/{folder_id}/rename")
-    def storage_rename_folder(folder_id: str, req: RenameIn):
+    def storage_rename_folder(request: Request, folder_id: str, req: RenameIn):
+        if _forbidden_folder(request):   # shared workspace structure → needs storage.view_all (I040)
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
         ok = store.rename_folder(folder_id, req.name)
         return {"ok": ok}
 
     @app.delete("/api/storage/folders/{folder_id}")
-    def storage_delete_folder(folder_id: str):
+    def storage_delete_folder(request: Request, folder_id: str):
+        if _forbidden_folder(request):   # shared workspace structure → needs storage.view_all (I040)
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
         ok = store.delete_folder(folder_id)
         if ok:
             _log("storage.folder_deleted", title="Deleted a folder",

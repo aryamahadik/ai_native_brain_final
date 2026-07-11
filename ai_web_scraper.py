@@ -26,7 +26,7 @@ import time
 # SSRF guard (SEC-004 / SEC-033): every URL fetched server-side (Chrome, urllib probe, resolved
 # pagination links) MUST be validated public + http(s) before the fetch, so a scraped page can't
 # redirect us to internal hosts / metadata / file:// etc. Blocked URLs are skipped, never fatal.
-from security.net_guard import assert_public_url, SsrfError
+from security.net_guard import assert_public_url, resolve_public_ip, SsrfError
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -2213,18 +2213,56 @@ def detect_captcha_html(html: str) -> tuple[bool, str | None]:
 
 
 def _fetch_probe_html(url: str, timeout: int = 8) -> str:
-    # SSRF guard (SEC-004/SEC-033): urllib honors file:// AND silently follows 30x, so a single pre-fetch
-    # check is bypassable via redirect-to-internal / DNS-rebinding. Follow redirects MANUALLY, re-validating
-    # public+http(s) on EVERY hop. Callers already treat exceptions here as "skip this probe".
+    # SSRF guard (SEC-004/SEC-033/F013/F076): urllib honors file:// AND silently follows 30x, AND it
+    # RE-RESOLVES DNS at connect time — so a single pre-fetch check is bypassable via redirect-to-internal
+    # AND time-based DNS-rebinding (the host validated as public flips to 127.0.0.1 before the socket dials).
+    # Two-part defense: (1) follow redirects MANUALLY, re-validating public+http(s) on EVERY hop; and (2) PIN
+    # the connection to the EXACT IP net_guard just validated (resolve_public_ip) — urllib dials that IP while
+    # the original hostname is preserved for the Host header + TLS SNI + certificate verification, so the
+    # address that was checked is the address that is dialed. Callers treat exceptions here as "skip this probe".
     import urllib.request as _urlreq
     import urllib.error as _urlerr
+    import http.client as _httpc
+    import socket as _socket
 
     class _NoAutoRedirect(_urlreq.HTTPRedirectHandler):
         # Returning None stops urllib from auto-following; the 3xx surfaces as an HTTPError we handle.
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
 
-    opener = _urlreq.build_opener(_NoAutoRedirect)
+    # Per-hop pinned IP (mutated below before each connect). All of these — the dict, the connection
+    # classes, the handlers, the opener — are LOCALS created fresh per call, so pinning is thread-safe
+    # with no global getaddrinfo monkeypatch. None (dev private-bypass) disables the pin.
+    _pin = {"ip": None}
+    _create_conn = _socket.create_connection
+
+    def _bind_pin(conn):
+        _ip = _pin["ip"]
+        if _ip:
+            # Dial the pre-validated IP instead of re-resolving conn.host; timeout + source_address kept.
+            # HTTPSConnection.connect still wraps with server_hostname=conn.host → SNI + cert use the real name.
+            conn._create_connection = (
+                lambda address, *a, **kw: _create_conn((_ip, address[1]), *a, **kw))
+
+    class _PinnedHTTPConnection(_httpc.HTTPConnection):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            _bind_pin(self)
+
+    class _PinnedHTTPSConnection(_httpc.HTTPSConnection):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            _bind_pin(self)
+
+    class _PinHTTPHandler(_urlreq.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_PinnedHTTPConnection, req)
+
+    class _PinHTTPSHandler(_urlreq.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
+
+    opener = _urlreq.build_opener(_NoAutoRedirect, _PinHTTPHandler, _PinHTTPSHandler)
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -2235,7 +2273,8 @@ def _fetch_probe_html(url: str, timeout: int = 8) -> str:
     }
     current = url
     for _hop in range(5):
-        assert_public_url(current)   # re-check the resolved host on this hop before connecting
+        # Validate the resolved host AND capture the exact public IP to dial (raises SsrfError if unsafe).
+        _pin["ip"] = resolve_public_ip(current)
         req = Request(current, headers=headers)
         try:
             with opener.open(req, timeout=timeout) as resp:

@@ -5,6 +5,8 @@ the model (and the timeline) can show "what site was actually READ" vs merely "s
 Both are RECEIPT-CARRYING and GRACEFUL: any failure returns an empty/error payload (never raises),
 so a down SearXNG or a 403 page degrades the answer instead of breaking the chat turn.
 """
+import contextlib
+import contextvars
 import html as _html
 import ipaddress
 import re
@@ -18,6 +20,13 @@ from urllib.parse import urlparse
 import httpx
 
 from . import config
+
+try:
+    # F113: shared outbound-read RPS ceiling + per-turn/per-domain fetch budget (enforced at the
+    # read_page choke point below). If the primitive is missing, per-turn caps still apply.
+    from security import ratelimit as _ratelimit
+except Exception:  # pragma: no cover — degrade gracefully
+    _ratelimit = None
 
 try:
     # SEC-005 / F050: robust SSRF guard — re-validates every redirect hop (decimal/ipv6/dns aware);
@@ -451,11 +460,85 @@ def _url_is_sensitive(url):
     return False
 
 
-def read_page(url):
+# ── F113: outbound-fetch budget (the read_page choke point) ──────────────────────────────────
+# read_page is the SINGLE outbound choke point for BOTH the web and deep-research lanes, so the
+# budget lives here. It bounds (a) a server-wide outbound-read RPS ceiling shared across both lanes
+# (protects the egress IP from blocklisting), and (b) a per-TURN cap on distinct URLs read + a
+# per-DOMAIN cap (the strongest lever against pointing one turn at a single victim host as an
+# origin-hiding proxy / reflected-request amplifier). read_page has no request context, so the
+# per-turn budget is threaded either as an explicit `budget=` arg (thread-robust across the concurrent
+# read fan-out) or via the `_TURN_BUDGET` contextvar a caller binds with `turn_budget()`.
+class _TurnOutboundBudget:
+    """Thread-safe per-turn outbound-read tally. `consume(url)` reserves one fetch and returns
+    (allowed, reason). A URL already counted this turn re-consumes for free (a retry/re-read of the
+    SAME target is not a new distinct fetch). A cap of 0 disables that individual limit."""
+    __slots__ = ("_lock", "_urls", "_domains", "max_urls", "max_per_domain")
+
+    def __init__(self, max_urls, max_per_domain):
+        self._lock = threading.Lock()
+        self._urls = set()
+        self._domains = {}
+        self.max_urls = max(0, int(max_urls or 0))
+        self.max_per_domain = max(0, int(max_per_domain or 0))
+
+    def consume(self, url):
+        dom = domain_of(url) or url
+        with self._lock:
+            if url in self._urls:                       # a repeat target isn't a new distinct fetch
+                return True, None
+            if self.max_urls and len(self._urls) >= self.max_urls:
+                return False, f"per-turn read budget reached ({self.max_urls} distinct URLs)"
+            if self.max_per_domain and self._domains.get(dom, 0) >= self.max_per_domain:
+                return False, f"per-domain read budget reached ({self.max_per_domain} for {dom})"
+            self._urls.add(url)
+            self._domains[dom] = self._domains.get(dom, 0) + 1
+            return True, None
+
+
+_TURN_BUDGET = contextvars.ContextVar("webtool_outbound_budget", default=None)
+
+
+def new_turn_budget():
+    """A fresh per-turn budget from the configured caps, or None when the budget is disabled / both
+    per-turn caps are unlimited (nothing to track — the global RPS ceiling still applies)."""
+    if not getattr(config, "OUTBOUND_BUDGET_ENABLED", True):
+        return None
+    mu = int(getattr(config, "OUTBOUND_MAX_READS_PER_TURN", 0) or 0)
+    md = int(getattr(config, "OUTBOUND_MAX_PER_DOMAIN", 0) or 0)
+    if mu <= 0 and md <= 0:
+        return None
+    return _TurnOutboundBudget(mu, md)
+
+
+def current_turn_budget():
+    """The per-turn budget bound to the current context (None outside a web/deep turn)."""
+    return _TURN_BUDGET.get()
+
+
+@contextlib.contextmanager
+def turn_budget(budget=None):
+    """Bind a per-turn outbound budget for the duration of a web/deep turn (pass one from
+    new_turn_budget() or let it create one). The concurrent read fan-out must EITHER run inside this
+    context via contextvars.copy_context() OR pass the budget object to read_page(url, budget=...) so
+    worker threads share the SAME tally — a plain contextvar does NOT cross a ThreadPoolExecutor."""
+    if budget is None:
+        budget = new_turn_budget()
+    token = _TURN_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        try:
+            _TURN_BUDGET.reset(token)
+        except Exception:                               # pragma: no cover
+            pass
+
+
+def read_page(url, budget=None):
     """Read a URL's full readable text (capped). Jina reader first (clean, JS-rendered), raw httpx
     fallback. Returns {ok,url,domain,favicon,title,text,chars,error,via}. On a hard bot-block / login
     wall (e.g. LinkedIn HTTP 999) returns ok=False with a CLEAR error so the model won't guess.
-    Never raises."""
+    Never raises. `budget` (optional) = a per-turn _TurnOutboundBudget threaded through the concurrent
+    read fan-out; when omitted it falls back to the contextvar bound by turn_budget()."""
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
         return _result(url, False, error="url must be http(s)")
@@ -465,6 +548,20 @@ def read_page(url):
         _assert_public(url)
     except SsrfError as e:
         return _result(url, False, error=f"url must be a public address (blocked: {str(e)[:80]})")
+
+    # F113: outbound-fetch budget — this is the single web+deep read choke point. Enforce the global
+    # RPS ceiling then the per-turn distinct-URL / per-domain caps BEFORE any fetch. FAIL CLOSED — on a
+    # deny return a blocked result WITHOUT fetching (never raise).
+    if getattr(config, "OUTBOUND_BUDGET_ENABLED", True):
+        rps = getattr(config, "OUTBOUND_GLOBAL_RPS", 0) or 0
+        if rps > 0 and _ratelimit is not None and not _ratelimit.allowed(
+                "web_outbound", limit=int(rps), window=1):
+            return _result(url, False, error="outbound web-read rate limit reached — try again shortly")
+        _budget = budget if budget is not None else current_turn_budget()
+        if _budget is not None:
+            _ok, _why = _budget.consume(url)
+            if not _ok:
+                return _result(url, False, error=f"outbound read budget exhausted ({_why})")
 
     # 1) Jina reader (primary) — the real "read the page" path. F112: never proxy a url that may carry
     # a secret/PII (embedded creds or a token-like query param) through the external r.jina.ai reader —

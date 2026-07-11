@@ -37,9 +37,10 @@ def _inv_events_cache_path(thread_id):
 
     SECURITY: the thread id is sanitized to a SINGLE safe path component (no '/' or '..' → no path
     traversal out of the cache dir) and the workspace KG db (BRAIN_DB) is folded into the filename so
-    two workspaces never cross-read each other's cache. The db is sanitized the same way; the legacy
-    flat name (`inv_events_<tid>.json`) is also written for backward-compat by the writer so existing
-    readers (lookup_agent/server) keep resolving the cache without a coordinated change."""
+    two workspaces never cross-read each other's cache (a client-mintable thread-id collision can no
+    longer read another workspace's investigation). The db is sanitized the same way. This is the ONLY
+    path written/read — the legacy flat name (`inv_events_<tid>.json`) is gone, so the host-global
+    leaky file no longer exists at all (all readers are now db-aware)."""
     if not thread_id:
         return None
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
@@ -47,36 +48,24 @@ def _inv_events_cache_path(thread_id):
     return os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{db}__{safe}.json")
 
 
-def _inv_events_legacy_path(thread_id):
-    """The legacy FLAT cache name (`inv_events_<sanitized-tid>.json`) the existing readers in
-    lookup_agent/server still resolve. Written alongside the db-namespaced path for backward-compat
-    until those readers are db-aware (cross-file dependency — see notes). Tid sanitized identically."""
-    if not thread_id:
-        return None
-    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
-    return os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"inv_events_{safe}.json")
-
-
 def _write_inv_events_cache(records, query):
     """Cache this investigation's scoped event records by thread id (READ_THREAD_ID, set by the
     server when it spawns the run) so a follow-up ('what are those 63 successful events') can list
-    exactly them. Best-effort; silent on failure. Keyed per thread so it 'remembers' per chat."""
+    exactly them. Best-effort; silent on failure. Keyed per thread so it 'remembers' per chat.
+
+    Writes ONLY the db-namespaced path (isolation) — the legacy flat dual-write was dropped once all
+    readers became db-aware, so the leaky host-global file is never created."""
     tid = os.environ.get("READ_THREAD_ID")
     path = _inv_events_cache_path(tid)
     if not path or not records:
         return
     payload = {"query": query, "records": records[:5000]}
-    # Write the db-namespaced path (isolation) AND the legacy flat path (so existing readers in
-    # lookup_agent/server keep working until they become db-aware — see notes). Both are best-effort.
-    for p in (path, _inv_events_legacy_path(tid)):
-        if not p:
-            continue
-        try:
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, default=str)
-        except Exception:
-            pass
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, default=str)
+    except Exception:
+        pass
 
 
 class Emitter:

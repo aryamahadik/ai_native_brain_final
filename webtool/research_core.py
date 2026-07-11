@@ -20,7 +20,7 @@ def _norm(s):
 
 
 def gather(objective, seed_queries, wspec, dspec, emit, cancel, seen_urls, seen_queries, lock,
-           max_rounds=2, target_reads=3, label="", step_meta=None):
+           max_rounds=2, target_reads=3, label="", step_meta=None, budget=None):
     """Agentic gather for ONE objective → {"dossier":[str…], "sources":[{…}…], "read_count":int}.
 
     objective    – the (sub-)question driving relevance selection.
@@ -30,6 +30,11 @@ def gather(objective, seed_queries, wspec, dspec, emit, cancel, seen_urls, seen_
     seen_urls/seen_queries/lock – SHARED across subagents so nothing is searched/read twice.
     label        – title prefix for this agent's steps ("Agent 3 · "). step_meta – extra step fields
                    (track/agent) for the frontend swarm grouping.
+    budget       – F113: a SHARED thread-safe per-turn outbound-fetch budget (a search._TurnOutboundBudget
+                   from search.new_turn_budget()) the deep orchestrator passes to EVERY subagent/wave so the
+                   AGGREGATE outbound fetch count is bounded PER USER-TURN, not per track (deep fans out
+                   ≈ DEEP_TRACKS·waves·rounds·reads pages). Its .consume(url) is thread-safe across the
+                   parallel subagent fan-out. None = uncapped (byte-identical to the pre-budget gather).
     """
     meta = step_meta or {}
     queries = [q for q in (seed_queries or [objective]) if q] or [objective]
@@ -80,10 +85,25 @@ def gather(objective, seed_queries, wspec, dspec, emit, cancel, seen_urls, seen_
         # READ DOWN the ranked candidates until target SUCCESSFUL reads (skip blocked), CONCURRENT.
         target = max(1, target_reads)
         batch = max(1, config.READ_CONCURRENCY)
-        got, ci = 0, 0
-        while ci < len(candidates) and got < target and not cancel.is_set():
-            chunk = candidates[ci:ci + batch]
-            ci += len(chunk)
+        got, ci, budget_stop = 0, 0, False
+        while ci < len(candidates) and got < target and not cancel.is_set() and not budget_stop:
+            # F113: fill the next read chunk UNDER the shared per-turn outbound budget — charge each URL
+            # BEFORE it's fetched (thread-safe consume, so parallel subagents share ONE aggregate tally).
+            # A per-domain cap SKIPS that host and tries the next candidate; the per-turn cap STOPS reading.
+            chunk = []
+            while ci < len(candidates) and len(chunk) < batch:
+                src = candidates[ci]
+                ci += 1
+                if budget is not None:
+                    ok, why = budget.consume(src["url"])
+                    if not ok:
+                        if "per-domain" in (why or ""):
+                            continue
+                        budget_stop = True
+                        break
+                chunk.append(src)
+            if not chunk:
+                break
             for src in chunk:
                 read_urls.add(src["url"])
                 with lock:
@@ -109,7 +129,7 @@ def gather(objective, seed_queries, wspec, dspec, emit, cancel, seen_urls, seen_
                 else:
                     dossier.append(f"PAGE {src['url']} ({src.get('title', '')}): COULD NOT BE READ — "
                                    f"{pg.get('error')}. Only the snippet is available: {src.get('snippet', '')}")
-        if enough or not more or rnd >= rounds - 1 or cancel.is_set():
+        if enough or not more or rnd >= rounds - 1 or cancel.is_set() or budget_stop:
             break
         queries = more
     seen, sources = set(), []

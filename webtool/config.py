@@ -93,6 +93,13 @@ OUTBOUND_MAX_READS_PER_TURN = int(os.environ.get("READ_WEB_OUTBOUND_MAX_READS", 
 OUTBOUND_MAX_PER_DOMAIN = int(os.environ.get("READ_WEB_OUTBOUND_MAX_PER_DOMAIN", "12"))     # max fetches to any one host per turn — stops pointing the whole turn at one third-party site (0 = unlimited)
 OUTBOUND_GLOBAL_RPS = float(os.environ.get("READ_WEB_OUTBOUND_GLOBAL_RPS", "20"))           # server-wide outbound-read rate ceiling (reqs/sec) across the web + deep lanes (0 = unlimited)
 
+# ── Page-read resource caps (F051) — bound the memory + total concurrency a page fetch can consume so a
+# multi-GB / slow-loris body can't OOM the shared chat server and the deep-research fan-out can't stack
+# unbounded simultaneous outbound reads. search.py reads these via getattr with the SAME safe defaults,
+# so they are documented env overrides here (surfacing them, not changing behavior). ─────────────────
+READ_MAX_BYTES = int(os.environ.get("READ_WEB_READ_MAX_BYTES", str(4 * 1024 * 1024)))       # hard per-fetch body-size cap in bytes (default 4 MB; truncation to READ_MAX_CHARS happens afterward)
+GLOBAL_READ_CONCURRENCY = int(os.environ.get("READ_WEB_GLOBAL_READ_CONCURRENCY", "40"))     # max TOTAL concurrent outbound page reads across ALL turns/tracks (server-wide semaphore)
+
 # Favicon/logo for the timeline — Google's free favicon service (what Claude effectively uses).
 # {domain} is substituted with the result's hostname. Configurable so you can self-host later.
 FAVICON_TMPL = os.environ.get(
@@ -167,10 +174,15 @@ USER_AGENT = os.environ.get(
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36 Atmosphor/1.0")
 
 # ── Page reader: r.jina.ai (free) renders JS + returns clean markdown + bypasses many bot-blocks —
-# this is how to "actually read the page" like Claude/Gemini, not just the search snippet. Primary;
-# raw httpx is the fallback. Auth-walled sites (LinkedIn → HTTP 999) stay unreadable by ANY scraper —
-# we then report it honestly instead of guessing. Set READ_WEB_JINA_KEY for higher rate limits. ─
-USE_JINA = _flag("READ_WEB_USE_JINA", "1")
+# this is how to "actually read the page" like Claude/Gemini, not just the search snippet. When ON it
+# is the PRIMARY reader; the in-house raw httpx path (SSRF-guarded, no third party) is the fallback.
+# Auth-walled sites (LinkedIn → HTTP 999) stay unreadable by ANY scraper — we then report it honestly
+# instead of guessing. Set READ_WEB_JINA_KEY for higher rate limits.
+# F112 (SOC 2 egress minimization): every URL read through Jina is sent to the EXTERNAL host r.jina.ai
+# (a third-party data egress). search.py already refuses to proxy a secret/PII-bearing url (_url_is_sensitive)
+# through it, but Jina is now OPT-IN BY DEFAULT ('0') so no page content leaves the perimeter unless an
+# operator explicitly turns it on with READ_WEB_USE_JINA=1. OFF → reads go only through the in-house httpx path.
+USE_JINA = _flag("READ_WEB_USE_JINA", "0")
 JINA_READER_URL = os.environ.get("READ_WEB_JINA_URL", "https://r.jina.ai/").rstrip("/") + "/"
 JINA_API_KEY = os.environ.get("READ_WEB_JINA_KEY", os.environ.get("JINA_API_KEY", ""))
 JINA_TIMEOUT = float(os.environ.get("READ_WEB_JINA_TIMEOUT", "25"))   # Jina renders JS → can be slow

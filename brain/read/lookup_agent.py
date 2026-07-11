@@ -857,16 +857,14 @@ def _write_lookup_cache(records, query, intent=None, scope=None):
              "time": r.get("time") or r.get("timestamp")} for r in records]
     blob = json.dumps({"query": query, "intent": intent, "scope": scope, "records": rows[:1000]},
                       default=str)
-    # Primary write = the workspace-namespaced path (what our db-aware readers resolve). Also write
-    # the legacy FLAT name (`lookup_events_<tid>.json`) for the cross-file readers not yet db-aware
-    # (server._thread_has_data_cache / memory.datalookup) — same dual-write the other writers do.
-    safe_tid = re.sub(r"[^A-Za-z0-9_-]", "_", str(os.environ.get("READ_THREAD_ID")))[:80]
-    legacy = os.path.join(os.path.dirname(path), f"lookup_events_{safe_tid}.json")
+    # Write ONLY the workspace-namespaced path (SEC-F010/I011). The legacy FLAT
+    # `lookup_events_<tid>.json` was a host-global, thread-keyed file that a colliding client-mintable
+    # thread id in another workspace could cross-read — the dual-write is DROPPED so that leaky file no
+    # longer exists. Every reader resolves the db-namespaced path; a miss safely recomputes.
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        for p in (path, legacy):
-            with open(p, "w", encoding="utf-8") as fh:
-                fh.write(blob)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(blob)
     except Exception:
         pass
 

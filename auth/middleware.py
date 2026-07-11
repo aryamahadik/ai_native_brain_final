@@ -87,9 +87,18 @@ def _is_public(path):
 
 def _allowed_without_workspace(path):
     """Endpoints an authed user may call BEFORE picking a workspace (onboarding + plan selection).
-    Admins manage the platform globally, so /api/admin is always allowed without an active workspace."""
-    return (path.startswith("/api/auth/") or path.startswith("/api/workspaces")
-            or path.startswith("/api/billing") or path.startswith("/api/admin"))
+    Admins manage the platform globally, so /api/admin is always allowed without an active workspace.
+
+    Match on SEGMENT boundaries (exact base or base + '/'), mirroring how _is_public handles /docs vs
+    /docs/. An unbounded startswith() prefix is a latent isolation footgun: a future workspace-scoped
+    data route with a shared prefix (e.g. /api/workspaces-export, /api/billing-usage, /api/admin-metrics)
+    would silently bypass the fail-closed no-workspace gate and read/write the GLOBAL atmos fallback."""
+    if path.startswith("/api/auth/"):
+        return True
+    for base in ("/api/workspaces", "/api/billing", "/api/admin"):
+        if path == base or path.startswith(base + "/"):
+            return True
+    return False
 
 
 def _cookie_token(scope):

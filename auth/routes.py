@@ -31,6 +31,12 @@ from security.ratelimit import check as _rl_check
 _AUTH_RL_LIMIT = int(_os.environ.get("AUTH_HASH_RL_MAX", "20"))
 _AUTH_RL_WINDOW = int(_os.environ.get("AUTH_HASH_RL_WINDOW", "300"))   # seconds
 
+# SEC (F091 follow-up): per-user throttle on workspace CREATE — DDL-spam DoS. The plan COUNT cap
+# bounds total OWNED DBs, but a create→drop→create loop churns CREATE/DROP DATABASE while staying
+# under the cap. This rate limit is unconditional of BILLING_ENABLED. Env-overridable.
+_WS_CREATE_RL_LIMIT = int(_os.environ.get("WS_CREATE_RL_MAX", "10"))
+_WS_CREATE_RL_WINDOW = int(_os.environ.get("WS_CREATE_RL_WINDOW", "3600"))   # seconds
+
 
 def _auth_rl(request: Request, scope: str, email: str = ""):
     """Imperative ip+email rate-limit guard for credential endpoints (raises 429). Bounds Argon2 DoS.
@@ -813,6 +819,10 @@ _LOGO_RX = _re.compile(r"^w\d{1,3}$")       # workspace-logo ids are 'w1'…'w10
 
 @router.post("/api/workspaces")
 def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
+    # SEC (F091): throttle workspace-creation DDL per user BEFORE any heavy work, unconditional of
+    # billing — a create→drop→create loop stays under the plan COUNT cap but churns CREATE/DROP
+    # DATABASE. Raises 429 when the per-user budget is exceeded.
+    _rl_check(f"ws_create:{ctx['user_id']}", _WS_CREATE_RL_LIMIT, _WS_CREATE_RL_WINDOW)
     logo = (req.logo or "").strip()
     if logo and not _LOGO_RX.match(logo):
         return _err(400, "Invalid workspace logo.")

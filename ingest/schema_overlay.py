@@ -17,7 +17,7 @@ still shows (discovery is the source of truth for existence).
 import os
 import re
 
-from brain import arcade
+from . import db
 
 DEFAULT_DOC = os.environ.get(
     "INGEST_SCHEMA_DOC",
@@ -119,7 +119,8 @@ def _parse(path):
     # catalog for slug identification
     stream2slug = {}
     try:
-        for r in arcade.query("SELECT integration_slug, stream FROM integration_streams"):
+        # The stream catalog is GLOBAL config → the atmos config DB (db.q), NOT BRAIN_DB.
+        for r in db.q("SELECT integration_slug, stream FROM integration_streams"):
             stream2slug.setdefault(r["stream"], set()).add(r["integration_slug"])
     except Exception:
         pass

@@ -466,6 +466,40 @@ def _safe_read(url):
         return {"ok": False, "url": url, "error": f"{type(e).__name__}: {str(e)[:100]}"}
 
 
+class _OutboundBudget:
+    """Per-turn cap on outbound page READS (F113): a distinct-URL ceiling + a per-host ceiling, so one
+    web turn can't be abused as an origin-hiding proxy or a single-victim request amplifier. Reads are
+    SHORT-CIRCUITED (never issued) once a cap is hit — the per-domain cap SKIPS that candidate, the
+    per-turn cap STOPS the gather. One instance per `_gather` call = one turn's budget. Any cap ≤ 0 (or
+    the whole feature disabled) makes it a no-op. NOTE: this bounds only the web-agent gather; the global
+    RPS ceiling + the deep-lane/subprocess budget are enforced at the shared read_page choke point (see
+    cross_file_needs)."""
+    def __init__(self):
+        self.enabled = bool(config.OUTBOUND_BUDGET_ENABLED)
+        self.max_reads = int(config.OUTBOUND_MAX_READS_PER_TURN or 0)
+        self.max_per_domain = int(config.OUTBOUND_MAX_PER_DOMAIN or 0)
+        self.reads = 0
+        self.per_domain = {}
+
+    def exhausted(self):
+        """The per-turn distinct-URL ceiling is reached → stop selecting/reading entirely."""
+        return self.enabled and self.max_reads > 0 and self.reads >= self.max_reads
+
+    def take(self, url):
+        """Reserve budget for ONE read of `url`. Returns True (and charges it) if allowed; False to SKIP
+        this url without fetching (per-turn or per-domain cap) — the caller moves to the next candidate."""
+        if not self.enabled:
+            return True
+        if self.max_reads > 0 and self.reads >= self.max_reads:
+            return False
+        dom = search.domain_of(url) or url
+        if self.max_per_domain > 0 and self.per_domain.get(dom, 0) >= self.max_per_domain:
+            return False
+        self.reads += 1
+        self.per_domain[dom] = self.per_domain.get(dom, 0) + 1
+        return True
+
+
 def _gather(wspec, msgs, trace, dossier, force_search=False):
     """AGENTIC gather (Claude/GPT-style), the fix for shallow search. The worker LLM decides HOW MANY
     queries the question needs, then — given the results — SELECTS the most relevant pages to read (by
@@ -482,6 +516,8 @@ def _gather(wspec, msgs, trace, dossier, force_search=False):
     if not queries:
         return                                              # greeting / own-data / capability → no search
     all_results, by_url, read_urls = [], {}, set()
+    budget = _OutboundBudget()                              # per-turn outbound-read cap (F113): bound how many
+    #                                                         distinct URLs / per-host fetches this turn can drive
     rounds = max(1, config.WEB_MAX_ROUNDS)
     for rnd in range(rounds):
         # SEARCH this round's MULTI-LANE queries IN PARALLEL — the lanes are independent, so wall-clock =
@@ -527,9 +563,17 @@ def _gather(wspec, msgs, trace, dossier, force_search=False):
         target = max(1, config.REGULAR_READ_N)
         batch = max(1, config.READ_CONCURRENCY)
         got, ci = 0, 0
-        while ci < len(candidates) and got < target:
-            chunk = candidates[ci:ci + batch]
-            ci += len(chunk)
+        while ci < len(candidates) and got < target and not budget.exhausted():
+            # BUDGET-GATE the batch BEFORE issuing any fetch: charge each read against the per-turn
+            # distinct-URL + per-domain ceilings and SHORT-CIRCUIT rather than fetching once a cap is hit
+            # (F113) — a per-domain cap SKIPS that candidate, the per-turn cap stops the gather.
+            chunk = []
+            while ci < len(candidates) and len(chunk) < batch and not budget.exhausted():
+                src = candidates[ci]; ci += 1
+                if budget.take(src["url"]):
+                    chunk.append(src)                       # else: per-domain cap → skip, try next candidate
+            if not chunk:
+                break
             for src in chunk:
                 read_urls.add(src["url"])
                 yield {"type": "step", "step": {"kind": "web_read", "title": f"Reading {src.get('domain') or 'page'}",
@@ -558,7 +602,11 @@ def _gather(wspec, msgs, trace, dossier, force_search=False):
                     dossier.append(f"PAGE {src['url']} ({src.get('title', '')}): COULD NOT BE READ — "
                                    f"{pg.get('error')}. Only this source's search snippet is available: "
                                    f"{src.get('snippet', '')}")
-        # ITERATE only if the LLM wants more AND has a genuinely new angle AND rounds remain
+        # ITERATE only if the LLM wants more AND has a genuinely new angle AND rounds remain AND the
+        # per-turn outbound-read budget isn't spent (no point searching a round we can't read).
+        if budget.exhausted():
+            trace.append(("budget", f"read-cap {budget.max_reads}"))
+            break
         if enough or not more or rnd >= rounds - 1:
             break
         trace.append(("round", f"{rnd + 2}:{len(more)}q"))

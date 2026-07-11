@@ -28,6 +28,13 @@ ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
 ARCADE_AUTH = get_arcade_auth()
 
+
+def _auth_enforced():
+    # Mirror server.py._auth_enforced(): when auth is required, a workspace-scoped store call MUST have a
+    # workspace bound. Silently falling back to the global `atmos` would read/write across the tenant
+    # boundary. AUTH_REQUIRED=0 / single-user dev keeps the global-atmos fallback (identical behavior).
+    return os.environ.get("AUTH_REQUIRED", "1") not in ("0", "false", "False", "")
+
 try:
     from auth import context as _ws_context
 except Exception:  # pragma: no cover
@@ -158,8 +165,29 @@ _lock = threading.Lock()
 _update_lock = threading.Lock()
 
 
+class WorkspaceUnbound(RuntimeError):
+    """Raised by _resolve_db when auth is enforced but NO workspace DB is bound (no explicit target, no
+    active_db). Fail-closed defense-in-depth (I037): refuses the silent global-`atmos` fallback that would
+    read/write across the tenant boundary — mirroring server.py's arcade_query/arcade_command 409 guard.
+    Subclasses RuntimeError so existing broad `except Exception` handlers still catch it (fail closed, no
+    cross-tenant data)."""
+
+
+def _resolve_db(target=None):
+    """Resolve the ArcadeDB name for a store op. An explicit `target=` (a subprocess / background-thread
+    caller that captured the workspace db) always wins; otherwise the ACTIVE workspace's DB. FAIL CLOSED
+    (I037): when auth is enforced and NO workspace is bound, raise rather than silently touch the shared
+    global `atmos` (cross-tenant read/write). Single-user / AUTH_REQUIRED=0 keeps the global-atmos fallback."""
+    db = target or _active_db()
+    if db:
+        return db
+    if _auth_enforced():
+        raise WorkspaceUnbound("initiatives.store: no active workspace bound (refusing global-atmos fallback)")
+    return ARCADE_DB
+
+
 def ensure_schema(target=None):
-    target = target or _active_db() or ARCADE_DB
+    target = _resolve_db(target)
     if target in _ready:
         return target
     with _lock:

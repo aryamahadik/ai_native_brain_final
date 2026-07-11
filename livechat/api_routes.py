@@ -22,9 +22,10 @@ from pydantic import BaseModel
 from . import store, realtime, crypto
 
 try:
-    from security.net_guard import assert_public_url, SsrfError
+    from security.net_guard import assert_public_url, safe_get as _safe_get, SsrfError
 except Exception:  # pragma: no cover
     assert_public_url = None
+    _safe_get = None
 
     class SsrfError(Exception):
         pass
@@ -409,6 +410,14 @@ def register(app):
         if req.add_member_ids:
             room = store.add_room_members(rid, req.add_member_ids)
         if req.remove_member_id:
+            # SEC (I048): ejecting ANOTHER member is an owner-only action — a group DM carries
+            # owner_id (set at create). Any member may remove only THEMSELVES (identical to the
+            # /rooms/{rid}/leave path); removing someone else requires being the room owner or a
+            # workspace admin. Otherwise a non-owner member could kick arbitrary people out.
+            if req.remove_member_id != me:
+                owner_id = (store.get_room(rid) or {}).get("owner_id") or ""
+                if me != owner_id and not _is_admin():
+                    raise HTTPException(403, "Only the group owner can remove other members")
             room = store.remove_room_member(rid, req.remove_member_id)
         if room and not room.get("deleted"):
             _publish(room.get("member_ids"), {"type": "room_update", "room": room})
@@ -742,6 +751,12 @@ def register(app):
 
     @app.get("/api/livechat/devices/{user_id}")
     def lc_get_devices(user_id: str):
+        # SEC (I058): only expose device pubkeys for members of the ACTIVE workspace — never let a
+        # member enumerate device/pubkey presence for arbitrary user ids across the roster boundary
+        # (mirrors the DM/group member validation above).
+        members = _workspace_member_ids()
+        if members and user_id not in members:
+            raise HTTPException(404, "Not found")
         return {"devices": store.get_devices(user_id)}
 
     # ── custom emoji ────────────────────────────────────────────────────────────────
@@ -874,53 +889,36 @@ _OG_RX = {
 _TITLE_RX = re.compile(r"<title[^>]*>([^<]+)</title>", re.I)
 
 
-def _assert_unfurl_safe(u):
-    """Validate a URL/redirect hop is a public http(s) target via the shared SSRF guard, which
-    validates the RESOLVED IPs (closing the ipv6/decimal-ip + DNS-rebinding bypasses). If that guard
-    is unavailable we FAIL CLOSED and refuse the fetch — the old local getaddrinfo fallback was
-    TOCTOU/rebinding-susceptible (the IP it validated is not the IP httpx would later connect to)."""
-    if assert_public_url is None:
-        raise SsrfError("SSRF guard unavailable — refusing server-side fetch")
-    assert_public_url(u)  # raises SsrfError on anything internal/blocked
-
-
 async def _unfurl(url):
     try:
         p = urlparse(url)
         if p.scheme not in ("http", "https") or not p.hostname:
             return None
-        # SEC-013: do NOT let httpx follow redirects blindly — a public seed URL can redirect to an
-        # internal host (169.254.169.254, 127.0.0.1, …). Follow hop-by-hop and re-validate EACH
-        # Location before fetching it.
-        from urllib.parse import urljoin
-        current = url
-        r = None
-        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as cli:
-            for _hop in range(4):
-                try:
-                    _assert_unfurl_safe(current)
-                except SsrfError:
-                    return None
-                r = await cli.get(current, headers={"User-Agent": "Mozilla/5.0 atmos-unfurl"})
-                if r.is_redirect or r.status_code in (301, 302, 303, 307, 308):
-                    loc = r.headers.get("location")
-                    if not loc:
-                        break
-                    current = urljoin(current, loc)
-                    continue
-                break
-            else:
-                return None  # too many redirects
-        if r is None:
+        # SEC-013 + DNS-rebinding PIN: fetch via the shared SSRF guard's safe_get, which validates
+        # the URL AND re-validates EVERY redirect hop, PINS the connection to the validated public IP
+        # (re-checks the real peer socket address after connect → defeats time-based DNS rebinding
+        # that a plain validate-then-httpx-connect leaves open), and caps the body size. safe_get is
+        # requests-based/blocking → run it in a worker thread. FAIL CLOSED (refuse the server-side
+        # fetch) when the guard is unavailable, exactly like the rest of this file.
+        if _safe_get is None:
             return None
-        url = current  # reflect the final (validated) URL in the embed
+        try:
+            r = await to_thread.run_sync(
+                lambda: _safe_get(url, timeout=5,
+                                  headers={"User-Agent": "Mozilla/5.0 atmos-unfurl"}))
+        except SsrfError:
+            return None
+        except Exception as _exc:                              # noqa: BLE001 — any fetch failure → no embed
+            print("[livechat] unfurl fetch failed:", _exc)
+            return None
+        url = str(getattr(r, "url", url) or url)  # reflect the final (validated) URL in the embed
         p = urlparse(url)
         ctype = r.headers.get("content-type", "")
         if "text/html" not in ctype:
             if ctype.startswith("image/"):
                 return {"url": url, "image": url, "title": "", "description": "", "site": p.hostname}
             return None
-        html = r.text[:200_000]
+        html = (r.text or "")[:200_000]
         out = {"url": url, "site": p.hostname}
         for k, rx in _OG_RX.items():
             m = rx.search(html)

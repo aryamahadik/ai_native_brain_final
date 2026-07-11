@@ -24,6 +24,11 @@ def _now():
     return time.time()
 
 
+# SEC-P4 (F088/F090): the sliding-idle-window refresh writes at most one UPDATE per this many seconds
+# per session (a valid read stays valid without a DB write on EVERY authenticated request).
+_SLIDE_MIN_DELTA_SECONDS = 60
+
+
 # ── users ────────────────────────────────────────────────────────────────────
 def create_user(email, password_hash, name=None):
     uid = _uuid()
@@ -203,20 +208,38 @@ def get_presence_many(ids):
 
 
 # ── sessions ─────────────────────────────────────────────────────────────────
-def create_session(user_id, workspace_id=None, ip=None, ua=None):
-    """Mint a session; return the RAW token (only its hash is stored)."""
+def create_session(user_id, workspace_id=None, ip=None, ua=None, ttl_seconds=None):
+    """Mint a session; return the RAW token (only its hash is stored).
+
+    SEC-P4 (F088/F090): a session carries BOTH an absolute hard cap (`abs_expires_at`, immutable) and a
+    SLIDING `expires_at` (idle window). The absolute cap is `now + SESSION_TTL_SECONDS` by default, or
+    `now + ttl_seconds` when a caller wants a short-lived session minted in ONE atomic INSERT (e.g. an
+    impersonation link — no follow-up tightening UPDATE needed; F043). `expires_at` starts at the idle
+    window (never exceeding the absolute cap) and is refreshed on each authenticated use by
+    `get_session_by_token()`, so an actively-used session survives while an idle/stolen cookie dies after
+    the idle window and no session ever outlives the absolute cap."""
     token = sec.mint_token()
+    now = _now()
+    abs_exp = now + (int(ttl_seconds) if ttl_seconds else sec.SESSION_TTL_SECONDS)
     db.ac(
         "INSERT INTO sessions SET id=:id, user_id=:uid, workspace_id=:wid, created_at=:ts, "
-        "expires_at=:exp, ip=:ip, ua=:ua",
+        "abs_expires_at=:abs, expires_at=:exp, ip=:ip, ua=:ua",
         {"id": sec.sha256_hex(token), "uid": user_id, "wid": workspace_id, "ts": now_iso(),
-         "exp": _now() + sec.SESSION_TTL_SECONDS, "ip": ip, "ua": (ua or "")[:300]},
+         "abs": abs_exp, "exp": sec.sliding_session_expiry(abs_exp, now), "ip": ip, "ua": (ua or "")[:300]},
     )
     return token
 
 
 def get_session_by_token(token):
-    """Return the session row if the token is valid + unexpired, else None (and GC the row)."""
+    """Return the session row if the token is valid + unexpired, else None (and GC the row).
+
+    SEC-P4 (F088/F090): enforces BOTH the sliding idle window AND the absolute hard cap. `expires_at` is
+    the sole expiry gate — it is always ≤ `abs_expires_at`, so a passed `expires_at` means the idle
+    window OR the absolute cap elapsed (whichever came first) → the row is dead and GC'd. On a valid read
+    the idle window slides forward (capped by the immutable `abs_expires_at`) so an active session
+    survives while an idle/stolen cookie dies after the idle window. The refresh is best-effort +
+    throttled (≤1 write/min/session). Impersonation sessions (deliberately tightened to a short
+    `expires_at`) are NOT slid — their expiry is authoritative and must never be extended."""
     if not token:
         return None
     sid = sec.sha256_hex(token)
@@ -227,6 +250,14 @@ def get_session_by_token(token):
     if float(row.get("expires_at") or 0) < _now():
         db.ac("DELETE FROM sessions WHERE id = :id", {"id": sid})
         return None
+    if not row.get("is_impersonation"):
+        try:
+            new_exp = sec.sliding_session_expiry(row.get("abs_expires_at"))
+            if new_exp - float(row.get("expires_at") or 0) > _SLIDE_MIN_DELTA_SECONDS:
+                db.ac("UPDATE sessions SET expires_at=:exp WHERE id=:id", {"exp": new_exp, "id": sid})
+                row["expires_at"] = new_exp
+        except Exception:
+            pass
     return row
 
 

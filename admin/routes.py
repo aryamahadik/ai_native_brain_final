@@ -408,6 +408,8 @@ def add_note(user_id: str, req: NoteReq, request: Request,
              admin=Depends(deps.require_perm("view_users")), _rl=_ADMIN_MUTATE_RL):
     if not (req.body or "").strip():
         return _err(400, "Empty note")
+    g = _guard_target_admin(admin, user_id, action="annotate");
+    if g: return g
     notes = store.add_note(user_id, req.body, actor=admin)
     _audit(admin, request, "user.note_added", target_type="user", target_id=user_id,
            target_label=_target_label(user_id), title="Added an internal note")
@@ -416,6 +418,8 @@ def add_note(user_id: str, req: NoteReq, request: Request,
 
 @router.delete("/api/admin/users/{user_id}/notes/{note_id}")
 def delete_note(user_id: str, note_id: str, request: Request, admin=Depends(deps.require_perm("view_users")), _rl=_ADMIN_MUTATE_RL):
+    g = _guard_target_admin(admin, user_id, action="annotate");
+    if g: return g
     store.delete_note(note_id, user_id=user_id)   # scoped: a note id only deletes if it belongs to this user
     _audit(admin, request, "user.note_deleted", target_type="user", target_id=user_id,
            target_label=_target_label(user_id), title="Deleted an internal note")
@@ -424,6 +428,8 @@ def delete_note(user_id: str, note_id: str, request: Request, admin=Depends(deps
 
 @router.post("/api/admin/users/{user_id}/tags")
 def set_tags(user_id: str, req: TagsReq, request: Request, admin=Depends(deps.require_perm("edit_users")), _rl=_ADMIN_MUTATE_RL):
+    g = _guard_target_admin(admin, user_id, action="tag");
+    if g: return g
     tags = store.set_tags(user_id, req.tags)
     _audit(admin, request, "user.tags_set", target_type="user", target_id=user_id,
            target_label=_target_label(user_id), title="Updated tags", after={"tags": tags})

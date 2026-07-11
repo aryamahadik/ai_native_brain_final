@@ -44,6 +44,7 @@ export default function AuthFlow({ onAuthed }) {
           google: 'Google sign-in failed. Please try again.',
           google_denied: 'Google sign-in was cancelled.',
           google_not_configured: 'Google sign-in isn’t configured yet.',
+          google_link_verify: 'Sign in with your password to link Google to your account.',
           rate_limited: 'Too many attempts. Please wait a moment and try again.',
         };
         setError(MAP[ae] || 'Sign-in failed. Please try again.');

@@ -156,8 +156,14 @@ def store_case_file(thread_id, payload):
     # model-free and already done).
     try:
         import threading
+        import contextvars
         from . import episodic
-        threading.Thread(target=episodic.record, args=(thread_id, payload, handle), daemon=True).start()
+        # SEC (I002-class): snapshot the request's workspace contextvars and run episodic.record inside a
+        # copy — a bare Thread does NOT inherit them, so store._active_db() would fall back to the GLOBAL
+        # atmos DB (cross-tenant episodic-memory sink). Mirrors server._spawn_remember_turn.
+        _ctx = contextvars.copy_context()
+        threading.Thread(target=lambda: _ctx.run(episodic.record, thread_id, payload, handle),
+                         daemon=True).start()
     except Exception as e:
         print("[memory] episodic record failed:", e)
     return handle

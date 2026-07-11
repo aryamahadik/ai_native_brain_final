@@ -48,9 +48,38 @@ def _active_kg_db():
     except Exception:
         return None
 
-# Single-user app (no auth yet) — scope facts/profile/episodic by a stable id so the
-# schema is multi-tenant-ready without forcing auth today.
+
+def _active_user():
+    try:
+        return _ws_context.active_user() if _ws_context else None
+    except Exception:
+        return None
+
+
+def _auth_required():
+    # Multi-tenant mode. When OFF (the single-user escape hatch) the global-atmos fallback is the
+    # intended behaviour; when ON, an unscoped WRITE is a routing miss and must fail closed.
+    return os.environ.get("AUTH_REQUIRED", "1") not in ("0", "false", "False", "")
+
+
+# Legacy single-user fallback key. Prefer active_user_id() (per (workspace-db, user)) so one
+# member's private remembered facts/profile never surface in another member's chat.
 USER_ID = os.environ.get("MEMORY_USER_ID", "default")
+
+
+def active_user_id():
+    """The signed-in user's id for per-user memory partitioning, else the legacy USER_ID constant.
+
+    facts / profile / episodic rows should key on THIS instead of the process-constant USER_ID, so
+    within a shared workspace one member's private facts + synthesized profile are NOT recalled into
+    another member's chat (finding I028/I038). Falls back to USER_ID when unscoped (unauthenticated
+    jobs / AUTH_REQUIRED=0 single-user)."""
+    u = _active_user()
+    if isinstance(u, dict):
+        uid = u.get("id")
+        if uid:
+            return str(uid)
+    return USER_ID
 
 # ── LLM (NVIDIA free endpoint; reused for extraction / reconcile / compaction) ──
 NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -103,12 +132,27 @@ def _pooled_client():
 
 
 def arcade(sql, params=None, kind="query", db=None):
-    """Run one SQL statement against the chat DB (or `db`). kind='command' for writes."""
+    """Run one SQL statement against the chat DB (or `db`). kind='command' for writes.
+
+    ISOLATION: reads MAY fall back to the global atmos when unscoped (the AUTH_REQUIRED=0
+    single-user path / unauthenticated jobs). WRITES FAIL CLOSED — if no DB is bound (neither an
+    explicit `db` nor the active-workspace contextvar) while auth is enforced, refuse the write
+    rather than silently commit it into the shared global atmos (a cross-tenant PII sink). A
+    routing miss — e.g. a detached daemon thread that lost the request contextvar — must be LOUD,
+    not a silent cross-tenant write. The fix at the call site is to capture active_db() on the
+    request thread and pass it as db=. (arcade() already raises on HTTP errors, so callers already
+    tolerate a raise; the memory tiers stay best-effort by wrapping their ops.)"""
     body = {"command": sql, "language": "sql"}
     if params:
         body["params"] = params
     verb = "command" if kind == "command" else "query"
-    target = db or _active_db() or ARCADE_DB   # the active workspace's DB, else global atmos
+    active = _active_db()
+    if kind == "command" and not db and not active and _auth_required():
+        raise RuntimeError(
+            "memory.store.arcade: refusing a WRITE with no active workspace DB while auth is "
+            "enforced (routing miss) — pass db=active_db() captured on the request thread; not "
+            "writing to global atmos to avoid a cross-tenant leak")
+    target = db or active or ARCADE_DB   # the active workspace's DB, else global atmos
     r = _pooled_client().post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body)
     r.raise_for_status()
     return r.json().get("result", [])

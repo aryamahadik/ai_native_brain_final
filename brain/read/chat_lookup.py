@@ -96,15 +96,20 @@ def main():
         # memory.datalookup — filtering this very set, never re-scanning the corpus.
         if safe_tid and recs:
             blob = json.dumps({"query": query, "records": recs}, default=str)
-            # db-namespaced (isolation) + legacy flat name (existing readers in server/memory.datalookup
-            # still resolve `lookup_events_<tid>.json` until they become db-aware — see notes).
-            for fn in (f"lookup_events_{_kg_db}__{safe_tid}.json", f"lookup_events_{safe_tid}.json"):
-                try:
-                    (cdir / fn).write_text(blob, encoding="utf-8")
-                except Exception:
-                    pass
+            # db-namespaced ONLY (isolation): the legacy flat `lookup_events_<tid>.json` re-opened a
+            # cross-tenant leak — a colliding client-minted thread id let another workspace read this
+            # scope — so the flat dual-write is DROPPED. Every reader now resolves the db-namespaced
+            # path (BRAIN_DB / active_kg_db() folded into the filename); a reader miss safely recomputes.
+            try:
+                (cdir / f"lookup_events_{_kg_db}__{safe_tid}.json").write_text(blob, encoding="utf-8")
+            except Exception:
+                pass
 
-    ckey = hashlib.sha1((_norm(query) + "|" + sig).encode("utf-8")).hexdigest()[:16]
+    # SECURITY (I017/I021): fold the workspace DB (BRAIN_DB, sanitized as _kg_db) into the cache key so
+    # two workspaces with a byte-identical (nodes,edges,signals) sig + the same normalized query can
+    # NEVER collide → chatlk_ never serves one tenant's cached records/counts to another. Mirrors
+    # scope.py's hyp cache, which puts the db first in its key basis for exactly this reason.
+    ckey = hashlib.sha1((_kg_db + "|" + _norm(query) + "|" + sig).encode("utf-8")).hexdigest()[:16]
     cpath = cdir / f"chatlk_{ckey}.json"
     # consistency: same query + same KG → return the identical cached answer (and re-pin the thread's
     # lookup scope so a follow-up referent still works after a cache hit)

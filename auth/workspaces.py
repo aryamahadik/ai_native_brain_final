@@ -138,6 +138,42 @@ def switch_workspace(user_id, workspace_id, session_token):
     return target
 
 
+def _purge_global_config(workspace_id):
+    """I015: delete this workspace's rows in the GLOBAL atmos config DB.
+
+    Connections (+ their connection_streams / sync_runs / webhook_deliveries) live in the shared
+    `atmos` config DB, NOT in the per-workspace DBs the delete drops — so without this they orphan:
+    (a) the deleted tenant's ENCRYPTED credentials linger indefinitely (SOC2 data-retention gap), and
+    (b) an enabled inbound-webhook config (which captured a kg_db string at enable time) survives with
+    a still-valid path token, so DB-name reuse could re-bind that write path to a later tenant's KG.
+    Strictly workspace-scoped: `workspace_id = :w` never matches legacy-global rows (workspace_id NULL),
+    so shared connections are preserved. Best-effort — a config-purge hiccup must not resurrect the
+    already-dropped data DBs, so failures are logged, not raised.
+    """
+    try:
+        from brain import arcade
+        rows = arcade.query_on(
+            GLOBAL_DB, "SELECT id FROM connections WHERE workspace_id = :w", {"w": workspace_id}) or []
+        cids = [r.get("id") for r in rows if r.get("id")]
+        # child tables that carry only connection_id (sync_runs) must go by the resolved cids;
+        # the others carry workspace_id too but we sweep them by both for completeness.
+        for cid in cids:
+            for t in ("connection_streams", "sync_runs", "webhook_deliveries"):
+                try:
+                    arcade.command_on(GLOBAL_DB, f"DELETE FROM {t} WHERE connection_id = :c", {"c": cid})
+                except Exception:
+                    pass
+        # workspace_id sweep (connection_streams / webhook_deliveries / connections all carry it) —
+        # catches any row whose connection linkage was lost, then removes the connections themselves.
+        for t in ("connection_streams", "webhook_deliveries", "connections"):
+            try:
+                arcade.command_on(GLOBAL_DB, f"DELETE FROM {t} WHERE workspace_id = :w", {"w": workspace_id})
+            except Exception:
+                pass
+    except Exception as e:
+        print(f"[workspaces] global-config purge skipped for {workspace_id}: {e}")
+
+
 def delete_workspace(user_id, workspace_id):
     """Owner-only: drop both DBs and remove the workspace + memberships."""
     ws = store.get_workspace_by_id(workspace_id)
@@ -145,12 +181,22 @@ def delete_workspace(user_id, workspace_id):
         raise LookupError("Workspace not found.")
     if ws.get("owner_id") != user_id:
         raise PermissionError("Only the workspace owner can delete it.")
-    # drop the data DBs first, then the metadata
+    # I014: fail CLOSED. Drop the data DBs FIRST and only free the slug (delete the workspaces
+    # metadata row) once BOTH are provably gone. drop_database() returns False when the DB is already
+    # absent and True when it dropped one — either way it is not present now; only an EXCEPTION means
+    # the DB may STILL hold the tenant's data (e.g. an open kg_worker handle blocking the DROP).
+    # Because slugs → deterministic DB names (ws_<slug> / _kg) and _unique_slug only checks the
+    # METADATA row, deleting that row over a surviving DB would free the slug for reuse and a later
+    # same-named workspace would bind to the prior tenant's live data (cross-tenant bleed). So on a
+    # DROP failure we surface the error and leave the metadata row intact for a retry.
     try:
         db.drop_database(ws.get("db_name"))
         db.drop_database(ws.get("kg_db_name"))
     except Exception as e:
-        print(f"[workspaces] drop DB warning for {workspace_id}: {e}")
+        print(f"[workspaces] delete ABORTED for {workspace_id}: DROP DATABASE failed: {e}")
+        raise RuntimeError("Could not fully delete the workspace right now — please retry.") from e
+    # Both DBs are gone → safe to release the workspace's global config + metadata.
+    _purge_global_config(workspace_id)
     store.clear_workspace_from_sessions(workspace_id)
     store.delete_workspace_row(workspace_id)
     return True

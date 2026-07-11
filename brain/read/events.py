@@ -496,9 +496,13 @@ def _select_event_topics(query_text, topics, survivor_topic_ids):
     import hashlib as _hl
     from pathlib import Path as _Path
 
-    # cache the LLM picks (as tids) on (normalized query + topic listing) — same query+KG ⇒ identical
+    # cache the LLM picks (as tids) on (workspace KG db + normalized query + topic listing) — same
+    # query+KG ⇒ identical. The BRAIN_DB prefix makes per-workspace cache isolation EXPLICIT (matches
+    # scope.py's hyp cache) so two workspaces with an identical query + topic listing never share a
+    # cache file in the host-global ~/.cache/atmos_kg dir (cross-tenant isolation).
     use_cache = getattr(config, "READ_EVENT_TOPIC_CACHE", True)
-    sig = _hl.sha1((re.sub(r"\s+", " ", (sel_query or "").strip().lower()) + "|" + listing
+    _db = _os.environ.get("BRAIN_DB", "atmos_kg")
+    sig = _hl.sha1((_db + "|" + re.sub(r"\s+", " ", (sel_query or "").strip().lower()) + "|" + listing
                     ).encode("utf-8")).hexdigest()[:16]
     cdir = _Path(_os.path.expanduser("~/.cache/atmos_kg"))
     cpath = cdir / f"evtopic_{sig}.json"

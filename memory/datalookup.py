@@ -31,6 +31,22 @@ from collections import Counter
 CACHE_DIR = Path(os.path.expanduser("~/.cache/atmos_kg"))
 MAX_LIST = int(os.environ.get("DATALOOKUP_MAX_LIST", "50"))
 
+# Multi-tenant isolation (SEC F010/I011/I017/I021): the per-thread event cache is keyed by the ACTIVE
+# workspace KG db, so workspace B can never read workspace A's cached scope on a colliding thread id.
+# This runs IN the chat server, so the active db comes from the request's auth.context contextvar
+# (mirrors memory/store.py). Falls back to atmos_kg when unscoped (AUTH_REQUIRED=0 / no request ctx).
+try:
+    from auth import context as _ws_context
+except Exception:
+    _ws_context = None
+
+
+def _active_kg_db():
+    try:
+        return _ws_context.active_kg_db() if _ws_context else None
+    except Exception:
+        return None
+
 # The 18 integrations (for naming a tool in the query). Matched against what's actually in scope.
 INTEGRATIONS = ["amplitude", "mixpanel", "stripe", "posthog", "datadog", "sentry", "github",
                 "gitlab", "jira", "zendesk", "slack", "teams", "confluence", "notion",
@@ -55,9 +71,17 @@ _WHICH_RX = re.compile(r"\bbreak ?(it|them|those|that)?\s*down\b|\bbroken down\b
 
 
 def _records(thread_id):
-    """The thread's cached scoped event records (investigation first, then last lookup)."""
+    """The thread's cached scoped event records (investigation first, then last lookup).
+
+    Reads ONLY the db-namespaced path (`{kind}_{DBTAG}__{safe_tid}.json`, matching the writers in
+    server.py / brain.read.investigate_all / brain.read.chat_lookup byte-for-byte). NEVER the legacy
+    flat `{kind}_{tid}.json` — falling back to it would re-open the cross-tenant read (a colliding
+    client-mintable thread id in workspace B could read workspace A's cached scope); a namespaced
+    miss safely recomputes upstream instead."""
+    safe_tid = re.sub(r"[^A-Za-z0-9_-]", "_", str(thread_id))[:80]
+    DBTAG = re.sub(r"[^A-Za-z0-9_-]", "_", (_active_kg_db() or "atmos_kg"))[:80] or "atmos_kg"
     for kind in ("inv_events", "lookup_events"):
-        p = CACHE_DIR / f"{kind}_{thread_id}.json"
+        p = CACHE_DIR / f"{kind}_{DBTAG}__{safe_tid}.json"
         if p.exists():
             try:
                 recs = (json.load(open(p, encoding="utf-8")) or {}).get("records") or []

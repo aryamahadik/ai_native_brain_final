@@ -13,7 +13,7 @@ import re
 
 from . import field_discovery as fd
 from . import schema_overlay as so
-from brain import arcade
+from . import db
 
 # A curated row whose KEY is an angle-bracket wildcard (`<custom_key>`, `<locale_code>`)
 # describes a DYNAMIC-KEY map, not a concrete field — it must never be served as a real field.
@@ -41,7 +41,8 @@ _streams_cache = {"data": None}
 
 
 def _catalog_streams(slug):
-    rows = arcade.query(
+    # The stream catalog is GLOBAL config → the atmos config DB (db.q), NOT BRAIN_DB.
+    rows = db.q(
         "SELECT stream, display_name, description, primary_key, cursor_field, "
         "default_sync_mode, default_selected, endpoint_path, sort_order "
         "FROM integration_streams WHERE integration_slug = :s ORDER BY sort_order",
@@ -177,7 +178,9 @@ def stream_summaries(slug):
     # One GROUP BY instead of one count(*) per stream (was N round-trips per detail-page load).
     counts = {}
     try:
-        for row in arcade.query(
+        # integration_raw is PER-WORKSPACE → the active workspace's KG DB (db.kg_q), NOT the
+        # global atmos_kg, so a tenant's stream counts come from ITS own synced volume.
+        for row in db.kg_q(
                 "SELECT stream, count(*) as c FROM integration_raw WHERE integration = :i GROUP BY stream",
                 {"i": slug}):
             counts[row.get("stream")] = row.get("c") or 0

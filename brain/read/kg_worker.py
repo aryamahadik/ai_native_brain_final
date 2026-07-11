@@ -15,7 +15,8 @@ that env var is set; otherwise the worker (bound to 127.0.0.1) trusts loopback. 
 Protocol (plain JSON, not streamed — steps ride in the response body):
     GET  /health            -> {"ok":true, "sig":"<nodes-edges-signals>", "embed_ready":bool, "db":"<BRAIN_DB>"}
     POST /tool/{name}        body {"args":{...}, "thread_id": str|null, "want_db": str|null}
-        -> {"ok":bool, "result":str, "steps":[{kind,title,detail,...}], "receipt":obj|null, "error":str|null}
+        -> {"ok":bool, "result":str, "steps":[{kind,title,detail,...}], "receipt":obj|null,
+            "db":"<BRAIN_DB>", "error":str|null}   ("db" echoed so the caller can assert the workspace)
 
 `result` = the model-facing string (already embeds the filter recipe so the model cites grounded
 numbers). `steps` = timeline events the server relays into the chat UI. `receipt` = the raw tool
@@ -59,11 +60,39 @@ _INTERNAL_TOKEN = os.environ.get("ATMOS_INTERNAL_TOKEN", "")
 
 def _auth_ok(request):
     """True if the request is authorized. Requires X-Atmos-Internal == ATMOS_INTERNAL_TOKEN when the
-    token is configured; if no token is set in the env, allow (the worker is bound to 127.0.0.1)."""
+    token is configured; if no token is set in the env, allow (the worker is bound to 127.0.0.1). The
+    empty-token path is only ever reached in an EXPLICIT dev env — `_enforce_internal_token()` refuses
+    to start in production when the token is missing (SEC I045), so this never fails open in prod."""
     if not _INTERNAL_TOKEN:
         return True
     supplied = request.headers.get("x-atmos-internal") or ""
     return hmac.compare_digest(str(supplied), _INTERNAL_TOKEN)
+
+
+def _enforce_internal_token():
+    """Fail CLOSED when the shared internal auth token is missing in a production context (SEC I045).
+
+    The chat server setdefaults ATMOS_INTERNAL_TOKEN to a random value and the worker inherits it via
+    {**os.environ}, so an EMPTY token only arises from a deliberate clear or a mis-spawn. Because an
+    unauthenticated worker trusts ANY loopback caller (and serves the resident workspace KG + drives the
+    embedder), it must not run wide-open in production. We keep the loopback-trust dev escape hatch, but
+    only for an EXPLICIT dev env — mirroring the fail-closed convention in security.secretbox/db_creds
+    (unknown env → treat as production)."""
+    if _INTERNAL_TOKEN:
+        return
+    try:
+        from security import secretbox
+        prod = secretbox._is_production()
+    except Exception:
+        prod = True                          # unknown → treat as production (fail closed)
+    if prod:
+        raise SystemExit(
+            "[kg_worker] REFUSING TO START: ATMOS_INTERNAL_TOKEN is empty in a production environment — "
+            "the worker would serve the resident workspace KG to any loopback process with no auth. Set "
+            "ATMOS_INTERNAL_TOKEN (the chat server sets it automatically) or ATMOS_ENV=development to opt "
+            "into the loopback-trust dev escape hatch.")
+    print("[kg_worker] WARNING: ATMOS_INTERNAL_TOKEN unset — trusting loopback (dev only, unauthenticated).",
+          flush=True)
 
 
 def _cleanup_pidfile():
@@ -437,8 +466,10 @@ def _make_app():
                 out = fn(args)
             result, steps, receipt = out[0], out[1], out[2]
             data = out[3] if len(out) > 3 else None    # optional structured table (record tools)
+            # Echo the bound db so the caller can assert it matches its want_db (belt-and-suspenders
+            # against a stale/cross-workspace worker, in addition to the 409 guard above) — SEC I001/I045.
             return {"ok": True, "result": result, "steps": steps, "receipt": receipt,
-                    "data": data, "error": None}
+                    "data": data, "db": _DB_NAME, "error": None}
         except Exception as e:                # a tool error must return cleanly, never 500 the loop
             # Log the FULL exception (which may embed the offending SQL + internal table/column names via
             # brain.arcade.ArcadeError) to the worker's SERVER-SIDE log ONLY. Never echo it in the response
@@ -453,7 +484,7 @@ def _make_app():
                               f"do not cite or invent a number.",
                     "steps": [{"kind": "graph", "title": name, "state": "err",
                                "detail": f"error: {type(e).__name__}"}],
-                    "receipt": None, "data": None, "error": type(e).__name__}
+                    "receipt": None, "data": None, "db": _DB_NAME, "error": type(e).__name__}
 
     # ── /embed — batch text → L2-normalized EmbeddingGemma vectors (same 768-d space as the KG).
     # Reused by the codebase semantic index (brain/code/index.py) so the chat server (.venv, no torch)
@@ -488,6 +519,7 @@ def _make_app():
 
 def main():
     global KG, SIG, EMBED_READY
+    _enforce_internal_token()               # SEC I045 — fail closed when unauthenticated in production
     print("[kg_worker] loading KG…", flush=True)
     KG = graph.KG()
     KG.load()

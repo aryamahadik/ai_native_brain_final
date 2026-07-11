@@ -353,23 +353,28 @@ def _shape_item(r):
 
 def get_content(item_id, target=None):
     """Fetch one item WITH its stored bytes (for view/download). Returns {name,mime,ext,file_kind,source,
-    content_ref,preview,content_b64,workspace_id,deleted} or None. Kept separate from get_item so
-    list/detail reads stay light. The read already targets the ACTIVE workspace's DB (contextvar), so a
-    cross-workspace item is invisible; `workspace_id` is surfaced for a defense-in-depth authz check at
-    the route layer (SEC-036). Legacy rows with no `workspace_id` resolve as "" (caller treats "" as
-    belonging to the active scope — backward compatible, no migration)."""
+    content_ref,preview,content_b64,workspace_id,created_by_id,deleted} or None. Kept separate from
+    get_item so list/detail reads stay light. The read already targets the ACTIVE workspace's DB
+    (contextvar), so a cross-workspace item is invisible; `workspace_id` + `created_by_id` are surfaced
+    for a defense-in-depth authz/ownership check at the route layer (SEC-036) WITHOUT a second get_item()
+    read on the download path. Legacy rows with no `workspace_id`/flat `created_by_id` resolve as "" (the
+    owner id falls back to the nested created_by.id; caller treats "" as active-scope — backward
+    compatible, no migration)."""
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_ITEMS} WHERE id = :id LIMIT 1", {"id": item_id}, target)
         if not rows:
             return None
         r = rows[0]
+        cb = r.get("created_by")
+        owner_id = r.get("created_by_id") or ((cb or {}).get("id") if isinstance(cb, dict) else "") or ""
         return {
             "id": r.get("id"), "name": r.get("name") or "file", "mime": r.get("mime") or "",
             "ext": r.get("ext") or "", "file_kind": r.get("file_kind") or "file",
             "source": r.get("source") or "", "content_ref": r.get("content_ref") or "",
             "preview": r.get("preview") or "", "content_b64": r.get("content_b64") or "",
             "workspace_id": r.get("workspace_id") or "",
+            "created_by_id": str(owner_id or ""),
             "deleted": bool(r.get("deleted")),
         }
     except Exception:
