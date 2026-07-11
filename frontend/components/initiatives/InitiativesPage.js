@@ -2480,12 +2480,15 @@ function filterSignalClusterByKind(cluster, kind) {
   if (!cluster) return cluster;
   const wantSolution = kind !== "statement";
   const src = cluster.signals || cluster.sample || [];
+  // The "Statements" tab shows every NON-solution, NON-duplicate signal — statements AND noise (yapping) —
+  // so a signal correctly classified as noise (e.g. a page whose only body is "hi") is reachable and renders
+  // its grey "Noise" badge instead of silently vanishing from both tabs.
   const filtered = src.filter((s) =>
-    wantSolution ? !!s.is_solution : s.solution_kind === "statement",
+    wantSolution ? !!s.is_solution : (!s.is_solution && s.solution_kind !== "dupe"),
   );
   const count = wantSolution
     ? (cluster.solution_count ?? filtered.length)
-    : (cluster.statement_count ?? filtered.length);
+    : (((cluster.statement_count || 0) + (cluster.noise_count || 0)) || filtered.length);
   return {
     ...cluster,
     signals: filtered,
@@ -2530,7 +2533,8 @@ function IdentifyTab({ data, onOpenCluster }) {
   const soTot =
     (relatedBucket?.solution_count || 0) + (unrelatedBucket?.solution_count || 0);
   const stTot =
-    (relatedBucket?.statement_count || 0) + (unrelatedBucket?.statement_count || 0);
+    (relatedBucket?.statement_count || 0) + (unrelatedBucket?.statement_count || 0) +
+    (relatedBucket?.noise_count || 0) + (unrelatedBucket?.noise_count || 0);
   const relatedF = filterSignalClusterByKind(relatedBucket, kind);
   const unrelatedF = filterSignalClusterByKind(unrelatedBucket, kind);
   const capTot = soTot + stTot;

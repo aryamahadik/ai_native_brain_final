@@ -111,12 +111,12 @@ export default function MasterPanel({
           if (collapsed) {
             // divide by _zoom to cancel the ambient re-zoom this fixed box inherits from `.app` (see the
             // note above _zoom's declaration) — without it the popover drifts off the panel on a MacBook.
-            setStatusPos({ left: Math.round((r.right + 12) / _zoom), bottom: Math.round((window.innerHeight - r.bottom - 4) / _zoom), width: Math.round(244 / _zoom) });
+            setStatusPos({ left: Math.round((r.right + 12) / _zoom), bottom: Math.round((window.innerHeight - r.bottom - 4) / _zoom), width: 200 });
           } else {
-            // EXPANDED: align the drop-up to the ACCOUNT ROW (= the panel width) with an 8px inset each side,
-            // so it lines up flush with the master panel instead of floating off the tiny avatar.
+            // EXPANDED: align the drop-up to the LEFT of the account row (8px inset), a compact fixed width
+            // (small + boxy, not the full panel width), clamped so it never exceeds the panel.
             const a = (acctRef.current || statusRef.current).getBoundingClientRect();
-            setStatusPos({ left: Math.round((a.left + 8) / _zoom), bottom: Math.round((window.innerHeight - a.top + 6) / _zoom), width: Math.round((a.width - 16) / _zoom) });
+            setStatusPos({ left: Math.round((a.left + 8) / _zoom), bottom: Math.round((window.innerHeight - a.top + 6) / _zoom), width: Math.min(204, Math.round((a.width - 16) / _zoom)) });
           }
         }
       }
@@ -380,9 +380,9 @@ export default function MasterPanel({
         {statusOpen && (
           // DROP-UP: a fixed-positioned menu anchored just ABOVE the avatar (statusPos computed from the
           // avatar's rect in toggleStatus) — works from the expanded rail AND the narrow collapsed rail.
-          <div className="menu" ref={menuRef} role="menu" onClick={(e) => e.stopPropagation()}
+          <div className="menu acct-menu" ref={menuRef} role="menu" onClick={(e) => e.stopPropagation()}
                style={statusPos
-                 ? { position: 'fixed', left: statusPos.left, bottom: statusPos.bottom, width: statusPos.width || 244, zIndex: 'var(--z-modal)' }
+                 ? { position: 'fixed', left: statusPos.left, bottom: statusPos.bottom, width: statusPos.width || 200, zIndex: 'var(--z-modal)' }
                  : { position: 'absolute', left: 10, right: 10, bottom: '100%', marginBottom: 6, zIndex: 'var(--z-modal)' }}>
             <div className="eyebrow" style={{ padding: '9px 11px 5px' }}>Set a status</div>
             {PRESENCE_OPTIONS.map((o) => (

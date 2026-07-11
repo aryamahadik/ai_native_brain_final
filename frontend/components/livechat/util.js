@@ -2,6 +2,7 @@
 import React from 'react';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
+import StatusDot from '@/components/StatusDot';
 import Icon from './icons';
 
 // deterministic avatar color from a string id/name
@@ -22,20 +23,50 @@ export function initials(name) {
   return n.slice(0, 2).toUpperCase();
 }
 
+// Map any presence status (rich OR coarse) → one of the 4 defined `.pres--` dot classes
+// (online|away|dnd|offline). The CSS has no .pres--idle / --in_call / --invisible, so the small
+// inline label dots that read straight off the coarse WS `presence` map (which uses `idle`) would
+// otherwise render colourless. Rich away/idle → amber `away`; dnd/in_call → red `dnd`;
+// offline/invisible/unknown → grey `offline`.
+export function presDotClass(status) {
+  const s = String(status || 'offline');
+  if (s === 'online') return 'online';
+  if (s === 'away' || s === 'idle') return 'away';
+  if (s === 'dnd' || s === 'in_call') return 'dnd';
+  return 'offline';
+}
+
 // Real user avatar — the same DiceBear character avatars the rest of the workspace uses
 // (lib/avatars). `avatar` is the user's avatar id (a1…a100); falls back to a deterministic
 // seed-derived one so every user always has a real avatar. `group` renders a group glyph; `src`
-// renders an explicit image. Overlays a presence dot.
-export function Avatar({ name, id, avatar, src, seed, size = 40, status, group }) {
+// renders an explicit image.
+//
+// Presence dot: pass `userId` (a real workspace user id) to overlay that user's LIVE status —
+// reusing the app-wide presence store via StatusDot/usePresenceStatus, the SAME state the
+// MasterPanel / Team / profile card use (and which the Live-chat WS keeps fresh via
+// applyRealtimeStatus). `status` forces a fixed one. The badge is rendered as a SIBLING of the
+// `.avatar` box (which is overflow:hidden) inside a positioned wrapper, so the corner dot isn't
+// clipped. Groups/channels get no dot.
+export function Avatar({ name, id, avatar, src, seed, size = 40, status, userId, group, dotRing }) {
   const bg = colorFor(id || name);
-  return (
+  const inner = (
     <div className="avatar" style={{ position: 'relative', width: size, height: size, background: (src || !group) ? 'transparent' : bg, fontSize: Math.round(size * 0.4), border: 'none', borderRadius: '50%' }}>
       {src ? <img className="avatar__img" src={src} alt={name || ''} />
         : group
           ? <svg width={Math.round(size * 0.56)} height={Math.round(size * 0.56)} viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19c0-3 2.5-5.5 5.5-5.5" /><path d="M16 5.4a3.3 3.3 0 0 1 0 6.4M16.5 13.6c2.2.5 3.9 2.4 3.9 5.4" /></svg>
           : <RealAvatar id={avatar} seed={seed || name || id || 'user'} size={size} rounded={false} title={name} style={{ borderRadius: '50%' }} />}
-      {status ? <span className={`lc-row__pres pres pres--${status}`} /> : null}
     </div>
+  );
+  if (group || !(userId || status)) return inner;
+  // Give the wrapper the avatar's EXACT definite box (width/height + flex:none) — like the bare
+  // `.avatar` it replaces — so a flex parent (e.g. the message gutter, align-items:stretch) can't
+  // stretch it tall. An auto-height wrapper WOULD stretch, pushing StatusDot's `bottom:6%` far below
+  // the avatar. A definite size keeps the parent's own alignment (centered rows stay centered).
+  return (
+    <span className="lc-av" style={{ position: 'relative', display: 'inline-flex', flex: 'none', width: size, height: size, lineHeight: 0, verticalAlign: 'middle' }}>
+      {inner}
+      <StatusDot userId={userId} status={status} size={Math.max(8, Math.round(size * 0.32))} ring={dotRing} />
+    </span>
   );
 }
 
@@ -65,7 +96,7 @@ export function ChannelTile({ channel, size = 30 }) {
 }
 
 export function PresenceDot({ status }) {
-  return <span className={`pres pres--${status || 'offline'}`} style={{ position: 'static', border: 'none', display: 'inline-block', width: 10, height: 10 }} />;
+  return <span className={`pres pres--${presDotClass(status)}`} style={{ position: 'static', border: 'none', display: 'inline-block', width: 10, height: 10 }} />;
 }
 
 // ── time helpers ──

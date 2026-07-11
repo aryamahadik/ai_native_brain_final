@@ -85,7 +85,7 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
               <div className="lc-picklist">
                 {roster.filter((u) => u.id !== me).map((u) => (
                   <div className={`lc-pick-row${members.has(u.id) ? ' is-on' : ''}`} key={u.id} onClick={() => toggle(u.id)}>
-                    <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
+                    <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
                     <span className="lc-pick-row__nm">{u.name}</span>
                     {members.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
                   </div>
@@ -138,7 +138,7 @@ export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCre
           <div className="lc-picklist" style={{ maxHeight: 260 }}>
             {list.map((u) => (
               <div className={`lc-pick-row${picked.has(u.id) ? ' is-on' : ''}`} key={u.id} onClick={() => toggle(u.id)}>
-                <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} />
+                <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} />
                 <span className="lc-pick-row__nm">{u.name}</span>
                 {picked.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
               </div>
@@ -190,7 +190,7 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
           <div className="col" style={{ maxHeight: 200, overflowY: 'auto' }}>
             {roster.filter((u) => u.id !== me).map((u) => (
               <div className="row gap2" style={{ padding: '5px 0', cursor: 'pointer' }} key={u.id} onClick={() => tgP(u.id)}>
-                <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
+                <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
                 <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{u.name}</span>
                 <span className="faint">{people.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
               </div>

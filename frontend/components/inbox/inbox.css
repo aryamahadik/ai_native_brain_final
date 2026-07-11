@@ -53,18 +53,21 @@
 .nxi__body{ flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
 .nxi__top{ display:flex; align-items:center; gap:7px; min-width:0; min-height:22px; }
 .nxi__dot{ width:7px; height:7px; border-radius:50%; background:var(--accent); flex:none; }
-.nxi__title{ flex:1; min-width:0; font-size:var(--t-sm); font-weight:500; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.nxi--unread .nxi__title{ font-weight:650; color:var(--text-strong); }
-.nxi__when{ flex:none; font-family:var(--mono); font-size:9px; color:var(--text-3); }
-.nxi__preview{ font-size:var(--t-xs); color:var(--text-2); line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; }
+/* Card text hierarchy — bumped one notch darker than before so text isn't washed out.
+   Title → strong · preview → --text · from/tag → --text-2 · when → --text-2 */
+.nxi__title{ flex:1; min-width:0; font-size:var(--t-sm); font-weight:550; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nxi--unread .nxi__title{ font-weight:700; color:var(--text-strong); }
+.nxi__when{ flex:none; font-family:var(--mono); font-size:9.5px; color:var(--text-2); }
+.nxi__preview{ font-size:var(--t-xs); color:var(--text); line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; }
+.nxi--unread .nxi__preview{ color:var(--text-strong); }
 .nxi__meta{ display:flex; align-items:center; gap:7px; min-width:0; margin-top:2px; }
-.nxi__tag{ font-family:var(--mono); font-size:8.5px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; padding:1.5px 6px; border-radius:var(--r-pill); background:var(--fill-2); color:var(--text-2); flex:none; }
+.nxi__tag{ font-family:var(--mono); font-size:8.5px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; padding:1.5px 6px; border-radius:var(--r-pill); background:var(--fill-2); color:var(--text); flex:none; }
 .nxi__tag--accent{ background:var(--accent-weak); color:var(--accent); }
 .nxi__tag--warn{ background:var(--warn-weak); color:var(--warn); }
 .nxi__tag--success{ background:var(--success-weak); color:var(--success); }
 .nxi__tag--danger{ background:var(--danger-weak); color:var(--danger); }
-.nxi__from{ font-size:var(--t-2xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.nxi__init{ display:inline-flex; align-items:center; gap:3px; font-size:var(--t-2xs); color:var(--text-3); background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r-pill); padding:1px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.nxi__from{ font-size:var(--t-2xs); color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nxi__init{ display:inline-flex; align-items:center; gap:3px; font-size:var(--t-2xs); color:var(--text); background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r-pill); padding:1px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 
 /* hover quick actions replace the timestamp (email-client style) */
 .nxi__quick{ display:none; align-items:center; gap:2px; flex:none; }

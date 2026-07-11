@@ -55,12 +55,7 @@ export default function MessageItem({
   }
 
   return (
-    <div className={`lc__msg${grouped ? ' lc__msg--grouped' : ''}${mentionsMe ? ' lc__msg--mention' : ''}`} data-i={msg.id}>
-      {/* reply reference */}
-      {msg.reply_to && !grouped && (
-        <ReplyRef preview={replyPreview} onJump={() => onJumpTo && onJumpTo(msg.reply_to)} />
-      )}
-
+    <div className={`lc__msg${grouped ? ' lc__msg--grouped' : ''}${mentionsMe ? ' lc__msg--mention' : ''}${mine ? ' lc__msg--mine' : ''}`} data-i={msg.id}>
       {/* hover toolbar */}
       <div className="lc__actions">
         {QUICK_REACTIONS.slice(0, 3).map((e) => (
@@ -84,13 +79,19 @@ export default function MessageItem({
         <div className="lc__gutter"><span className="lc__gtime">{fmtTime(msg.created_at)}</span></div>
       ) : (
         <div className="lc__gutter person-row" onClick={() => onOpenProfile && onOpenProfile(msg.author_id)} style={{ cursor: 'pointer' }}>
-          <Avatar name={msg.author_name} id={msg.author_id}
+          <Avatar name={msg.author_name} id={msg.author_id} userId={msg.author_id}
             avatar={(rosterMap[msg.author_id] || {}).avatar || msg.author_avatar}
             seed={(rosterMap[msg.author_id] || {}).email || msg.author_name} size={40} />
         </div>
       )}
 
       <div className="grow" style={{ minWidth: 0 }}>
+        {/* reply reference — lives INSIDE the content column so it stacks ABOVE the bubble and
+            inherits the row's side alignment (right for --mine via align-items:flex-end, left for
+            theirs). As a flex sibling of the gutter it landed inline beside the message. */}
+        {msg.reply_to && !grouped && (
+          <ReplyRef preview={replyPreview} onJump={() => onJumpTo && onJumpTo(msg.reply_to)} />
+        )}
         {!grouped && (
           <div className="lc__mwho">
             <span className="lc__mname person-row" style={{ color: colorFor(msg.author_id || msg.author_name), cursor: 'pointer' }}
@@ -202,15 +203,15 @@ function stickerChar(id) {
 function ReplyRef({ preview, onJump }) {
   const p = preview || {};
   return (
-    <div className="row gap1" style={{ paddingLeft: 38, marginBottom: 2, fontSize: 'var(--t-xs)', color: 'var(--text-3)', cursor: 'pointer' }}
+    <div className="row gap1 lc__rr" style={{ marginBottom: 3, maxWidth: 'min(560px, 76%)', fontSize: 'var(--t-xs)', color: 'var(--text-3)', cursor: 'pointer' }}
       onClick={onJump} title="Jump to the replied message" role="button" tabIndex={0}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump && onJump(); } }}>
-      <Icon name="reply" size={13} style={{ transform: 'scaleX(-1)' }} />
+      <Icon name="reply" size={13} style={{ transform: 'scaleX(-1)', flex: 'none' }} />
       {p.author ? (
-        <span><Avatar name={p.author} id={p.authorId} avatar={p.avatar} seed={p.author} size={16} /></span>
+        <span style={{ flex: 'none', lineHeight: 0 }}><Avatar name={p.author} id={p.authorId} avatar={p.avatar} seed={p.author} size={16} /></span>
       ) : null}
-      {p.author ? <span className="strong" style={{ fontSize: 'var(--t-xs)' }}>{p.author}</span> : null}
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.text || (p.missing ? 'Original message' : 'Replying to a message')}</span>
+      {p.author ? <span className="strong" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{p.author}</span> : null}
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{p.text || (p.missing ? 'Original message' : 'Replying to a message')}</span>
     </div>
   );
 }

@@ -724,31 +724,63 @@ function Trace({ steps = [], live, liveLabel = 'Thinking…', ms, tag = '', keep
 // need (e.g. MiniMax M3 · 1M for a huge context). `models` = server meta with per-model context.
 function ModelPicker({ model, onChange, disabled, models, thinking = null, effort = null, onThinkingChange, onEffortChange }) {
   const [open, setOpen] = useState(false);
-  const [fly, setFly] = useState(null);             // open right-flyout submenu: 'effort' | 'models' | null
-  const [flyLeft, setFlyLeft] = useState(false);    // flip the flyout to the LEFT if it would overflow
-  const [flyShift, setFlyShift] = useState(0);      // pull the flyout UP if it would clip the bottom
-  const ref = useRef(null);
-  const flyRef = useRef(null);
+  const [fly, setFly] = useState(null);             // 'effort' expanded inside the menu, or null
+  const ref = useRef(null);                          // wrapper around the trigger (for outside-click)
+  const triggerRef = useRef(null);                   // the button — anchor for fixed positioning
+  const menuRef = useRef(null);                      // the menu — for measuring after mount
+  // Fixed-position anchoring so the menu can NEVER overflow the viewport. Recomputed on open
+  // and whenever the "Thinking effort" expansion changes the natural height.
+  const [pos, setPos] = useState(null);              // { left, width, maxHeight, top | bottom }
   useEffect(() => {
     if (!open) return undefined;
-    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) { setOpen(false); setFly(null); } };
+    const onDoc = (e) => {
+      if (ref.current && ref.current.contains(e.target)) return;
+      if (menuRef.current && menuRef.current.contains(e.target)) return;
+      setOpen(false); setFly(null);
+    };
+    const onEsc = (e) => { if (e.key === 'Escape') { setOpen(false); setFly(null); } };
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onEsc);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onEsc); };
   }, [open]);
-  // open the flyout to the RIGHT by default; flip it LEFT only if the right side would clip the viewport
+  // The menu is PORTALED to document.body (outside the `.app` CSS-zoom container), so
+  // getBoundingClientRect's visual/screen coordinates map 1:1 onto position:fixed — no
+  // double-zoom. Anchor the menu's RIGHT edge to the trigger's right edge (it sits directly
+  // under/over the button), then hard-clamp inside the viewport in BOTH axes.
   useEffect(() => {
-    if (!fly || !flyRef.current) { setFlyLeft(false); setFlyShift(0); return; }
-    const r = flyRef.current.getBoundingClientRect();
-    setFlyLeft(r.right > window.innerWidth - 8);
-    const over = r.bottom - (window.innerHeight - 8);
-    setFlyShift(over > 0 ? -Math.ceil(over) : 0);
-  }, [fly]);
+    if (!open) return undefined;
+    const place = () => {
+      const t = triggerRef.current; if (!t) return;
+      const r = t.getBoundingClientRect();
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const margin = 12, gap = 8;
+      const width = Math.min(300, vw - 2 * margin);
+      let left = Math.round(r.right - width);              // right-align to the trigger
+      if (left + width > vw - margin) left = vw - width - margin;
+      if (left < margin) left = margin;
+      const spaceAbove = r.top - margin;
+      const spaceBelow = vh - r.bottom - margin;
+      const openUp = spaceAbove >= spaceBelow;             // whichever side has more room
+      const maxHeight = Math.max(200, (openUp ? spaceAbove : spaceBelow) - gap);
+      const p = { left, width, maxHeight };
+      if (openUp) p.bottom = vh - r.top + gap; else p.top = r.bottom + gap;
+      setPos(p);
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [open, fly]);
   const ctxOf = (id) => (models || []).find((x) => x.id === id)?.context;
   const cur = CHAT_MODELS.find((m) => m.id === model) || CHAT_MODELS[0];
   const primaryModels = CHAT_MODELS.filter((m) => m.primary);
   const moreModels = CHAT_MODELS.filter((m) => !m.primary);
-  // ALL models in ONE list (GPT-style) — primary first, then the rest; no "More models" side-flyout.
-  const allModels = [...primaryModels, ...moreModels];
+  // Claude Code / GPT Codex pattern: FEATURED models shown by default, then a collapsible
+  // "More models" section reveals the rest. Auto-expand if the currently-picked model is in the
+  // "more" group so the user always sees what's selected without hunting for it.
+  const curIsMore = moreModels.some((m) => m.id === model);
+  const [showMore, setShowMore] = useState(curIsMore);
+  useEffect(() => { if (curIsMore) setShowMore(true); }, [curIsMore, model]);
   // THINKING capability for the selected model (from server meta) → which controls to show + the
   // EFFECTIVE state (the user's choice, or the model's default when un-set/null).
   const caps = (models || []).find((x) => x.id === model)?.thinking
@@ -782,24 +814,48 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
       </button>
     );
   };
-  // NOTE: .composer__model is STATIC on purpose — so the model menu anchors to .composer__box (opens
-  // ABOVE the whole bar), not to this small trigger wrapper (which put the menu ON TOP of the bar).
+  // The menu is rendered with position:fixed anchored to the trigger via getBoundingClientRect,
+  // so it CANNOT escape the viewport regardless of where the composer sits on screen.
   return (
     <div className="composer__model" ref={ref} style={{ position: 'static' }}>
-      {/* ONE unified trigger box: model name · subtle divider · thinking state · chevron — no separate
-          bordered chip (that read as two overlapping boxes with too many borders). */}
-      <button type="button" className="cw-mdl-trigger" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
+      <button ref={triggerRef} type="button" className="cw-mdl-trigger" onClick={() => { if (!disabled) { setFly(null); setOpen((o) => !o); } }} disabled={disabled} title="Switch model">
         <span className="cw-mdl-cur">{cur.label}</span>
         <span className="cw-mdl-tsep" aria-hidden="true" />
-        {/* the model's THINKING state (level / on / off / always) — dynamic per model, plain mono text. */}
         <span className="cw-mdl-think mono">{chipLabel}</span>
         <Icon name="chevDown" size={12} />
       </button>
-      {open && (
-        <div className="menu cw-mdl-menu" role="listbox" style={{ position: 'absolute', bottom: '100%', left: 0, right: 0, marginBottom: 6, zIndex: 40 }}>
-          {/* ALL models in ONE scrollable list (GPT-style) — no primary/more split, no side flyout. */}
+      {open && pos && createPortal(
+        <div ref={menuRef} className="menu cw-mdl-menu" role="listbox" style={{
+          position: 'fixed', left: pos.left, width: pos.width,
+          maxHeight: pos.maxHeight,
+          ...(pos.top != null ? { top: pos.top } : { bottom: pos.bottom }),
+          zIndex: 400,
+        }}>
+          {/* Featured models shown by default; "More models" collapses the deeper ones (Claude/GPT pattern). */}
           <div className="cw-mdl-list">
-            {allModels.map(renderModelItem)}
+            {primaryModels.length > 0 && moreModels.length > 0 && (
+              <div className="cw-mdl-section">Featured</div>
+            )}
+            {primaryModels.map(renderModelItem)}
+            {moreModels.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="cw-mdl-more"
+                  aria-expanded={showMore}
+                  onClick={() => setShowMore((v) => !v)}
+                >
+                  <Icon name={showMore ? 'chevDown' : 'chevRight'} size={13} />
+                  <span>More models</span>
+                  <span className="cw-mdl-more-count">{moreModels.length}</span>
+                </button>
+                {showMore && (
+                  <div className="cw-mdl-more-list">
+                    {moreModels.map(renderModelItem)}
+                  </div>
+                )}
+              </>
+            )}
           </div>
           <div className="cw-mdl-foot">
           {/* THINKING — dynamic per the SELECTED model's real capability (from server meta):
@@ -862,7 +918,8 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
             </div>
           )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -1236,14 +1293,48 @@ function ElicitCard({ elicit, busy, spent, onChoose }) {
 // display face. The name comes from the signed-in user (passed as the userName prop); this
 // constant is only the fallback when it's unavailable.
 const USER_NAME = 'there';
-// Starter-prompt chips (Claude-style) — click to prefill the composer with a representative query.
-const CHIP_ICON = { investigate: 'target', lookup: 'search', summarize: 'file', web: 'globe' };
+// Starter-prompt cards (Jollo-style pastel) — four workspace overview prompts, each with
+// its own real icon. Click AUTO-SENDS with the right lane so the model retrieves the answer.
 const STARTERS = [
-  { label: 'Investigate', tag: 'Root cause', icon: 'investigate', desc: 'Trace why a metric moved across the knowledge graph.', prompt: 'Why are checkouts dropping?' },
-  { label: 'Look up data', tag: 'Retrieve', icon: 'lookup', desc: 'Pull an exact count or slice from connected tools.', prompt: 'How many open Jira tickets are there?' },
-  { label: 'Summarize', tag: 'Synthesize', icon: 'summarize', desc: 'Brief yourself on what changed in your data recently.', prompt: 'Summarize what changed in my data recently.' },
-  { label: 'Web search', tag: 'External', icon: 'web', desc: 'Bring live facts from the web into the workspace.', prompt: 'Search the web for ' },
+  { label: 'Ongoing initiatives',      icon: 'rocket',   tone: 'sage',
+    desc: 'See what your team is actively working on right now.',
+    prompt: 'What are the ongoing initiatives in this workspace?', lane: 'lookup' },
+  { label: 'Connected integrations',   icon: 'plug',     tone: 'mint',
+    desc: 'Check which tools are hooked up and syncing.',
+    prompt: 'How many integrations are currently connected, and which ones?', lane: 'lookup' },
+  { label: 'Latest reports',           icon: 'chart',    tone: 'cream',
+    desc: 'Skim the newest reports across your initiatives.',
+    prompt: 'What are the latest reports?', lane: 'lookup' },
+  { label: 'Summarize',                icon: 'file',     tone: 'blush',
+    desc: 'Brief yourself on what changed in your data recently.',
+    prompt: 'Summarize what changed in my data recently.', lane: 'lookup' },
 ];
+const firstName = (s) => String(s || '').trim().split(/\s+/)[0] || '';
+
+// Hero heading — rotates every hour among a friendly pool that mixes time-of-day
+// greetings with open-ended prompts. Deterministic per hour (no reshuffle while the
+// user watches), and time-appropriate (a "Good morning" line never fires at 8pm).
+const HERO_LINES_MORNING = [
+  "Good morning, {name}",
+  "What's on your mind, {name}?",
+  "Ready to dive in, {name}?",
+];
+const HERO_LINES_AFTERNOON = [
+  "Good afternoon, {name}",
+  "What's on your mind, {name}?",
+  "How can I help, {name}?",
+];
+const HERO_LINES_EVENING = [
+  "Good evening, {name}",
+  "What's on your mind, {name}?",
+  "Let's finish strong, {name}",
+];
+function heroLine(name) {
+  const h = new Date().getHours();
+  const bank = h < 12 ? HERO_LINES_MORNING : h < 18 ? HERO_LINES_AFTERNOON : HERO_LINES_EVENING;
+  const pick = bank[h % bank.length];
+  return pick.replace('{name}', name || USER_NAME);
+}
 
 // Claude-style file attachment CARD — filename + a coloured file-type badge (JSON · PDF · DOCX · …).
 // Used both in the composer (with a remove ×, live extracting/ready/error state) and on a sent user
@@ -1298,9 +1389,9 @@ function slashMatches(draft) {
 }
 function SlashMenu({ items, active, onPick }) {
   return (
-    <div className="menu" role="listbox"
-      style={{ position: 'absolute', bottom: '100%', left: 0, marginBottom: 6, minWidth: 300, zIndex: 40 }}>
-      <div className="eyebrow" style={{ padding: '8px 10px 4px' }}>Commands</div>
+    <div className="menu cw-slash" role="listbox"
+      style={{ position: 'absolute', bottom: '100%', left: 0, marginBottom: 6, minWidth: 280, zIndex: 40 }}>
+      <div className="eyebrow" style={{ padding: '7px 10px 3px' }}>Commands</div>
       {items.map((c, i) => (
         <button type="button" key={c.cmd} role="option" aria-selected={i === active}
           className={`menu__item${i === active ? ' menu__item--on' : ''}`} onMouseDown={(e) => { e.preventDefault(); onPick(c); }}
@@ -1962,38 +2053,29 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
       </div>
 
       {home ? (
-        <div className="chat__scroll chat__scroll--home" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div className="chat__col" style={{ width: '100%' }}>
-            <div style={{ marginBottom: 18 }}>
-              <h1 className="h1" suppressHydrationWarning>
-                {greeting}, <span className="strong">{userName || USER_NAME}</span>
-              </h1>
-            </div>
+        <div className="chat__scroll chat__scroll--home chat__hero-scroll">
+          <div className="chat__hero">
+            <h1 className="chat__hero-h1" suppressHydrationWarning>
+              {heroLine(firstName(userName))}
+            </h1>
             {composerEl}
-            {/* capability CARDS — a premium, intentional grid (icon tile · label · mono tag · description)
-                built from STARTERS. They slide+fade away while typing and animate back when cleared;
-                hidden ones are non-interactive. Click prefills the composer. */}
-            <div style={{ marginTop: 28, opacity: (draft.trim() || sent) ? 0 : 1, transition: 'opacity var(--d1)' }} aria-hidden={!!(draft.trim() || sent)}>
-              <div className="eyebrow" style={{ marginBottom: 10 }}>Start with</div>
-              <div className="suggest">
-                {STARTERS.map((s, i) => (
-                  <button key={s.label} type="button" className="suggest__card" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, textAlign: 'left' }}
-                    tabIndex={draft.trim() ? -1 : 0}
-                    onClick={() => { setDraft(s.prompt); taRef.current?.focus(); }}>
-                    <span style={{ flex: 'none', color: 'var(--text-3)' }} aria-hidden="true">
-                      <Icon name={CHIP_ICON[s.icon] || 'ai'} size={17} />
-                    </span>
-                    <span className="col gap1" style={{ flex: 1, minWidth: 0 }}>
-                      <span className="row gap2" style={{ alignItems: 'baseline' }}>
-                        <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{s.label}</span>
-                        <span className="chip chip--mono">{s.tag}</span>
-                      </span>
-                      <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{s.desc}</span>
-                    </span>
-                    <Icon name="arrowR" size={16} style={{ flex: 'none', color: 'var(--text-3)' }} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
+            {/* Workspace-overview recommendation cards — click AUTO-SENDS the preset. */}
+            <div className="chat__hero-cards" style={{ opacity: (draft.trim() || sent) ? 0 : 1, transition: 'opacity var(--d1)' }} aria-hidden={!!(draft.trim() || sent)}>
+              {STARTERS.map((s) => (
+                <button key={s.label} type="button"
+                  className={`chat__hero-card chat__hero-card--${s.tone}`}
+                  tabIndex={draft.trim() ? -1 : 0}
+                  onClick={() => {
+                    onSend(s.prompt, false, [], null, s.lane || null);
+                    setSent(true); setDraft(''); setFiles([]); setCmdChip(null);
+                  }}>
+                  <span className="chat__hero-card-ico" aria-hidden="true">
+                    <Icon name={s.icon} size={16} />
+                  </span>
+                  <span className="chat__hero-card-title">{s.label}</span>
+                  <span className="chat__hero-card-desc">{s.desc}</span>
+                </button>
+              ))}
             </div>
           </div>
         </div>

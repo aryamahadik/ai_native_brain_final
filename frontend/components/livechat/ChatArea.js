@@ -2,7 +2,7 @@
 import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import MessageItem from './MessageItem';
 import Composer from './Composer';
-import { groupMessages, dayKey, fmtDayDivider, fmtShort, Avatar, ChannelTile, roomPeerId } from './util';
+import { groupMessages, dayKey, fmtDayDivider, fmtShort, Avatar, ChannelTile, roomPeerId, presDotClass } from './util';
 import { searchMessages } from '@/lib/livechatApi';
 import Icon from './icons';
 import { IconButton } from '@/components/atmos-ui';
@@ -143,7 +143,7 @@ export default function ChatArea({
     ? <span className="status none" style={{ fontSize: 'var(--t-xs)' }}><span className="pres pres--online" />{onlineCount} online</span>
     : isGroup
       ? <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{members.length} people</span>
-      : <span className="status none" style={{ fontSize: 'var(--t-xs)' }}><span className={`pres pres--${peerStatus}`} />{peerStatus === 'dnd' ? 'do not disturb' : peerStatus}</span>;
+      : <span className="status none" style={{ fontSize: 'var(--t-xs)' }}><span className={`pres pres--${presDotClass(peerStatus)}`} />{peerStatus === 'dnd' ? 'do not disturb' : peerStatus}</span>;
 
   const createdLabel = fmtShort((isDM ? view.room.created_at : view.channel && view.channel.created_at) || '');
 
@@ -151,7 +151,7 @@ export default function ChatArea({
     <div className="lc__main">
       <div className="lc__head">
         {isDM
-          ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} avatar={pu.avatar} seed={pu.email || title} size={26} group={isGroup} />; })()
+          ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} userId={isGroup ? undefined : peer} avatar={pu.avatar} seed={pu.email || title} size={26} group={isGroup} />; })()
           : <ChannelTile channel={view.channel} size={26} />}
         <button className="lc__title" title={railOpen ? 'Hide details' : 'Show details'} onClick={onToggleRail}>
           <span>{title}</span>
@@ -195,7 +195,7 @@ export default function ChatArea({
         {!hasMore && !searching && (
           <div className="lc__intro">
             {isDM
-              ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} avatar={pu.avatar} seed={pu.email || title} size={44} group={isGroup} />; })()
+              ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} userId={isGroup ? undefined : peer} avatar={pu.avatar} seed={pu.email || title} size={44} group={isGroup} />; })()
               : <ChannelTile channel={view.channel} size={44} />}
             <h3 className="lc__intro-t">{isDM ? title : `# ${title}`}</h3>
             <p className="lc__intro-p">{isDM

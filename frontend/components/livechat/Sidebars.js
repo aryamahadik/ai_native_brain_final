@@ -1,13 +1,14 @@
 'use client';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Avatar, roomTitle, roomPeerId, fmtShort, ChannelTile } from './util';
 import { confirmDialog } from '@/lib/notify';
 import Icon from './icons';
 import { IconButton, Badge } from '@/components/atmos-ui';
 
-/* Slack-style nav: one list — Channels (grouped by category) then Direct messages.
-   Every row carries the photo/hash tile or avatar+presence, the last-message
-   preview ("Who: text"), a compact timestamp and the unread badge. */
+/* Inbox-style nav — matches the Front reference (image 1): tab bar at the top
+   (All / Channels / Direct), a search field, and one uniform list of contact-card rows
+   (avatar 36 · name+time · preview · unread badge). The channels+DMs+groups data model
+   is unchanged; only the visual grouping shifts to the inbox pattern. */
 
 function previewLine(p, rosterMap, isChannel) {
   if (!p) return 'No messages yet';
@@ -15,13 +16,19 @@ function previewLine(p, rosterMap, isChannel) {
   return who + (p.text || 'No messages yet');
 }
 
+const TABS = [
+  { id: 'all',     label: 'All' },
+  { id: 'channels', label: 'Channels' },
+  { id: 'direct',  label: 'Direct' },
+];
+
 export default function ChatNav({
   workspaceName, categories, channels, rooms, previews = {}, unread, presence, rosterMap, me,
   activeKey, isAdmin, onSelectChannel, onSelectRoom, onNewConversation, onCreateChannel, onDeleteChannel,
 }) {
-  const [collapsed, setCollapsed] = useState(() => new Set());
-  const toggle = (id) => setCollapsed((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const [menuFor, setMenuFor] = useState(null); // channel id whose ⋯ menu is open
+  const [tab, setTab] = useState('all');
+  const [q, setQ] = useState('');
+  const [menuFor, setMenuFor] = useState(null);
   useEffect(() => {
     if (menuFor == null) return;
     const away = () => setMenuFor(null);
@@ -38,7 +45,7 @@ export default function ChatNav({
     return (
       <div key={c.id} className={`lc-row${isActive ? ' lc-row--active' : ''}${hasUnread ? ' lc-row--unread' : ''}`}
         onClick={() => onSelectChannel(c)}>
-        <span className="lc-row__av"><ChannelTile channel={c} /></span>
+        <span className="lc-row__av"><ChannelTile channel={c} size={36} /></span>
         <span className="lc-row__main">
           <span className="lc-row__top">
             <span className="lc-row__name">{c.name}</span>
@@ -78,14 +85,13 @@ export default function ChatNav({
     const title = roomTitle(r, rosterMap, me);
     const peer = roomPeerId(r, me);
     const peerU = peer ? (rosterMap[peer] || {}) : {};
-    const status = peer ? (presence[peer] || 'offline') : null;
     const p = previews[key];
     return (
       <div key={r.id} className={`lc-row${isActive ? ' lc-row--active' : ''}${hasUnread ? ' lc-row--unread' : ''}`}
         onClick={() => onSelectRoom(r)}>
         <span className="lc-row__av">
-          <Avatar name={title} id={r.id} avatar={peerU.avatar} seed={peerU.email || title} size={30}
-            status={r.kind === 'dm' ? status : undefined} group={r.kind === 'group'} />
+          <Avatar name={title} id={r.id} avatar={peerU.avatar} seed={peerU.email || title} size={36}
+            userId={r.kind === 'dm' ? peer : undefined} group={r.kind === 'group'} />
         </span>
         <span className="lc-row__main">
           <span className="lc-row__top">
@@ -99,56 +105,88 @@ export default function ChatNav({
     );
   };
 
-  const uncategorized = channels.filter((c) => !c.category_id || !categories.find((k) => k.id === c.category_id));
-  const byCat = (cid) => channels.filter((c) => c.category_id === cid);
-
   // people you haven't started a conversation with yet
   const roomPeerIds = new Set();
   (rooms || []).forEach((r) => { if (r.kind === 'dm') { const p = roomPeerId(r, me); if (p) roomPeerIds.add(p); } });
   const fresh = Object.values(rosterMap).filter((x) => x.id && x.id !== me && !roomPeerIds.has(x.id));
 
+  // ── build a unified item list sorted by activity, filtered by tab + query ────
+  const items = useMemo(() => {
+    const ql = q.trim().toLowerCase();
+    const matchesQ = (name) => !ql || String(name || '').toLowerCase().includes(ql);
+    const sortKey = (m) => new Date(m || 0).getTime() || 0;
+    const list = [];
+    if (tab === 'all' || tab === 'channels') {
+      channels.forEach((c) => {
+        if (!matchesQ(c.name)) return;
+        const p = previews[`channel:${c.id}`];
+        list.push({ kind: 'channel', row: c, ts: sortKey(p ? p.created_at : c.last_message_at) });
+      });
+    }
+    if (tab === 'all' || tab === 'direct') {
+      (rooms || []).forEach((r) => {
+        const title = roomTitle(r, rosterMap, me);
+        if (!matchesQ(title)) return;
+        const p = previews[`room:${r.id}`];
+        list.push({ kind: 'room', row: r, ts: sortKey(p ? p.created_at : r.last_message_at) });
+      });
+    }
+    return list.sort((a, b) => b.ts - a.ts);
+  }, [tab, q, channels, rooms, previews, rosterMap, me]);
+
+  const totalUnread = Object.values(unread || {}).reduce((s, x) => s + (x?.unread || 0), 0);
+
   return (
-    <div className="subnav subnav--lc" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="subnav__head">
-        <div className="subnav__title">
-          <span className="subnav__sub">{(workspaceName || 'Team').toUpperCase()}</span>
-          <span className="subnav__t">Live chat</span>
+    <div className="subnav subnav--lc lc-inbox" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div className="lc-inbox__head">
+        <div className="lc-inbox__title-row">
+          <div className="lc-inbox__title">
+            <span className="lc-inbox__eyebrow">{(workspaceName || 'Team').toUpperCase()}</span>
+            <span className="lc-inbox__t">Your Inbox</span>
+          </div>
+          <div className="row gap1">
+            {isAdmin && <IconButton variant="ghost" size="sm" title="New channel" icon={<Icon name="hashplus" size={15} />} onClick={() => onCreateChannel()} />}
+            <IconButton variant="ghost" size="sm" title="New message" icon={<Icon name="compose" size={15} />} onClick={onNewConversation} />
+          </div>
         </div>
-        <div className="row gap1">
-          {isAdmin && <IconButton variant="ghost" size="sm" title="New channel" icon={<Icon name="hashplus" size={16} />} onClick={() => onCreateChannel()} />}
-          <IconButton variant="ghost" size="sm" title="New message" icon={<Icon name="compose" size={16} />} onClick={onNewConversation} />
+        <div className="lc-inbox__tabs" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.id} role="tab" type="button"
+              aria-selected={tab === t.id}
+              className={`lc-inbox__tab${tab === t.id ? ' lc-inbox__tab--on' : ''}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+              {t.id === 'all' && totalUnread > 0 && <span className="lc-inbox__tabcount">{totalUnread > 99 ? '99+' : totalUnread}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="lc-inbox__search">
+          <Icon name="search" size={14} />
+          <input
+            type="search" placeholder="Search"
+            value={q} onChange={(e) => setQ(e.target.value)}
+            aria-label="Search inbox"
+          />
         </div>
       </div>
-      <div className="subnav__body">
-        <div className="subnav__group">Channels</div>
-        {uncategorized.map(ChannelRow)}
-        {categories.map((cat) => {
-          const list = byCat(cat.id);
-          if (!list.length) return null;
-          const isCol = collapsed.has(cat.id);
-          return (
-            <div key={cat.id}>
-              <div className="subnav__group" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }} onClick={() => toggle(cat.id)}>
-                <Icon name="chevron" size={11} style={{ transform: isCol ? 'rotate(-90deg)' : 'none' }} />
-                {cat.name}
-              </div>
-              {(isCol ? list.filter((c) => (unread[`channel:${c.id}`] || {}).unread > 0 || activeKey === `channel:${c.id}`) : list).map(ChannelRow)}
-            </div>
-          );
-        })}
-        {!channels.length && <div className="faint" style={{ padding: '4px 16px', fontSize: 'var(--t-xs)' }}>No channels yet{isAdmin ? ' — create one with the # button above.' : '.'}</div>}
 
-        <div className="subnav__group">Direct messages</div>
-        {(rooms || []).map(RoomRow)}
-        {!rooms.length && <div className="faint" style={{ padding: '4px 16px', fontSize: 'var(--t-xs)' }}>No conversations yet — message a teammate below.</div>}
+      <div className="lc-inbox__body">
+        {items.length === 0 && (
+          <div className="lc-inbox__empty">
+            {q ? `No matches for "${q}".` : tab === 'channels' ? 'No channels yet.' : 'No conversations yet.'}
+          </div>
+        )}
+        {items.map(({ kind, row }) => kind === 'channel' ? ChannelRow(row) : RoomRow(row))}
 
-        {fresh.length > 0 && (
+        {tab !== 'channels' && fresh.length > 0 && !q && (
           <>
-            <div className="subnav__group">Teammates</div>
+            <div className="lc-inbox__group">Teammates</div>
             {fresh.map((u) => (
               <div key={u.id} className="lc-row" onClick={() => onSelectRoom({ _peer: u.id })}>
                 <span className="lc-row__av">
-                  <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} status={presence[u.id] || 'offline'} />
+                  <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={36} />
                 </span>
                 <span className="lc-row__main">
                   <span className="lc-row__top"><span className="lc-row__name">{u.name}</span></span>

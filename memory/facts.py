@@ -1,14 +1,19 @@
 """
-memory.facts — long-term semantic facts (cross-session, cross-thread).
+memory.facts — long-term semantic PREFERENCE facts (cross-session, cross-thread).
 
-Each turn a small LLM extracts durable candidate facts; a reconcile manager then decides,
-against the existing memory, whether each is ADD / UPDATE / DELETE / NOOP — so a new value
-for the same attribute REPLACES the old one (entity resolution + DELETE-on-contradiction:
-"my name is Jay" then "actually I'm Arya" ends with one fact, Arya). Facts are embedded in
-the shared space, stored in `memory_facts`, and recalled per turn by cosine with a gentle
-recency aging tiebreak. Best-effort + background — never blocks the turn.
+Each turn a small LLM extracts durable candidate facts about the user's PREFERENCES, interests,
+working style, and standing goals — NEVER their identity (name/email/role/employer: that lives in
+their verified account, surfaced as the [YOUR ACCOUNT] block) and never transient platform state or
+query results. A reconcile manager then decides, against the existing memory, whether each is
+ADD / UPDATE / DELETE / NOOP so a new value for the same preference REPLACES the old one (e.g. a
+changed preference or an updated goal), and it SCRUBS any residual identity fact. A deterministic
+identity guard (_is_identity_text) is the belt-and-suspenders: no identity assertion is ever written
+or recalled, so a stale/leaked identity fact self-heals instead of resurfacing. Facts are embedded in
+the shared space, stored in `memory_facts`, and recalled per turn by cosine with a gentle recency
+aging tiebreak. Best-effort + background — never blocks the turn.
 """
 
+import re
 import json
 import uuid
 from datetime import datetime, timezone
@@ -20,30 +25,62 @@ from .store import (arcade, ensure_schema, now, USER_ID, active_user_id, RECALL_
                     DEDUP, SAME_SUBJECT, MAX_FACTS_PER_TURN, FACT_HALFLIFE_DAYS)
 
 _EXTRACT_SYS = (
-    "You distill DURABLE memory facts from one chat turn — things worth remembering in "
-    "future conversations: the user's role, preferences, ongoing goals, decisions, "
-    "constraints, and stable facts about their work or product. IGNORE greetings, "
-    "acknowledgements, transient one-off Q&A, and anything not worth recalling later. "
-    "Each fact must be a short, standalone sentence. ALWAYS refer to the person as "
-    "\"the user\" — NEVER by their name (the user's name, when stated, is ONE separate "
-    "fact: 'The user's name is X'); this keeps a later name change from staling other "
-    "facts. Resolve pronouns; no bare 'it'/'that'. "
-    'Reply with ONLY JSON: {"facts": ["...", ...]}. Use an empty list if nothing is durable.'
+    "You distill DURABLE, PERSONAL memory facts about THE USER from one chat turn — things worth "
+    "recalling in future conversations to serve them better: their preferences, interests, working "
+    "style, standing goals, decisions, and constraints they VOLUNTEER about themselves or how they "
+    "want to work. Each fact must be a short, standalone sentence referring to the person as "
+    "\"the user\" (resolve pronouns; no bare 'it'/'that').\n"
+    "NEVER record any of the following — they are NOT durable personal memory:\n"
+    "  - The user's IDENTITY: their name, email, real-world role/title, or employer (e.g. 'the user's "
+    "name is X', 'the user is the CEO / a PM at Y'). Identity comes from their verified ACCOUNT, not "
+    "from chat. ONE exception: if the user EXPLICITLY asks to be called a nickname ('call me X'), record "
+    "that as a preference — 'The user prefers to be called X.' — NEVER as 'The user's name is X'.\n"
+    "  - PLATFORM / WORKSPACE STATE: how many integrations are connected, initiative titles / counts / "
+    "confidence / signals, inbox counts, last-sync or AI-Brain-run times. These are live app facts read "
+    "fresh, not memory.\n"
+    "  - QUERY / INVESTIGATION RESULTS & TELEMETRY: specific counts, rates, findings, event breakdowns, "
+    "or version/error details from a lookup or investigation ('there are 63 successful events', 'the "
+    "failure rate is 96%'). One-off data results, not facts about the user.\n"
+    "  - EXTERNAL-WORLD facts from a web search (news, releases, schedules, OTHER people's résumés/bios), "
+    "and the CONTENTS of an attached file. Also ignore greetings, acknowledgements, and transient Q&A.\n"
+    'Reply with ONLY JSON: {"facts": ["...", ...]}. Prefer an EMPTY list — most turns reveal nothing '
+    "durable and personal. Only emit a fact when the user genuinely reveals a lasting preference, "
+    "interest, goal, or constraint about themselves."
 )
 
 _RECONCILE_SYS = (
-    "You maintain a user's long-term memory. Given NEW candidate facts from the latest turn "
-    "and the EXISTING related memory facts (each with an id), output the operations to keep "
+    "You maintain a user's long-term PREFERENCE memory. Given NEW candidate facts from the latest "
+    "turn and the EXISTING related memory facts (each with an id), output the operations to keep "
     "memory correct and non-redundant:\n"
-    "  ADD     — a genuinely new fact (give \"text\").\n"
+    "  ADD     — a genuinely new preference/goal fact (give \"text\").\n"
     "  NOOP    — a candidate already represented by an existing fact (drop it).\n"
-    "  UPDATE  — a candidate is a NEW VALUE for the SAME attribute as an existing fact "
-    "(e.g. name/role/preference changed): give the existing \"id\" + the new \"text\".\n"
-    "  DELETE  — an existing fact is now contradicted/false: give its \"id\".\n"
-    "Prefer UPDATE over ADD+DELETE when the same attribute simply changed value. "
+    "  UPDATE  — a candidate is a NEW VALUE for the SAME preference/goal as an existing fact "
+    "(e.g. a changed preference or an updated goal): give the existing \"id\" + the new \"text\".\n"
+    "  DELETE  — an existing fact is contradicted/false, OR it asserts the user's IDENTITY (their "
+    "name, email, real-world role/title, or employer — e.g. 'The user's name is X', 'The user is a "
+    "PM at Y'): give its \"id\". Identity lives in the user's verified account, NOT memory, so an "
+    "identity fact must be REMOVED — never kept or updated.\n"
+    "NEVER emit ADD or UPDATE \"text\" that states the user's name, email, role/title, or employer. "
+    "(A nickname the user asked for — 'The user prefers to be called X' — is a preference and is fine.) "
+    "Prefer UPDATE over ADD+DELETE when the same preference simply changed value. "
     'Reply ONLY JSON: {"ops":[{"op":"ADD","text":"..."},{"op":"UPDATE","id":"..","text":".."},'
     '{"op":"DELETE","id":".."},{"op":"NOOP"}]}'
 )
+
+# Deterministic identity guard (belt-and-suspenders alongside the extractor/reconcile prompts): a fact
+# TEXT that ASSERTS the user's identity (name / email / real-world role-title / employer) is never
+# written or recalled — identity comes from the verified account. The nickname form ('prefers to be
+# called X') is deliberately NOT matched (it's a preference, not an identity assertion).
+_IDENTITY_TEXT_RX = re.compile(
+    r"the user'?s (name|email|buid)\b"
+    r"|the user is (a|an|the) (ceo|cto|coo|cfo|vp|founder|co-?founder|owner|admin|manager|lead|"
+    r"director|head|pm|product manager|engineer|developer|analyst|designer|scientist|intern|"
+    r"consultant|architect)\b",
+    re.I)
+
+
+def _is_identity_text(text):
+    return bool(_IDENTITY_TEXT_RX.search(text or ""))
 
 
 # ── extraction ──────────────────────────────────────────────────────────────
@@ -153,6 +190,8 @@ def _apply(thread_id, ops, existing_vecs, db=None, user_id=None):
     for o in ops:
         op = o["op"]
         if op == "ADD":
+            if _is_identity_text(o.get("text")):
+                continue  # never store an identity assertion — identity is the verified account, not memory
             vec = embed.embed(o["text"])
             if any(ev.size and embed.cosine(vec, ev) >= DEDUP for ev in existing_vecs):
                 continue  # near-duplicate safety net
@@ -160,6 +199,10 @@ def _apply(thread_id, ops, existing_vecs, db=None, user_id=None):
             existing_vecs.append(vec)
             added += 1
         elif op == "UPDATE":
+            if _is_identity_text(o.get("text")):
+                _delete(o["id"], db=db, user_id=user_id)   # scrub an identity fact rather than update it
+                deleted += 1
+                continue
             _update(o["id"], o["text"], embed.embed(o["text"]), db=db, user_id=user_id)
             updated += 1
         elif op == "DELETE":
@@ -252,8 +295,11 @@ def recall_facts(query, k=None, floor=None, db=None, user_id=None):
         ev = _vec(r)
         if not ev.size or not (r.get("text") or "").strip():
             continue
+        txt = r["text"].strip()
+        if _is_identity_text(txt):
+            continue  # never recall an identity-asserting fact (self-heals a stale/residual identity row)
         s = embed.cosine(qv, ev)
         if s >= floor:
-            scored.append((s * _recency(r.get("updated_at") or ""), r["text"].strip()))
+            scored.append((s * _recency(r.get("updated_at") or ""), txt))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [t for _, t in scored[:k]]

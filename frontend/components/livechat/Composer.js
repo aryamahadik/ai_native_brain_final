@@ -249,7 +249,7 @@ export default function Composer({
           {ac.items.map((it, i) => (
             <div key={it.id || it.char || it.cmd || i} className="row gap2" style={{ padding: '6px 10px', cursor: 'pointer', background: i === ac.active ? 'var(--hover)' : 'transparent' }}
               onMouseEnter={() => setAc({ ...ac, active: i })} onMouseDown={(e) => { e.preventDefault(); applyAc(it); }}>
-              {ac.kind === 'mention' && (it.special ? <span className="faint"><Icon name="at" size={18} /></span> : <Avatar name={it.name} id={it.id} avatar={it.avatar} seed={it.email || it.name} size={22} />)}
+              {ac.kind === 'mention' && (it.special ? <span className="faint"><Icon name="at" size={18} /></span> : <Avatar name={it.name} id={it.id} userId={it.id} avatar={it.avatar} seed={it.email || it.name} size={22} />)}
               {ac.kind === 'emoji' && <span style={{ fontSize: 18 }}>{it.char}</span>}
               {ac.kind === 'channel' && <span className="faint"><Icon name="hash" size={16} /></span>}
               {ac.kind === 'slash' && <span aria-hidden="true" className="faint">{it.iconName ? <Icon name={it.iconName} size={16} /> : (it.icon || '/')}</span>}

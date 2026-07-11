@@ -167,6 +167,9 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
 
           {/* ── My tasks + Inbox ── (auto-fit so it collapses to one column on a narrow content area;
               an inline fixed 2-col grid would override the responsive media query) */}
+          {/* ── Initiative timeline — a wide premium chart of when initiatives were created ── */}
+          <InitiativeTimeline series={data?.initiatives_series} total={data?.initiatives_total_active} createdTotal={data?.initiatives_created_total} loading={loading} onAll={() => nav('initiatives')} />
+
           <div className="dash-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
             <MyTasksCard data={data?.tasks} loading={loading} onAll={() => nav('tasks')} />
             <InboxCard items={data?.inbox} unread={data?.inbox_unread} q={actq} setQ={setActq} loading={loading} onAll={() => nav('inbox')} />
@@ -422,31 +425,386 @@ function Sources({ items, loading, onAll }) {
   );
 }
 
-// ── Where time goes (initiative stage mix) — one accent (top stage), rest neutral ──
+// ── Where time goes (initiative stage mix) — user can flip between Bar / Donut / Rank ──
+const CHART_TYPES = [
+  { id: 'bar',   icon: 'chart', title: 'Bars' },
+  { id: 'donut', icon: 'grid',  title: 'Donut' },
+  { id: 'rank',  icon: 'layers', title: 'Rank' },
+];
 function TimeGoes({ items, loading, onAll }) {
   const list = items || [];
+  const [chartType, setChartType] = useState('bar');
   return (
     <section className="card card--pad">
-      <div className="block__head" style={{ marginBottom: 6 }}><h3 style={{ fontSize: 'var(--t-body)' }}>Where time goes</h3></div>
+      <div className="row between" style={{ marginBottom: 8, alignItems: 'center' }}>
+        <h3 style={{ fontSize: 'var(--t-body)', margin: 0 }}>Where time goes</h3>
+        {list.length > 0 && (
+          <div className="dchart-seg" role="tablist" aria-label="Chart type">
+            {CHART_TYPES.map((t) => (
+              <button key={t.id} type="button" role="tab" aria-selected={chartType === t.id}
+                className={`dchart-seg__btn${chartType === t.id ? ' dchart-seg__btn--on' : ''}`}
+                onClick={() => setChartType(t.id)} title={t.title}>
+                <Icon name={t.icon} size={11} />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {loading ? (
         <div>{[...Array(4)].map((_, i) => <Skeleton key={i} height={26} style={{ marginBottom: 8 }} />)}</div>
-      ) : list.length ? (
-        <div style={{ padding: '6px 0' }}>
-          {list.map((t, i) => (
-            <div key={t.label} style={{ marginBottom: 9 }}>
-              <div className="row between" style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', marginBottom: 3 }}>
-                <span>{t.label}</span><span className="mono">{t.pct}%</span>
-              </div>
-              <div className="bar"><span className="bar__fill" style={{ width: `${t.pct}%`, background: i === 0 ? 'var(--accent)' : 'var(--fill-2)' }} /></div>
-            </div>
-          ))}
-        </div>
-      ) : (
+      ) : list.length === 0 ? (
         <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>No active initiatives to allocate yet.</p>
+      ) : chartType === 'bar' ? (
+        <StageBars items={list} />
+      ) : chartType === 'donut' ? (
+        <StageDonut items={list} />
+      ) : (
+        <StageRank items={list} />
       )}
     </section>
   );
 }
+
+// Shared color ramp — the top stage gets the accent, the rest fade toward neutral.
+const stageColor = (i) => (
+  i === 0 ? 'var(--accent)' :
+  i === 1 ? 'color-mix(in oklab, var(--accent) 55%, var(--fill-2))' :
+  i === 2 ? 'color-mix(in oklab, var(--accent) 35%, var(--fill-2))' :
+  'var(--fill-2)'
+);
+
+// BARS — CSS grid keeps label / % / bar aligned across every row perfectly
+function StageBars({ items }) {
+  return (
+    <ul className="stage-list stage-list--bars">
+      {items.map((t, i) => (
+        <li key={t.label} className="stage-row">
+          <span className="stage-row__dot" style={{ background: stageColor(i) }} />
+          <span className="stage-row__label">{t.label}</span>
+          <span className="stage-row__pct mono">{t.pct}%</span>
+          <span className="stage-row__bar">
+            <span className="stage-row__fill" style={{ width: `${t.pct}%`, background: stageColor(i) }} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// DONUT — SVG donut on the left, aligned legend rows on the right
+function StageDonut({ items }) {
+  const total = items.reduce((a, b) => a + (b.pct || 0), 0) || 100;
+  const R = 42, C = 2 * Math.PI * R, stroke = 12;
+  let acc = 0;
+  return (
+    <div className="stage-donut">
+      <svg viewBox="0 0 120 120" width="128" height="128" className="stage-donut__svg">
+        <circle cx="60" cy="60" r={R} fill="none" stroke="var(--fill-2)" strokeWidth={stroke} />
+        {items.map((t, i) => {
+          const frac = (t.pct || 0) / total;
+          const dashon = frac * C;
+          const off = -acc * C;
+          acc += frac;
+          return (
+            <circle key={t.label} cx="60" cy="60" r={R} fill="none"
+              stroke={stageColor(i)} strokeWidth={stroke}
+              strokeDasharray={`${dashon.toFixed(2)} ${(C - dashon).toFixed(2)}`}
+              strokeDashoffset={off.toFixed(2)}
+              transform="rotate(-90 60 60)"
+              strokeLinecap="butt" />
+          );
+        })}
+        <text x="60" y="57" textAnchor="middle" className="stage-donut__num">{items[0]?.pct || 0}%</text>
+        <text x="60" y="72" textAnchor="middle" className="stage-donut__lbl">TOP STAGE</text>
+      </svg>
+      <ul className="stage-list stage-list--legend">
+        {items.map((t, i) => (
+          <li key={t.label} className="stage-row stage-row--legend">
+            <span className="stage-row__dot" style={{ background: stageColor(i) }} />
+            <span className="stage-row__label">{t.label}</span>
+            <span className="stage-row__pct mono">{t.pct}%</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// RANK — leaderboard: # badge + name + % on a clean grid, hairlines between
+function StageRank({ items }) {
+  return (
+    <ol className="stage-list stage-list--rank">
+      {items.map((t, i) => (
+        <li key={t.label} className={`stage-row stage-row--rank${i === 0 ? ' stage-row--top' : ''}`}>
+          <span className="stage-row__rank mono">{i + 1}</span>
+          <span className="stage-row__dot" style={{ background: stageColor(i) }} />
+          <span className="stage-row__label">{t.label}</span>
+          <span className="stage-row__pct mono">{t.pct}%</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  INITIATIVE TIMELINE — premium monitoring-grade chart (Vercel/Linear/Datadog feel)
+//  Smooth monotone-cubic curve · gradient area · Y-axis ticks + dotted gridlines ·
+//  evenly-spaced X labels · animated line-draw · hover crosshair + glowing dot + a
+//  floating tooltip card. Renders at exact pixel width (ResizeObserver) so strokes
+//  and dots stay perfectly crisp — no viewBox stretching.
+// ═══════════════════════════════════════════════════════════════════════════════
+const TIMELINE_TYPES = [
+  { id: 'area', icon: 'sparkLine', title: 'Area' },
+  { id: 'line', icon: 'activity',  title: 'Line' },
+  { id: 'bar',  icon: 'chart',     title: 'Bars' },
+];
+
+// "nice" Y-axis ticks (0 … max), integer-friendly, at most `targetCount`
+function niceTicks(max, targetCount = 5) {
+  if (!max || max < 1) return [0, 1];
+  const rawStep = max / (targetCount - 1);
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  const top = Math.ceil(max / step) * step;
+  const out = [];
+  for (let v = 0; v <= top + 1e-9; v += step) out.push(Math.round(v * 1000) / 1000);
+  return out;
+}
+
+// monotone cubic spline (Fritsch–Carlson) → smooth, non-overshooting premium curve
+function monotonePath(pts) {
+  const n = pts.length;
+  if (n === 0) return '';
+  if (n === 1) return `M ${pts[0][0]} ${pts[0][1]}`;
+  if (n === 2) return `M ${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)} L ${pts[1][0].toFixed(2)} ${pts[1][1].toFixed(2)}`;
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const dx = [], dy = [], m = [];
+  for (let i = 0; i < n - 1; i++) { dx[i] = xs[i + 1] - xs[i]; dy[i] = ys[i + 1] - ys[i]; m[i] = dx[i] ? dy[i] / dx[i] : 0; }
+  const t = new Array(n);
+  t[0] = m[0]; t[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) t[i] = (m[i - 1] * m[i] <= 0) ? 0 : (m[i - 1] + m[i]) / 2;
+  let d = `M ${xs[0].toFixed(2)} ${ys[0].toFixed(2)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const c1x = xs[i] + dx[i] / 3, c1y = ys[i] + t[i] * dx[i] / 3;
+    const c2x = xs[i + 1] - dx[i] / 3, c2y = ys[i + 1] - t[i + 1] * dx[i] / 3;
+    d += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${xs[i + 1].toFixed(2)} ${ys[i + 1].toFixed(2)}`;
+  }
+  return d;
+}
+
+function InitiativeTimeline({ series, total, createdTotal, loading, onAll }) {
+  const [chartType, setChartType] = useState('area');
+  const data = Array.isArray(series) ? series : [];
+  // total created = last cumulative point (falls back to the prop / per-bucket sum)
+  const created = createdTotal != null ? createdTotal
+    : data.length ? (data[data.length - 1].cumulative ?? data.reduce((a, b) => a + (b.created || 0), 0)) : 0;
+  const spanLabel = data.length ? `${data[0].w} – ${data[data.length - 1].w}` : '';
+  // new since the previous bucket (the most recent creation activity)
+  const recent = data.length ? (data[data.length - 1].created || 0) : 0;
+
+  return (
+    <section className="card card--pad dchart-card">
+      <div className="dchart-head">
+        <div className="dchart-head__l">
+          <span className="dchart-head__eyebrow">Initiative timeline</span>
+          <div className="dchart-head__figure">
+            <span className="dchart-head__num">{created}</span>
+            {recent > 0 && (
+              <span className="dchart-delta dchart-delta--up">
+                <Icon name="arrowUp" size={11} />{recent} new
+              </span>
+            )}
+          </div>
+          <span className="dchart-head__sub">total created · {total || 0} active{spanLabel ? ` · ${spanLabel}` : ''}</span>
+        </div>
+        <div className="dchart-head__r">
+          <div className="dchart-seg" role="tablist" aria-label="Chart type">
+            {TIMELINE_TYPES.map((t) => (
+              <button key={t.id} type="button" role="tab" aria-selected={chartType === t.id}
+                className={`dchart-seg__btn${chartType === t.id ? ' dchart-seg__btn--on' : ''}`}
+                onClick={() => setChartType(t.id)} title={t.title}>
+                <Icon name={t.icon} size={12} />
+              </button>
+            ))}
+          </div>
+          {onAll && (
+            <button type="button" className="dchart-viewall" onClick={onAll}>View all <Icon name="arrowR" size={12} /></button>
+          )}
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="dchart-skel"><Skeleton height={200} /></div>
+      ) : data.length === 0 ? (
+        <div className="dchart-empty">
+          <span className="dchart-empty__ico"><Icon name="sparkLine" size={20} /></span>
+          <span className="dchart-empty__t">No initiative data yet</span>
+          <span className="dchart-empty__s">New initiatives will chart here as your team creates them.</span>
+        </div>
+      ) : (
+        <TimelineChart data={data} variant={chartType} />
+      )}
+    </section>
+  );
+}
+
+function TimelineChart({ data, variant }) {
+  const wrapRef = useRef(null);
+  const svgRef = useRef(null);
+  const lineRef = useRef(null);
+  const [w, setW] = useState(760);
+  const [hover, setHover] = useState(null);
+
+  // responsive width — render at EXACT px so the stroke + dots stay crisp (no distortion)
+  useEffect(() => {
+    const el = wrapRef.current; if (!el) return undefined;
+    const measure = () => { const cw = el.clientWidth; if (cw > 0) setW(cw); };
+    measure();
+    let ro;
+    try { ro = new ResizeObserver(measure); ro.observe(el); }
+    catch { window.addEventListener('resize', measure); }
+    return () => { if (ro) ro.disconnect(); else window.removeEventListener('resize', measure); };
+  }, []);
+
+  const H = 200;
+  const PAD_L = 34, PAD_R = 14, PAD_T = 14, PAD_B = 26;
+  const iw = Math.max(10, w - PAD_L - PAD_R), ih = H - PAD_T - PAD_B;
+  // line/area plot the CUMULATIVE total (the growth story); bars plot per-bucket CREATED.
+  const val = (d) => (variant === 'bar' ? (d.created || 0) : (d.cumulative ?? d.created ?? 0));
+  const maxVal = Math.max(1, ...data.map(val));
+  const ticks = niceTicks(maxVal, 5);
+  const yMax = ticks[ticks.length - 1] || 1;
+  const n = data.length;
+  const step = n > 1 ? iw / (n - 1) : iw;
+  const xAt = (i) => PAD_L + (n > 1 ? i * step : iw / 2);
+  const yAt = (v) => PAD_T + ih - (v / yMax) * ih;
+  const pts = data.map((d, i) => [xAt(i), yAt(val(d))]);
+  const baselineY = PAD_T + ih;
+  const linePath = monotonePath(pts);
+  const areaPath = pts.length
+    ? `${linePath} L ${pts[n - 1][0].toFixed(2)} ${baselineY} L ${pts[0][0].toFixed(2)} ${baselineY} Z`
+    : '';
+  const barW = Math.max(5, Math.min(26, step * 0.5));
+
+  // animated line-draw on mount / data / size / variant change
+  useEffect(() => {
+    const p = lineRef.current; if (!p || variant === 'bar') return;
+    try {
+      const L = p.getTotalLength();
+      p.style.transition = 'none';
+      p.style.strokeDasharray = String(L);
+      p.style.strokeDashoffset = String(L);
+      void p.getBoundingClientRect();   // reflow
+      p.style.transition = 'stroke-dashoffset .9s cubic-bezier(.22,.61,.36,1)';
+      p.style.strokeDashoffset = '0';
+    } catch { /* getTotalLength unavailable — chart still renders, just no draw anim */ }
+  }, [linePath, variant, w]);
+
+  // which X labels to show — up to ~6 evenly spaced, always first + last
+  const labelIdxs = (() => {
+    if (n <= 7) return data.map((_, i) => i);
+    const s = new Set([0, n - 1]);
+    for (let k = 1; k < 5; k++) s.add(Math.round((k / 5) * (n - 1)));
+    return [...s].sort((a, b) => a - b);
+  })();
+
+  const onMove = (e) => {
+    const svg = svgRef.current; if (!svg) return;
+    const r = svg.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * w;
+    let bi = 0, bd = Infinity;
+    for (let i = 0; i < pts.length; i++) { const dd = Math.abs(pts[i][0] - x); if (dd < bd) { bd = dd; bi = i; } }
+    setHover(bi);
+  };
+
+  return (
+    <div className="dchart-wrap" ref={wrapRef}>
+      <svg ref={svgRef} width={w} height={H} viewBox={`0 0 ${w} ${H}`} className="dchart-svg"
+        onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+        <defs>
+          <linearGradient id="dchart-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
+            <stop offset="72%" stopColor="var(--accent)" stopOpacity="0.04" />
+            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {/* dotted gridlines + Y-axis ticks */}
+        {ticks.map((t) => {
+          const y = yAt(t);
+          return (
+            <g key={t}>
+              <line x1={PAD_L} y1={y} x2={w - PAD_R} y2={y} className="dchart-grid" />
+              <text x={PAD_L - 9} y={y + 3.5} textAnchor="end" className="dchart-ytick">{fmtBig(t)}</text>
+            </g>
+          );
+        })}
+
+        {/* area + line */}
+        {variant === 'area' && <path d={areaPath} className="dchart-area" />}
+        {variant !== 'bar' && <path ref={lineRef} d={linePath} className="dchart-line" />}
+
+        {/* bars */}
+        {variant === 'bar' && data.map((d, i) => {
+          if (!(d.created > 0)) return null;
+          const h = (d.created / yMax) * ih;
+          return (
+            <rect key={i} x={pts[i][0] - barW / 2} y={baselineY - h} width={barW} height={h}
+              rx="3" className={`dchart-bar${hover === i ? ' dchart-bar--on' : ''}`} />
+          );
+        })}
+
+        {/* hover crosshair + glowing focus dot */}
+        {hover != null && (
+          <g pointerEvents="none">
+            <line x1={pts[hover][0]} y1={PAD_T} x2={pts[hover][0]} y2={baselineY} className="dchart-cross" />
+            {variant !== 'bar' && (
+              <>
+                <circle cx={pts[hover][0]} cy={pts[hover][1]} r="7" className="dchart-dot-halo" />
+                <circle cx={pts[hover][0]} cy={pts[hover][1]} r="3.5" className="dchart-dot" />
+              </>
+            )}
+          </g>
+        )}
+
+        {/* baseline */}
+        <line x1={PAD_L} y1={baselineY} x2={w - PAD_R} y2={baselineY} className="dchart-baseline" />
+
+        {/* X-axis labels */}
+        {labelIdxs.map((i) => (
+          <text key={i} x={pts[i][0]} y={H - 7}
+            textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}
+            className="dchart-xtick">{data[i].w}</text>
+        ))}
+      </svg>
+
+      {/* floating tooltip card */}
+      {hover != null && (() => {
+        const d = data[hover];
+        const tw = 150;
+        const left = Math.max(tw / 2 + 2, Math.min(w - tw / 2 - 2, pts[hover][0]));
+        const flip = pts[hover][1] < 60;   // near the top → drop the tooltip below the point
+        const isBar = variant === 'bar';
+        const primary = isBar ? (d.created || 0) : (d.cumulative ?? 0);
+        return (
+          <div className={`dchart-tip${flip ? ' dchart-tip--below' : ''}`}
+            style={{ left, top: pts[hover][1] }}>
+            <div className="dchart-tip__lbl">{d.w}</div>
+            <div className="dchart-tip__val">
+              <span className="dchart-tip__dot" />
+              <b>{primary}</b>
+              <span className="dchart-tip__unit">{isBar ? (primary === 1 ? 'created' : 'created') : 'total'}</span>
+            </div>
+            {!isBar && d.created > 0 && <div className="dchart-tip__new">+{d.created} new</div>}
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
+
 
 // ── format helpers ──
 function fmtBig(n) {

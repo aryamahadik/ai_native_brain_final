@@ -2265,12 +2265,11 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
                             print("chat tag apply_file_update failed:", e)
             # PRE-SCORE: correlate + classify the signal BEFORE create_file, so it appears in its CORRECT
             # bucket (related/unrelated) WITH its solution label immediately — never a "scoring…" state.
-            verdict = _correlate_signal_to_initiative(it, md, source="chat", fid="", db=db, freshness=freshness)
-            # Classify the RAW chat message (deterministic — the user's actual words), NOT the AI-organized
-            # markdown, which gets reworded non-deterministically (the SAME chat was framed once as an "Issue"
-            # → statement and once as "Need to replace…" → solution). Raw text + the classify cache = the same
-            # chat ALWAYS gets the same label.
+            # BOTH run on the RAW chat message `text` (the user's actual words), NOT the AI-organized `md`
+            # (which echoes the initiative title → falsely inflates relatedness, and gets reworded non-
+            # deterministically). Same raw text in both → the unified v3 verdict is ONE cached, coherent call.
             sol_meta = _decide_classify_for_create(it, iid, text, db)
+            verdict = _correlate_signal_to_initiative(it, text, source="chat", fid="", db=db, freshness=freshness)
             file_rec = None
             try:
                 file_rec = initiatives.files.create_file(iid, {
@@ -2288,7 +2287,7 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
             try:
                 fid = (file_rec or {}).get("id")
                 if fid:
-                    _persist_signal_correlation(it, iid, fid, md, "chat", freshness, db, label=label,
+                    _persist_signal_correlation(it, iid, fid, text, "chat", freshness, db, label=label,
                                                 verdict=verdict, skip_if_applied=False)
             except Exception as e:                            # noqa: BLE001
                 print("chat tag correlate failed:", e)
@@ -5893,16 +5892,27 @@ def _decide_ctx_key(it):
     return " | ".join(p for p in parts if p)[:800]
 
 
-def _decide_classify(text, ctx="", ctx_key=None):
+def _decide_classify(text, ctx="", ctx_key=None, it=None):
     """Cheap LLM, CONTEXT-AWARE: relative to a SPECIFIC initiative, is this signal a SOLUTION (proposes a fix/
     action for the problem), a STATEMENT (an observation/finding about it, no fix), or YAPPING (noise/unrelated)?
     If a solution, extract a crisp normalized statement. `ctx` = the initiative's investigation context (see
     _decide_ctx) — fed to the PROMPT for accuracy. `ctx_key` = a STABLE subset of that context used ONLY for the
     cache key (so an evolving initiative doesn't re-flip an already-judged signal). Returns {is_solution, statement,
-    kind}. Fallback-safe."""
+    kind}. Fallback-safe.
+
+    When `it` is provided (all live callers pass it), the kind is delegated to the UNIFIED _classify_signal_v3 so
+    the Decide badge (solution/statement/noise) is COHERENT with the correlation bucket (both come from the same
+    cached AI verdict — a signal can't be an 'unrelated solution'). Falls through to the legacy prompt below only
+    when v3 is unreachable (fail-open) or AI relatedness is disabled."""
     t = (text or "").strip()
     if len(t) < 4:
         return {"is_solution": False, "statement": "", "kind": "yapping"}
+    if it is not None and INITIATIVE_AI_RELATEDNESS:
+        v3 = _classify_signal_v3(it, t)
+        if isinstance(v3, dict) and v3.get("ok"):            # coherent with the correlation verdict (shared cache)
+            return {"is_solution": bool(v3.get("is_solution")), "statement": v3.get("statement") or "",
+                    "kind": v3.get("kind") or "statement", "ok": True}
+        # v3 unreachable → fall through to the legacy classifier (fail-open)
     # DETERMINISM (the fix for 'same text classified Statement here, Solution there'): hosted models (GLM /
     # gpt-oss) are NOT byte-reproducible even at temp=0, so the SAME signal could classify differently per call.
     # Cache by content-hash of NORMALISED text + a STABLE per-initiative key (name/problem/root — NOT the evolving
@@ -6132,7 +6142,7 @@ def _decide_classify_dedup(it, iid, fid, text, db, source="chat"):
             except Exception as e:                                   # noqa: BLE001
                 print("decide dupe re-attach failed:", e)
         return {"applied": True, "is_solution": False, "dupe_of": dupe["id"], "count": 0, "hash": h, "kind": "dupe"}, True
-    cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it))   # ctx in the prompt; STABLE key for caching
+    cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it), it=it)   # ctx in the prompt; STABLE key for caching; it → coherent v3 kind
     is_sol = bool(cls.get("is_solution"))
     stmt = cls.get("statement") or ""
     kind = cls.get("kind") or "statement"
@@ -6193,17 +6203,18 @@ def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, mark
             f = {}
         meta = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
         eligible = bool((verdict or {}).get("correlated")) or bool(marked) or bool(f.get("marked_evidence"))
-        # a statement/yapping signal labeled by an OLDER classifier version → RE-classify (the v2 prompt now also
-        # recognizes solution-proposals that are unrelated to this initiative). Dupes/solutions are left as-is.
+        # a signal labeled by an OLDER classifier version → RE-classify. As of v3 (the AI relatedness/noise
+        # rebuild) this INCLUDES stale 'solution' labels so a wrongly-labeled solution is re-evaluated + demoted
+        # if now unrelated/noise (the in-place re-classify keeps the hash/count → no dedup re-bump). Dupes stay.
         stale = (meta.get("applied") and _si(meta.get("cls_v")) < _DECIDE_CLASSIFY_V
-                 and not meta.get("dupe_of") and (meta.get("kind") in ("statement", "yapping")))
+                 and not meta.get("dupe_of") and (meta.get("kind") in ("statement", "yapping", "solution")))
         # idempotent: skip if already processed — UNLESS it became eligible (PM marked it) and isn't attached, OR it's stale
         if meta.get("applied") and not stale and not (eligible and meta.get("is_solution") and not meta.get("attached_solution")):
             return
         # 1) DEDUP + CLASSIFY — reuse a PRE-SET classification when present + fresh; RE-classify in place when stale
         # (classify only — keep the existing hash/count, no dedup re-bump); else run the full dedup+classify pipeline.
         if stale:
-            _cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it))
+            _cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it), it=it)
             base = {**meta, "is_solution": bool(_cls.get("is_solution")),
                     "statement": _cls.get("statement") or meta.get("statement") or "",
                     "kind": _cls.get("kind") or "statement", "cls_v": _DECIDE_CLASSIFY_V}
@@ -6346,7 +6357,7 @@ _SIG_SCORING = set()
 _SIG_SCORING_LOCK = threading.Lock()
 INITIATIVE_BACKFILL_CAP = int(os.environ.get("INITIATIVE_BACKFILL_CAP", "16"))
 INITIATIVE_BACKFILL_CONC = int(os.environ.get("INITIATIVE_BACKFILL_CONC", "4"))
-_CORR_BACKFILL_V = 1   # bump to force a one-time re-backfill of legacy signals (stored on `corr_backfill_v`)
+_CORR_BACKFILL_V = 2   # bump to force a one-time re-backfill of legacy signals (stored on `corr_backfill_v`). 2 = the 2026-07-11 AI-relatedness/noise rebuild
 
 
 def _unscored_signal_files(iid, db, viewer_id):
@@ -6363,7 +6374,9 @@ def _unscored_signal_files(iid, db, viewer_id):
         if f.get("visibility") == "restricted" and str(viewer_id or "") not in [str(x) for x in (f.get("audience") or [])]:
             continue
         cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
-        if "correlated" not in cor:
+        # Un-scored (no verdict yet) OR scored by an OLDER classifier version (corr_v < _CORR_VERDICT_V, not a
+        # PM force-mark) — the latter re-buckets already-scored signals after the 2026-07-11 rebuild.
+        if "correlated" not in cor or (_si(cor.get("corr_v")) < _CORR_VERDICT_V and not cor.get("pm_marked")):
             out.append(f)
     return out
 
@@ -6422,7 +6435,7 @@ def _score_signals_async(iid, db, viewer_id, stamp_done=False):
 _DECIDE_LABEL_V = 1
 # Classifier version — bump when the classify PROMPT changes so stale statement/yapping signals re-classify
 # (v2: 'solution' is the speech act — proposes a fix/action — independent of whether it relates to the initiative).
-_DECIDE_CLASSIFY_V = 2
+_DECIDE_CLASSIFY_V = 3   # 3 = the 2026-07-11 unified AI relatedness+kind rebuild (invalidates decclass cache + re-queues stale statement/yapping labels)
 _DECIDE_LABELING = set()
 _DECIDE_LABELING_LOCK = threading.Lock()
 DECIDE_BACKFILL_CAP = int(os.environ.get("DECIDE_BACKFILL_CAP", "80"))
@@ -6443,10 +6456,13 @@ def _decide_unlabeled_files(iid, db, viewer_id):
         if f.get("visibility") == "restricted" and str(viewer_id or "") not in [str(x) for x in (f.get("audience") or [])]:
             continue
         sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
-        # unlabeled OR labeled by an older classifier version (stale statement/yapping → re-classify under v2;
-        # dupes + already-solution signals are left alone, so no count re-bump and no wasted re-runs)
+        # unlabeled OR labeled by an older classifier version → re-classify. As of v3 (the AI relatedness/noise
+        # rebuild) this INCLUDES stale 'solution' labels — a signal wrongly labeled a solution by the old
+        # relatedness-blind classifier must be re-evaluated (and demoted if it's now unrelated/noise). Dupes are
+        # still left alone (their label follows the anchor); the in-place re-classify keeps the hash/count so no
+        # dedup re-bump.
         stale = (sm.get("applied") and _si(sm.get("cls_v")) < _DECIDE_CLASSIFY_V
-                 and not sm.get("dupe_of") and (sm.get("kind") in ("statement", "yapping")))
+                 and not sm.get("dupe_of") and (sm.get("kind") in ("statement", "yapping", "solution")))
         if (not sm.get("applied")) or stale:
             out.append(f)
     return out
@@ -6987,8 +7003,26 @@ INITIATIVE_CORRELATE_ENABLED = os.environ.get("INITIATIVE_CORRELATE", "1") == "1
 # same text ALWAYS gives the same answer), NOT by the hosted GLM (non-deterministic even at temp=0, §0l). GLM
 # is demoted to writing the human 'why' prose only. Calibrated on real data: a vague-but-on-topic DTF chat
 # scores ~0.80 (related); an off-topic "login code" chat ~0.38 (unrelated) → 0.50 cleanly separates them.
-INITIATIVE_RELATED_COSINE = float(os.environ.get("INITIATIVE_RELATED_COSINE", "0.50"))   # ≥ this = RELATED (the bucket gate)
+INITIATIVE_RELATED_COSINE = float(os.environ.get("INITIATIVE_RELATED_COSINE", "0.50"))   # ≥ this = RELATED (the cosine bucket gate — now only the AI-DOWN fallback)
 INITIATIVE_FIT_COSINE = float(os.environ.get("INITIATIVE_FIT_COSINE", "0.55"))            # ≥ this vs a hypothesis = BUMP it (else novel → create one)
+# NOISE + RELATEDNESS COHERENCE (2026-07-11) — the root fix for "an off-topic page ('Improve DTF printing',
+# body 'hi') tagged to a checkout-crash initiative showed as RELATED + Solution". Cosine ALONE decided the
+# bucket (0.50 gate), and two unrelated short topics sit right at the embedder's ~0.50 baseline; the Decide
+# classifier separately labeled it a solution while IGNORING relatedness. Fix: ONE cached AI reasoning pass
+# (_classify_signal_v3) decides relation (related|unrelated|noise) AND kind (solution|statement|noise) TOGETHER
+# and coherently (a solution MUST be related). The AI is the PRIMARY decider; EmbeddingGemma cosine is demoted
+# to the deterministic FALLBACK (AI unreachable) + the R-score; a deterministic degenerate-text floor forces
+# noise LLM-free (fail-closed) so a greeting is never a solution even on an AI outage. DETERMINISM: the verdict
+# is cached on (normalized-text hash + STABLE per-initiative ctx key) — same text+initiative → same verdict
+# every run (hosted models aren't byte-reproducible even at temp=0, §0l; the cache makes every run identical).
+INITIATIVE_AI_RELATEDNESS = os.environ.get("INITIATIVE_AI_RELATEDNESS", "1") == "1"   # AI reasons relatedness+kind (primary). 0 → legacy cosine-only bucket.
+INITIATIVE_NOISE_GATE = os.environ.get("INITIATIVE_NOISE_GATE", "1") == "1"           # let a noise verdict veto a signal to UNRELATED
+INITIATIVE_MIN_SIGNAL_WORDS = int(os.environ.get("INITIATIVE_MIN_SIGNAL_WORDS", "2"))  # < this real words = degenerate → noise (fail-closed)
+INITIATIVE_MIN_SIGNAL_CHARS = int(os.environ.get("INITIATIVE_MIN_SIGNAL_CHARS", "4"))
+INITIATIVE_RELATED_FALLBACK_COSINE = float(os.environ.get("INITIATIVE_RELATED_FALLBACK_COSINE", "0.62"))  # AI down → STRICTER cosine floor (0.50 falsely relates cross-topic short text)
+INITIATIVE_RELATED_STRONG_COSINE = float(os.environ.get("INITIATIVE_RELATED_STRONG_COSINE", "0.82"))      # near-verbatim cosine keeps a signal related even if the AI hiccups to unrelated
+_SIGNAL_CLASSIFY_V = 1   # bump to invalidate the unified _classify_signal_v3 (sigclass_*) cache
+_CORR_VERDICT_V = 1      # stamped on every correlation verdict (corr_v); a stored verdict below this (and not pm_marked) is re-scored
 # Decide → 'Hypothesis alignment' fit gate — SEPARATE from INITIATIVE_FIT_COSINE (which gates signal-routing). A
 # solution is FIX/action prose; a hypothesis is CAUSE/diagnosis prose — cross-register cosine lands lower (~0.35-0.55
 # per CLAUDE.md §6), so reusing 0.55 leaves EVERY solution unaligned. The PRIMARY link is the grounded from_hyp_id
@@ -7090,11 +7124,154 @@ def _correlation_prose(it, text, source, problem, hyps, related, score, fits, co
     return why, new_hyp
 
 
-def _correlate_signal_to_initiative(it, signal_text, source="chat", fid="", db=None, freshness=None):
-    """DETERMINISTIC categorization of ONE signal vs the initiative. EmbeddingGemma COSINE (reproducible) is the
-    sole decider of RELATED/UNRELATED, the R-score, and which hypothesis it fits — so the SAME text ALWAYS gets
-    the SAME bucket. GLM is used ONLY to write the human 'why' + a novel hypothesis statement (cosmetic prose,
-    content-hash cached). `freshness` is unused for the decision now (kept for signature compat). Never raises."""
+_GREETING_RE = re.compile(
+    r"^(hi+|hey+|hello+|yo+|sup|ok(ay)?|kk|thanks?|thank\s*you|ty|thx|cheers|np|nvm|"
+    r"lol+|lmao|rofl|haha+|nice|cool|great|good|awesome|done|noted|got\s*it|yes+|no+|yep|nope|yup|"
+    r"test+|testing|asdf+|hi there|hello there)[\s!.?,👍🙏😀-🿿]*$", re.I)
+
+
+def _signal_is_degenerate(text):
+    """Deterministic, LLM-free NOISE floor (fail-CLOSED): empty / greeting-only / too few real words. Guarantees
+    a content-free signal ('hi', 'thanks', '👍') is filed as noise (never a solution, never related) even when
+    the AI classifier is unreachable. Kept intentionally LOW so a terse REAL signal ('checkout 500s') survives
+    to the AI — only near-empty strings are structurally nuked."""
+    t = (text or "").strip()
+    if not t:
+        return True
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", t)   # real word tokens, ignoring punctuation/emoji
+    real = [w for w in words if len(w) >= 2]
+    if len(t) < INITIATIVE_MIN_SIGNAL_CHARS or len(real) < INITIATIVE_MIN_SIGNAL_WORDS:
+        return True
+    if _GREETING_RE.match(" ".join(t.split())):
+        return True
+    return False
+
+
+def _classify_signal_v3(it, text, source="chat"):
+    """THE unified, cached, AI-REASONED classification of ONE signal RELATIVE TO THIS initiative. Returns
+      {relation: related|unrelated|noise, kind: solution|statement|yapping, is_solution, statement,
+       confidence(0..1), reason, ok}
+    A SOLUTION is related BY CONSTRUCTION — an action about a DIFFERENT topic ('Improve DTF printing' for a
+    checkout-crash initiative) is UNRELATED, never a solution. `kind` uses the frontend's vocabulary
+    (yapping = noise → the existing grey "Noise" badge). DETERMINISM: cached on sha1(normalized text + STABLE
+    per-initiative ctx key + version) so the SAME text in the SAME initiative ALWAYS yields the SAME verdict
+    (§0l — hosted models aren't byte-reproducible even at temp=0; the cache makes every run after the first
+    identical). Degenerate/greeting text → noise WITHOUT an AI call (fail-closed). On AI failure returns
+    ok=False (NOT cached) so the caller applies the deterministic cosine fallback. Never raises."""
+    raw = (text or "").strip()
+    # echo-strip the initiative title/labels so the AI judges the SIGNAL's real content, not an echoed name
+    name = (it.get("name") or "").strip() if isinstance(it, dict) else ""
+    t = raw
+    if name and t:
+        t = t.replace(name, " ")
+        t = re.sub(r"(?i)\*{0,2}\b(initiative|problem|context|note)\b\*{0,2}\s*[:\-]", " ", t)
+        t = re.sub(r"\s+", " ", t).strip()
+    if _signal_is_degenerate(t):
+        return {"relation": "noise", "kind": "yapping", "is_solution": False, "statement": "",
+                "confidence": 1.0, "reason": "Content-free / greeting-only — no substantive signal.",
+                "ok": True, "degenerate": True}
+    if not INITIATIVE_AI_RELATEDNESS:
+        return {"ok": False}                                 # AI relatedness disabled → caller uses cosine
+    import hashlib
+    ctx = _decide_ctx(it)
+    ctx_key = _decide_ctx_key(it)
+    ck = hashlib.sha1((f"sv{_SIGNAL_CLASSIFY_V}||" + " ".join(t.lower().split())[:4000] + "||" + (ctx_key or "")[:800]).encode("utf-8")).hexdigest()
+    cdir = os.path.expanduser("~/.cache/atmos_kg")
+    cpath = os.path.join(cdir, f"sigclass_{ck}.json")
+    if DECIDE_CLASSIFY_CACHE:
+        try:
+            if os.path.exists(cpath):
+                with open(cpath, "r", encoding="utf-8") as fh:
+                    hit = json.load(fh)
+                if isinstance(hit, dict) and hit.get("relation"):
+                    return hit
+        except Exception:                                    # noqa: BLE001
+            pass
+    sys = ("You are a precise product-analytics classifier. Given a PRODUCT INITIATIVE and ONE workplace signal "
+           "(a chat message, note, page, or transcript line), decide TWO things by REASONING about MEANING — not "
+           "keyword overlap.\n"
+           "SCOPE OF RELEVANCE: judge the signal against the initiative's PROBLEM / FEATURE / FUNNEL / AREA (e.g. "
+           "'mobile checkout failures'), NOT only its narrow root cause. The root cause is ONE explanation, not "
+           "the boundary — a signal about the SAME problem or funnel is related even if it targets a DIFFERENT "
+           "cause or proposes a DIFFERENT fix than the stated root cause.\n"
+           "1) RELATION — is this signal about this initiative's problem / feature / funnel / area?\n"
+           "   • 'related' = it concerns the SAME problem, feature, funnel, error, service, or area — INCLUDING "
+           "any observation about it OR any proposed fix/action aimed at it (a payment-gateway or UX change aimed "
+           "at reducing THIS initiative's checkout failures is related, even though the root cause was something "
+           "else).\n"
+           "   • 'unrelated' = a real signal, but about a DIFFERENT product-area / topic (a note about DTF "
+           "printing, onboarding emails, or payroll has NOTHING to do with a mobile-checkout initiative → "
+           "unrelated), EVEN IF it proposes an action. Be STRICT about DIFFERENT SUBJECTS, but do NOT mark a "
+           "signal unrelated merely because it addresses a different CAUSE or FIX of the SAME problem.\n"
+           "   • 'noise' = content-free chatter / greeting / acknowledgement / empty ('hi', 'thanks', 'ok'), OR "
+           "the substantive content is essentially absent even when a title names a topic (e.g. a page titled "
+           "'Improve X' whose only real content is 'hi').\n"
+           "2) KIND — 'solution' = it PROPOSES a concrete fix / action / change aimed at THIS initiative's "
+           "problem (a solution MUST be 'related'). 'statement' = an observation / finding / complaint / status "
+           "about this initiative with NO proposed action. 'noise' = same as relation noise.\n"
+           "HARD RULES: relation=noise ⇒ kind=noise. relation=unrelated ⇒ kind is 'statement' (or 'noise' if "
+           "content-free), NEVER 'solution'. ONLY relation=related may have kind=solution. If kind=solution, "
+           "write a crisp one-line normalized statement of what to do; otherwise statement=''.\n"
+           "Return ONLY JSON: {\"relation\":\"related|unrelated|noise\",\"kind\":\"solution|statement|noise\","
+           "\"statement\":\"...\",\"confidence\":0.0-1.0,\"reason\":\"one grounded sentence citing the signal\"}. "
+           "Never invent facts not present in the signal.")
+    usr = (f"INITIATIVE CONTEXT:\n{ctx or '(none)'}\n\nSIGNAL (from {source}):\n{t[:DECIDE_CLASSIFY_TEXT_CAP]}")
+    obj, err = {}, None
+    for model in [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL]:
+        if not model:
+            continue
+        try:
+            with _CORRELATE_SEM:                             # bounded — a burst of tagged signals can't flood the AI
+                out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
+                                       max_tokens=1800, model=model, reasoning_effort="low", seed=5)
+            obj = _parse_json_obj(out) or {}
+            if obj.get("relation"):
+                break
+        except Exception as e:                               # noqa: BLE001
+            err = e
+            continue
+    if not obj.get("relation"):
+        print("signal classify v3 failed (both models):", err)
+        return {"ok": False}                                 # NOT cached (transient) → caller applies cosine fallback
+    relation = str(obj.get("relation") or "").lower().strip()
+    if relation not in ("related", "unrelated", "noise"):
+        relation = "unrelated"
+    kind = str(obj.get("kind") or "").lower().strip()
+    if kind == "noise":
+        kind = "yapping"                                     # frontend vocabulary (grey "Noise" badge)
+    if kind not in ("solution", "statement", "yapping"):
+        kind = "yapping" if relation == "noise" else "statement"
+    # ENFORCE coherence (defense-in-depth over the prompt): a solution MUST be related; noise ⇒ yapping
+    if relation == "noise":
+        kind = "yapping"
+    elif relation == "unrelated" and kind == "solution":
+        kind = "statement"
+    stmt = (obj.get("statement") or "").strip()[:600]
+    is_sol = (kind == "solution") and bool(stmt) and relation == "related"
+    try:
+        conf = max(0.0, min(1.0, float(obj.get("confidence"))))
+    except (TypeError, ValueError):
+        conf = 0.6
+    result = {"relation": relation, "kind": kind, "is_solution": is_sol,
+              "statement": stmt if is_sol else "", "confidence": conf,
+              "reason": (obj.get("reason") or "").strip()[:300], "ok": True}
+    if DECIDE_CLASSIFY_CACHE:                                # persist → SAME text+initiative never re-decides differently
+        try:
+            os.makedirs(cdir, exist_ok=True)
+            with open(cpath, "w", encoding="utf-8") as fh:
+                json.dump(result, fh)
+        except Exception:                                    # noqa: BLE001
+            pass
+    return result
+
+
+def _correlate_signal_to_initiative(it, signal_text, source="chat", fid="", db=None, freshness=None, v3=None):
+    """Categorize ONE signal vs the initiative. RELATED/UNRELATED/NOISE + the solution/statement/noise kind are
+    decided by ONE cached AI reasoning pass (_classify_signal_v3 — the PRIMARY decider, deterministic via its
+    cache). EmbeddingGemma COSINE is the deterministic FALLBACK (AI unreachable) + the R-score + a near-verbatim
+    safety net. A deterministic degenerate-text floor forces noise fail-closed. `v3` — pass a PRE-COMPUTED
+    classification (shared with the Decide classifier so it's ONE net AI call). GLM writes a novel-hypothesis
+    statement only. `freshness` unused for the decision (kept for signature compat). Never raises."""
     snap = it.get("snapshot") if isinstance(it.get("snapshot"), dict) else {}
     ps = it.get("problem_statement") if isinstance(it.get("problem_statement"), dict) else {}
     problem = (ps.get("what") or snap.get("root_cause") or it.get("name") or "").strip()
@@ -7109,21 +7286,60 @@ def _correlate_signal_to_initiative(it, signal_text, source="chat", fid="", db=N
         text = re.sub(r"(?i)\*{0,2}\b(initiative|problem|context|note)\b\*{0,2}\s*[:\-]", " ", text)  # drop labels, KEEP the note
         text = re.sub(r"\s+", " ", text).strip()
 
-    # 1) DETERMINISTIC decision — cosine is the single source of truth.
+    # 1) COSINE (deterministic) — kept for the R-score + the AI-DOWN fallback (no longer the primary decider).
     cos_overall, cos_per, cos_best = _cosine_categorize(text, problem, hyps)
-    related = cos_overall >= INITIATIVE_RELATED_COSINE
-    score = max(0, min(10, int(round(cos_overall * 10))))
+    degen = _signal_is_degenerate(text)
+
+    # 2) UNIFIED AI classification (the PRIMARY decision) — relation + kind + noise, coherent + cached (shared
+    #    with the Decide classifier so it's ONE net AI call). Cosine is the fallback when the AI is unreachable.
+    if v3 is None:
+        v3 = _classify_signal_v3(it, signal_text, source=source)
+    v3 = v3 if isinstance(v3, dict) else {}
+    if v3.get("ok") and v3.get("relation"):
+        relation = v3.get("relation")
+        noise = (relation == "noise") and INITIATIVE_NOISE_GATE
+        related = (relation == "related")
+        # near-verbatim safety net: a very-high cosine keeps a signal related even if the AI hiccupped to unrelated
+        if (not related) and (not noise) and cos_overall >= INITIATIVE_RELATED_STRONG_COSINE:
+            related, relation = True, "related"
+        kind = v3.get("kind") or ("yapping" if noise else "statement")
+        decided_by = "ai"
+    else:
+        # AI unreachable → deterministic fallback: degenerate floor for noise, RAISED cosine floor for related
+        noise = degen
+        related = (not degen) and (cos_overall >= INITIATIVE_RELATED_FALLBACK_COSINE)
+        relation = "noise" if noise else ("related" if related else "unrelated")
+        kind = "yapping" if noise else "statement"
+        decided_by = "cosine-fallback"
+    if degen:                                                    # hard floor ALWAYS wins (fail-closed)
+        related, noise, relation, kind = False, True, "noise", "yapping"
+    score = 0 if not related else max(0, min(10, int(round(cos_overall * 10))))
     fits = cos_best if (related and cos_best and cos_per.get(cos_best, 0.0) >= INITIATIVE_FIT_COSINE) else ""
 
-    # 2) GLM writes PROSE ONLY (why + novel-hypothesis statement) — never the decision.
-    why, new_hyp = _correlation_prose(it, text, source, problem, hyps, related, score, fits, cos_overall)
+    # 3) WHY / PROSE: prefer the AI's grounded reason for 'why'. Only spend the extra prose LLM call to mint a
+    #    NOVEL hypothesis statement when the signal is RELATED and fits no existing hypothesis (unrelated/noise
+    #    signals never seed a hypothesis, so we skip the call entirely there).
+    why = (v3.get("reason") or "").strip()[:300]
+    new_hyp = None
+    if related and not fits:
+        pwhy, new_hyp = _correlation_prose(it, text, source, problem, hyps, related, score, fits, cos_overall)
+        if not why:
+            why = (pwhy or "")[:300]
+    if not why:                                                  # AI-down fallback → deterministic band prose
+        band = ("directly about" if cos_overall >= 0.70 else "related to" if related else "not related to")
+        why = f"This signal is {band} the initiative’s problem (similarity {cos_overall:.2f})."
 
     return {
         "correlated": bool(related),
         "score": score,
         "why": (why or "")[:300],
         "cosine": cos_overall,
-        "decided_by": "cosine",                                  # the DECISION is deterministic; model below is prose-only
+        "decided_by": decided_by,                                # 'ai' | 'cosine-fallback'
+        "relation": relation,                                    # related | unrelated | noise (additive)
+        "noise": bool(noise),                                    # additive — read by the frontend noise chip
+        "kind": kind,                                            # solution | statement | yapping (mirrors solution_meta)
+        "corr_v": _CORR_VERDICT_V,                               # verdict version → drives a one-time re-score of stale signals
+        "confidence": v3.get("confidence"),
         "model": INITIATIVE_CORRELATE_MODEL,
         "fits_hypothesis": fits or None,
         "evidence_direction": "for",
@@ -7132,7 +7348,7 @@ def _correlate_signal_to_initiative(it, signal_text, source="chat", fid="", db=N
         "target_hid": fits or None,
         "target_label": (next((h["statement"] for h in hyps if h["id"] == fits), None) if fits
                          else (new_hyp.get("statement") if (related and not fits and new_hyp) else None)),
-        "from_fallback": False,
+        "from_fallback": (decided_by != "ai"),
         "cosine_available": True,
         "applied": False,
         "at": initiatives.store._now(),
@@ -7218,15 +7434,21 @@ def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
         try:
             existing = (initiatives.files.get_file(iid, fid, target=db) or {}).get("correlation") or {}
             if existing.get("applied"):
-                # Correlation is done — but the Decide labeling (dedup + solution/not classify) is a SEPARATE,
-                # independently-idempotent step (keyed on solution_meta.applied). Run it here so a legacy or
-                # re-processed signal STILL gets labeled (it self-skips if already labeled). This is the fix for
-                # the "Solution? column shows — for everything" bug (the early return used to skip labeling).
-                try:
-                    _decide_process_signal(it, iid, fid, text, source=source, verdict=existing, marked=False, db=db, label=label)
-                except Exception as e:                          # noqa: BLE001
-                    print("decide intake (correlation-applied path) failed:", e)
-                return existing
+                # STALE-VERSION RE-SCORE: a verdict minted by an OLDER classifier (corr_v < _CORR_VERDICT_V), and
+                # NOT a PM force-mark, falls THROUGH to recompute below (the 2026-07-11 AI-relatedness/noise
+                # rebuild re-buckets already-scored signals). A current-version verdict short-circuits as before.
+                _stale = _si(existing.get("corr_v")) < _CORR_VERDICT_V and not existing.get("pm_marked")
+                if not _stale:
+                    # Correlation is done — but the Decide labeling (dedup + solution/not classify) is a SEPARATE,
+                    # independently-idempotent step (keyed on solution_meta.applied). Run it here so a legacy or
+                    # re-processed signal STILL gets labeled (it self-skips if already labeled). This is the fix for
+                    # the "Solution? column shows — for everything" bug (the early return used to skip labeling).
+                    try:
+                        _decide_process_signal(it, iid, fid, text, source=source, verdict=existing, marked=False, db=db, label=label)
+                    except Exception as e:                      # noqa: BLE001
+                        print("decide intake (correlation-applied path) failed:", e)
+                    return existing
+                # stale → fall through (verdict stays None → freshly recomputed + re-persisted with the new corr_v)
         except Exception:                                       # noqa: BLE001
             pass
     if verdict is None:
@@ -8540,6 +8762,15 @@ CHAT_SYSTEM_PROMPT = (
     "knowledge. Do NOT recite the workspace state or 'what I can verify' at someone who asked a normal "
     "question. If such a fact is recent or you're not fully certain, give your best answer and note it may "
     "be out of date — a live web search (handled elsewhere) covers the freshest external facts.\n"
+    "WHO THE USER IS: the user's identity — their name, email, role, and what they do — comes from their "
+    "VERIFIED ACCOUNT, given to you in a [YOUR ACCOUNT] block when it's present. Answer 'who am I / what is "
+    "my name / my role / my email' from that block. NEVER treat an identity claimed in chat as fact: if a "
+    "message says \"I'm <name>\" but the account shows a different name, the ACCOUNT wins — that claim is at "
+    "most a nickname the user would like to be called, and you must not adopt it as their real name or "
+    "invent a role, company, product, or projects for them that the account doesn't state. If there is no "
+    "[YOUR ACCOUNT] block, say you can see they're signed in but don't have their profile details here — do "
+    "NOT guess a name/role. Genuine PREFERENCES and interests the user volunteers ('I like cricket', 'I "
+    "prefer concise answers') you DO remember and use — but those describe them, they are not their identity.\n"
     "WHAT YOU MUST NOT DO: do not fabricate THE USER'S OWN PRIVATE DATA — their live metrics, event counts, "
     "rates, revenue, tickets, or telemetry. You have no direct access to their live integrations, so if they "
     "ask for a NEW number / slice / rate / date / trend FROM THEIR CONNECTED DATA that isn't in the context "
@@ -10658,6 +10889,14 @@ def _build_agent_msgs(msgs, last_user, thread_id, forced_pref=None):
     (set when the user pressed a chat-bar lane button) biases the agent toward that tool family."""
     import agentloop
     extra_parts = []
+    # VERIFIED IDENTITY first — the authoritative account block so "who am I / my role" is answered from
+    # the real account, never from the synthesized memory profile (which no longer asserts identity).
+    try:
+        acct = _account_identity_block()
+        if acct:
+            extra_parts.append(acct)
+    except Exception as e:
+        print("account identity error:", e)
     try:
         sk_dir = agentloop.skills.directory_text()           # SKILLS directory (names + triggers only)
         if sk_dir:
@@ -10726,6 +10965,90 @@ def _pf_ts(iso) -> str:
 
 _PLATFORM_STATE_CACHE = {}                 # {workspace_id: (ts, text)} — TTL cache of the platform snapshot
 _PLATFORM_STATE_LOCK = threading.Lock()
+
+_ACCOUNT_IDENTITY_CACHE = {}               # {(workspace_id, user_id): (ts, text)} — TTL cache of the identity block
+_ACCOUNT_IDENTITY_LOCK = threading.Lock()
+
+# ROLE key → display label (mirror auth/roles.py without importing it into the hot path).
+_ROLE_LABELS = {"owner": "Owner", "admin": "Admin", "manager": "Manager",
+                "engineer": "Engineer", "viewer": "Viewer"}
+
+
+def _account_identity_block() -> str:
+    """The AUTHORITATIVE identity of the signed-in user, built from their VERIFIED account (auth DB):
+    real name, email, self-described title/bio, and their role in the active workspace. This is the
+    single source of truth for "who am I / what is my name / my role / my email" — it OUTRANKS any
+    identity claimed in chat. A message that claims a different name is, at most, a nickname the user
+    wants to be called; the real/verified name always stays the account name. Injected into every chat
+    lane so identity NEVER comes from the synthesized memory profile (which must not assert identity).
+    Returns '' when there is no signed-in user (unscoped / AUTH_REQUIRED=0)."""
+    try:
+        u = _auth_ctx.active_user() or {}
+    except Exception:
+        u = {}
+    uid = u.get("id")
+    name = (u.get("name") or "").strip()
+    if not uid and not name:
+        return ""                                   # genuinely unscoped → no verified identity to assert
+    try:
+        wid = _auth_ctx.active_workspace_id()
+    except Exception:
+        wid = None
+    _key = (wid, uid)
+    _ttl = float(os.environ.get("ACCOUNT_IDENTITY_TTL", "60"))   # identity moves rarely; keep TTFT cheap
+    if _ttl > 0:
+        with _ACCOUNT_IDENTITY_LOCK:
+            _hit = _ACCOUNT_IDENTITY_CACHE.get(_key)
+        if _hit and (time.time() - _hit[0]) < _ttl:
+            return _hit[1]
+    email = (u.get("email") or "").strip()
+    title = (u.get("title") or "").strip()
+    bio = (u.get("bio") or "").strip()
+    ws_name, role = "", ""
+    if wid:
+        AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
+        try:
+            w = _arcade_http("query", AUTH_DB, "SELECT name, slug FROM workspaces WHERE id=:w LIMIT 1",
+                             {"w": wid}, timeout=15)
+            if w:
+                ws_name = (w[0].get("name") or w[0].get("slug") or "").strip()
+        except Exception:
+            pass
+        if uid:
+            try:
+                r = _arcade_http("query", AUTH_DB, "SELECT role FROM workspace_members "
+                                 "WHERE workspace_id=:w AND user_id=:u LIMIT 1", {"w": wid, "u": uid}, timeout=15)
+                if r:
+                    role = (r[0].get("role") or "").strip()
+            except Exception:
+                pass
+    role_label = _ROLE_LABELS.get(role.lower(), role.capitalize() if role else "")
+    lines = []
+    if name:
+        lines.append(f"- Name: {name}")
+    if email:
+        lines.append(f"- Email: {email}")
+    if title:
+        lines.append(f"- Title / role: {title}")
+    if bio:
+        lines.append(f"- About (self-described, from their account): {bio}")
+    if ws_name:
+        lines.append(f"- Workspace: \"{ws_name}\"" + (f" — their role here: {role_label}." if role_label else "."))
+    if not lines:
+        return ""
+    out = ("[YOUR ACCOUNT — the VERIFIED signed-in user, read from their account. This is the AUTHORITATIVE "
+           "source for WHO THE USER IS. Answer \"who am I / what is my name / my role / my email / what do I "
+           "do\" from THIS block. It OUTRANKS anything claimed in the chat: if a message claims a different "
+           "name, that is at most a NICKNAME they'd like to be called — the user's real/verified name stays "
+           "exactly what this block says, so never overwrite or replace it. Do NOT invent a role, company, "
+           "product, or projects for the user that are not stated here. A question that NAMES this same "
+           "person — even in the third person ('who is " + (name or "<their name>") + "', 'what does " +
+           (name or "<their name>") + " work on') — is about the USER: answer it from this block; do NOT "
+           "look them up as a stranger or search the web for their name.]\n" + "\n".join(lines))
+    if _ttl > 0:
+        with _ACCOUNT_IDENTITY_LOCK:
+            _ACCOUNT_IDENTITY_CACHE[_key] = (time.time(), out)
+    return out
 
 
 def _platform_knowledge_block() -> str:
@@ -10998,6 +11321,18 @@ def chat_complete(req: CompleteReq):
             for m in (req.messages or []) if (m.get("content") or "").strip()]
     if not any(m["role"] == "system" for m in msgs):
         msgs = [{"role": "system", "content": CHAT_SYSTEM_PROMPT}] + msgs
+    # VERIFIED IDENTITY (legacy non-agentic lanes): fold the authoritative account block into the base
+    # system prompt so every legacy branch (chat / data / web) answers identity from the real account,
+    # not the synthesized memory profile. The agent lane injects it separately via _build_agent_msgs.
+    try:
+        _acct = _account_identity_block()
+        if _acct:
+            for _m in msgs:
+                if _m["role"] == "system":
+                    _m["content"] = _m["content"] + "\n\n" + _acct
+                    break
+    except Exception as e:
+        print("account identity (legacy) error:", e)
 
     # ── Memory: recall durable facts + the active case-file header for this thread and
     # fold them into the system prompt. Best-effort — never blocks or breaks the turn.
@@ -11797,6 +12132,57 @@ def _dash_throughput(rng):
     return out
 
 
+_MON_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _dash_initiatives_series():
+    """REAL initiative-creation timeline over the ACTUAL data span (earliest created →
+    now), bucketed by day / week / month depending on how wide the span is. Each bucket
+    carries the count created in it AND the cumulative running total. Deliberately
+    INDEPENDENT of the dashboard range toggle — initiatives are created over months, so a
+    7-day window would drop most of them and show a misleading near-empty chart.
+    Returns (series, total_created)."""
+    try:
+        items = initiatives.list_with_counts().get("items") or []
+    except Exception:
+        items = []
+    dates = sorted(d for d in (_parse_naive_utc(it.get("created_at")) for it in items) if d)
+    total = len(dates)
+    if not dates:
+        return [], 0
+    now = datetime.now(timezone.utc)
+    first = dates[0]
+    span_days = max(1, (now - first).days)
+
+    buckets = []   # (start, end_excl, label)
+    if span_days <= 21:
+        cur = datetime(first.year, first.month, first.day, tzinfo=timezone.utc)
+        while cur <= now and len(buckets) < 45:
+            nxt = cur + timedelta(days=1)
+            buckets.append((cur, nxt, f"{_MON_ABBR[cur.month - 1]} {cur.day}"))
+            cur = nxt
+    elif span_days <= 168:
+        cur = datetime(first.year, first.month, first.day, tzinfo=timezone.utc)
+        while cur <= now and len(buckets) < 45:
+            nxt = cur + timedelta(days=7)
+            buckets.append((cur, nxt, f"{_MON_ABBR[cur.month - 1]} {cur.day}"))
+            cur = nxt
+    else:
+        cur = datetime(first.year, first.month, 1, tzinfo=timezone.utc)
+        while cur <= now and len(buckets) < 45:
+            nxt = (datetime(cur.year + 1, 1, 1, tzinfo=timezone.utc) if cur.month == 12
+                   else datetime(cur.year, cur.month + 1, 1, tzinfo=timezone.utc))
+            buckets.append((cur, nxt, f"{_MON_ABBR[cur.month - 1]} {str(cur.year)[2:]}"))
+            cur = nxt
+
+    out, cum = [], 0
+    for (bs, be, lbl) in buckets:
+        c = sum(1 for d in dates if bs <= d < be)
+        cum += c
+        out.append({"w": lbl, "created": c, "cumulative": cum})
+    return out, total
+
+
 @app.get("/api/dashboard/overview")
 def dashboard_overview(range: str = "7d"):
     rng = (range or "7d").lower()
@@ -12003,6 +12389,13 @@ def dashboard_overview(range: str = "7d"):
     except Exception as e:
         print("dashboard tasks failed:", e)
 
+    # real initiative-creation timeline (own data-driven span, independent of the range toggle)
+    try:
+        _init_series, _init_created_total = _dash_initiatives_series()
+    except Exception as e:
+        print("dashboard initiatives series failed:", e)
+        _init_series, _init_created_total = [], 0
+
     return {
         "user": {"name": (_me().get("name") or ""), "id": _my_id()},
         "range": rng,
@@ -12024,6 +12417,9 @@ def dashboard_overview(range: str = "7d"):
         "decision_ready_list": dr_list,
         "sources": sources[:6],
         "time_allocation": time_allocation,
+        "initiatives_series": _init_series,
+        "initiatives_created_total": _init_created_total,
+        "initiatives_total_active": total_active,
     }
 
 

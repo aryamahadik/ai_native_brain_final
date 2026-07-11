@@ -1,6 +1,6 @@
 'use client';
 import React, { useState, useEffect } from 'react';
-import { Avatar, fmtShort, roomPeerId } from './util';
+import { Avatar, fmtShort, roomPeerId, presDotClass } from './util';
 import Icon from './icons';
 import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import { ChannelImagePicker } from './modals';
@@ -106,7 +106,7 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
           {!candidates.length && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '4px 0' }}>Everyone in the workspace is already in this channel.</div>}
           {candidates.map((u) => (
             <div key={u.id} className="row gap2" style={{ padding: '6px 0', cursor: 'pointer' }} onClick={() => toggle(u.id)}>
-              <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={26} />
+              <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={26} />
               <div className="grow"><div style={{ fontSize: 'var(--t-xs)' }}>{u.name}</div></div>
               <span className="faint">{picked.has(u.id) ? <Icon name="check" size={12} /> : ''}</span>
             </div>
@@ -189,7 +189,7 @@ export default function DetailsRail({
     const isCreator = channel && channel.created_by === u.id;
     return (
       <div key={u.id} className="lc-mem person-row" onClick={() => onOpenProfile && onOpenProfile(u.id)} style={{ cursor: 'pointer' }}>
-        <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
+        <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
         <div className="lc-mem__main">
           <div className="lc-mem__name">
             {u.name}{u.id === me ? ' (you)' : ''}
@@ -197,7 +197,7 @@ export default function DetailsRail({
           </div>
           {u.email && <div className="lc-file__meta">{u.email}</div>}
         </div>
-        <span className={`pres pres--${st}`} />
+        <span className={`pres pres--${presDotClass(st)}`} />
       </div>
     );
   };
@@ -215,9 +215,9 @@ export default function DetailsRail({
         </div>
         <div style={{ padding: '10px 14px' }}>
           <div className="rail-sec lc-prof">
-            <Avatar name={pu.name || view.title} id={peer} avatar={pu.avatar} seed={pu.email || pu.name} size={64} />
+            <Avatar name={pu.name || view.title} id={peer} userId={peer} avatar={pu.avatar} seed={pu.email || pu.name} size={64} />
             <div className="lc-prof__name">{pu.name || view.title}</div>
-            <div className="status center" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}><span className={`pres pres--${st}`} />{st === 'dnd' ? 'do not disturb' : st}</div>
+            <div className="status center" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}><span className={`pres pres--${presDotClass(st)}`} />{st === 'dnd' ? 'do not disturb' : st}</div>
             <div className="lc-prof__meta">
               {pu.email && <div className="lc-about__row"><span className="faint">Email</span><span>{pu.email}</span></div>}
               {view.room.e2ee && <div className="lc-about__row"><span className="faint">Encryption</span><span>End-to-end</span></div>}

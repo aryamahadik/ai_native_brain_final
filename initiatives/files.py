@@ -330,6 +330,7 @@ def _signal_cluster(title, sigs, related):
         # (uncapped) sigs list so the count is exact even when sample/signals below is capped at 40.
         "solution_count": sum(1 for s in sigs if s.get("is_solution")),
         "statement_count": sum(1 for s in sigs if s.get("solution_kind") == "statement"),
+        "noise_count": sum(1 for s in sigs if s.get("solution_kind") == "yapping"),
         "avg_score": round(sum(scored) / len(scored), 1) if scored else None,
         "source_mix": [], "sample": sigs[:40], "signals": sigs[:40],
     }

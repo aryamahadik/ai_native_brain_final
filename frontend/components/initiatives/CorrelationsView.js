@@ -228,8 +228,9 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated, canEdi
   const strength = score != null ? Math.min(1, score / 10) : 0;
   const byWhen = [sig.by?.name, sig.time ? relTimeShort(sig.time) : null].filter(Boolean).join(' · ');
 
+  const isNoise = sig.solution_kind === 'yapping';        // content-free / greeting → the grey "Noise" state
   const n = sig.solution_count || sig.dupe_count || 1;    // duped + same-meaning folded into this solution
-  const showSolPill = sig.is_solution || n > 1;
+  const showSolPill = (sig.is_solution || n > 1) && !isNoise;   // noise never reads as a solution/×N
 
   return (
     <div className={`corr-item ${open ? 'open' : ''}`}>
@@ -239,7 +240,7 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated, canEdi
             <span className="row gap2">
               <span aria-hidden="true">{srcIcon}</span>
               <span className="strong">{sig.label}</span>
-              <span className="chip chip--mono">{SRC_TYPE_TAG[sig.source] || 'STATEMENT'}</span>
+              <span className="chip chip--mono">{isNoise ? 'NOISE' : (SRC_TYPE_TAG[sig.source] || 'STATEMENT')}</span>
             </span>
             <span className="faint"><Icon name="link" size={14} /></span>
             <span className="faint" style={xs}>{target}</span>

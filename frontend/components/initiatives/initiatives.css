@@ -10152,7 +10152,7 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     padding: 15px 16px 14px;
     background: var(--a2-over);
     border: 1px solid var(--a2-border);
-    border-radius: var(--a2-r-lg);
+    border-radius: 0;
     box-shadow: var(--a2-shadow-sm);
     min-width: 0;
 }
@@ -10216,7 +10216,7 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 }
 .iv-ov-blockcard {
     border: 1px solid var(--a2-hairline);
-    border-radius: var(--a2-r);
+    border-radius: 0;
     background: var(--a2-over);
     overflow: hidden;
 }
@@ -10339,7 +10339,7 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-ov-rail-card {
     background: var(--canvas);
     border: 1px solid var(--hairline);
-    border-radius: var(--r-lg);
+    border-radius: 0;
     padding: 14px 16px;
 }
 .iv-ov-rail-card--center {
