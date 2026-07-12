@@ -377,7 +377,7 @@ function ColMenu({ prop, props, onClose, onPatch, onSort, onHide, onInsert, onDu
 
 const VIEWS = [{ id: 'table', label: 'Table', icon: '▦' }, { id: 'board', label: 'Board', icon: '▤' }, { id: 'gallery', label: 'Gallery', icon: '▢' }, { id: 'list', label: 'List', icon: '☰' }];
 
-export default function PageDatabase({ block, onChange }) {
+export default function PageDatabase({ block, onChange, locked = false }) {
   const props = block.props && block.props.length ? block.props : [{ id: 'c_name', name: 'Name', type: 'text' }];
   const rows = block.rows || [];
   const view = block.view || 'table';
@@ -419,6 +419,7 @@ export default function PageDatabase({ block, onChange }) {
   const delFilter = (id) => patch({ filters: filters.filter((f) => f.id !== id) });
 
   const runAutofill = async (prop) => {
+    if (locked || busyAI) return;
     setBusyAI(prop.id); setMenuFor(null);
     try {
       const ctx = rows.map((r) => { const o = {}; for (const p of props) { if (p.id === prop.id) continue; o[p.name] = cellText(p, props, r); } return o; });
@@ -428,13 +429,29 @@ export default function PageDatabase({ block, onChange }) {
       const nextRows = rows.map((r, i) => {
         const v = vals[i]; if (v == null || v === '') return r;
         let cellVal = v;
-        if (prop.type === 'number') cellVal = Number(v) || 0;
-        else if (prop.type === 'checkbox') cellVal = /true|yes|1|✓/i.test(String(v));
+        if (prop.type === 'number') {
+          const number = Number(v);
+          if (!Number.isFinite(number)) return r;
+          cellVal = number;
+        } else if (prop.type === 'checkbox') cellVal = typeof v === 'boolean' ? v : /true|yes|1|✓/i.test(String(v));
         else if (prop.type === 'select' || prop.type === 'status') {
           const all = [...(prop.options || []), ...newOpts];
           let opt = all.find((o) => o.name.toLowerCase() === String(v).toLowerCase());
           if (!opt) { opt = { id: uid('o'), name: String(v).slice(0, 60), color: OPTION_COLORS[all.length % OPTION_COLORS.length].id }; newOpts.push(opt); }
           cellVal = opt.id;
+        } else if (prop.type === 'multi_select') {
+          const requested = Array.isArray(v) ? v : String(v).split(',').map((part) => part.trim()).filter(Boolean);
+          const ids = [];
+          for (const value of requested) {
+            const all = [...(prop.options || []), ...newOpts];
+            let opt = all.find((o) => o.name.toLowerCase() === String(value).toLowerCase());
+            if (!opt) {
+              opt = { id: uid('o'), name: String(value).slice(0, 60), color: OPTION_COLORS[all.length % OPTION_COLORS.length].id };
+              newOpts.push(opt);
+            }
+            if (!ids.includes(opt.id)) ids.push(opt.id);
+          }
+          cellVal = ids;
         }
         return { ...r, cells: { ...(r.cells || {}), [prop.id]: cellVal }, updated_at: nowISO() };
       });
@@ -474,7 +491,8 @@ export default function PageDatabase({ block, onChange }) {
   });
 
   return (
-    <div className="card card--fill" style={{ margin: '14px 0', overflow: 'visible' }} onMouseDown={(e) => e.stopPropagation()}>
+    <fieldset disabled={locked} aria-label={locked ? 'Locked database' : undefined} style={{ border: 0, minWidth: 0, margin: 0, padding: 0 }}>
+    <div className="card card--fill" style={{ margin: '14px 0', overflow: 'visible', opacity: locked ? 0.72 : 1 }} onMouseDown={(e) => e.stopPropagation()}>
       <input className="input" style={{ border: 0, background: 'none', fontSize: 'var(--t-lg)', fontWeight: 600, padding: '12px 14px 4px', width: '100%' }} placeholder="Untitled" value={block.dbtitle || ''} onChange={(e) => patch({ dbtitle: e.target.value })} />
       <div className="row gap2 between wrap" style={{ padding: '6px 10px', borderBottom: '1px solid var(--hairline)' }}>
         <div className="row gap1">
@@ -529,6 +547,7 @@ export default function PageDatabase({ block, onChange }) {
         </div>
       ) : null}
     </div>
+    </fieldset>
   );
 }
 

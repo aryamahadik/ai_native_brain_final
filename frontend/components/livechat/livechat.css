@@ -250,11 +250,19 @@
    soften the border, up the radius, and calm the toolbar look).
    ═════════════════════════════════════════════════════════════════════════════ */
 .lc__composer { padding: 12px 24px 20px; }
-.lc__composer .composer__box { background: var(--bg); border: 1px solid var(--hairline); border-radius: 14px; padding: 10px 12px; box-shadow: 0 1px 2px rgba(20,15,8,.03); transition: border-color var(--d1), box-shadow var(--d1); }
+.lc__composer .composer__box { background: var(--bg); border: 1px solid var(--hairline); border-radius: 14px; padding: 10px 12px; box-shadow: 0 1px 2px rgba(20,15,8,.03); transition: border-color var(--d1), box-shadow var(--d1); overflow: visible; }
 .lc__composer .composer__box:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-weak); }
 .lc__composer .composer__bar { margin-top: 6px; gap: 4px; }
 .lc__composer textarea { font-size: 14px; }
 
+/* Expression picker: a contained drop-up anchored to the composer. It is absolute,
+   so it never consumes message-pane layout space; its scrollable inner body carries
+   the emoji overflow instead of the chat shell. */
+.lc__composer { position: relative; z-index: 12; }
+.lc__composer .lc-picker { transform-origin: right bottom; }
+@media (max-width: 600px) {
+  .lc__composer .lc-picker { right: -4px !important; }
+}
+
 /* Typing bar breathing room */
 .lc__typing { padding: 4px 28px 6px; }
-

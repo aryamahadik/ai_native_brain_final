@@ -50,6 +50,14 @@ UNIQUE_KEYS = [
     ("kg_edges", "edge_id"),
 ]
 
+# Non-key properties the graph UI reads directly.  ArcadeDB can create dynamic
+# properties while writing, but declaring these makes fresh workspace KGs expose
+# the same scrape provenance as long-lived ones.
+PROPERTIES = [
+    ("kg_nodes", "source_domain", "STRING"),
+    ("kg_nodes", "source_url", "STRING"),
+]
+
 _KIND_DDL = {"document": "DOCUMENT", "vertex": "VERTEX", "edge": "EDGE"}
 _ORDER = {"document": 0, "vertex": 1, "edge": 2}   # documents, then vertices, then edges
 
@@ -97,6 +105,12 @@ def ensure_schema():
         try:
             arcade.command(f"CREATE INDEX IF NOT EXISTS ON {t} ({col}) UNIQUE")
             stats["unique_indexes"] += 1
+        except Exception:
+            stats["errors"] += 1
+    for t, col, kind in PROPERTIES:
+        try:
+            arcade.command(f"CREATE PROPERTY {t}.{col} IF NOT EXISTS {kind}")
+            stats["properties"] += 1
         except Exception:
             stats["errors"] += 1
     return stats

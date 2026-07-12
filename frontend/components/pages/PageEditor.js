@@ -28,6 +28,56 @@ import { stripMarks } from './inlineText';
 import { Button, IconButton, Chip, Icon } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 
+// Give page-level AI the actual document, not only paragraph blocks. A summary or
+// action-item extraction must see simple tables, inline databases, equations and
+// linked content too; otherwise its answer silently omits the page's most useful data.
+function aiCellText(value) {
+  if (Array.isArray(value)) return value.map((item) => (item && typeof item === 'object' ? (item.name || item.id || '') : item)).filter(Boolean).join(', ');
+  if (value && typeof value === 'object') return value.name || value.label || '';
+  return value == null ? '' : String(value);
+}
+function aiDatabaseCellText(prop, value) {
+  if (['select', 'status', 'multi_select'].includes(prop?.type)) {
+    const names = Object.fromEntries((prop.options || []).map((option) => [option.id, option.name]));
+    const resolve = (item) => names[item] || item;
+    return Array.isArray(value) ? value.map(resolve).filter(Boolean).join(', ') : resolve(value || '');
+  }
+  return aiCellText(value);
+}
+function aiBlockText(block) {
+  if (!block || typeof block !== 'object') return '';
+  const text = stripMarks(block.text || '').trim();
+  if (text) return text;
+  if (block.type === 'table') {
+    const lines = [block.header || [], ...(block.rows || [])].map((row) => (Array.isArray(row) ? row.map(aiCellText).join(' | ') : '')).filter(Boolean);
+    return lines.length ? `Table${block.dbtitle ? `: ${block.dbtitle}` : ''}\n${lines.join('\n')}` : '';
+  }
+  if (block.type === 'database') {
+    const props = Array.isArray(block.props) ? block.props : [];
+    const heading = props.map((prop) => prop.name || 'Property').join(' | ');
+    const rows = (block.rows || []).slice(0, 250).map((row) => props.map((prop) => aiDatabaseCellText(prop, (row.cells || {})[prop.id])).join(' | '));
+    const lines = [heading, ...rows].filter((line) => line && line.replace(/\|/g, '').trim());
+    return lines.length ? `Database${block.dbtitle ? `: ${block.dbtitle}` : ''}\n${lines.join('\n')}` : '';
+  }
+  if (block.type === 'equation') return block.latex ? `Equation: ${block.latex}` : '';
+  if (block.type === 'bookmark') return [block.title, block.url].filter(Boolean).join(' — ');
+  if (block.type === 'image') return block.caption || '';
+  if (block.type === 'embed' || block.type === 'initiative_view') return block.label || '';
+  if (block.type === 'storage_file') return block.name || '';
+  return '';
+}
+function pageAiText(blocks, limit = 24000) {
+  const joined = (blocks || []).map(aiBlockText).filter(Boolean).join('\n\n');
+  if (joined.length <= limit) return joined;
+  const cut = joined.lastIndexOf(' ', limit);
+  return `${joined.slice(0, cut > limit * 0.75 ? cut : limit).trim()}\n\n[Document truncated for this request]`;
+}
+function nearbyPageAiText(blocks, blockId) {
+  const index = Math.max(0, (blocks || []).findIndex((block) => block.id === blockId));
+  const nearby = [...(blocks || []).slice(Math.max(0, index - 3), index), ...(blocks || []).slice(index + 1, index + 4)];
+  return pageAiText(nearby, 4000);
+}
+
 // ── caret / selection helpers ──
 const uid = () => 'b_' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36).slice(-3);
 function caretOffset(el) {
@@ -233,16 +283,16 @@ function EditableTable({ block, onChange }) {
   );
 }
 
-function MediaBlock({ block, onChange }) {
-  const [editing, setEditing] = useState(!block.url);
+function MediaBlock({ block, onChange, locked = false }) {
+  const [editing, setEditing] = useState(!block.url && !locked);
   const [val, setVal] = useState(block.url || '');
   if (editing) {
     return (
       <div className="row gap2" style={{ margin: '6px 0' }}>
-        <input className="input grow" autoFocus value={val} placeholder={block.type === 'image' ? 'Paste an image URL…' : 'Paste a link…'}
+        <input className="input grow" autoFocus value={val} disabled={locked} placeholder={block.type === 'image' ? 'Paste an image URL…' : 'Paste a link…'}
           onChange={(e) => setVal(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); } if (e.key === 'Escape') setEditing(false); }} />
-        <Button size="sm" variant="accent" onClick={() => { onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); }}>Embed</Button>
+        <Button size="sm" variant="accent" disabled={locked} onClick={() => { if (locked) return; onChange(block.id, block.type === 'image' ? { url: val } : { url: val, title: val }); setEditing(false); }}>Embed</Button>
       </div>
     );
   }
@@ -251,13 +301,13 @@ function MediaBlock({ block, onChange }) {
       <figure style={{ margin: '10px 0' }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={block.url} alt={block.caption || ''} style={{ maxWidth: '100%', borderRadius: 'var(--r)', border: '1px solid var(--hairline)' }} />
-        <figcaption><input className="input" style={{ marginTop: 6, border: 0, background: 'none', fontSize: 'var(--t-xs)', color: 'var(--text-3)' }} value={block.caption || ''} placeholder="Add a caption…" onChange={(e) => onChange(block.id, { caption: e.target.value })} /></figcaption>
+        <figcaption><input className="input" disabled={locked} style={{ marginTop: 6, border: 0, background: 'none', fontSize: 'var(--t-xs)', color: 'var(--text-3)' }} value={block.caption || ''} placeholder="Add a caption…" onChange={(e) => onChange(block.id, { caption: e.target.value })} /></figcaption>
       </figure>
     );
   }
   let host = block.url; try { host = new URL(block.url).hostname.replace('www.', ''); } catch { /* keep */ }
   return (
-    <a className="row gap2 between" style={{ margin: '6px 0', padding: '11px 14px', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', textDecoration: 'none', color: 'var(--text)' }} href={block.url} target="_blank" rel="noreferrer" onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); setEditing(true); }}>
+    <a className="row gap2 between" style={{ margin: '6px 0', padding: '11px 14px', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', textDecoration: 'none', color: 'var(--text)' }} href={block.url} target="_blank" rel="noreferrer" onClick={(e) => { if (locked || e.metaKey || e.ctrlKey) return; e.preventDefault(); setEditing(true); }}>
       <span style={{ fontSize: 'var(--t-sm)' }}>{block.title || block.url}</span>
       <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{host}</span>
     </a>
@@ -280,18 +330,18 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
   let body;
   if (block.type === 'divider') body = <hr className="doc__divider" />;
-  else if (block.type === 'database') body = <PageDatabase block={block} onChange={onChange} />;
-  else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={onChange} />;
-  else if (block.type === 'initiative_view') body = <InitiativeView block={block} onChange={onChange} />;
-  else if (block.type === 'storage_file') body = <StorageFileBlock block={block} onChange={onChange} onNavigate={onNavigate} />;
+  else if (block.type === 'database') body = <PageDatabase block={block} onChange={onChange} locked={locked} />;
+  else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={locked ? undefined : onChange} locked={locked} />;
+  else if (block.type === 'initiative_view') body = <InitiativeView block={block} onChange={locked ? undefined : onChange} locked={locked} />;
+  else if (block.type === 'storage_file') body = <StorageFileBlock block={block} onChange={locked ? undefined : onChange} onNavigate={onNavigate} locked={locked} />;
   else if (block.type === 'subpage') body = <SubpageBlock block={block} onOpenPage={onOpenPage} />;
-  else if (block.type === 'equation') body = <EquationBlock block={block} onChange={onChange} />;
+  else if (block.type === 'equation') body = <EquationBlock block={block} onChange={onChange} locked={locked} />;
   else if (block.type === 'table_of_contents') body = <TocBlock headings={headings} onJump={onJump} />;
-  else if (block.type === 'table') body = <EditableTable block={block} onChange={onChange} />;
-  else if (block.type === 'image' || block.type === 'bookmark') body = <MediaBlock block={block} onChange={onChange} />;
-  else if (block.type === 'to_do') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><input type="checkbox" style={{ marginTop: 6 }} checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div className="grow" style={block.checked ? { color: 'var(--text-3)', textDecoration: 'line-through' } : undefined}>{text}</div></div>;
-  else if (block.type === 'toggle') body = <details className="doc__toggle" open={!block.collapsed}><summary onClick={(e) => { e.preventDefault(); onToggleCollapse(block.id); }}><Icon name="chevRight" size={14} />{text}</summary><div className="doc__inner">{block.body}</div></details>;
-  else if (block.type === 'callout') body = <div className={`callout${block.color === 'blue' || block.color === 'accent' ? ' callout--accent' : ''}`}><button type="button" className="callout__i" style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0 }} onClick={() => onChange(block.id, { icon: nextIcon(block.icon) })} title="Change icon">{block.icon || '💡'}</button><div className="grow">{text}</div></div>;
+  else if (block.type === 'table') body = <fieldset disabled={locked} style={{ border: 0, minWidth: 0, margin: 0, padding: 0 }}><EditableTable block={block} onChange={onChange} /></fieldset>;
+  else if (block.type === 'image' || block.type === 'bookmark') body = <MediaBlock block={block} onChange={onChange} locked={locked} />;
+  else if (block.type === 'to_do') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><input type="checkbox" disabled={locked} style={{ marginTop: 6 }} checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div className="grow" style={block.checked ? { color: 'var(--text-3)', textDecoration: 'line-through' } : undefined}>{text}</div></div>;
+  else if (block.type === 'toggle') body = <details className="doc__toggle" open={!block.collapsed}><summary onClick={(e) => { if (locked) return; e.preventDefault(); onToggleCollapse(block.id); }}><Icon name="chevRight" size={14} />{text}</summary><div className="doc__inner">{block.body}</div></details>;
+  else if (block.type === 'callout') body = <div className={`callout${block.color === 'blue' || block.color === 'accent' ? ' callout--accent' : ''}`}><button type="button" disabled={locked} className="callout__i" style={{ border: 0, background: 'none', cursor: locked ? 'default' : 'pointer', padding: 0 }} onClick={() => onChange(block.id, { icon: nextIcon(block.icon) })} title="Change icon">{block.icon || '💡'}</button><div className="grow">{text}</div></div>;
   else if (block.type === 'bulleted_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="faint" style={{ marginTop: 2 }}>•</span><div className="grow">{text}</div></div>;
   else if (block.type === 'numbered_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="mono faint" style={{ marginTop: 2, fontSize: 'var(--t-sm)' }}>{n}.</span><div className="grow">{text}</div></div>;
   else if (block.type === 'quote') body = <div className="doc__quote">{text}</div>;
@@ -332,6 +382,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   return (
     <div className="doc__row" style={{ paddingLeft: pad }}>
       <span className="doc__handle pg-gutter">
+        {!locked && <>
         <button type="button" className="pg-gutter-btn" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}><Icon name="plus" size={14} /></button>
         <button type="button" className="pg-gutter-btn pg-gutter-btn--grab" title="Drag beside a block to make columns, or above/below to move · click for actions"
           onPointerDown={(e) => { if (onMoveStart) onMoveStart(e); }}
@@ -339,6 +390,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
           onBlur={() => setTimeout(() => setMenu(null), 160)}><Icon name="dots" size={14} /></button>
         {blockMenu}
         {aiBusy ? <span className="thinking" title="AI is writing…"><i /><i /><i /></span> : null}
+        </>}
       </span>
       <div style={{ minWidth: 0 }}>{body}</div>
     </div>
@@ -566,9 +618,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     window.addEventListener('pointermove', onColMove); window.addEventListener('pointerup', endColMove);
   }, [onColMove, endColMove]);
 
-  const onChange = useCallback((id, patch) => commit((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b))), [commit]);
+  const onChange = useCallback((id, patch) => {
+    if (locked) return;
+    commit((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+  }, [commit, locked]);
 
   const onMd = useCallback((id, sc) => {   // markdown auto-format
+    if (locked) return;
     commit((prev) => prev.map((b) => {
       if (b.id !== id) return b;
       const nb = { id: b.id, type: sc.type, text: '', depth: b.depth };
@@ -579,9 +635,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       return nb;
     }));
     setTimeout(() => { const el = blockEls.current.get(id); if (el) { el.textContent = ''; setCaret(el, 0); } }, 0);
-  }, [commit]);
+  }, [commit, locked]);
 
   const onEnter = useCallback((id, before, after) => {
+    if (locked) return;
     commit((prev) => {
       const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const cur = prev[i];
       const carry = ['bulleted_list_item', 'numbered_list_item', 'to_do', 'toggle'].includes(cur.type);
@@ -591,9 +648,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       const arr = [...prev]; arr[i] = { ...cur, text: before }; arr.splice(i + 1, 0, nb);
       focusAfter.current = { id: nb.id, caret: 0 }; return arr;
     });
-  }, [commit]);
+  }, [commit, locked]);
 
   const onMerge = useCallback((id) => {
+    if (locked) return;
     commit((prev) => {
       const i = prev.findIndex((b) => b.id === id); if (i <= 0) return prev; const prevB = prev[i - 1];
       if (['divider', 'table', 'image', 'bookmark'].includes(prevB.type)) { focusAfter.current = { id, caret: 0 }; return prev.filter((_, j) => j !== i - 1); }
@@ -601,7 +659,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       arr[i - 1] = { ...prevB, text: (prevB.text || '') + (prev[i].text || '') }; arr.splice(i, 1);
       focusAfter.current = { id: prevB.id, caret: joinAt }; return arr;
     });
-  }, [commit]);
+  }, [commit, locked]);
 
   const onArrow = useCallback((id, dir) => {
     const i = blocks.findIndex((b) => b.id === id); const t = blocks[i + dir];
@@ -609,20 +667,26 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   }, [blocks]);
 
   const onIndent = useCallback((id, dir) => {
+    if (locked) return;
     commit((prev) => prev.map((b) => (b.id === id ? { ...b, depth: Math.max(0, Math.min(6, (b.depth || 0) + dir)) } : b)));
     setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.textContent || '').length); }, 0);
-  }, [commit]);
+  }, [commit, locked]);
 
-  const onToggleCollapse = useCallback((id) => commit((prev) => prev.map((b) => (b.id === id ? { ...b, collapsed: !b.collapsed } : b))), [commit]);
+  const onToggleCollapse = useCallback((id) => {
+    if (locked) return;
+    commit((prev) => prev.map((b) => (b.id === id ? { ...b, collapsed: !b.collapsed } : b)));
+  }, [commit, locked]);
 
   const insertSubpage = useCallback(async (id) => {
+    if (locked) return;
     if (!onCreateChild) { toast('Sub-pages are available from the page list', { type: 'info' }); return; }
     const child = await onCreateChild('');
     if (!child) return;
     commit((prev) => prev.map((b) => (b.id === id ? { id: b.id, type: 'subpage', page_id: child.id, label: child.title || 'Untitled', icon: child.icon || '📄' } : b)));
-  }, [onCreateChild, commit]);
+  }, [onCreateChild, commit, locked]);
 
   const onAction = useCallback((id, action, arg) => {
+    if (locked) return;
     if (action === 'turn') {
       if (arg === 'subpage') { insertSubpage(id); return; }
       commit((prev) => prev.map((b) => {
@@ -656,9 +720,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       if (action === 'down' && i < arr.length - 1) { [arr[i + 1], arr[i]] = [arr[i], arr[i + 1]]; return arr; }
       return arr;
     });
-  }, [commit, insertSubpage]);
+  }, [commit, insertSubpage, locked]);
 
   const onSlashPick = useCallback((id, type) => {
+    if (locked) return;
     setSlash(null);
     if (type === 'tag:initiatives') {                 // '/initiatives' → tag the WHOLE page to an initiative (a captured signal)
       commit((prev) => prev.map((b) => (b.id === id ? { ...b, text: '' } : b)));   // wipe the typed "/initiatives"
@@ -673,9 +738,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     } else {
       setTimeout(() => { const el = blockEls.current.get(id); if (el) { el.textContent = ''; setCaret(el, 0); } }, 0);
     }
-  }, [onAction, commit]);
+  }, [onAction, commit, locked]);
 
-  const addAtEnd = useCallback(() => { const nb = { id: uid(), type: 'paragraph', text: '' }; focusAfter.current = { id: nb.id, caret: 0 }; commit((prev) => [...prev, nb]); }, [commit]);
+  const addAtEnd = useCallback(() => { if (locked) return; const nb = { id: uid(), type: 'paragraph', text: '' }; focusAfter.current = { id: nb.id, caret: 0 }; commit((prev) => [...prev, nb]); }, [commit, locked]);
 
   // selection toolbar
   const onSelToolbar = useCallback((id, el) => {
@@ -686,10 +751,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setTb({ id, el, top: rect.top - 40, left: Math.max(8, rect.left) });
   }, []);
   const onMark = useCallback((mark) => {
-    if (!tb) return; const el = tb.el; const r = selRange(el); if (!r) return; const t = el.textContent;
+    if (locked || !tb) return; const el = tb.el; const r = selRange(el); if (!r) return; const t = el.textContent;
     const nt = r.start === r.end ? t.slice(0, r.start) + mark + mark + t.slice(r.start) : t.slice(0, r.start) + mark + t.slice(r.start, r.end) + mark + t.slice(r.end);
     el.textContent = nt; onChange(tb.id, { text: nt }); setCaret(el, r.end + mark.length * 2); setTb(null);
-  }, [tb, onChange]);
+  }, [tb, onChange, locked]);
   useEffect(() => { const h = () => { const s = window.getSelection(); if (!s || s.isCollapsed) setTb(null); }; document.addEventListener('selectionchange', h); return () => document.removeEventListener('selectionchange', h); }, []);
 
   // drag-reorder
@@ -740,15 +805,22 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setVisibility(next); saveMeta({ visibility: next });
   }, [visibility, saveMeta, canManage]);
 
-  const toggleLocked = useCallback(() => { setLocked((v) => { const n = !v; saveMeta({ locked: n }); toast(n ? 'Page locked — editing disabled' : 'Page unlocked', { type: 'info' }); return n; }); }, [saveMeta]);
-  const toggleVerified = useCallback(() => { setVerified((v) => { const n = !v; saveMeta({ verified: n }); return n; }); }, [saveMeta]);
+  const toggleLocked = useCallback(() => {
+    if (!canManage) return;
+    setLocked((v) => { const n = !v; saveMeta({ locked: n }); toast(n ? 'Page locked — editing disabled' : 'Page unlocked', { type: 'info' }); return n; });
+  }, [saveMeta, canManage]);
+  const toggleVerified = useCallback(() => {
+    if (!canManage) return;
+    setVerified((v) => { const n = !v; saveMeta({ verified: n }); return n; });
+  }, [saveMeta, canManage]);
 
   // ── inline AI writing assistant — rewrite/continue a block's text in place ──
   const onAi = useCallback(async (id, action) => {
-    const b = blocks.find((x) => x.id === id); if (!b) return;
+    if (locked || aiBusy) return;
+    const b = blocks.find((x) => x.id === id); if (!b || !String(b.text || '').trim()) { toast('Write some text first', { type: 'info' }); return; }
     setAiBusy(id);
     try {
-      const ctx = blocks.filter((x) => x.id !== id && x.text).slice(0, 8).map((x) => x.text).join('\n').slice(0, 1400);
+      const ctx = nearbyPageAiText(blocks, id);
       const out = await pageAi({ action, text: b.text || '', context: ctx });
       if (out) {
         if (action === 'continue') {
@@ -762,7 +834,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       }
     } catch (e) { toast(e.message || 'AI is unavailable', { type: 'error' }); }
     setAiBusy(null);
-  }, [blocks, commit, onChange]);
+  }, [blocks, commit, onChange, locked, aiBusy]);
 
   // jump to a heading block (TOC) — scroll it into view + focus
   const onJump = useCallback((id) => { const el = blockEls.current.get(id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus(); } }, []);
@@ -789,7 +861,6 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   }, [mention, onChange, members]);
 
   // ── page-level AI — summarize the whole page or extract action items ──
-  const [pageAiMenu, setPageAiMenu] = useState(false);
   const [pageAiBusy, setPageAiBusy] = useState(false);
   const [moreMenu, setMoreMenu] = useState(false);   // the ⋯ toolbar dropdown (all page actions)
   const moreRef = useRef(null);
@@ -800,9 +871,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     return () => document.removeEventListener('mousedown', h);
   }, [moreMenu]);
   const runPageAi = useCallback(async (kind) => {
-    setPageAiMenu(false); setPageAiBusy(true);
+    if (locked || pageAiBusy) return;
+    setPageAiBusy(true);
     try {
-      const text = blocks.map((b) => stripMarks(b.text || '')).filter(Boolean).join('\n').slice(0, 8000);
+      const text = pageAiText(blocks);
       if (!text.trim()) { toast('Write some content first', { type: 'info' }); setPageAiBusy(false); return; }
       if (kind === 'summarize') {
         const out = await pageAi({ action: 'summarize', text });
@@ -817,11 +889,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       }
     } catch (e) { toast(e.message || 'AI is unavailable', { type: 'error' }); }
     setPageAiBusy(false);
-  }, [blocks, commit]);
+  }, [blocks, commit, locked, pageAiBusy]);
 
   const wordCount = blocks.reduce((s, b) => s + (b.text ? stripMarks(b.text).trim().split(/\s+/).filter(Boolean).length : 0), 0);
 
   const onImportFile = useCallback(async (e) => {
+    if (locked) return;
     const f = e.target.files && e.target.files[0]; if (e.target) e.target.value = '';
     if (!f) return;
     setImporting(true);
@@ -831,7 +904,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       toast(`Imported ${res.name || 'document'}`, { type: 'success' });
     } catch (err2) { toast(err2.message || 'Could not import the document', { type: 'error' }); }
     setImporting(false);
-  }, [pid]);
+  }, [pid, locked]);
 
   if (err) return <div className="view__pad" style={{ marginInline: 'auto' }}><div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>{err}</div></div>;
   if (!page) return <div className="view__pad" style={{ paddingTop: 18, marginInline: 'auto' }}><span className="skel" style={{ height: 40, width: 240, marginBottom: 20 }} />{[...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 22, marginBottom: 10 }} />)}</div>;
@@ -893,8 +966,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         {cover ? (
           <div style={{ position: 'relative', height: 160, borderRadius: 'var(--r)', overflow: 'hidden', margin: '0 0 18px', backgroundImage: `url(${cover})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
             <div className="row gap2" style={{ position: 'absolute', right: 10, bottom: 10 }}>
-              <Button size="sm" onClick={() => setCoverEdit((v) => !v)}>Change cover</Button>
-              <Button size="sm" onClick={() => { setCover(''); saveMeta({ cover: '' }); }}>Remove</Button>
+              <Button size="sm" disabled={locked} onClick={() => setCoverEdit((v) => !v)}>Change cover</Button>
+              <Button size="sm" disabled={locked} onClick={() => { setCover(''); saveMeta({ cover: '' }); }}>Remove</Button>
             </div>
           </div>
         ) : null}
@@ -919,14 +992,14 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               {moreMenu ? (
                 <div className="menu pg-more-menu" role="menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 220, zIndex: 60 }}>
                   <div className="menu__group">AI</div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
+                  <div className="menu__item" role="button" aria-disabled={locked || pageAiBusy} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
+                  <div className="menu__item" role="button" aria-disabled={locked || pageAiBusy} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); openTagPicker(); }}><span>🎯</span><span className="menu__item-t">Tag to initiative</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
                   <div className="menu__sep" />
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); toggleLocked(); }}><span>{locked ? '🔒' : '🔓'}</span><span className="menu__item-t">{locked ? 'Locked (read-only)' : 'Lock page'}</span>{locked ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleLocked(); }}><span>{locked ? '🔒' : '🔓'}</span><span className="menu__item-t">{locked ? 'Locked (read-only)' : 'Lock page'}</span>{locked ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
                     title={!canManage ? 'Only the page’s creator can change its visibility.' : undefined}
                     onClick={() => { if (!canManage) return; setMoreMenu(false); toggleVisibility(); }}>
@@ -942,7 +1015,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             </div>
             <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
           </div>
-          {coverEdit && (<div style={{ width: '100%' }}><input className="input" autoFocus placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter') { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
+          {coverEdit && (<div style={{ width: '100%' }}><input className="input" autoFocus disabled={locked} placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
         </div>
 
         {tagOpen && (
@@ -994,7 +1067,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         )}
 
         <div className="row gap2" style={{ alignItems: 'center', marginBottom: 4 }}>
-          <button type="button" className="doc__icon" style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0 }} onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
+          <button type="button" disabled={locked} className="doc__icon" style={{ border: 0, background: 'none', cursor: locked ? 'default' : 'pointer', padding: 0 }} onClick={() => setEmojiOpen((v) => !v)} title="Page icon">{icon || '📄'}</button>
           {emojiOpen && (
             <EmojiPicker
               onPick={(e) => { setIcon(e); setEmojiOpen(false); saveMeta({ icon: e }); }}
@@ -1002,7 +1075,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               onClose={() => setEmojiOpen(false)} />
           )}
         </div>
-        <input className="h1" style={{ border: 0, background: 'none', width: '100%', padding: 0, outline: 'none', fontFamily: 'inherit' }} value={title} placeholder="Untitled"
+        <input className="h1" readOnly={locked} style={{ border: 0, background: 'none', width: '100%', padding: 0, outline: 'none', fontFamily: 'inherit' }} value={title} placeholder="Untitled"
           onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
 

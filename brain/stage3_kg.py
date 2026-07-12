@@ -33,7 +33,9 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from . import arcade, config
+import numpy as np
+
+from . import arcade, config, entity_quality
 
 ENTITY_NODE_TYPES = set(config.ENTITY_NODE_TYPES)
 
@@ -56,19 +58,44 @@ def reset():
 def _signal_rows():
     """signal_clean rows that have any extracted content (are referenced by a triple)."""
     return arcade.query(
-        "SELECT signal_id, integration, stream, normalized_text, route, embedding "
+        "SELECT signal_id, integration, stream, normalized_text, structured_fields, route, embedding "
         "FROM signal_clean WHERE t_entities_extracted = true OR s_fields_extracted = true"
     )
 
 
+def _web_source(r):
+    """Return the favicon/link provenance for a scraped signal, if any.
+
+    `integration='web_scrape'` describes *how* the record arrived.  The source
+    domain describes *where* the evidence came from and is what the graph should
+    brand on the node (e.g. reddit.com, trustpilot.com), so we preserve both.
+    """
+    if r.get("integration") != "web_scrape":
+        return None, None
+    fields = r.get("structured_fields")
+    if isinstance(fields, str):
+        try:
+            fields = json.loads(fields)
+        except Exception:
+            fields = None
+    if not isinstance(fields, dict):
+        return None, None
+    domain = str(fields.get("source_domain") or "").strip().lower()
+    url = str(fields.get("source_url") or "").strip()
+    return (domain or None), (url or None)
+
+
 def _signal_upsert_stmt(r):
     label = (r.get("normalized_text") or r.get("stream") or "signal")[:config.KG_SIGNAL_LABEL_LEN]
+    source_domain, source_url = _web_source(r)
     return (
         "UPDATE kg_nodes SET node_id=:nid, node_type='signal', label=:lbl, integration=:i, "
-        "stream=:s, route=:rt, embedding=:emb, provenance='stage3_kg', created_at=:t, updated_at=:t "
+        "stream=:s, route=:rt, embedding=:emb, source_domain=:sd, source_url=:su, "
+        "provenance='stage3_kg', created_at=:t, updated_at=:t "
         "UPSERT WHERE node_id=:nid",
         {"nid": r["signal_id"], "lbl": label, "i": r.get("integration"), "s": r.get("stream"),
-         "rt": r.get("route"), "emb": r.get("embedding"), "t": now_iso()})
+         "rt": r.get("route"), "emb": r.get("embedding"), "sd": source_domain,
+         "su": source_url, "t": now_iso()})
 
 
 # ── edges ─────────────────────────────────────────────────────────────────────
@@ -80,7 +107,16 @@ def _edge_stmt(from_id, to_id, edge_type, predicate, evidence, conf, sig_id, raw
         "source_raw_id=:rid, triple_id=:tid, status='active', valid_from=:vf",
         {"f": from_id, "t": to_id, "eid": str(uuid.uuid4()), "et": edge_type, "p": predicate,
          "ev": (evidence or "")[:300], "c": conf, "sid": sig_id, "rid": raw_id, "tid": tid,
-         "vf": now_iso()})
+        "vf": now_iso()})
+
+
+def _as_vector(value):
+    try:
+        raw = json.loads(value) if isinstance(value, str) else value
+        vec = np.asarray(raw, dtype="float32")
+        return vec if vec.size == config.EMBED_DIM else None
+    except Exception:
+        return None
 
 
 def _fact_stmt(node_id, predicate, value, value_type, sig_id, evidence, conf, check):
@@ -113,6 +149,99 @@ def _hub_pairs(sigs, sig_integ):
     return pairs
 
 
+def _shared_pairs_already_written():
+    """Undirected SHARED_ENTITY pairs already in the graph.
+
+    Incremental jobs are deliberately restart-safe.  Persisted pair checking also
+    prevents an incoming scrape batch from writing the same relationship again if
+    a prior worker flushed its edges just before a process interruption.
+    """
+    out = set()
+    try:
+        rows = arcade.query(
+            "SELECT outV().node_id as a, inV().node_id as b FROM kg_edges "
+            "WHERE edge_type='SHARED_ENTITY'"
+        )
+        for r in rows:
+            a, b = r.get("a"), r.get("b")
+            if a and b and a != b:
+                out.add(tuple(sorted((a, b))))
+    except Exception:
+        pass
+    return out
+
+
+def _historical_mentions(entity_ids):
+    """Existing signal neighbours grouped by canonical entity id.
+
+    Stage 3 previously built SHARED_ENTITY pairs only from the candidate triples in
+    the *current* incremental job.  A new scraped signal could therefore resolve
+    to an old entity and still miss direct links to all historical signals that
+    already mention that entity.  The MENTIONS edges are the durable graph index;
+    consulting them here makes the relationship append-only and cross-run.
+    """
+    by_entity, integrations, vectors, source_urls = defaultdict(set), {}, {}, {}
+    ids = sorted({x for x in entity_ids if x})
+    for off in range(0, len(ids), 400):
+        try:
+            rows = arcade.query(
+                "SELECT outV().node_id as sid, outV().integration as integration, outV().embedding as embedding, "
+                "outV().source_url as source_url, "
+                "inV().node_id as entity_id FROM kg_edges WHERE edge_type='MENTIONS' "
+                "AND inV().node_id IN :ids",
+                {"ids": ids[off:off + 400]},
+            )
+        except Exception:
+            continue
+        for r in rows:
+            sid, eid = r.get("sid"), r.get("entity_id")
+            if sid and eid:
+                by_entity[eid].add(sid)
+                integrations[sid] = r.get("integration")
+                source_urls[sid] = r.get("source_url")
+                vec = _as_vector(r.get("embedding"))
+                if vec is not None:
+                    vectors[sid] = vec
+    return by_entity, integrations, vectors, source_urls
+
+
+def _canonical_entity_meta(entity_ids):
+    """Canonical labels/types win over the wording of any one mention.
+
+    Multiple surface forms ("soft", "soft feel", "softness") can resolve to one
+    node. Linkability must be judged from that canonical node, not whichever phrase
+    Arcade happened to return first, otherwise a generic entity can sneak back into
+    SHARED_ENTITY through a more verbose alias.
+    """
+    out = {}
+    ids = sorted({nid for nid in entity_ids if nid})
+    for off in range(0, len(ids), 400):
+        for row in arcade.query("SELECT node_id, entity_type, label FROM kg_nodes WHERE node_id IN :ids",
+                                {"ids": ids[off:off + 400]}):
+            if row.get("node_id"):
+                out[row["node_id"]] = (row.get("entity_type"), row.get("label"))
+    return out
+
+
+def _bridge_targets(origin, candidates, integrations):
+    """Choose bounded historical neighbours while preserving source diversity."""
+    cands = sorted({s for s in candidates if s and s != origin})
+    cap = int(config.KG_SHARED_ENTITY_MAX_FANOUT)
+    if len(cands) <= cap:
+        return cands
+    # Hubs are useful, but joining a new record to 1,000 old records is not. Keep
+    # one deterministic representative per integration first, then fill remaining
+    # capacity deterministically. This retains cross-source reach without a starburst.
+    reps, rest = {}, []
+    for sid in cands:
+        integ = integrations.get(sid) or "?"
+        if integ not in reps:
+            reps[integ] = sid
+        else:
+            rest.append(sid)
+    return (sorted(reps.values()) + rest)[:cap]
+
+
 def run(dry_run=False, do_reset=False, limit=None):
     if do_reset and not dry_run:
         reset()
@@ -120,7 +249,9 @@ def run(dry_run=False, do_reset=False, limit=None):
     stats = {"dry_run": dry_run, "reset": bool(do_reset),
              "signal_nodes": 0, "mentions_edges": 0, "entity_edges": 0,
              "shared_entity_edges": 0, "signal_facts": 0, "entity_facts": 0,
-             "skipped_half": 0, "skipped_self": 0, "skipped_dup": 0}
+             "existing_signal_bridges": 0, "existing_bridge_entities": 0,
+             "skipped_half": 0, "skipped_self": 0, "skipped_dup": 0,
+             "shared_entity_suppressed": 0, "shared_entity_context_suppressed": 0}
     bw = None if dry_run else arcade.BatchWriter()
 
     # 1) signal nodes (only signals that produced content)
@@ -129,9 +260,17 @@ def run(dry_run=False, do_reset=False, limit=None):
         sig_rows = sig_rows[:int(limit)]
     valid_signals = set()
     sig_integ = {}
+    signal_vectors = {}
+    signal_source_urls = {}
     for r in sig_rows:
         valid_signals.add(r["signal_id"])
         sig_integ[r["signal_id"]] = r.get("integration")
+        vec = _as_vector(r.get("embedding"))
+        if vec is not None:
+            signal_vectors[r["signal_id"]] = vec
+        _, source_url = _web_source(r)
+        if source_url:
+            signal_source_urls[r["signal_id"]] = source_url
         stats["signal_nodes"] += 1
         if not dry_run:
             bw.add(*_signal_upsert_stmt(r))
@@ -148,6 +287,14 @@ def run(dry_run=False, do_reset=False, limit=None):
 
     edge_seen = set()        # (from,to,predicate) dedup
     ent_mentions = defaultdict(set)   # entity_node_id -> set(signal_id) for SHARED_ENTITY
+    entity_meta = {}          # entity_node_id -> (type, label) for bridge-quality decisions
+    # Only `resolved` triples were completed by the CURRENT ER pass.  `verified`
+    # triples from earlier passes are read so property-only facts can still be
+    # written, but they are historical evidence — treating them as fresh removes
+    # their signals from the new→old bridge candidate set.
+    fresh_signal_ids = set()
+    processed_triple_ids = set()
+    shared_pairs = _shared_pairs_already_written()
 
     def edge_once(f, t, etype, pred, ev, conf, sid, rid, tid):
         if not f or not t:
@@ -176,6 +323,10 @@ def run(dry_run=False, do_reset=False, limit=None):
         # only operate on signals that became nodes
         if sid not in valid_signals:
             continue
+        if tid:
+            processed_triple_ids.add(tid)
+        if tr.get("status") == "resolved":
+            fresh_signal_ids.add(sid)
 
         # ── MENTIONS: signal → entity ──
         if pred == "mentions":
@@ -185,7 +336,11 @@ def run(dry_run=False, do_reset=False, limit=None):
                 continue
             if edge_once(sid, onid, "MENTIONS", "mentions", ev, conf, sid, rid, tid):
                 stats["mentions_edges"] += 1
-                ent_mentions[onid].add(sid)
+                entity_meta.setdefault(onid, (tr.get("object_type"), tr.get("object_text")))
+                if entity_quality.is_linkable_across_signals(tr.get("object_type"), tr.get("object_text")):
+                    ent_mentions[onid].add(sid)
+                else:
+                    stats["shared_entity_suppressed"] += 1
             continue
 
         # ── relation triples ──
@@ -204,7 +359,11 @@ def run(dry_run=False, do_reset=False, limit=None):
             if onid:
                 if edge_once(sid, onid, "REL_" + pred, pred, ev, conf, sid, rid, tid):
                     stats["entity_edges"] += 1
-                    ent_mentions[onid].add(sid)
+                    entity_meta.setdefault(onid, (otype, tr.get("object_text")))
+                    if entity_quality.is_linkable_across_signals(otype, tr.get("object_text")):
+                        ent_mentions[onid].add(sid)
+                    else:
+                        stats["shared_entity_suppressed"] += 1
             continue
 
         # entity-subject relation → entity→entity edge (needs BOTH node ids)
@@ -220,13 +379,59 @@ def run(dry_run=False, do_reset=False, limit=None):
         else:
             stats["skipped_half"] += 1   # one entity side unresolved → no dangling edge
 
-    # 3) SHARED_ENTITY: signals co-mentioning the same entity. A SMALL entity → full pairwise
+    # Canonical entity metadata can differ from the raw mention wording ("soft feel"
+    # resolves to the generic feature "softness"). Always apply the graph-bridge
+    # policy to the canonical node before forming pairs.
+    entity_meta.update(_canonical_entity_meta(ent_mentions.keys()))
+    for ent_id in list(ent_mentions):
+        etype, label = entity_meta.get(ent_id, (None, None))
+        if not entity_quality.is_linkable_across_signals(etype, label):
+            stats["shared_entity_suppressed"] += len(ent_mentions[ent_id])
+            del ent_mentions[ent_id]
+
+    # 3) SHARED_ENTITY: signals co-mentioning the same *discriminative* entity. Generic
+    # category words still have grounded MENTIONS receipts, but never create a dense and
+    # misleading all-to-all bridge between unrelated signals.
     #    (capped). A HUB entity (mentioned by many signals — exactly the common cross-integration
     #    themes, e.g. a checkout/promo bug) is NO LONGER skipped: skipping dropped precisely the
     #    cross-tool links the graph needs most. Instead we connect ONE representative signal per
     #    integration to every other (the cross-integration backbone), bounded by definition; the
     #    remaining same-entity signals still co-connect through the shared entity node (MENTIONS).
     cap = config.KG_SHARED_ENTITY_MAX_PER_ENTITY
+
+    def context_ok(a, b, ent_id):
+        etype, label = entity_meta.get(ent_id, (None, None))
+        if not entity_quality.requires_context(etype, label):
+            return True
+        av, bv = signal_vectors.get(a), signal_vectors.get(b)
+        if av is None or bv is None:
+            return False
+        return float(np.dot(av, bv)) >= config.KG_SHARED_ENTITY_CONTEXT_COSINE
+
+    def shared_once(a, b, ent_id):
+        if not a or not b or a == b:
+            return False
+        # Multiple extracted items on one web page are evidence from the same
+        # document, not an independently corroborating signal relationship.
+        # MENTIONS preserve the receipts without drawing a tight self-cluster.
+        if (sig_integ.get(a) == "web_scrape" and sig_integ.get(b) == "web_scrape"
+                and signal_source_urls.get(a)
+                and signal_source_urls.get(a) == signal_source_urls.get(b)):
+            stats["shared_entity_same_source_suppressed"] = (
+                stats.get("shared_entity_same_source_suppressed", 0) + 1)
+            return False
+        pair = tuple(sorted((a, b)))
+        if pair in shared_pairs:
+            return False
+        if not context_ok(a, b, ent_id):
+            stats["shared_entity_context_suppressed"] += 1
+            return False
+        shared_pairs.add(pair)
+        if not dry_run:
+            bw.add(*_edge_stmt(a, b, "SHARED_ENTITY", "shared_entity", ent_id, 1.0, None, None, None))
+        stats["shared_entity_edges"] += 1
+        return True
+
     for ent_id, sigs in ent_mentions.items():
         sl = sorted(sigs)
         if len(sl) < 2:
@@ -240,18 +445,49 @@ def run(dry_run=False, do_reset=False, limit=None):
         for a, b in pairs:
             if made >= cap:
                 break
-            key = (a, b, "shared_entity")
-            if key in edge_seen:
+            if shared_once(a, b, ent_id):
+                made += 1
+
+    # 4) INCREMENTAL HISTORY BRIDGE: direct new↔old SHARED_ENTITY edges. The
+    # regular loop above only sees candidate triples resolved *this* run, so without
+    # this lookup a new web review can touch the canonical "Jiffy" entity but remain
+    # visually/rank-wise disconnected from existing Jiffy support, product and event
+    # signals. MENTIONS still provides the graph path; these bounded direct edges make
+    # the cross-run relationship explicit and immediately traversable.
+    if ent_mentions and fresh_signal_ids:
+        historical, historical_integ, historical_vectors, historical_source_urls = _historical_mentions(ent_mentions.keys())
+        signal_vectors.update(historical_vectors)
+        sig_integ.update(historical_integ)
+        signal_source_urls.update({sid: url for sid, url in historical_source_urls.items() if url})
+        for ent_id, fresh in ent_mentions.items():
+            old = historical.get(ent_id, set()) - fresh_signal_ids
+            if not old:
                 continue
-            edge_seen.add(key)
-            if not dry_run:
-                bw.add(*_edge_stmt(a, b, "SHARED_ENTITY", "shared_entity", ent_id, 1.0, None, None, None))
-            stats["shared_entity_edges"] += 1
-            made += 1
+            made_here = 0
+            for sid in sorted(fresh & fresh_signal_ids):
+                for old_sid in _bridge_targets(sid, old, historical_integ):
+                    if made_here >= cap:
+                        break
+                    if shared_once(sid, old_sid, ent_id):
+                        stats["existing_signal_bridges"] += 1
+                        made_here += 1
+                if made_here >= cap:
+                    break
+            if made_here:
+                stats["existing_bridge_entities"] += 1
 
     if not dry_run:
         bw.flush()
-        arcade.command("UPDATE candidate_triples SET status='written' WHERE status='resolved'")
+        # A verified triple has now been materialized just like a resolved one.
+        # Leaving it `verified` makes every later incremental pass mistake its
+        # old source signal for an incoming record, which blocks the history
+        # bridge. Scope the transition to triples we actually handled.
+        for off in range(0, len(processed_triple_ids), 400):
+            arcade.command(
+                "UPDATE candidate_triples SET status='written' WHERE triple_id IN :ids "
+                "AND (status='resolved' OR status='verified')",
+                {"ids": sorted(processed_triple_ids)[off:off + 400]},
+            )
         stats["kg_nodes_total"] = arcade.count("SELECT count(*) as c FROM kg_nodes")
         stats["kg_edges_total"] = arcade.count("SELECT count(*) as c FROM kg_edges")
         stats["kg_facts_total"] = arcade.count("SELECT count(*) as c FROM kg_node_facts")

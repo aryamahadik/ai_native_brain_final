@@ -15,7 +15,7 @@ import { safeHref } from '@/lib/safeHref';
 */
 
 import { useEffect, useRef, useState } from 'react';
-import { getScrapeStatus, getScrapeResult, stopScrape } from '@/lib/webscrapeApi';
+import { getScrapeStatus, getScrapeResult, getScrapeTrace, stopScrape } from '@/lib/webscrapeApi';
 import { Icon, IconButton, Button } from '@/components/atmos-ui';
 
 const STATUS_META = {
@@ -24,6 +24,11 @@ const STATUS_META = {
   stopped: { label: 'Stopped', tone: 'warn' },
   error: { label: 'Error', tone: 'danger' },
   idle: { label: 'Idle', tone: 'muted' },
+};
+
+const KG_STATUS = {
+  pending: 'Waiting for items', mapping: 'Mapping to KG…', complete: 'Mapped to KG',
+  error: 'KG mapping failed', idle: 'KG idle',
 };
 
 const trim = (s, n = 42) => { s = (s || '').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
@@ -71,11 +76,19 @@ function Stat({ label, value }) {
   );
 }
 
+function traceValue(value) {
+  if (value == null || value === '') return '—';
+  if (typeof value === 'string') return value.slice(0, 900);
+  try { return JSON.stringify(value, null, 2).slice(0, 1600); } catch { return String(value).slice(0, 900); }
+}
+
 export default function ScrapeDock() {
   const [st, setSt] = useState(null);       // /status payload
   const [res, setRes] = useState(null);     // /result payload
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const [trace, setTrace] = useState(null);
+  const [traceLoading, setTraceLoading] = useState(false);
   const openRef = useRef(open); openRef.current = open;
   const stRef = useRef(null);
   const lastIdRef = useRef(null);
@@ -119,6 +132,25 @@ export default function ScrapeDock() {
   const pageCount = res?.page_count || 0;
   const itemCount = res?.item_count != null ? res.item_count : items.length;
   const meta = STATUS_META[status] || STATUS_META.idle;
+  const kg = st?.kg_ingest || res?.kg_ingest || null;
+  const kgLabel = kg ? (KG_STATUS[kg.status] || 'Preparing KG') : 'Preparing KG';
+
+  const loadTrace = async () => {
+    setTraceLoading(true);
+    try {
+      const t = await getScrapeTrace();
+      setTrace(t?.stages?.length ? t : null);
+    } catch { setTrace(null); }
+    finally { setTraceLoading(false); }
+  };
+
+  // Once the incremental writer has completed, automatically reveal the newest
+  // scraped record's real lineage rather than an unrelated random graph example.
+  useEffect(() => {
+    if (kg?.status === 'complete' && st?.scrape_id && !traceLoading) loadTrace();
+    // Deliberately refresh only on scrape identity / terminal state, not every poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st?.scrape_id, kg?.status]);
 
   // chip shows while running, or after a finished scrape (until dismissed); nothing when truly idle
   const showChip = running || (finished && !!query && !dismissed);
@@ -196,6 +228,42 @@ export default function ScrapeDock() {
             <Stat label="Pages" value={pageCount} />
             <Stat label="Items" value={itemCount} />
           </div>
+          <div className="tstep__detail" style={{ padding: '0 16px 12px', color: kg?.status === 'error' ? 'var(--danger)' : undefined }}>
+            Knowledge graph · {kgLabel}{kg?.queued ? ' · next batch queued' : ''}
+          </div>
+          {kg?.chain?.stages?.length > 0 && (
+            <details style={{ margin: '0 16px 12px', borderTop: '1px solid var(--hairline)', paddingTop: 9 }}>
+              <summary className="strong" style={{ cursor: 'pointer', fontSize: 'var(--t-xs)' }}>Live incremental pipeline · {kg.chain.stages.length} stages</summary>
+              <div className="col gap1" style={{ marginTop: 8 }}>
+                {kg.chain.stages.map((stage, i) => (
+                  <div key={stage.id || i} className="row gap2" style={{ fontSize: 11 }}>
+                    <span className="mono faint" style={{ width: 18 }}>{i + 1}</span>
+                    <span className="strong">{stage.label}</span>
+                    <span className="faint" style={{ marginLeft: 'auto' }}>{stage.status}</span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+          {(kg?.status === 'complete' || trace) && (
+            <div style={{ margin: '0 16px 12px' }}>
+              <Button size="sm" variant="ghost" onClick={loadTrace} disabled={traceLoading}>
+                {traceLoading ? 'Loading lineage…' : 'Trace this record through the KG'}
+              </Button>
+              {trace?.stages?.length > 0 && (
+                <div className="col gap1" style={{ marginTop: 8 }}>
+                  {trace.stages.map((stage, i) => (
+                    <details key={stage.key || i} style={{ border: '1px solid var(--hairline)', borderRadius: 6, padding: '7px 9px' }}>
+                      <summary className="strong" style={{ cursor: 'pointer', fontSize: 11 }}>{stage.title}</summary>
+                      {stage.note && <div className="faint" style={{ fontSize: 11, lineHeight: 1.45, marginTop: 6 }}>{stage.note}</div>}
+                      <pre className="mono" style={{ margin: '7px 0 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 10, color: 'var(--text-2)' }}>{traceValue(stage.output)}</pre>
+                      {i < trace.stages.length - 1 && <div className="faint mono" style={{ fontSize: 9, marginTop: 5 }}>feeds the next stage ↓</div>}
+                    </details>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="ro__h" style={{ margin: '0 16px', border: 0, padding: '0 0 8px' }}>
             <span>Live activity</span>

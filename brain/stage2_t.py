@@ -19,7 +19,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 
-from . import arcade, config, extractor
+from . import arcade, config, entity_quality, extractor
 
 STATUS_ENTITY = "entities_extracted"     # the MENTIONS (entity) rows
 STATUS_RELATION = "relation_extracted"   # the relation rows
@@ -54,19 +54,35 @@ def _row(sid, rid, integ, strm, lane, subt, subty, pred, objt, objty, ev, status
             "ev": ev, "st": status, "t": now_iso()}
 
 
+def _fields(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except Exception:
+            return {}
+    return {}
+
+
+def _allowed(etype, name, integration, structured_fields):
+    return entity_quality.allow_text_entity(etype, name, integration, structured_fields)
+
+
 def run(dry_run=False, do_reset=False, limit=None):
     if do_reset and not dry_run:
         reset()
 
     cap = int(limit or config.SAMPLE_CAP)
     rows = arcade.query(
-        "SELECT signal_id, raw_id, integration, stream, normalized_text, route FROM signal_clean "
+        "SELECT signal_id, raw_id, integration, stream, normalized_text, structured_fields, route FROM signal_clean "
         "WHERE (route = 'T' OR route = 'H') AND t_entities_extracted IS NULL "
         f"ORDER BY signal_id ASC LIMIT {cap}"
     )
 
     stats = {"dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
-             "processed": 0, "entities": 0, "relations": 0, "empty_signals": 0}
+             "processed": 0, "entities": 0, "relations": 0, "empty_signals": 0,
+             "entity_candidates_dropped": 0, "relation_candidates_dropped": 0}
 
     results = extractor.extract_many([r.get("normalized_text") for r in rows])  # batched inference
     bw = None if dry_run else arcade.BatchWriter()
@@ -75,20 +91,32 @@ def run(dry_run=False, do_reset=False, limit=None):
         sid = r["signal_id"]
         lane = "H-body" if r.get("route") == "H" else "T"
         ev = (r.get("normalized_text") or "")[:300]
+        fields = _fields(r.get("structured_fields"))
         stats["processed"] += 1
-        n_ent = sum(len(v) for v in res["entities"].values())
-        n_rel = len(res["triples"])
+        entities = {
+            etype: [name for name in names if _allowed(etype, name, r.get("integration"), fields)]
+            for etype, names in res["entities"].items()
+        }
+        triples = [
+            tr for tr in res["triples"]
+            if _allowed(tr["head_type"], tr["head"], r.get("integration"), fields)
+            and _allowed(tr["tail_type"], tr["tail"], r.get("integration"), fields)
+        ]
+        n_ent = sum(len(v) for v in entities.values())
+        n_rel = len(triples)
+        stats["entity_candidates_dropped"] += sum(len(v) for v in res["entities"].values()) - n_ent
+        stats["relation_candidates_dropped"] += len(res["triples"]) - n_rel
         stats["entities"] += n_ent
         stats["relations"] += n_rel
         if n_ent == 0 and n_rel == 0:
             stats["empty_signals"] += 1
         if dry_run:
             continue
-        for etype, names in res["entities"].items():
+        for etype, names in entities.items():
             for name in names:
                 bw.add(_INSERT_TRIPLE_SQL, _row(sid, r.get("raw_id"), r.get("integration"),
                        r.get("stream"), lane, sid, "signal", "mentions", name, etype, ev, STATUS_ENTITY))
-        for tr in res["triples"]:
+        for tr in triples:
             bw.add(_INSERT_TRIPLE_SQL, _row(sid, r.get("raw_id"), r.get("integration"), r.get("stream"),
                    lane, tr["head"], tr["head_type"], tr["predicate"], tr["tail"], tr["tail_type"],
                    ev, STATUS_RELATION))

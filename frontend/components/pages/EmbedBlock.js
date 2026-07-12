@@ -25,9 +25,9 @@ async function fetchEntities(kind) {
   return [];
 }
 
-export default function EmbedBlock({ block, onChange }) {
+export default function EmbedBlock({ block, onChange, locked = false }) {
   const kind = block.kind || 'initiative';
-  const [picking, setPicking] = useState(!block.ref_id);
+  const [picking, setPicking] = useState(!block.ref_id && !locked);
   const [items, setItems] = useState(null);
   const [q, setQ] = useState('');
   const ref = useRef(null);
@@ -47,15 +47,16 @@ export default function EmbedBlock({ block, onChange }) {
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, [picking, block.ref_id]);
 
-  const choose = (it) => { onChange(block.id, { kind, ref_id: it.id, label: it.label, meta: { sub: it.sub || '' } }); setPicking(false); };
+  const choose = (it) => { if (!onChange || locked) return; onChange(block.id, { kind, ref_id: it.id, label: it.label, meta: { sub: it.sub || '' } }); setPicking(false); };
 
   if (!picking && block.ref_id) {
     return (
       <button
         type="button"
         className="row gap2 between"
+        disabled={locked}
         style={{ margin: '6px 0', padding: '11px 14px', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', background: 'var(--fill)', width: '100%', textAlign: 'left', cursor: 'pointer' }}
-        onClick={() => setPicking(true)}
+        onClick={() => { if (!locked) setPicking(true); }}
         title="Change linked item"
       >
         <span style={{ fontSize: 18, flex: 'none' }}>{km.icon}</span>
@@ -67,6 +68,8 @@ export default function EmbedBlock({ block, onChange }) {
       </button>
     );
   }
+
+  if (locked) return <div className="card card--fill faint" style={{ margin: '6px 0', padding: 12 }}>No {km.label.toLowerCase()} linked.</div>;
 
   const kl = km.label.toLowerCase();
   const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));

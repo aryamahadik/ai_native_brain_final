@@ -42,9 +42,9 @@ function Glyph({ kind, ext, size = 34 }) {
   );
 }
 
-export default function StorageFileBlock({ block, onChange, onNavigate }) {
+export default function StorageFileBlock({ block, onChange, onNavigate, locked = false }) {
   const hasFile = !!block.file_id;
-  const [picking, setPicking] = useState(!hasFile);
+  const [picking, setPicking] = useState(!hasFile && !locked);
   const [items, setItems] = useState(null);
   const [q, setQ] = useState('');
   const [viewing, setViewing] = useState(false);
@@ -72,7 +72,7 @@ export default function StorageFileBlock({ block, onChange, onNavigate }) {
   }, [picking, hasFile]);
 
   const choose = (it) => {
-    if (onChange) onChange(block.id, {
+    if (!locked && onChange) onChange(block.id, {
       file_id: it.id, name: it.name, mime: it.mime || '', file_kind: it.file_kind || 'file',
       ext: it.ext || '', source: it.source || '', size_bytes: it.size_bytes || 0,
     });
@@ -101,6 +101,8 @@ export default function StorageFileBlock({ block, onChange, onNavigate }) {
     );
   }
 
+  if (!hasFile && locked) return <div className="card card--fill faint" style={{ margin: '6px 0', padding: 12 }}>No file attached.</div>;
+
   const item = {
     id: block.file_id, name: block.name || 'File', mime: block.mime || '', file_kind: block.file_kind || 'file',
     ext: block.ext || '', source: block.source || '', preview: '', has_content: true,
@@ -117,7 +119,7 @@ export default function StorageFileBlock({ block, onChange, onNavigate }) {
         <Button size="sm" variant="ghost" onClick={() => setViewing(true)} title="View">View</Button>
         <a className="btn btn--sm btn--ghost" href={storageDownloadUrl(block.file_id)} download={block.name} title="Download">Download</a>
         {onNavigate ? <Button size="sm" variant="ghost" onClick={() => onNavigate('storage', block.file_id)} title="Open in Storage">Storage ↗</Button> : null}
-        {onChange ? <Button size="sm" variant="ghost" onClick={() => setPicking(true)} title="Replace">Change</Button> : null}
+        {onChange && !locked ? <Button size="sm" variant="ghost" onClick={() => setPicking(true)} title="Replace">Change</Button> : null}
       </div>
       {viewing && <FileViewer item={item} onClose={() => setViewing(false)}
                               onOpenInStorage={onNavigate ? () => onNavigate('storage', block.file_id) : null} />}

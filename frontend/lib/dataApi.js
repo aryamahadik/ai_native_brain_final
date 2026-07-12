@@ -35,8 +35,8 @@ export async function getDataRows({
   } catch { return { rows: [], total: 0, page: 1, total_pages: 1, has_more: false }; }
 }
 
-// The web-scraped corpus (external sources) for the active workspace's latest scrape.
-// Returns {ok, status, page_count, item_count, items:[{title,text,type,sentiment,rating,scale,date,_url}], query}.
+// The web-scraped corpus for the active workspace. Uses the live file while a
+// scrape is running, then the durable KG receipts for completed scrape history.
 export async function getScrapedData() {
   try {
     const [r, s] = await Promise.all([
@@ -44,12 +44,17 @@ export async function getScrapedData() {
       fetch(`${API_BASE}/api/webscrape/status`).then((x) => x.json()).catch(() => null),
     ]);
     const items = (r && Array.isArray(r.items)) ? r.items : [];
+    const isLive = (r && r.source) === 'live';
     return {
       items,
-      status: (s && s.status) || (r && r.status) || 'idle',
-      query: (s && s.query) || '',
+      // A completed job's in-memory status/query may be stale. Once the
+      // result endpoint switches to durable KG history, it is authoritative.
+      status: (isLive && s && s.status) || (r && r.status) || 'idle',
+      query: (isLive && s && s.query) || (r && r.query) || '',
       pageCount: (r && r.page_count) || 0,
       itemCount: (r && r.item_count) || items.length,
+      source: (r && r.source) || 'live',
+      runCount: (r && r.run_count) || 0,
     };
   } catch {
     return { items: [], status: 'idle', query: '', pageCount: 0, itemCount: 0 };

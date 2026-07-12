@@ -15,11 +15,24 @@
    sized parent to fill → it rendered short, leaving space below. In GRAPH view only
    (classes gated by isGraphView), make the pad + body wrapper flex-fill .split__main. */
 .data-pad { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.data-viewbody--graph { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.data-graph-fullscreen { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+.data-graph-fullscreen > .data-graph { flex: 1 1 auto; min-width: 0; min-height: 0; }
+.data-viewbody--graph {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* The graph is the primary surface in its own left-rail section. Let it use
+     the full main-column width instead of inheriting table-page gutters. */
+  margin-inline: calc(var(--s-7, 28px) * -1);
+}
 
 /* ── wrapper + canvas ─────────────────────────────────────────────────────── */
 .data-graph { position: relative; flex: 1; min-height: 0; display: flex; }
 .data-graph-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; }
+.graph-stage { position: absolute; inset: 54px 0 0; min-width: 0; min-height: 0; overflow: hidden; }
+.data-graph-canvas--bare .graph-stage { inset: 0; }
+.graph-zoomfix { transform-origin: 0 0; }
 .data-graph-canvas.graph-canvas {
   background:
     radial-gradient(ellipse 85% 75% at 50% 42%, color-mix(in oklab, var(--accent) 5%, transparent), transparent 65%),
@@ -35,16 +48,28 @@
   z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s-4);
+  justify-content: flex-start;
+  gap: var(--s-3);
   height: 54px;
   padding: 0 var(--s-5);
   background: var(--canvas);
   border-bottom: 1px solid var(--hairline);
   color: var(--ink);
+  overflow: hidden;
+  white-space: nowrap;
   --on-dark: var(--ink); --on-dark-muted: var(--ink-3); --accent-on-dark: var(--accent);
 }
-.gcb-lead { display: inline-flex; align-items: center; gap: var(--s-4); min-width: 0; }
+.gcb-title { flex: none; display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-size: var(--t-sm); font-weight: 500; }
+.gcb-title svg { color: var(--accent); }
+.gcb-corpus { flex: none; display: inline-flex; align-items: center; gap: var(--s-2); color: var(--on-dark-muted); font-family: var(--font-mono); font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: .045em; }
+.gcb-corpus span + span { padding-left: var(--s-2); border-left: 1px solid var(--hairline); }
+.gcb-corpus b { color: var(--on-dark); font-family: var(--font-display); font-size: var(--t-sm); font-weight: 500; letter-spacing: -0.02em; }
+.gcb-search { flex: 1 1 180px; min-width: 120px; max-width: 300px; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--on-dark-muted); background: var(--fill); border: 1px solid var(--hairline); border-radius: var(--r-sm); }
+.gcb-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--on-dark); font: inherit; font-size: var(--t-xs); }
+.gcb-search input::placeholder { color: var(--on-dark-muted); }
+.gcb-search button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--on-dark-muted); cursor: pointer; }
+.gcb-search button:hover { color: var(--on-dark); }
+.gcb-live { flex: none; display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .gcb-eyebrow {
   font-family: var(--font-mono);
   font-size: var(--t-2xs);
@@ -65,7 +90,7 @@
   flex: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-on-dark) 22%, transparent);
 }
-.gcb-count { display: inline-flex; align-items: baseline; gap: 8px; color: var(--on-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gcb-count { display: inline-flex; align-items: baseline; gap: 5px; color: var(--on-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .gcb-num {
   font-family: var(--font-display);
   font-weight: 500;
@@ -86,7 +111,7 @@
   color: var(--accent-on-dark);
   border: 1px solid rgba(111, 147, 238, 0.4);
   border-radius: var(--r-pill);
-  padding: 3px 9px;
+  padding: 2px 6px;
   white-space: nowrap;
 }
 /* the shared .spin loader, inverted to sit on the dark band */
@@ -97,7 +122,7 @@
   align-self: center;
 }
 
-.gcb-actions { display: inline-flex; gap: var(--s-2); flex-shrink: 0; }
+.gcb-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .gcb-actions button {
   display: inline-flex;
   align-items: center;
@@ -118,6 +143,10 @@
 .gcb-actions button:hover svg { color: var(--accent-on-dark); }
 .gcb-actions button:active { transform: scale(0.97); }
 .gcb-actions button:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-sm); }
+.gcb-actions .gcb-action--primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.gcb-actions .gcb-action--primary svg { color: currentColor; }
+.gcb-actions .gcb-action--primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--canvas)); border-color: var(--accent); }
+.gcb-actions .dd { min-width: 86px; justify-content: space-between; }
 
 /* ── max-nodes limit control ──────────────────────────────────────────────── */
 .data-graph-limit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-xs); color: var(--on-dark-muted, var(--ink-3)); }
@@ -125,6 +154,21 @@
   appearance: none; -webkit-appearance: none; font-family: inherit; font-size: var(--t-xs); font-weight: 600;
   color: inherit; background: transparent; border: 1px solid currentColor; border-radius: var(--r-xs);
   padding: 3px 8px; cursor: pointer; opacity: .85;
+}
+
+@media (max-width: 1260px) {
+  .gcb-corpus span:last-child { display: none; }
+  .gcb-search { max-width: 220px; }
+}
+
+@media (max-width: 1024px) {
+  .gcb-title span { display: none; }
+  .gcb-corpus { display: none; }
+  .gcb-search { max-width: none; }
+  .gcb-eyebrow { display: none; }
+  .gcb-actions button:not(.dd) span { display: none; }
+  .gcb-actions button:not(.dd) { width: 32px; justify-content: center; padding: 0; }
+  .gcb-actions .dd { width: 76px; }
 }
 
 /* ── empty state ──────────────────────────────────────────────────────────── */
@@ -226,6 +270,11 @@
   overflow: hidden;
   box-shadow: var(--shadow-modal);
   animation: dg-slide-in var(--dur-3) var(--ease-out) both;
+}
+
+@media (max-width: 900px) {
+  .data-viewbody--graph { margin-inline: 0; }
+  .node-detail { width: min(408px, 100%); }
 }
 
 .nd-head { padding: var(--s-4) var(--s-5) var(--s-4); border-bottom: 1px solid var(--hairline); background: var(--parchment); }

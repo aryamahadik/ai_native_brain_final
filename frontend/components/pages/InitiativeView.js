@@ -39,9 +39,9 @@ function confTone(pct) {
   return 'var(--danger)';
 }
 
-export default function InitiativeView({ block, onChange }) {
+export default function InitiativeView({ block, onChange, locked = false }) {
   const refId = block.ref_id || '';
-  const [picking, setPicking] = useState(!refId);
+  const [picking, setPicking] = useState(!refId && !locked);
   const [items, setItems] = useState(null);
   const [q, setQ] = useState('');
   const [data, setData] = useState(null);     // the summary
@@ -79,9 +79,11 @@ export default function InitiativeView({ block, onChange }) {
   useEffect(() => load(), [load]);
 
   const choose = (it) => {
-    if (onChange) onChange(block.id, { ref_id: it.id, label: it.label });
+    if (!locked && onChange) onChange(block.id, { ref_id: it.id, label: it.label });
     setPicking(false);
   };
+
+  if (!refId && locked) return <div className="card card--fill faint" style={{ margin: '6px 0', padding: 12 }}>No initiative mapped.</div>;
 
   // ── PICKER ──
   if (picking) {
@@ -127,7 +129,7 @@ export default function InitiativeView({ block, onChange }) {
           <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{block.label || 'This initiative'} is no longer available</div>
           <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>It may have been deleted.</div>
         </div>
-        {onChange ? <button type="button" className="chip" style={{ cursor: 'pointer' }} onClick={() => setPicking(true)}>Pick another</button> : null}
+        {onChange && !locked ? <button type="button" className="chip" style={{ cursor: 'pointer' }} onClick={() => setPicking(true)}>Pick another</button> : null}
       </div>
     );
   }
@@ -172,7 +174,7 @@ export default function InitiativeView({ block, onChange }) {
             {data.impact ? <span className="chip chip--mono">{data.impact} impact</span> : null}
           </div>
         </div>
-        {onChange ? <button type="button" className="chip" style={{ cursor: 'pointer', flex: 'none' }} title="Map a different initiative" onClick={() => setPicking(true)}>Change</button> : null}
+        {onChange && !locked ? <button type="button" className="chip" style={{ cursor: 'pointer', flex: 'none' }} title="Map a different initiative" onClick={() => setPicking(true)}>Change</button> : null}
       </div>
 
       {/* key metrics */}

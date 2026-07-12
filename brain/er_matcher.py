@@ -101,15 +101,32 @@ def strategy_for(entity_type):
     return config.ER_TYPE_STRATEGY.get(entity_type)
 
 
-def match_exact(entity_type, name, index):
-    """Try exact / alias key match against an index {key: node_id}.
-    index must already be type-scoped or globally namespaced (keys carry type).
-    Returns node_id or None."""
+def match_exact_candidates(entity_type, name, index):
+    """Return every exact/alias candidate for a typed mention.
+
+    A textual name can have more than one real-world sense (for example a brand
+    and a time unit). The caller chooses among candidates using source context;
+    this pure matcher deliberately does no semantic collapsing.
+    """
+    out = []
+
+    def add(value):
+        vals = value if isinstance(value, (list, tuple, set)) else [value]
+        for val in vals:
+            if val and val not in out:
+                out.append(val)
+
     ck = canonical_key(entity_type, name)
     if ck in index:
-        return index[ck]
+        add(index[ck])
     if strategy_for(entity_type) == "alias":
         for ak in alias_keys(entity_type, name):
             if ak in index:
-                return index[ak]
-    return None
+                add(index[ak])
+    return out
+
+
+def match_exact(entity_type, name, index):
+    """Compatibility single-hit wrapper around :func:`match_exact_candidates`."""
+    hits = match_exact_candidates(entity_type, name, index)
+    return hits[0] if hits else None

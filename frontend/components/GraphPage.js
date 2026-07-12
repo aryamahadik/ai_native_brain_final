@@ -96,7 +96,8 @@ export default function GraphPage() {
     });
     const nodes = (g.nodes || []).map((n) => ({ ...n }));
     for (const n of nodes) {
-      if (n.integration) preloadLogo(n.integration, n.integration);
+      const brandKey = n.source_domain || n.integration;
+      if (brandKey) preloadLogo(brandKey, brandKey);
     }
     setData({
       nodes,
@@ -321,6 +322,8 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
   const isEntity = node.node_type === 'entity';
   const src = detail?.source;
   const summary = !isEntity ? summarizeSource(src) : null;
+  const sourceDomain = node.source_domain || src?.structured_fields?.source_domain;
+  const sourceUrl = node.source_url || src?.structured_fields?.source_url;
   return (
     <aside className="node-detail">
       <div className="nd-head">
@@ -329,7 +332,7 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
           <button className="nd-close" onClick={onClose} aria-label="Close panel"><svg className="ic"><use href="#i-x" /></svg></button>
         </div>
         <div className="nd-type" style={{ color: nodeColor(node) }}>
-          {isEntity ? node.entity_type : (node.integration || 'signal')} · {node.node_type}
+          {isEntity ? node.entity_type : (sourceDomain || node.integration || 'signal')} · {node.node_type}
         </div>
         <div className="nd-title">{cleanLabel(node.label)}</div>
       </div>
@@ -362,6 +365,12 @@ function NodeDetail({ node, detail, onClose, onOpen }) {
             <div className="nd-section">
               <div className="nd-section-title">Signal text</div>
               <div className="nd-text">{src.normalized_text}</div>
+            </div>
+          )}
+          {!isEntity && sourceDomain && (
+            <div className="nd-section">
+              <div className="nd-section-title">Website source</div>
+              <div className="nd-text">{sourceDomain}{sourceUrl ? ` · ${sourceUrl}` : ''}</div>
             </div>
           )}
           {/* source — per integration */}

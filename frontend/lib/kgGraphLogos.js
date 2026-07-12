@@ -18,7 +18,8 @@ const DOMAIN_MAP = {
 const cache = new Map();
 
 function faviconUrl(domain) {
-  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+  // Canvas pixels must be same-origin (Google's favicon response has no CORS header).
+  return `/api/favicon?domain=${encodeURIComponent(domain)}`;
 }
 
 function iconifyUrl(slug) {
@@ -27,23 +28,60 @@ function iconifyUrl(slug) {
   return `https://api.iconify.design/logos:${icon}.svg`;
 }
 
-export function preloadLogo(slug, name) {
+function sourceDomain(slug, name) {
+  const raw = String(slug || name || '').trim().toLowerCase();
+  if (!raw) return 'example.com';
+  // Scraped evidence carries a real hostname (e.g. reddit.com), unlike integrations
+  // which carry a short slug (e.g. "slack").  Never turn an already-valid hostname
+  // into the old broken `reddit.com.com` fallback.
+  try {
+    if (/^https?:\/\//.test(raw)) return new URL(raw).hostname.replace(/^www\./, '');
+  } catch { /* fall through to the hostname/slug cases */ }
+  const host = raw.replace(/^www\./, '').replace(/\/$/, '');
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]+)+$/i.test(host)) return host;
+  return DOMAIN_MAP[raw] || `${raw.replace(/\s+/g, '')}.com`;
+}
+
+function notifySettled(entry) {
+  for (const listener of entry.listeners || []) {
+    try { listener(entry); } catch { /* a redraw listener must never break logo loading */ }
+  }
+  entry.listeners?.clear();
+}
+
+function listenForSettlement(entry, onSettled) {
+  if (typeof onSettled !== 'function') return;
+  if (entry.ready || entry.failed) {
+    queueMicrotask(() => onSettled(entry));
+    return;
+  }
+  entry.listeners.add(onSettled);
+}
+
+// `onSettled` is optional. Canvas graphs use it to repaint once an async favicon is
+// available; without that repaint they can remain stuck on their initial-letter fallback.
+export function preloadLogo(slug, name, onSettled) {
   const key = slug || name || '';
-  if (!key || cache.has(key)) return cache.get(key);
-  const entry = { img: null, ready: false, failed: false };
+  if (!key) return undefined;
+  const cached = cache.get(key);
+  if (cached) {
+    listenForSettlement(cached, onSettled);
+    return cached;
+  }
+  const entry = { img: null, ready: false, failed: false, listeners: new Set() };
   cache.set(key, entry);
+  listenForSettlement(entry, onSettled);
   const img = new Image();
   img.crossOrigin = 'anonymous';
   entry.img = img;
   const src = slug ? iconifyUrl(slug) : null;
-  img.onload = () => { entry.ready = true; };
+  img.onload = () => { entry.ready = true; notifySettled(entry); };
   img.onerror = () => {
-    const domain = DOMAIN_MAP[slug] || `${(name || slug || '').toLowerCase().replace(/\s+/g, '')}.com`;
-    img.src = faviconUrl(domain);
-    img.onload = () => { entry.ready = true; };
-    img.onerror = () => { entry.failed = true; };
+    img.src = faviconUrl(sourceDomain(slug, name));
+    img.onload = () => { entry.ready = true; notifySettled(entry); };
+    img.onerror = () => { entry.failed = true; notifySettled(entry); };
   };
-  img.src = src || faviconUrl(DOMAIN_MAP[slug] || 'example.com');
+  img.src = src || faviconUrl(sourceDomain(slug, name));
   return entry;
 }
 

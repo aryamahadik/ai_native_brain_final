@@ -98,31 +98,38 @@
   color: var(--text-3);
 }
 
-/* ---- scraped-corpus row list (Data · Scrapes table view) ----
-   A homogeneous merged list — one hairline box, internal dividers, no floating
-   cards (mirrors the app's `.au-list` pattern; scoped locally since this table
-   lives outside the `.atmos-ui`-prefixed surfaces). */
-.data-scrows {
-  border: 1px solid var(--hairline);
-  border-radius: var(--r);
-  overflow: hidden;
-}
-.data-scrow {
-  display: block;
-  width: 100%;
-  text-align: left;
-  cursor: pointer;
-  padding: 12px 16px;
-  background: var(--canvas);
-  border: 0;
-  border-top: 1px solid var(--hairline);
-  font: inherit;
-  color: inherit;
-  transition: background var(--d1) var(--ease);
-}
-.data-scrows > .data-scrow:first-child { border-top: 0; }
-.data-scrow:hover { background: var(--hover); }
-.data-scrow:focus-visible { outline: none; box-shadow: var(--ring); }
+/* ---- scraped corpus table --------------------------------------------------
+   Scrape items are records, not masonry cards. A fixed column table keeps every
+   page, filter result and source slice aligned even when a review is very long. */
+.data-scrape-table-wrap { width: 100%; overflow-x: auto; }
+.data-scrape-table { min-width: 960px; table-layout: fixed; }
+.data-scrape-table__content-col { width: 42%; }
+.data-scrape-table__source-col { width: 17%; }
+.data-scrape-table__kind-col { width: 11%; }
+.data-scrape-table__sentiment-col { width: 11%; }
+.data-scrape-table__rating-col { width: 8%; }
+.data-scrape-table__date-col { width: 9%; }
+.data-scrape-table__open-col { width: 2%; }
+.data-scrape-table tbody tr { cursor: pointer; }
+.data-scrape-table tbody tr.is-active { background: var(--accent-weak); }
+.data-scrape-table tbody tr:focus-within { box-shadow: inset 2px 0 0 var(--accent); }
+.data-scrape-table tbody td { min-width: 0; }
+.data-scrape-content { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.data-scrape-content__title { overflow: hidden; color: var(--ink); font-size: var(--t-sm); font-weight: 500; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.data-scrape-content__preview { overflow: hidden; color: var(--ink-3); font-size: var(--t-xs); line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.data-scrape-source { min-width: 0; display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: var(--t-xs); }
+.data-scrape-source > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-scrape-kind { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-3); font-family: var(--font-mono); font-size: var(--t-2xs); letter-spacing: .035em; text-transform: uppercase; white-space: nowrap; }
+.data-scrape-sentiment { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-3); font-size: var(--t-xs); white-space: nowrap; }
+.data-scrape-sentiment > span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.data-scrape-sentiment--positive { color: var(--success); }
+.data-scrape-sentiment--negative { color: var(--danger); }
+.data-scrape-sentiment--mixed { color: var(--warning); }
+.data-scrape-sentiment--neutral { color: var(--ink-3); }
+.data-scrape-rating, .data-scrape-date { color: var(--ink-3); font-family: var(--font-mono); font-size: var(--t-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.data-scrape-rating { color: var(--warning); }
+.data-scrape-open { color: var(--ink-4); text-align: right; }
+.data-scrape-table tbody tr:hover .data-scrape-open { color: var(--accent); }
 
 /* ---- empty state ---- */
 .data-valgraph-empty {

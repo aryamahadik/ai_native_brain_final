@@ -8,7 +8,7 @@ import DataSubnav from './DataSubnav';
 import DataBrandLogo from './DataBrandLogo';
 import StewardAvatar from './StewardAvatar';
 import {
-  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState, SegmentedControl,
+  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState,
 } from '@/components/atmos-ui';
 
 const DataGraphView = dynamic(() => import('./DataGraphView'), {
@@ -25,6 +25,7 @@ import {
   pmTypeMeta, pmStatusMeta, formatFresh,
 } from './dataPmMeta';
 import NodeDetailBody from './NodeDetailBody';
+import './validationGraph.css';
 
 
 const PAGE_SIZE = 50;
@@ -83,7 +84,6 @@ function toScalar(v) {
   }
   return v.name || v.displayName || v.login || v.title || v.email || v.value || null;
 }
-const SENTIMENT_COLOR = { positive: '#52b86e', negative: '#e8593f', neutral: '#9aa0a6', mixed: '#e0a740' };
 const sentClass = (s) => { const v = (s || '').toLowerCase(); return v === 'positive' ? 'positive' : v === 'negative' ? 'negative' : v === 'mixed' ? 'mixed' : 'neutral'; };
 function hostOf(url) { try { return new URL(url).hostname.replace('www.', ''); } catch { return url || ''; } }
 
@@ -118,7 +118,8 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
   const canAddNode = can('data.add_node');   // create/export KG nodes = ELEVATED (admin); everyone can browse
   const [facets, setFacets] = useState(null);
   const [sectionTab, setSectionTab] = useState('nodes');
-  const [view, setView] = useState('table');
+  const isNodeSection = sectionTab === 'nodes' || sectionTab === 'graph';
+  const isGraphView = sectionTab === 'graph';
   const [searchInput, setSearchInput] = useState('');
   const [searchQ, setSearchQ] = useState('');
   const [pmFilters, setPmFilters] = useState(emptyPmFilters());
@@ -133,7 +134,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [graphStats, setGraphStats] = useState({ nodes: 0, links: 0, truncated: false });
+  const [graphLimit, setGraphLimit] = useState(2000);
 
   const [scraped, setScraped] = useState(null);
   const [scrapedLoading, setScrapedLoading] = useState(false);
@@ -183,7 +184,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
   }, [openFilters]);
 
   useEffect(() => {
-    if (sectionTab !== 'nodes') return;
+    if (!isNodeSection) return;
     let live = true;
     setLoading(true);
     const poolSize = Math.min(facets?.totals?.nodes ?? 2000, 5000);
@@ -196,7 +197,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
       nodeType: (scopeFilters?.nodeTypes || []).join(','),
     }).then((d) => { if (live) { setData(d); setLoading(false); } });
     return () => { live = false; };
-  }, [sectionTab, nodeIds, scopeFilters, searchQ, sort, facets?.totals?.nodes]);
+  }, [isNodeSection, nodeIds, scopeFilters, searchQ, sort, facets?.totals?.nodes]);
 
   const loadScraped = useCallback(() => {
     setScrapedLoading(true);
@@ -277,6 +278,10 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
   const sourceCount = facets?.integrations?.length ?? 0;
   const scrapedCount = scraped?.itemCount ?? scraped?.items?.length ?? 0;
 
+  useEffect(() => {
+    if (nodesTotal > 0) setGraphLimit((prev) => (prev <= 2000 ? nodesTotal : prev));
+  }, [nodesTotal]);
+
   const scrapeTargets = useMemo(() => {
     const map = {};
     for (const it of scraped?.items || []) {
@@ -287,16 +292,15 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
     return Object.entries(map).map(([host, count]) => ({ host, count })).sort((a, b) => b.count - a.count);
   }, [scraped]);
 
-  const isGraphView = sectionTab === 'nodes' && view === 'graph';
-  const tableRows = sectionTab === 'nodes'
+  const tableRows = isNodeSection
     ? filteredNodes.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
     : [];
-  const total = sectionTab === 'nodes' ? filteredNodes.length : scrapedFiltered.length;
+  const total = isNodeSection ? filteredNodes.length : scrapedFiltered.length;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const scrapedRows = scrapedFiltered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const startN = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const endN = Math.min(page * PAGE_SIZE, total);
-  const tableLoading = sectionTab === 'nodes' ? loading : scrapedLoading;
+  const tableLoading = isNodeSection ? loading : scrapedLoading;
 
   const filterDefs = buildFilterDefs(Object.keys(slugByName), facets, integName);
 
@@ -309,10 +313,10 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
   });
 
   return (
-    <div className="split" style={{ height: 'calc(var(--vh100) - 52px)' }}>
+    <div className="split" style={{ height: 'calc(var(--vh100, 100vh) - 52px)' }}>
         <DataSubnav
           sectionTab={sectionTab}
-          onSectionTab={(t) => { setSectionTab(t); setPage(1); if (t === 'scrapes') setView('table'); }}
+          onSectionTab={(t) => { setSectionTab(t); setPage(1); }}
           nodesCount={nodesTotal}
           scrapesCount={scrapedCount}
           pmFilters={pmFilters}
@@ -328,8 +332,29 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
         />
 
       <div className="split__main">
+        {isGraphView ? (
+          <div className="data-graph-fullscreen">
+            <DataGraphView
+              integrations={graphIntegrations}
+              nodeTypes={graphNodeTypes}
+              search={searchQ}
+              nodeIds={nodeIds}
+              corpusTotal={nodesTotal}
+              graphLimit={graphLimit}
+              onGraphLimitChange={setGraphLimit}
+              showToolbar
+              toolbarNodeTotal={nodesTotal}
+              toolbarSourceTotal={sourceCount}
+              toolbarSearchValue={searchInput}
+              onToolbarSearchChange={setSearchInput}
+              onToolbarClearSearch={() => setSearchInput('')}
+              canAddNode={canAddNode}
+              embedDetail
+            />
+          </div>
+        ) : (
         <div className={`view__pad view__pad--wide${isGraphView ? ' data-pad' : ''}`} style={{ paddingBottom: 0 }}>
-          {scopeLabel && sectionTab === 'nodes' && (
+          {scopeLabel && isNodeSection && (
             <div className="ctxbar" style={{ marginBottom: 10 }}>
               <span className="row gap2">
                 <Icon name="filter" size={14} />
@@ -348,7 +373,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
                 )}
               </span>
               <span className="row gap2">
-                <Button variant="accent" size="sm" icon="share" onClick={() => setView('graph')}>See in graph</Button>
+                <Button variant="accent" size="sm" icon="share" onClick={() => setSectionTab('graph')}>See in graph</Button>
                 <Button variant="ghost" size="sm" onClick={clearScope}>Clear</Button>
               </span>
             </div>
@@ -356,9 +381,9 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
 
           <div className="phead">
             <div className="phead__title">
-              <div className="eyebrow">{sectionTab === 'nodes' ? 'KNOWLEDGE GRAPH' : 'WEB SCRAPES'}</div>
+              <div className="eyebrow">{isNodeSection ? 'KNOWLEDGE GRAPH' : 'WEB SCRAPES'}</div>
               <h1>Data</h1>
-              {sectionTab === 'nodes' ? (
+              {isNodeSection ? (
                 <div className="phead__sub">
                   <span className="num">{fmtNum(nodesTotal)}</span>
                   <span>validated nodes</span>
@@ -369,12 +394,14 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
                 <div className="phead__sub">
                   <span>External web crawls</span>
                   {scraped?.query && <span>· &ldquo;{scraped.query}&rdquo;</span>}
+                  {scraped?.source === 'knowledge_graph' && <span>· persisted in this workspace</span>}
+                  {scraped?.runCount > 1 && <span>· {fmtNum(scraped.runCount)} runs</span>}
                 </div>
               )}
             </div>
             <div className="phead__actions row gap2">
               {canAddNode && <Button icon="upload" title="Export (coming soon)">Export</Button>}
-              {sectionTab === 'nodes' && canAddNode && (
+              {isNodeSection && canAddNode && (
                 <Button variant="accent" pill icon="plus" title="New node (coming soon)">New node</Button>
               )}
               {sectionTab === 'scrapes' && (
@@ -384,20 +411,6 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
           </div>
 
           <div className="filterbar">
-            {sectionTab === 'nodes' && (
-              <SegmentedControl
-                box
-                aria-label="View mode"
-                value={view}
-                onChange={setView}
-                style={{ marginRight: 2 }}
-                options={[
-                  { value: 'table', label: <><Icon name="grid" size={13} /> Table</> },
-                  { value: 'graph', label: <><Icon name="share" size={13} /> Validation graph</> },
-                ]}
-              />
-            )}
-
             <div className="search grow" style={{ maxWidth: 300, position: 'relative' }}>
               <Icon name="search" size={14} />
               <input
@@ -412,11 +425,11 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
                 : null}
             </div>
 
-            {pmActiveCount > 0 && sectionTab === 'nodes' && (
+            {pmActiveCount > 0 && isNodeSection && (
               <Button variant="ghost" size="sm" icon="x" onClick={clearPmFilters} style={{ whiteSpace: 'nowrap' }}>Clear {pmActiveCount}</Button>
             )}
 
-            {sectionTab === 'nodes' && view === 'table' && (
+            {sectionTab === 'nodes' && (
               <div className="row gap2" style={{ alignItems: 'center' }}>
                 <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Sort</span>
                 <Select
@@ -431,14 +444,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
             )}
 
             <span className="faint mono" style={{ fontSize: 'var(--t-xs)', marginLeft: 'auto' }}>
-              {sectionTab === 'nodes' && view === 'graph'
-                ? <>
-                  {fmtNum(graphStats.nodes)} of {fmtNum(nodesTotal)}
-                  {graphStats.truncated ? ' · capped' : ''} · graph
-                </>
-                : <>
-                  {fmtNum(total)} of {sectionTab === 'nodes' ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
-                </>}
+              {fmtNum(total)} of {isNodeSection ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
             </span>
           </div>
 
@@ -458,7 +464,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
           )}
 
           <div className={isGraphView ? 'data-viewbody--graph' : undefined}>
-            {sectionTab === 'nodes' && view === 'graph' ? (
+            {isGraphView ? (
               // embedDetail = the graph's OWN non-modal side panel (no modal Drawer scrim over the
               // graph), so it stays un-blurred, clickable and draggable while a node is open.
               <DataGraphView
@@ -467,7 +473,6 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
                 search={searchQ}
                 nodeIds={nodeIds}
                 corpusTotal={nodesTotal}
-                onStats={setGraphStats}
                 embedDetail
               />
             ) : (
@@ -509,6 +514,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* modal Drawer is for the TABLE view only — the graph view uses its own embedded side panel
@@ -622,9 +628,18 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
   );
 }
 
-const ROUTE_NAME = { S: 'Structured (S)', T: 'Text (T)', H: 'Hybrid (H)' };
+function scrapedTitle(item) {
+  const title = cleanLabel(item?.title || '').replace(/\s+/g, ' ').trim();
+  const text = cleanLabel(item?.text || '').replace(/\s+/g, ' ').trim();
+  return title || text || '(untitled scraped record)';
+}
 
-/* ── scraped corpus table (list of same-shaped cards → merged list of hairline rows) ── */
+function scrapedPreview(item, title) {
+  const text = cleanLabel(item?.text || '').replace(/\s+/g, ' ').trim();
+  return text && text !== title ? text : '';
+}
+
+/* ── scraped corpus — one stable, paginated record table ─────────────────── */
 function ScrapedTable({ rows, loading, selected, onOpen, empty, hasFilters, hasAny }) {
   if (empty) {
     return (
@@ -639,37 +654,69 @@ function ScrapedTable({ rows, loading, selected, onOpen, empty, hasFilters, hasA
     );
   }
   return (
-    <div className="data-scrows" style={{ marginTop: 2 }}>
-      {rows.map((it, i) => (
-        <button
-          key={i}
-          type="button"
-          className="data-scrow"
-          onClick={() => onOpen(it)}
-        >
-          <div className="row gap2" style={{ alignItems: 'center', marginBottom: 4 }}>
-            <Chip mono>
-              <Icon name="layers" size={12} /> Scraped
-            </Chip>
-            {it.type && <Chip mono>{titleCase(it.type)}</Chip>}
-            {it.sentiment && (
-              <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
-                <span className="dot" style={{ background: SENTIMENT_COLOR[sentClass(it.sentiment)] }} />{titleCase(it.sentiment)}
-              </span>
-            )}
-            {it.rating != null && <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>★ {it.rating}{it.scale ? ` / ${it.scale}` : ''}</span>}
-            {it.date && <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{it.date}</span>}
-            <Icon name="chevRight" size={14} style={{ marginLeft: 'auto', color: 'var(--ink-3)' }} />
-          </div>
-          {it.title && <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{it.title}</div>}
-          {it.text && <div className="muted" style={{ fontSize: 'var(--t-xs)', marginTop: 2 }}>{it.text}</div>}
-          {it._url && (
-            <span className="faint mono row gap1" style={{ fontSize: 'var(--t-micro)', marginTop: 4 }}>
-              <Icon name="link" size={12} /> {hostOf(it._url)}
-            </span>
-          )}
-        </button>
-      ))}
+    <div className="data-scrape-table-wrap" style={{ marginTop: 2 }}>
+      <table className="tbl tbl--flush data-scrape-table">
+        <colgroup>
+          <col className="data-scrape-table__content-col" />
+          <col className="data-scrape-table__source-col" />
+          <col className="data-scrape-table__kind-col" />
+          <col className="data-scrape-table__sentiment-col" />
+          <col className="data-scrape-table__rating-col" />
+          <col className="data-scrape-table__date-col" />
+          <col className="data-scrape-table__open-col" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Scraped record</th><th>Source</th><th>Kind</th><th>Sentiment</th>
+            <th>Rating</th><th>Date</th><th aria-label="Open record" />
+          </tr>
+        </thead>
+        <tbody>
+          {loading && rows.length === 0
+            ? Array.from({ length: 8 }).map((_, i) => (
+              <tr key={i}><td colSpan={7}><div className="skel" style={{ height: 14 }} /></td></tr>
+            ))
+            : rows.map((it, i) => {
+              const title = scrapedTitle(it);
+              const preview = scrapedPreview(it, title);
+              const host = hostOf(it._url);
+              return (
+                <tr
+                  key={`${it._url || 'scrape'}-${i}`}
+                  className={selected === it ? 'is-active' : ''}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => onOpen(it)}
+                >
+                  <td>
+                    <div className="data-scrape-content">
+                      <span className="data-scrape-content__title">{title}</span>
+                      {preview && <span className="data-scrape-content__preview">{preview}</span>}
+                    </div>
+                  </td>
+                  <td>
+                    {host ? (
+                      <span className="data-scrape-source">
+                        <DataBrandLogo name={host} slug={host} size={18} />
+                        <span>{host}</span>
+                      </span>
+                    ) : <span className="faint">—</span>}
+                  </td>
+                  <td><span className="data-scrape-kind"><Icon name="layers" size={12} />{titleCase(it.type || 'record')}</span></td>
+                  <td>
+                    {it.sentiment ? (
+                      <span className={`data-scrape-sentiment data-scrape-sentiment--${sentClass(it.sentiment)}`}>
+                        <span />{titleCase(it.sentiment)}
+                      </span>
+                    ) : <span className="faint">—</span>}
+                  </td>
+                  <td className="data-scrape-rating">{it.rating != null ? <>★ {it.rating}{it.scale ? ` / ${it.scale}` : ''}</> : '—'}</td>
+                  <td className="data-scrape-date">{fmtWhen(it.date) || it.date || '—'}</td>
+                  <td className="data-scrape-open"><Icon name="chevRight" size={15} /></td>
+                </tr>
+              );
+            })}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -717,4 +764,3 @@ function ScrapedDrawerBody({ item }) {
     </div>
   );
 }
-

@@ -85,6 +85,12 @@ def _payload_obj(structured_fields):
 
 def classify(integration, stream, normalized_text, structured_fields):
     """Return (route, confidence, reason). L1 policy first, then L2/L3 fallback."""
+    # Scraped records are narrative evidence plus a small, meaningful provenance
+    # header (URL-proven subject/rating/date). H runs the content through Lane T and
+    # lets Lane S add only that grounded header; a plain T route used to skip the
+    # subject receipt entirely and force NER to infer identity from a page title.
+    if integration == "web_scrape":
+        return "H", 0.99, "L1 web-scrape content + provenance"
     key = f"{integration}:{stream}"
     if key in POLICY:
         return POLICY[key], 0.95, f"L1 policy {key}"
@@ -118,7 +124,9 @@ def run(dry_run=False, do_reset=False, limit=None):
     cap = int(limit or config.SAMPLE_CAP)
     rows = arcade.query(
         "SELECT signal_id, raw_id, integration, stream, normalized_text, structured_fields "
-        f"FROM signal_clean WHERE route IS NULL LIMIT {cap}"
+        "FROM signal_clean WHERE route IS NULL AND (integration <> 'web_scrape' "
+        "OR scrape_scope_status = 'admitted') "
+        f"LIMIT {cap}"
     )
     # L4 cache: content_hash route already decided for this content (re-sync fast path)
     cache = {}

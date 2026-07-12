@@ -29,8 +29,13 @@ export default function ExpressionPicker({ mode = 'full', onPick, onClose, ancho
   return (
     <div className="lc-picker card" ref={ref}
       style={{
-        position: 'absolute', top: 'calc(100% + 6px)', right: 0, width: 320, height: 380,
-        display: 'flex', flexDirection: 'column', boxShadow: 'var(--shadow-pop)', zIndex: 40, overflow: 'hidden',
+        // The composer lives at the bottom of the chat pane. Opening below it used to
+        // render the picker off-canvas, visually tearing the whole Live Chat layout.
+        // Default to a bounded drop-up; reaction pickers can still pass their own
+        // `anchorStyle` (also a drop-up) without changing behavior.
+        position: 'absolute', bottom: 'calc(100% + 8px)', top: 'auto', right: 0, left: 'auto',
+        width: 'min(360px, calc(100vw - 32px))', height: 'min(380px, calc(100vh - 144px))',
+        display: 'flex', flexDirection: 'column', boxShadow: 'var(--shadow-pop)', zIndex: 120, overflow: 'hidden',
         ...anchorStyle,
       }}
       onClick={(e) => e.stopPropagation()}>

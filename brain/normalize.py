@@ -22,7 +22,7 @@ import re
 # shared categorical/boilerplate strings (status name, project name, currency).
 CONTENT_KEYS = frozenset({
     "summary", "description", "body", "text", "title", "subject",
-    "message", "comment", "comments", "content", "culprit", "headline",
+    "message", "comment", "comments", "content", "content_text", "normalized_text", "culprit", "headline",
     "details", "note",
 })
 
@@ -153,5 +153,4 @@ def structured_summary(payload):
                 kept.append(v)
     text = _URL.sub(" ", " ".join(kept))
     return _WS.sub(" ", text).strip().lower()
-
 

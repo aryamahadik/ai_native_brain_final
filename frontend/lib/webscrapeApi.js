@@ -17,10 +17,13 @@ async function call(path, { method = 'GET' } = {}) {
   return data;
 }
 
-// { ok, status: 'idle'|'running'|'done'|'stopped'|'error', query, scrape_id, error, logs:[ "HH:MM:SS  msg" ] }
+// Includes `kg_ingest`: the live, serial scrape→KG incremental-worker receipt.
+// { ok, status: 'idle'|'running'|'done'|'stopped'|'error', query, scrape_id, error, logs, kg_ingest }
 export const getScrapeStatus = () => call('/api/webscrape/status');
 // { ok, status, page_count, item_count, pages:[...], items:[{title,text,_url,...}] }
 export const getScrapeResult = () => call('/api/webscrape/result');
+// The current scrape's actual persisted KG lineage (raw → relationship bridge → topic).
+export const getScrapeTrace = () => call('/api/webscrape/trace');
 export const stopScrape = () => call('/api/webscrape/stop', { method: 'POST' });
 
-export default { getScrapeStatus, getScrapeResult, stopScrape };
+export default { getScrapeStatus, getScrapeResult, getScrapeTrace, stopScrape };

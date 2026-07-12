@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 
 from . import (arcade, schema, stage1_exact, stage1_minhash_tight, stage1_minhash_loose,
                stage1_semantic, stage2_embed, stage_route, stage2_s, stage2_t, stage2_v,
-               stage2_er, embed_nodes, stage3_kg, stage4_online)
+               stage2_scrape_scope, stage2_er, embed_nodes, stage3_kg, stage4_online)
 
 STATUS_DOC = "brain_auto_status"
 
@@ -54,6 +54,7 @@ PIPELINE = [
     ("1.3_loose", "§1.3 · MinHash loose (survivor-seeded)", lambda: stage1_minhash_loose.run(do_reset=False, incremental=True)),
     ("1.4_semantic", "§1.4 · Semantic dedup (survivor-seeded)", lambda: stage1_semantic.run(do_reset=False, incremental=True)),
     ("2_embed", "§2 · Embed new signals", lambda: stage2_embed.run(do_reset=False)),
+    ("2.scrape_scope", "§2 · Web text relevance + source-identity admission", lambda: stage2_scrape_scope.run(do_reset=False)),
     ("routing", "§1 · Route new signals (S/H/T)", lambda: stage_route.run(do_reset=False)),
     ("2.S_lane_s", "§2.S · Lane S — structured → triples", lambda: stage2_s.run(do_reset=False)),
     ("2.T_lane_t", "§2.T · Lane T — NER + relations", lambda: stage2_t.run(do_reset=False)),
@@ -104,8 +105,11 @@ def has_pending():
             return 0
     raw = c("SELECT count(*) as c FROM integration_raw WHERE pipeline_status='raw' "
             "OR pipeline_status='b1_done' OR pipeline_status='b2_done' OR pipeline_status='b3_done'")
-    sc = c("SELECT count(*) as c FROM signal_clean WHERE embedding IS NULL OR route IS NULL "
-           "OR (t_entities_extracted IS NULL AND s_fields_extracted IS NULL)")
+    sc = c("SELECT count(*) as c FROM signal_clean WHERE embedding IS NULL "
+           "OR (integration='web_scrape' AND embedding IS NOT NULL AND scrape_scope_status IS NULL) "
+           "OR (route IS NULL AND (integration <> 'web_scrape' OR scrape_scope_status='admitted')) "
+           "OR ((t_entities_extracted IS NULL AND s_fields_extracted IS NULL) "
+           "AND (integration <> 'web_scrape' OR scrape_scope_status='admitted'))")
     tr = c("SELECT count(*) as c FROM candidate_triples WHERE status='entities_extracted' "
            "OR status='relation_extracted' OR status='verified' OR status='resolved'")
     return raw + sc + tr
@@ -150,18 +154,34 @@ def _flush(state):
         pass
 
 
-def run_incremental(force=False):
+def run_incremental(force=False, on_progress=None):
     """Drain all currently-pending new signals into the KG (append-only). Returns the final
-    state dict. Safe to call repeatedly (a poller does); a no-op when nothing is pending."""
+    state dict. Safe to call repeatedly (a poller does); a no-op when nothing is pending.
+
+    `on_progress` is an optional best-effort observer used by the live scrape bridge
+    to mirror the actual per-stage status into its worker receipt. It never changes
+    pipeline behavior or turns a reporting failure into a write-path failure.
+    """
+    def emit(state):
+        if not callable(on_progress):
+            return
+        try:
+            on_progress(state)
+        except Exception:
+            pass
+
     schema.ensure_schema()
     _ensure_type()
 
     if not force and _full_rebuild_running():
-        return {"skipped": "full_rebuild_running"}
+        state = {"skipped": "full_rebuild_running"}
+        emit(state)
+        return state
 
     if not has_pending():
         state = {"running": False, "skipped": "no_pending", "finished_at": now_iso(), "counts": _counts()}
         _flush(state)
+        emit(state)
         return state
 
     state = {
@@ -171,6 +191,7 @@ def run_incremental(force=False):
         "counts": _counts(),
     }
     _flush(state)
+    emit(state)
     by_id = {s["id"]: s for s in state["stages"]}
 
     try:
@@ -179,6 +200,7 @@ def run_incremental(force=False):
             by_id[sid]["status"] = "running"
             by_id[sid]["started_at"] = now_iso()
             _flush(state)
+            emit(state)
             print(f"[run_incremental] {sid} running...", flush=True)
             stats = fn()
             by_id[sid]["status"] = "done"
@@ -186,6 +208,7 @@ def run_incremental(force=False):
             by_id[sid]["stats"] = stats
             state["counts"] = _counts()
             _flush(state)
+            emit(state)
             print(f"[run_incremental] {sid} done: {json.dumps(stats, default=str)}", flush=True)
     except Exception as e:
         state["error"] = f"{type(e).__name__}: {e}"
@@ -194,6 +217,7 @@ def run_incremental(force=False):
         state["running"] = False
         state["finished_at"] = now_iso()
         _flush(state)
+        emit(state)
         print("[run_incremental] FAILED:\n" + traceback.format_exc(), flush=True)
         raise
 
@@ -202,6 +226,7 @@ def run_incremental(force=False):
     state["finished_at"] = now_iso()
     state["counts"] = _counts()
     _flush(state)
+    emit(state)
     print("[run_incremental] complete:", json.dumps(state["counts"]), flush=True)
     return state
 

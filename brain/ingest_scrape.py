@@ -13,9 +13,12 @@ HOW dedup is skipped (no code change to the dedup stages): each item is written 
     (embed → route → lanes → ER → KG) drains it by its own watermarks, one item at a time.
 
 Identity/provenance a scraped item gets:
-  integration='web_scrape' · stream=item type/page_type · external_id=sha1(url+title+text) (idempotent
-  re-scrape) · normalized_text=title+"\\n"+text (routes T → NER → triples) · structured_fields=a JSON
-  provenance receipt (source_url/domain/type/rating/sentiment/date/query/scrape_id/scraped_at).
+  integration='web_scrape' · stream=item type/page_type · external_id=sha1(canonical-url+text) (idempotent
+  re-scrape; crawler pagination duplicates collapse) · normalized_text=item text ONLY (routes T → NER → triples) · structured_fields=a JSON
+  provenance receipt (source_url/domain/title/type/rating/sentiment/date/query/scrape_id/scraped_at).
+
+The title and website are provenance, never ML input. This prevents a publisher or
+page heading (for example, "Smart Customer Reviews") from becoming a graph entity.
 
 Idempotent: items whose external_id already exists in signal_clean[web_scrape] are skipped (no
 duplicate, no orphaning). Targets BRAIN_DB (the OWNER workspace's KG) — the server spawns this with
@@ -27,17 +30,43 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from . import arcade, config, schema
 
 INTEGRATION = "web_scrape"
+_QUERY_DOMAIN = re.compile(
+    r"(?<![\w.-])(?:https?://)?(?:www\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24})(?![\w.-])",
+    re.I,
+)
 
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _write_status(path, payload):
+    """Atomically publish a small, non-sensitive scrape→KG worker receipt.
+
+    The API process uses this file to distinguish a finished incremental run from a
+    dead child process.  It deliberately contains counts/stage status only — never
+    scraped page text or raw source payloads.
+    """
+    if not path:
+        return
+    try:
+        dst = Path(path).expanduser()
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(f".{dst.name}.{uuid.uuid4().hex}.tmp")
+        tmp.write_text(json.dumps(payload, default=str), encoding="utf-8")
+        os.replace(tmp, dst)
+    except Exception:
+        # Status reporting must never turn a successful KG write into a failure.
+        pass
 
 
 def _domain(url):
@@ -47,19 +76,81 @@ def _domain(url):
         return ""
 
 
-def _content_hash(url, title, text):
-    h = hashlib.sha1(f"{url}\x1e{title}\x1e{(text or '')[:400]}".encode("utf-8", "ignore"))
+_NON_CONTENT_QUERY_KEYS = frozenset({
+    "page", "page_num", "page_number", "paged", "pagination", "p", "offset", "start",
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "gclid", "fbclid",
+})
+
+
+def _canonical_source_url(url):
+    """Keep the durable page identity, drop crawler/UI pagination and tracking.
+
+    Search-result pages frequently repeat the same item on ``?page=2`` and on the
+    canonical URL.  Text is the item identity, so retaining pagination in the
+    external id turns that presentation duplicate into two KG signals.
+    """
+    try:
+        p = urlparse(str(url or "").strip())
+        if not p.scheme or not p.netloc:
+            return str(url or "").strip()
+        pairs = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
+                 if k.lower() not in _NON_CONTENT_QUERY_KEYS]
+        return urlunparse((p.scheme.lower(), p.netloc.lower(), p.path or "/", "",
+                           urlencode(sorted(pairs)), ""))
+    except Exception:
+        return str(url or "").strip()
+
+
+def _content_hash(url, text):
+    # Title is intentionally absent: it is provenance, not item semantics.  This
+    # makes the same extracted text on a crawler pagination page idempotent.
+    h = hashlib.sha1(f"{url}\x1e{(text or '')[:4000]}".encode("utf-8", "ignore"))
     return "ws_" + h.hexdigest()[:24]
+
+
+def _query_subject(query):
+    """Return the optional domain-backed subject label + host from the query."""
+    m = _QUERY_DOMAIN.search(query or "")
+    if not m:
+        return None, None
+    host = m.group(1).lower().strip(".")
+    label = host.split(".", 1)[0].replace("-", " ").strip()
+    return (label or None), host
+
+
+def _subject_anchor(url, subject_host):
+    """Return a URL-backed subject receipt, never a query-only guess.
+
+    A page hosted by the named company or a neutral review URL that explicitly
+    contains the full target domain (``trustpilot.com/review/jiffy.com``) is
+    evidence of the subject. A keyword collision such as Wikipedia's "Jiffy
+    (time)" is not.
+    """
+    if not subject_host:
+        return None
+    try:
+        parsed = urlparse(url or "")
+        host = (parsed.hostname or "").lower().removeprefix("www.")
+        target = subject_host.removeprefix("www.")
+        if host == target or host.endswith("." + target):
+            return "source_host"
+        tail = (parsed.path or "") + "?" + (parsed.query or "") + "#" + (parsed.fragment or "")
+        if re.search(r"(?<![a-z0-9.-])" + re.escape(target) + r"(?![a-z0-9.-])", tail.lower()):
+            return "source_target_url"
+    except Exception:
+        return None
+    return None
 
 
 def build_signals(pages, scrape_id=None, query=None):
     """Flatten scrape pages → a list of signal dicts (integration/stream/external_id/
     normalized_text/structured_fields). Skips empty items. Deterministic external_ids."""
     out = []
+    subject, subject_host = _query_subject(query)
     for pg in (pages if isinstance(pages, list) else []):
         if not isinstance(pg, dict):
             continue
-        url = pg.get("url", "") or ""
+        url = _canonical_source_url(pg.get("url", "") or "")
         data = pg.get("data") or {}
         page_type = data.get("page_type") or "items"
         for it in (data.get("items") or []):
@@ -67,22 +158,31 @@ def build_signals(pages, scrape_id=None, query=None):
                 continue
             title = (it.get("title") or "").strip()
             text = (it.get("text") or "").strip()
-            body = (title + "\n" + text).strip() if (title or text) else ""
+            # Only the extracted information is semantic input. A page/article title
+            # is retained below as provenance but must never steer NER/ER or embeddings.
+            body = re.sub(r"\s+", " ", text).strip()
             if not body:
                 continue
             stream = str(it.get("type") or page_type or "items")[:60]
+            anchor = _subject_anchor(url, subject_host)
             out.append({
                 "integration": INTEGRATION,
                 "stream": stream,
-                "external_id": _content_hash(url, title, text),
+                "external_id": _content_hash(url, body),
                 "normalized_text": body[:8000],
                 "structured_fields": {
-                    "source_url": url, "source_domain": _domain(url),
+                    "source_url": url, "source_domain": _domain(url), "source_item_title": title or None,
                     "item_type": it.get("type"), "page_type": page_type,
                     "rating": it.get("rating"), "scale": it.get("scale"),
                     "sentiment": it.get("sentiment"), "confidence": it.get("confidence"),
                     "date": it.get("date"), "time": it.get("time"),
                     "query": query, "scrape_id": scrape_id, "scraped_at": now_iso(),
+                    # Query text finds pages; it never by itself makes an entity
+                    # relationship. Only a source-host or target-URL receipt permits
+                    # this subject anchor (so "Jiffy (time)" cannot become Jiffy.com).
+                    "scrape_subject": subject if anchor else None,
+                    "scrape_subject_candidate": subject,
+                    "scrape_subject_evidence": anchor,
                 },
             })
     return out
@@ -140,7 +240,7 @@ def ingest_signals(signals, dry_run=False):
     return stats
 
 
-def ingest_scrape_file(path, scrape_id=None, query=None, run_chain=True, dry_run=False):
+def ingest_scrape_file(path, scrape_id=None, query=None, run_chain=True, dry_run=False, on_progress=None):
     """Load a scrape JSON file → build signals → ingest (dedup-skipped) → optionally run the
     incremental chain so they join the KG. All against BRAIN_DB (the owner workspace KG)."""
     with open(path, "r", encoding="utf-8") as f:
@@ -149,9 +249,20 @@ def ingest_scrape_file(path, scrape_id=None, query=None, run_chain=True, dry_run
     stats = ingest_signals(signals, dry_run=dry_run)
     stats["pages"] = len(pages) if isinstance(pages, list) else 0
     stats["signals_built"] = len(signals)
+    if callable(on_progress):
+        try:
+            on_progress({"phase": "ingested", "stats": dict(stats)})
+        except Exception:
+            pass
     if run_chain and not dry_run and stats["inserted"] > 0:
         from . import run_incremental
-        stats["chain"] = run_incremental.run_incremental()
+        def _chain_progress(state):
+            if callable(on_progress):
+                try:
+                    on_progress({"phase": "pipeline", "stats": dict(stats), "chain": state})
+                except Exception:
+                    pass
+        stats["chain"] = run_incremental.run_incremental(on_progress=_chain_progress)
     return stats
 
 
@@ -162,9 +273,27 @@ def main():
     ap.add_argument("--query", default=None)
     ap.add_argument("--no-chain", action="store_true", help="ingest only; skip the incremental KG chain")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--status-file", default=None,
+                    help="optional worker receipt written for the API's live scrape→KG coordinator")
     args = ap.parse_args()
-    stats = ingest_scrape_file(args.scrape_file, scrape_id=args.scrape_id, query=args.query,
-                               run_chain=not args.no_chain, dry_run=args.dry_run)
+    base = {"scrape_id": args.scrape_id, "started_at": now_iso()}
+    def _progress(update):
+        _write_status(args.status_file, {**base, "status": "running", "updated_at": now_iso(), **update})
+
+    _progress({"phase": "starting"})
+    try:
+        stats = ingest_scrape_file(args.scrape_file, scrape_id=args.scrape_id, query=args.query,
+                                   run_chain=not args.no_chain, dry_run=args.dry_run,
+                                   on_progress=_progress)
+    except Exception as e:
+        _write_status(args.status_file, {
+            **base, "status": "failed", "finished_at": now_iso(),
+            "error": f"{type(e).__name__}: {e}",
+        })
+        raise
+    _write_status(args.status_file, {
+        **base, "status": "done", "finished_at": now_iso(), "stats": stats,
+    })
     print(json.dumps(stats, indent=2, default=str))
 
 

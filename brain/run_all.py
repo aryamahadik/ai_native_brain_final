@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 from . import (arcade, schema, stage0_drift, stage1_exact, stage1_minhash_tight,
                stage1_minhash_loose, stage1_semantic, stage2_embed, stage_route,
-               stage2_s, stage2_t, stage2_v, stage2_er, embed_nodes, stage3_kg,
+               stage2_scrape_scope, stage2_s, stage2_t, stage2_v, stage2_er, embed_nodes, stage3_kg,
                stage4_topics, stage3b_edges)
 
 
@@ -57,6 +57,7 @@ PIPELINE = [
     ("1.3_loose", "§1.3 · Near-dup — MinHash-LSH loose (θ=0.70)", stage1_minhash_loose.run),
     ("1.4_semantic", "§1.4 · Semantic dedup — EmbeddingGemma (θ=0.85, HNSW)", stage1_semantic.run),
     ("2_embed", "§2 · Embed signals — EmbeddingGemma 768-d", stage2_embed.run),
+    ("2.scrape_scope", "§2 · Web text relevance + source-identity admission", lambda: stage2_scrape_scope.run(do_reset=True)),
     ("routing", "§1 · Signal Routing Gateway — route S/H/T (4-layer)", stage_route.run),
     ("2.S_lane_s", "§2.S · Lane S — structured fields → triples", lambda: stage2_s.run(do_reset=True)),
     ("2.T_lane_t", "§2.T · Lane T — GLiNER2 NER + schema-guided relations", lambda: stage2_t.run(do_reset=True)),

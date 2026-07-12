@@ -30,7 +30,10 @@ export function drawKgNode(n, ctx, globalScale, theme, neighbors, { labels = fal
   const r = kgNodeRadius(n);
   const ring = nodeRingColor(n);
   const scale = Math.max(globalScale, 0.35);
-  const isBrand = !!n.integration;              // a source-bearing signal → brand logo
+  // Prefer the originating website for scraped signals. `source_url` is retained as
+  // a compatibility fallback for older records that predate `source_domain`.
+  const brandKey = n.source_domain || n.source_url || n.integration;
+  const isBrand = !!brandKey;                   // integration signal or scraped source → brand favicon
   const isHexRing = ring.charAt(0) === '#';     // entity/topic colours are hex; integration hsl() is not
 
   ctx.save();
@@ -62,12 +65,12 @@ export function drawKgNode(n, ctx, globalScale, theme, neighbors, { labels = fal
   // Glyph colour darkens on a LIGHT tile so the icon clears 3:1 contrast (the tile/ring stay vivid).
   const glyphSlug = isBrand ? null : glyphSlugFor(n);
   const glyphColor = isHexRing ? glyphTint(ring, theme.isLight) : ring;
-  if (isBrand) preloadLogo(n.integration, n.integration);
+  if (isBrand) preloadLogo(brandKey, brandKey);
   else preloadGlyph(glyphSlug, glyphColor);
 
   const logoR = r * 0.82;
   const drew = isBrand
-    ? drawLogoInCircle(ctx, n.x, n.y, logoR, n.integration, n.integration)
+    ? drawLogoInCircle(ctx, n.x, n.y, logoR, brandKey, brandKey)
     : drawGlyphInCircle(ctx, n.x, n.y, logoR, glyphSlug, glyphColor);
 
   // re-stroke the ring on TOP so the coloured type-ring stays crisp over the (white) brand tile

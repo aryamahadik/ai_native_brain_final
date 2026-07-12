@@ -58,7 +58,7 @@ export default function DataBrandLogo({ name, slug, size = 18, className = '', b
       title={name}
     >
       <img
-        src={`https://www.google.com/s2/favicons?domain=${domain}&sz=64`}
+        src={`/api/favicon?domain=${encodeURIComponent(domain)}`}
         width={size}
         height={size}
         alt=""

@@ -82,6 +82,14 @@ EMBED_MAX_CHARS = int(os.environ.get("BRAIN_EMBED_MAX_CHARS", "2000"))  # trunca
 # centroid; pure noise stays far and correctly untopiced.
 ENRICH_TEXT_MIN_WORDS = int(os.environ.get("BRAIN_ENRICH_MIN_WORDS", "5"))
 
+# ── Web-scrape KG admission ──────────────────────────────────────────────────
+# The scraper may retain every collected page for the Sources UI, but only text
+# that is semantically about the user's scrape intent is allowed into the shared
+# KG. This prevents homonyms such as "Jiffy (time)" from being connected to a
+# Jiffy DTF investigation. URL-proven domain anchors are admitted separately.
+SCRAPE_KG_RELEVANCE_COSINE = float(os.environ.get("BRAIN_SCRAPE_KG_RELEVANCE_COSINE", "0.46"))
+SCRAPE_KG_MIN_WORDS = int(os.environ.get("BRAIN_SCRAPE_KG_MIN_WORDS", "5"))
+
 SEMANTIC_THRESHOLD = 0.85   # cosine ≥ this -> semantic duplicate
 HNSW_M = 16
 HNSW_EF_CONSTRUCTION = 200
@@ -146,6 +154,10 @@ S_ID_FIELDS = ("id", "sha", "key", "uuid", "iid", "number", "identifier",
 # typed entity; the signal --predicate--> entity becomes a fact. Only scalar
 # (str/num) values are mapped; nested objects/lists handled separately below.
 S_FIELD_MAP = {
+    # Web-scrape provenance. `ingest_scrape` sets this ONLY when the user's query
+    # explicitly names a domain (e.g. jiffy.com), making it a grounded company
+    # anchor that can resolve to the existing internal graph rather than a guess.
+    "scrape_subject": ("company", "about"),
     # status / state
     "status": ("status", "has_status"), "state": ("status", "has_status"),
     "overall_state": ("status", "has_status"), "ticket_state": ("status", "has_status"),
@@ -311,6 +323,7 @@ ER_EMBED_THRESHOLD = 0.88     # cosine ≥ this to merge descriptive entities (s
 ER_REVIEW_LOW = 0.80          # embed in [LOW, THRESHOLD) → ambiguous → review_queue
 ER_MIN_NAME_LEN = 2           # ignore 1-char mentions
 ER_MAX_NAME_LEN = 80          # descriptive mentions longer than this aren't entities
+ER_CONTEXT_COSINE = float(os.environ.get("BRAIN_ER_CONTEXT_COSINE", "0.58"))
 
 # pure-digit "version"/ids that GLiNER mis-typed (2104, 3173) — don't make version
 # nodes out of bare numbers; they are almost always mis-extractions.
@@ -341,7 +354,8 @@ KG_WRITE_BATCH = 200             # statements per ArcadeDB sqlscript batch
 # SHARED_ENTITY: skip entities mentioned by more signals than this — they're hubs
 # (e.g. a generic that slipped through) and would create O(n²) useless edges.
 KG_SHARED_ENTITY_MAX_FANOUT = 40
-KG_SHARED_ENTITY_MAX_PER_ENTITY = 200   # cap edges materialized per entity
+KG_SHARED_ENTITY_MAX_PER_ENTITY = 24    # cap direct edges; remaining evidence stays via MENTIONS
+KG_SHARED_ENTITY_CONTEXT_COSINE = float(os.environ.get("BRAIN_KG_SHARED_ENTITY_CONTEXT_COSINE", "0.52"))
 
 # ── Stage 4 · topics + umbrella hierarchy ─────────────────────────────────────
 # TWO-PHASE (spec §6/§10): (1) DISCOVER topics from the TEXT-BEARING signals

@@ -112,6 +112,12 @@ export default function DataSubnav({
         onClick={() => onSectionTab('nodes')}
       />
       <SubItem
+        icon="share"
+        label="Validation graph"
+        active={sectionTab === 'graph'}
+        onClick={() => onSectionTab('graph')}
+      />
+      <SubItem
         icon="layers"
         label="Scrapes"
         badge={scrapesCount}
@@ -120,7 +126,7 @@ export default function DataSubnav({
         onClick={() => onSectionTab('scrapes')}
       />
 
-      {sectionTab === 'nodes' && (
+      {(sectionTab === 'nodes' || sectionTab === 'graph') && (
         <>
           <div className="subnav__group row between" style={{ alignItems: 'center' }}>
             <span className="row gap1" style={{ alignItems: 'center' }}>

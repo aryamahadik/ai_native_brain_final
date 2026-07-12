@@ -4,8 +4,8 @@
 import { useState, useRef, useEffect } from 'react';
 import katex from 'katex';
 
-export default function EquationBlock({ block, onChange, inline }) {
-  const [editing, setEditing] = useState(!block.latex);
+export default function EquationBlock({ block, onChange, inline, locked = false }) {
+  const [editing, setEditing] = useState(!block.latex && !locked);
   const [val, setVal] = useState(block.latex || '');
   const taRef = useRef(null);
   useEffect(() => { if (editing && taRef.current) { taRef.current.focus(); taRef.current.select(); } }, [editing]);
@@ -16,7 +16,7 @@ export default function EquationBlock({ block, onChange, inline }) {
   catch (e) { error = e.message; }
 
   if (editing) {
-    const commit = () => { onChange(block.id, { latex: val }); setEditing(false); };
+    const commit = () => { if (!locked) onChange(block.id, { latex: val }); setEditing(false); };
     return (
       <div className="card card--fill" style={{ margin: '6px 0', padding: 12 }}>
         <textarea
@@ -24,6 +24,7 @@ export default function EquationBlock({ block, onChange, inline }) {
           className="input mono"
           style={{ width: '100%', border: 0, background: 'none', fontSize: 'var(--t-sm)', resize: 'vertical' }}
           value={val}
+          disabled={locked}
           placeholder="E = mc^2  ·  \frac{a}{b}  ·  \sum_{i=1}^n i"
           onChange={(e) => setVal(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); commit(); } if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commit(); } }}
@@ -41,8 +42,8 @@ export default function EquationBlock({ block, onChange, inline }) {
       style={{ margin: '6px 0', padding: 14, textAlign: 'center', cursor: 'pointer', overflowX: 'auto' }}
       role="button"
       tabIndex={0}
-      onClick={() => setEditing(true)}
-      onKeyDown={(e) => { if (e.key === 'Enter') setEditing(true); }}
+      onClick={() => { if (!locked) setEditing(true); }}
+      onKeyDown={(e) => { if (!locked && e.key === 'Enter') setEditing(true); }}
     >
       {block.latex ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>Empty equation — click to edit</span>}
     </div>

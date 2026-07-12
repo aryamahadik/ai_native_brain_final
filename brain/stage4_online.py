@@ -15,10 +15,10 @@ _edge / floor knobs. Targets BRAIN_DB (the workspace KG). Additive — flag TOPI
 """
 import argparse
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from . import arcade, config
-from .stage4_topics import _edge, _set_member_count
+from .stage4_topics import _confident_topic, _edge, _set_member_count
 
 
 def _load_topic_centroids():
@@ -64,6 +64,60 @@ def _member_count(tid):
         return None
 
 
+def _entity_topic_votes(signal_ids, topic_ids):
+    """Grounded existing-topic evidence for only the incoming orphan signals.
+
+    A full topic build derives `ENTITY_TOPIC` only for entities whose historical
+    topic votes have a clear winner (the hub guard). The old streaming pass ignored
+    that hard-won evidence and tried geometry alone, which left a new scrape record
+    untopiced even after it resolved to an existing company/product/bug. Reusing the
+    entity→topic receipt is stronger than a cosine guess and is bounded to this batch.
+    """
+    by_signal, entity_ids = defaultdict(set), set()
+    ids = sorted({sid for sid in signal_ids if sid})
+    for off in range(0, len(ids), 400):
+        try:
+            rows = arcade.query(
+                "SELECT outV().node_id as sid, inV().node_id as entity_id FROM kg_edges "
+                "WHERE edge_type='MENTIONS' AND outV().node_id IN :ids",
+                {"ids": ids[off:off + 400]},
+            )
+        except Exception:
+            continue
+        for r in rows:
+            sid, eid = r.get("sid"), r.get("entity_id")
+            if sid and eid:
+                by_signal[sid].add(eid)
+                entity_ids.add(eid)
+
+    entity_topics = defaultdict(set)
+    entities = sorted(entity_ids)
+    for off in range(0, len(entities), 400):
+        try:
+            rows = arcade.query(
+                "SELECT outV().node_id as entity_id, inV().node_id as topic_id FROM kg_edges "
+                "WHERE edge_type='ENTITY_TOPIC' AND outV().node_id IN :ids",
+                {"ids": entities[off:off + 400]},
+            )
+        except Exception:
+            continue
+        for r in rows:
+            eid, tid = r.get("entity_id"), r.get("topic_id")
+            if eid and tid in topic_ids:
+                entity_topics[eid].add(tid)
+
+    votes = {}
+    for sid, ents in by_signal.items():
+        counter = Counter()
+        for eid in ents:
+            # one entity contributes one vote per topic, regardless of how many old
+            # signals established that entity→topic receipt
+            for tid in entity_topics.get(eid, ()):
+                counter[tid] += 1
+        votes[sid] = counter
+    return votes
+
+
 def run(dry_run=False, limit=None):
     if not config.TOPIC_ONLINE:
         return {"skipped": "TOPIC_ONLINE off"}
@@ -83,11 +137,38 @@ def run(dry_run=False, limit=None):
 
     floor = config.TOPIC_NOISE_RESCUE_COSINE      # same floor the batch geometry pass uses for text
     stats = {"dry_run": dry_run, "topics": len(tids), "untopiced_signals": len(new_sigs),
-             "assigned": 0, "below_floor": 0, "too_short": 0}
+             "assigned": 0, "entity_assigned": 0, "entity_ambiguous": 0,
+             "below_floor": 0, "too_short": 0}
     member_delta = defaultdict(int)
     bw = arcade.BatchWriter() if not dry_run else None
 
+    # First use existing entity→topic receipts (the full pipeline's strongest
+    # population mechanism). A new signal sharing e.g. the canonical `jiffy`,
+    # `print quality`, or `checkout` entity enters the same known topic immediately.
+    topic_ids = set(tids)
+    entity_votes = _entity_topic_votes([s.get("node_id") for s in new_sigs], topic_ids)
+    entity_assigned = set()
     for s in new_sigs:
+        sid = s.get("node_id")
+        votes = entity_votes.get(sid, Counter())
+        if not votes:
+            continue
+        tid = _confident_topic(votes)
+        if not tid:
+            stats["entity_ambiguous"] += 1
+            continue
+        total = sum(votes.values()) or 1
+        score = votes[tid] / total
+        stats["assigned"] += 1
+        stats["entity_assigned"] += 1
+        member_delta[tid] += 1
+        entity_assigned.add(sid)
+        if not dry_run:
+            _edge(sid, tid, "HAS_TOPIC", method="entity_online", score=score)
+
+    for s in new_sigs:
+        if s.get("node_id") in entity_assigned:
+            continue
         # content gate: mirror the batch geometry gate (≥3 words, ≥12 chars of real text; the signal
         # node's label is normalized_text[:120], a faithful proxy)
         label = (s.get("label") or "").strip()

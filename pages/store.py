@@ -579,10 +579,11 @@ def update_page_meta(pid, patch, target=None):
         return None
     if not _can_see(existing):     # SECURITY: can't edit a private page you don't own
         return None
-    # Only the CREATOR may change a page's visibility / audience — a public page stays editable by the
-    # workspace, but a non-owner can't re-scope who sees it. Silently drop those keys for non-owners.
+    # Only the CREATOR may change governance metadata. A public page remains collaboratively editable,
+    # but a collaborator must not be able to re-scope it, mark it trusted, or lock its owner out.
+    # Silently drop those keys for non-owners so the regular collaborative editing path stays intact.
     if not _is_owner(existing):
-        patch = {k: v for k, v in patch.items() if k not in ("visibility", "audience")}
+        patch = {k: v for k, v in patch.items() if k not in ("visibility", "audience", "locked", "verified")}
     sets, params = [], {"id": pid, "pgup": _now()}
     if "visibility" in patch:
         v = patch.get("visibility")
@@ -636,13 +637,13 @@ def save_blocks(pid, blocks, rev=None, target=None):
     doesn't match the stored rev, REJECT (return {"conflict":True, ...current...}) so a slow flush can't
     clobber a newer edit. On success the rev increments. Returns {ok, rev, blocks} | {conflict, rev, blocks}."""
     target = ensure_schema(target)
-    # SECURITY: refuse to write a private page the current user doesn't own; and refuse to write a
-    # LOCKED (edit-locked) page unless the caller is its owner.
+    # SECURITY: refuse to write a private page the current user doesn't own; a locked page is fully
+    # read-only, including for its owner, until that owner explicitly unlocks it via metadata.
     try:
         prows = _arcade(f"SELECT visibility, owner, locked FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
         if prows and not _can_see(prows[0]):
             return {"ok": False, "error": "forbidden"}
-        if prows and bool(prows[0].get("locked")) and not _is_owner(prows[0]):
+        if prows and bool(prows[0].get("locked")):
             return {"ok": False, "error": "locked"}
     except Exception:
         pass

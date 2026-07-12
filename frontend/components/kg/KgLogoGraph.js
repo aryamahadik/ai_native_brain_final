@@ -8,6 +8,7 @@ import { getKgTheme, edgeColor, nodeRingColor } from '@/lib/kgGraphPalette';
 import { preloadLogo } from '@/lib/kgGraphLogos';
 import { glyphSlugFor, preloadGlyph } from '@/lib/kgGraphIcons';
 import { drawKgNode, kgNodeRadius, shouldDrawKgLabel } from '@/lib/kgGraphDraw';
+import { kgGraphLayout } from '@/lib/kgGraphLayout';
 
 export default function KgLogoGraph({
   nodes = [],
@@ -46,10 +47,14 @@ export default function KgLogoGraph({
     nodes: nodes.map((n) => ({ ...n })),
     links: links.map((l) => ({ ...l })),
   }), [nodes, links]);
+  const layout = useMemo(() => kgGraphLayout(data.nodes, data.links), [data.nodes, data.links]);
 
   useEffect(() => {
     for (const n of nodes) {
-      if (n.integration) preloadLogo(n.integration, n.integration);
+      if (n.source_domain || n.integration) {
+        const brandKey = n.source_domain || n.integration;
+        preloadLogo(brandKey, brandKey);
+      }
       else preloadGlyph(glyphSlugFor(n), nodeRingColor(n));   // entity / topic type glyphs
     }
   }, [nodes]);
@@ -85,20 +90,20 @@ export default function KgLogoGraph({
     const prev = graphCountsRef.current;
     const needsReheat = prev.nodes !== data.nodes.length || prev.links !== data.links.length;
     const charge = fg.d3Force && fg.d3Force('charge');
-    if (charge) charge.strength(-42).distanceMax(420);
+    if (charge) charge.strength(layout.chargeStrength).distanceMax(layout.chargeDistance);
     const link = fg.d3Force && fg.d3Force('link');
-    if (link) link.distance(28).strength(0.35);
+    if (link) link.distance(layout.linkDistance).strength(layout.linkStrength);
     import('d3-force-3d').then(({ forceCollide }) => {
       if (!fgRef.current) return;
       fgRef.current.d3Force('collide',
-        forceCollide((n) => kgNodeRadius(n) + 2).iterations(2));
+        forceCollide((n) => kgNodeRadius(n) + layout.collisionPadding).iterations(layout.collisionIterations));
       if (needsReheat) fgRef.current.d3ReheatSimulation?.();
       graphCountsRef.current = { nodes: data.nodes.length, links: data.links.length };
     }).catch(() => {
       if (needsReheat) fg.d3ReheatSimulation?.();
       graphCountsRef.current = { nodes: data.nodes.length, links: data.links.length };
     });
-  }, [data.nodes.length, data.links.length]);
+  }, [data.nodes, data.links, layout]);
 
   useEffect(() => {
     if (loading || !data.nodes.length) return undefined;
@@ -209,8 +214,8 @@ export default function KgLogoGraph({
           }}
           onNodeClick={(n) => onNodeClick?.(n)}
           onBackgroundClick={() => onBackgroundClick?.()}
-          cooldownTicks={120}
-          d3AlphaDecay={0.022}
+          cooldownTicks={layout.cooldownTicks}
+          d3AlphaDecay={layout.alphaDecay}
           d3VelocityDecay={0.35}
           onEngineStop={handleEngineStop}
           nodeCanvasObjectMode={() => 'replace'}

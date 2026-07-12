@@ -1051,6 +1051,64 @@ real reliable Google needs a SERP API (paid) or rotating proxies. The 6 other en
 (quality is already premium without it). engine timeouts are 3.0s in /config — a higher `outgoing.request_timeout`
 in settings.yml would help SLOW engines (not the google CAPTCHA).
 
+## 0w-k. LIVE SCRAPE → KG BRIDGE + WEBSITE-SOURCE BRANDING (BUILT 2026-07-11)
+
+Every item written by the live web scraper now becomes graph evidence automatically; it no longer waits for a
+separate manual **Run AI Brain** click. ROOT CAUSE for the missing graph data: `SCRAPE_TO_KG` defaulted to OFF,
+and the only completion callback was inside `_webscrape_reconcile()` — a path used by detached scraper processes,
+not the normal in-process live scraper. Thus normal scraped items stayed only in `external_scrape_sources` even
+when the hidden flag was enabled.
+
+**Write path, stage by stage:** page fetch → AI extraction → scraper atomically rewrites `scrape_<id>.json` → the
+server’s per-scrape coordinator detects the new items while the scrape is STILL running → one serial
+`brain.ingest_scrape` worker turns every item into `integration_raw` (`pipeline_status='clean'`) + `signal_clean`
+(stable URL/title/text hash means idempotent re-runs) → `brain.run_incremental` drains the normal write path:
+embed → S/H/T routing → structured/text extraction → NLI verification → entity resolution → entity embedding →
+KG nodes/edges/facts → online topic join. A later page is queued behind the current worker, then re-reads the
+whole file; the hash gate inserts only its new records, so no page can be lost at the worker boundary or duplicated.
+The child writes an atomic small status receipt; the scrape dock exposes pending/mapping/complete/error and the
+number of observed/scheduled items. The final completion tick covers both in-process and `SCRAPE_DETACHED=1`
+scrapers, including partial data retained when a run is stopped. `SCRAPE_TO_KG=1` is now the default;
+`SCRAPE_TO_KG=0` is an explicit emergency opt-out, and the manual ingest endpoint remains available.
+
+**Source provenance and logos:** scraped records retain `integration='web_scrape'` (arrival channel) PLUS their
+real `source_url` / `source_domain` (evidence origin). Stage 3 copies that provenance onto the signal node. Graph
+nodes now use the actual source-domain favicon — e.g. `reddit.com`, `trustpilot.com` — while preserving the
+`web_scrape` integration color/filter. The favicon resolver recognises a real hostname directly (fixing the old
+bad fallback such as `reddit.com.com`), and the detail panel shows the originating website and URL. This makes each
+graph node traceable to the source page rather than presenting a generic scraper logo.
+
+**Connection hardening (2026-07-12):** a live incremental run previously differed materially from a full
+**Run AI Brain**: §3 formed `SHARED_ENTITY` pairs only between candidate triples in that one fresh batch, and
+§4-online used topic-centroid geometry only. So an incoming review could resolve to an existing canonical entity
+(`Jiffy`, `print quality`, `checkout`) yet lack direct historical signal bridges and miss the already-proven topic.
+FIXED: Stage 3 now looks up existing `MENTIONS` neighbours for every freshly resolved canonical entity and writes
+bounded, idempotent `SHARED_ENTITY` bridges from the new signal to historical signals. Hub connections are capped
+and integration-diverse, so it gains cross-source reach without a starburst. §4-online now first reads the full
+pipeline's `ENTITY_TOPIC` receipts (only entities that passed its ≥60% dominance hub guard), then assigns the new
+signal with `method='entity_online'`; centroid geometry remains the conservative fallback. When a user explicitly
+names a domain in the scrape query (`jiffy.com`), ingestion carries a deterministic `scrape_subject='jiffy'`
+company anchor, with the query itself as the receipt — a Trustpilot page about Jiffy therefore connects to the
+existing Jiffy graph node rather than being mistaken for Trustpilot. Natural-language-only queries do NOT invent an
+anchor; they rely on extracted, verified entities.
+
+**Live lineage:** `brain.run_incremental` now emits its real state after every stage into the scrape worker receipt
+(not a generic spinner). The scrape dock exposes the 13 incremental stages live and automatically loads the exact
+completed scrape signal's persisted trace: raw provenance → source-identity gate → embed → route → S/T extraction
+→ NLI → ER → **existing-graph bridge** (canonical entities, historical signals reached, direct edge count) → KG
+write → online topic assignment. Endpoint `GET /api/webscrape/trace` scopes it to the active scrape id; it never
+shows an unrelated random signal.
+
+**Bridge state repair (2026-07-12, third pass):** §3 selected both `resolved` and `verified` triples for valid
+fact writes, but only transitioned `resolved` to `written`. On the next incremental run, OLD `verified` Jira
+triples were incorrectly classified as fresh, so `_historical_mentions` subtracted precisely the existing signals
+the incoming web records needed to reach. FIXED: only `resolved` triples qualify a signal as incoming; every
+handled resolved **or verified** triple is transitioned to `written`. The correction was live-proven on the Arya
+workspace `jiffy dtf` scrape: **200** direct web→existing Jira `SHARED_ENTITY` edges were materialized. Also,
+non-node Lane-T/S mention types (status/datetime/money) now transition to terminal `dropped` in §2.ER rather than
+remaining `entities_extracted` forever and causing repeat incremental passes. A scrape source that has no
+canonical entity match stays unlinked by design — forced similarity is forbidden.
+
 ## 0x. USER AUTH + PER-WORKSPACE DATA ISOLATION (BUILT 2026-06-17)
 
 The app is now gated behind real user auth, and each workspace is its own isolated ArcadeDB
@@ -1941,6 +1999,57 @@ linkBranch/mergeBranch; `icons.js` +commit/pr/merge/build/external/plusbranch; `
 `dev-dlg*` (tokens only). Builds clean (24/24). **The full loop:** create branch → commits/PRs auto-track →
 Merge → Verifying → Sentry reads the merged commits → catches the bug → files it on the task. Knobs
 `ACT_GH_*`. Demo/degrade when GitHub isn't connected (mirrors the simulate seam) so it never hard-breaks.
+
+## 0aj. SCRAPE CORPUS — workspace-scoped history + safe cleanup (2026-07-12)
+
+Web-scrape evidence has two distinct lifetimes and they must never be confused:
+the process-global `_WEBSCRAPE` record is a **live-job tracker only** (current file,
+progress and logs); durable records are in the active workspace KG's
+`integration_raw`/`signal_clean`/graph tables. The Data > Scrapes endpoint now
+uses the live file only while its owner workspace has an active or incomplete-mapping run, then
+falls back to `_persisted_workspace_scrapes()` — reconstructed from that
+workspace's `signal_clean` provenance receipts. Consequently the Scrapes count
+and the `web_scrape` source facet agree after a restart or after another workspace
+has run a scrape. `webscrape_lookup` has the same workspace-scoped durable
+fallback, so chat can search completed scrape data after transient state is gone.
+
+`brain.purge_scrape` is the inverse write path for one `scrape_id`. It removes
+only that receipt's raw/clean records, triples, facts, graph edges, signal nodes,
+and scrape-only orphan entities; shared canonical entities/topics remain. Its CLI
+requires BOTH `BRAIN_DB` and `--target-db` to match explicitly — a destructive
+purge must never silently fall back to global `atmos_kg` when a signed-in user is
+viewing `ws_<workspace>_kg`. It also sweeps raw-only interrupted writes by their
+payload receipt, not merely raw ids reachable from `signal_clean`.
+
+## 0ak. SCRAPE → KG PRECISION FIREWALL (2026-07-12)
+
+Scraped pages now enter the KG as **body evidence only**. `ai_web_scraper.informative_page_text`
+removes metadata, page/site headings, navigation, headers/footers, UI and URLs before the extraction
+model sees a document; it never receives raw HTML or a `PAGE METADATA`/current-URL prompt. In
+`brain.ingest_scrape`, `normalized_text` is item `text` ONLY; the item title/site/domain live solely
+in `structured_fields` provenance. The scrape external id is `sha1(canonical-source-url + text)`:
+crawler pagination/tracking query parameters collapse, so the same item on `?page=2` cannot become
+a second signal. A query subject becomes an entity anchor only with a URL receipt (target host or
+explicit target-domain review URL), never just because a search phrase matches a page title.
+
+After embedding, `stage2_scrape_scope` admits a web record only when its body has enough information
+(≥5 words) and EmbeddingGemma relevance to the actual search query (default cosine ≥0.46), unless it
+has the URL-backed subject receipt. Non-matches remain safely stored in the scrape corpus with
+`scrape_scope_status='quarantined'`, but are excluded from route/extract/ER/KG writes. Text NER and
+ER share `entity_quality`: pronouns, customer/product/category names, broad concepts/attributes,
+source/publisher identities, and unanchored query subjects cannot materialize as semantic entities.
+ER resolves non-ID names with source-signal context cosine (default ≥0.58); an incompatible exact
+name produces a separate `::sense::` canonical entity rather than a silent merge.
+
+`stage3_kg` writes direct `SHARED_ENTITY` links only for discriminative canonical identities, checks
+the source-signal context again (default ≥0.52), caps fan-out at 24, and never makes a direct link
+between two extracted items from the same source page. Broad concepts can still inform topic discovery
+but do not create a visual/semantic hub. Rebuilt observed slice `ws20260711214100`: the former 210
+scraped records / 4,101 derived edges became **172** canonical captured records, **65 admitted** KG
+signals and **107 quarantined**; final web graph has 295 grounded MENTIONS, 40 topic edges, and only
+3 cross-document direct links (all through the specific `Transfer Express` identity). Generic terms
+and publisher labels (`customer(s)`, `quality`, `t-shirt`, `Trustpilot`, `Reddit`, `Smart Customer`,
+etc.) have zero web-scrape mention edges.
 
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
