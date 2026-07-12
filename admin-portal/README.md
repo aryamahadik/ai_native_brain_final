@@ -48,9 +48,11 @@ everywhere). Per-account overrides and global plan edits flow through the existi
    ```
 4. Open **http://localhost:5173**, sign in with your platform-admin account.
 
-> The portal shares the backend session cookie. If your backend isn't on `:8000`, set
-> `VITE_ADMIN_API` (e.g. `VITE_ADMIN_API=http://localhost:8000 npm run dev`). The dev port `:5173`
-> (and preview `:4173`) are already in the server's CORS allow-list.
+> In local development, `npm run dev` proxies `/api` to `http://127.0.0.1:8000` automatically —
+> no extra URL, CORS setting, or environment variable is required. Ensure the FastAPI backend is
+> running in the repository root (`python3 server.py`). For deployment, serve the portal and `/api`
+> behind the same HTTPS reverse proxy; use `VITE_ADMIN_API=https://api.example.com` only when a
+> separate API origin is intentional.
 
 ## Design
 

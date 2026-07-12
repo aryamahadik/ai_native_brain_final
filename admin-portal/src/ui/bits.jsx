@@ -24,7 +24,7 @@ export const PlanBadge = ({ plan }) => {
 }
 
 export const Spinner = ({ size = 16 }) => (
-  <></>
+  <span className="spinner" style={{ width: size, height: size }} aria-label="Loading" role="status" />
 )
 
 export const Avatar = ({ name, email, size = 30 }) => (
@@ -72,15 +72,18 @@ export function Kpi({ label, value, suffix, delta, sub, accent }) {
 
 // hand-rolled bar chart from a [{date,count}] series
 export function BarChart({ series, height = 130 }) {
-  const max = Math.max(1, ...series.map((s) => s.count))
+  const clean = Array.isArray(series) ? series : []
+  const max = Math.max(1, ...clean.map((s) => Number(s.count) || 0))
   return (
-    <div>
-      <div className="bars" >
-        {series.map((s, i) => (
-          <div key={i} className={`bar ${s.count === 0 ? 'muted' : ''}`}
-             title={`${s.date}: ${s.count}`} />
-        ))}
+    <div className="chart" style={{ '--chart-h': `${height}px` }}>
+      <div className="bars">
+        {clean.map((s, i) => {
+          const value = Number(s.count) || 0
+          return <div key={i} className={`bar ${value === 0 ? 'muted' : ''}`}
+             style={{ height: `${Math.max(value ? 7 : 2, (value / max) * 100)}%` }} title={`${s.date}: ${value}`} />
+        })}
       </div>
+      <div className="chart-axis"><span>{clean[0]?.date || '—'}</span><span>{clean.at(-1)?.date || 'Today'}</span></div>
     </div>
   )
 }
@@ -90,16 +93,16 @@ export function DistBar({ data, colors }) {
   const total = Object.values(data).reduce((a, b) => a + b, 0) || 1
   const entries = Object.entries(data).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])
   return (
-    <div>
-      <div >
+    <div className="distbar">
+      <div className="distbar__track" aria-label="Plan distribution">
         {entries.map(([k, v]) => (
-          <div key={k} title={`${k}: ${v}`}  />
+          <span key={k} title={`${k}: ${v}`} style={{ flexGrow: Number(v), background: colors?.[k] || 'var(--ink-4)' }} />
         ))}
       </div>
       <div className="legend" >
         {entries.map(([k, v]) => (
           <span className="lg" key={k}>
-            <span className="sw"  />
+            <span className="sw" style={{ background: colors?.[k] || 'var(--ink-4)' }} />
             {k} <b >{fmtInt(v)}</b>
           </span>
         ))}

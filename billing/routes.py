@@ -26,6 +26,33 @@ def _can_manage_billing(ctx):
         return False
 
 
+def _plan_account_for(ctx):
+    """Resolve the only account a caller may purchase/manage a plan for.
+
+    A verified corporate domain is one company account. We intentionally do not fall back to a
+    member's personal user id: that would let an employee create a parallel billable tenant outside
+    the company owner's controls.
+    """
+    state = auth_store.company_account_state(ctx["user_id"])
+    kind = state.get("kind")
+    if kind == "verification_required":
+        return None, None, _err(403, "Verify your work email before setting up your company plan.")
+    if kind == "company_member":
+        return None, None, _err(403, "Your company owner manages plans and seats. Join their workspace with an invite code.")
+    account_id = state.get("billing_owner_id") or ctx["user_id"]
+    workspace_id = ctx.get("workspace_id")
+    if not workspace_id:
+        # Before a first workspace exists, the prospective individual/company owner is the only
+        # principal who may select its plan. This is needed for the first secure setup step.
+        return account_id, state, None
+    workspace = auth_store.get_workspace_by_id(workspace_id)
+    if not workspace or workspace.get("owner_id") != ctx["user_id"] or account_id != ctx["user_id"]:
+        return None, None, _err(403, "Only the company or workspace owner can manage this plan.")
+    if not _can_manage_billing(ctx):
+        return None, None, _err(403, "You don't have permission to manage billing.")
+    return account_id, state, None
+
+
 def _is_production():
     # Fail closed: production if EITHER canonical env var says so (mirrors auth/email.py::_is_production
     # and security/db_creds.py). A cloud deploy that sets only ATMOS_ENV must be treated as production.
@@ -103,13 +130,21 @@ def select_plan(req: SelectPlanReq, ctx=Depends(deps.require_user)):
     # 'enterprise'). Real plan changes must come from a signature-verified Stripe webhook (Phase-3 swap).
     if not _mock_checkout_allowed():
         return _err(403, "Plan changes require a completed checkout.")
-    if not _can_manage_billing(ctx):
-        return _err(403, "You don't have permission to manage billing.")
     key = (req.plan or "").strip().lower()
     plan = plans.get(key)
     if plan is None or not plan.selectable:
         return _err(400, "That plan can't be selected.")
-    bstore.set_plan(ctx["user_id"], key, status="active")
+    account_id, state, denied = _plan_account_for(ctx)
+    if denied:
+        return denied
+    if state.get("kind") == "company_candidate":
+        # This is the company-establishment commit: work-email proof was completed earlier, but
+        # the global domain record is created only as this first selectable plan is purchased.
+        company = auth_store.claim_company_for_verified_user(ctx["user_id"])
+        if not company or company.get("owner_id") != ctx["user_id"]:
+            return _err(409, "Another verified colleague established this company first. Join their workspace with an invite code.")
+        account_id = ctx["user_id"]
+    bstore.set_plan(account_id, key, status="active")
     # lazy import avoids an auth.routes <-> billing.routes import cycle
     from auth.routes import _session_payload
     return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))

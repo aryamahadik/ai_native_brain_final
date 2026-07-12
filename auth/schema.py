@@ -13,11 +13,13 @@ TYPES = [
     "users",
     "sessions",
     "password_reset_tokens",
+    "email_verification_tokens",  # verified-work-email proof before the first corporate plan may establish a company
     "email_change_tokens",
     "oauth_states",          # transient Google-sign-in flow state (state_hash → verifier/nonce)
     "invitations",           # email team invitations (token_hash → workspace/role/seat_type)
     "workspaces",
     "workspace_members",
+    "companies",                # one verified company account per non-free email domain
     "user_presence",         # account-level status (online/away/dnd/invisible + custom text) + heartbeat
 ]
 
@@ -27,6 +29,7 @@ UNIQUE_KEYS = [
     ("users", "email"),
     ("sessions", "id"),                      # = sha256(session token)
     ("password_reset_tokens", "token_hash"),
+    ("email_verification_tokens", "token_hash"),
     ("email_change_tokens", "token_hash"),
     ("oauth_states", "state_hash"),          # = sha256(oauth state); single-use lookup key
     ("invitations", "id"),
@@ -35,6 +38,8 @@ UNIQUE_KEYS = [
     ("workspaces", "id"),
     ("workspaces", "slug"),
     ("workspaces", "invite_code"),
+    ("companies", "id"),
+    ("companies", "domain"),
     ("workspace_members", "member_id"),
     ("user_presence", "user_id"),            # one presence row per user (the upsert key)
 ]
@@ -43,8 +48,10 @@ UNIQUE_KEYS = [
 NONUNIQUE_KEYS = [
     ("sessions", "user_id"),
     ("password_reset_tokens", "user_id"),
+    ("email_verification_tokens", "user_id"),
     ("email_change_tokens", "user_id"),
     ("workspaces", "owner_id"),
+    ("companies", "owner_id"),
     ("workspace_members", "user_id"),
     ("workspace_members", "workspace_id"),
     ("invitations", "workspace_id"),

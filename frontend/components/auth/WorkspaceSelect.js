@@ -8,7 +8,9 @@ import './auth.css';
 // The workspace PICKER — shown after login and after deleting a workspace. The user opens one of their
 // existing workspaces, or clicks "Create or join" to reveal the Onboarding create/join form. Shares the
 // same cinematic-landscape shell as AuthFlow / Onboarding for one cohesive pre-app experience.
-export default function WorkspaceSelect({ user, workspaces = [], onEnter, onCreate, onLogout }) {
+export default function WorkspaceSelect({ user, workspaces = [], onEnter, onCreate, onLogout, canCreate = true, company = null }) {
+  const joinOnly = !canCreate && company?.kind === 'company_member';
+  const actionLabel = joinOnly ? 'Join another workspace' : 'Create or join a workspace';
   return (
     <div className="auth-wrap">
       {/* ── LEFT: landscape brand panel ── */}
@@ -61,11 +63,11 @@ export default function WorkspaceSelect({ user, workspaces = [], onEnter, onCrea
           </div>
 
           <Button
-            variant="default" size="lg" pill icon="plus"
+            variant="default" size="lg" pill icon={joinOnly ? 'arrowR' : 'plus'}
             style={{ width: '100%', justifyContent: 'center' }}
             onClick={onCreate}
           >
-            Create or join a workspace
+            {actionLabel}
           </Button>
 
           <div className="auth-alt">

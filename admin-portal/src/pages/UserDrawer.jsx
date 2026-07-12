@@ -15,24 +15,23 @@ const TABS = [
   { key: 'notes', label: 'Notes' },
 ]
 
-export default function UserDrawer({ id, can, toast, onClose, onChanged }) {
+export default function UserDrawer({ id, can, toast, onClose, onChanged, onOpenUser, fullPage = false, onBack, backLabel = 'Usage & quotas' }) {
   const [d, setD] = useState(null)
   const [tab, setTab] = useState('profile')
   const [modal, setModal] = useState(null) // {type, ...}
 
-  const load = () => api.user(id).then(setD).catch((e) => { toast.error(e); onClose() })
-  useEffect(() => { load() }, [id])
+  const dismiss = onBack || onClose
+  const load = () => api.user(id).then(setD).catch((e) => { toast.error(e); dismiss?.() })
+  useEffect(() => { load(); setTab('profile'); setModal(null) }, [id])
 
   const apply = (fresh) => { setD(fresh); onChanged?.() }
   const u = d?.user
+  // Keep the Company tab in the same stable place for every account. An individual account gets
+  // an honest empty state instead of a mysteriously missing tab; a real company gets its roster.
+  const tabs = [...TABS, { key: 'company', label: 'Company' }]
 
-  return (
-    <Drawer onClose={onClose}
-      sub={d ? `User · ${d.user.id.slice(0, 10)}` : 'User'}
-      title={d ? (u.name || u.email) : 'Loading…'}
-      badge={d && <StatusBadge status={u.status} />}>
-      {!d ? <Loading rows={6} /> : (
-        <>
+  const detailContent = !d ? <Loading rows={6} /> : (
+    <>
           {/* identity strip */}
           <div className="row gap20 wrap" >
             <div className="av" >{initials(u.name, u.email)}</div>
@@ -49,7 +48,7 @@ export default function UserDrawer({ id, can, toast, onClose, onChanged }) {
 
           {/* tabs */}
           <div className="tabs" >
-            {TABS.map((t) => (
+            {tabs.map((t) => (
               <button key={t.key} className={`tab ${tab === t.key ? 'on' : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>
             ))}
           </div>
@@ -59,16 +58,68 @@ export default function UserDrawer({ id, can, toast, onClose, onChanged }) {
           {tab === 'limits' && <LimitsTab d={d} can={can} setModal={setModal} />}
           {tab === 'security' && <SecurityTab d={d} can={can} setModal={setModal} toast={toast} reload={load} />}
           {tab === 'notes' && <NotesTab d={d} can={can} apply={apply} toast={toast} id={id} />}
+          {tab === 'company' && <CompanyTab company={d.user.company} user={d.user} onOpenUser={onOpenUser} />}
 
           {modal && (
             <ActionModal m={modal} d={d} id={id} toast={toast} apply={apply}
-              onChanged={onChanged} closeDrawer={onClose}
+              onChanged={onChanged} closeDrawer={dismiss}
               onClose={() => setModal(null)} />
           )}
-        </>
-      )}
-    </Drawer>
+    </>
   )
+
+  if (fullPage) return (
+    <section className="detail-page" aria-label="Account detail">
+      <div className="detail-page__head">
+        <button type="button" className="detail-back" onClick={dismiss}><Icon name="chevRight" size={15} /><span>Back to {backLabel}</span></button>
+        <div className="detail-page__title"><span className="eyebrow">Account record</span><h1>{d ? (u.name || u.email) : 'Loading account…'}</h1>{d && <span className="row gap8"><StatusBadge status={u.status} /><span className="muted mono">{u.id.slice(0, 10)}</span></span>}</div>
+      </div>
+      <div className="detail-page__body">{detailContent}</div>
+    </section>
+  )
+
+  return <Drawer onClose={onClose}
+    sub={d ? `User · ${d.user.id.slice(0, 10)}` : 'User'}
+    title={d ? (u.name || u.email) : 'Loading…'}
+    badge={d && <StatusBadge status={u.status} />}>{detailContent}</Drawer>
+}
+
+function CompanyTab({ company, user, onOpenUser }) {
+  const [memberQuery, setMemberQuery] = useState('')
+  if (!company) {
+    const pending = user.account_kind === 'company_candidate'
+    const verificationNeeded = user.account_kind === 'verification_required'
+    const title = verificationNeeded ? 'Work email verification required' : pending ? 'Company plan required' : 'Individual account'
+    const detail = verificationNeeded
+      ? 'This work mailbox must be verified before its first plan can establish a company account.'
+      : pending
+        ? 'This verified work email remains individual until it completes the first plan purchase for its domain.'
+        : 'This is an individual account. It has no company domain, owner, or domain-member roster.'
+    return <div className="stack"><div className="alert alert--accent"><Icon name="building" className="a-ico" /><div><b>{title}</b><div className="muted">{detail}</div></div></div><Empty icon="building" title="No company members to show">A company roster appears here only after a verified non-admin work-domain account completes its first plan purchase.</Empty></div>
+  }
+  const members = company.members || []
+  const query = memberQuery.trim().toLowerCase()
+  const visibleMembers = !query ? members : members.filter((member) => [
+    member.name, member.email, member.relationship, ...(member.workspace_roles || []),
+  ].some((value) => String(value || '').toLowerCase().includes(query)))
+  const owner = members.find((member) => member.relationship === 'owner')
+  return <div className="stack">
+    <div className="alert alert--accent"><Icon name="building" className="a-ico" /><div><b>{company.display_name}</b> is represented by <span className="mono">@{company.domain}</span>. Domain matching never grants product access; only seats shown below have joined a company workspace.</div></div>
+    <div className="statrow">
+      <div className="st"><div className="l">Domain accounts</div><div className="v">{fmtInt(company.registered_accounts || 0)}</div></div>
+      <div className="st"><div className="l">Verified</div><div className="v">{fmtInt(company.verified_accounts || 0)}</div></div>
+      <div className="st"><div className="l">Active seats</div><div className="v">{fmtInt(company.active_seats || 0)}</div></div>
+    </div>
+    <div>
+      <div className="lbl">Company owner</div>
+      <div className="card card-pad">{owner ? <div className="cell-id"><div className="av">{initials(owner.name, owner.email)}</div><div className="who"><b>{owner.name}</b><span>{owner.email}</span></div><Badge tone="accent" icon="building">Owner</Badge></div> : <div className="muted">Owner record is unavailable.</div>}</div>
+    </div>
+    <div>
+      <div className="company-members__head"><span className="lbl">Same-domain accounts · {fmtInt(members.length)}</span><span className="muted mono">{fmtInt(visibleMembers.length)} shown</span></div>
+      <div className="searchbox company-members__search"><Icon name="search" size={15} /><input className="input" value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} placeholder="Search name, email, seat, or role…" aria-label="Search company members" /></div>
+      <div className="card asset-list">{visibleMembers.length ? visibleMembers.map((member) => <button type="button" className="company-member-row" key={member.id} onClick={() => onOpenUser?.(member.id)}><span className="cell-id"><span className="av">{initials(member.name, member.email)}</span><span className="who"><b>{member.name}</b><span>{member.email}</span></span></span><span className="row gap6 wrap"><Badge tone={member.relationship === 'owner' ? 'accent' : member.relationship === 'seat' ? 'ok' : 'warn'}>{member.relationship === 'owner' ? 'Owner' : member.relationship === 'seat' ? 'Seat' : 'Not joined'}</Badge>{member.email_verified ? <Badge tone="ok">Verified</Badge> : <Badge tone="warn">Unverified</Badge>}{member.workspace_roles?.map((role) => <Badge key={role}>{role}</Badge>)}<Icon name="chevRight" size={15} /></span></button>) : <div className="company-members__empty">No same-domain account matches “{memberQuery}”.</div>}</div>
+    </div>
+  </div>
 }
 
 /* ───────────────────────── tabs ───────────────────────── */
@@ -90,6 +141,8 @@ function ProfileTab({ d, can, setModal }) {
         ['Name', u.name || '—'],
         ['Sign-in', titleCase(u.auth_provider) + (u.has_password ? '' : ' (no password)')],
         ['Status', <StatusBadge status={u.status} />],
+        ['Account', u.account_kind === 'verification_required' ? <span className="row gap8"><Badge tone="warn">Verification required</Badge><span className="mono">@{u.company?.domain || u.email.split('@')[1]}</span></span> : u.company ? <span className="row gap8"><Badge tone="accent" icon="building">{u.account_kind === 'company_owner' ? 'Company owner' : 'Company member'}</Badge><span className="mono">@{u.company.domain}</span></span> : <Badge>Individual</Badge>],
+        ...(u.account_kind === 'verification_required' ? [['Billing', 'Blocked until the work mailbox is verified']] : u.company && u.account_kind !== 'company_owner' ? [['Billing', 'Managed by the company owner']] : []),
         ...(u.status_reason ? [['Status reason', u.status_reason]] : []),
         ['Joined', fmtDate(u.created_at, true)],
         ['Last active', u.last_login_at ? `${fmtDate(u.last_login_at, true)} · ${timeAgo(u.last_login_at)}` : 'Never'],
@@ -145,8 +198,12 @@ function ProfileTab({ d, can, setModal }) {
 function MoneyTab({ d, can, setModal }) {
   const s = d.subscription
   const disc = d.overrides?.discount
+  const verificationRequired = d.user.account_kind === 'verification_required'
+  const isCompanySeat = !verificationRequired && !!d.user.company && d.user.company.owner_id !== d.user.id
   return (
     <div className="stack">
+      {verificationRequired && <div className="alert alert--warn"><Icon name="mail" className="a-ico" /><div>This work mailbox is not verified. It cannot establish, join, or manage the company account until verification completes.</div></div>}
+      {isCompanySeat && <div className="alert alert--accent"><Icon name="building" className="a-ico" /><div>This user is a seat in <b>@{d.user.company?.domain}</b>. Billing, credits, discounts, limits, and features are managed on the verified company owner account.</div></div>}
       <KV rows={[
         ['Plan', <span className="row between"><PlanBadge plan={s.plan} />{s.plan_name && <span className="muted">{s.plan_name}</span>}</span>],
         ['Subscription', s.status ? <Badge tone={s.status === 'active' ? 'ok' : 'warn'}>{s.status}</Badge> : '—'],
@@ -162,15 +219,15 @@ function MoneyTab({ d, can, setModal }) {
             <b>{disc.label || `${disc.value}${disc.type === 'percent' ? '%' : '$'} off`}</b>
             <div className="muted" >{disc.duration === 'months' ? `${disc.months} months` : titleCase(disc.duration)}{disc.reason ? ` · ${disc.reason}` : ''}</div>
           </div>
-          {can('manage_discounts') && <button className="btn btn--sm" onClick={() => setModal({ type: 'clear_discount' })}>Remove</button>}
+          {!isCompanySeat && !verificationRequired && can('manage_discounts') && <button className="btn btn--sm" onClick={() => setModal({ type: 'clear_discount' })}>Remove</button>}
         </div>
       )}
 
-      <div className="actiongrid">
+      {!isCompanySeat && !verificationRequired && <div className="actiongrid">
         {can('manage_plans') && <ActionTile icon="layers" title="Change plan" sub="Assign or switch tier" onClick={() => setModal({ type: 'plan' })} />}
         {can('manage_discounts') && <ActionTile icon="gift" title={disc ? 'Update discount' : 'Grant discount'} sub="% or fixed amount off" onClick={() => setModal({ type: 'discount' })} />}
         {can('manage_discounts') && <ActionTile icon="dollar" title="Grant credit" sub="Add account credit" onClick={() => setModal({ type: 'credit' })} />}
-      </div>
+      </div>}
 
       {d.credit_history?.length > 0 && (
         <div>
@@ -199,6 +256,8 @@ function LimitsTab({ d, can, setModal }) {
     { key: 'signals_per_day', label: 'Signals / day', usage: usage.signals_today },
   ]
   const feats = d.plan ? { scraping: d.plan.scraping, custom_integrations: d.plan.custom_integrations, sso: d.plan.sso } : null
+  const verificationRequired = d.user.account_kind === 'verification_required'
+  const isCompanySeat = !verificationRequired && !!d.user.company && d.user.company.owner_id !== d.user.id
   return (
     <div className="stack">
       {!d.plan ? (
@@ -223,8 +282,8 @@ function LimitsTab({ d, can, setModal }) {
       )}
 
       <div className="actiongrid">
-        {can('manage_limits') && d.plan && <ActionTile icon="gauge" title="Override limits" sub="Raise or lower this account's caps" onClick={() => setModal({ type: 'limits' })} />}
-        {can('manage_limits') && <ActionTile icon="bolt" title="Override features" sub="Scraping · integrations · SSO" onClick={() => setModal({ type: 'features' })} />}
+        {!isCompanySeat && !verificationRequired && can('manage_limits') && d.plan && <ActionTile icon="gauge" title="Override limits" sub="Raise or lower this account's caps" onClick={() => setModal({ type: 'limits' })} />}
+        {!isCompanySeat && !verificationRequired && can('manage_limits') && <ActionTile icon="bolt" title="Override features" sub="Scraping · integrations · SSO" onClick={() => setModal({ type: 'features' })} />}
       </div>
 
       {feats && (

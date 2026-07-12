@@ -5,19 +5,24 @@ import { initials } from '../lib/format.js'
 import { useToast } from '../ui/Toast.jsx'
 import { Select } from '../ui/Select.jsx'
 import Overview from '../pages/Overview.jsx'
-import Users from '../pages/Users.jsx'
 import Workspaces from '../pages/Workspaces.jsx'
 import Plans from '../pages/Plans.jsx'
 import Access from '../pages/Access.jsx'
 import Audit from '../pages/Audit.jsx'
 import Announcements from '../pages/Announcements.jsx'
 import Settings from '../pages/Settings.jsx'
+import System from '../pages/System.jsx'
+import Usage from '../pages/Usage.jsx'
+import Integrations from '../pages/Integrations.jsx'
+import UserDetail from '../pages/UserDetail.jsx'
 
 const NAV = [
   { group: 'Operate', items: [
     { key: 'overview', label: 'Overview', icon: 'grid', perm: 'view_analytics' },
-    { key: 'users', label: 'Users', icon: 'users', perm: 'view_users' },
     { key: 'workspaces', label: 'Workspaces', icon: 'building', perm: 'view_users' },
+    { key: 'usage', label: 'Usage & quotas', icon: 'gauge', perm: 'view_analytics' },
+    { key: 'integrations', label: 'Integration health', icon: 'plug', perm: 'view_analytics' },
+    { key: 'system', label: 'System health', icon: 'gauge', perm: 'view_analytics' },
   ] },
   { group: 'Monetize', items: [
     { key: 'plans', label: 'Plans & catalog', icon: 'layers', perm: 'view_billing' },
@@ -30,12 +35,14 @@ const NAV = [
   ] },
 ]
 
-const PAGES = { overview: Overview, users: Users, workspaces: Workspaces, plans: Plans, access: Access, audit: Audit, announce: Announcements, settings: Settings }
-const TITLES = { overview: 'Overview', users: 'Users', workspaces: 'Workspaces', plans: 'Plans & catalog', access: 'Admins & roles', audit: 'Audit log', announce: 'Announcements', settings: 'Settings' }
+const PAGES = { overview: Overview, workspaces: Workspaces, usage: Usage, integrations: Integrations, system: System, plans: Plans, access: Access, audit: Audit, announce: Announcements, settings: Settings }
+const TITLES = { overview: 'Overview', workspaces: 'Workspaces', usage: 'Usage & quotas', 'user-detail': 'Account', integrations: 'Integration health', system: 'System health', plans: 'Plans & catalog', access: 'Admins & roles', audit: 'Audit log', announce: 'Announcements', settings: 'Settings' }
 
 export default function Shell({ admin, meta, onReload }) {
   const toast = useToast()
   const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') || 'light')
+  const [command, setCommand] = useState('')
+  const [commandOpen, setCommandOpen] = useState(false)
   const can = useMemo(() => (p) => !p || admin.permissions.includes(p) || admin.admin_role === 'super_admin', [admin])
   const visibleNav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => can(i.perm)) })).filter((g) => g.items.length)
   const firstKey = visibleNav[0]?.items[0]?.key || 'settings'
@@ -44,6 +51,8 @@ export default function Shell({ admin, meta, onReload }) {
     const h = (location.hash || '').replace('#', '')
     return PAGES[h] && can(NAV.flatMap((g) => g.items).find((i) => i.key === h)?.perm) ? h : firstKey
   })
+  const [accountRoute, setAccountRoute] = useState(null) // { id, origin }
+  const [accountTrail, setAccountTrail] = useState([])
 
   useEffect(() => { location.hash = section }, [section])
 
@@ -59,7 +68,56 @@ export default function Shell({ admin, meta, onReload }) {
     location.reload()
   }
 
-  const Page = PAGES[section] || Overview
+  const openAccount = (id) => {
+    if (!id) return
+    if (section === 'user-detail' && accountRoute?.id && accountRoute.id !== id) {
+      setAccountTrail((trail) => [...trail, accountRoute])
+    } else if (section !== 'user-detail') {
+      setAccountTrail([])
+      setAccountRoute({ id, origin: section })
+    }
+    setSection('user-detail')
+  }
+
+  const goBackAccount = () => {
+    if (accountTrail.length) {
+      const previous = accountTrail[accountTrail.length - 1]
+      setAccountTrail((trail) => trail.slice(0, -1))
+      setAccountRoute(previous)
+      return
+    }
+    const origin = accountRoute?.origin
+    setAccountRoute(null)
+    setSection(PAGES[origin] ? origin : 'usage')
+  }
+
+  const navigate = (next, payload) => {
+    if (next === 'user-detail') { openAccount(payload?.id || payload); return }
+    setSection(next)
+  }
+
+  const Page = section === 'user-detail' ? UserDetail : (PAGES[section] || Overview)
+  const commandMatches = visibleNav.flatMap((group) => group.items.map((item) => ({ ...item, group: group.group })))
+    .filter((item) => !command.trim() || `${item.label} ${item.group}`.toLowerCase().includes(command.trim().toLowerCase()))
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandOpen(true)
+        requestAnimationFrame(() => document.querySelector('[data-admin-command]')?.focus())
+      }
+      if (event.key === 'Escape') setCommandOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const chooseCommand = (key) => {
+    navigate(key)
+    setCommand('')
+    setCommandOpen(false)
+  }
 
   return (
     <div className="shell">
@@ -74,7 +132,7 @@ export default function Shell({ admin, meta, onReload }) {
               <h6>{g.group}</h6>
               {g.items.map((it) => (
                 <button key={it.key} className={`nav-item ${section === it.key ? 'active' : ''}`}
-                  onClick={() => setSection(it.key)}>
+                  onClick={() => navigate(it.key)}>
                   <Icon name={it.icon} size={17} />{it.label}
                 </button>
               ))}
@@ -100,7 +158,21 @@ export default function Shell({ admin, meta, onReload }) {
             <span className="sep">/</span>
             <span className="cur">{TITLES[section]}</span>
           </div>
-          <span className="badge badge--accent" title="Your admin role">
+          <div className="command-wrap">
+            <Icon name="search" size={14} />
+            <input data-admin-command value={command} onFocus={() => setCommandOpen(true)}
+              onChange={(event) => { setCommand(event.target.value); setCommandOpen(true) }}
+              onKeyDown={(event) => { if (event.key === 'Enter' && commandMatches[0]) chooseCommand(commandMatches[0].key) }}
+              placeholder="Jump to…" aria-label="Jump to an admin section" />
+            <kbd>⌘K</kbd>
+            {commandOpen && <div className="command-menu">
+              <div className="command-label">Navigate control center</div>
+              {commandMatches.length ? commandMatches.map((item) => <button key={item.key} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseCommand(item.key)}>
+                <Icon name={item.icon} size={15} /><span className="grow">{item.label}</span><small>{item.group}</small>
+              </button>) : <div className="command-empty">No matching section</div>}
+            </div>}
+          </div>
+          <span className="badge badge--accent top-role" title="Your admin role">
             <Icon name="shield" size={11} />{(meta.roles.find((r) => r.key === admin.admin_role) || {}).label || admin.admin_role}
           </span>
           <button className="iconbtn" onClick={toggleTheme} title="Toggle theme">
@@ -108,7 +180,9 @@ export default function Shell({ admin, meta, onReload }) {
           </button>
         </header>
         <main className="content">
-          <Page admin={admin} meta={meta} can={can} toast={toast} onReload={onReload} />
+          <Page admin={admin} meta={meta} can={can} toast={toast} onReload={onReload} onNavigate={navigate}
+            userId={accountRoute?.id} onBack={goBackAccount}
+            backLabel={accountTrail.length ? 'previous account' : (TITLES[accountRoute?.origin] || 'Usage & quotas')} />
         </main>
       </div>
     </div>

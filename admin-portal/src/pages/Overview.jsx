@@ -4,13 +4,17 @@ import { Icon } from '../lib/icons.jsx'
 import { fmtInt, fmtDollars, timeAgo, PLAN_COLORS, titleCase } from '../lib/format.js'
 import { Kpi, BarChart, DistBar, Loading, Empty } from '../ui/bits.jsx'
 
-export default function Overview({ toast, can }) {
+export default function Overview({ toast, can, onNavigate }) {
   const [data, setData] = useState(null)
   const [audit, setAudit] = useState(null)
+  const [operations, setOperations] = useState(null)
+  const [usage, setUsage] = useState(null)
   const [err, setErr] = useState(null)
 
   useEffect(() => {
     api.overview().then(setData).catch((e) => { setErr(e.message); toast.error(e) })
+    api.operations().then(setOperations).catch(() => {})
+    api.usage({ page: 1, page_size: 1 }).then(setUsage).catch(() => {})
     if (can('view_audit')) api.audit({ limit: 8 }).then((r) => setAudit(r.events)).catch(() => {})
   }, [])
 
@@ -27,7 +31,7 @@ export default function Overview({ toast, can }) {
             <h1>Control center</h1>
             <p>A live read of every account, plan, and dollar across the platform.</p>
           </div>
-          <button className="btn btn--sm" onClick={() => { setData(null); setErr(null); api.overview().then(setData).catch((e) => { setErr(e.message); toast.error(e) }) }}>
+          <button className="btn btn--sm" onClick={() => { setData(null); setErr(null); api.overview().then(setData).catch((e) => { setErr(e.message); toast.error(e) }); api.operations().then(setOperations).catch(() => {}); api.usage({ page: 1, page_size: 1 }).then(setUsage).catch(() => {}) }}>
             <Icon name="refresh" size={14} /> Refresh
           </button>
         </div>
@@ -39,6 +43,25 @@ export default function Overview({ toast, can }) {
         <Kpi label="Est. MRR" value={fmtDollars(data.mrr)} accent sub={`${fmtDollars(data.arr)} ARR`} />
         <Kpi label="Paying accounts" value={fmtInt(t.paying_accounts)} sub={`${fmtInt(t.workspaces)} workspaces`} />
         <Kpi label="Needs attention" value={fmtInt(t.suspended + t.banned)} sub={`${fmtInt(t.suspended)} suspended · ${fmtInt(t.banned)} banned`} />
+      </div>
+
+      {operations && (
+        <div className={`ops-strip ${operations.status === 'healthy' ? 'is-healthy' : 'is-degraded'}`}>
+          <div className="ops-state"><span className="ops-dot" /><div><b>{operations.status === 'healthy' ? 'All control-plane systems operational' : 'A control-plane dependency needs attention'}</b><small>Last checked just now · no tenant data or credentials are exposed here</small></div></div>
+          <div className="ops-summary"><span>AI Brain <b>{operations.brain?.status || '—'}</b></span><span>Disk <b>{operations.runtime?.disk_used_percent ?? '—'}{operations.runtime?.disk_used_percent != null ? '%' : ''}</b></span><span>Load <b>{operations.runtime?.load_1m ?? '—'}</b></span></div>
+        </div>
+      )}
+
+      <div className="control-grid">
+        <button className="control-card" onClick={() => onNavigate?.('usage')}>
+          <span className="control-icon"><Icon name="gauge" size={17} /></span><span className="grow"><b>Capacity watch</b><small>{usage ? `${fmtInt(usage.summary?.near_limit || 0)} near limit · ${fmtInt(usage.summary?.blocked || 0)} at limit` : 'Loading account quota pressure…'}</small></span><Icon name="chevRight" size={16} />
+        </button>
+        <button className="control-card" onClick={() => onNavigate?.('usage')}>
+          <span className="control-icon"><Icon name="users" size={17} /></span><span className="grow"><b>Account operations</b><small>{fmtInt(t.suspended + t.banned)} accounts need a status review</small></span><Icon name="chevRight" size={16} />
+        </button>
+        <button className="control-card" onClick={() => onNavigate?.('system')}>
+          <span className="control-icon"><Icon name="gauge" size={17} /></span><span className="grow"><b>System operations</b><small>{operations?.brain?.status === 'running' ? `AI Brain is running ${operations.brain.stage ? `· ${operations.brain.stage}` : ''}` : 'Review dependencies and maintenance controls'}</small></span><Icon name="chevRight" size={16} />
+        </button>
       </div>
 
       <div className="grid-2" >

@@ -698,8 +698,8 @@ _cors_default = (
     "http://localhost:3007,http://127.0.0.1:3007,"
     "http://localhost:3000,http://localhost:3001,"
     "http://localhost:3011,http://127.0.0.1:3011,"
-    "http://localhost:5173,http://127.0.0.1:5173,"
-    "http://localhost:4173,http://127.0.0.1:4173"
+    "http://localhost:5173,http://127.0.0.1:5173,http://[::1]:5173,"
+    "http://localhost:4173,http://127.0.0.1:4173,http://[::1]:4173"
 )
 _cors_origins = [o.strip() for o in os.environ.get("ATMOS_CORS_ORIGINS", _cors_default).split(",") if o.strip()]
 if "*" in _cors_origins:
@@ -2921,6 +2921,16 @@ def _connections_auth():
                 except Exception:
                     ac = {}
             ac = ac if isinstance(ac, dict) else {}
+            # Connection credentials are encrypted at rest.  This helper deliberately extracts
+            # only non-secret URL context, but those values may still be encrypted by the same
+            # blanket credential envelope on legacy rows, so decrypt in process before selecting
+            # the allowlisted fields.  Decrypt is a safe no-op for legacy plaintext.
+            try:
+                from security import secretbox as _secretbox
+                ac = {k: (_secretbox.decrypt(v) if isinstance(v, str) and not str(k).startswith("_") else v)
+                      for k, v in ac.items()}
+            except Exception:
+                pass
             out[r.get("integration_slug")] = {k: ac.get(k) for k in ("subdomain", "cloud_id", "cloud_domain", "workspace") if ac.get(k)}
     except Exception as e:
         print("connections auth fetch failed:", e)

@@ -31,6 +31,7 @@ import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
 import Onboarding from '@/components/auth/Onboarding';
 import ProfileSetup from '@/components/auth/ProfileSetup';
+import DomainVerification from '@/components/auth/DomainVerification';
 import PlanSelection from '@/components/billing/PlanSelection';
 import WorkspaceSelect from '@/components/auth/WorkspaceSelect';
 import AccountModal from '@/components/auth/AccountModal';
@@ -81,7 +82,7 @@ export default function App() {
   const [pendingInvite, setPendingInvite] = useState(null);  // an ?invite_token= to accept once signed in
   const [skipPlanForJoin, setSkipPlanForJoin] = useState(false);  // chose "join a team" → skip the plan picker
 
-  // Bootstrap: confirm any email-change link, capture an invite token, then load the session.
+  // Bootstrap: consume one-time email proofs first, capture an invite token, then load the session.
   useEffect(() => {
     (async () => {
       try {
@@ -90,6 +91,12 @@ export default function App() {
         if (ect) {
           try { await authApi.confirmEmailChange(ect); } catch { /* show via toast later */ }
           try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+        }
+        const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+        const vet = hashParams.get('verify_email_token');
+        if (vet) {
+          try { await authApi.verifyEmail(vet); } catch { /* an expired token is handled by the resend screen */ }
+          try { window.history.replaceState({}, '', window.location.pathname + window.location.search); } catch { /* ignore */ }
         }
         const inv = params.get('invite_token');
         if (inv) {
@@ -331,7 +338,7 @@ export default function App() {
   // Creating a workspace requires the account's OWN plan (billing off / bypass / a chosen plan).
   // A member with no plan can JOIN but never CREATE — so the create card is hidden for them.
   const bill = session?.billing || {};
-  const canCreateWorkspace = !bill.enabled || !!bill.bypass || !!bill.plan;
+  const canCreateWorkspace = !bill.enabled || !!bill.bypass || !!bill.can_create_workspace;
 
   // Never sit on a section the caller can't access (stale deep-link / localStorage / a just-revoked
   // permission) — bounce to the first section they CAN see (Dashboard preferred, Settings as the last
@@ -634,6 +641,7 @@ export default function App() {
         onSubmit={onWorkspaceSubmit}
         submitError={onbError}
         canCreate={canCreateWorkspace}
+        company={session?.billing?.company}
         canCancel
         onCancel={() => setShowAddWorkspace(false)}
       />
@@ -646,13 +654,16 @@ export default function App() {
     gate = <VernaisLoader kind="boot" />;
   } else if (!session || !session.user) {
     gate = <AuthFlow onAuthed={onAuthed} />;
+  } else if (session.billing?.company?.requires_email_verification && !pendingInvite) {
+    gate = <DomainVerification user={session.user} onVerified={applyPayload} onLogout={onLogout} />;
   } else if (session.billing?.enabled && session.billing?.needs_plan && !pendingInvite) {
     // No plan yet → EITHER pick a plan (to create a workspace) OR join an existing one with a code.
     // The join path is invite-code ONLY (canCreate=false) — you can NEVER create a workspace without
     // a plan, so there's no "create without paying" escape.
     gate = skipPlanForJoin ? (
       <Onboarding user={session.user} canCreate={false} onSubmit={onWorkspaceSubmit}
-                  submitError={onbError} onBackToPlans={() => setSkipPlanForJoin(false)} onLogout={onLogout} />
+                  submitError={onbError} company={session?.billing?.company}
+                  onBackToPlans={() => setSkipPlanForJoin(false)} onLogout={onLogout} />
     ) : (
       <PlanSelection user={session.user} onSelected={applyPayload} onLogout={onLogout}
                      onJoinInstead={() => setSkipPlanForJoin(true)} />
@@ -673,6 +684,7 @@ export default function App() {
         onSubmit={onWorkspaceSubmit}
         submitError={onbError}
         canCreate={canCreateWorkspace}
+        company={session?.billing?.company}
         canCancel={workspaces.length > 0}
         onCancel={() => setCreating(false)}
         onLogout={onLogout}
@@ -684,6 +696,8 @@ export default function App() {
         onEnter={onEnterWorkspace}
         onCreate={() => setCreating(true)}
         onLogout={onLogout}
+        canCreate={canCreateWorkspace}
+        company={session?.billing?.company}
       />
     );
   } else {

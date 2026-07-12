@@ -1200,7 +1200,7 @@ surgical `server.py` wiring + a NEW frontend auth/onboarding/switcher layer. Flo
 **Auth (secure, end-to-end).** Endpoints `/api/auth/{signup,login,logout,me,forgot,reset,
 change-password,request-email-change,confirm-email-change}` (`auth/routes.py`). **Argon2id**
 passwords (`argon2-cffi`); sessions = an opaque `secrets.token_urlsafe(32)` in an **HttpOnly +
-SameSite=Lax** cookie (`atmos_session`), DB stores only `sha256(token)` (`sessions.id`) → XSS-safe
+SameSite=Strict** cookie (`atmos_session`), DB stores only `sha256(token)` (`sessions.id`) → XSS-safe
 + instantly revocable. Reset/email-change = single-use, time-boxed (1h), **hashed-at-rest** tokens;
 generic **no-enumeration** responses on login/forgot (+ a `dummy_verify` argon2 timing equalizer on
 the user-not-found login path); ALL sessions revoked on password reset/change. Email delivery is a
@@ -1262,6 +1262,15 @@ onboarding→create "Jiffy Shirts" (slug jiffy_shirts, tag created)→app; fresh
 chat+KG, integrations shared; join-by-invite→tag joined; change-pw revokes+rotates; change-email
 two-step confirm. Knobs: `AUTH_SESSION_TTL`/`AUTH_RESET_TTL`/`AUTH_COOKIE_SECURE`/`AUTH_RL_*`/
 `ARCADEDB_AUTH_DATABASE`/`AUTH_APP_URL`/`SMTP_*`.
+
+**Local auth transport (2026-07-12).** Secure cookies remain the default for every production
+host. `auth/security.py::cookie_secure_for_request()` makes the narrowly-scoped local exception
+only for a literal `http://localhost`, `http://127.0.0.1`, or `http://[::1]` request, so the local
+Vite apps can retain a session; it never trusts forwarded host/scheme headers and never weakens a
+non-loopback deployment. Login, logout, password rotation, Google state/session, session revoke,
+account delete, and admin impersonation all use the same request-aware cookie policy, so Set-Cookie
+and deletion attributes stay matched. `AUTH_COOKIE_SECURE=0` remains an explicit override only for
+unusual local test rigs.
 
 **Security-hardened (5-agent adversarial review).** Isolation has NO per-row scoping — it's PURELY
 the workspace-DB contextvar, so two properties are load-bearing and now enforced: (1) every
@@ -1470,6 +1479,36 @@ parameterized) — the per-workspace contextvar isolation does NOT apply to admi
   override max_seats 50→999→50; plan_for None for plan-less users; payload intact).
 - **Audit:** `admin/audit.py` → append-only `admin_audit`; every mutation records actor+role, target,
   before/after diff, reason, IP/UA. Read newest-first, filterable, day-grouped, with a diff drawer.
+
+**Standalone portal completion (2026-07-12).** The customer workspace UI intentionally contains no
+admin route or special navigation: the privileged UI lives **only** in `admin-portal/`. Its System
+Health view reads the secret-safe, RBAC-gated `GET /api/admin/operations`; workspace support detail
+is restricted to owner/member/integration metadata (never database handles, raw source data, or
+credentials). `admin/bootstrap_admin.py` is the operator-only, idempotent super-admin recovery
+tool: it accepts the password through a no-echo stdin prompt, rotates an existing password, revokes
+old sessions, verifies the email, and never prints a credential. For local portal testing, one
+`cd admin-portal && npm run dev` launches `http://localhost:5173`; Vite same-origin-proxies `/api`
+to the loopback FastAPI server (`127.0.0.1:8000`) so no CORS/API URL setup is needed and the
+post-login `/api/admin/me` gate works. Production should serve the portal and `/api` behind one TLS
+reverse proxy; keep the default `AUTH_COOKIE_SECURE=1`.
+
+**Operations + capacity surfaces (2026-07-12).** `GET /api/admin/usage` (requires
+`view_analytics`) is an aggregate-only account quota report backed by the real `usage_events`,
+subscriptions, effective plan/limit overrides, workspace memberships, and account ownership. It
+reports signal/scrape use, seats/workspaces vs. effective caps, and a deterministic
+healthy/near-limit/at-limit state; it never scans or returns customer source data. The **Usage &
+quotas** portal page is the operational UI for it and opens the existing audited User 360 only for
+admins that have the appropriate user permission. Workspace 360 additionally provides aggregate
+signals/KG-nodes/KG-edges/topics and its latest Brain status through `_workspace_telemetry`; DB
+handles, raw graph/source payloads, credentials, and query errors are never exposed. The shell has
+a keyboard-accessible section jump command and the overview's capacity/action cards lead to real
+operations pages—not mock management modules. `GET /api/admin/integrations` is a parallel
+read-only health inventory (provider, enabled/fault state, sync recency, friendly workspace label)
+that powers **Integration health**; it never serializes OAuth tokens, webhook/configuration secrets,
+selected fields, URLs, or source records. Re-auth/re-sync remains in the owning workspace until a
+server-side audited admin action exists. Real Stripe, LLM-cost accounting, global session monitoring,
+moderation, and data-export workflows remain intentionally absent until their source systems and
+scoped APIs exist; do not render fictitious controls for them.
 
 **TWO HARD GOTCHAS (both fixed + verified):**
 1. **ArcadeDB reserved keywords as SET columns** — `before`/`after`/`ok` misparse in `SET before=:before`
@@ -2181,6 +2220,115 @@ domain/query agnostic: the structured final gate, rather than a checkout keyword
 separates an explanatory M0 skip from a true receipt-backed measurement (`measured: false`): M0 is rendered
 as “No quantitative measurement available”, is not included in the evidence/metric frame, and never becomes
 the misleading UI text “1 measured count”.
+
+## 0am. PLATFORM ADMIN CONTROL PLANE + CREDENTIAL HYGIENE (2026-07-12)
+
+The platform back-office is a real, global (`atmos_auth`) control plane, not a workspace page.
+`admin/routes.py` is the server authority: every `/api/admin/*` endpoint requires the normal opaque
+session plus a platform-admin role and exact permission; all sensitive writes are rate limited and
+append an audit receipt. The UI lives **only** in the standalone Vite app `admin-portal/`, never in
+the customer workspace Next app. `admin-portal/src/components/Shell.jsx` owns the dedicated login,
+session, navigation and RBAC-aware sections; it calls the shared API with `VITE_ADMIN_API` (default
+`:8000`). The main app must not show a Platform/Admin sidebar entry or bypass workspace selection.
+
+The console uses only live backend data and supports: KPI/plan/signup health, searchable paginated
+User 360 views (status, sessions, password reset delivery, plan, credits, notes, hard-delete
+confirmation), privacy-safe workspace/member/integration metadata, plan catalog edits, role matrix,
+paginated audit, announcements, maintenance settings, and a secret-safe operations snapshot.
+`GET /api/admin/operations` probes only harmless database operations and returns coarse runtime/brain
+state — never a connection string, DB name, stack trace, credential, raw payload, or tenant graph.
+Workspace 360 intentionally excludes the per-tenant DB handles and source contents. The portal's
+**System health** page consumes this operations endpoint; the **Workspaces** page opens the safe
+workspace/member/integration detail drawer. Existing portal pages own User 360, plans, RBAC, audit,
+announcements and settings.
+
+Bootstrap must NEVER hardcode or command-line a password. Use
+`python3 -m admin.bootstrap_admin --email <address> --password-stdin`; it hashes with the existing
+Argon2id implementation, verifies the email, grants `super_admin`, and rotates/revokes sessions if
+the account already exists. Test-account cleanup is explicitly two-phase:
+`python3 -m admin.cleanup_unverified` is read-only and defaults to clear QA/demo identities;
+the exceptional environment-reset mode also requires `--all-unverified`. Applying requires both
+`--apply` and `--confirm CLEAN_UNVERIFIED_ACCOUNTS`. It deletes a candidate's owned test workspace through the
+normal strict lifecycle first (data DBs + global scoped connection config), then removes its account;
+verified accounts are never candidates.
+
+Legacy connection credentials are covered by `security/migrate_connection_secrets.py`. It mirrors
+the ingest envelope (AES-256-GCM `secretbox`) and defaults to a no-value dry run; applying requires
+`--apply --confirm MIGRATE_CONNECTION_SECRETS`. The migration is idempotent and fails closed without
+an at-rest encryption key. `server._connections_auth()` decrypts in process before selecting its
+allowlisted URL-context fields, preserving source links after this migration. Admin/API views never
+return either `auth_config` or webhook secrets. Before public deployment, set and back up
+`ATMOS_SECRET_KEY`, require phishing-resistant MFA for every admin, and centralize protected audit
+log retention.
+
+## 0an. COMPANY-DOMAIN ACCOUNTS + COMPANY-FIRST ENTITLEMENTS (2026-07-12)
+
+Atmos distinguishes a **personal account** from a verified **company account** without treating an
+email suffix alone as proof or permission. `atmos_auth.companies` is globally unique on a normalized,
+non-free email domain and names one verified owner/billing principal; the persisted
+`email_verification_tokens` receipt is hashed, single-use, and time limited. Email verification
+(password link or Google ID-token verification) proves a work mailbox but **does not** create a
+company. The company/domain is established only inside the first successful selectable-plan purchase
+(the production checkout-completion seam; the local mock `POST /api/billing/select` is that commit
+in development). The unique `companies.domain` index makes the first purchasing, verified claimant
+the only owner even under a concurrent purchase race. A verified Gmail/free-provider account is
+always individual and remains free to purchase and manage its own plan.
+
+The company decision is data-driven, never account/domain hardcoded: `auth.security` classifies
+known public mailbox providers (plus deployment-configurable `AUTH_PERSONAL_EMAIL_DOMAINS`) as
+personal, while a verified private domain is a company candidate. The plan-selection commit is the
+only write path that establishes the company. For pre-company historical subscriptions,
+`auth.migrate_company_from_plans` chooses the earliest eligible active plan per domain
+deterministically; it does not depend on database row order.
+
+Platform administrators may also be legitimate company owners; platform role and customer billing
+identity are intentionally independent. Admin User 360 exposes a **Company** tab that separately
+lists the owner, joined workspace seats, and exact-domain accounts that are registered but not
+joined. This is support visibility only: sharing a domain never creates product membership or data
+access. Existing verified corporate accounts that already held an active plan before this lifecycle
+was introduced are migrated once through `auth/migrate_company_from_plans.py` with an explicit
+dry-run/apply confirmation.
+
+Coworkers are **not** auto-joined merely because their address ends in the same domain. Once a
+company exists, another verified same-domain user is a `company_member` for account-policy purposes:
+they cannot create a parallel workspace or a personal plan, and can only obtain a seat through an
+existing signed email invite or the secret domain invite code. Domain-code redemption requires both
+the exact matching domain **and** mailbox verification; the code alone is never enough. Unverified
+same-domain users see only the verification gate and never the owner's plan/usage. Company-owner
+email changes across domains are blocked at request **and confirmation** time until a future explicit
+ownership-transfer workflow exists.
+
+`billing.entitlements` resolves every plan, quota, storage total and hard limit to the company
+owner's `billing_owner_id`; creation, plan selection, admin plan/credit/discount/feature/limit
+mutations all resolve through this same principal. Thus seats cannot accidentally create dormant
+per-employee subscriptions. `workspaces.company_id` records new company assets, while the admin
+portal's Usage & Quotas emits one company row labeled from the first domain segment (`acme.com` →
+`acme`), then shows the durable full domain and owner separately with shared seats/usage/limits;
+joined employees are omitted as separate billable rows. Workspace and User 360 views
+identify the company boundary but never expose data or credentials. Legacy independent workspaces
+are deliberately not silently transferred across tenants; an explicit, audited migration/ownership
+transfer is required before changing an existing tenant's ownership boundary.
+
+The standalone admin portal deliberately consolidates account operations into **Usage & Quotas**;
+there is no separate Users navigation surface. An individual row opens that individual's full account
+controls. A company row opens the owner and its Company tab; each domain-account row opens only that
+person's profile/access/session/status/note controls. The billing/limits/credits endpoints also
+refuse a company-member target server-side (409), rather than silently applying the mutation to the
+owner. Shared plan, quota and usage changes must be initiated from the company-owner row.
+
+`GET /api/admin/usage` deliberately carries two non-overlapping lenses: quota rows are **billable
+principals** (one company owner or individual account), while `user_analytics` is **person-level**
+(all registered users, including company seats). It reuses the cached live `admin.metrics.overview`
+calculation for total users, active-30d, signup windows/series, verified/status counts and paying
+accounts. The Usage & Quotas screen renders these account analytics above the shared-capacity KPIs,
+so removing the old Users page does not remove platform signup/adoption visibility.
+
+Account records are full in-shell pages, not right-side drawers. `Shell` owns an account-route
+stack: Usage & Quotas → company owner → a domain member can be traversed, and the page-level Back
+button restores the immediate previous account before returning to the originating section. The
+detail UI reuses `UserDrawer`'s tested controls in `fullPage` mode through `UserDetail.jsx`; only
+the legacy unused component mode retains Drawer compatibility. This keeps destructive/user actions
+on the same audited endpoints while eliminating the blurred-side-panel interaction.
 
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.

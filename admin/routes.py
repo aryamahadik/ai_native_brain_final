@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from auth import deps as auth_deps, store as auth_store, security as auth_sec, email as auth_email
 from billing import plans as plans_mod
 from security.ratelimit import rate_limit
-from . import deps, store, metrics, audit, roles as admin_roles
+from . import deps, store, metrics, audit, operations, roles as admin_roles
 
 router = APIRouter()
 
@@ -62,6 +62,21 @@ def _guard_billing_target(admin, target_id):
     if target_id == admin["id"]:
         return _err(400, "You can't change your own plan, discounts, credits, or limits here.")
     return None
+
+
+def _billing_account_target(user_id):
+    """Return the sole account eligible for a billing/quota mutation, or a clear refusal.
+
+    A person seated in a company is manageable as a *user* (profile, access, sessions, status,
+    notes), but is never a billing principal. Do not silently redirect a member-level quota request
+    to the owner: it hides a high-impact company change behind an employee's row. The admin must
+    open the company-owner row in Usage & Quotas to change shared plan/usage controls.
+    """
+    state = auth_store.company_account_state(user_id)
+    company = state.get("company") or {}
+    if company and company.get("owner_id") != user_id:
+        return None, _err(409, "This user is bound to company-wide quotas. Manage plan, limits, credits, and discounts from the company owner in Usage & Quotas.")
+    return user_id, None
 
 
 # ── request models ───────────────────────────────────────────────────────────
@@ -163,6 +178,40 @@ def admin_me(admin=Depends(deps.require_admin)):
 @router.get("/api/admin/overview")
 def overview(admin=Depends(deps.require_perm("view_analytics"))):
     return metrics.overview()
+
+
+@router.get("/api/admin/operations")
+def operation_status(admin=Depends(deps.require_perm("view_analytics"))):
+    """A secret-safe health view for the admin home; read-only and permission-gated."""
+    return operations.snapshot()
+
+
+@router.get("/api/admin/usage")
+def usage_status(request: Request, admin=Depends(deps.require_perm("view_analytics"))):
+    """Account-level quota report; aggregate metadata only, never source/workspace records."""
+    qp = request.query_params
+    report = store.usage_report(q=qp.get("q"), page=int(qp.get("page") or 1),
+                                page_size=int(qp.get("page_size") or 50))
+    # Usage rows represent billable company/individual principals; these account analytics are a
+    # separate, person-level view so company seats are counted as users rather than disappearing.
+    # Reuse the bounded/cached overview calculation instead of maintaining a second signup counter.
+    try:
+        overview = metrics.overview()
+        report["user_analytics"] = {
+            **(overview.get("totals") or {}),
+            "mrr": overview.get("mrr", 0), "arr": overview.get("arr", 0),
+            "status_counts": overview.get("status_counts") or {},
+            "signup_series": overview.get("signup_series") or [],
+        }
+    except Exception:
+        report["user_analytics"] = {}
+    return report
+
+
+@router.get("/api/admin/integrations")
+def integration_status(admin=Depends(deps.require_perm("view_analytics"))):
+    """Read-only connection health metadata; secrets and tenant records are never serialized."""
+    return store.integration_report()
 
 
 # ── users ────────────────────────────────────────────────────────────────────
@@ -298,80 +347,90 @@ def reset_link(user_id: str, request: Request,
 @router.post("/api/admin/users/{user_id}/plan")
 def set_plan(user_id: str, req: PlanReq, request: Request,
              admin=Depends(deps.require_perm("manage_plans")), _rl=_ADMIN_MUTATE_RL):
-    if not auth_store.get_user_by_id(user_id):
+    target_id, denied = _billing_account_target(user_id)
+    if denied: return denied
+    if not auth_store.get_user_by_id(target_id):
         return _err(404, "User not found")
-    g = _guard_billing_target(admin, user_id);
+    g = _guard_billing_target(admin, target_id);
     if g: return g
     if req.plan not in plans_mod.PLANS:
         return _err(400, "Unknown plan")
-    before = (store.user_360(user_id) or {}).get("subscription")
+    before = (store.user_360(target_id) or {}).get("subscription")
     trial_ends = None
     if req.trial_days:
         trial_ends = time.time() + int(req.trial_days) * 86400
-    store.set_account_plan(user_id, req.plan, status=req.status or "active", trial_ends_at=trial_ends)
+    store.set_account_plan(target_id, req.plan, status=req.status or "active", trial_ends_at=trial_ends)
     _audit(admin, request, "billing.plan_changed", category="billing", target_type="user",
-           target_id=user_id, target_label=_target_label(user_id),
+           target_id=target_id, target_label=_target_label(target_id),
            title=f"Set plan → {req.plan}", reason=req.reason,
            before=before, after={"plan": req.plan, "status": req.status})
-    return store.user_360(user_id)
+    return store.user_360(target_id)
 
 
 @router.post("/api/admin/users/{user_id}/discount")
 def set_discount(user_id: str, req: DiscountReq, request: Request,
                  admin=Depends(deps.require_perm("manage_discounts")), _rl=_ADMIN_MUTATE_RL):
-    if not auth_store.get_user_by_id(user_id):
+    target_id, denied = _billing_account_target(user_id)
+    if denied: return denied
+    if not auth_store.get_user_by_id(target_id):
         return _err(404, "User not found")
-    g = _guard_billing_target(admin, user_id);
+    g = _guard_billing_target(admin, target_id);
     if g: return g
     if req.type not in ("percent", "fixed"):
         return _err(400, "type must be percent or fixed")
     if req.type == "percent" and not (0 < req.value <= 100):
         return _err(400, "percent must be 1-100")
-    store.set_discount(user_id, type=req.type, value=req.value, duration=req.duration,
+    store.set_discount(target_id, type=req.type, value=req.value, duration=req.duration,
                        months=req.months, label=req.label, reason=req.reason)
     _audit(admin, request, "billing.discount_granted", category="billing", target_type="user",
-           target_id=user_id, target_label=_target_label(user_id),
+           target_id=target_id, target_label=_target_label(target_id),
            title=f"Granted discount ({req.value}{'%' if req.type=='percent' else ' off'})",
            reason=req.reason, after={"type": req.type, "value": req.value, "duration": req.duration})
-    return store.user_360(user_id)
+    return store.user_360(target_id)
 
 
 @router.delete("/api/admin/users/{user_id}/discount")
 def clear_discount(user_id: str, request: Request,
                    admin=Depends(deps.require_perm("manage_discounts")), _rl=_ADMIN_MUTATE_RL):
-    g = _guard_billing_target(admin, user_id);
+    target_id, denied = _billing_account_target(user_id)
+    if denied: return denied
+    g = _guard_billing_target(admin, target_id);
     if g: return g
-    store.clear_discount(user_id)
+    store.clear_discount(target_id)
     _audit(admin, request, "billing.discount_cleared", category="billing", target_type="user",
-           target_id=user_id, target_label=_target_label(user_id), title="Cleared discount")
-    return store.user_360(user_id)
+           target_id=target_id, target_label=_target_label(target_id), title="Cleared discount")
+    return store.user_360(target_id)
 
 
 @router.post("/api/admin/users/{user_id}/limits")
 def set_limits(user_id: str, req: LimitsReq, request: Request,
                admin=Depends(deps.require_perm("manage_limits")), _rl=_ADMIN_MUTATE_RL):
-    if not auth_store.get_user_by_id(user_id):
+    target_id, denied = _billing_account_target(user_id)
+    if denied: return denied
+    if not auth_store.get_user_by_id(target_id):
         return _err(404, "User not found")
-    g = _guard_billing_target(admin, user_id);
+    g = _guard_billing_target(admin, target_id);
     if g: return g
     limits = {}
     for k in ("max_workspaces", "max_seats", "signals_per_day"):
         v = getattr(req, k)
         if v != "__keep__":
             limits[k] = v
-    store.set_limit_overrides(user_id, {**store.get_overrides(user_id).get("limits", {}), **limits})
+    store.set_limit_overrides(target_id, {**store.get_overrides(target_id).get("limits", {}), **limits})
     _audit(admin, request, "billing.limits_overridden", category="billing", target_type="user",
-           target_id=user_id, target_label=_target_label(user_id),
+           target_id=target_id, target_label=_target_label(target_id),
            title="Overrode account limits", reason=req.reason, after=limits)
-    return store.user_360(user_id)
+    return store.user_360(target_id)
 
 
 @router.post("/api/admin/users/{user_id}/features")
 def set_features(user_id: str, req: FeaturesReq, request: Request,
                  admin=Depends(deps.require_perm("manage_limits")), _rl=_ADMIN_MUTATE_RL):
-    if not auth_store.get_user_by_id(user_id):
+    target_id, denied = _billing_account_target(user_id)
+    if denied: return denied
+    if not auth_store.get_user_by_id(target_id):
         return _err(404, "User not found")
-    g = _guard_billing_target(admin, user_id);
+    g = _guard_billing_target(admin, target_id);
     if g: return g
     feats = {}
     if req.scraping is not None:
@@ -380,26 +439,28 @@ def set_features(user_id: str, req: FeaturesReq, request: Request,
         feats["custom_integrations"] = req.custom_integrations
     if req.sso is not None:
         feats["sso"] = req.sso
-    store.set_feature_overrides(user_id, {**store.get_overrides(user_id).get("features", {}), **feats})
+    store.set_feature_overrides(target_id, {**store.get_overrides(target_id).get("features", {}), **feats})
     _audit(admin, request, "billing.features_overridden", category="billing", target_type="user",
-           target_id=user_id, target_label=_target_label(user_id),
+           target_id=target_id, target_label=_target_label(target_id),
            title="Overrode account features", reason=req.reason, after=feats)
-    return store.user_360(user_id)
+    return store.user_360(target_id)
 
 
 @router.post("/api/admin/users/{user_id}/credits")
 def grant_credits(user_id: str, req: CreditReq, request: Request,
                   admin=Depends(deps.require_perm("manage_discounts")), _rl=_ADMIN_MUTATE_RL):
-    if not auth_store.get_user_by_id(user_id):
+    target_id, denied = _billing_account_target(user_id)
+    if denied: return denied
+    if not auth_store.get_user_by_id(target_id):
         return _err(404, "User not found")
-    g = _guard_billing_target(admin, user_id);
+    g = _guard_billing_target(admin, target_id);
     if g: return g
-    bal = store.grant_credit(user_id, req.amount_cents, reason=req.reason, actor=admin)
+    bal = store.grant_credit(target_id, req.amount_cents, reason=req.reason, actor=admin)
     _audit(admin, request, "billing.credit_granted", category="billing", target_type="user",
-           target_id=user_id, target_label=_target_label(user_id),
+           target_id=target_id, target_label=_target_label(target_id),
            title=f"Granted ${req.amount_cents/100:.2f} credit", reason=req.reason,
            after={"amount_cents": req.amount_cents, "balance_cents": bal})
-    return store.user_360(user_id)
+    return store.user_360(target_id)
 
 
 # ── notes / tags / admin ─────────────────────────────────────────────────────
@@ -546,7 +607,7 @@ def impersonate_begin(token: str, request: Request):
                  category="user", ip=ip, ua=ua)
     app_url = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
     resp = RedirectResponse(url=app_url, status_code=302)
-    sec.set_session_cookie(resp, rec["session_token"])
+    sec.set_session_cookie(resp, rec["session_token"], request=request)
     return resp
 
 
@@ -589,6 +650,14 @@ def list_workspaces(request: Request, admin=Depends(deps.require_perm("view_user
     return store.list_workspaces(q=qp.get("q"), page=int(qp.get("page") or 1),
                                  page_size=int(qp.get("page_size") or 25),
                                  sort=qp.get("sort") or "created_desc")
+
+
+@router.get("/api/admin/workspaces/{workspace_id}")
+def workspace_detail(workspace_id: str, admin=Depends(deps.require_perm("view_users"))):
+    data = store.workspace_360(workspace_id)
+    if not data:
+        return _err(404, "Workspace not found")
+    return data
 
 
 @router.get("/api/admin/admins")

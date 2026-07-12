@@ -114,3 +114,14 @@ def send_email_change(to_addr, token):
         "This link expires in 1 hour. If you didn't request this, ignore it."
     )
     return send_email(to_addr, "Confirm your new Atmos email", body)
+
+
+def send_email_verification(to_addr, token):
+    """Verify control of the mailbox before its first plan may establish a company account."""
+    link = f"{APP_URL}/#verify_email_token={token}"
+    body = (
+        "Verify your work email before purchasing the first Atmos plan for your company domain.\n\n"
+        f"Verify email: {link}\n\n"
+        "This link expires in 1 hour and can be used once. If you did not create this account, ignore it."
+    )
+    return send_email(to_addr, "Verify your Atmos work email", body)

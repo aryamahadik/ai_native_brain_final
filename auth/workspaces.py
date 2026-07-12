@@ -85,7 +85,7 @@ def _count_owned_workspaces(user_id):
     return int((rows[0] or {}).get("c", 0)) if rows else 0
 
 
-def create_workspace(user_id, name, logo=None):
+def create_workspace(user_id, name, logo=None, company_id=None):
     """Provision a brand-new, isolated, blank workspace owned by user_id."""
     name = (name or "").strip()
     if not name:
@@ -100,7 +100,7 @@ def create_workspace(user_id, name, logo=None):
     kg_db_name = f"ws_{slug}_kg"
     _provision_blank_dbs(db_name, kg_db_name)
     ws = store.create_workspace_row(name, slug, user_id, db_name, kg_db_name,
-                                    logo=(logo or None))
+                                    logo=(logo or None), company_id=company_id)
     store.add_member(user_id, ws["id"], role="owner", tag="created")
     return ws
 

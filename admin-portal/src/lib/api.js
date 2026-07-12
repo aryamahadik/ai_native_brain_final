@@ -1,8 +1,8 @@
-// Thin API client for the Atmos admin backend. All requests carry the session cookie
-// (credentials:'include'); CORS for :5173 is allowlisted in server.py. The base is the FastAPI
-// server (default :8000); override with VITE_ADMIN_API in a .env if the backend runs elsewhere.
+// Thin API client for the Atmos admin backend. Local Vite development proxies /api to FastAPI, so
+// the portal is one simple same-origin app at localhost:5173. Set VITE_ADMIN_API only when a
+// deployed portal must intentionally call a separate HTTPS API origin.
 
-export const API_BASE = (import.meta.env.VITE_ADMIN_API || 'http://localhost:8000').replace(/\/$/, '')
+export const API_BASE = (import.meta.env.VITE_ADMIN_API || '').replace(/\/$/, '')
 
 async function req(method, path, body) {
   const opts = {
@@ -56,6 +56,9 @@ export const api = {
 
   // ── overview ──
   overview: () => req('GET', '/api/admin/overview'),
+  operations: () => req('GET', '/api/admin/operations'),
+  usage: (params) => req('GET', '/api/admin/usage' + qs(params)),
+  integrations: () => req('GET', '/api/admin/integrations'),
 
   // ── users ──
   users: (params) => req('GET', '/api/admin/users' + qs(params)),
@@ -84,6 +87,7 @@ export const api = {
 
   // ── workspaces ──
   workspaces: (params) => req('GET', '/api/admin/workspaces' + qs(params)),
+  workspace: (id) => req('GET', `/api/admin/workspaces/${id}`),
 
   // ── admins / roles ──
   admins: () => req('GET', '/api/admin/admins'),

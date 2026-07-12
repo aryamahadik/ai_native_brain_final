@@ -71,6 +71,12 @@ export const authApi = {
   confirmEmailChange(token) {
     return call('/api/auth/confirm-email-change', { method: 'POST', body: { token } });
   },
+  requestEmailVerification() {
+    return call('/api/auth/verify-email/request', { method: 'POST' });
+  },
+  verifyEmail(token) {
+    return call('/api/auth/verify-email', { method: 'POST', body: { token } });
+  },
   // Update the display name and/or avatar. Pass a string (name) or an object {name?, avatar?}.
   // Returns the refreshed session payload {user, workspaces, active_workspace_id}.
   updateProfile(fields) {

@@ -150,19 +150,19 @@ def verify_id_token(id_token_str, expected_nonce):
 
 
 # ── state cookie helpers (browser binding) ───────────────────────────────────
-def set_state_cookie(response, state):
+def set_state_cookie(response, state, request=None):
     response.set_cookie(
         key=STATE_COOKIE,
         value=state,
         max_age=sec.OAUTH_STATE_TTL_SECONDS,
         httponly=True,
-        secure=sec.COOKIE_SECURE,
+        secure=sec.cookie_secure_for_request(request),
         samesite="lax",          # must be lax (not strict) for the cross-site return redirect
         path=STATE_PATH,
     )
 
 
-def clear_state_cookie(response):
+def clear_state_cookie(response, request=None):
     # Attributes must MATCH set_state_cookie or the browser won't delete the right cookie.
     response.delete_cookie(key=STATE_COOKIE, path=STATE_PATH, samesite="lax",
-                           secure=sec.COOKIE_SECURE, httponly=True)
+                           secure=sec.cookie_secure_for_request(request), httponly=True)

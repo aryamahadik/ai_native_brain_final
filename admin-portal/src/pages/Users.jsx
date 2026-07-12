@@ -68,7 +68,7 @@ export default function Users({ can, toast }) {
       {/* status filter chips */}
       <div className="row gap8 wrap" >
         {STATUS_OPTS.map((s) => (
-          <button key={s.value} className={`chip ${status === s.value ? '' : ''}`}
+          <button key={s.value} className={`chip ${status === s.value ? 'on' : ''}`}
             onClick={() => setStatus(s.value)}
             >
             {s.dot && <span  />}
@@ -77,7 +77,7 @@ export default function Users({ can, toast }) {
             {s.value === 'all' && <b>{fmtInt(counts.all || 0)}</b>}
           </button>
         ))}
-        <button className="chip" onClick={() => setAdminsOnly((v) => !v)}
+        <button className={`chip ${adminsOnly ? 'on' : ''}`} onClick={() => setAdminsOnly((v) => !v)}
           >
           <Icon name="shield" size={12} /> Admins {fmtInt(counts.admins || 0)}
         </button>

@@ -27,6 +27,24 @@ def _resolve_user(user_or_id):
     return auth_store.get_user_by_id(user_or_id)
 
 
+def company_state_for(user_or_id):
+    """The server-authoritative account relationship for an individual or company user."""
+    user = _resolve_user(user_or_id)
+    return auth_store.company_account_state(user)
+
+
+def account_id_for(user_or_id):
+    """Return the billing account id: company owner for a corporate domain, self otherwise."""
+    user = _resolve_user(user_or_id) or {}
+    state = company_state_for(user)
+    return state.get("billing_owner_id") or user.get("id")
+
+
+def _billing_principal(user_or_id):
+    account_id = account_id_for(user_or_id)
+    return auth_store.get_user_by_id(account_id) if account_id else None
+
+
 def is_bypass(user):
     """True for a testing/internal account — every limit waived, never metered/charged.
 
@@ -37,7 +55,7 @@ def is_bypass(user):
         sign-in, or the email-change confirm flow).
       • subscription.plan == 'internal' — set by an admin / the grant-internal script (unguessable).
     """
-    user = _resolve_user(user) or {}
+    user = _billing_principal(user) or {}
     email = (user.get("email") or "").strip().lower()
     if email and email in _bypass_emails() and user.get("email_verified"):
         return True
@@ -111,7 +129,7 @@ def plan_for(user_or_id):
     """The account's effective Plan, or None when no plan is chosen yet (→ picker). Bypass accounts
     resolve to the unlimited `internal` plan. The result reflects global catalog edits + per-account
     limit/feature overrides set by an admin."""
-    user = _resolve_user(user_or_id)
+    user = _billing_principal(user_or_id)
     if not user:
         return None
     if is_bypass(user):
@@ -129,6 +147,11 @@ def plan_for(user_or_id):
 def _owns_or_brand_new(user_id):
     """A plan is only needed by someone who OWNS (or is about to create) a workspace. A pure JOINER
     (member of others' workspaces, owns none) rides the owner's plan — they never pick one."""
+    state = company_state_for(user_id)
+    if state.get("kind") == "company_member":
+        return False
+    if state.get("kind") == "verification_required":
+        return False
     try:
         if bstore.count_owned_workspaces(user_id) > 0:
             return True
@@ -149,9 +172,10 @@ def account_storage_bytes(user_id):
         from storage import store as _sstore
     except Exception:
         return 0
+    account_id = account_id_for(user_id)
     total = 0
     try:
-        for wid in bstore.owned_workspace_ids(user_id):
+        for wid in bstore.owned_workspace_ids(account_id):
             ws = auth_store.get_workspace_by_id(wid)
             dbn = (ws or {}).get("db_name")
             if not dbn:
@@ -167,13 +191,14 @@ def account_storage_bytes(user_id):
 
 # ── live usage ───────────────────────────────────────────────────────────────
 def usage_for(user_id):
-    storage_bytes = account_storage_bytes(user_id)
+    account_id = account_id_for(user_id)
+    storage_bytes = account_storage_bytes(account_id)
     return {
-        "workspaces": bstore.count_owned_workspaces(user_id),
-        "seats": bstore.count_account_seats(user_id),
-        "signals_today": bstore.usage_sum(user_id, "signals"),
-        "signals_month": bstore.usage_sum(user_id, "signals", month=bstore.month_prefix()),
-        "scrapes_today": bstore.usage_sum(user_id, "scrape"),
+        "workspaces": bstore.count_owned_workspaces(account_id),
+        "seats": bstore.count_account_seats(account_id),
+        "signals_today": bstore.usage_sum(account_id, "signals"),
+        "signals_month": bstore.usage_sum(account_id, "signals", month=bstore.month_prefix()),
+        "scrapes_today": bstore.usage_sum(account_id, "scrape"),
         "storage_bytes": storage_bytes,
         "storage_gb": round(storage_bytes / _GB, 3),
     }
@@ -188,17 +213,23 @@ def _remaining(limit, used):
 # ── the hard checks (fail-closed) ────────────────────────────────────────────
 def check_can_create_workspace(user_id):
     """(ok, reason). Counts workspaces the account OWNS against plan.max_workspaces."""
+    state = company_state_for(user_id)
+    if state.get("kind") == "verification_required":
+        return False, "Verify your work email before creating your company workspace."
+    if state.get("kind") == "company_member":
+        return False, "Your company owner manages workspaces and billing. Join with an invite code instead."
     if not billing_enabled():
         return True, None
-    user = auth_store.get_user_by_id(user_id)
+    account_id = state.get("billing_owner_id") or user_id
+    user = auth_store.get_user_by_id(account_id)
     if user and is_bypass(user):
         return True, None
-    plan = plan_for(user_id)
+    plan = plan_for(account_id)
     if plan is None:
         return False, "Choose a plan before creating a workspace."
     if plan.max_workspaces is None:
         return True, None
-    used = bstore.count_owned_workspaces(user_id)
+    used = bstore.count_owned_workspaces(account_id)
     if used >= plan.max_workspaces:
         return False, (f"Your {plan.name} plan allows {plan.max_workspaces} "
                        f"workspace{'s' if plan.max_workspaces != 1 else ''}. Upgrade to add more.")
@@ -209,15 +240,16 @@ def check_can_add_seat(owner_id):
     """(ok, reason). Checks the WORKSPACE OWNER's seat budget when someone joins."""
     if not billing_enabled():
         return True, None
-    owner = auth_store.get_user_by_id(owner_id)
+    account_id = account_id_for(owner_id)
+    owner = auth_store.get_user_by_id(account_id)
     if owner and is_bypass(owner):
         return True, None
-    plan = plan_for(owner_id)
+    plan = plan_for(account_id)
     if plan is None:
         return False, "This workspace isn't on an active plan yet."
     if plan.max_seats is None:
         return True, None
-    used = bstore.count_account_seats(owner_id)
+    used = bstore.count_account_seats(account_id)
     if used >= plan.max_seats:
         return False, (f"This workspace is full ({plan.max_seats} "
                        f"seat{'s' if plan.max_seats != 1 else ''} on the {plan.name} plan). "
@@ -242,23 +274,41 @@ def entitlements_payload(user_id):
     if not billing_enabled():
         return {"enabled": False}
     user = auth_store.get_user_by_id(user_id)
-    bypass = bool(user and is_bypass(user))
-    plan = plan_for(user_id)
-    usage = usage_for(user_id)
+    state = company_state_for(user)
+    account_id = state.get("billing_owner_id") or user_id
+    company = state.get("company") or {}
+    # A same-domain user who has not verified their mailbox is also a restricted prospective seat:
+    # don't expose the company owner's plan/usage before the mailbox proof completes.
+    company_member = bool(company and company.get("owner_id") != user_id and
+                          state.get("kind") in ("company_member", "verification_required"))
+    bypass = bool(user and is_bypass(account_id))
+    plan = plan_for(account_id)
+    usage = usage_for(account_id)
     out = {
         "enabled": True,
         "bypass": bypass,
-        "needs_plan": (plan is None) and not bypass and _owns_or_brand_new(user_id),
-        "plan": (plan.to_public() if plan else None),
-        "usage": usage,
+        "needs_plan": (plan is None) and not bypass and _owns_or_brand_new(user_id) and not company_member,
+        "plan": (plan.to_public() if plan and not company_member else None),
+        "usage": (usage if not company_member else None),
         "remaining": None,
         "features": {
             "scraping": (plan.scraping if plan else "payg"),
             "custom_integrations": bool(plan and plan.custom_integrations),
             "sso": bool(plan and plan.sso),
         },
+        "company": {
+            "kind": state.get("kind") or "individual",
+            "domain": state.get("domain"),
+            "id": company.get("id"),
+            "is_owner": state.get("kind") == "company_owner",
+            "requires_email_verification": state.get("kind") == "verification_required",
+        },
+        # The UI may only offer CREATE to a personal account or the verified corporate owner. This
+        # flag is informational; POST /api/workspaces independently enforces the same rule.
+        "can_create_workspace": bool((not company_member) and state.get("kind") != "verification_required" and
+                                     (bypass or plan is not None)),
     }
-    if plan:
+    if plan and not company_member:
         out["remaining"] = {
             "workspaces": _remaining(plan.max_workspaces, usage["workspaces"]),
             "seats": _remaining(plan.max_seats, usage["seats"]),

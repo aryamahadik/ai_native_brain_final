@@ -80,6 +80,9 @@ def _org_domain(owner_id):
     """The company email domain that gates a workspace's open invite CODE = the owner's email domain,
     or None when the owner is on a free/public provider (then the code is exact-email-invite-only)."""
     owner = store.get_user_by_id(owner_id) or {}
+    company = store.get_company_for_user(owner)
+    if company and company.get("owner_id") == owner_id:
+        return company.get("domain")
     dom = sec.email_domain(owner.get("email"))
     if not dom or sec.is_free_email_domain(dom):
         return None
@@ -170,6 +173,10 @@ class EmailChangeReq(BaseModel):
 
 
 class ConfirmEmailReq(BaseModel):
+    token: str
+
+
+class VerifyEmailReq(BaseModel):
     token: str
 
 
@@ -283,10 +290,10 @@ def _session_payload(user_id, active_workspace_id):
     return payload
 
 
-def _ok(payload, token=None):
+def _ok(payload, token=None, request=None):
     resp = JSONResponse(payload)
     if token:
-        sec.set_session_cookie(resp, token)
+        sec.set_session_cookie(resp, token, request=request)
     return resp
 
 
@@ -311,7 +318,16 @@ def signup(req: SignupReq, request: Request):
     ip, ua = _client(request)
     token = store.create_session(user["id"], workspace_id=None, ip=ip, ua=ua)
     store.touch_login(user["id"])
-    return _ok(_session_payload(user["id"], None), token=token)
+    payload = _session_payload(user["id"], None)
+    # Work email proof is required before the first corporate plan can establish a company. It does
+    # not itself claim the domain; that happens only inside the successful plan-purchase path.
+    if store.corporate_domain_for_user(user) and not user.get("email_verified"):
+        verify_token = store.create_email_verification_token(user["id"])
+        delivered, _ = mailer.send_email_verification(email, verify_token)
+        payload["email_verification_sent"] = bool(delivered)
+        if not delivered and mailer.dev_links_enabled():
+            payload["dev_verify_email_link"] = f"{mailer.APP_URL}/#verify_email_token={verify_token}"
+    return _ok(payload, token=token, request=request)
 
 
 @router.post("/api/auth/login")
@@ -352,7 +368,7 @@ def login(req: LoginReq, request: Request):
     if active:
         _act("account.login", title="Signed in", category="account", actor=user,
              db=_ws_db(active), workspace_id=active)
-    return _ok(_session_payload(user["id"], active), token=token)
+    return _ok(_session_payload(user["id"], active), token=token, request=request)
 
 
 @router.post("/api/auth/logout")
@@ -363,7 +379,7 @@ def logout(request: Request, ctx=Depends(deps.optional_user)):
                  db=_ws_db(ctx["workspace_id"]), workspace_id=ctx["workspace_id"])
         store.delete_session(ctx["token"])
     resp = JSONResponse({"ok": True})
-    sec.clear_session_cookie(resp)
+    sec.clear_session_cookie(resp, request=request)
     return resp
 
 
@@ -379,10 +395,10 @@ def auth_providers():
     return JSONResponse({"google": goog.enabled()})
 
 
-def _google_fail(code="google"):
+def _google_fail(code="google", request=None):
     """Redirect back to the app with a generic, non-leaky error flag (details only server-logged)."""
     resp = RedirectResponse(f"{goog.app_url()}/?auth_error={code}", status_code=302)
-    goog.clear_state_cookie(resp)
+    goog.clear_state_cookie(resp, request=request)
     return resp
 
 
@@ -391,16 +407,16 @@ def google_login(request: Request):
     """Start the flow: mint state+nonce+PKCE, stash them server-side + in a browser-bound cookie,
     then redirect to Google. The client secret never appears here."""
     if not goog.enabled():
-        return _google_fail("google_not_configured")
+        return _google_fail("google_not_configured", request=request)
     ip, _ = _client(request)
     if sec.rate_limited(f"google_login:{ip}"):
-        return _google_fail("rate_limited")
+        return _google_fail("rate_limited", request=request)
     state = goog.make_state()
     nonce = goog.make_nonce()
     verifier, challenge = goog.make_pkce()
     store.create_oauth_state(state, verifier, nonce)
     resp = RedirectResponse(goog.build_auth_url(state, nonce, challenge), status_code=302)
-    goog.set_state_cookie(resp, state)   # binds the flow to THIS browser
+    goog.set_state_cookie(resp, state, request=request)   # binds the flow to THIS browser
     return resp
 
 
@@ -409,17 +425,17 @@ def google_callback(request: Request):
     """Finish the flow: verify state (CSRF/browser-binding), exchange the code with PKCE, fully
     verify the ID token, then find-or-create / link the user and mint our normal session cookie."""
     if not goog.enabled():
-        return _google_fail("google_not_configured")
+        return _google_fail("google_not_configured", request=request)
     params = request.query_params
     if params.get("error"):
-        return _google_fail("google_denied" if params.get("error") == "access_denied" else "google")
+        return _google_fail("google_denied" if params.get("error") == "access_denied" else "google", request=request)
 
     code = params.get("code")
     state = params.get("state")
     cookie_state = request.cookies.get(goog.STATE_COOKIE)
     # CSRF + browser binding: the returned `state` MUST equal the cookie we set at /login.
     if not code or not state or not cookie_state or not sec.constant_time_eq(state, cookie_state):
-        return _google_fail("google")
+        return _google_fail("google", request=request)
     # single-use server-side consume → the PKCE verifier + the expected nonce. Wrapped (V024) so a
     # transient DB error here (MVCC/connectivity) fails CLOSED to the generic redirect, never an
     # unhandled 500 — matching the callback's stated fail-closed design for every DB path.
@@ -427,21 +443,21 @@ def google_callback(request: Request):
         verifier, nonce = store.consume_oauth_state(state)
     except Exception as e:
         print(f"[auth.google] state consume failed: {type(e).__name__}")   # no secret/detail leaked
-        return _google_fail("google")
+        return _google_fail("google", request=request)
     if not verifier or not nonce:
-        return _google_fail("google")
+        return _google_fail("google", request=request)
 
     try:
         tokens = goog.exchange_code(code, verifier)
         claims = goog.verify_id_token(tokens.get("id_token"), nonce)
     except Exception as e:
         print(f"[auth.google] verification failed: {type(e).__name__}")   # no secret/detail leaked
-        return _google_fail("google")
+        return _google_fail("google", request=request)
 
     email = sec.normalize_email(claims.get("email"))
     sub = claims.get("sub")
     if not email or not sub or not sec.valid_email(email):
-        return _google_fail("google")
+        return _google_fail("google", request=request)
 
     # Resolve the user, then mint our session. The whole block is wrapped so ANY DB/session error
     # fails CLOSED with a generic redirect (never a 500 that could leak internals/stack traces).
@@ -453,7 +469,7 @@ def google_callback(request: Request):
             existing = store.get_user_by_email(email)
             if existing is not None:
                 if existing.get("google_sub") and existing.get("google_sub") != sub:
-                    return _google_fail("google")   # never rebind to a different Google identity
+                    return _google_fail("google", request=request)   # never rebind to a different Google identity
                 # SEC (F004 — OAuth pre-hijacking guard): only auto-merge Google into a pre-existing
                 # LOCAL account when that account already PROVED ownership of this email. A password
                 # signup starts email_verified=false (no verification gate), so an attacker who
@@ -461,9 +477,9 @@ def google_callback(request: Request):
                 # merged into (and thus grant them access to) that unverified account. Fail CLOSED —
                 # the user signs in with their password (or verifies their email) to link Google.
                 if not existing.get("email_verified"):
-                    return _google_fail("google_link_verify")
+                    return _google_fail("google_link_verify", request=request)
                 if not store.link_google(existing["id"], sub, picture=claims.get("picture")):
-                    return _google_fail("google")   # lost a concurrent link race → fail closed
+                    return _google_fail("google", request=request)   # lost a concurrent link race → fail closed
                 user = store.get_user_by_id(existing["id"])
             else:
                 user = store.create_google_user(email, sub, name=claims.get("name"),
@@ -474,7 +490,7 @@ def google_callback(request: Request):
         # Inside this try/except, so an admin.store hiccup also falls to _google_fail below.
         from admin.store import effective_status as _eff_status
         if _eff_status(user) in ("banned", "suspended"):
-            return _google_fail("account_unavailable")
+            return _google_fail("account_unavailable", request=request)
 
         ip, ua = _client(request)
         active = _default_workspace_id(user["id"])
@@ -484,12 +500,12 @@ def google_callback(request: Request):
             _act("account.login", title="Signed in with Google", category="account",
                  actor=deps._public_user(user), db=_ws_db(active), workspace_id=active)
         resp = RedirectResponse(f"{goog.app_url()}/", status_code=302)
-        sec.set_session_cookie(resp, token)   # the same hardened session everything else uses
-        goog.clear_state_cookie(resp)
+        sec.set_session_cookie(resp, token, request=request)   # the same hardened session everything else uses
+        goog.clear_state_cookie(resp, request=request)
         return resp
     except Exception as e:
         print(f"[auth.google] user resolution/session failed: {type(e).__name__}")   # no detail leaked
-        return _google_fail("google")
+        return _google_fail("google", request=request)
 
 
 @router.post("/api/auth/forgot")
@@ -544,6 +560,14 @@ def change_password(req: ChangePasswordReq, request: Request, ctx=Depends(deps.r
     ok, _ = sec.verify_password(user.get("password_hash"), req.current_password)
     if not ok:
         return _err(401, "Current password is incorrect.")
+    # The verified company owner is the billing/root authority for the domain. Letting that owner
+    # silently move to a different domain would leave the company record orphaned and could free a
+    # live billing boundary for takeover. Ownership transfer is intentionally an explicit future
+    # admin workflow, never an email-change side effect.
+    owned_company = store.get_company_for_user(user)
+    if owned_company and owned_company.get("owner_id") == user.get("id") and \
+            sec.email_domain(new_email) != owned_company.get("domain"):
+        return _err(403, "Transfer company ownership before changing the verified owner email domain.")
     store.set_password(user["id"], sec.hash_password(req.new_password))
     # revoke all sessions, then re-issue one for THIS device (rotation)
     store.delete_user_sessions(user["id"])
@@ -552,7 +576,7 @@ def change_password(req: ChangePasswordReq, request: Request, ctx=Depends(deps.r
     token = store.create_session(user["id"], workspace_id=active, ip=ip, ua=ua)
     _act("account.password_changed", title="Changed account password", category="account",
          actor=ctx.get("user"), db=_ws_db(active), workspace_id=active)
-    return _ok({"ok": True, "message": "Password changed."}, token=token)
+    return _ok({"ok": True, "message": "Password changed."}, token=token, request=request)
 
 
 @router.post("/api/auth/request-email-change")
@@ -587,6 +611,13 @@ def confirm_email_change(req: ConfirmEmailReq):
     user_id, new_email = store.consume_email_change_token(req.token)
     if not user_id or not new_email:
         return _err(400, "This confirmation link is invalid or has expired.")
+    # Defense in depth for links issued before the request-side company guard was
+    # introduced. A company owner cannot silently detach the company's verified
+    # domain by consuming an old email-change link.
+    owner_company = store.get_company_for_user(user_id)
+    if owner_company and owner_company.get("owner_id") == user_id and \
+            sec.email_domain(new_email) != owner_company.get("domain"):
+        return _err(403, "Transfer company ownership before changing the verified owner email domain.")
     # SEC (defense-in-depth): even if a token was somehow minted, never bind a bootstrap-admin
     # address for a non-super-admin (mirrors the request-side guard + admin/store SEC-015).
     from admin.store import _bootstrap_emails as _boot_emails
@@ -606,6 +637,35 @@ def confirm_email_change(req: ConfirmEmailReq):
              actor={"id": user_id, "name": new_email.split('@')[0], "email": new_email},
              db=_ws_db(_active), workspace_id=_active)
     return JSONResponse({"ok": True, "message": "Email updated."})
+
+
+@router.post("/api/auth/verify-email/request")
+def request_email_verification(ctx=Depends(deps.require_user)):
+    """Send/re-send the single-use work-email proof needed before a company plan can be bought."""
+    user = store.get_user_by_id(ctx["user_id"])
+    if not user:
+        return _err(404, "Account not found.")
+    if user.get("email_verified"):
+        return JSONResponse({"ok": True, "already_verified": True,
+                             "message": "Your email is already verified."})
+    token = store.create_email_verification_token(user["id"])
+    delivered, _ = mailer.send_email_verification(user.get("email"), token)
+    out = {"ok": True, "message": "Verification instructions have been sent.", "delivered": bool(delivered)}
+    if not delivered and mailer.dev_links_enabled():
+        out["dev_verify_email_link"] = f"{mailer.APP_URL}/#verify_email_token={token}"
+    return JSONResponse(out)
+
+
+@router.post("/api/auth/verify-email")
+def verify_email(req: VerifyEmailReq):
+    """Consume a mailbox-proof token. Possession is the authorization; no session is required."""
+    user = store.consume_email_verification_token(req.token)
+    if not user:
+        return _err(400, "This verification link is invalid or has expired.")
+    return JSONResponse({
+        "ok": True,
+        "message": "Your work email is verified. Choose a plan to establish your company account.",
+    })
 
 
 import re as _re
@@ -786,11 +846,11 @@ def list_sessions(ctx=Depends(deps.require_user)):
 
 
 @router.delete("/api/auth/sessions/{session_id}")
-def revoke_session(session_id: str, ctx=Depends(deps.require_user)):
+def revoke_session(session_id: str, request: Request, ctx=Depends(deps.require_user)):
     n = store.delete_session_by_id(session_id, ctx["user_id"])
     resp = JSONResponse({"ok": True, "revoked": n})
     if session_id == sec.sha256_hex(ctx["token"]):
-        sec.clear_session_cookie(resp)   # revoked our own current session → effectively a logout
+        sec.clear_session_cookie(resp, request=request)   # revoked our own current session → effectively a logout
     return resp
 
 
@@ -827,7 +887,7 @@ def delete_account(req: DeleteAccountReq, request: Request, ctx=Depends(deps.req
             print(f"[account] cleanup for workspace {w.get('id')} failed: {e}")
     store.delete_user(uid)
     resp = JSONResponse({"ok": True, "message": "Account deleted."})
-    sec.clear_session_cookie(resp)
+    sec.clear_session_cookie(resp, request=request)
     return resp
 
 
@@ -849,6 +909,15 @@ def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
     logo = (req.logo or "").strip()
     if logo and not _LOGO_RX.match(logo):
         return _err(400, "Invalid workspace logo.")
+    # Company policy is server-enforced. A company is established only by the first successful
+    # corporate plan purchase; verification/login alone cannot create a company record.
+    company_state = store.company_account_state(ctx["user_id"])
+    if company_state.get("kind") == "verification_required":
+        return _err(403, "Verify your work email before creating your company workspace.")
+    if company_state.get("kind") == "company_candidate":
+        return _err(402, "Choose a company plan before creating a workspace.")
+    if company_state.get("kind") == "company_member":
+        return _err(403, "Your company workspace is managed by its owner. Join it with an invite code instead.")
     # Plan limit: cap the workspaces an account may OWN. FAIL-CLOSED (a billing-check error denies,
     # never silently allows past the cap) + per-account lock so concurrent creates can't race the cap.
     with _acct_lock(f"ws:{ctx['user_id']}"):
@@ -863,7 +932,8 @@ def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
         if not _ok:
             return _err(402, _reason)
         try:
-            workspace = ws.create_workspace(ctx["user_id"], req.name, logo=(logo or None))
+            workspace = ws.create_workspace(ctx["user_id"], req.name, logo=(logo or None),
+                                            company_id=(company_state.get("company") or {}).get("id"))
         except ValueError as e:
             return _err(400, str(e))
         except Exception as e:
@@ -910,10 +980,16 @@ def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
         # org-domain lock). Otherwise the code is domain-locked / email-invite-only.
         if not target.get("open_invite"):
             org_dom = _org_domain(owner)
-            joiner_dom = sec.email_domain((ctx.get("user") or {}).get("email"))
+            joiner = ctx.get("user") or {}
+            joiner_dom = sec.email_domain(joiner.get("email"))
             if org_dom is None:
                 return _err(403, "This workspace admits teammates by email invitation only — ask an "
                                  "owner or admin to send you an invite.")
+            # A password signup alone does not prove control of a corporate mailbox. Requiring the
+            # same verified-email proof used for company ownership prevents an attacker who merely
+            # typed a coworker's address from using a leaked domain invite code.
+            if not joiner.get("email_verified"):
+                return _err(403, "Verify your work email before using a company invite code.")
             if joiner_dom != org_dom:
                 return _err(403, f"This invite code only works for @{org_dom} email addresses"
                                  + (f" (your account is @{joiner_dom})." if joiner_dom else "."))

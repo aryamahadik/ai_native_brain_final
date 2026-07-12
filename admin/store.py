@@ -286,16 +286,25 @@ def update_profile(user_id, *, name=None, email=None, email_verified=None, actor
     email_verified. `actor` is the admin context dict (None = trusted/CLI path → unrestricted, e.g.
     grant_admin.py)."""
     is_super = (actor is None) or ((actor or {}).get("admin_role") == "super_admin")
+    # Company ownership is a security boundary, not just display metadata. Even a privileged
+    # support edit must not silently move a verified company owner onto another domain or leave a
+    # company with an unverified owner; an explicit, audited ownership-transfer flow is required.
+    owned_company = auth_store.get_company_for_user(user_id)
+    is_company_owner = bool(owned_company and owned_company.get("owner_id") == user_id)
     if email is not None:
         e = sec.normalize_email(email)
         if not sec.valid_email(e):
             raise ValueError("invalid email")
+        if is_company_owner and sec.email_domain(e) != owned_company.get("domain"):
+            raise ProfileForbidden("Transfer company ownership before changing a company owner's email domain.")
         if (not is_super) and e in _bootstrap_emails():
             raise ProfileForbidden("Only a Super Admin can set an account's email to a bootstrap address.")
         if auth_store.get_user_by_email(e) and auth_store.get_user_by_email(e).get("id") != user_id:
             raise ValueError("email already in use")
     if email_verified is not None and not is_super:
         raise ProfileForbidden("Only a Super Admin can change an account's email-verified flag.")
+    if is_company_owner and email_verified is False:
+        raise ProfileForbidden("A company owner must remain email verified. Transfer ownership first.")
     # All checks passed — now mutate (kept after the guards so a refusal makes no partial change).
     if name is not None:
         auth_store.set_name(user_id, name)
@@ -542,7 +551,10 @@ def user_360(user_id):
     u = auth_store.get_user_by_id(user_id)
     if not u:
         return None
-    sub = bstore.get_subscription(user_id)
+    company_state = auth_store.company_account_state(u)
+    billing_owner_id = company_state.get("billing_owner_id") or user_id
+    company = company_state.get("company") or {}
+    sub = bstore.get_subscription(billing_owner_id)
     ov = _parse_overrides(sub)
     plan_key = (sub or {}).get("plan")
     plan = effective_plan(plan_key) if plan_key else None
@@ -562,11 +574,11 @@ def user_360(user_id):
         sessions.append({"id": s.get("id"), "ip": s.get("ip"), "ua": s.get("ua"),
                          "created_at": s.get("created_at")})
     usage = {
-        "signals_today": bstore.usage_sum(user_id, "signals"),
-        "signals_month": bstore.usage_sum(user_id, "signals", month=bstore.month_prefix()),
-        "scrapes_today": bstore.usage_sum(user_id, "scrape"),
-        "workspaces": bstore.count_owned_workspaces(user_id),
-        "seats": bstore.count_account_seats(user_id),
+        "signals_today": bstore.usage_sum(billing_owner_id, "signals"),
+        "signals_month": bstore.usage_sum(billing_owner_id, "signals", month=bstore.month_prefix()),
+        "scrapes_today": bstore.usage_sum(billing_owner_id, "scrape"),
+        "workspaces": bstore.count_owned_workspaces(billing_owner_id),
+        "seats": bstore.count_account_seats(billing_owner_id),
     }
     return {
         "user": {
@@ -583,6 +595,9 @@ def user_360(user_id):
             "suspended_until": u.get("suspended_until"),
             "tags": _load_tags(u),
             "created_at": u.get("created_at"), "last_login_at": u.get("last_login_at"),
+            "account_kind": company_state.get("kind") or "individual",
+            "company": _company_admin_view(company),
+            "billing_owner_id": billing_owner_id,
         },
         "subscription": {
             "plan": plan_key, "plan_name": (plan or {}).get("name") if plan else None,
@@ -595,8 +610,8 @@ def user_360(user_id):
         "plan": plan,
         "overrides": ov,
         "effective_limits": _effective_limits_dict(plan, ov),
-        "credits_cents": credit_balance(user_id),
-        "credit_history": credit_history(user_id, 20),
+        "credits_cents": credit_balance(billing_owner_id),
+        "credit_history": credit_history(billing_owner_id, 20),
         "usage": usage,
         "workspaces_owned": owned,
         "workspaces_joined": joined,
@@ -621,9 +636,218 @@ def _effective_limits_dict(plan, overrides):
     return {"effective": eff, "base": base, "overridden": overridden}
 
 
+def _as_int(value, default=0):
+    """Best-effort numeric coercion for schemaless ArcadeDB aggregate values."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return default
+
+
+def _company_admin_view(company):
+    """Safe roster for admin User 360; domain matching alone never grants product membership."""
+    if not company or not company.get("id") or not company.get("domain"):
+        return None
+    domain, owner_id = company["domain"], company.get("owner_id")
+    all_users = db.aq("SELECT id, email, name, email_verified, created_at FROM users LIMIT :cap", {"cap": LIST_CAP}) or []
+    domain_users = [u for u in all_users if sec.email_domain(u.get("email")) == domain]
+    workspace_rows = db.aq("SELECT id FROM workspaces WHERE company_id=:company OR owner_id=:owner LIMIT :cap",
+                            {"company": company["id"], "owner": owner_id, "cap": LIST_CAP}) or []
+    seat_roles = {}
+    for workspace in workspace_rows:
+        workspace_id = workspace.get("id")
+        if not workspace_id:
+            continue
+        for row in db.aq("SELECT user_id, role FROM workspace_members WHERE workspace_id=:workspace", {"workspace": workspace_id}) or []:
+            if row.get("user_id"):
+                seat_roles.setdefault(row["user_id"], []).append(row.get("role") or "member")
+
+    accounts = []
+    for candidate in domain_users:
+        user_id = candidate.get("id")
+        roles = sorted(set(seat_roles.get(user_id, [])))
+        accounts.append({
+            "id": user_id,
+            "name": candidate.get("name") or (candidate.get("email") or "").split("@")[0],
+            "email": candidate.get("email"),
+            "email_verified": bool(candidate.get("email_verified")),
+            "relationship": "owner" if user_id == owner_id else "seat" if roles else "registered",
+            "workspace_roles": roles,
+            "created_at": candidate.get("created_at"),
+        })
+    rank = {"owner": 0, "seat": 1, "registered": 2}
+    accounts.sort(key=lambda account: (rank.get(account["relationship"], 9), (account.get("name") or "").lower()))
+    return {
+        "id": company.get("id"), "domain": domain,
+        "display_name": auth_store.company_display_name(company), "owner_id": owner_id,
+        "registered_accounts": len(accounts),
+        "verified_accounts": sum(1 for account in accounts if account["email_verified"]),
+        "active_seats": len(seat_roles), "members": accounts,
+    }
+
+
+def usage_report(*, q=None, page=1, page_size=50):
+    """Return company-level and individual-level usage/quota rows.
+
+    A verified business domain is ONE account. Its owner is the billing principal and every joined
+    seat rolls into that row. Members are intentionally omitted from the report—even if they sign
+    in independently—so an admin never mistakes an employee for a separately billable account.
+    """
+    users = db.aq("SELECT FROM users LIMIT :cap", {"cap": LIST_CAP}) or []
+    users_by_id = {u.get("id"): u for u in users if u.get("id")}
+    companies = auth_store.list_companies()
+    subscriptions = _subs_map()
+    workspaces = db.aq("SELECT id, owner_id, company_id FROM workspaces LIMIT :cap", {"cap": LIST_CAP}) or []
+    memberships = db.aq("SELECT workspace_id, user_id FROM workspace_members LIMIT :cap", {"cap": LIST_CAP}) or []
+
+    company_by_owner = {c.get("owner_id"): c for c in companies if c.get("owner_id")}
+    workspaces_by_account = {}
+    account_for_workspace = {}
+    for workspace in workspaces:
+        wid, owner = workspace.get("id"), workspace.get("owner_id")
+        if not wid or not owner:
+            continue
+        # Legacy workspaces pre-date companies. A workspace owned by the company owner is still a
+        # company asset; newly created ones additionally carry company_id as an explicit receipt.
+        company = company_by_owner.get(owner)
+        account_id = company.get("owner_id") if company else owner
+        account_for_workspace[wid] = account_id
+        workspaces_by_account.setdefault(account_id, set()).add(wid)
+
+    # A seat is a unique person across all company/account workspaces, matching billing.store.
+    seats_by_account = {}
+    company_workspace_members = set()
+    for membership in memberships:
+        owner = account_for_workspace.get(membership.get("workspace_id"))
+        uid = membership.get("user_id")
+        if owner and uid:
+            seats_by_account.setdefault(owner, set()).add(uid)
+            if owner in company_by_owner:
+                company_workspace_members.add(uid)
+
+    daily_usage = {}
+    try:
+        rows = db.aq("SELECT account_id, metric, count FROM usage_events WHERE day=:day LIMIT 100000",
+                     {"day": bstore.today()}) or []
+        for row in rows:
+            account_id, metric = row.get("account_id"), row.get("metric")
+            if account_id and metric:
+                bucket = daily_usage.setdefault(account_id, {})
+                bucket[metric] = bucket.get(metric, 0) + _as_int(row.get("count"))
+    except Exception:
+        # The usage meter is optional for older installations.  A missing meter must never make
+        # account management unusable; all non-metered values remain exact.
+        daily_usage = {}
+
+    report = []
+
+    def account_row(*, row_id, owner, account_type, company=None):
+        owner_id = owner.get("id")
+        subscription = subscriptions.get(owner_id) or {}
+        overrides = _parse_overrides(subscription)
+        plan_key = subscription.get("plan")
+        plan = effective_plan(plan_key) if plan_key else None
+        limits = _effective_limits_dict(plan, overrides).get("effective") or {}
+        metered = daily_usage.get(owner_id, {})
+        signals = _as_int(metered.get("signals"))
+        scrapes = _as_int(metered.get("scrape"))
+        workspace_count = len(workspaces_by_account.get(owner_id, set()))
+        seat_count = len(seats_by_account.get(owner_id, set()))
+
+        ratios = []
+        for used, limit in ((signals, limits.get("signals_per_day")),
+                            (workspace_count, limits.get("max_workspaces")),
+                            (seat_count, limits.get("max_seats"))):
+            try:
+                if limit is not None and float(limit) > 0:
+                    ratios.append(float(used) / float(limit))
+            except (TypeError, ValueError):
+                continue
+        pressure = max(ratios, default=0.0)
+        attention = "blocked" if pressure >= 1 else "near_limit" if pressure >= .8 else "healthy"
+        return {
+            "id": row_id,
+            "owner_id": owner_id,
+            "account_type": account_type,
+            "company_name": auth_store.company_display_name(company) if company else None,
+            "domain": (company or {}).get("domain"),
+            "owner_name": owner.get("name") or (owner.get("email") or "").split("@")[0],
+            "owner_email": owner.get("email"),
+            "member_count": seat_count,
+            "status": effective_status(owner),
+            "plan": plan_key,
+            "signals_today": signals,
+            "scrapes_today": scrapes,
+            "workspaces_used": workspace_count,
+            "workspaces_limit": limits.get("max_workspaces"),
+            "seats_used": seat_count,
+            "seats_limit": limits.get("max_seats"),
+            "signals_limit": limits.get("signals_per_day"),
+            "pressure": round(pressure, 3),
+            "attention": attention,
+            "overridden": bool((overrides.get("limits") or {})),
+        }
+
+    # First emit each verified company exactly once. The company owner is the billing account; all
+    # same-domain employees and invited seats are represented through member_count/seats_used.
+    company_owner_ids = set()
+    for company in companies:
+        owner = users_by_id.get(company.get("owner_id"))
+        if not owner:
+            continue  # orphan safety: no account is ever fabricated from a stale company row
+        company_owner_ids.add(owner.get("id"))
+        report.append(account_row(row_id=company.get("id"), owner=owner, account_type="company", company=company))
+
+    # Personal accounts are independent. A pure guest/member of a company is not an account row;
+    # they consume the company's seat and must never look like a second quota/billing account.
+    for user in users:
+        uid = user.get("id")
+        if not uid or uid in company_owner_ids:
+            continue
+        state = auth_store.company_account_state(user)
+        if state.get("company") and state["company"].get("owner_id") != uid:
+            continue
+        if uid in company_workspace_members and not workspaces_by_account.get(uid):
+            continue
+        if not auth_store.corporate_domain_for_user(user):
+            account_type = "individual"
+        elif state.get("kind") == "verification_required":
+            account_type = "unverified_work_email"
+        else:
+            account_type = "company_setup_pending"
+        report.append(account_row(row_id=uid, owner=user, account_type=account_type))
+
+    term = (q or "").strip().lower()
+    if term:
+        report = [r for r in report if any(term in (r.get(key) or "").lower()
+                                           for key in ("company_name", "domain", "owner_name", "owner_email"))]
+    report.sort(key=lambda r: (r["pressure"], r["signals_today"], r["scrapes_today"]), reverse=True)
+
+    total = len(report)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 50), 200))
+    start = (page - 1) * page_size
+    all_signals = sum(r["signals_today"] for r in report)
+    all_scrapes = sum(r["scrapes_today"] for r in report)
+    return {
+        "rows": report[start:start + page_size],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+        "has_more": start + page_size < total,
+        "summary": {
+            "signals_today": all_signals,
+            "scrapes_today": all_scrapes,
+            "near_limit": sum(1 for r in report if r["attention"] == "near_limit"),
+            "blocked": sum(1 for r in report if r["attention"] == "blocked"),
+        },
+    }
+
+
 # ── workspaces (org view) ────────────────────────────────────────────────────
 def list_workspaces(*, q=None, page=1, page_size=25, sort="created_desc"):
     rows = db.aq("SELECT FROM workspaces LIMIT :cap", {"cap": LIST_CAP}) or []
+    companies = {c.get("id"): c for c in auth_store.list_companies() if c.get("id")}
+    companies_by_owner = {c.get("owner_id"): c for c in companies.values() if c.get("owner_id")}
     mem_counts = {}
     for r in db.aq("SELECT workspace_id, count(*) as c FROM workspace_members GROUP BY workspace_id") or []:
         if r.get("workspace_id"):
@@ -633,17 +857,21 @@ def list_workspaces(*, q=None, page=1, page_size=25, sort="created_desc"):
     out = []
     for w in rows:
         owner = owners.get(w.get("owner_id")) or {}
+        company = companies.get(w.get("company_id")) or companies_by_owner.get(w.get("owner_id")) or {}
         out.append({
             "id": w.get("id"), "name": w.get("name"), "slug": w.get("slug"),
             "owner_id": w.get("owner_id"), "owner_email": owner.get("email"),
             "owner_name": owner.get("name"),
             "members": mem_counts.get(w.get("id"), 0),
+            "company_name": auth_store.company_display_name(company) if company else None,
+            "company_domain": company.get("domain"),
             "created_at": w.get("created_at"), "logo": w.get("logo"),
         })
     term = (q or "").strip().lower()
     if term:
         out = [r for r in out if term in (r["name"] or "").lower()
-               or term in (r["slug"] or "").lower() or term in (r["owner_email"] or "").lower()]
+               or term in (r["slug"] or "").lower() or term in (r["owner_email"] or "").lower()
+               or term in (r["company_name"] or "").lower() or term in (r["company_domain"] or "").lower()]
     out.sort(key=lambda r: r.get("created_at") or "", reverse=(sort != "created_asc"))
     total = len(out)
     page = max(1, int(page or 1)); page_size = max(1, min(int(page_size or 25), 200))
@@ -651,6 +879,146 @@ def list_workspaces(*, q=None, page=1, page_size=25, sort="created_desc"):
     return {"rows": out[start:start + page_size], "total": total, "page": page,
             "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size),
             "has_more": start + page_size < total}
+
+
+def workspace_360(workspace_id):
+    """A privacy-conscious workspace view for the platform console.
+
+    It exposes ownership, membership and integration *metadata* needed for support, never the
+    workspace database names, source payloads, credentials, or graph contents.
+    """
+    ws = auth_store.get_workspace_by_id(workspace_id)
+    if not ws:
+        return None
+    users = {u.get("id"): u for u in (db.aq("SELECT id, email, name, avatar, email_verified FROM users LIMIT :cap", {"cap": LIST_CAP}) or [])}
+    memberships = db.aq("SELECT FROM workspace_members WHERE workspace_id=:wid", {"wid": workspace_id}) or []
+    members = []
+    for membership in memberships:
+        user = users.get(membership.get("user_id")) or {}
+        members.append({
+            "id": membership.get("user_id"), "name": user.get("name") or (user.get("email") or "").split("@")[0],
+            "email": user.get("email"), "avatar": user.get("avatar"),
+            "email_verified": bool(user.get("email_verified")), "role": membership.get("role") or "member",
+            "seat_type": membership.get("seat_type") or "chat", "joined_at": membership.get("created_at"),
+        })
+    owner = users.get(ws.get("owner_id")) or {}
+    company = auth_store.get_company_by_id(ws.get("company_id")) if ws.get("company_id") else auth_store.get_company_for_user(owner)
+    connections = []
+    try:
+        from brain import arcade
+        rows = arcade.query_on(db.GLOBAL_DB,
+            "SELECT id, provider, name, status, enabled, last_sync_at FROM connections WHERE workspace_id=:wid LIMIT 200",
+            {"wid": workspace_id}) or []
+        connections = [{
+            "id": r.get("id"), "provider": r.get("provider") or r.get("name") or "Integration",
+            "status": r.get("status") or ("enabled" if r.get("enabled") else "configured"),
+            "last_sync_at": r.get("last_sync_at"),
+        } for r in rows]
+    except Exception:
+        # Some early databases don't have the connection columns.  The admin console remains useful
+        # and does not expose the DB error body to a browser.
+        connections = []
+    telemetry = _workspace_telemetry(ws)
+    return {
+        "workspace": {"id": ws.get("id"), "name": ws.get("name"), "slug": ws.get("slug"),
+                      "logo": ws.get("logo"), "created_at": ws.get("created_at")},
+        "company": ({"id": company.get("id"), "domain": company.get("domain"),
+                     "display_name": auth_store.company_display_name(company), "owner_id": company.get("owner_id")}
+                    if company else None),
+        "owner": {"id": ws.get("owner_id"), "name": owner.get("name"), "email": owner.get("email"),
+                  "email_verified": bool(owner.get("email_verified"))},
+        "members": members,
+        "assets": {"integrations": connections, "integration_count": len(connections)},
+        "telemetry": telemetry,
+    }
+
+
+def _workspace_telemetry(workspace):
+    """Return aggregate-only workspace health/data counts for support.
+
+    Database handles are used internally and deliberately never returned.  Every probe is isolated,
+    so an older workspace schema can show the telemetry that is available without exposing a query
+    error or preventing access to its membership view.
+    """
+    result = {
+        "status": "unavailable", "signals": None, "nodes": None, "edges": None,
+        "topics": None, "brain": {"status": "unavailable", "stage": None, "updated_at": None},
+    }
+    try:
+        from brain import arcade
+
+        def count(db_name, record_type):
+            rows = arcade.query_on(db_name, f"SELECT count(*) as c FROM {record_type}") or []
+            return _as_int((rows[0] or {}).get("c")) if rows else 0
+
+        app_db, kg_db = workspace.get("db_name"), workspace.get("kg_db_name")
+        if app_db:
+            result["signals"] = count(app_db, "signal_clean")
+        if kg_db:
+            for key, record_type in (("nodes", "kg_nodes"), ("edges", "kg_edges"), ("topics", "topics")):
+                try:
+                    result[key] = count(kg_db, record_type)
+                except Exception:
+                    pass
+            try:
+                rows = arcade.query_on(
+                    kg_db,
+                    "SELECT status, stage, updated_at, finished_at, started_at FROM brain_status ORDER BY updated_at DESC LIMIT 1",
+                ) or []
+                row = rows[0] if rows else {}
+                result["brain"] = {
+                    "status": row.get("status") or "idle",
+                    "stage": row.get("stage") or None,
+                    "updated_at": row.get("updated_at") or row.get("finished_at") or row.get("started_at") or None,
+                }
+            except Exception:
+                result["brain"] = {"status": "idle", "stage": None, "updated_at": None}
+        if any(result[k] is not None for k in ("signals", "nodes", "edges", "topics")):
+            result["status"] = "healthy"
+    except Exception:
+        pass
+    return result
+
+
+def integration_report():
+    """Platform integration-health inventory without OAuth/configuration secrets.
+
+    Connections are global infrastructure in Atmos, but a connection can carry a workspace
+    association.  This report resolves only a friendly workspace label and connection health
+    metadata.  It intentionally never returns URLs, selected fields, tokens, webhook secrets, or
+    source records.
+    """
+    try:
+        from brain import arcade
+        rows = arcade.query_on(
+            db.GLOBAL_DB,
+            "SELECT id, provider, name, status, enabled, last_sync_at, workspace_id FROM connections LIMIT 5000",
+        ) or []
+    except Exception:
+        rows = []
+    workspaces = {w.get("id"): w for w in (db.aq("SELECT id, name, slug FROM workspaces LIMIT :cap", {"cap": LIST_CAP}) or [])}
+    out = []
+    summary = {"total": 0, "healthy": 0, "attention": 0, "disabled": 0}
+    for row in rows:
+        raw = str(row.get("status") or "").strip().lower()
+        if not row.get("enabled"):
+            health = "disabled"
+        elif raw in {"error", "failed", "broken", "expired", "disconnected"}:
+            health = "attention"
+        else:
+            health = "healthy"
+        workspace = workspaces.get(row.get("workspace_id")) or {}
+        out.append({
+            "id": row.get("id"), "provider": row.get("provider") or row.get("name") or "Integration",
+            "status": health, "source_status": raw or ("enabled" if row.get("enabled") else "configured"),
+            "last_sync_at": row.get("last_sync_at"),
+            "workspace": {"id": workspace.get("id"), "name": workspace.get("name"), "slug": workspace.get("slug")},
+        })
+        summary["total"] += 1
+        summary[health] += 1
+    out.sort(key=lambda item: (0 if item["status"] == "attention" else 1 if item["status"] == "disabled" else 2,
+                               item["last_sync_at"] or ""))
+    return {"rows": out, "summary": summary}
 
 
 # ── admins ───────────────────────────────────────────────────────────────────

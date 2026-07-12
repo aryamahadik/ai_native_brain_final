@@ -155,6 +155,13 @@ def delete_user(uid):
         db.ac("DELETE FROM user_presence WHERE user_id = :id", {"id": uid})
     except Exception:
         pass
+    # A company account cannot outlive its billing owner. The caller has already removed the
+    # owner's workspaces before delete_user() runs, so deleting this record cannot strand a live
+    # tenant or transfer domain billing to an arbitrary member.
+    try:
+        db.ac("DELETE FROM companies WHERE owner_id = :id", {"id": uid})
+    except Exception:
+        pass
     db.ac("DELETE FROM users WHERE id = :id", {"id": uid})
 
 
@@ -165,6 +172,161 @@ def set_email(uid, email):
 
 def touch_login(uid):
     db.ac("UPDATE users SET last_login_at=:ts WHERE id=:id", {"ts": now_iso(), "id": uid})
+
+
+# ── verified company-domain accounts ─────────────────────────────────────────
+def corporate_domain_for_user(user_or_id):
+    """Return a claimable business domain, or ``None`` for a personal/invalid address.
+
+    A company is intentionally keyed by the exact normalized email domain—not a fuzzy domain
+    similarity.  Free mailbox providers remain personal accounts and can never be claimed as a
+    shared company merely because two unrelated people use the same provider.
+    """
+    user = user_or_id if isinstance(user_or_id, dict) else get_user_by_id(user_or_id)
+    domain = sec.email_domain((user or {}).get("email"))
+    return domain if domain and not sec.is_free_email_domain(domain) else None
+
+
+def get_company_by_domain(domain):
+    domain = (domain or "").strip().lower()
+    if not domain:
+        return None
+    rows = db.aq("SELECT FROM companies WHERE domain=:domain LIMIT 1", {"domain": domain}) or []
+    return rows[0] if rows else None
+
+
+def get_company_by_id(company_id):
+    rows = db.aq("SELECT FROM companies WHERE id=:id LIMIT 1", {"id": company_id}) or []
+    return rows[0] if rows else None
+
+
+def get_company_for_user(user_or_id):
+    """Find the company associated with a user's verified corporate email domain.
+
+    This does *not* grant membership. It only identifies the company billing boundary; invite or
+    email-invitation acceptance remains the sole path into a workspace.
+    """
+    user = user_or_id if isinstance(user_or_id, dict) else get_user_by_id(user_or_id)
+    domain = corporate_domain_for_user(user)
+    return get_company_by_domain(domain) if domain else None
+
+
+def list_companies():
+    return db.aq("SELECT FROM companies LIMIT 50000") or []
+
+
+def company_display_name(company_or_domain):
+    """Stable company label for admin surfaces: the registered domain stem, never an owner's name.
+
+    ``acme.com`` → ``acme`` and ``north-star.co.uk`` → ``north-star``.  The full domain remains
+    available separately as the durable identity/provenance field.
+    """
+    domain = (company_or_domain.get("domain") if isinstance(company_or_domain, dict)
+              else company_or_domain) or ""
+    domain = str(domain).strip().lower()
+    return domain.split(".", 1)[0] or domain
+
+
+def claim_company_for_verified_user(user_id):
+    """Atomically establish a previously-unclaimed corporate company at first plan purchase.
+
+    Call this only from the successful company-plan selection/checkout completion path. A verified
+    mailbox proves the buyer controls its address, but does not create a company by itself. The
+    unique domain index is the race barrier: if two verified coworkers attempt the first purchase
+    concurrently, exactly one becomes the owner; the loser is returned the existing company and
+    must join with an invite.
+    """
+    user = get_user_by_id(user_id)
+    if not user:
+        raise LookupError("Account not found.")
+    domain = corporate_domain_for_user(user)
+    if not domain:
+        return None
+    if not user.get("email_verified"):
+        raise PermissionError("Verify your work email before creating your company account.")
+    existing = get_company_by_domain(domain)
+    if existing:
+        return existing
+    company_id = _uuid()
+    try:
+        db.ac(
+            "INSERT INTO companies SET id=:id, domain=:domain, owner_id=:owner, display_name=:label, "
+            "verified_at=:ts, verification_method='verified_work_email', established_via='first_plan_purchase', created_at=:ts",
+            {"id": company_id, "domain": domain, "owner": user_id,
+             "label": company_display_name(domain), "ts": now_iso()},
+        )
+    except Exception:
+        # The only expected create race is the UNIQUE domain index. Never infer ownership from an
+        # exception; re-read and fail closed if no valid winner can be found.
+        existing = get_company_by_domain(domain)
+        if existing:
+            return existing
+        raise
+    return get_company_by_id(company_id)
+
+
+def company_account_state(user_or_id):
+    """Return the safe company/billing relationship for a user.
+
+    ``kind`` is one of individual, company_candidate, company_owner, company_member, or
+    verification_required. A corporate member is intentionally *not* an account owner and cannot
+    create a personal company plan. Personal/free-mail users remain independent accounts.
+    """
+    user = user_or_id if isinstance(user_or_id, dict) else get_user_by_id(user_or_id)
+    if not user:
+        return {"kind": "individual", "company": None, "billing_owner_id": None}
+    domain = corporate_domain_for_user(user)
+    if not domain:
+        return {"kind": "individual", "company": None, "billing_owner_id": user.get("id")}
+    company = get_company_by_domain(domain)
+    if company is None:
+        return {
+            "kind": "verification_required" if not user.get("email_verified") else "company_candidate",
+            "company": None, "domain": domain, "billing_owner_id": user.get("id"),
+        }
+    if not user.get("email_verified"):
+        # A matching address string is not proof of mailbox control. Even when the company already
+        # exists, verify before treating the person as a company member or allowing a domain-locked
+        # invite code to be redeemed.
+        return {
+            "kind": "verification_required", "company": company, "domain": domain,
+            "billing_owner_id": company.get("owner_id"),
+        }
+    return {
+        "kind": "company_owner" if company.get("owner_id") == user.get("id") else "company_member",
+        "company": company, "domain": domain, "billing_owner_id": company.get("owner_id"),
+    }
+
+
+def create_email_verification_token(user_id):
+    """Mint a single-use work-email verification token; only its hash is persisted."""
+    token = sec.mint_token()
+    # One current token per user keeps the table compact and makes re-send unambiguous.
+    db.ac("DELETE FROM email_verification_tokens WHERE user_id=:uid", {"uid": user_id})
+    db.ac(
+        "INSERT INTO email_verification_tokens SET token_hash=:th, user_id=:uid, created_at=:ts, "
+        "expires_at=:exp, used=false",
+        {"th": sec.sha256_hex(token), "uid": user_id, "ts": now_iso(),
+         "exp": _now() + sec.EMAIL_CHANGE_TTL_SECONDS},
+    )
+    return token
+
+
+def consume_email_verification_token(token):
+    """Atomically consume a verification token and mark that exact account email verified."""
+    if not token:
+        return None
+    token_hash = sec.sha256_hex(token)
+    rows = db.aq("SELECT FROM email_verification_tokens WHERE token_hash=:th LIMIT 1", {"th": token_hash}) or []
+    row = rows[0] if rows else None
+    if not row or row.get("used") or float(row.get("expires_at") or 0) < _now():
+        return None
+    result = db.ac("UPDATE email_verification_tokens SET used=true WHERE token_hash=:th AND used=false", {"th": token_hash})
+    if _affected(result) < 1:
+        return None
+    user_id = row.get("user_id")
+    db.ac("UPDATE users SET email_verified=true, updated_at=:ts WHERE id=:id", {"ts": now_iso(), "id": user_id})
+    return get_user_by_id(user_id)
 
 
 # ── presence (account-level status + heartbeat) ───────────────────────────────
@@ -492,14 +654,14 @@ def revoke_invitation(invitation_id, workspace_id):
 
 
 # ── workspaces ───────────────────────────────────────────────────────────────
-def create_workspace_row(name, slug, owner_id, db_name, kg_db_name, logo=None):
+def create_workspace_row(name, slug, owner_id, db_name, kg_db_name, logo=None, company_id=None):
     wid = _uuid()
     code = sec.invite_code()
     db.ac(
         "INSERT INTO workspaces SET id=:id, name=:name, slug=:slug, owner_id=:owner, "
-        "db_name=:db, kg_db_name=:kg, invite_code=:code, logo=:logo, created_at=:ts",
+        "company_id=:company, db_name=:db, kg_db_name=:kg, invite_code=:code, logo=:logo, created_at=:ts",
         {"id": wid, "name": name, "slug": slug, "owner": owner_id, "db": db_name,
-         "kg": kg_db_name, "code": code, "logo": logo, "ts": now_iso()},
+         "company": company_id, "kg": kg_db_name, "code": code, "logo": logo, "ts": now_iso()},
     )
     return get_workspace_by_id(wid)
 

@@ -33,10 +33,15 @@ RESET_TTL_SECONDS = int(os.environ.get("AUTH_RESET_TTL", str(3600)))            
 EMAIL_CHANGE_TTL_SECONDS = int(os.environ.get("AUTH_EMAIL_CHANGE_TTL", str(3600)))    # 1 hour
 OAUTH_STATE_TTL_SECONDS = int(os.environ.get("AUTH_OAUTH_STATE_TTL", str(600)))       # 10 min (Google flow)
 INVITE_TTL_SECONDS = int(os.environ.get("AUTH_INVITE_TTL", str(7 * 24 * 3600)))        # 7 days (team invite)
-# SEC-025: Secure defaults ON (cookies only sent over https) — explicit opt-out for localhost dev
-# via AUTH_COOKIE_SECURE=0. SameSite defaults to Strict (CSRF hardening); the Google OAuth state
-# cookie still uses Lax explicitly (google.py) because it must survive the cross-site return redirect.
-COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "1") == "1"                       # default ON; set 0 for http://localhost dev
+# SEC-025: Secure defaults ON (cookies only sent over https).  A direct HTTP request to a literal
+# loopback host is the one safe exception: browsers otherwise discard a Secure cookie, making the
+# local Vite/control-centre workflow impossible to sign into.  This is deliberately host *and*
+# scheme constrained (not a broad development-mode switch), so every non-loopback deployment keeps
+# Secure cookies even if it is accidentally served over HTTP.  AUTH_COOKIE_SECURE=0 remains an
+# explicit operator override for unusual local test rigs.  SameSite defaults to Strict (CSRF
+# hardening); the Google OAuth state cookie still uses Lax explicitly (google.py) because it must
+# survive the cross-site return redirect.
+COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "1") == "1"
 COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "strict")
 
 # Rate limit: N failed-able attempts per window per (email, ip).
@@ -139,6 +144,18 @@ FREE_EMAIL_DOMAINS = {
 }
 
 
+def _configured_personal_domains():
+    """Deployment extension for public/personal providers not in the built-in baseline.
+
+    The account classifier is never tied to an individual customer/domain. Operators can extend
+    the generic-provider set without a code deploy, for example
+    ``AUTH_PERSONAL_EMAIL_DOMAINS='examplemail.test,provider.invalid'``. An exact provider-domain
+    policy is intentional: private custom domains remain company candidates after mailbox proof.
+    """
+    raw = os.environ.get("AUTH_PERSONAL_EMAIL_DOMAINS", "")
+    return {part.strip().lower() for part in raw.split(",") if part.strip()}
+
+
 def email_domain(email):
     """The lowercased domain of an email ('a@Acme.com' → 'acme.com'), or '' if malformed."""
     e = normalize_email(email)
@@ -146,7 +163,7 @@ def email_domain(email):
 
 
 def is_free_email_domain(domain):
-    return (domain or "").lower() in FREE_EMAIL_DOMAINS
+    return (domain or "").lower() in (FREE_EMAIL_DOMAINS | _configured_personal_domains())
 
 
 # SEC-P3: trivially-compromised / most-breached passwords. Length alone (NIST 800-63B) accepts
@@ -184,22 +201,48 @@ def password_problem(password):
 
 
 # ── cookie helpers ───────────────────────────────────────────────────────────
-def set_session_cookie(response, token):
+def _loopback_http_request(request):
+    """True only for an actual plain-HTTP request to a literal loopback host.
+
+    We never trust a forwarded host/scheme header here.  A browser cannot forge its Host header,
+    and limiting the exception to localhost/loopback avoids weakening production cookie transport.
+    """
+    if not request:
+        return False
+    try:
+        if str(request.url.scheme).lower() != "http":
+            return False
+        raw_host = (request.headers.get("host") or "").strip().lower()
+        if raw_host.startswith("["):  # [::1]:8000
+            host = raw_host[1:].split("]", 1)[0]
+        else:
+            host = raw_host.split(":", 1)[0]
+        return host in {"localhost", "127.0.0.1", "::1"}
+    except Exception:
+        return False
+
+
+def cookie_secure_for_request(request=None):
+    """Return the only safe cookie transport policy for this response."""
+    return bool(COOKIE_SECURE and not _loopback_http_request(request))
+
+
+def set_session_cookie(response, token, request=None):
     response.set_cookie(
         key=SESSION_COOKIE,
         value=token,
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
-        secure=COOKIE_SECURE,
+        secure=cookie_secure_for_request(request),
         samesite=COOKIE_SAMESITE,
         path="/",
     )
 
 
-def clear_session_cookie(response):
+def clear_session_cookie(response, request=None):
     # Attributes must MATCH set_session_cookie or the browser won't delete the right cookie.
     response.delete_cookie(key=SESSION_COOKIE, path="/", samesite=COOKIE_SAMESITE,
-                           secure=COOKIE_SECURE, httponly=True)
+                           secure=cookie_secure_for_request(request), httponly=True)
 
 
 # ── tiny in-process rate limiter ─────────────────────────────────────────────

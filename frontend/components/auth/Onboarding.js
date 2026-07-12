@@ -14,7 +14,7 @@ import { Button, Field, Icon } from '@/components/atmos-ui';
 // form to onSubmit(form); the parent runs the (slow) create/join INSIDE the workspace-transition
 // animation (so the build is covered by the scene, not a "Working…" button) and reveals the workspace.
 export default function Onboarding({ user, onSubmit, submitError = '', onLogout, canCancel = false, onCancel,
-                                     canCreate = true, onBackToPlans }) {
+                                     canCreate = true, onBackToPlans, company = null }) {
   const [mode, setMode] = useState(canCreate ? 'create' : 'join');   // create | join
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -90,7 +90,7 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
 
           <header style={{ marginBottom: 22 }}>
             <div className="eyebrow eyebrow--accent" style={{ marginBottom: 8 }}>{canCreate ? 'New workspace' : 'Join a workspace'}</div>
-            <h1 style={{ fontSize: 24, marginBottom: 6 }}>{canCreate ? 'Set up your workspace' : 'Join with an invite code'}</h1>
+            <h1 style={{ fontSize: 24, marginBottom: 6 }}>{canCreate ? 'Set up your workspace' : company?.kind === 'company_member' ? `Join @${company.domain}` : 'Join with an invite code'}</h1>
           </header>
 
           {/* two large stone choice cards (hidden when the account can't create yet — join only) */}
@@ -172,7 +172,7 @@ export default function Onboarding({ user, onSubmit, submitError = '', onLogout,
                   <span className="ob-note__i" aria-hidden="true"><Icon name="users" size={16} /></span>
                   <span className="col" style={{ gap: 3, minWidth: 0 }}>
                     <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>You’ll join as a teammate</span>
-                    <span className="faint" style={{ fontSize: 'var(--t-xs)', lineHeight: 1.5 }}>A seat in the existing workspace — its data stays isolated, and you’ll see it the moment you join.</span>
+                    <span className="faint" style={{ fontSize: 'var(--t-xs)', lineHeight: 1.5 }}>{company?.kind === 'company_member' ? `Your seat is managed by the verified @${company.domain} company owner. A secret invite code is still required.` : 'A seat in the existing workspace — its data stays isolated, and you’ll see it the moment you join.'}</span>
                   </span>
                 </div>
               </>
