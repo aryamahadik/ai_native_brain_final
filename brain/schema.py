@@ -56,6 +56,7 @@ UNIQUE_KEYS = [
 PROPERTIES = [
     ("kg_nodes", "source_domain", "STRING"),
     ("kg_nodes", "source_url", "STRING"),
+    ("kg_nodes", "evidence_role", "STRING"),
 ]
 
 _KIND_DDL = {"document": "DOCUMENT", "vertex": "VERTEX", "edge": "EDGE"}

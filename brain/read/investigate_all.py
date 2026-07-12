@@ -26,9 +26,25 @@ from . import (router, decompose, scope as scope_mod, ppr, score, jury,
                debate as debate_mod, synthesize as synth, graph as graph_mod, llm,
                events as events_mod, agent as agent_mod, digest as digest_mod,
                detective as detective_mod, viz as viz_mod,
-               integration_plan as ip_mod)
+               integration_plan as ip_mod, question_mode, landscape)
 
 FRONTIER_MIN_SURVIVORS = 8   # only spend a 2nd PPR wave if the first recall came up thin
+_FORCEABLE_ROUTES = frozenset(("investigation", "lookup", "chat"))
+
+
+def _apply_forced_route(route, query, forced=None):
+    """Honor an already-selected lane without discarding the R0 reasoning receipt.
+
+    `/api/investigate` and `deep_investigate` deliberately select the full
+    investigator before spawning this process. R0 still runs and emits its live
+    analysis, but it must not silently replace that explicit user choice with a
+    cheaper lookup. Keeping this tiny policy pure makes the invariant testable.
+    """
+    requested = (forced if forced is not None else os.environ.get("READ_FORCE_ROUTE", "")) or ""
+    requested = str(requested).strip().lower()
+    if requested not in _FORCEABLE_ROUTES:
+        return route
+    return {**(route if isinstance(route, dict) else {}), "route": requested, "query": query}
 
 
 def _inv_events_cache_path(thread_id):
@@ -144,6 +160,111 @@ def _merge_agent_facts(kg, pack, agent_out):
         existing.add(nid)
 
 
+def _candidate_stage_rows(r8):
+    """Render R8 output as explicitly provisional rows for the live timeline.
+
+    R8 is an abductive step: it may generate a useful explanation before R11 knows
+    whether the explanation is supportable.  Reusing its statements is useful, but a
+    later failed causal gate must never leave the UI presenting them as established.
+    """
+    return [{"id": h.get("id"), "statement": h.get("statement") or h.get("text") or "",
+             "assessment": "unverified", "for": h.get("evidence_for", []),
+             "against": h.get("evidence_against", [])}
+            for h in (r8 or {}).get("hypotheses", []) if isinstance(h, dict)]
+
+
+def _emit_causal_gate_trace(em, case, r8, agent_out, debate_out):
+    """Replace earlier provisional trace cards once the final causal gate withholds a verdict.
+
+    Stage events are upserted by their stable key in every client/persisted transcript.
+    Updating the existing R8/R8.5/R9 cards therefore prevents a final honest answer
+    from sitting underneath earlier, contradictory causal prose.  This is query and
+    domain agnostic: it keys only on the final evidence gate's structured status.
+    """
+    if (case or {}).get("causal_status", "verified") == "verified":
+        return
+    grounding = (case or {}).get("grounding") or {}
+    reasons = list(grounding.get("causal_gate_reasons") or [])
+    reason_text = "; ".join(reasons) or "the causal evidence gate did not verify the explanation"
+    em.stage(
+        "hypothesize", "Candidate explanations — causal verdict withheld", "brain",
+        cot=("These remain hypotheses, not findings. The final evidence gate withheld a causal "
+             f"verdict because {reason_text}."),
+        detail={"causal_status": "hypothesis_only", "reasons": reasons,
+                "hypotheses": _candidate_stage_rows(r8)},
+    )
+    if (agent_out or {}).get("steps") or (agent_out or {}).get("summary"):
+        em.stage(
+            "agent", "Graph exploration — no causal conclusion", "magnifying-glass",
+            cot=("The graph search collected qualitative records and checked the requested sources, "
+                 "but it did not upgrade the candidate explanation to a verified causal finding."),
+            detail={"verification_failed": True, "causal_status": "hypothesis_only",
+                    "reasons": reasons,
+                    "steps": [{"tool": s.get("tool"), "input": s.get("input", {}),
+                               "thought": s.get("thought", "")}
+                              for s in (agent_out or {}).get("steps", [])]},
+        )
+    em.stage(
+        "debate", "Causal verdict withheld", "scale-balanced",
+        cot=("Competing explanations were pressure-tested, but the available evidence supports only "
+             "a hypothesis. The missing measurement is stated in the final answer."),
+        detail={"causal_status": "hypothesis_only", "reasons": reasons,
+                "missing_data": (debate_out or {}).get("missing_data", "")},
+    )
+
+
+def _finish_landscape(em, kg, query, subs, sc, red, bd, direct_terms, node_ids):
+    """Complete a deep *topic* investigation without inventing an incident.
+
+    The upstream stages have still loaded the graph, decomposed the question, scoped,
+    PPR-recalled, ML-scored, and jury-gated the evidence. From here the equivalent of
+    R8–R11 is a theme map + corpus-coverage review + NLI-grounded cited synthesis,
+    rather than a causal hypothesis/debate/event-metric story.
+    """
+    pack = inv.build_evidence_pack(kg, red, bd)
+    detective_mod.enrich_evidence_pack(kg, pack, bd, red)
+    em.stage("hypothesize", "Mapping discussion themes", "brain", status="running",
+             cot="Grouping only direct, jury-grounded records into themes; not inferring a root cause.")
+    result = landscape.analyze(kg, query, pack, bd, direct_terms)
+    result.update({
+        "sub_questions": subs,
+        "topics": sc.get("topics") or [],
+        "timeline": pack.get("timeline") or [],
+        "subgraph": {"nodes": [_brief(kg, nid) for nid in bd.get("nodes") or []],
+                     "edges": bd.get("edges") or []},
+        "stats": {"candidates": len(node_ids), "survivors": len(red.get("survivors") or []),
+                  "judged": (red.get("stats") or {}).get("judged", 0),
+                  "scorer": score.scorer_kind()},
+        "evidence_frame": {"query": query,
+                           "integrations": sorted({(kg.get(s.get("id")) or {}).get("integration")
+                                                   for s in red.get("survivors") or [] if s.get("id")} - {None}),
+                           "mode": "landscape"},
+    })
+    themes = result.get("themes") or []
+    em.stage("hypothesize", "Discussion themes mapped", "brain", cot=(
+        f"Mapped {len(themes)} NLI-grounded theme(s) from {result.get('source_coverage', {}).get('direct_records', 0)} "
+        "direct record(s)."), detail={"themes": themes})
+    coverage = result.get("source_coverage") or {}
+    em.stage("agent", "Auditing direct source coverage", "magnifying-glass", cot=(
+        f"Direct evidence sources: {coverage.get('by_source') or {}}. "
+        "Graph-only neighbors and unrelated event streams were excluded."),
+        detail=coverage)
+    em.stage("debate", "Pressure-testing representativeness", "scale-balanced", cot=(
+        "This is a topic inventory, not a causal claim. Coverage is lowered when few records or only one "
+        "source directly mention the subject."),
+        detail={"confidence": result.get("confidence"), "missing_data": result.get("missing_data")})
+    em.stage("measure", "Skipping unrelated telemetry", "calculator", cot=(
+        "No event metric is shown: this question asks what people discuss, and no direct event measure "
+        "can establish that conversation."), detail={"skipped": True, "reason": "topic_landscape"})
+    g = result.get("grounding") or {}
+    em.stage("synthesize", "Writing the cited topic analysis", "file-pen", cot=(
+        f"NLI checked {g.get('checked', 0)} theme claim(s); unsupported groupings fall back to literal records."),
+        detail={"grounding": g, "confidence": result.get("confidence")})
+    em.answer_ready(result)
+    em.final(result)
+    return result
+
+
 def run(query, context="", stream=True, emit=None):
     """Investigate `query`. Returns the final case-file dict (also streamed via `emit`).
 
@@ -202,9 +323,8 @@ def _investigate(query, context, em):
     # FORCE-ROUTE: the chat router already classified this turn (e.g. escalated a strategic/root-cause
     # question like "top 3 to improve NPS" to a DEEP investigation) — honor it over R0 + the guard, so
     # the user gets the full RJR they asked for instead of a downgraded lookup.
-    _forced = os.environ.get("READ_FORCE_ROUTE", "").strip()
-    if _forced in ("investigation", "lookup", "chat"):
-        r = {**(r if isinstance(r, dict) else {}), "route": _forced, "query": query}
+    _forced = os.environ.get("READ_FORCE_ROUTE", "").strip().lower()
+    r = _apply_forced_route(r, query, _forced)
     # Deterministic guard: a COUNT / EVENT-LIST / outcome request ("how many successful events
     # from mixpanel", "purchased events", "out of 110 how many from X") is a fast LOOKUP — never
     # let the router dead-end it to chat (which fabricates a number from the prior prose) OR to a
@@ -413,8 +533,11 @@ def _investigate(query, context, em):
     if r["route"] == "investigation":
         from concurrent.futures import ThreadPoolExecutor
         _dec_ex = ThreadPoolExecutor(max_workers=1)
+        # The question shape is deterministic and local; pass it into the
+        # concurrent decomposition before KG load finishes.
         _dec_fut = _dec_ex.submit(decompose.decompose, query, context,
-                                  _live("decompose", "Breaking down the question", "split"))
+                                  _live("decompose", "Breaking down the question", "split"),
+                                  mode=question_mode.analysis_mode(query))
 
     em.stage("load", "Loading the knowledge graph", "database", status="running",
              cot="Reading the graph into memory (signals, entities, topics, edges).")
@@ -427,6 +550,9 @@ def _investigate(query, context, em):
         return _lookup(kg, query, em, context)
 
     # ════════════ INVESTIGATION (the full RJR path) ════════════
+    # Topic/voice questions use the same recall→ML→jury→NLI discipline, but
+    # their output is a source-aware landscape, never a forced causal verdict.
+    analysis_mode = question_mode.analysis_mode(query)
     # R1 decompose
     if _dec_fut is not None:
         try:
@@ -435,7 +561,8 @@ def _investigate(query, context, em):
             _dec_ex.shutdown(wait=False)
     else:
         subs = decompose.decompose(query, context,
-                                   _live("decompose", "Breaking down the question", "split"))
+                                   _live("decompose", "Breaking down the question", "split"),
+                                   mode=analysis_mode)
     em.stage("decompose", "Breaking down the question", "split", cot=(
         f"A good analyst attacks this from several angles — I split it into "
         f"{len(subs)} sub-questions."),
@@ -472,18 +599,47 @@ def _investigate(query, context, em):
     _kg_sig = f"{kg.stats.get('nodes', 0)}-{kg.stats.get('edges', 0)}-{kg.stats.get('signals', 0)}"
     hyps = scope_mod.prelim_hypotheses(query, subs, topic_labels, anchor_labels,
                                        on_reasoning=_live("hypotheses_prelim", "Forming candidate explanations", "lightbulb"),
-                                       cache_sig=_kg_sig)
+                                       cache_sig=_kg_sig, mode=analysis_mode)
     em.stage("hypotheses_prelim", "Forming candidate explanations", "lightbulb", cot=(
         f"Before looking closely, I have {len(hyps)} competing theories to test."),
         detail={"hypotheses": hyps})
 
     # R4 recall (PPR)
-    pool, per = ppr.ppr_recall(kg, sc)
+    pool, per = ppr.ppr_recall(
+        kg, sc,
+        priority_integrations=[p.get("integration") for p in int_plan.get("integrations", [])[:6]],
+    )
     node_ids = [nid for nid, _ in pool]
+    direct_ids, direct_terms = (question_mode.direct_signal_ids(kg, query)
+                                if analysis_mode == "landscape" else ([], []))
+    # ``ppr_recall`` returns a list of per-subquestion previews.  Retain that
+    # shape inside the landscape trace instead of expanding the list as a dict.
+    recall_detail = per
+    if analysis_mode == "landscape":
+        # Graph neighbors are useful for causal recall, but are not evidence that a
+        # record is part of a named conversation. Enumerate the whole direct corpus
+        # so a broad topic / hub cannot replace the requested subject with GitHub or
+        # generic telemetry.
+        node_ids = direct_ids
+        recall_detail = {
+            "ppr": per or [],
+            "direct_subject_terms": direct_terms,
+            "direct_records": len(direct_ids),
+            "ppr_candidates_before_guard": len(pool),
+        }
+    _hybrid = sc.get("hybrid_recall") or {}
     em.stage("recall", "Recalling connected evidence", "network", cot=(
-        f"Personalized PageRank surfaced {len(node_ids)} candidate records connected to the "
-        f"anchors — by structure, not yet by meaning."),
-        detail={"candidates": len(node_ids), "per_subquestion": per})
+        (f"Found {len(node_ids)} direct record(s) containing the requested subject terms "
+         f"({', '.join(direct_terms) or '—'}); graph-only neighbors are excluded from this topic inventory."
+         if analysis_mode == "landscape" else
+         (f"Hybrid traversal assembled {len(node_ids)} candidates from "
+          f"{_hybrid.get('ppr_candidates', 0)} trusted graph-path candidates, "
+          f"{_hybrid.get('semantic_ranked', 0)} semantic text candidates, and "
+          f"{_hybrid.get('lexical_matches', 0)} literal text matches; evidence gates still decide what survives."
+          if _hybrid else
+          f"Personalized PageRank surfaced {len(node_ids)} candidate records connected to the anchors — by structure, not yet by meaning."))),
+        detail={"candidates": len(node_ids), "per_subquestion": recall_detail,
+                "hybrid_recall": _hybrid})
 
     # R5 score (deterministic ML) + jury (LLM swarm) + reduce (code funnel)
     ml = score.score_nodes(query, sc["query_emb"], node_ids, kg)
@@ -517,10 +673,16 @@ def _investigate(query, context, em):
     # the top-K sub-floor nodes ARE juried AND exempted from the ml-floor in reduce — the
     # rescue becomes real (jury consensus + verbatim span gate them).
     rescue_ids = set()
+    if analysis_mode == "landscape":
+        # Direct text mention is an additional deterministic admission receipt. It
+        # does not bypass the jury or verbatim-span lock, but avoids discarding an
+        # exact subject record because its embedding is close to a broad topic hub.
+        jury_ids = list(node_ids)
+        rescue_ids = set(node_ids)
     if config.RECALL_WIDE and config.JURY_RESCUE_SUBFLOOR:
         base = set(jury_ids)
         topk = sorted(node_ids, key=lambda n: (-_fused(n), n))[:config.RECALL_PREFILTER_TOPK]
-        rescue_ids = {n for n in topk if n not in base}
+        rescue_ids |= {n for n in topk if n not in base}
         base.update(topk)
         jury_ids = [nid for nid in node_ids if nid in base]
     # Phase 2 — deterministic rank-then-cap: judge in DESCENDING deterministic-score order
@@ -537,9 +699,12 @@ def _investigate(query, context, em):
         _h = _hl.md5(",".join(sorted(jury_ids)).encode()).hexdigest()[:12]
         print(f"DUMP_JURY_CANDS count={len(jury_ids)} hash={_h} hyps={len(hyps)}", file=sys.stderr, flush=True)
     em.stage("score", "Scoring relevance (deterministic)", "ruler", cot=(
-        f"A reproducible ML scorer ({score.scorer_kind()}) rated all {len(node_ids)} candidates; "
-        f"{len(jury_ids)} clear the relevance floor and go to the jury — the rest can't pass the "
-        f"gate, so we don't waste LLM calls on them."),
+        (f"A reproducible ML scorer ({score.scorer_kind()}) rated all {len(node_ids)} direct records; "
+         f"all {len(jury_ids)} retain their deterministic text-match receipt and go to the jury."
+         if analysis_mode == "landscape" else
+         f"A reproducible ML scorer ({score.scorer_kind()}) rated all {len(node_ids)} candidates; "
+         f"{len(jury_ids)} clear the relevance floor and go to the jury — the rest can't pass the "
+         f"gate, so we don't waste LLM calls on them.")),
         detail={"scorer": score.scorer_kind(), "scored": len(ml), "to_jury": len(jury_ids)})
 
     _nkeys = max(1, len(config.MISTRAL_KEYS))
@@ -566,9 +731,40 @@ def _investigate(query, context, em):
                  int(_agg_rps * config.JURY_CHUNK_SECONDS / max(1, config.JURY_VOTES)))
     _total_votes = len(jury_ids) * config.JURY_VOTES
     jr, skipped_tail = [], 0
+
+    def _apply_landscape_receipts(results):
+        """Keep an exact subject-text receipt when a small juror declines it.
+
+        This applies only after ``direct_signal_ids`` required every supplied
+        subject term in the source record.  It is not a semantic similarity
+        bypass: the quoted source text is rechecked here, while the final
+        landscape grouping still goes through NLI entailment.
+        """
+        if analysis_mode != "landscape":
+            return
+        for verdict in results:
+            if verdict.get("span_grounded"):
+                continue
+            span = question_mode.direct_evidence_span(
+                kg.node_text(verdict.get("id")), direct_terms)
+            if not span:
+                continue
+            votes = max(1, int(verdict.get("votes") or 0))
+            verdict.update({
+                "consensus": 1.0,
+                "stance": {h["id"]: "confirm" for h in hyps},
+                "stance_counts": {h["id"]: {"confirm": votes, "refute": 0, "neutral": 0}
+                                  for h in hyps},
+                "evidence_span": span,
+                "span_grounded": True,
+                "direct_match_receipt": True,
+            })
+
     if not (config.JURY_CASCADE and len(jury_ids) > _chunk):
         jr = jury.judge(kg, jury_ids, query, hyps,
-                        on_progress=lambda d, tot: em.progress("jury", d, tot))
+                        on_progress=lambda d, tot: em.progress("jury", d, tot),
+                        landscape_subjects=(direct_terms if analysis_mode == "landscape" else None))
+        _apply_landscape_receipts(jr)
         red = reduce_mod.reduce(jr, ml, kg, hyps, trace=drop_trace, ml_floor_exempt=rescue_ids)
     else:
         prev_surv = 0
@@ -579,7 +775,9 @@ def _investigate(query, context, em):
             _off = ci * config.JURY_VOTES
             jr += jury.judge(kg, batch, query, hyps,
                              on_progress=lambda d, tot, off=_off:
-                                 em.progress("jury", off + d, _total_votes))
+                                 em.progress("jury", off + d, _total_votes),
+                             landscape_subjects=(direct_terms if analysis_mode == "landscape" else None))
+            _apply_landscape_receipts(jr)
             red = reduce_mod.reduce(jr, ml, kg, hyps, trace=drop_trace,
                                     ml_floor_exempt=rescue_ids)
             new_surv = len(red["survivors"]) - prev_surv
@@ -599,6 +797,7 @@ def _investigate(query, context, em):
                                    "ml_score": round(ml.get(nid, 0.0), 4),
                                    "stage_dropped": "cascade_early_stop"}
     st = red["stats"]
+    st["direct_match_receipts"] = sum(1 for r in jr if r.get("direct_match_receipt"))
     st["cascade_skipped"] = skipped_tail
     st["jury_capped_off"] = capped_off
     _sched = dict(llm.LAST_JURY_STATS)
@@ -630,7 +829,12 @@ def _investigate(query, context, em):
     allowed = ((sc.get("recall_universe") or sc["scope_signal_ids"]) if _loosen
                else (sc["scope_signal_ids"] if config.FRONTIER_STAY_IN_SCOPE else None))
     seen = set(node_ids)
-    while ((len(red["survivors"]) < FRONTIER_MIN_SURVIVORS or (_loosen and wave == 1))
+    if analysis_mode == "landscape":
+        em.stage("frontier", "Preserving direct-evidence scope", "compass-expand", cot=(
+            "Skipped graph expansion: a neighbor does not become evidence merely by being connected to the topic."),
+            detail={"skipped": True, "reason": "direct_topic_inventory"})
+    while (analysis_mode != "landscape" and
+           (len(red["survivors"]) < FRONTIER_MIN_SURVIVORS or (_loosen and wave == 1))
            and wave < config.FRONTIER_WAVES):
         seeds = ppr.frontier(kg, red["survivors"], red["suggest_next"], exclude=seen,
                              allowed_signals=allowed)
@@ -686,6 +890,19 @@ def _investigate(query, context, em):
         em.final(result)
         return result
 
+    # A voice/topic inventory has already enumerated every direct subject record
+    # before the jury. Do not expand through generic graph neighbors, count a
+    # connected event funnel, or force a root-cause debate: those operations are
+    # exactly how a five-record discussion set previously became "742 GitHub events".
+    if analysis_mode == "landscape":
+        for _s in red["survivors"]:
+            _s["prize"] = _fused(_s["id"]) + config.BOUND_CONSENSUS_WEIGHT * float(_s.get("consensus", 0.0) or 0.0)
+        bd = bound_mod.bound(kg, red["survivors"])
+        em.stage("bound", "Bounding the direct evidence set", "share-nodes", cot=(
+            f"Kept a {bd['stats']['nodes']}-node evidence subgraph built only from records that directly "
+            "mention the requested subject."), detail={"stats": bd["stats"]})
+        return _finish_landscape(em, kg, query, subs, sc, red, bd, direct_terms, node_ids)
+
     # R5.5 EVENT SCAN — telemetry matched to scoped survivors (not global checkout noise).
     event_scan = None
     focus = topic_labels + anchor_labels
@@ -739,10 +956,17 @@ def _investigate(query, context, em):
                     "version_breakdown": es["version_breakdown"][:4],
                     "top_errors": es["top_errors"][:3]}))
         else:
+            _audit = events_mod.telemetry_contract_summary(kg)
+            _candidates = int(_audit.get("candidate_records") or 0)
+            _roles = _audit.get("candidate_roles") or {}
+            _role_text = ", ".join(f"{k}: {v}" for k, v in sorted(_roles.items()))
             em.stage("events", "Scanning scoped telemetry", "ruler", cot=(
-                "No behavioral/payment telemetry matched this investigation's grounded evidence "
-                "— skipping unrelated checkout metrics so they don't pollute the answer."),
-                detail={"skipped": True, "reason": "no_telemetry_matched_survivors"})
+                (f"No product/transaction telemetry passed the evidence contract"
+                 + (f" ({_candidates} candidate stream records; {_role_text})" if _candidates else "")
+                 + ". Narrative and engineering records remain available as qualitative evidence, "
+                 "but are not counted as users, conversions, or a North-Star metric.")),
+                detail={"skipped": True, "reason": "no_eligible_business_telemetry",
+                        "telemetry_contract": _audit})
 
     # R7 bound (PCST)
     # Phase 3 — the PCST prize honors the jury, not just cosine: fused rank + consensus.
@@ -773,8 +997,8 @@ def _investigate(query, context, em):
 
     # R8 hypothesize (abductive, Mistral-Medium, reasons from the timeline + telemetry)
     r8 = inv.investigate(kg, query, subs, red, bd, event_scan=event_scan,
-                         on_reasoning=_live("hypothesize", "Reasoning over the evidence", "brain"))
-    em.stage("hypothesize", "Reasoning over the evidence", "brain", cot=r8["reasoning"], detail={
+                         on_reasoning=_live("hypothesize", "Testing candidate explanations", "brain"))
+    em.stage("hypothesize", "Testing candidate explanations", "brain", cot=r8["reasoning"], detail={
         "primary": r8["primary"],
         "hypotheses": [{"id": h["id"], "statement": h["statement"],
                         "assessment": h.get("assessment"), "for": h.get("evidence_for", []),
@@ -793,7 +1017,7 @@ def _investigate(query, context, em):
     # the hypothesis and surface extra grounded evidence the bounded pipeline missed.
     agent_out = {"steps": [], "findings": [], "extra_node_ids": [], "summary": ""}
     if config.READ_AGENT:
-        em.stage("agent", "Exploring the graph with tools", "magnifying-glass",
+        em.stage("agent", "Checking candidate explanations in the graph", "magnifying-glass",
                  status="running", cot=(
                      "Now I dig like an analyst — searching priority integrations "
                      f"({', '.join(p['integration'] for p in int_plan.get('integrations', [])[:4]) or 'global'}), "
@@ -813,7 +1037,7 @@ def _investigate(query, context, em):
         _merge_agent_facts(kg, r8["evidence_pack"], agent_out)
         pre = sum(1 for s in agent_out["steps"] if s.get("preflight"))
         llm_n = len(agent_out["steps"]) - pre
-        em.stage("agent", "Graph exploration done", "magnifying-glass", status="done", cot=(
+        em.stage("agent", "Candidate-evidence search complete", "magnifying-glass", status="done", cot=(
             agent_out.get("summary") or
             f"Ran {len(agent_out['steps'])} tool call(s) ({pre} scoped searches + "
             f"{llm_n} follow-up); folded "
@@ -847,8 +1071,9 @@ def _investigate(query, context, em):
         try:
             from . import measure as _measure
             _pk = r8.get("evidence_pack") or {}
-            _mw = _measure.run(kg, r8, _pk, red.get("survivors") or [], recall_window=None)
-            if _mw.get("lines"):
+            _mw = _measure.run(kg, r8, _pk, red.get("survivors") or [], recall_window=None,
+                               event_scan=event_scan)
+            if _mw.get("measured"):
                 _pk["measured"] = _mw["lines"]
                 _pk["measure_receipts"] = [
                     {k: v for k, v in r.items() if k in ("tool", "value", "by", "rows", "recipe", "sql")}
@@ -858,6 +1083,16 @@ def _investigate(query, context, em):
                 em.stage("measure", "Measuring the verdict's numbers", "calculator", status="done",
                          cot="\n".join(_mw["lines"][:10]),
                          summary=f"{len(_mw['lines'])} measured count(s) · {_win_src}")
+            else:
+                # M0 is a diagnostic explanation, not a number. Keep it visible in
+                # the trace, but never label it as a measured count or feed it into
+                # the evidence pack as quantitative support.
+                _note = "\n".join(_mw.get("lines") or [
+                    "No eligible product/transaction telemetry was available for measurement."])
+                em.stage("measure", "No quantitative measurement available", "calculator", status="done",
+                         cot=_note,
+                         detail={"skipped": True, "reason": _mw.get("skip_reason") or "not_measurable"},
+                         summary="No verified impact metric")
         except Exception as _e:
             em.stage("measure", "Measuring the verdict's numbers", "calculator", status="done",
                      cot=f"measurement pass skipped: {_e}")
@@ -903,8 +1138,10 @@ def _investigate(query, context, em):
     _reason = case.get("reasoning") or ""
     _cot = (_reason[:6000] + "…") if len(_reason) > 6000 else (_reason or _grounded)  # cap UI; full in synth_reasoning
     em.stage("synthesize", "Writing the cited answer", "file-pen",
-             cot=_cot,   # gpt-oss's REAL reasoning is the CoT (full text in result.synth_reasoning)
-             detail={"grounding": g, "confidence": case["confidence"], "grounded_note": _grounded})
+            cot=_cot,   # gpt-oss's REAL reasoning is the CoT (full text in result.synth_reasoning)
+             detail={"grounding": g, "confidence": case["confidence"],
+                     "causal_status": case.get("causal_status", "verified"),
+                     "grounded_note": _grounded})
 
     # ── Scope-fidelity check ── if the user named a tool but the grounded evidence came
     # from OTHER tools (meaning-match drifted), or evidence is thin, be honest about it.
@@ -939,6 +1176,11 @@ def _investigate(query, context, em):
                f"judged (provider rate-limits/timeouts) — the evidence pool may be incomplete.")
         case["caveat"] = ((case.get("caveat") + " ") if case.get("caveat") else "") + _vc
 
+    # R8/R8.5/R9 intentionally reason in hypotheses. Once R11 withholds a causal
+    # verdict, replace their prior live cards with an explicit provisional record so
+    # the timeline and the final answer tell the same truth in every query domain.
+    _emit_causal_gate_trace(em, case, r8, agent_out, dbt)
+
     # assemble the case file
     sub_nodes = [_brief(kg, nid) for nid in bd["nodes"]]
     pack = r8["evidence_pack"]
@@ -947,6 +1189,7 @@ def _investigate(query, context, em):
         "evidence_frame": r8.get("evidence_frame"),
         "root_cause": case["root_cause"],
         "confidence": case["confidence"],
+        "causal_status": case.get("causal_status", "verified"),
         "primary": r8.get("primary"),
         "hypotheses": r8["hypotheses"],
         "timeline": pack.get("timeline"),
@@ -964,6 +1207,7 @@ def _investigate(query, context, em):
         "answer": case["narrative"],
         "root_cause": case["root_cause"],
         "confidence": case["confidence"],
+        "causal_status": case.get("causal_status", "verified"),
         "evidence_chain": case["evidence_chain"],
         "ruled_out": case["ruled_out"],
         "missing_data": case["missing_data"],

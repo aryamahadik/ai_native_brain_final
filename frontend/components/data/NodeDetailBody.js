@@ -143,6 +143,21 @@ export default function NodeDetailBody({ detail, loading, onNavigate }) {
           </div>
         </div>
       )}
+      {Array.isArray(src.affinity_members) && src.affinity_members.length > 0 && (
+        <div className="field">
+          <span className="label">Context links · not verified members</span>
+          <div className="col gap1">
+            {src.affinity_members.slice(0, 30).map((m, i) => (
+              <div className="tres" key={i} style={{ width: '100%' }} title="Nearest-topic retrieval context; it does not assert topic membership.">
+                <span className="dot" style={{ background: 'var(--amber, #d9901a)', flex: 'none' }} />
+                <span style={{ fontSize: 'var(--t-xs)', minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cleanLabel(m.label)}</span>
+                {typeof m.score === 'number' && <span className="faint mono" style={{ fontSize: 'var(--t-2xs)', flex: 'none' }}>{m.score.toFixed(2)}</span>}
+                {m.integration && <span className="faint mono" style={{ fontSize: 'var(--t-2xs)', flex: 'none' }}>{integName(m.integration)}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {Array.isArray(src.subtopics) && src.subtopics.length > 0 && (
         <div className="field">
           <span className="label">Subtopics</span>

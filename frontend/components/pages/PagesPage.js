@@ -9,6 +9,7 @@
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import { listPages, createPage, deletePage, saveBlocks, updatePageMeta, getTranscriptFolder, getInitiativesFolder, movePage } from '@/lib/pagesApi';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { confirmDialog } from '@/lib/notify';
@@ -238,6 +239,25 @@ export default function PagesPage({ onNavigate }) {
   // breadcrumb chain for the active page (root → active)
   const crumbs = [];
   { let cur = byId[active]; const seen = new Set(); while (cur && !seen.has(cur.id)) { seen.add(cur.id); crumbs.unshift({ id: cur.id, title: cur.title || 'Untitled', icon: cur.icon }); cur = cur.parent_id ? byId[cur.parent_id] : null; } }
+
+  useEffect(() => {
+    const current = byId[active];
+    if (!current || current.is_folder) {
+      clearShellNav('pages');
+      return undefined;
+    }
+    const parent = crumbs[crumbs.length - 2];
+    setShellNav({
+      section: 'pages',
+      trail: crumbs.map((crumb, index) => ({
+        label: crumb.title,
+        onClick: index < crumbs.length - 1 ? () => setActive(crumb.id) : undefined,
+      })),
+      onRoot: () => setActive(null),
+      back: { label: parent?.title || 'All pages', onClick: () => setActive(parent?.id || null) },
+    });
+    return () => clearShellNav('pages');
+  }, [active, pages]);
 
   // search OR a non-"all" filter flattens the tree to matching pages; otherwise render the hierarchy
   const searching = q.trim().length > 0;

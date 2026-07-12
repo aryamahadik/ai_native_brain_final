@@ -72,6 +72,7 @@ export const KG_THEME = {
     edgeMentions: 'rgba(140,142,150,0.14)',
     edgeShared: 'rgba(111,147,238,0.18)',
     edgeRel: 'rgba(86,184,110,0.22)',
+    edgeAffinity: 'rgba(245,166,35,0.13)',
     edgeBase: 'rgba(140,142,150,0.10)',
     edgeFocus: '#ff8a65',
     edgeFade: 'rgba(140,142,150,0.04)',
@@ -86,6 +87,7 @@ export const KG_THEME = {
     edgeMentions: 'rgba(90,86,78,0.14)',
     edgeShared: 'rgba(24,99,220,0.16)',
     edgeRel: 'rgba(29,138,78,0.22)',
+    edgeAffinity: 'rgba(188,122,28,0.14)',
     edgeBase: 'rgba(90,86,78,0.11)',
     edgeFocus: '#e07a52',
     edgeFade: 'rgba(90,86,78,0.06)',
@@ -101,6 +103,7 @@ export function edgeColor(e, t) {
   if (et === 'MENTIONS') return t.edgeMentions;
   if (et === 'SHARED_ENTITY') return t.edgeShared;
   if (et.startsWith('REL_')) return t.edgeRel;
+  if (et === 'TOPIC_AFFINITY') return t.edgeAffinity;
   return t.edgeBase;
 }
 

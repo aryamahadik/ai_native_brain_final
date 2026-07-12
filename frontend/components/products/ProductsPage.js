@@ -35,6 +35,7 @@ import { authApi } from '@/lib/authApi';
 import { confirmDialog } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { PREMIUM_BANNERS, ProductBanner, isProductBannerId, premiumBannerName } from '@/lib/productBanners';
+import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import {
   Button, IconButton, Select, Field, Input, Textarea, Search,
   SubnavShell, SubnavGroup, SubItem, Tabs,
@@ -238,6 +239,20 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
   const selected = useMemo(() => (products || []).find((p) => p.id === sel) || null, [products, sel]);
   const isActive = (type, value) => filter.type === type && (value === undefined || filter.value === value);
 
+  useEffect(() => {
+    if (!selected) {
+      clearShellNav('products');
+      return undefined;
+    }
+    setShellNav({
+      section: 'products',
+      trail: [{ label: selected.name || 'Product' }, { label: tab === 'settings' ? 'Settings' : 'Overview' }],
+      onRoot: () => { setSel(null); setTab('overview'); },
+      back: { label: 'All products', onClick: () => { setSel(null); setTab('overview'); } },
+    });
+    return () => clearShellNav('products');
+  }, [selected, tab]);
+
   async function saveNew(form) {
     setSaving(true); setError(null);
     try {
@@ -324,7 +339,6 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
               team={team}
               tab={tab}
               onTab={setTab}
-              onBack={() => { setSel(null); setTab('overview'); }}
               onNavigate={onNavigate}
               onOpenInitiative={onOpenInitiative}
               onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
@@ -400,14 +414,11 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
 }
 
 /* ── Detail — back · PRD header · health/owner · New initiative · Overview|Settings ── */
-function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onBack, onNavigate, onOpenInitiative, onProductUpdated, onDelete, canEdit = true }) {
+function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavigate, onOpenInitiative, onProductUpdated, onDelete, canEdit = true }) {
   // Members see the product read-only: no Settings/workflow tab, and the tab can't be reached by a stale `tab` value.
   const effTab = (tab === 'settings' && !canEdit) ? 'overview' : tab;
   return (
     <>
-      <button className="btn btn--sm btn--ghost" style={{ marginBottom: 14, paddingLeft: 6 }} onClick={onBack}>
-        <Icon name="chevLeft" size={14} />All products
-      </button>
       <div className="phead">
         <div className="phead__title">
           <div className="eyebrow">PRODUCT · {code || 'PRD'}</div>

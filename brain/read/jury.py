@@ -41,6 +41,25 @@ _SYSTEM = (
     "Reply with ONLY a JSON object, no prose."
 )
 
+# A topic/voice investigation asks an evidence-selection question that is
+# fundamentally different from a causal investigation.  The caller has already
+# performed an exact, deterministic subject-term match, so asking a small juror to
+# decide whether a product description "confirms or refutes" a causal hypothesis
+# makes it reject useful, literal discussion records.  This narrow prompt keeps the
+# same extractive grounding lock while asking the jury the question it can actually
+# answer: is this direct record safe to include in a bounded inventory?
+_LANDSCAPE_SYSTEM = (
+    "You are ONE juror selecting records for a rigorous topic-discussion inventory. "
+    "The record has already passed an exact subject-term match. Decide only whether "
+    "the record itself is a usable, direct statement about that subject. Customer "
+    "feedback, tickets, reviews, product descriptions, and factual source summaries "
+    "are all usable, but they must not be treated as prevalence or as a causal claim.\n"
+    "Return relevant=true and H1=confirm when the record is a readable direct "
+    "statement about the subject; use false/neutral only when it is actually unrelated "
+    "or unusable. Copy a short evidence_span VERBATIM from NODE TEXT that establishes "
+    "the direct statement. Never paraphrase or invent. Reply ONLY with JSON."
+)
+
 
 def _fmt_hyps(hyps):
     return "\n".join(f"{h['id']}: {h['text']}" for h in hyps)
@@ -59,6 +78,22 @@ def build_user(kg, nid, question, hyps):
         f"{('/' + ctx['integration']) if ctx.get('integration') else ''}]: {ctx.get('label','')}\n"
         f"NODE TEXT:\n\"\"\"{ctx.get('text','')}\"\"\"\n"
         f"NODE LINKS: {links}\n\n"
+        f"Reply with JSON exactly like: {shape}\nJSON:"
+    )
+
+
+def build_landscape_user(kg, nid, question, subjects, hyps):
+    """Prompt an extractive, source-agnostic eligibility check for topic inventory."""
+    ctx = kg.node_context(nid)
+    shape = ('{"relevant": true, "stance": {' +
+             ", ".join(f'"{h["id"]}": "confirm"' for h in hyps) +
+             '}, "evidence_span": "", "suggest_next": []}')
+    return (
+        f"QUESTION: {question}\n"
+        f"SUBJECT TERMS ALREADY MATCHED: {', '.join(subjects or [])}\n\n"
+        f"NODE [{ctx.get('type')}"
+        f"{('/' + ctx['integration']) if ctx.get('integration') else ''}]: {ctx.get('label','')}\n"
+        f"NODE TEXT:\n\"\"\"{ctx.get('text','')}\"\"\"\n\n"
         f"Reply with JSON exactly like: {shape}\nJSON:"
     )
 
@@ -134,15 +169,21 @@ def _aggregate(nid, node_text, votes, hyp_ids):
     }
 
 
-def judge(kg, node_ids, question, hypotheses, votes=None, on_progress=None):
+def judge(kg, node_ids, question, hypotheses, votes=None, on_progress=None,
+          landscape_subjects=None):
     """Run the jury over `node_ids`. Returns a list of per-node aggregates aligned with
     node_ids. `hypotheses` is a list of {id, text}."""
     votes = votes or config.JURY_VOTES
     hyp_ids = [h["id"] for h in hypotheses]
     texts = [kg.node_text(nid) for nid in node_ids]
-    prompts = [build_user(kg, nid, question, hypotheses) for nid in node_ids]
+    landscape_subjects = list(landscape_subjects or [])
+    prompts = ([build_landscape_user(kg, nid, question, landscape_subjects, hypotheses)
+                for nid in node_ids]
+               if landscape_subjects else
+               [build_user(kg, nid, question, hypotheses) for nid in node_ids])
     batched = llm.judge_batch(prompts, model=config.JURY_MODEL, votes=votes,
-                              system=_SYSTEM, json_mode=True, max_tokens=280,
+                              system=(_LANDSCAPE_SYSTEM if landscape_subjects else _SYSTEM),
+                              json_mode=True, max_tokens=280,
                               on_progress=on_progress)
     return [_aggregate(node_ids[i], texts[i], batched[i], hyp_ids)
             for i in range(len(node_ids))]

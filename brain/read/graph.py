@@ -25,7 +25,9 @@ import numpy as np
 
 from .. import arcade, config
 
-# ── graph scope for PPR: the DATA graph only (topics scope, they don't traverse) ─
+# ── graph scope for PPR: the DATA graph only. R2 enters through topics (including
+# score-carrying TOPIC_AFFINITY links), then PPR traverses only evidence-bearing
+# signal/entity edges. This prevents a broad topic hub from manufacturing a path. ─
 def _PPR_EDGE_OK(et):
     if et in ("MENTIONS", "SHARED_ENTITY") or et.startswith("REL_"):
         return True
@@ -190,7 +192,7 @@ class KG:
 
     def _load_nodes(self):
         rows = _fetch_all(
-            "SELECT node_id, node_type, entity_type, label, integration, stream, route, "
+            "SELECT node_id, node_type, entity_type, label, integration, stream, route, evidence_role, "
             "keywords, member_count, canonical_key, aliases, source_count, embedding "
             "FROM kg_nodes", "node_id")
         for r in rows:
@@ -204,7 +206,7 @@ class KG:
 
     def _load_edges(self):
         rows = _fetch_all(
-            "SELECT edge_id, edge_type, predicate, confidence, evidence_span, "
+            "SELECT edge_id, edge_type, predicate, confidence, evidence_span, method, score, "
             "source_signal_id, status, outV().node_id AS from_id, inV().node_id AS to_id "
             "FROM kg_edges WHERE status = 'active'", "edge_id")
         for r in rows:
@@ -524,7 +526,7 @@ def _collect_scalars(obj, out, depth, max_depth):
 
 # ── cached singleton ───────────────────────────────────────────────────────────
 _KG = None
-_CACHE_SCHEMA = 1     # bump when KG's pickled shape changes (fields/matrices/indexes)
+_CACHE_SCHEMA = 2     # evidence_role added to signal-node snapshot shape
 
 
 def _signature():

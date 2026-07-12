@@ -85,17 +85,38 @@ def _web_source(r):
     return (domain or None), (url or None)
 
 
+def _evidence_role(integration):
+    """Stable source metadata written with every signal node.
+
+    The query-time contract performs the stricter record/schema check. This persisted
+    role makes graph navigation and future retrieval explainable without treating an
+    audit stream as product telemetry.
+    """
+    integ = str(integration or "").strip().lower()
+    roles = (
+        ("product_analytics", getattr(config, "READ_PRODUCT_ANALYTICS_INTEGRATIONS", ())),
+        ("transactional", getattr(config, "READ_TRANSACTIONAL_INTEGRATIONS", ())),
+        ("operational", getattr(config, "READ_OPERATIONAL_INTEGRATIONS", ())),
+        ("engineering", getattr(config, "READ_ENGINEERING_INTEGRATIONS", ())),
+        ("narrative", getattr(config, "READ_NARRATIVE_INTEGRATIONS", ())),
+    )
+    for role, values in roles:
+        if integ in {str(v).strip().lower() for v in values}:
+            return role
+    return "unknown"
+
+
 def _signal_upsert_stmt(r):
     label = (r.get("normalized_text") or r.get("stream") or "signal")[:config.KG_SIGNAL_LABEL_LEN]
     source_domain, source_url = _web_source(r)
     return (
         "UPDATE kg_nodes SET node_id=:nid, node_type='signal', label=:lbl, integration=:i, "
-        "stream=:s, route=:rt, embedding=:emb, source_domain=:sd, source_url=:su, "
+        "stream=:s, route=:rt, embedding=:emb, source_domain=:sd, source_url=:su, evidence_role=:er, "
         "provenance='stage3_kg', created_at=:t, updated_at=:t "
         "UPSERT WHERE node_id=:nid",
         {"nid": r["signal_id"], "lbl": label, "i": r.get("integration"), "s": r.get("stream"),
          "rt": r.get("route"), "emb": r.get("embedding"), "sd": source_domain,
-         "su": source_url, "t": now_iso()})
+         "su": source_url, "er": _evidence_role(r.get("integration")), "t": now_iso()})
 
 
 # ── edges ─────────────────────────────────────────────────────────────────────

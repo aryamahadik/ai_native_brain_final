@@ -117,8 +117,31 @@ def _named_integrations(query, available=None):
 
 
 
-def _members(kg, topic_id):
-    return [nid for nid, _e in kg.neighbors(topic_id, ["HAS_TOPIC"]) if kg.is_signal(nid)]
+def _topic_signals(kg, topic_id):
+    """Signals reachable from one entered topic, split by evidence strength.
+
+    `HAS_TOPIC` is verified membership and is always eligible. `TOPIC_AFFINITY`
+    is a score-carrying navigation link assigned only to otherwise-unclassified
+    nodes. We admit a bounded high-score slice so topic-first recall is complete
+    without turning a weak nearest-neighbour into a semantic assertion.
+    """
+    strong, affinity = set(), []
+    for nid, edge in kg.neighbors(topic_id, ["HAS_TOPIC", "TOPIC_AFFINITY"]):
+        if not kg.is_signal(nid):
+            continue
+        if edge.get("edge_type") == "HAS_TOPIC":
+            strong.add(nid)
+            continue
+        try:
+            score = float(edge.get("score") or 0.0)
+        except (TypeError, ValueError):
+            score = 0.0
+        if score >= config.SCOPE_TOPIC_AFFINITY_MIN_COSINE:
+            affinity.append((score, nid))
+    affinity.sort(key=lambda x: (-x[0], x[1]))
+    cap = max(0, int(config.SCOPE_TOPIC_AFFINITY_MAX_PER_TOPIC))
+    selected = {nid for _score, nid in affinity[:cap]}
+    return strong, selected, len(affinity)
 
 
 def _anchors_for(kg, qvec, restrict_sigs, k):
@@ -177,14 +200,28 @@ def scope(kg, query, sub_questions=None):
                    "node_type": kg.get(tid).get("node_type"),
                    "below_floor": True}]         # honesty: forced entry, weak match
 
-    # bounded universe = member signals of entered topics (+ their subtopics' members)
+    # R2 topic-first entry: take verified members first, then a bounded, scored
+    # affinity slice for the previously-unclassified tail. Topics therefore choose
+    # the evidence universe BEFORE anchors/PPR traverse the factual graph.
     scope_signals = set()
+    topic_scope = {}
+
+    def add_topic_members(tid, label=None):
+        strong, affinity, eligible_affinity = _topic_signals(kg, tid)
+        scope_signals.update(strong)
+        scope_signals.update(affinity)
+        prev = topic_scope.setdefault(tid, {"label": label or kg.label(tid), "strong": 0,
+                                            "affinity": 0, "affinity_eligible": 0})
+        prev["strong"] += len(strong)
+        prev["affinity"] += len(affinity)
+        prev["affinity_eligible"] += eligible_affinity
+
     for t in topics:
-        scope_signals.update(_members(kg, t["id"]))
+        add_topic_members(t["id"], t.get("label"))
         if t["node_type"] == "umbrella":         # umbrella → pull its subtopics' members too
             for sub_id, _e in kg.neighbors(t["id"], ["SUBTOPIC_OF"]):
                 if kg.node_type(sub_id) == "topic":
-                    scope_signals.update(_members(kg, sub_id))
+                    add_topic_members(sub_id)
 
     # if the user named tool(s), fold ALL their records into scope (so the frontier can
     # explore them) and seed anchors from their UNION — a cross-tool question anchors on
@@ -217,8 +254,10 @@ def scope(kg, query, sub_questions=None):
         kg, query, qvec, scope_signals, named_list, anchors=anchors, per_subq=per_subq)
 
     return {
+        "query": query,
         "query_emb": qvec,
         "topics": topics,
+        "topic_scope": {tid: data for tid, data in sorted(topic_scope.items())},
         "scope_signal_ids": scope_signals,
         "named_integration": named,              # back-compat: first named tool
         "named_integrations": named_list,        # Phase 3: ALL named tools, query order
@@ -294,7 +333,7 @@ def _hyp_texts_dedup(texts):
 
 
 def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels, on_reasoning=None,
-                      cache_sig=""):
+                      cache_sig="", mode="causal"):
     """Cheap candidate explanations for the jury to score against. Never raises.
 
     DETERMINISM (root fix): the jury anchors relevance to these hypotheses, but they are made
@@ -306,6 +345,12 @@ def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels, on_reas
 
     Phase 5: config.HYP_SAMPLES lens-diverse samples, unioned + embedding-deduped, capped at
     config.HYP_MAX. SAMPLES=1 reproduces the old single call exactly."""
+    # A topic/voice landscape is not an incident. The jury still needs a stance
+    # target, but it is direct relevance to the requested discussion—not a made-up
+    # deploy, outage, or root cause.
+    if mode == "landscape":
+        subject = (query or "the requested topic").strip().rstrip("?")
+        return [{"id": "H1", "text": f"This record directly describes the discussion around {subject}."}]
     k = max(1, config.HYP_SAMPLES)
     _ck = _hyp_cache_key(query, cache_sig, config.READ_ROUTER_MODEL, k) if cache_sig else None
     if _ck and getattr(config, "HYP_CACHE", True):

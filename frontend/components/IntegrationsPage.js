@@ -4,6 +4,7 @@ import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/
 import IntegrationConnect from './integrations/IntegrationConnect';
 import IntegrationsSubnav from './integrations/IntegrationsSubnav';
 import { Button, Chip, Spinner, BrandLogo, Icon } from '@/components/atmos-ui';
+import { clearShellNav, setShellNav } from '@/lib/shellNav';
 
 function fmt(n) {
   if (n == null) return '…';
@@ -271,20 +272,33 @@ function BrainRun({ onExit }) {
 export default function IntegrationsPage({ theme, onToggleTheme }) {
   const [tab, setTab] = useState('connect');   // 'connect' | 'brain'
 
+  useEffect(() => {
+    if (tab !== 'brain') {
+      clearShellNav('integrations');
+      return undefined;
+    }
+    setShellNav({
+      section: 'integrations',
+      trail: [{ label: 'Run AI Brain' }],
+      onRoot: () => setTab('connect'),
+      back: { label: 'Integrations', onClick: () => setTab('connect') },
+    });
+    return () => clearShellNav('integrations');
+  }, [tab]);
+
   return (
-    // overflow:visible on these wrappers lets the Connect/Detail .subnav rail rise over the
-    // global TopBar (app.css "RAIL CUTS THROUGH THE TOP BAR"). Scroll is unaffected — the
-    // catalog scrolls via `.ig-work > .grow`; the Brain tab via its own overflow-y.
-    <div className="view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', overflow: 'visible' }}>
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'visible' }}>
+    // Keep the section bounded below the global TopBar. Visible overflow let the
+    // integration rail paint into that bar and made the full-height layout look offset.
+    <div className="view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', overflow: 'hidden' }}>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         {tab === 'connect' && (
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'visible' }}>
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
             <IntegrationConnect onRunBrain={() => setTab('brain')} />
           </div>
         )}
         {tab === 'brain' && (
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'visible' }}>
-            <div className="row ig-work" style={{ flex: 1, minHeight: 0, overflow: 'visible' }}>
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+            <div className="row ig-work" style={{ flex: 1, minHeight: 0 }}>
               <IntegrationsSubnav mode="brain" onConnect={() => setTab('connect')} onBrain={() => {}} />
               <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
                 <BrainRun onExit={() => setTab('connect')} />

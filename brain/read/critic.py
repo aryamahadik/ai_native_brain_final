@@ -1,12 +1,13 @@
-"""Completeness critic (Phase 6) — flag-gated coverage loop (config.READ_CRITIC, default off).
+"""Completeness critic (Phase 6) — bounded grounded coverage repair.
 
 After the bounded survivor set is built, check which anchor ENTITY or priority INTEGRATION
 has ZERO representation among the survivors, pull candidates for those gaps via the recall
 lenses, and run them through the SAME jury→reduce gate (ml ≥ floor AND consensus AND span) —
-so anything the critic adds is fully grounded, never fabricated. Loop until K consecutive
-rounds add nothing new (loop-until-dry). Purely ADDITIVE: it can only surface more grounded
-evidence, never change a confident answer. Frontier-fidelity respected (integration pulls
-stay within scope ∪ the named tool; entities are always allowed as cross-tool glue).
+so anything the critic adds is fully grounded, never fabricated. Purely ADDITIVE: it can
+only surface more grounded evidence, never change a confident answer. The per-round and
+total candidate budgets make it safe for a 20–24 GB laptop-scale deployment. Frontier-
+fidelity is respected (integration pulls stay within scope ∪ the named tool; entities are
+always allowed as cross-tool glue).
 """
 from .. import config
 from . import jury, reduce as reduce_mod, score, lookup_tools
@@ -46,6 +47,11 @@ def fill_gaps(kg, query, survivors, hyps, ml, scope, int_plan, on_round=None):
     grounded survivors. Returns {added, rounds, gaps_remaining}."""
     seen = {s["id"] for s in survivors}
     added, rounds, dry = [], 0, 0
+    # A gap can fan out across up to eight anchors plus five integrations.  Do not
+    # multiply that by the per-gap pull cap: one bounded repair pass is enough to
+    # test coverage, while a second broad jury would cost latency without improving
+    # the evidence standard.
+    candidate_budget = max(0, config.CRITIC_MAX_CANDIDATES)
     while rounds < config.CRITIC_MAX_ROUNDS and dry < config.CRITIC_STOP_DRY_ROUNDS:
         rounds += 1
         gaps = coverage_gaps(kg, survivors + added, scope, int_plan)
@@ -53,7 +59,10 @@ def fill_gaps(kg, query, survivors, hyps, ml, scope, int_plan, on_round=None):
             break
         cand = []
         for g in gaps:
-            cand.extend(_gap_candidates(kg, query, g, scope, seen))
+            if len(cand) >= candidate_budget:
+                break
+            pulled = _gap_candidates(kg, query, g, scope, seen)
+            cand.extend(pulled[:max(0, candidate_budget - len(cand))])
         cand = [c for c in dict.fromkeys(cand) if c not in seen]
         if not cand:
             dry += 1

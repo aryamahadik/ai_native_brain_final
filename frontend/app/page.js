@@ -40,6 +40,7 @@ import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
 import { inboxUnread } from '@/lib/meetingsApi';
 import iamApi from '@/lib/iamApi';
+import { clearShellNav } from '@/lib/shellNav';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
@@ -268,6 +269,10 @@ export default function App() {
   const [activeSection, setActiveSection] = useState('chat');
   const [settingsCategory, setSettingsCategory] = useState('profile');
   const [sidebarCollapsed] = useState(false);
+
+  // Nested pages publish their own route context. Clear it whenever the shell
+  // section changes so a breadcrumb from another section cannot linger.
+  useEffect(() => { clearShellNav(); }, [activeSection]);
 
   // Open Settings on a specific pane (used by the sidebar account button).
   const openSettings = useCallback((category) => {

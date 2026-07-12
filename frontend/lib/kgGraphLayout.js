@@ -2,7 +2,7 @@
 // evidence links at once; the old compact settings were tuned for integration-only
 // graphs and collapsed those batches into one unreadable knot.
 
-const TOPIC_EDGES = new Set(['HAS_TOPIC', 'SUBTOPIC_OF', 'ENTITY_TOPIC']);
+const TOPIC_EDGES = new Set(['HAS_TOPIC', 'SUBTOPIC_OF', 'ENTITY_TOPIC', 'TOPIC_AFFINITY']);
 
 export function kgGraphLayout(nodes = [], links = []) {
   const nodeCount = Math.max(nodes.length, 1);
@@ -17,7 +17,11 @@ export function kgGraphLayout(nodes = [], links = []) {
       chargeStrength: -42,
       chargeDistance: 420,
       linkStrength: 0.35,
-      linkDistance: 28,
+      // Keep contextual affinity links visibly looser even in compact graphs;
+      // otherwise they pull unrelated long-tail records into an unreadable knot.
+      linkDistance: (edge) => edge?.edge_type === 'TOPIC_AFFINITY'
+        ? 68
+        : (TOPIC_EDGES.has(edge?.edge_type) ? 42 : 28),
       collisionPadding: 2,
       collisionIterations: 2,
       cooldownTicks: 120,
@@ -31,7 +35,11 @@ export function kgGraphLayout(nodes = [], links = []) {
     // Softer springs let collision + repulsion give each scraped source a distinct
     // position instead of pinning all records onto the same shared entities.
     linkStrength: 0.22,
-    linkDistance: (edge) => TOPIC_EDGES.has(edge?.edge_type) ? 78 : 58,
+    // Affinity links are deliberately longer than verified membership. The canvas
+    // shows them as contextual neighbourhoods rather than a tight, false cluster.
+    linkDistance: (edge) => edge?.edge_type === 'TOPIC_AFFINITY'
+      ? 108
+      : (TOPIC_EDGES.has(edge?.edge_type) ? 78 : 58),
     collisionPadding: 9,
     collisionIterations: 3,
     cooldownTicks: 220,

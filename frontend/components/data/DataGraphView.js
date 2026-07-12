@@ -355,9 +355,12 @@ export default function DataGraphView({
   };
 
   const limitOptions = useMemo(() => {
-    const base = [350, 500, 1000, 2000, 3000, 5000, 100000];
-    if (corpusTotal > 0 && !base.includes(corpusTotal)) base.splice(3, 0, corpusTotal);
-    return base;
+    const base = [350, 500, 1000, 2000, 3000];
+    // The API is bounded at 5k. Present the real corpus total as "full"
+    // instead of a deceptive 100k option that silently becomes a cap.
+    if (corpusTotal > 0 && !base.includes(corpusTotal)) base.push(corpusTotal);
+    if (corpusTotal > 5000) base.push(5000);
+    return [...new Set(base)].sort((a, b) => a - b);
   }, [corpusTotal]);
 
   const integrationsPresent = useMemo(() => {
@@ -394,7 +397,7 @@ export default function DataGraphView({
             <span className="gcb-eyebrow">{loading ? 'Loading' : 'Live view'}</span>
             {loading ? <span className="spin spin--sm gcb-spin" aria-hidden="true" /> : (
               <span className="gcb-count">
-                <b className="gcb-num">{data.nodes.length.toLocaleString()}</b><span className="gcb-unit">nodes</span>
+                <b className="gcb-num">{data.nodes.length.toLocaleString()}</b><span className="gcb-unit">{corpusTotal > data.nodes.length ? `of ${corpusTotal.toLocaleString()} nodes` : 'nodes'}</span>
                 <b className="gcb-num">{data.links.length.toLocaleString()}</b><span className="gcb-unit">edges</span>
               </span>
             )}
@@ -412,7 +415,7 @@ export default function DataGraphView({
                 width={92}
                 options={limitOptions.map((n) => ({
                   value: String(n),
-                  label: `${n >= 100000 ? 'All' : n.toLocaleString()}${corpusTotal > 0 && n === corpusTotal ? ' (full)' : ''}`,
+                  label: `${n.toLocaleString()}${corpusTotal > 0 && n === corpusTotal ? ' (full)' : ''}`,
                 }))}
                 aria-label="Max nodes to render"
               />
@@ -451,6 +454,7 @@ export default function DataGraphView({
                 const b = typeof l.target === 'object' ? l.target.id : l.target;
                 return (neighbors.has(a) && neighbors.has(b)) ? 1.4 : 0.25;
               }
+              if (l.edge_type === 'TOPIC_AFFINITY') return 0.24;
               return (l.edge_type && l.edge_type.startsWith('REL_')) ? 0.65 : 0.4;
             }}
             linkCurvature={0.14}

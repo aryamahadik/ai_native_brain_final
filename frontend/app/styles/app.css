@@ -224,12 +224,13 @@
   background:var(--ground);
   border-bottom:1px solid var(--hairline);
 }
-.crumb{ display:flex; align-items:center; gap:8px; font-size:var(--t-sm); color:var(--text-2); }
+.crumb{ display:flex; align-items:center; gap:8px; min-width:0; flex:0 1 auto; overflow:hidden; font-size:var(--t-sm); color:var(--text-2); }
 .crumb b{ color:var(--text-strong); font-weight:500; }
 .crumb__link{ color:var(--text-2); text-decoration:none; cursor:pointer; border-radius:0; transition:color .12s ease; white-space:nowrap; }
 .crumb__link:hover{ color:var(--text-strong); }
 .crumb svg{ width:14px; height:14px; color:var(--text-3); }
 .topbar__spacer{ flex:1; }
+.topbar__back{ flex:none; }
 .cmd{
   display:flex; align-items:center; gap:8px; height:30px; padding:0 10px 0 11px; min-width:220px;
   background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r-pill);
@@ -238,6 +239,23 @@
 .cmd:hover{ border-color:var(--border); }
 .cmd svg{ width:14px; height:14px; }
 .cmd kbd{ margin-left:auto; font-family:var(--mono); font-size:9px; padding:2px 5px; background:var(--over); border:1px solid var(--hairline); border-radius:4px; color:var(--text-3); }
+
+/* The global breadcrumb is the only hierarchy navigator.  Keep it usable when a
+   deep record title meets a narrow screen: title portions shrink first, then the
+   search affordance becomes icon-only, while the back arrow remains reachable. */
+@media (max-width:780px){
+  .topbar{ gap:8px; }
+  .crumb{ gap:6px; font-size:var(--t-xs); }
+  .topbar__back{ margin-left:4px !important; padding:4px 6px !important; }
+  .topbar__back-label{ display:none; }
+  .cmd{ min-width:30px; width:30px; padding:0; justify-content:center; }
+  .cmd span, .cmd kbd{ display:none; }
+}
+@media (max-width:560px){
+  .topbar{ padding-right:12px; }
+  .cmd{ display:none; }
+  .crumb{ max-width:calc(100vw - 145px); }
+}
 
 .view{ flex:1; min-width:0; }
 /* content column — fixed laptop width; the app scales as a whole (see autoZoom). */

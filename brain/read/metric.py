@@ -97,10 +97,24 @@ def enumerate_menu(integrations, win_filters):
     count over the window (classify_events = breakdown→classify, real-key resolved). The LLM
     may pick numerator/denominator ONLY from this menu, and the per-value counts ARE the
     grounded numbers the metric is computed from (so we never count a canonical dim name
-    that isn't the real field key)."""
+    that isn't the real field key).
+
+    ``integrations`` accepts legacy strings or strict scope dicts containing
+    ``integration``, ``streams`` and/or query-scoped ``ids``. The latter is what the
+    investigator uses: a metric must be computed over the actual selected funnel, not
+    every record ever written by the same connector."""
     menu = {}
-    for integ in integrations:
-        base = {"integrations": [integ], **win_filters}
+    for source in integrations:
+        if isinstance(source, dict):
+            integ = source.get("integration")
+            base = {"integrations": [integ], **({"streams": source["streams"]}
+                                                if source.get("streams") else {}),
+                    **({"ids": source["ids"]} if source.get("ids") else {}), **win_filters}
+        else:
+            integ = source
+            base = {"integrations": [integ], **win_filters}
+        if not integ:
+            continue
         try:
             oc = et.classify_events(base, intent="both")
         except Exception:
@@ -435,7 +449,8 @@ def _assemble(spec, computed, window, integrations, suit, key, kg_sig, *,
         "value_display": value_display,
         "window": window if isinstance(window, dict) else {},
         "scope_integrations": scope,
-        "candidate_integrations": list(integrations),
+        "candidate_integrations": [x.get("integration") if isinstance(x, dict) else x
+                                   for x in integrations],
         "derivation_reasoning": spec.get("derivation_reasoning") or "",
         "suitability": suit,
         "confidence": suit.get("confidence"),
@@ -471,22 +486,24 @@ def _scope_and_menu(query, partial, event_scan, measure_window):
     """Select the event-bearing integrations, the incident window, and the closed event menu.
     Returns (integrations, window, menu) or (None, None, None) when nothing is measurable."""
     frame = (partial or {}).get("evidence_frame") or {}
-    # PREFER the integrations that carry real, outcome-classified EVENTS over time (the measurable
-    # telemetry — mixpanel/stripe/posthog/…), highest event volume first. A metric must be computed
-    # over ACTUAL events, NOT the survivor doc/ticket tools (confluence/jira/notion) that merely
-    # DESCRIBE the incident. Fall back to the survivor frame only when there is no telemetry.
-    bio = [m for m in ((event_scan or {}).get("by_integration_outcome") or [])
-           if isinstance(m, dict) and m.get("integration")
-           and (int(m.get("success") or 0) + int(m.get("failure") or 0)) > 0]
-    event_integs = [m["integration"] for m in sorted(bio, key=lambda m: -int(m.get("total") or 0))]
-    frame_integs = [i for i in (frame.get("integrations") or []) if i]
-    # GROUND the metric on the DIAGNOSED funnel: prefer the outcome-bearing integrations that are ALSO in the
-    # investigation's survivor frame (the checkout funnel mixpanel/stripe/posthog), NOT whatever has the most
-    # raw events. Otherwise a workspace's high-volume infra telemetry (e.g. github's lone 404 failure) wins the
-    # closed menu and the north-star metric degrades to a bogus "GitHub 404 Error Count". Fall back to raw
-    # event volume, then the frame, only when there's no overlap.
-    relevant = [i for i in event_integs if i in set(frame_integs)]
-    integrations = list(dict.fromkeys(relevant or event_integs or frame_integs))[: int(getattr(config, "MEASURE_MAX_INTEGRATIONS", 6))]
+    contract = (event_scan or {}).get("evidence_contract") or {}
+    # Never fall back from business telemetry to survivor documents/tickets.  That was
+    # how a GitHub audit event could become a North-Star metric.  A metric is optional;
+    # an unsupported metric is worse than none.
+    if not contract.get("eligible_for_business_metrics"):
+        return None, None, None
+    sources = []
+    for raw in contract.get("metric_sources") or []:
+        integ = raw.get("integration") if isinstance(raw, dict) else raw
+        if not integ:
+            continue
+        # IDs are supplied per integration by the telemetry contract.  They preserve
+        # the query-selected funnel after scope_records has been moved to follow-up
+        # memory, avoiding an integration-wide, unrelated-event metric.
+        src = {"integration": integ, "streams": list(raw.get("streams") or []),
+               "ids": list(raw.get("ids") or [])}
+        sources.append(src)
+    integrations = sources[: int(getattr(config, "MEASURE_MAX_INTEGRATIONS", 6))]
     if not integrations:
         return None, None, None
     window = measure_window or frame.get("window") or {}
@@ -532,16 +549,17 @@ def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
     the caller for an expected failure; the investigation result is unaffected either way."""
     if not getattr(config, "METRIC_DERIVE", True):
         return None
+    # Validate the current evidence contract before reading a cache.  Otherwise an old
+    # metric created before the contract existed could be replayed for the same query.
+    integrations, window, menu = _scope_and_menu(query, partial, event_scan, measure_window)
+    if not menu:
+        return None
     root_cause = (partial or {}).get("root_cause") or ""
     key = _cache_key(query, cache_sig, root_cause)
     if getattr(config, "METRIC_CACHE", True):
         cached = _cache_get(key)
         if cached is not None:
             return cached
-
-    integrations, window, menu = _scope_and_menu(query, partial, event_scan, measure_window)
-    if not menu:
-        return None
 
     spec = _pick(query, partial, menu)
     if not _valid_spec(spec, menu):
@@ -820,6 +838,10 @@ def derive_metric_set(kg, query, partial, event_scan, *, cache_sig="",
     if not getattr(config, "METRIC_SET_ENABLE", True):     # flag off → byte-identical single metric
         return derive_tracking_metric(kg, query, partial, event_scan, cache_sig=cache_sig,
                                       measure_window=measure_window, measured_receipts=measured_receipts)
+    # Same cache-safety invariant as the single-metric path.
+    integrations, window, menu = _scope_and_menu(query, partial, event_scan, measure_window)
+    if not menu:
+        return None
     root_cause = (partial or {}).get("root_cause") or ""
     n_supp = int(getattr(config, "METRIC_SUPPORTING_COUNT", 2))
     ext_src = str(getattr(config, "METRIC_EXTERNAL_SOURCE", "scrape"))
@@ -828,10 +850,6 @@ def derive_metric_set(kg, query, partial, event_scan, *, cache_sig="",
         cached = _cache_get(skey, prefix="metricset")
         if cached is not None:
             return cached
-
-    integrations, window, menu = _scope_and_menu(query, partial, event_scan, measure_window)
-    if not menu:
-        return None
 
     # ── north-star (identical pick to the single-metric path) ──
     ns_metric, ns_spec = _derive_one(None, query, partial, menu, window, integrations, skey,

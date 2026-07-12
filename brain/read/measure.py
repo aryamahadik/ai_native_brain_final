@@ -33,13 +33,23 @@ def _trigger_ts(kg, r8, pack):
     return None, None
 
 
-def run(kg, r8, pack, survivors, recall_window=None):
+def run(kg, r8, pack, survivors, recall_window=None, event_scan=None):
     """→ {lines: [str], receipts: [dict], window: {...}} — appended to the evidence pack."""
-    out = {"lines": [], "receipts": [], "window": None}
-    integs = sorted({(kg.get(s.get("id")) or {}).get("integration")
-                     for s in (survivors or []) if s.get("id")} - {None})
-    if not integs:
-        out["lines"].append("M0: no survivor integrations in scope — nothing measured.")
+    # ``measured`` is deliberately distinct from ``lines``. A line can be an honest
+    # M0 skip/explanation; it must never be presented as "1 measured count" or fed to
+    # synthesis as quantitative evidence.
+    out = {"lines": [], "receipts": [], "window": None, "measured": False,
+           "skip_reason": None}
+    contract = (event_scan or {}).get("evidence_contract") or {}
+    sources = [s for s in (contract.get("metric_sources") or [])
+               if isinstance(s, dict) and s.get("integration")]
+    # Measurements are quantitative claims. Narrative/engineering survivor records may
+    # explain a suspected mechanism, but must never be counted as behavioral outcomes.
+    if not contract.get("eligible_for_business_metrics") or not sources:
+        out["lines"].append(
+            "M0: no product/transaction telemetry passed the evidence contract — "
+            "no impact metric was measured.")
+        out["skip_reason"] = "no_eligible_business_telemetry"
         return out
 
     ts, trig_ref = _trigger_ts(kg, r8, pack)
@@ -71,8 +81,11 @@ def run(kg, r8, pack, survivors, recall_window=None):
         out["window"] = {"source": "none — corpus-wide (no trigger, no recall window)"}
 
     n = 1
-    for integ in integs[: int(getattr(config, "MEASURE_MAX_INTEGRATIONS", 6))]:
-        base = {"integrations": [integ]}
+    for source in sources[: int(getattr(config, "MEASURE_MAX_INTEGRATIONS", 6))]:
+        integ = source["integration"]
+        base = {"integrations": [integ],
+                **({"streams": source["streams"]} if source.get("streams") else {}),
+                **({"ids": source["ids"]} if source.get("ids") else {})}
         try:
             total = et.count(base)
             out["receipts"].append(total)
@@ -116,4 +129,7 @@ def run(kg, r8, pack, survivors, recall_window=None):
         except Exception as e:
             out["lines"].append(f"M{n}: {integ} NOT measured ({str(e)[:80]}).")
             n += 1
+    out["measured"] = bool(out["receipts"])
+    if not out["measured"]:
+        out["skip_reason"] = "no_quantitative_receipts"
     return out

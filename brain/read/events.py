@@ -6,13 +6,16 @@ query+topics by meaning AND cohere with jury survivors (shared entity, survivor 
 or lexical overlap). Unrelated telemetry (e.g. checkout metrics on a DTF query) is dropped.
 """
 import re
+from collections import Counter, defaultdict
 
 import numpy as np
 
 from .. import config, embedder
 
 # ── field knowledge (separator-insensitive canonical keys; same convention as graph.py).
-_EVENT_NAME_KEYS = ["event_type", "event", "action", "name", "type", "title"]
+# Prefer explicit event/type fields before a generic nested ``name``.  Payment/customer
+# payloads often contain a customer's display name; that is an attribute, not an event.
+_EVENT_NAME_KEYS = ["event_type", "event", "action", "type", "title", "name"]
 _ACTOR_KEYS = ["user_id", "distinct_id", "userid", "customer", "customer_id",
                "actor_id", "actorid", "person_id", "personid", "account_id",
                "accountid", "device_id", "deviceid", "uuid"]
@@ -22,6 +25,37 @@ _PROMO_KEYS = ["promo_code", "promocode", "coupon", "coupon_code", "discount_cod
 _ERROR_KEYS = ["error", "failure_message", "failure_code", "error_message",
                "errormessage", "error_code", "errorcode", "exception"]
 _STATUS_KEYS = ["status", "state", "outcome", "result", "disposition"]
+
+# A stream called ``events`` is not, by itself, product telemetry.  GitHub, Jira and
+# many operational tools expose audit/event feeds under that name.  Treating those
+# records as checkout events was the direct cause of the bogus "406 events / 0 users"
+# result: GitHub PushEvent records became a conversion denominator.  Source *roles*
+# are stable integration metadata, not a subject-specific keyword list; an unknown
+# connector may still qualify via the stricter schema contract below.
+_PRODUCT_ANALYTICS_DEFAULT = {
+    "amplitude", "mixpanel", "posthog", "segment", "heap", "fullstory", "pendo",
+}
+_TRANSACTIONAL_DEFAULT = {
+    "stripe", "shopify", "chargebee", "paddle", "braintree", "adyen",
+}
+_OPERATIONAL_DEFAULT = {"datadog", "sentry", "newrelic", "pagerduty"}
+_ENGINEERING_DEFAULT = {"github", "gitlab", "jira", "linear", "figma", "bitbucket"}
+_NARRATIVE_DEFAULT = {
+    "notion", "slack", "zendesk", "intercom", "web_scrape", "confluence", "reddit",
+}
+_GENERIC_EVENT_NAMES = {"event", "events", "log", "logs", "record", "records", "activity"}
+_TXN_NAME_RX = re.compile(
+    r"(?:checkout|cart|purchase|order|charge|payment|invoice|refund|subscription|"
+    r"transaction|payout|dispute|declin|captur|authoriz)", re.I)
+_TXN_FIELD_KEYS = {
+    "amount", "amountpaid", "amountdue", "amounttotal", "paymentintent",
+    "charge", "invoice", "orderid", "transactionid", "subscriptionid", "checkoutsession",
+}
+_TRANSACTION_STREAMS = {
+    "charges", "transactions", "invoices", "subscriptions", "disputes", "refunds",
+    "payment_intents", "payments", "orders",
+}
+_ROLE_SETS = None
 
 # Outcome vocabulary is SHARED with the lookup resolver (evidence_tools) — ONE source of
 # truth, so the investigation's measured impact and a data-lookup classify events identically
@@ -69,6 +103,118 @@ def _first(flat, keys):
     return None
 
 
+def _configured_set(name, default):
+    """An env/config override is useful for a custom connector, while the safe default
+    remains role-aware.  Empty values intentionally retain the default rather than turning
+    unknown source data into business telemetry."""
+    raw = getattr(config, name, None)
+    if raw is None:
+        return set(default)
+    return {str(x).strip().lower() for x in raw if str(x).strip()}
+
+
+def _source_role(integration):
+    global _ROLE_SETS
+    if _ROLE_SETS is None:
+        _ROLE_SETS = {
+            "product_analytics": _configured_set("READ_PRODUCT_ANALYTICS_INTEGRATIONS", _PRODUCT_ANALYTICS_DEFAULT),
+            "transactional": _configured_set("READ_TRANSACTIONAL_INTEGRATIONS", _TRANSACTIONAL_DEFAULT),
+            "operational": _configured_set("READ_OPERATIONAL_INTEGRATIONS", _OPERATIONAL_DEFAULT),
+            "engineering": _configured_set("READ_ENGINEERING_INTEGRATIONS", _ENGINEERING_DEFAULT),
+            "narrative": _configured_set("READ_NARRATIVE_INTEGRATIONS", _NARRATIVE_DEFAULT),
+        }
+    integ = str(integration or "").strip().lower()
+    for role, members in _ROLE_SETS.items():
+        if integ in members:
+            return role
+    return "unknown"
+
+
+def _has_transaction_shape(name, flat):
+    if _TXN_NAME_RX.search(str(name or "")):
+        return True
+    return any(_canon(k) in flat for k in _TXN_FIELD_KEYS)
+
+
+def _event_name(signal, flat, role=None):
+    """Choose the record's semantic event name without mistaking a nested customer
+    display name for an event. For a canonical transactional stream, the stream itself
+    is a safe event class when the provider payload has no useful event-name field."""
+    stream = str((signal or {}).get("stream") or "").strip().lower()
+    if role == "transactional" and stream in _TRANSACTION_STREAMS:
+        return stream
+    return _first(flat, _EVENT_NAME_KEYS) or ""
+
+
+def _contract_for(kg, sid):
+    """Return the evidence contract for one candidate event signal.
+
+    A record can be qualitative evidence without being valid business telemetry.  This
+    contract is deliberately evaluated before topic selection/aggregation, so labels,
+    graph links, or a generic stream name can never upgrade an engineering audit event to
+    product impact.  ``eligible`` means safe for event counts and metrics; operational
+    events are deliberately excluded from that quantitative business lane.
+    """
+    cache = getattr(kg, "_event_contract_cache", None)
+    if cache is None:
+        cache = {}
+        setattr(kg, "_event_contract_cache", cache)
+    if sid in cache:
+        return cache[sid]
+
+    s = kg.signals.get(sid) or {}
+    flat = {}
+    _flatten(s.get("structured_fields") or {}, flat)
+    raw_name = _event_name(s, flat, role=_source_role(s.get("integration")))
+    name = str(raw_name or "").strip()
+    role = _source_role(s.get("integration"))
+    has_time = kg.signal_timestamp(sid) is not None
+    actor = _first(flat, _ACTOR_KEYS)
+    status = _first(flat, _STATUS_KEYS)
+    has_outcome = status is not None or any(_canon(k) in flat for k in _ERROR_KEYS)
+    has_txn = _has_transaction_shape(name, flat)
+    named = bool(name and name.lower() not in _GENERIC_EVENT_NAMES)
+
+    reasons = []
+    eligible = False
+    if role in {"engineering", "narrative", "operational"}:
+        reasons.append(f"source_role:{role}")
+    elif not named:
+        reasons.append("missing_specific_event_name")
+    elif not has_time:
+        reasons.append("missing_occurrence_timestamp")
+    elif role == "product_analytics":
+        eligible = True
+    elif role == "transactional":
+        # Customer.updated and account audit webhooks must not become purchases merely
+        # because they originated in a billing provider.
+        if has_txn:
+            eligible = True
+        else:
+            reasons.append("transactional_source_without_transaction_shape")
+    elif role == "unknown":
+        # Dynamic/custom connector: require a full observable contract rather than a
+        # connector-name allow-list.  This is intentionally stricter than analytics
+        # connectors because we do not know its semantics a priori.
+        if (actor not in (None, "") or has_txn) and (has_outcome or has_txn):
+            eligible = True
+        else:
+            reasons.append("unknown_source_needs_actor_or_transaction_and_outcome")
+
+    contract = {
+        "eligible": eligible,
+        "source_role": role,
+        "specific_event_name": named,
+        "has_timestamp": has_time,
+        "has_actor": actor not in (None, ""),
+        "has_outcome": has_outcome,
+        "has_transaction_shape": has_txn,
+        "reasons": reasons,
+    }
+    cache[sid] = contract
+    return contract
+
+
 def _is_truthy_error(v):
     if v in (None, "", [], {}, 0, "0", False, "false", "none", "null", "n/a", "na"):
         return False
@@ -99,12 +245,45 @@ def _classify(name, flat):
 
 
 def _event_signal_ids(kg):
+    """Only return product/transaction signals that pass the telemetry contract.
+
+    Keep a small audit on the loaded KG so the UI can explain *why* an investigation
+    has no business telemetry rather than silently falling back to unrelated records.
+    """
+    cached = getattr(kg, "_eligible_event_ids", None)
+    if cached is not None:
+        return list(cached)
     streams = {s.strip().lower() for s in config.READ_EVENT_STREAMS}
     out = []
+    candidate_roles, rejected = Counter(), Counter()
     for sid, s in kg.signals.items():
-        if (s.get("stream") or "").strip().lower() in streams:
-            out.append(sid)
+        stream = (s.get("stream") or "").strip().lower()
+        role = _source_role(s.get("integration"))
+        # Transaction connectors expose their canonical records under names such as
+        # `payment_intents` and `invoices`, not only a generic `events` stream.
+        candidate = stream in streams or (role == "transactional" and stream in _TRANSACTION_STREAMS)
+        if candidate:
+            contract = _contract_for(kg, sid)
+            candidate_roles[contract["source_role"]] += 1
+            if contract["eligible"]:
+                out.append(sid)
+            else:
+                for reason in contract["reasons"]:
+                    rejected[reason] += 1
+    setattr(kg, "_eligible_event_ids", tuple(out))
+    setattr(kg, "_event_contract_summary", {
+        "candidate_records": sum(candidate_roles.values()),
+        "eligible_records": len(out),
+        "candidate_roles": dict(candidate_roles),
+        "rejected": dict(rejected),
+    })
     return out
+
+
+def telemetry_contract_summary(kg):
+    """Compact audit for the live investigation timeline (no data leaves the process)."""
+    _event_signal_ids(kg)
+    return dict(getattr(kg, "_event_contract_summary", {}) or {})
 
 
 def _record(kg, sid):
@@ -112,13 +291,15 @@ def _record(kg, sid):
     sf = s.get("structured_fields") or {}
     flat = {}
     _flatten(sf, flat)
-    name = _first(flat, _EVENT_NAME_KEYS) or s.get("stream") or "event"
+    role = _source_role(s.get("integration"))
+    name = _event_name(s, flat, role=role) or s.get("stream") or "event"
     actor = _first(flat, _ACTOR_KEYS)
     version = _first(flat, _VERSION_KEYS)
     promo = _first(flat, _PROMO_KEYS)
     err = _first(flat, _ERROR_KEYS)
     outcome = _classify(name, flat)
     ts = kg.signal_timestamp(sid)
+    contract = _contract_for(kg, sid)
     return {
         "id": sid, "integration": s.get("integration"), "stream": s.get("stream"),
         "name": str(name)[:60], "actor": (str(actor) if actor is not None else None),
@@ -127,6 +308,8 @@ def _record(kg, sid):
         "error": (str(err)[:120] if _is_truthy_error(err) else None),
         "outcome": outcome,
         "time": ts.isoformat()[:19] if ts else None,
+        "source_role": contract["source_role"],
+        "contract": contract,
     }
 
 
@@ -315,8 +498,7 @@ def scan(kg, query_emb, focus_terms=None, query_text=None, survivor_ids=None,
 # `charges`), so when BOTH appear for one integration we keep the transactional record and
 # drop the mirror — otherwise that integration's outcome is double-counted (the "stripe
 # failures = 30 vs the true 17" over-count seen in testing).
-_TXN_STREAMS = {"charges", "transactions", "invoices", "subscriptions", "disputes",
-                "refunds", "payment_intents", "payments", "orders"}
+_TXN_STREAMS = _TRANSACTION_STREAMS
 _MIRROR_STREAMS = {"events", "logs"}
 
 
@@ -340,7 +522,6 @@ def _build_result(recs, scope_meta):
     """Aggregate a set of telemetry records → the measured-impact dict (outcome split, version
     breakdown, errors, actors, samples). Shared by the cosine scan and the graph-grounded scan
     so both produce the identical shape + identical (resolver-consistent) classification."""
-    from collections import Counter, defaultdict
     recs = _dedup_mirror_streams(recs)          # remove mirror-webhook double-counts (Stage 2)
     total = len(recs)
     by_outcome = Counter(r["outcome"] for r in recs)
@@ -393,6 +574,45 @@ def _build_result(recs, scope_meta):
          "name": r["name"], "actor": r["actor"], "version": r["version"],
          "error": r["error"], "time": r["time"]} for r in fails[:8]]
 
+    # This receipt travels with the scan into synthesis, measurement and the metric
+    # sidecar.  A later stage must not infer eligibility from a stream label or total
+    # volume; it has to consume this contract explicitly.
+    role_counts = Counter(r.get("source_role") or "unknown" for r in recs)
+    by_integration_stream = defaultdict(set)
+    by_integration_role = {}
+    for r in recs:
+        integ = r.get("integration")
+        if integ:
+            if r.get("stream"):
+                by_integration_stream[integ].add(r["stream"])
+            by_integration_role[integ] = r.get("source_role") or "unknown"
+    metric_ids_by_integration = defaultdict(list)
+    for r in recs:
+        if r.get("integration") and r.get("source_role") in {"product_analytics", "transactional"}:
+            metric_ids_by_integration[r["integration"]].append(r["id"])
+    metric_sources = [
+        {"integration": integ, "streams": sorted(streams), "role": by_integration_role[integ],
+         "ids": sorted(metric_ids_by_integration.get(integ, []))}
+        for integ, streams in sorted(by_integration_stream.items())
+        if by_integration_role.get(integ) in {"product_analytics", "transactional"}
+    ]
+    actor_coverage = round(len(actors) / total, 3) if total else 0.0
+    contract = {
+        "version": "business-telemetry-v1",
+        "eligible_for_business_metrics": bool(metric_sources),
+        "eligible_for_user_impact": bool(actors),
+        "actor_coverage": actor_coverage,
+        "source_roles": dict(sorted(role_counts.items())),
+        "metric_sources": metric_sources,
+        "reason": ("eligible product/transaction telemetry" if metric_sources
+                   else "no product/transaction telemetry passed the contract"),
+    }
+    # IDs retain the *query-scoped* funnel selection for downstream measurement and
+    # metric derivation.  Without them, a later integration-wide count could silently
+    # include an unrelated feature's events from the same analytics connector.
+    metric_scope_ids = [r["id"] for r in recs
+                        if r.get("source_role") in {"product_analytics", "transactional"}]
+
     return {
         "total_events": total,
         "distinct_actors": len(actors),
@@ -409,12 +629,15 @@ def _build_result(recs, scope_meta):
         "top_errors": [{"message": m, "count": c} for m, c in errors.most_common(6)],
         "top_affected_actors": top_actors,
         "sample_failures": sample_failures,
+        "evidence_contract": contract,
+        "metric_scope_ids": metric_scope_ids,
         # EVERY scoped record (compact) so a FOLLOW-UP can enumerate exactly what the investigation
         # measured ('what are those 63 successful events') — written to a thread cache by the runner
         # and popped from the shipped result so it never bloats the wire/frontend. One source of truth.
         "scope_records": [{"id": r["id"], "integration": r["integration"], "stream": r["stream"],
                            "name": r["name"], "outcome": r["outcome"], "version": r["version"],
-                           "actor": r["actor"], "time": r["time"]} for r in recs],
+                           "actor": r["actor"], "time": r["time"],
+                           "source_role": r.get("source_role")} for r in recs],
         "relevance_floor": scope_meta.get("relevance_floor"),
         "scope": {k: v for k, v in scope_meta.items() if k != "relevance_floor"},
     }
@@ -644,8 +867,11 @@ def evidence_lines(scan_result):
         return []
     s = scan_result
     lines = []
+    contract = s.get("evidence_contract") or {}
+    actor_label = ("distinct users/customers" if contract.get("eligible_for_user_impact")
+                   else "identified actors")
     lines.append(f"{s['total_events']} scoped telemetry events from "
-                 f"{s['distinct_actors']} distinct users/customers — "
+                 f"{s['distinct_actors']} {actor_label} — "
                  f"{s['failure_events']} failures, {s['success_events']} successes, "
                  f"{s['neutral_events']} neutral.")
     if s["failure_actor_count"]:

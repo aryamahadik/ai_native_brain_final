@@ -6,6 +6,7 @@ import {
   createFolder, renameFolder, deleteFolder, updateItem, deleteItem, uploadFile, storageDownloadUrl,
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
+import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner } from '@/components/atmos-ui';
 import UserAvatar from '@/components/UserAvatar';
 import FileViewer from './FileViewer';
@@ -145,6 +146,39 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
     while (cur && guard++ < 30) { chain.unshift(cur); cur = cur.parent_id ? folderById[cur.parent_id] : null; }
     return chain;
   }, [view, folderById, isFolderView]);
+
+  useEffect(() => {
+    const smart = SMART_VIEWS.find((entry) => entry.id === view);
+    const folderTrail = crumbs.map((folder, index) => ({
+      label: folder.name || 'Folder',
+      onClick: index < crumbs.length - 1 ? () => setView(folder.id) : undefined,
+    }));
+    if (viewing) {
+      setShellNav({
+        section: 'storage',
+        trail: [...folderTrail, { label: viewing.name || 'File' }],
+        onRoot: () => { setViewing(null); setView('home'); },
+        back: { label: currentFolder?.name || smart?.label || 'Storage', onClick: () => setViewing(null) },
+      });
+      return () => clearShellNav('storage');
+    }
+    if (folderTrail.length) {
+      const parent = crumbs[crumbs.length - 2];
+      setShellNav({
+        section: 'storage',
+        trail: folderTrail,
+        onRoot: () => setView('home'),
+        back: { label: parent?.name || 'Storage', onClick: () => setView(parent?.id || 'home') },
+      });
+      return () => clearShellNav('storage');
+    }
+    if (smart && smart.id !== 'home') {
+      setShellNav({ section: 'storage', trail: [{ label: smart.label }], onRoot: () => setView('home'), back: { label: 'Home', onClick: () => setView('home') } });
+      return () => clearShellNav('storage');
+    }
+    clearShellNav('storage');
+    return undefined;
+  }, [view, crumbs, currentFolder, viewing]);
 
   const loadFolders = useCallback(async () => {
     setFolders(await listFolders());
@@ -336,16 +370,6 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
         <header className="phead stg-head">
           {/* single compact row: breadcrumb · count · search · sort · layout · Folder */}
           <div className="stg-head__bar">
-            <div className="stg-crumbs">
-              <button className="stg-crumbs__home" onClick={() => setView('home')}><Icon name="home" size={15} /></button>
-              {crumbs.map((c) => (
-                <span key={c.id} className="stg-crumbs__i">
-                  <Icon name="chevRight" size={13} className="faint" />
-                  <button onClick={() => setView(c.id)}>{c.name}</button>
-                </span>
-              ))}
-              {!isFolderView && <span className="stg-crumbs__cur">{SMART_VIEWS.find((v) => v.id === view)?.label}</span>}
-            </div>
             <span style={{ flex: 1 }} />
             {/* item count sits on the RIGHT with the toolbar controls (was center-left after the crumbs) */}
             <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{total} item{total === 1 ? '' : 's'}</span>

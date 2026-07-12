@@ -122,6 +122,71 @@ def _structural_confidence(pack):
     return None
 
 
+def _causal_evidence_gate(pack, pass_rate, root_cause_grounded, structural_confidence):
+    """Decide whether the evidence can support a causal *verdict*.
+
+    Narrative records are valuable for surfacing a mechanism, but a claim that one
+    caused a product outcome requires product/transaction outcome telemetry as well as
+    a sufficiently grounded evidence chain.  This does not hide uncertainty: it turns
+    a causal answer into a clearly labelled hypothesis and states the missing test.
+    """
+    scan = (pack or {}).get("event_scan") or {}
+    contract = scan.get("evidence_contract") or {}
+    reasons = []
+    chain_grounded = pass_rate is not None and pass_rate >= config.ANSWER_CAUSAL_MIN_GROUNDING
+    # A direct, well-grounded source statement can establish a qualitative mechanism
+    # (for example, an incident report explicitly identifying its defect) even when a
+    # workspace has no analytics connector. Otherwise a business/outcome investigation
+    # needs aligned product/transaction telemetry; generic tickets alone are hypotheses.
+    qualitative_causal_proof = chain_grounded and root_cause_grounded
+    if not contract.get("eligible_for_business_metrics") and not qualitative_causal_proof:
+        reasons.append("no product-aligned behavioral or transaction telemetry passed the evidence contract")
+    if not chain_grounded:
+        pct = "no" if pass_rate is None else f"only {int(pass_rate * 100)}%"
+        reasons.append(f"{pct} of the causal claim chain was NLI-entailed")
+    # Strong telemetry structure can corroborate an outcome pattern, but it cannot
+    # rescue an ungrounded mechanism.  It therefore never bypasses an absent outcome
+    # lane or poor whole-chain grounding.
+    if not root_cause_grounded and structural_confidence != "high":
+        reasons.append("the proposed root-cause sentence is not directly entailed by the cited evidence")
+    return {
+        "verdict_allowed": not reasons,
+        "status": "verified" if not reasons else "hypothesis_only",
+        "reasons": reasons,
+    }
+
+
+def _hypothesis_only_narrative(query, pack, reasons):
+    """A deterministic, citation-preserving fallback when a causal result would overstate
+    the evidence.  It reports the records, not a model's speculative causal prose."""
+    facts = (pack or {}).get("facts") or []
+    lines = [
+        "## Verdict",
+        f"I cannot verify a root cause for **{query}** from the connected evidence. The current "
+        "records may suggest a hypothesis, but they do not establish that it caused the reported outcome.",
+        "",
+        "## What is grounded",
+    ]
+    for f in facts[:6]:
+        ref = f.get("ref") or "source"
+        source = f.get("source") or "connected source"
+        label = str(f.get("label") or f.get("quote") or "record").strip()
+        if label:
+            lines.append(f"- {source}: {label[:340]} ({ref})")
+    if len(lines) == 4:
+        lines.append("- No directly citable source records were retained.")
+    lines += [
+        "",
+        "## What would verify it",
+        "Connect product analytics or transaction events for the affected funnel, then compare the "
+        "outcome before and after the suspected change with a defined denominator and time window.",
+        "",
+        "## Why the verdict is limited",
+    ]
+    lines.extend(f"- {reason}." for reason in reasons)
+    return "\n".join(lines)
+
+
 def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_out=None,
                on_reasoning=None):
     pack = r8["evidence_pack"]
@@ -352,6 +417,24 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     # NLI "grounding weak" caveat above (DeBERTa scores a correct narrative near 0) and to protect a
     # model-stated "high" from an NLI-noise downgrade — never to overstate the model's own call.
 
+    # ── Causal-claim firewall ────────────────────────────────────────────────────
+    # The previous system merely added a caveat when 2/10 claims were supported, yet
+    # still shipped a medium-confidence root cause.  This gate changes that outcome:
+    # facts remain visible, but the causal claim is explicitly withheld until the
+    # necessary outcome telemetry and grounding exist.
+    causal_gate = _causal_evidence_gate(pack, pass_rate, rc_grounded, struct_conf)
+    if not causal_gate["verdict_allowed"]:
+        root_cause = ("Unverified hypothesis — the connected records describe possible friction, "
+                      "but do not establish a causal explanation for the outcome.")
+        narrative = _hypothesis_only_narrative(query, pack, causal_gate["reasons"])
+        confidence = "low"
+        verdict_source = "causal_evidence_guard"
+        caveat = ((caveat + " ") if caveat else "") + \
+            "Causal conclusion withheld: " + "; ".join(causal_gate["reasons"]) + "."
+        # Do not retain unsupported causal chain cards alongside an explicit no-verdict.
+        chain = [row for row in chain if row.get("entailed")]
+        ruled_out = []
+
     # ── the One-Brain contract — every widget/memory consumer reads THIS ───────────
     case_file = casefile.build(narrative, trailer, r8, valid_refs, confidence, verdict_source)
     case_file["arithmetic_issues"] = arith_issues
@@ -368,10 +451,13 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         "counter_evidence": debate_out["counter_evidence"],
         "caveat": caveat,
         "case_file": case_file,
+        "causal_status": causal_gate["status"],
         "grounding": {"checked": checked, "entailed": entailed, "pass_rate": pass_rate,
                       "narrative_checked": nar_checked, "narrative_entailed": nar_entailed,
                       "narrative_pass_rate": nar_pass,
-                      "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3)},
+                      "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3),
+                      "causal_status": causal_gate["status"],
+                      "causal_gate_reasons": causal_gate["reasons"]},
         "reasoning": synth_reasoning,
         "evidence_payload": evidence_payload,
     }

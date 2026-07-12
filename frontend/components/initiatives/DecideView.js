@@ -387,7 +387,7 @@ function anchoredHypothesis(initiative) {
   return hyps.find((h) => h && h.anchored) || hyps[0] || null;
 }
 
-function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
+function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
   attBusy, busy, onMoveToAct, moveBusy, addBusyId, canEdit = true }) {
   const atts = sol.attachments || [];
   const pend = pendingSignals || [];
@@ -413,8 +413,6 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelec
 
   return (
     <div className="fade-in">
-      <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack} style={{ marginBottom: 14, paddingLeft: 6 }}>All solutions</Button>
-
       <div className="detail-grid">
         <div className="col" style={{ gap: 0 }}>
           <div className="detail-hero">
@@ -606,7 +604,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onBack, onSelec
   );
 }
 
-export default function DecideView({ iid, initiative, onGoToAct, canEdit = true }) {
+export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [detailId, setDetailId] = useState(null);
@@ -620,6 +618,7 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true 
   const [openAlign, setOpenAlign] = useState({});
   const [alignFilter, setAlignFilter] = useState('all'); // 'all' | 'anchored' — one shared filter for every row
   const mounted = useRef(true);
+  const detailSol = detailId ? (data?.solutions || []).find((solution) => solution.id === detailId) : null;
   // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
   // which would otherwise drop the select's setData on the re-mount).
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -643,6 +642,18 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true 
       .catch(() => { /* Alignment button just won't show without hypotheses */ });
     return () => { live = false; };
   }, [iid]);
+
+  useEffect(() => {
+    if (!detailSol) {
+      onNavigateDetail?.(null);
+      return undefined;
+    }
+    onNavigateDetail?.({
+      trail: [{ label: detailSol.human_id || detailSol.id || 'Solution' }],
+      back: { label: 'All solutions', onClick: () => setDetailId(null) },
+    });
+    return () => onNavigateDetail?.(null);
+  }, [detailSol?.id, detailSol?.human_id, onNavigateDetail]);
 
   // push ONE attached signal/cluster into the Act phase as its own task (the per-attachment "Add to Act" button)
   const addSignalToAct = async (sol, a) => {
@@ -753,8 +764,6 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true 
   const sols = data.solutions || [];
   const intro = data.intro || {};
   const pending = data.pending || {};
-  const detailSol = detailId ? sols.find((s) => s.id === detailId) : null;
-
   if (detailSol) {
     return (
       <div className="fade-in">
@@ -763,7 +772,6 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true 
           initiative={initiative}
           hyps={hyps}
           pendingSignals={pending[detailSol.id] || []}
-          onBack={() => setDetailId(null)}
           onSelect={makeCurrent}
           onRemove={remove}
           onDeleteAtt={(a) => deleteAtt(detailSol, a)}

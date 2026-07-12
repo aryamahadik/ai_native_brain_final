@@ -9,7 +9,7 @@ It is the source of truth — keep it updated as decisions change.
 
 ## 0b. KG Graph Explorer + pipeline walkthrough (frontend, built 2026-05-31)
 
-Premium interactive KG viewer in the frontend **Graph** section (`components/GraphPage.js` + `lib/graphApi.js`; backend `/api/graph`, `/api/graph/meta`, `/api/graph/node/{id}` in `server.py` via `arcade_kg` → `atmos_kg`). react-force-graph-2d, premium **dark + light** theme, color by entity_type/integration, size by degree, **click** neighbor-highlight, filter rail (search · node-type · 18 integrations · 13 entity-types · edge-types · dynamic max-nodes slider → full graph), legend, node-detail panel (click → inbound/outbound neighbors + facts + **full normalized signal text** + full source payload + raw toggle; entity → resolved-from mentions; topic → keywords+members+subtopics). **ArcadeDB gotcha:** edge endpoint access in SELECT/WHERE must use `outV()`/`inV()` functions — `out.x`/`in.x` silently return null.
+Premium interactive KG viewer in the frontend **Graph** section (`components/GraphPage.js` + `lib/graphApi.js`; backend `/api/graph`, `/api/graph/meta`, `/api/graph/node/{id}` in `server.py` via `arcade_kg` → `atmos_kg`). react-force-graph-2d, premium **dark + light** theme, color by entity_type/integration, size by degree, **click** neighbor-highlight, filter rail (search · node-type · 18 integrations · 13 entity-types · edge-types · dynamic max-nodes slider → full graph), legend, node-detail panel (click → inbound/outbound neighbors + facts + **full normalized signal text** + full source payload + raw toggle; entity → resolved-from mentions; topic → verified members + explicitly-labelled context links + subtopics). **ArcadeDB gotcha:** edge endpoint access in SELECT/WHERE must use `outV()`/`inV()` functions — `out.x`/`in.x` silently return null.
 
 **Fixes (2026-05-31, second pass):**
 - **Integration filter now NEIGHBOR-EXPANDS** (`/api/graph`): selecting an integration seeds on that integration's signals then pulls their 1-hop neighbors (entities + topics), so you see that tool's whole slice incl. topics. The old flat filter dropped topic/umbrella nodes (no `integration` field) → blank graph. Seed cap 1500, neighbor cap 5000.
@@ -60,6 +60,87 @@ fabrication). Jury **pre-filtered** by the free ml-score (200→~144, provably l
 Correctness agent: PASS on all 9 anti-hallucination locks; determinism confirmed (route /
 confidence / primary hypothesis / survivor set stable; only prose wording carries minor Mistral
 variance). **Causality is DERIVED at query time, never stored.** A full investigation ≈ 45-60s.
+
+**Coverage repair (2026-07-12):** after the initial jury/reduce frontier, the read path runs one
+small, additive completeness pass. It asks only whether an explicit anchor entity or priority
+integration received zero survivor coverage, pulls at most **24** candidates total (8 per gap),
+and routes every candidate through the exact existing deterministic embedding score + jury
+consensus + verbatim-span gate. It cannot weaken, overwrite, or fabricate evidence; it merely
+recovers a valid record that the first bounded recall pool missed. The default is one round, so
+this stays appropriate for a 20–24 GB laptop-scale deployment; `READ_CRITIC=0` disables it and
+the three `READ_CRITIC_*` caps remain explicit. Weak/deferred edges remain excluded from PPR by
+default. This is a coverage safeguard, not a causal-discovery claim.
+
+**Hybrid evidence traversal (2026-07-12):** R4 now preserves the complete trusted-PPR candidate
+pool and adds a bounded rank-only fusion layer in `brain/read/ppr.py`. Reciprocal-rank fusion
+combines (1) structural Personalized PageRank, (2) semantic relevance of the associated source
+text units, (3) literal coverage of meaningful terms supplied by the user, and (4) a tiny reserve
+from the dynamically selected integrations. It is a safe **superset**, never a replacement: the
+PPR base is retained before the cap; a reserve does not confer relevance; every candidate still
+must clear EmbeddingGemma’s calibrated floor, the jury’s consensus + verbatim-span receipt, and
+R11 NLI. This follows the useful division in GraphRAG local search—graph entities/relationships
+retrieve associated source text—while retaining our PPR multi-hop traversal. The ranker is bounded
+by `RECALL_HYBRID_MAX_CANDIDATES` (1200 default) plus at most 3 candidates per dynamically planned
+integration, making it laptop-safe. The trace reports graph-path, semantic, literal, and reserve
+counts. `golden_traversal.py` proves that a legacy PPR candidate cannot be dropped while a direct
+text unit and planned-source reserve can be admitted for the usual gates.
+
+**Investigation lane contract (2026-07-12):** `/api/investigate`, the manual **Investigation**
+composer control, and the agent's `deep_investigate` tool force `READ_FORCE_ROUTE=investigation`.
+They always execute the complete R0→R11 flow: decompose → scope → PPR recall → deterministic score
+→ Node Jury → bounded graph → hypothesis → tool exploration → debate → measured evidence → cited
+synthesis → NLI gate. Before this lock, a descriptive but explicitly deep request such as “what are
+users talking about Jiffy DTF — do a deep investigation” could be reclassified by inner R0 as a
+lightweight lookup, bypassing the jury and cited case file. Lightweight lists/counts continue to use
+the lookup lane when the user has not explicitly chosen or requested an investigation. An honest
+no-evidence exit remains the sole early stop; it never fabricates later stages. The in-agent tool
+now also drains through the final case file and post-answer metric/viz/report artifacts rather than
+stopping at `answer_ready`.
+
+**Topic-landscape investigation mode (2026-07-12):** an explicit deep request can be descriptive
+(“what are users talking about X?”), not causal. `question_mode.py` recognizes this shape and extracts
+the subject only from the user’s words. R1 uses discussion-oriented subquestions; R4 first runs PPR
+for observability but then replaces graph-neighbor recall with an exhaustive direct-text corpus match;
+multi-term subjects require two terms, so `Jiffy` alone cannot be evidence for `Jiffy DTF`. Direct
+matches still pass deterministic scoring, a landscape-specific Node Jury, quoted-span grounding, and a
+final NLI check. A weak jury vote cannot erase a valid direct record: only after the exact multi-term
+matcher has produced a literal source-text window containing every subject term, that window becomes a
+deterministic direct-match receipt; it is then still subject to the final NLI check. This is source
+selection, not semantic or causal inference. The final writer maps themes and reports source coverage; it deliberately skips causal expansion and
+event telemetry because a connected GitHub/analytics record cannot measure what people are discussing.
+Sparse or single-source evidence is low confidence, and absent `web_scrape` records are stated plainly.
+
+**Topic-first navigable coverage (2026-07-12):** the topic layer has two truth levels. `HAS_TOPIC` and
+`ENTITY_TOPIC` remain high-precision memberships: they require clustering, concentrated entity evidence,
+or a measured geometry threshold and alone determine `member_count`. Every remaining **embedded** signal
+and entity receives exactly one score-carrying `TOPIC_AFFINITY` edge to its nearest leaf topic during the
+full (§4) and online (§4-online) write paths. Affinity is a context/retrieval receipt, never a semantic
+fact: it is shown separately in the graph, cannot inflate membership, cannot create a causal edge, and
+does not enter PPR. R2 first ranks topic/umbrella centroids, expands strong members plus a bounded
+high-score affinity slice, then anchors/PPR traverse only direct evidentiary signal/entity edges; the
+existing ML score → 3-vote jury → quoted span → NLI gates still decide every final claim. This gives all
+embedded data a topic navigation path without forcing weak/ambiguous records into false clusters. Current
+`atmos_kg` audit before this change already showed 2,866/2,955 signals (97%) with verified membership;
+the affinity layer closes the navigational tail rather than corrupting those memberships.
+
+**Adaptive topic granularity (2026-07-12):** a first-pass HDBSCAN cluster can be structurally dense
+but semantically too broad when most records repeat a common source/product name. `stage4_topics`
+therefore refines only large accepted parents (≥40 records) with deterministic average-linkage cosine
+splits. A child must contain ≥4 source records; at least two children must explain ≥60% of the parent;
+anything left over returns to noise and is handled by the normal entity/geometry/affinity path. This
+never manufactures a topic just to increase a counter. In the active Atmos Test corpus, the prior
+three broad text clusters (including a 126-record Jiffy DTF bucket) become 18 grounded narrative
+leaves; structured population produces 22 leaf topics and 3 umbrellas total. The Data rail refreshes
+facets on focus and corrects itself on a server-total mismatch, so it cannot keep showing old topic
+counts after a Brain/topic rebuild.
+
+**Data-filter integrity (2026-07-12):** the Data rail now exposes only fields that are actually
+stored in the workspace KG: node type and signal integration/source. Its badges come straight from
+`/api/data/facets` (`kg_nodes` group-by counts), not from the current graph/table subset. The old UI
+derived status, confidence, source, domain, steward, tags, language and PII values from row hashes;
+that made a rail badge such as “Jira 0” contradict a graph containing Jira records. Those fabricated
+facets and table columns are removed. The table now shows real source, stream, route, graph degree and
+record timestamp; Topic and Umbrella remain separate API filters (no implicit folding).
 
 ## 0h. EVIDENCE ANALYST — agentic event intelligence (BUILT 2026-06-10, Phases 1-4 + golden suite)
 
@@ -1583,7 +1664,9 @@ Not "topics OR direct connections" — **both, pointing at each other** (the Gra
   entities as nodes; grounded relationships as edges. This is where "5 jira issues
   connect to each other and to a github commit" lives.
 - **Layer 2 — topic layer (coarse, navigational).** ML groups Layer 1 into topics +
-  umbrella→subtopic hierarchy. Topics are an **index that SCOPES** Layer 1, not a replacement.
+  umbrella→subtopic hierarchy. Verified memberships are the semantic truth; a separately
+  labelled nearest-topic affinity covers otherwise-unclassified embedded nodes for navigation.
+  Topics are an **index that SCOPES** Layer 1, not a replacement.
 
 The AI enters through topics (never sees 100k+ nodes), then traverses the direct
 edges **inside that scope**. Topics make traversal bounded; direct edges make it rich.
@@ -1601,7 +1684,8 @@ explodes at scale).
 
 **Edge types** — every edge carries `type · evidence · confidence · provenance`
 - `Signal —MENTIONS→ Entity` (from extraction)
-- `Signal —HAS_TOPIC→ Topic` · `Topic —SUBTOPIC_OF→ Topic`
+- `Signal —HAS_TOPIC→ Topic` · `Entity —ENTITY_TOPIC→ Topic` · `Topic —SUBTOPIC_OF→ Topic`
+- `Signal|Entity —TOPIC_AFFINITY→ Topic` (nearest-centroid score + method; **navigation only**, not a fact or membership)
 - `Signal —REFERENCES→ Signal` (text literally says "fixed in commit abc" / "see AT-355")
 - `Signal —SHARED_ENTITY→ Signal` (both resolve to same entity)
 - `Signal —SIMILAR_TO→ Signal` (embedding cosine ≥ θ)
@@ -1814,6 +1898,16 @@ is an optional sandbox, not required). **Prereqs: ArcadeDB up + load-test the mo
 - **4 Topics (built + hardened 2026-05-31, `brain/stage4_topics.py`):** TWO PHASES. **① DISCOVER** — HDBSCAN (`min_cluster_size=5`, EOM, deterministic) on the 768-d embeddings of TEXT signals (route T/H) → leaf topics; complete-linkage merge of leaf centroids ≥0.55 → umbrellas; c-TF-IDF keyword labels (deduped per topic), Mistral-Small names umbrellas (markdown-stripped). **② POPULATE every other signal, GROUNDED, descending trust:** (a) **entity** — a signal joins the dominant topic of its AGGREGATED entity evidence (sum of its mentioned entities' topic-votes) when that aggregate concentrates ≥60% on one topic; a **hub guard** (share <60% → reject) stops a spread-out entity like `v2.2.1v` forcing a wrong bucket; only descriptive entity types vote (no person/company); runs twice (before+after geometry). (b) **geometry** — nearest leaf centroid if cosine ≥ floor (0.55 structured / 0.56 noise-rescue) **AND** the signal's `normalized_text` has ≥3 words AND ≥12 chars (`TOPIC_POPULATE_MIN_WORDS`/`TOPIC_POPULATE_MIN_TEXT_LEN`). **Content gate keys on NATURAL-LANGUAGE `normalized_text`, NOT the enriched `embed_text`** — a contentless structured stub (`engineer`/`users`/`events`) embeds near the dense data centroid and clears the cosine floor trivially, so geometry on it is noise. Structured signals therefore reach a topic ONLY via the stronger ENTITY receipt, never geometry-on-stubs (the key anti-hallucination fix). Every `HAS_TOPIC` edge stores `method`∈{cluster,entity,geometry}(+cosine `score`); one topic per signal; `member_count`=ACTUAL members. WRITE `kg_nodes`(`topic`|`umbrella`, centroid+keywords) · `kg_edges`(`HAS_TOPIC`,`SUBTOPIC_OF`,`ENTITY_TOPIC`). **Real result (full run):** ~33 topics / 5 umbrellas, **~29% coverage** (T=100% · H=99.5% · route-S ≈0% via geometry — structured records reach a topic only when they share a resolved ENTITY with a topiced signal; pure telemetry stays honestly untopiced), **0 contentless-stub attachments** (geometry 460→162 after the normalized_text gate; the ~318 stub edges `events`/`users`/`monitors`/`slos`… are gone; `Next Level · Bella Canvas` dropped 49→15 members), every geometry edge ≥0.55 with a stored score, live `atmos`=0. (Counts vary run-to-run: §1.4 semantic dedup on MPS is mildly nondeterministic → 2148–2182 survivors → slightly different cluster counts; each run is internally consistent.)
 
   **Structured-signal embedding enrichment (`brain/enrich.py` + `brain/stage2_embed.py`, 2026-05-31):** the lever that lets structured records reach topics at all. A route-S signal (Stripe charge, Amplitude event, GDrive file…) has near-empty `normalized_text`, so its raw embedding is meaningless and it can NEVER land in a topic by geometry (root cause of the old 0.1% S-coverage: 99.9% of S signals have <3 words of text). Fix: if `normalized_text` has <`ENRICH_TEXT_MIN_WORDS` (5) words, embed a readable sentence TEMPLATED from `structured_fields` instead — reusing the tested Lane-S field knowledge (`s_mapper.map_fields`) for clean typed values + a noise-filtered scalar supplement (e.g. `stripe charges. failed, 4900, acme.com, SAVE20 promo order`). Fully grounded (real field values, nothing invented); stored as `signal_clean.embed_text` (the receipt for what the vector means; surfaced in the graph node-detail + walkthrough). Narrative T/H text is embedded unchanged, and its §1.4 vector is reused (zero drift). **What it feeds (2026-05-31 follow-up):** enrichment improves the structured embeddings for ER blocking, dedup, and read-path semantic search — but it does NOT feed topic membership. The §4 geometry gate deliberately keys on `normalized_text`, not `embed_text`: a templated field-dump still embeds near the dense centroid and would clear the cosine floor as noise (exactly the 318 stub edges the gate fix removed). So structured records reach topics ONLY via shared-ENTITY grounding; pure telemetry stays honestly untopiced. A future `NEAR_TOPIC` weak-edge (rank-not-assert, §5) is the clean way to surface on-topic structured records without polluting `HAS_TOPIC` membership.
+
+  **Current topic coverage contract (2026-07-12 — supersedes the historical 29% snapshot above):** §4 is now a
+  **three-phase** build. Discovery and grounded population remain the sole writers of verified
+  `HAS_TOPIC`/`ENTITY_TOPIC` memberships. A final affinity pass assigns every remaining embedded
+  signal/entity its nearest leaf `TOPIC_AFFINITY` edge with cosine + method. §4-online follows the
+  same sequence for fresh records: entity receipt → high-confidence geometry → affinity fallback;
+  it never writes a weak record as `HAS_TOPIC`. `member_count` counts verified `HAS_TOPIC` only.
+  During reads, R2 selects topic centroids first, admits all verified members and only a capped,
+  score-qualified affinity slice (`SCOPE_TOPIC_AFFINITY_*`), then R4 PPR runs exclusively across
+  evidence edges. Affinity edges are transparent in the graph/UI and excluded from causal traversal.
 
 ### 13d. Model stack (cached baseline + upgrades) — see §11 for the COST PRINCIPLE
 - **Cached, zero-risk start:** GLiNER2 (NER+RE) · DeBERTa-MNLI + LettuceDetect (grounding) · EmbeddingGemma (ER blocking + similarity, reused) — all CPU/MPS.
@@ -2050,6 +2144,43 @@ signals and **107 quarantined**; final web graph has 295 grounded MENTIONS, 40 t
 3 cross-document direct links (all through the specific `Transfer Express` identity). Generic terms
 and publisher labels (`customer(s)`, `quality`, `t-shirt`, `Trustpilot`, `Reddit`, `Smart Customer`,
 etc.) have zero web-scrape mention edges.
+
+## 0al. INVESTIGATOR — telemetry contract + causal-verdict firewall (2026-07-12)
+
+An integration stream named `events` is **not** evidence that it contains product behaviour.
+The previous read path treated GitHub's `PushEvent` audit stream as checkout telemetry; a checkout
+investigation then reported unrelated GitHub “events”, zero users, and a bogus GitHub North-Star
+metric. `brain/read/events.py` now has a cached, query-time **business-telemetry contract**:
+
+- Every candidate needs a specific event name and real occurrence timestamp. Product analytics sources
+  (Amplitude/Mixpanel/PostHog/…) qualify; transactional sources (Stripe/Shopify/…) also need a
+  transaction-shaped event or field. Customer/account update webhooks are excluded.
+- Engineering, narrative, and operational sources are never silently counted as business users,
+  conversions, or revenue. They remain qualitative/mechanism evidence. Unknown/custom connectors are
+  dynamic but need actor-or-transaction **and** outcome/transaction fields. The role defaults are
+  env-configurable `READ_*_INTEGRATIONS` metadata, not product keyword rules.
+- The scan carries an `evidence_contract` receipt (roles, accepted streams and scoped IDs). The Measure
+  pass and metric sidecar consume only those exact IDs. They never fall back to Jira, Notion, GitHub,
+  or integration-wide records; a cached pre-contract metric is revalidated before use. No valid outcome
+  lane means no impact number and no tracking metric — an explicit M0 receipt, not a made-up zero.
+
+R11 also applies a **causal-verdict firewall**. A causal conclusion needs aligned
+product/transaction telemetry plus a chain whose NLI entailment rate is at least
+`ANSWER_CAUSAL_MIN_GROUNDING` (default .60), or a directly entailed, well-grounded qualitative causal
+statement. Otherwise the investigation emits a citation-preserving **hypothesis only** answer,
+confidence low, names the missing measurement, and clears unsupported causal-chain cards. A weak
+`2/10` NLI chain can therefore never still ship as a medium-confidence root cause. Fast regression:
+`python3 -m brain.read.golden_telemetry_contract`.
+
+**Trace consistency (2026-07-12):** R8 and R8.5 are candidate-generation stages, not findings. Their
+live titles explicitly say “candidate”, and when R11 withholds a causal verdict the runner UPSERTS the
+same `hypothesize`, `agent`, and `debate` timeline keys with `causal_status='hypothesis_only'`, reasons,
+and unverified candidate rows. The client upserts stages by key, so persisted and live transcripts cannot
+end with an honest “I cannot verify this” while retaining an earlier asserted causal story. This is
+domain/query agnostic: the structured final gate, rather than a checkout keyword, controls it. `measure.run`
+separates an explanatory M0 skip from a true receipt-backed measurement (`measured: false`): M0 is rendered
+as “No quantitative measurement available”, is not included in the evidence/metric frame, and never becomes
+the misleading UI text “1 measured count”.
 
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.

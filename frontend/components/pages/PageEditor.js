@@ -950,18 +950,6 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         <span className="grow" />
         <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}</span>
       </div>
-      {crumbs && crumbs.length > 1 ? (
-        <nav className="row gap1" style={{ marginBottom: 10, flexWrap: 'wrap' }} aria-label="Breadcrumb">
-          {crumbs.map((c, i) => (
-            <span key={c.id} className="row gap1">
-              {i > 0 ? <span className="faint">/</span> : null}
-              <button type="button" className="row gap1" style={{ border: 0, background: 'none', cursor: i !== crumbs.length - 1 ? 'pointer' : 'default', fontSize: 'var(--t-xs)', color: i === crumbs.length - 1 ? 'var(--text-strong)' : 'var(--text-2)', padding: '2px 4px' }} onClick={() => i !== crumbs.length - 1 && onOpenCrumb && onOpenCrumb(c.id)}>
-                <span>{c.icon || '📄'}</span>{c.title || 'Untitled'}
-              </button>
-            </span>
-          ))}
-        </nav>
-      ) : null}
       <div className="doc fade-in" style={{ maxWidth: 'none' }}>
         {cover ? (
           <div style={{ position: 'relative', height: 160, borderRadius: 'var(--r)', overflow: 'hidden', margin: '0 0 18px', backgroundImage: `url(${cover})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>

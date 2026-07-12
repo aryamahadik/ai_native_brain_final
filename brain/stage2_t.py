@@ -19,7 +19,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 
-from . import arcade, config, entity_quality, extractor
+from . import arcade, config, entity_quality, er_matcher, extractor
 
 STATUS_ENTITY = "entities_extracted"     # the MENTIONS (entity) rows
 STATUS_RELATION = "relation_extracted"   # the relation rows
@@ -69,6 +69,24 @@ def _allowed(etype, name, integration, structured_fields):
     return entity_quality.allow_text_entity(etype, name, integration, structured_fields)
 
 
+def _literal_mention(text, name):
+    """Require a text-NER entity to be visibly present in its source record.
+
+    Mentions do not pass through the relation NLI gate: they become the graph's
+    identity and connectivity backbone after entity resolution.  A lightweight
+    normalized substring check therefore closes the remaining hallucination path
+    at effectively zero cost.  Normalization makes case, punctuation, markdown,
+    and snake_case harmless while the padded-token check prevents partial-word
+    matches such as ``custom`` inside ``customer``.
+    """
+    source = er_matcher.normalize(text)
+    candidate = er_matcher.normalize(name)
+    if not source or not candidate:
+        return False
+    padded = f" {source} "
+    return f" {candidate} " in padded or f" {candidate} s " in padded
+
+
 def run(dry_run=False, do_reset=False, limit=None):
     if do_reset and not dry_run:
         reset()
@@ -82,7 +100,8 @@ def run(dry_run=False, do_reset=False, limit=None):
 
     stats = {"dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
              "processed": 0, "entities": 0, "relations": 0, "empty_signals": 0,
-             "entity_candidates_dropped": 0, "relation_candidates_dropped": 0}
+             "entity_candidates_dropped": 0, "entity_candidates_ungrounded": 0,
+             "relation_candidates_dropped": 0}
 
     results = extractor.extract_many([r.get("normalized_text") for r in rows])  # batched inference
     bw = None if dry_run else arcade.BatchWriter()
@@ -93,10 +112,17 @@ def run(dry_run=False, do_reset=False, limit=None):
         ev = (r.get("normalized_text") or "")[:300]
         fields = _fields(r.get("structured_fields"))
         stats["processed"] += 1
-        entities = {
-            etype: [name for name in names if _allowed(etype, name, r.get("integration"), fields)]
-            for etype, names in res["entities"].items()
-        }
+        entities = {}
+        for etype, names in res["entities"].items():
+            kept = []
+            for name in names:
+                if not _allowed(etype, name, r.get("integration"), fields):
+                    continue
+                if not _literal_mention(r.get("normalized_text") or "", name):
+                    stats["entity_candidates_ungrounded"] += 1
+                    continue
+                kept.append(name)
+            entities[etype] = kept
         triples = [
             tr for tr in res["triples"]
             if _allowed(tr["head_type"], tr["head"], r.get("integration"), fields)

@@ -28,11 +28,18 @@ TWO PHASES (spec §6/§10 — "see the text → extract topics → populate"):
   Every HAS_TOPIC edge stores its `method` (+ `score` for geometry) as a receipt.
   A signal gets exactly ONE topic (its best). member_count = ACTUAL final members.
 
+  PHASE 3 · AFFINITY COVERAGE. Any embedded signal/entity still without a verified
+  topic membership gets one nearest-leaf `TOPIC_AFFINITY` edge. This is an explicit
+  *navigation receipt*, not a claim that the node belongs to that topic: it never
+  changes member_count and the read path only uses it as a low-score R2 recall
+  bridge. The distinction keeps full graph navigability without inventing semantics.
+
   READS : kg_nodes (signal+entity embeddings), signal_clean (route, normalized_text),
           kg_edges (MENTIONS, for entity grounding)
   WRITES: kg_nodes (node_type='topic'|'umbrella'; centroid embedding, keywords[],
             member_count, label) ; kg_edges (HAS_TOPIC signal→topic [+method,score],
-            SUBTOPIC_OF topic→umbrella, ENTITY_TOPIC entity→topic)
+            SUBTOPIC_OF topic→umbrella, ENTITY_TOPIC entity→topic,
+            TOPIC_AFFINITY signal/entity→topic [navigation-only])
 
 Idempotent; a real run ALWAYS clears the topic layer first. Never mutates signals/
 entities/non-topic edges. Cross-integration + dynamic (re-run re-clusters).
@@ -66,7 +73,8 @@ def _wc(s):
 
 
 def reset():
-    arcade.command("DELETE FROM kg_edges WHERE edge_type='HAS_TOPIC' OR edge_type='SUBTOPIC_OF' OR edge_type='ENTITY_TOPIC'")
+    arcade.command("DELETE FROM kg_edges WHERE edge_type='HAS_TOPIC' OR edge_type='SUBTOPIC_OF' "
+                   "OR edge_type='ENTITY_TOPIC' OR edge_type='TOPIC_AFFINITY'")
     arcade.command("DELETE VERTEX FROM kg_nodes WHERE node_type='topic' OR node_type='umbrella'")
 
 
@@ -155,7 +163,71 @@ def _cluster(Xn):
                          min_samples=config.TOPIC_MIN_SAMPLES,
                          cluster_selection_epsilon=config.TOPIC_CLUSTER_EPSILON,
                          metric="euclidean", cluster_selection_method="eom")
-    return cl.fit_predict(Xn)
+    labels = cl.fit_predict(Xn)
+    return _refine_broad_clusters(Xn, labels)
+
+
+def _refine_broad_clusters(Xn, labels):
+    """Split only a semantically over-broad HDBSCAN parent into valid leaf topics.
+
+    HDBSCAN is the right first pass for density/noise, but it can keep a large
+    product/source-shaped region together when every record repeats the same proper
+    noun. A second, deterministic average-linkage pass exposes independently dense
+    themes inside an *already accepted* parent. It is guarded four ways:
+
+    * only parents above `TOPIC_REFINE_PARENT_MIN_SIZE` are considered;
+    * a child needs `TOPIC_REFINE_MIN_CLUSTER_SIZE` real records;
+    * at least two children must survive; and
+    * they must explain `TOPIC_REFINE_MIN_COVERAGE` of the parent.
+
+    The residual is returned as noise, not assigned to a convenient child. The normal
+    entity/geometry/affinity passes decide its later navigational path, preserving the
+    distinction between a meaningful subtopic and an accidental shared word.
+    """
+    if not config.TOPIC_REFINE_LARGE_CLUSTERS:
+        return labels
+    try:
+        import numpy as np
+        from sklearn.cluster import AgglomerativeClustering
+    except Exception:
+        return labels                         # no optional sklearn → keep valid HDBSCAN result
+    arr = np.asarray(labels, dtype=int).copy()
+    parents = sorted(c for c in set(arr.tolist()) if c >= 0)
+    next_label = (max(parents) + 1) if parents else 0
+    for parent in parents:
+        idx = np.where(arr == parent)[0]
+        if len(idx) < config.TOPIC_REFINE_PARENT_MIN_SIZE:
+            continue
+        try:
+            # `metric` is the modern sklearn spelling; older bundled versions use
+            # `affinity`. Both retain a deterministic tree for a fixed embedding set.
+            try:
+                local = AgglomerativeClustering(
+                    n_clusters=None, metric="cosine", linkage="average",
+                    distance_threshold=config.TOPIC_REFINE_COSINE_DISTANCE,
+                ).fit_predict(Xn[idx])
+            except TypeError:
+                local = AgglomerativeClustering(
+                    n_clusters=None, affinity="cosine", linkage="average",
+                    distance_threshold=config.TOPIC_REFINE_COSINE_DISTANCE,
+                ).fit_predict(Xn[idx])
+        except Exception:
+            continue
+        groups = defaultdict(list)
+        for pos, child in enumerate(local):
+            groups[int(child)].append(int(idx[pos]))
+        children = [members for _child, members in sorted(groups.items())
+                    if len(members) >= config.TOPIC_REFINE_MIN_CLUSTER_SIZE]
+        coverage = sum(len(members) for members in children) / max(1, len(idx))
+        if len(children) < 2 or coverage < config.TOPIC_REFINE_MIN_COVERAGE:
+            continue
+        # Remove the broad parent entirely. Valid children become leaf topics;
+        # unsupported residuals remain noise rather than a false catch-all leaf.
+        arr[idx] = -1
+        for members in children:
+            arr[members] = next_label
+            next_label += 1
+    return arr
 
 
 def _keywords(texts, n=None):
@@ -439,6 +511,20 @@ def _edge(from_id, to_id, edge_type, method=None, score=None):
     )
 
 
+def _top_affinity_indices(sims, k):
+    """Deterministic top-k topic positions, high cosine first then stable topic order.
+
+    An affinity is intentionally always available for an embedded orphan. Its score
+    remains on the edge, so downstream readers can apply a stricter threshold without
+    pretending that a weak nearest neighbour is verified membership.
+    """
+    import numpy as np
+    if sims is None or len(sims) == 0:
+        return []
+    # mergesort preserves the leaf topic's stable build order for cosine ties.
+    return [int(i) for i in np.argsort(-sims, kind="mergesort")[:max(1, int(k))]]
+
+
 def _confident_topic(counter):
     """The dominant topic of an entity's vote Counter, ONLY if its votes are
     CONCENTRATED on one topic. This is the hub guard: a mega-hub entity whose
@@ -467,8 +553,11 @@ def run(dry_run=False, do_reset=False, limit=None):
     stats = {"dry_run": dry_run, "reset": bool(do_reset), "text_signals": len(ids),
              "leaf_topics": 0, "umbrellas": 0, "noise": 0, "struct_topics": 0,
              "has_topic_cluster": 0, "has_topic_entity": 0, "has_topic_geometry": 0,
-             "entity_topic_edges": 0, "signals_total": 0, "signals_with_topic": 0,
-             "coverage_pct": 0.0, "by_topic": []}
+             "entity_topic_edges": 0, "topic_affinity_signal_edges": 0,
+             "topic_affinity_entity_edges": 0, "signals_total": 0,
+             "signals_with_topic": 0, "signals_with_affinity": 0,
+             "signals_topic_navigable": 0, "coverage_pct": 0.0,
+             "affinity_coverage_pct": 0.0, "by_topic": []}
     if Xn is None or len(ids) == 0:
         return stats
 
@@ -723,12 +812,59 @@ def run(dry_run=False, do_reset=False, limit=None):
 
     # ENTITY_TOPIC edges (entity → its own dominant topic) — per-entity hub guard, from
     # the FINAL distributions so the label reflects all grounded evidence.
+    entity_with_topic = set()
     if config.TOPIC_ENTITY_PROPAGATE:
         for e, c in ent_distributions().items():
             dom = _confident_topic(c)
             if dom:
                 _edge(e, dom, "ENTITY_TOPIC")
+                entity_with_topic.add(e)
                 stats["entity_topic_edges"] += 1
+
+    # ── PHASE 3 · universal, non-assertive topic affinity ────────────────────
+    # Strong membership above is deliberately selective. It is the truth layer.
+    # This pass gives every remaining *embedded* signal/entity a labelled nearest
+    # topic for R2 navigation, preserving the score/method so it can never be
+    # mistaken for evidence or inflate topic membership. The next full run clears
+    # and recomputes these links with the rebuilt topic centroids.
+    affinity_signals = set()
+    if config.TOPIC_AFFINITY and Cmat is not None and len(leaf_order):
+        for i, sid in enumerate(all_ids):
+            if sid in sig_topic:
+                continue
+            sims = Cmat @ allXn[i]
+            for j in _top_affinity_indices(sims, config.TOPIC_AFFINITY_TOP_K):
+                _edge(sid, leaf_order[j], "TOPIC_AFFINITY",
+                      method="semantic_nearest", score=float(sims[j]))
+                stats["topic_affinity_signal_edges"] += 1
+            affinity_signals.add(sid)
+
+        # Entity membership remains deliberately high-precision (`ENTITY_TOPIC`).
+        # Every other embedded entity receives the same transparent navigation edge,
+        # which lets the investigator enter a topic then discover its relevant
+        # entity context without conflating a nearest embedding with a fact.
+        for row in arcade.query("SELECT node_id, embedding FROM kg_nodes "
+                                "WHERE node_type='entity' AND embedding IS NOT NULL"):
+            eid = row.get("node_id")
+            if not eid or eid in entity_with_topic:
+                continue
+            emb = row.get("embedding")
+            if isinstance(emb, str):
+                try:
+                    emb = json.loads(emb)
+                except Exception:
+                    emb = None
+            if not emb:
+                continue
+            vec = np.asarray(emb, dtype="float32")
+            if vec.shape != (Cmat.shape[1],):
+                continue
+            vec = vec / (np.linalg.norm(vec) + 1e-9)
+            sims = Cmat @ vec
+            for j in _top_affinity_indices(sims, config.TOPIC_AFFINITY_TOP_K):
+                _edge(eid, leaf_order[j], "TOPIC_AFFINITY",
+                      method="entity_semantic_nearest", score=float(sims[j]))
+                stats["topic_affinity_entity_edges"] += 1
 
     # ── finalize member_count = ACTUAL members (cluster + entity + geometry) ───
     for tnid, n in topic_members.items():
@@ -738,7 +874,11 @@ def run(dry_run=False, do_reset=False, limit=None):
 
     stats["signals_total"] = len(all_ids)
     stats["signals_with_topic"] = len(sig_topic)
+    stats["signals_with_affinity"] = len(affinity_signals)
+    stats["signals_topic_navigable"] = len(sig_topic) + len(affinity_signals)
     stats["coverage_pct"] = round(100.0 * len(sig_topic) / max(1, len(all_ids)), 1)
+    stats["affinity_coverage_pct"] = round(
+        100.0 * (len(sig_topic) + len(affinity_signals)) / max(1, len(all_ids)), 1)
     stats["topic_nodes_total"] = arcade.count(
         "SELECT count(*) as c FROM kg_nodes WHERE node_type='topic' OR node_type='umbrella'")
     return stats

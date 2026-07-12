@@ -5,9 +5,8 @@
 // filter rows carry their own leading visual (brand logo · avatar · categorical dot)
 // in the .subitem__icon slot, so they can't use the plain SubItem icon prop.
 import DataBrandLogo from './DataBrandLogo';
-import StewardAvatar from './StewardAvatar';
 import { SubnavShell, SubnavGroup, SubItem, Icon } from '@/components/atmos-ui';
-import { buildFilterDefs, facetCountFor, pmTypeMeta, pmStatusMeta, sourceSlugByName } from './dataPmMeta';
+import { buildFilterDefs, facetCountFor, pmTypeMeta, sourceSlugByName } from './dataPmMeta';
 
 // Leading icon per filter GROUP — keeps the whole rail visually consistent so a group
 // like "Confidence" reads with a glyph instead of a bare header. Groups that carry their
@@ -44,14 +43,9 @@ function FilterVisual({ def, value, slugByName }) {
   // the steward avatar, or a monochrome glyph coloured by the type/status — the same backgroundless
   // icons the table uses. Non-typed groups lead with their group glyph, muted.
   if (def.key === 'source') return <DataBrandLogo name={value} slug={slugByName?.[value]} size={16} bare />;
-  if (def.key === 'steward') return <StewardAvatar name={value} size={20} />;
   if (def.key === 'type') {
     const m = pmTypeMeta(value);
     return <Icon name={m[3] || 'node'} size={14} style={{ color: m[2], flex: 'none' }} />;
-  }
-  if (def.key === 'status') {
-    const m = pmStatusMeta(value);
-    return <Icon name={m[3] || 'flag'} size={14} style={{ color: m[2], flex: 'none' }} />;
   }
   return <Icon name={OPTION_ICON[def.key] || GROUP_ICON[def.key] || 'filter'} size={14} style={{ color: 'var(--text-3)', flex: 'none' }} />;
 }
@@ -139,9 +133,11 @@ export default function DataSubnav({
           </div>
           {filterDefs.map((def) => {
             const sel = pmFilters[def.key] || [];
+            // A stable taxonomy is more useful than a rail that changes shape:
+            // zero-count options (especially Topic/Umbrella) remain available
+            // when another filter narrows the current intersection.
             const opts = def.opts
-              .map((o) => ({ value: o[0], label: o[1], count: facetCountFor(enrichedPool, def, o[0], pmFilters, searchQ, facets, slugByName) }))
-              .filter((o) => o.count > 0 || sel.includes(o.value));
+              .map((o) => ({ value: o[0], label: o[1], count: facetCountFor(enrichedPool, def, o[0], pmFilters, searchQ, facets, slugByName) }));
             if (!opts.length) return null;
             return (
               <div key={def.key}>

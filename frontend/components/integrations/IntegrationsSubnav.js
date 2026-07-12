@@ -35,14 +35,12 @@ export default function IntegrationsSubnav({
   detailTabs,      // detail: [tab labels]
   tab,             // detail: active tab
   onTab,           // detail: (tab) => void
-  onBack,          // detail: () => void — back to catalog
   onConnect,       // section switch → Connect & Sync
   onBrain,         // section switch → Run AI Brain
 }) {
   if (mode === 'detail') {
     return (
       <SubnavShell sub="SETUP" title={detailName}>
-        <SubItem icon="chevLeft" label="All integrations" className="subitem--back" onClick={onBack} />
         <SubnavGroup>Connection</SubnavGroup>
         {(detailTabs || []).map((t) => (
           <SubItem key={t} icon={TAB_ICON[t] || 'file'} label={t} active={tab === t} onClick={() => onTab(t)} />

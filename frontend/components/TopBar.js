@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { IconButton, Icon, Modal, Search, useMenu, useToast } from '@/components/atmos-ui';
 import { NAV_GROUPS, NAV_LABELS } from '@/components/MasterPanel';
 import { searchAll } from '@/lib/searchApi';
+import { useShellNav } from '@/lib/shellNav';
 
 // section id → its nav icon (reuses the real, valid icon names)
 const NAV_ICON = Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.icon])));
@@ -53,6 +54,7 @@ export default function TopBar({
   const [q, setQ] = useState('');
   const [entityGroups, setEntityGroups] = useState([]); // live cross-entity hits from /api/search
   const [searching, setSearching] = useState(false);
+  const shellNav = useShellNav(section);
 
   // ⌘K opens the command palette
   useEffect(() => {
@@ -118,6 +120,7 @@ export default function TopBar({
     { label: 'New page', icon: 'file', onClick: () => go('pages') },
     { label: 'New report', icon: 'chart', onClick: () => setFlow('newreport') },
   ]);
+  const rootLabel = NAV_LABELS[section] || cap(section);
 
   return (
     <header className="topbar">
@@ -130,8 +133,49 @@ export default function TopBar({
           {workspaceName}
         </button>
         <Icon name="chevRight" size={14} />
-        <b>{NAV_LABELS[section] || cap(section)}</b>
+        {shellNav.trail.length ? (
+          <button
+            type="button"
+            className="crumb__link"
+            style={{ background: 'transparent', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', color: 'inherit' }}
+            onClick={() => (shellNav.onRoot ? shellNav.onRoot() : go(section))}
+          >
+            {rootLabel}
+          </button>
+        ) : <b>{rootLabel}</b>}
+        {shellNav.trail.map((item, index) => {
+          const isCurrent = index === shellNav.trail.length - 1;
+          return (
+            <span key={`${item.label}-${index}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+              <Icon name="chevRight" size={14} />
+              {isCurrent || typeof item.onClick !== 'function' ? (
+                <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }}>{item.label}</b>
+              ) : (
+                <button
+                  type="button"
+                  className="crumb__link"
+                  style={{ background: 'transparent', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', color: 'inherit', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 220 }}
+                  onClick={item.onClick}
+                >
+                  {item.label}
+                </button>
+              )}
+            </span>
+          );
+        })}
       </div>
+
+      {shellNav.back && (
+        <button
+          type="button"
+          className="btn btn--ghost topbar__back"
+          onClick={shellNav.back.onClick}
+          title={`Back to ${shellNav.back.label}`}
+          style={{ marginLeft: 14, padding: '4px 8px', minHeight: 28, fontSize: 'var(--t-xs)', whiteSpace: 'nowrap' }}
+        >
+          <Icon name="chevLeft" size={13} /> <span className="topbar__back-label">Back to {shellNav.back.label}</span>
+        </button>
+      )}
 
       <div className="topbar__spacer" />
 

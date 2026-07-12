@@ -4,9 +4,9 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { getDataFacets, getDataRows, getGraph, getGraphNode, getScrapedData } from '@/lib/dataApi';
 import { safeHref } from '@/lib/safeHref';
+import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import DataSubnav from './DataSubnav';
 import DataBrandLogo from './DataBrandLogo';
-import StewardAvatar from './StewardAvatar';
 import {
   Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState,
 } from '@/components/atmos-ui';
@@ -22,7 +22,7 @@ const DataGraphView = dynamic(() => import('./DataGraphView'), {
 });
 import {
   enrichRow, emptyPmFilters, passesPmFilters, buildFilterDefs, sourceSlugByName,
-  pmTypeMeta, pmStatusMeta, formatFresh,
+  pmTypeMeta,
 } from './dataPmMeta';
 import NodeDetailBody from './NodeDetailBody';
 import './validationGraph.css';
@@ -105,13 +105,8 @@ function pmTypesToNodeTypes(types) {
   return [...out];
 }
 
-function pmSourcesToSlugs(names, pool) {
-  const slugs = [];
-  for (const name of names || []) {
-    const row = pool.find((n) => n.pmSource === name);
-    if (row?.pmSourceSlug) slugs.push(row.pmSourceSlug);
-  }
-  return slugs;
+function pmSourcesToSlugs(names, slugByName) {
+  return Array.from(new Set((names || []).map((name) => slugByName?.[name]).filter(Boolean)));
 }
 
 export default function DataPage({ openFilters = null, onConsumeOpen, can = () => true } = {}) {
@@ -144,7 +139,22 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
   const [detailLoading, setDetailLoading] = useState(false);
   const [scrapedSel, setScrapedSel] = useState(null);
 
-  useEffect(() => { getDataFacets().then(setFacets); }, []);
+  // Facets are authoritative DB counts, not counts inferred from the currently
+  // rendered table/graph. A Brain rebuild can replace the topic layer while this
+  // section stays open, so refresh on return/focus and whenever a rows response
+  // exposes a total mismatch. This prevents a stale rail saying e.g. “6 topics”
+  // after the KG already contains the rebuilt set.
+  const refreshFacets = useCallback(async () => {
+    const next = await getDataFacets();
+    if (next) setFacets(next);
+  }, []);
+  useEffect(() => { void refreshFacets(); }, [refreshFacets]);
+  useEffect(() => {
+    if (!isNodeSection || typeof window === 'undefined') return undefined;
+    const onFocus = () => { void refreshFacets(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [isNodeSection, refreshFacets]);
 
   useEffect(() => {
     const t = setTimeout(() => { setSearchQ(searchInput.trim()); setPage(1); }, 280);
@@ -195,13 +205,22 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
       entityTypes: scopeFilters?.entityTypes || [],
       routes: scopeFilters?.routes || [],
       nodeType: (scopeFilters?.nodeTypes || []).join(','),
-    }).then((d) => { if (live) { setData(d); setLoading(false); } });
+    }).then((d) => {
+      if (!live) return;
+      setData(d);
+      setLoading(false);
+      if (Number.isFinite(d?.total) && d.total !== facets?.totals?.nodes) {
+        void refreshFacets();
+      }
+    });
     return () => { live = false; };
-  }, [isNodeSection, nodeIds, scopeFilters, searchQ, sort, facets?.totals?.nodes]);
+  }, [isNodeSection, nodeIds, scopeFilters, searchQ, sort, facets?.totals?.nodes, refreshFacets]);
 
   const loadScraped = useCallback(() => {
     setScrapedLoading(true);
-    getScrapedData().then((d) => { setScraped(d); setScrapedLoading(false); });
+    getScrapedData()
+      .then((d) => setScraped(d))
+      .finally(() => setScrapedLoading(false));
   }, []);
   useEffect(() => {
     if (sectionTab === 'scrapes' && !scraped) loadScraped();
@@ -233,11 +252,11 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
   // render and retriggered DataGraphView's fetch effect in a loop (stutter / constant reload).
   const graphIntegrations = useMemo(
     () => {
-      const base = pmSourcesToSlugs(pmFilters.source, enrichedPool);
+      const base = pmSourcesToSlugs(pmFilters.source, slugByName);
       const scoped = scopeFilters?.integrations || [];
       return Array.from(new Set([...base, ...scoped]));   // honor a deep-link's integration scope in the graph too
     },
-    [pmFilters.source, enrichedPool, scopeFilters],
+    [pmFilters.source, slugByName, scopeFilters],
   );
   const graphNodeTypes = useMemo(
     () => {
@@ -276,11 +295,29 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
 
   const nodesTotal = facets?.totals?.nodes ?? enrichedPool.length;
   const sourceCount = facets?.integrations?.length ?? 0;
-  const scrapedCount = scraped?.itemCount ?? scraped?.items?.length ?? 0;
+  // The result endpoint uses snake_case while the client normalizes to
+  // camelCase. Supporting both keeps the rail badge correct while a scrape is
+  // live and after it is persisted into the KG.
+  const scrapedCount = scraped?.item_count ?? scraped?.itemCount ?? scraped?.items?.length ?? 0;
 
   useEffect(() => {
     if (nodesTotal > 0) setGraphLimit((prev) => (prev <= 2000 ? nodesTotal : prev));
   }, [nodesTotal]);
+
+  useEffect(() => {
+    if (sectionTab === 'nodes') {
+      clearShellNav('data');
+      return undefined;
+    }
+    const label = sectionTab === 'graph' ? 'Validation graph' : 'Scrapes';
+    setShellNav({
+      section: 'data',
+      trail: [{ label }],
+      onRoot: () => setSectionTab('nodes'),
+      back: { label: 'Nodes', onClick: () => setSectionTab('nodes') },
+    });
+    return () => clearShellNav('data');
+  }, [sectionTab]);
 
   const scrapeTargets = useMemo(() => {
     const map = {};
@@ -561,18 +598,17 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
       <table className="tbl tbl--flush" style={{ marginTop: 2 }}>
         <thead>
           <tr>
-            <th>Node</th><th>Type</th><th>Status</th><th>Source</th><th>Domain</th>
-            <th>Steward</th><th>Connections</th><th>Confidence</th><th>Updated</th>
+            <th>Node</th><th>Type</th><th>Source</th><th>Stream</th><th>Lane</th>
+            <th>Connections</th><th>Updated</th>
           </tr>
         </thead>
         <tbody>
           {loading && rows.length === 0
             ? Array.from({ length: 8 }).map((_, i) => (
-              <tr key={i}><td colSpan={9}><div className="skel" style={{ height: 14 }} /></td></tr>
+              <tr key={i}><td colSpan={7}><div className="skel" style={{ height: 14 }} /></td></tr>
             ))
             : rows.map((n) => {
               const ty = pmTypeMeta(n.pmType);
-              const st = pmStatusMeta(n.pmStatus);
               return (
                 <tr
                   key={n.id}
@@ -583,7 +619,7 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
                   <td>
                     <div className="ini-name">
                       <span className="ini-name__t" style={{ fontSize: 'var(--t-sm)' }}>{cleanLabel(n.label) || '(untitled)'}</span>
-                      <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{n.id}{n.pmPii ? ' · PII' : ''}</span>
+                      <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{n.id}</span>
                     </div>
                   </td>
                   <td>
@@ -592,33 +628,17 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
                     </span>
                   </td>
                   <td>
-                    <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
-                      <Icon name={st[3] || 'dot'} size={13} style={{ color: st[2], flex: 'none' }} />{st[1]}
-                    </span>
-                  </td>
-                  <td>
-                    <span className="row gap2" style={{ fontSize: 'var(--t-xs)' }}>
-                      <DataBrandLogo name={n.pmSource} slug={n.pmSourceSlug} size={16} />
-                      <span className="muted">{n.pmSource}</span>
-                    </span>
-                  </td>
-                  <td className="muted" style={{ fontSize: 'var(--t-xs)' }}>{n.pmDomain}</td>
-                  <td>
-                    <span className="row gap2" style={{ fontSize: 'var(--t-xs)' }}>
-                      <StewardAvatar name={n.pmSteward} size={22} />
-                      <span className="muted">{n.pmSteward}</span>
-                    </span>
-                  </td>
-                  <td className="td-num muted">{fmtNum(n.pmConns)}</td>
-                  <td>
-                    <div className="ini-conf">
-                      <span className="ini-conf__n" style={{ fontSize: 13 }}>
-                        {n.pmConf.toFixed(2)}
+                    {n.pmSource ? (
+                      <span className="row gap2" style={{ fontSize: 'var(--t-xs)' }}>
+                        <DataBrandLogo name={n.pmSource} slug={n.pmSourceSlug} size={16} />
+                        <span className="muted">{n.pmSource}</span>
                       </span>
-                      <span className="bar" style={{ width: 40 }}><span className="bar__fill" style={{ width: `${n.pmConf * 100}%` }} /></span>
-                    </div>
+                    ) : <span className="faint">—</span>}
                   </td>
-                  <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{formatFresh(n.pmHours)} ago</td>
+                  <td className="muted" style={{ fontSize: 'var(--t-xs)' }}>{n.stream || '—'}</td>
+                  <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{n.route || '—'}</td>
+                  <td className="td-num muted">{fmtNum(n.pmConns)}</td>
+                  <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{fmtWhen(n.created_at) || '—'}</td>
                 </tr>
               );
             })}

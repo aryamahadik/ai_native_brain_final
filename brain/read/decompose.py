@@ -35,6 +35,15 @@ _SYSTEM = (
     "\"When did the drop begin and what events immediately preceded it?\"]}"
 )
 
+_LANDSCAPE_SYSTEM = (
+    "You are a voice-of-customer research analyst breaking a topic-landscape question into the "
+    "small evidence searches needed to answer it accurately. Produce 3 to 5 SHORT, specific, non-"
+    "overlapping sub-questions. Cover direct mentions of the subject, distinct discussion themes, "
+    "positive versus negative experiences, alternatives/comparisons, and source coverage. Do NOT ask "
+    "what caused an incident, infer a deploy, or invent a metric. Reply only with JSON: "
+    "{\"sub_questions\":[\"...\"]}."
+)
+
 
 def _clean_list(items):
     out, seen = [], set()
@@ -60,7 +69,17 @@ def _fallback(query):
     ]
 
 
-def decompose(query, context="", on_reasoning=None, cache_sig=""):
+def _landscape_fallback(query):
+    q = (query or "the subject").strip().rstrip("?")
+    return [
+        f"Which records directly discuss {q}?",
+        f"What distinct themes do those records describe?",
+        f"Which experiences are positive, negative, or mixed?",
+        f"Which sources contributed direct evidence, and what coverage is missing?",
+    ]
+
+
+def decompose(query, context="", on_reasoning=None, cache_sig="", mode="causal"):
     """Return a list of 3-5 grounded sub-question strings. Never raises.
 
     DETERMINISM: the sub-questions feed scope/recall (the jury's candidate set), and they are
@@ -72,20 +91,22 @@ def decompose(query, context="", on_reasoning=None, cache_sig=""):
     # sig needed (and decompose runs parallel to the KG load, before kg.stats exists anyway).
     _ck = None
     if getattr(config, "HYP_CACHE", True):
-        _basis = (f"dec|{(query or '').strip().lower()}|"
+        _basis = (f"dec|{mode}|{(query or '').strip().lower()}|"
                   f"{hashlib.sha256((context or '').encode()).hexdigest()[:10]}|{config.READ_ROUTER_MODEL}")
         _ck = "dec" + hashlib.sha256(_basis.encode()).hexdigest()[:22]
         _cached = _cache_get(_ck)
         if isinstance(_cached, list) and len(_cached) >= 2:
             return _cached[:5]
     user = f"{ctx}Q: {query}\nJSON:"
-    out = llm.complete_stream(user, model=config.READ_ROUTER_MODEL, system=_SYSTEM,
+    is_landscape = mode == "landscape"
+    out = llm.complete_stream(user, model=config.READ_ROUTER_MODEL,
+                            system=_LANDSCAPE_SYSTEM if is_landscape else _SYSTEM,
                             json_mode=True, max_tokens=256, on_reasoning=on_reasoning, default=None)
     subs = []
     if isinstance(out, dict):
         subs = _clean_list(out.get("sub_questions") or out.get("subquestions") or [])
     if len(subs) < 2:
-        subs = _clean_list(_fallback(query))
+        subs = _clean_list(_landscape_fallback(query) if is_landscape else _fallback(query))
     subs = subs[:5]
     if _ck and len(subs) >= 2:
         _cache_put(_ck, subs)

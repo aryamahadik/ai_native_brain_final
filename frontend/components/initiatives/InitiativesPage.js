@@ -46,6 +46,7 @@ import {
   useMenu,
 } from "@/components/atmos-ui";
 import { confirmDialog, toast } from "@/lib/notify";
+import { clearShellNav, setShellNav } from "@/lib/shellNav";
 import ForceGraph2D from "@/lib/forceGraphDynamic";
 import "./initiatives.css";
 
@@ -2143,6 +2144,9 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState(initialTab || "Overview"); // default to the Overview workspace pane (app2)
   const [openCluster, setOpenCluster] = useState(null); // expanded cluster → its records table
+  // Child views (hypothesis, solution and file readers) publish their leaf
+  // route here. The fixed shell breadcrumb remains the one navigation system.
+  const [nestedNav, setNestedNav] = useState(null);
   // Can the CURRENT user edit this initiative's workflow (generate/mark/decide/act/measure buttons)?
   // Owner/reporter of THIS initiative (data.is_owner) OR an elevated editor (initiative.edit_any).
   // Members without it should not SEE those mutating buttons (they 403 on click).
@@ -2153,6 +2157,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     setData(null);
     setErr(null);
     setOpenCluster(null);
+    setNestedNav(null);
     setTab(initialTab || "Overview");
     getInitiative(id)
       .then((it) => {
@@ -2165,6 +2170,30 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
       live = false;
     };
   }, [id, initialTab]);
+
+  const onTabChange = useCallback((nextTab) => {
+    setNestedNav(null);
+    setOpenCluster(null);
+    setTab(nextTab);
+  }, []);
+
+  useEffect(() => {
+    const detailTrail = nestedNav?.trail || (openCluster ? [{ label: "Identify" }, { label: "Cluster records" }] : []);
+    const detailBack = nestedNav?.back || (openCluster
+      ? { label: "Identify", onClick: () => setOpenCluster(null) }
+      : { label: "All initiatives", onClick: onBack });
+    // The tab itself becomes a real breadcrumb while a detail is open.  That gives
+    // the user both paths in the fixed top bar: click the tab to return to its list,
+    // or use the explicit "Back to all hypotheses/solutions/files" action.
+    const tabCrumb = { label: tab, ...(nestedNav ? { onClick: () => setNestedNav(null) } : {}) };
+    setShellNav({
+      section: 'initiatives',
+      trail: [{ label: data?.name || 'Initiative' }, ...(openCluster ? [] : [tabCrumb]), ...detailTrail],
+      onRoot: onBack,
+      back: detailBack,
+    });
+    return () => clearShellNav('initiatives');
+  }, [data?.name, tab, onBack, openCluster, nestedNav]);
 
   // Change the owner from INSIDE the initiative (the header Owner chip). Allowed for the owner / reporter /
   // admin; the server enforces the real gate (403). Re-fetch the full detail so all fields + flags stay fresh.
@@ -2183,8 +2212,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
       <div className="iv-detail-shell">
         <InitiativeSidebar
           activeTab={tab}
-          onTabChange={setTab}
-          onBack={onBack}
+          onTabChange={onTabChange}
           initiativeName={data?.name || "Initiative"}
           stageIdx={STAGES.indexOf(normStage(data?.stage))}
           conf={(data?.confidence_pct || 0) / 100}
@@ -2204,7 +2232,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : openCluster ? (
             <>
-              <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} onReassignOwner={reassignOwner} />
+              <DetailHeader it={data} members={members} onGoToTab={onTabChange} onReassignOwner={reassignOwner} />
               <ClusterRecordsView
                 iid={id}
                 cluster={openCluster}
@@ -2233,21 +2261,22 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : (
             <>
-              <DetailHeader it={data} members={members} onBack={onBack} onGoToTab={setTab} onReassignOwner={reassignOwner} />
+              <DetailHeader it={data} members={members} onGoToTab={onTabChange} onReassignOwner={reassignOwner} />
               <div className="iv-detail-body">
                 {tab === "Overview" && (
-                  <OverviewTab data={data} members={members} onGoToTab={setTab} />
+                  <OverviewTab data={data} members={members} onGoToTab={onTabChange} />
                 )}
                 {tab === "Identify" && (
                   <IdentifyTab data={data} onOpenCluster={setOpenCluster} canEdit={canEdit} />
                 )}
-                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} />}
+                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} />}
                 {tab === "Decide" && (
                   <DecideView
                     iid={id}
                     initiative={data}
-                    onGoToAct={() => setTab("Act")}
+                    onGoToAct={() => onTabChange("Act")}
                     canEdit={canEdit}
+                    onNavigateDetail={setNestedNav}
                   />
                 )}
                 {tab === "Act" && (
@@ -2267,7 +2296,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   <DiscussionTab iid={id} initiative={data} />
                 )}
                 {tab === "Files" && (
-                  <FilesView iid={id} onInitiativeUpdated={setData} />
+                  <FilesView iid={id} onInitiativeUpdated={setData} onNavigateDetail={setNestedNav} />
                 )}
                 {tab === "Activity" && (
                   <ActivityTab iid={id} initiative={data} />
@@ -2304,7 +2333,7 @@ function DhLadder({ stageIdx }) {
   );
 }
 
-function DetailHeader({ it, members, onBack, onGoToTab, onReassignOwner }) {
+function DetailHeader({ it, members, onGoToTab, onReassignOwner }) {
   const tm = TYPE_META[it.type] || TYPE_META.problem;
   const im = IMPACT_META[it.impact] || IMPACT_META.medium;
   const stageIdx = STAGES.indexOf(normStage(it.stage));
@@ -2343,10 +2372,6 @@ function DetailHeader({ it, members, onBack, onGoToTab, onReassignOwner }) {
     <header className="iv-dh">
       <div className="iv-dh-top">
         <div className="iv-dh-title-col">
-          <button className="iv-dh-back" onClick={onBack} type="button">
-            <Ic k="back" size={13} />
-            <span>All initiatives</span>
-          </button>
           <div className="iv-dh-name">{it.name}</div>
           <div className="iv-dh-metastrip">
             <span className="iv-ms-code">{iniCode}</span>
@@ -4494,9 +4519,9 @@ function ValidateNodePanel({ node, graph, onClear }) {
   );
 }
 
-function ValidateTab({ data, canEdit = true }) {
+function ValidateTab({ data, canEdit = true, onNavigateDetail }) {
   // The Validate tab is now a pure Hypotheses view — correlations are embedded
   // within each hypothesis detail. The old 3-subtab layout (Graph / Correlations /
   // Hypotheses) is replaced by a flat list → detail navigation.
-  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} />;
+  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} onNavigateDetail={onNavigateDetail} />;
 }

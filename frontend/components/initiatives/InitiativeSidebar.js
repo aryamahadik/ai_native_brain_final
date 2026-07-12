@@ -10,7 +10,7 @@
   drive the real .subnav / .subnav__* / .subitem* classes (active = --fill-2 + ink,
   no orange line). Logic/props unchanged.
 */
-import { SubnavShell, SubnavGroup, SubItem, IconButton } from '@/components/atmos-ui';
+import { SubnavShell, SubnavGroup, SubItem } from '@/components/atmos-ui';
 
 // The five workflow phases, in order — used to derive each row's done/current state.
 const STAGE_ORDER = ['Identify', 'Validate', 'Decide', 'Act', 'Measure'];
@@ -33,7 +33,6 @@ const SECTIONS = [
 export default function InitiativeSidebar({
   activeTab,
   onTabChange,
-  onBack,
   initiativeName = 'Initiative',
   stageIdx = 0,
   conf = 0,
@@ -45,16 +44,6 @@ export default function InitiativeSidebar({
     <SubnavShell
       sub="INITIATIVE"
       title={initiativeName}
-      actions={
-        <IconButton
-          variant="ghost"
-          size="sm"
-          icon="chevLeft"
-          onClick={onBack}
-          title="All initiatives"
-          aria-label="All initiatives"
-        />
-      }
       foot={
         <div className="row between">
           <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>

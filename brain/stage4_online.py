@@ -2,23 +2,24 @@
 
 The batch topic stage (stage4_topics) is whole-corpus HDBSCAN: it BIRTHS topics + names them and
 must run periodically (the manual full rebuild). This module is its streaming complement — the
-"online join" half of the DenStream shape the spec (§6) prescribes: for each untopiced signal node,
-geometry-join it to the nearest EXISTING topic centroid if cosine ≥ the same floor the batch geometry
-pass uses, write ONE HAS_TOPIC edge, and refresh that topic's member_count. It NEVER resets, NEVER
-births a topic, NEVER re-clusters — so a streamed signal shows up under a relevant topic immediately,
-while genuinely-novel themes wait for the next batch re-cluster to form a new topic (exactly the
-spec's "online join + periodic batch").
+"online join" half of the DenStream shape the spec (§6) prescribes: each new signal first tries to
+join an EXISTING topic through entity evidence or high-confidence geometry and writes ONE HAS_TOPIC
+edge. If neither is justified, it receives ONE score-carrying TOPIC_AFFINITY link instead: universal
+topic navigation without falsely claiming membership. It NEVER resets, NEVER births a topic, NEVER
+re-clusters — so a streamed signal is navigable immediately, while genuinely-novel themes wait for
+the next batch re-cluster to form a new topic (exactly the spec's "online join + periodic batch").
 
-Idempotent: only signals with NO HAS_TOPIC edge are considered; a re-run is a no-op. No-op entirely
-when no topics exist yet (a fresh workspace before its first batch topic pass). Reuses stage4_topics'
-_edge / floor knobs. Targets BRAIN_DB (the workspace KG). Additive — flag TOPIC_ONLINE (default ON).
+Idempotent: signals/entities that already have either verified membership or an affinity edge are
+skipped; a re-run is a no-op. No-op entirely when no topics exist yet (a fresh workspace before its
+first batch topic pass). Reuses stage4_topics' _edge / floor knobs. Targets BRAIN_DB (the workspace
+KG). Additive — flag TOPIC_ONLINE (default ON).
 """
 import argparse
 import json
 from collections import Counter, defaultdict
 
 from . import arcade, config
-from .stage4_topics import _confident_topic, _edge, _set_member_count
+from .stage4_topics import _confident_topic, _edge, _set_member_count, _top_affinity_indices
 
 
 def _load_topic_centroids():
@@ -48,6 +49,23 @@ def _topiced_signal_ids():
     out = set()
     try:
         for r in arcade.query("SELECT outV().node_id AS sid FROM kg_edges WHERE edge_type='HAS_TOPIC'"):
+            if r.get("sid"):
+                out.add(r["sid"])
+    except Exception:
+        pass
+    return out
+
+
+def _edge_source_ids(edge_type, node_type=None):
+    """Source node ids with a particular topic-layer edge, optionally by node type."""
+    out = set()
+    try:
+        sql = "SELECT outV().node_id AS sid FROM kg_edges WHERE edge_type=:et"
+        params = {"et": edge_type}
+        if node_type:
+            sql += " AND outV().node_type=:nt"
+            params["nt"] = node_type
+        for r in arcade.query(sql, params):
             if r.get("sid"):
                 out.add(r["sid"])
     except Exception:
@@ -128,17 +146,19 @@ def run(dry_run=False, limit=None):
         return {"skipped": "no_topics", "assigned": 0}   # fresh workspace → batch stage births topics first
 
     topiced = _topiced_signal_ids()
+    affinity_linked = _edge_source_ids("TOPIC_AFFINITY", "signal")
     sigs = arcade.query(
         "SELECT node_id, embedding, label FROM kg_nodes "
         "WHERE node_type='signal' AND embedding IS NOT NULL")
-    new_sigs = [s for s in sigs if s["node_id"] not in topiced]
+    new_sigs = [s for s in sigs if s["node_id"] not in topiced and s["node_id"] not in affinity_linked]
     if limit:
         new_sigs = new_sigs[:int(limit)]
 
     floor = config.TOPIC_NOISE_RESCUE_COSINE      # same floor the batch geometry pass uses for text
     stats = {"dry_run": dry_run, "topics": len(tids), "untopiced_signals": len(new_sigs),
              "assigned": 0, "entity_assigned": 0, "entity_ambiguous": 0,
-             "below_floor": 0, "too_short": 0}
+             "below_floor": 0, "too_short": 0, "affinity_assigned": 0,
+             "entity_affinity_assigned": 0}
     member_delta = defaultdict(int)
     bw = arcade.BatchWriter() if not dry_run else None
 
@@ -148,6 +168,7 @@ def run(dry_run=False, limit=None):
     topic_ids = set(tids)
     entity_votes = _entity_topic_votes([s.get("node_id") for s in new_sigs], topic_ids)
     entity_assigned = set()
+    geometry_assigned = set()
     for s in new_sigs:
         sid = s.get("node_id")
         votes = entity_votes.get(sid, Counter())
@@ -193,8 +214,69 @@ def run(dry_run=False, limit=None):
             continue
         stats["assigned"] += 1
         member_delta[tids[j]] += 1
+        geometry_assigned.add(s["node_id"])
         if not dry_run:
             _edge(s["node_id"], tids[j], "HAS_TOPIC", method="geometry_online", score=best)
+
+    # A low-confidence/no-content record must NOT be promoted to verified topic
+    # membership simply to make coverage look complete. It still gets a nearest-topic
+    # navigation receipt, which gives R2 a route through the graph while preserving
+    # its cosine and non-membership semantics for UI/audit/read-time thresholds.
+    if config.TOPIC_AFFINITY:
+        strong = entity_assigned | geometry_assigned
+        for s in new_sigs:
+            sid = s.get("node_id")
+            if not sid or sid in strong:
+                continue
+            emb = s.get("embedding")
+            if isinstance(emb, str):
+                try:
+                    emb = json.loads(emb)
+                except Exception:
+                    emb = None
+            if not emb:
+                continue
+            v = np.asarray(emb, dtype="float32")
+            if v.shape != (Cmat.shape[1],):
+                continue
+            v = v / (np.linalg.norm(v) + 1e-9)
+            sims = Cmat @ v
+            for j in _top_affinity_indices(sims, config.TOPIC_AFFINITY_TOP_K):
+                if not dry_run:
+                    _edge(sid, tids[j], "TOPIC_AFFINITY", method="semantic_nearest_online",
+                          score=float(sims[j]))
+                stats["affinity_assigned"] += 1
+
+        # Entity resolution may add a canonical entity even when no verified dominant
+        # entity→topic vote exists yet. Bind it to its nearest topic as navigation
+        # context now; the periodic batch may later promote it to ENTITY_TOPIC only
+        # when its historical evidence is concentrated enough.
+        entity_topic = _edge_source_ids("ENTITY_TOPIC", "entity")
+        entity_affinity = _edge_source_ids("TOPIC_AFFINITY", "entity")
+        rows = arcade.query("SELECT node_id, embedding FROM kg_nodes "
+                            "WHERE node_type='entity' AND embedding IS NOT NULL")
+        for row in rows:
+            eid = row.get("node_id")
+            if not eid or eid in entity_topic or eid in entity_affinity:
+                continue
+            emb = row.get("embedding")
+            if isinstance(emb, str):
+                try:
+                    emb = json.loads(emb)
+                except Exception:
+                    emb = None
+            if not emb:
+                continue
+            v = np.asarray(emb, dtype="float32")
+            if v.shape != (Cmat.shape[1],):
+                continue
+            v = v / (np.linalg.norm(v) + 1e-9)
+            sims = Cmat @ v
+            for j in _top_affinity_indices(sims, config.TOPIC_AFFINITY_TOP_K):
+                if not dry_run:
+                    _edge(eid, tids[j], "TOPIC_AFFINITY", method="entity_semantic_nearest_online",
+                          score=float(sims[j]))
+                stats["entity_affinity_assigned"] += 1
 
     # refresh member_count for touched topics (recompute from the actual edge set — accurate + idempotent)
     if not dry_run:

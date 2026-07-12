@@ -11,6 +11,7 @@ import {
   connectIntegration, testConnection, disconnectIntegration, purgeIntegrationData,
 } from '@/lib/integrationsApi';
 import { listProducts, createProduct, setProductIntegration } from '@/lib/productsApi';
+import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import {
   Button, IconButton, Chip, Select, BrandLogo, StatusPill, Modal,
   Search, Input, Spinner, Skeleton, EmptyState, Icon, useMenu, useToast,
@@ -476,6 +477,16 @@ function Detail({ slug, onBack, toast, connectedCount }) {
   const [busyAction, setBusyAction] = useState(false);   // purge / disconnect in flight
   const [confirm, setConfirm] = useState(null);          // {kind:'purge'|'disconnect'}
 
+  useEffect(() => {
+    setShellNav({
+      section: 'integrations',
+      trail: [{ label: detail?.name || titleCase(slug) }, { label: tab }],
+      onRoot: onBack,
+      back: { label: 'All integrations', onClick: onBack },
+    });
+    return () => clearShellNav('integrations');
+  }, [detail?.name, slug, tab, onBack]);
+
   const applyDetail = useCallback((d) => {
     setDetail(d);
     const s0 = {};
@@ -587,9 +598,8 @@ function Detail({ slug, onBack, toast, connectedCount }) {
 
   if (!detail) return (
     <div className="row ig-work">
-      <IntegrationsSubnav mode="detail" detailName="…" detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} onBack={onBack} />
+      <IntegrationsSubnav mode="detail" detailName="…" detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} />
       <div className="view__pad view__pad--wide grow">
-        <div className="ig-back" onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}><Icon name="chevLeft" size={13} /> All integrations</div>
         <Skeleton height={132} style={{ marginBottom: 16 }} />
         <div className="detail-grid"><Skeleton height={420} /><Skeleton height={540} /></div>
       </div>
@@ -623,14 +633,11 @@ function Detail({ slug, onBack, toast, connectedCount }) {
 
   return (
     <div className="row ig-work">
-      <IntegrationsSubnav mode="detail" detailName={detail.name} detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} onBack={onBack} />
+      <IntegrationsSubnav mode="detail" detailName={detail.name} detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} />
       <div className="detail fade-in grow">
       {/* ── header banner (`.dhead`) ────────────────────────────────────────── */}
       <div className="dhead">
         <div className="row between" style={{ marginBottom: 16, gap: 14, flexWrap: 'wrap' }}>
-          <a className="ig-back" onClick={onBack} role="button" tabIndex={0} onKeyDown={onKey(onBack)}>
-            <Icon name="chevLeft" size={13} /> All integrations
-          </a>
           <div className="ig-actions">
             {!connected ? (
               <>
@@ -890,9 +897,8 @@ export default function IntegrationConnect({ onRunBrain }) {
   ] : [];
 
   return (
-    // overflow:visible so the .ig-work .subnav rail can rise over the global TopBar
-    // (app.css "RAIL CUTS THROUGH THE TOP BAR"); the catalog scrolls via `.ig-work > .grow`.
-    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'visible' }}>
+    // Bound the rail and detail pane to the space below the global shell bar.
+    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
       {!catalog ? (
         <div className="view__pad view__pad--wide" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
           <Skeleton height={96} style={{ marginBottom: 20 }} />

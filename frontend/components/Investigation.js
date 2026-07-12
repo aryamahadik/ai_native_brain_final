@@ -306,7 +306,12 @@ function StageDetail({ stage }) {
     case 'recall':
       return (
         <div>
-          <div className="tstep__detail">{d.candidates} candidate records (by structure)</div>
+          <div className="tstep__detail">{d.candidates} candidate records (before evidence gates)</div>
+          {d.hybrid_recall?.mode && (
+            <div className="tstep__detail" style={{ color: 'var(--text-3)', marginTop: 5 }}>
+              Hybrid traversal · {d.hybrid_recall.ppr_candidates || 0} graph paths · {d.hybrid_recall.semantic_ranked || 0} semantic text units · {d.hybrid_recall.lexical_matches || 0} literal matches · {d.hybrid_recall.priority_reserves || 0} source reserves
+            </div>
+          )}
           {(d.per_subquestion || []).slice(0, 4).map((p, i) => (
             <div key={i} style={{ marginTop: 8 }}>
               <div className="tstep__tool">{p.q}</div>
@@ -344,6 +349,11 @@ function StageDetail({ stage }) {
     case 'hypothesize':
       return (
         <div>
+          {d.causal_status === 'hypothesis_only' && (
+            <div className="tstep__detail" style={{ color: 'var(--warn)', marginBottom: 9 }}>
+              <b>Hypothesis only.</b> {d.reasons?.join('; ') || 'The final evidence gate did not verify a causal conclusion.'}
+            </div>
+          )}
           {(d.hypotheses || []).map((h) => (
             <div className="tstep__detail" key={h.id} style={{ marginBottom: 8 }}>
               <span className={`tbadge ${CONF_CLASS[h.assessment] || 'tbadge--muted'}`} style={{ marginRight: 6 }}>{(h.assessment || '').replace('_', ' ')}</span>
@@ -368,6 +378,9 @@ function StageDetail({ stage }) {
     case 'debate':
       return (
         <div className="tstep__detail">
+          {d.causal_status === 'hypothesis_only' && (
+            <p style={{ color: 'var(--warn)' }}><b>Verdict withheld.</b> {(d.reasons || []).join('; ')}</p>
+          )}
           {d.pm_view && <p><b>PM lens.</b> {d.pm_view}</p>}
           {d.eng_view && <p><b>Engineer lens.</b> {d.eng_view}</p>}
           {(d.counter_evidence || []).length > 0 &&
@@ -377,7 +390,7 @@ function StageDetail({ stage }) {
       );
     case 'synthesize': {
       const g = d.grounding || {};
-      return <div className="tstep__detail">confidence <b>{d.confidence}</b> · NLI grounding {g.entailed}/{g.checked}
+      return <div className="tstep__detail">{d.causal_status === 'hypothesis_only' && <><b style={{ color: 'var(--warn)' }}>hypothesis only</b> · </>}confidence <b>{d.confidence}</b> · NLI grounding {g.entailed}/{g.checked}
         {g.pass_rate != null && ` (${Math.round(g.pass_rate * 100)}%)`}</div>;
     }
     case 'visualize':
@@ -453,7 +466,7 @@ function ThinkText({ stage, live, onThinkBusy }) {
   );
 }
 
-function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontier = false }) {
+function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontier = false, last = false }) {
   const [open, setOpen] = useState(false);
   const animate = live && isFrontier;
   const running = stage.status === 'running' || (live && isFrontier && stage.status !== 'done');
@@ -495,7 +508,7 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
     <div className={cls.join(' ')} data-step>
       <div className="tstep__rail">
         <span className="tstep__dot">{running ? <InvSpinner size={13} /> : <StageIcon name={stage.icon} />}</span>
-        <span className="tstep__line" />
+        {!last && <span className="tstep__line" />}
       </div>
       <div className="tstep__body">
         <button
@@ -506,6 +519,8 @@ function StageCard({ stage, live = false, stageIndex = 0, onProseIdle, isFrontie
           disabled={!hasDetail}
         >
           <span className="tstep__name">{stage.title}</span>
+          {stage.detail?.causal_status === 'hypothesis_only' &&
+            <span className="tbadge tbadge--warn" style={{ marginLeft: 7 }}>hypothesis only</span>}
           {prog && prog.total ? (
             <span className="tstep__tool" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><Bar value={prog.done} max={prog.total} />{prog.done}/{prog.total}</span>
           ) : null}
@@ -812,6 +827,7 @@ export function RjrTimeline({ stages = [], live = false, hidePending = false, on
             stageIndex={i}
             onProseIdle={onProseIdle}
             isFrontier={live && i === shownPipeline.length - 1}
+            last={i === shownPipeline.length - 1 && !upNext}
           />
         ))}
         {live && upNext && (
@@ -932,6 +948,7 @@ export function LiveVizBuilding({ stages = [], startedAt, onComplete, running = 
               stageIndex={i}
               onProseIdle={onProseIdle}
               isFrontier={i === shown.length - 1}
+              last={i === shown.length - 1 && !(revealed >= pipelineLen && frontierIdle && ordered[pipelineLen - 1]?.status !== 'done')}
             />
           ))}
           {revealed >= pipelineLen && frontierIdle && ordered[pipelineLen - 1]?.status !== 'done' && (
@@ -1105,6 +1122,7 @@ function resultMetrics(result) {
 
 export function RjrDetails({ result }) {
   if (!result) return null;
+  const isLandscape = result.analysis_mode === 'landscape';
   const metrics = resultMetrics(result);
   const tm = metrics.length ? metrics[0] : null;
   const hasAny = result.evidence_chain?.length || (result.events && result.events.total_events) ||
@@ -1119,7 +1137,7 @@ export function RjrDetails({ result }) {
       )}
 
       {result.evidence_chain?.length > 0 && (
-        <Section title="Evidence chain" count={result.evidence_chain.length}>
+        <Section title={isLandscape ? 'Discussion themes' : 'Evidence chain'} count={result.evidence_chain.length}>
           <ul className="ro ro-checks" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
             {result.evidence_chain.map((c, i) => <EvidenceItem key={i} c={c} />)}
           </ul>

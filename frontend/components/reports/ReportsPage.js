@@ -14,6 +14,7 @@ import {
   Icon, Button, IconButton, FileBadge, Chip, Spinner, EmptyState, Menu,
 } from '@/components/atmos-ui';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import { clearShellNav, setShellNav } from '@/lib/shellNav';
 
 // real confidence bands (0–100). ready ≥70, low <50.
 function confCls(pct) { return pct >= 70 ? 'ini-conf__n--ready' : pct < 50 ? 'ini-conf__n--low' : ''; }
@@ -138,6 +139,20 @@ export default function ReportsPage({ can = () => true }) {
 
   const selected = selectedId ? items.find((r) => r.id === selectedId) : null;
 
+  useEffect(() => {
+    if (!selected) {
+      clearShellNav('reports');
+      return undefined;
+    }
+    setShellNav({
+      section: 'reports',
+      trail: [{ label: selected.name || 'Report' }],
+      onRoot: () => { setSelectedId(null); setReport(null); },
+      back: { label: 'All reports', onClick: () => { setSelectedId(null); setReport(null); } },
+    });
+    return () => clearShellNav('reports');
+  }, [selected]);
+
   const rowMenu = (it) => [
     { label: 'Open', icon: 'eye', onClick: () => openReport(it) },
     { label: 'Download PDF', icon: 'upload', onClick: () => download(it) },
@@ -157,11 +172,6 @@ export default function ReportsPage({ can = () => true }) {
             <span>auto-generated from investigations · downloadable</span>
           </div>
         </div>
-        {selected && (
-          <Button variant="ghost" pill icon="chevLeft" onClick={() => { setSelectedId(null); setReport(null); }}>
-            All reports
-          </Button>
-        )}
       </div>
 
       {!selected && (

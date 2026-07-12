@@ -383,7 +383,9 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         // bubble shows the product NAME (bodyText) — persisted server-side as display_text.
         query: opts.investigateQuery || bodyText,
         threadId: tid,
-        forceRoute: opts.forceRoute || null,
+        // A selected Investigation lane must always run R0→R11. Leaving this
+        // null let the inner read router turn descriptive prompts into lookups.
+        forceRoute: opts.forceRoute || 'investigation',
         productId: opts.productId || null,
         displayText: opts.productId ? bodyText : null,
         signal,

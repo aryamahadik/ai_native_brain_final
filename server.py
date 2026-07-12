@@ -7650,6 +7650,25 @@ def initiative_delete_file_ep(iid: str, fid: str):
 
 
 # ── Pages — user-authored Notion-like pages (block tree in ArcadeDB, per-workspace) ──
+@app.post("/api/pages/ai", include_in_schema=False)
+async def page_ai_priority_ep(request: Request):
+    """Register the static Pages AI route before ``/api/pages/{pid}``.
+
+    Starlette matches routes in registration order.  Without this small priority
+    endpoint, a writing request for ``/api/pages/ai`` is captured by the generic
+    page-update route with ``pid='ai'`` and the editor receives a misleading
+    "not found" response.  The typed model and implementation are declared
+    below, but are resolved when this handler is invoked after application
+    startup.
+    """
+    try:
+        payload = await request.json()
+        req = PageAiReq(**payload)
+    except Exception:
+        raise HTTPException(status_code=422, detail="Invalid writing-assistant request")
+    return _page_ai_response(req)
+
+
 @app.get("/api/pages")
 def list_pages_ep():
     try:
@@ -8123,8 +8142,7 @@ _PAGE_AI_PROMPTS = {
 }
 
 
-@app.post("/api/pages/ai")
-def page_ai_ep(req: PageAiReq):
+def _page_ai_response(req: PageAiReq):
     """Inline writing assistant for Pages — rewrite/summarize/continue/fix/translate a block of text."""
     text = (req.text or "").strip()
     action = req.action if (req.action in _PAGE_AI_PROMPTS or req.action == "custom") else "improve"
@@ -8900,7 +8918,11 @@ _INV_HINT_RX = re.compile(
     r"\bwhy\b|\broot[\s-]*cause|\bwhat'?s\s+(driving|causing|behind|going\s+(on|wrong))"
     r"|\breasons?\s+(for|behind|why)|\bcause[ds]?\s+(of|by|for|the)\b|\bdiagnos"
     r"|what\s+caused|what\s+is\s+(driving|causing|behind)"
-    r"|\bwhy\s+(is|are|did|do|does|has|have|isn|aren|won|can'?t)",
+    r"|\bwhy\s+(is|are|did|do|does|has|have|isn|aren|won|can'?t)"
+    # An explicit user command. This is only the ALWAYS-AGENTIC performance
+    # gate; the LLM router still makes the lane decision.
+    r"|\b(?:run|do|start|perform)\s+(?:a\s+)?(?:deep|full)?\s*investigat\w*"
+    r"|\b(?:deep|full)\s+investigat\w*",
     re.I)
 # CODE GROUNDING GATE (Phase 5/6): after a CODE turn, verify every cited path:line against what the tools
 # actually read (agentloop/code_verify). SERVER-LEVEL + code-turn-only (the trace must contain code_*
@@ -8914,9 +8936,6 @@ CODE_VERIFY_LOG_ONLY = os.environ.get("CODE_VERIFY_LOG_ONLY", "0") == "1"   # EN
 # to disable (each call spawns the heavyweight investigate_all subprocess alongside the KG worker).
 AGENT_DEEP_INVESTIGATE = os.environ.get("AGENT_DEEP_INVESTIGATE", "1") == "1"
 AGENT_DEEP_INVESTIGATE_MAX_SEC = float(os.environ.get("AGENT_DEEP_INVESTIGATE_MAX_SEC", "600"))
-# After the investigation's answer is ready, drain a little longer to catch the north-star `metric_derived`
-# event (emitted right after answer_ready) — then stop (don't wait out the slow viz stages). Knob.
-AGENT_DEEP_ANSWER_GRACE_SEC = float(os.environ.get("AGENT_DEEP_ANSWER_GRACE_SEC", "25"))
 AGENT_KG_WORKER_PORT = int(os.environ.get("AGENT_KG_WORKER_PORT", "8011"))
 AGENT_KG_WORKER_BOOT_SEC = float(os.environ.get("AGENT_KG_WORKER_BOOT_SEC", "90"))
 
@@ -9927,7 +9946,11 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "NOT a number already on screen (-> chat).\n"
         "  - investigation: a DEEP, multi-step root-cause or strategic analysis across their whole "
         "knowledge graph (causal 'why', 'run an investigation', 'what's driving X', 'top N ways to "
-        "fix/improve NPS/retention/conversion'). NOT a single count or list (-> lookup).\n"
+        "fix/improve NPS/retention/conversion'). An EXPLICIT request for a 'deep investigation' or "
+        "'full investigation' ALWAYS means this lane, even when the subject is descriptive rather "
+        "than a why-question (for example, 'what are users talking about Jiffy DTF — do a deep "
+        "investigation'). It must receive the full R0→R11 case file, not a record list. NOT a "
+        "single count or list (-> lookup).\n"
         "  - web: ANY EXTERNAL fact about the outside world that is NOT in their connected data and the "
         "conversation can't answer. THREE kinds: (a) current/live info (news, prices, weather, scores, a "
         "product's latest release, 'is X down right now'); (b) IDENTITY / BACKGROUND lookups about a "
@@ -10589,9 +10612,11 @@ def _deep_investigate_handler(args, trace):
         return
     tid = _AGENT_TURN.get("thread_id")
     yield {"type": "step", "step": {"kind": "graph", "title": "Deep investigation", "detail": q[:140], "sid": "inv_intro"}}
-    # SAME spawn env as /api/investigate: pin the read-path models so a stale shell export can't route
-    # to a dead model and stall the run; ignore SIGINT; scope to atmos_kg + this thread.
-    env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(tid or ""), "READ_SERVER_SPAWN": "1"}
+    # The tool name is an explicit promise of a full investigation. Without this
+    # pin, the useful R0 router can classify a descriptive request as a lightweight
+    # lookup and skip R1→R11 (jury, debate, cited synthesis, and the NLI gate).
+    env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(tid or ""),
+           "READ_SERVER_SPAWN": "1", "READ_FORCE_ROUTE": "investigation"}
     for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
         env[_k] = "nvidia/nemotron-3-super-120b-a12b:free"   # read-path reasoning → Nemotron 3 Super (OpenRouter)
@@ -10599,7 +10624,6 @@ def _deep_investigate_handler(args, trace):
     env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
     env.pop("READ_ROUTER_V2", None)
     proc, result, seen = None, None, set()
-    _ar_deadline = 0                                       # set once the answer is ready → short grace to catch the metric
     try:
         proc = subprocess.Popen([BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", q],
                                 cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -10608,8 +10632,6 @@ def _deep_investigate_handler(args, trace):
         for line in iter(proc.stdout.readline, ''):
             if time.time() > deadline:
                 break
-            if _ar_deadline and time.time() > _ar_deadline:
-                break                                      # got the answer; don't wait out the slow viz stages
             line = line.strip()
             if not line:
                 continue
@@ -10638,23 +10660,19 @@ def _deep_investigate_handler(args, trace):
                                "icon": ev.get("icon"),
                                "state": ("err" if _status in ("error", "err") else None)}}
             elif etype == "metric_derived":
-                # the north-star tracking metric is emitted RIGHT AFTER answer_ready — forward it as an SSE
-                # event (the frontend renders the metric card) + carry it on the result for persistence, then
-                # stop (we have the answer + the metric; the remaining viz stages aren't needed by the agent).
+                # Carry the metric immediately, but keep draining through final. A tool
+                # named deep_investigate must finish the same full case-file/artifact
+                # sequence as /api/investigate, not stop after its first usable prose.
                 _m = ev.get("metric")
                 if _m:
                     if isinstance(result, dict):
                         result["tracking_metric"] = _m
                     yield {"type": "metric_derived", "metric": _m}
-                break
             elif etype == "final":
                 result = ev.get("result") or result
                 break
             elif etype == "answer_ready":
                 result = ev.get("result") or result
-                if result and result.get("answer"):
-                    # DON'T break — drain a little longer so the metric_derived event (next) is forwarded.
-                    _ar_deadline = time.time() + AGENT_DEEP_ANSWER_GRACE_SEC
     except GeneratorExit:                                  # client STOP/disconnect → kill the subprocess
         if proc and proc.poll() is None:
             try:
@@ -12773,18 +12791,12 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
 
     wparts, params = [], {}
     # node_type accepts ONE type or a COMMA LIST (multi-select tabs → mix & match).
-    # "topic" folds umbrellas in. Empty / "all" = every node type.
+    # Topic and umbrella are distinct first-class types: folding them made the
+    # Data rail's `Topic` filter disagree with its `Umbrella` count.
     nts = [x for x in _split_csv(node_type) if x and x != "all"]
     if nts:
-        expanded = []
-        for x in nts:
-            if x == "topic":
-                expanded += ["topic", "umbrella"]
-            else:
-                expanded.append(x)
-        # dedupe while preserving order
-        seen = set(); expanded = [t for t in expanded if not (t in seen or seen.add(t))]
-        wparts.append(_kg_in_clause("node_type", expanded, params, "nt"))
+        seen = set(); nts = [t for t in nts if not (t in seen or seen.add(t))]
+        wparts.append(_kg_in_clause("node_type", nts, params, "nt"))
     integ = _split_csv(integration)
     if integ:
         wparts.append(_kg_in_clause("integration", integ, params, "integ"))
@@ -12812,7 +12824,7 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
     rows = []
     try:
         cols = ("SELECT node_id, node_type, entity_type, label, integration, stream, route, source_domain, source_url, "
-                "source_count, member_count, created_at, first_seen FROM kg_nodes")
+                "source_count, member_count, created_at, first_seen, both().size() as degree FROM kg_nodes")
         for r in arcade_kg(f"{cols}{where} ORDER BY {order} SKIP {offset} LIMIT {page_size}", params):
             rows.append({
                 "id": r.get("node_id"),
@@ -12826,6 +12838,7 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
                 "source_url": r.get("source_url"),
                 "source_count": r.get("source_count"),
                 "member_count": r.get("member_count"),
+                "degree": r.get("degree") or 0,
                 "created_at": r.get("created_at") or r.get("first_seen"),
             })
     except Exception as e:
@@ -13097,12 +13110,14 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
                     add_row(r)
             except Exception as e:
                 print("graph topic preseed failed:", e)
-            # then top-degree hubs to ~two-thirds, leaving the last third for topic members
-            fill_to = max(len(nodes_by_id), int(limit * 0.66))
-            rows = arcade_kg(NODE_COLS + f" ORDER BY degree DESC LIMIT {limit}")
-            truncated = truncated or len(rows) >= limit
+            # Then fill the ENTIRE requested capacity with the highest-degree
+            # nodes. The old two-thirds target reserved space for topic members,
+            # but if those members were already present (or unavailable) it
+            # returned far fewer nodes than the selected "full" cap.
+            rows = arcade_kg(NODE_COLS + f" ORDER BY degree DESC LIMIT {limit + 1}")
+            truncated = truncated or len(rows) > limit
             for r in rows:
-                if len(nodes_by_id) >= fill_to:
+                if len(nodes_by_id) >= limit:
                     break
                 add_row(r)
         else:
@@ -13210,7 +13225,8 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
                     "SELECT outV().node_id as a, outV().node_type as at, inV().node_id as b, "
                     "inV().node_type as bt FROM kg_edges WHERE (outV().node_id IN [" + slist +
                     "] OR inV().node_id IN [" + slist + "]) AND (edge_type='HAS_TOPIC' OR "
-                    "edge_type='SUBTOPIC_OF' OR edge_type='ENTITY_TOPIC') LIMIT 100000", _cp)
+                    "edge_type='SUBTOPIC_OF' OR edge_type='ENTITY_TOPIC' OR "
+                    "edge_type='TOPIC_AFFINITY') LIMIT 100000", _cp)
                 by_topic = {}
                 for e in crows:
                     a, b = e.get("a"), e.get("b")
@@ -13255,13 +13271,14 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
             skip, page = 0, 10000
             while skip < 2_000_000:
                 batch = arcade_kg(
-                    "SELECT edge_type, predicate, outV().node_id as src, inV().node_id as dst "
+                    "SELECT edge_type, predicate, method, score, outV().node_id as src, inV().node_id as dst "
                     f"FROM kg_edges{ed_where} SKIP {skip} LIMIT {page}", eparams)
                 for e in batch:
                     s, d = e.get("src"), e.get("dst")
                     if s in idset and d in idset:
                         links.append({"source": s, "target": d,
-                                      "edge_type": e.get("edge_type"), "predicate": e.get("predicate")})
+                                      "edge_type": e.get("edge_type"), "predicate": e.get("predicate"),
+                                      "method": e.get("method"), "score": e.get("score")})
                 if len(batch) < page:
                     break
                 skip += page
@@ -13292,12 +13309,12 @@ def graph_node(node_id: str):
     # neighbors (outbound = out(), inbound = in())
     try:
         ob = arcade_kg(
-            "SELECT edge_type, predicate, inV().node_id as id, inV().label as label, "
+            "SELECT edge_type, predicate, method, score, inV().node_id as id, inV().label as label, "
             "inV().node_type as node_type, inV().entity_type as entity_type, inV().integration as integration "
             "FROM kg_edges WHERE outV().node_id=:n LIMIT 200", {"n": node_id})
         out["outbound"] = [e for e in ob if e.get("id")]
         ib = arcade_kg(
-            "SELECT edge_type, predicate, outV().node_id as id, outV().label as label, "
+            "SELECT edge_type, predicate, method, score, outV().node_id as id, outV().label as label, "
             "outV().node_type as node_type, outV().entity_type as entity_type, outV().integration as integration "
             "FROM kg_edges WHERE inV().node_id=:n LIMIT 200", {"n": node_id})
         out["inbound"] = [e for e in ib if e.get("id")]
@@ -13368,8 +13385,16 @@ def graph_node(node_id: str):
                     "SELECT outV().label as label FROM kg_edges "
                     "WHERE edge_type='SUBTOPIC_OF' AND inV().node_id=:n LIMIT 50", {"n": node_id})
                 subtopics = [s.get("label") for s in srows if s.get("label")]
+            affinity_members = arcade_kg(
+                "SELECT outV().label as label, outV().integration as integration, score "
+                "FROM kg_edges WHERE edge_type='TOPIC_AFFINITY' AND inV().node_id=:n "
+                "ORDER BY score DESC LIMIT 30", {"n": node_id})
+            affinity_members = [{"label": (m.get("label") or "")[:120],
+                                 "integration": m.get("integration"), "score": m.get("score")}
+                                for m in affinity_members if m.get("label")]
             out["source"] = {"keywords": kw, "member_count": n.get("member_count"),
-                             "members": members, "subtopics": subtopics}
+                             "members": members, "affinity_members": affinity_members,
+                             "subtopics": subtopics}
     except Exception as e:
         print("graph_node source failed:", e)
 
@@ -13456,6 +13481,15 @@ def brain_trace(signal_id: str = ""):
                "FROM kg_node_facts WHERE source_signal_id=:s LIMIT 60", {"s": sid})
     topic = kq("SELECT inV().label as topic, inV().node_id as tid, method, score "
                "FROM kg_edges WHERE edge_type='HAS_TOPIC' AND outV().node_id=:s LIMIT 1", {"s": sid})
+    topic_kind = "verified membership"
+    if not topic:
+        # Every embedded record is at least navigable through a score-carrying
+        # affinity edge. Keep that visibly distinct from a verified HAS_TOPIC
+        # receipt in the walkthrough; it must never look like a forced cluster.
+        topic = kq("SELECT inV().label as topic, inV().node_id as tid, method, score "
+                    "FROM kg_edges WHERE edge_type='TOPIC_AFFINITY' AND outV().node_id=:s "
+                    "ORDER BY score DESC LIMIT 1", {"s": sid})
+        topic_kind = "navigation affinity"
     topic0 = topic[0] if topic else {}
     umb = None
     if topic0.get("tid"):
@@ -13628,16 +13662,19 @@ def brain_trace(signal_id: str = ""):
                "entity_online": "joined through an existing entity→topic receipt (grounded, no geometry guess)",
                "geometry": f"nearest topic centroid by cosine{f' = {topic0.get('score')}' if topic0.get('score') is not None else ''}"
                , "geometry_online": f"nearest existing topic centroid by cosine{f' = {topic0.get('score')}' if topic0.get('score') is not None else ''}"
+               , "semantic_nearest": f"nearest-topic navigation context by cosine{f' = {topic0.get('score')}' if topic0.get('score') is not None else ''}"
+               , "semantic_nearest_online": f"nearest-topic navigation context by cosine{f' = {topic0.get('score')}' if topic0.get('score') is not None else ''}"
                }.get(topic0.get("method"), topic0.get("method") or "")
         stages.append({"key": "topic", "title": "10 · Topic assignment (§4)",
                        "input": "this signal's embedding + entities vs the discovered topic layer",
-                       "output": (topic0.get("topic") or "") + (f"   ⤷ umbrella: {umb}" if umb else ""),
-                       "note": f"Joined via: {how}. Topics scope the graph so the read path enters here instead of reading every node. Name comes from a pure-ML namer (phrase closest to the cluster centroid)."})
+                       "output": (topic0.get("topic") or "") + (f"   ⤷ umbrella: {umb}" if umb else "") +
+                                 ("   · contextual link, not membership" if topic_kind == "navigation affinity" else ""),
+                       "note": f"{topic_kind.title()} via: {how}. Topics scope the graph so the read path enters here instead of reading every node. A navigation affinity is retrieval context only; it does not assert topic membership or a causal relation."})
     else:
         stages.append({"key": "topic", "title": "10 · Topic assignment (§4)",
                        "input": "this signal's embedding + entities vs the discovered topic layer",
-                       "output": "— not assigned (no on-topic shared entity, and below the cosine floor)",
-                       "note": "Not every record joins a topic — only above the grounding floor. Pure telemetry stays honestly untopiced (no forced = no hallucinated membership)."})
+                       "output": "— no topic layer exists yet",
+                       "note": "A fresh workspace must complete the first batch topic build before online assignment can create a verified membership or a navigation affinity."})
 
     return {"signal_id": sid, "integration": integration, "stream": stream, "route": route,
             "label": node0.get("label") or (sc.get("normalized_text") or "")[:80], "stages": stages}
@@ -13650,8 +13687,8 @@ class InvestigateReq(BaseModel):
     query: str
     context: str = ""
     thread_id: str | None = None
-    # the chat router can ESCALATE a strategic/root-cause query here and FORCE the deep RJR path
-    # (so the investigation's own R0 router doesn't downgrade e.g. "top 3 to improve NPS" to a lookup)
+    # Compatibility field for callers that previously passed the chat-router verdict.
+    # This API is now unambiguously a full RJR run, so its value cannot weaken it.
     force_route: str | None = None
     # PRODUCT SCOPE — the PM picks WHICH product an investigation is for (a tappable card in chat)
     # BEFORE it runs. `product_id` is carried through to the read path (env READ_PRODUCT_ID) so a
@@ -13669,8 +13706,8 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
     EmbeddingGemma + DeBERTa + Mistral) and relays its NDJSON stage events as SSE, so the
     frontend renders the live timeline + chain-of-thought + final cited case file.
 
-    Routes per query (R0): chat → direct reply · lookup → light retrieval · investigation
-    → the full Recall→Jury→Reason path."""
+    This endpoint always runs the full Recall→Jury→Reason R0→R11 path. Direct
+    retrieval belongs on the lookup API, never on an explicitly requested investigation."""
     _ratelimit_heavy("investigate", limit=int(os.environ.get("RL_INVESTIGATE_LIMIT", "10")), window=300)  # SEC-030
     query = (req.query or "").strip()
 
@@ -13778,8 +13815,12 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             # models to the config.py defaults (gpt-oss stages + the ministral jury) so stale exports
             # can't win, regardless of how the server was launched.
             _inv_env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(thread_id or "")}
-            if (req.force_route or "").strip() in ("investigation", "lookup", "chat"):
-                _inv_env["READ_FORCE_ROUTE"] = req.force_route.strip()
+            # API-contract lock: callers reached the Investigator resource, so they
+            # receive the complete sequence. The internal R0 router still emits its
+            # reasoning, but cannot downgrade a user-selected/manual investigation to
+            # a lightweight lookup and skip decompose → score → jury → debate → cited
+            # NLI-gated synthesis. `force_route` remains accepted for old clients.
+            _inv_env["READ_FORCE_ROUTE"] = "investigation"
             # PRODUCT SCOPE: carry the chosen product to the read path (the PM picked it in chat). The
             # read path doesn't yet filter the KG by the product's coverage — this wires the selection
             # end-to-end so that scoping is a localized, additive change when it's built next.

@@ -15,6 +15,7 @@ import { notify } from '@/lib/notifications';
 import { openUserProfile } from '@/lib/userProfile';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { Spinner, EmptyState } from '@/components/atmos-ui';
+import { clearShellNav, setShellNav } from '@/lib/shellNav';
 
 const SEND_LIMIT = 80;
 
@@ -69,6 +70,19 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   useEffect(() => { viewRef.current = view; }, [view]);
   useEffect(() => { unreadRef.current = unread; }, [unread]);
   useEffect(() => { try { localStorage.setItem('lc_rail_open', railOpen ? '1' : '0'); } catch { /* */ } }, [railOpen]);
+  useEffect(() => {
+    if (!view) {
+      clearShellNav('livechat');
+      return undefined;
+    }
+    setShellNav({
+      section: 'livechat',
+      trail: [{ label: view.kind === 'channel' ? `# ${view.title || 'Channel'}` : (view.title || 'Conversation') }],
+      onRoot: () => setView(null),
+      back: { label: 'Conversations', onClick: () => setView(null) },
+    });
+    return () => clearShellNav('livechat');
+  }, [view]);
 
   // initiatives for the composer tag-picker (best-effort; the picker just shows "no initiatives" if empty)
   useEffect(() => {

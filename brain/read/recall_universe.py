@@ -1,8 +1,10 @@
 """Recall universe (Phases 2-3) — the WIDE multi-lens recall set.
 
-Today the investigator's candidate set is hard-bounded by topic membership, so the ~71%
-of signals that are untopiced are unreachable. This module unions 5 GROUNDED lenses (no
-LLM, no writes) into the set of signals the recall MAY consider:
+The investigator enters through ranked topics first. Strong topic membership is augmented
+by scored `TOPIC_AFFINITY` links for otherwise-unclassified embedded records; this module
+then unions 5 additional GROUNDED lenses (no LLM, no writes) into the set of signals the
+recall MAY consider. The lenses remain essential for literal references, named tools and
+time-local evidence that a broad topic centroid should not decide alone:
 
   1. by-entity     — multi-hop neighborhood of the anchor entities (NOT topic-bounded)
   2. by-time       — signals whose derived timestamp falls in the anchor time window
@@ -10,10 +12,10 @@ LLM, no writes) into the set of signals the recall MAY consider:
   4. by-reference  — signals whose text contains a literal id named in the query
   5. by-integration— the named tool's signals
 
-WIDE is a strict SUPERSET of today's topic set (it never drops it), and downstream it only
+WIDE is a strict SUPERSET of the topic-first set (it never drops it), and downstream it only
 ADDS jury candidates — the reduce gate (ml≥floor AND consensus AND span) still decides
-survivors, so flag-off (RECALL_WIDE=0) is byte-identical and flag-on can only surface more
-grounded evidence, never a spurious survivor.
+survivors, so flag-off (RECALL_WIDE=0) preserves topic-first recall and flag-on can only
+surface more grounded evidence, never a spurious survivor.
 """
 import re
 from datetime import timedelta

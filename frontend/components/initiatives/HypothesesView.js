@@ -1002,7 +1002,6 @@ function HypDetail({
   iid,
   data,
   canEdit = true,
-  onBack,
   onHypsUpdate,
 }) {
   const [openCorId, setOpenCorId] = useState(null);
@@ -1068,17 +1067,6 @@ function HypDetail({
 
   return (
     <div className="fade-in">
-      {/* back nav */}
-      <Button
-        variant="ghost"
-        size="sm"
-        icon="chevLeft"
-        onClick={onBack}
-        style={{ marginBottom: 14, paddingLeft: 6 }}
-      >
-        All hypotheses
-      </Button>
-
       <div className="detail-grid">
         {/* ── LEFT main ── */}
         <div className="col" style={{ gap: 0 }}>
@@ -1276,7 +1264,7 @@ function HypDetail({
 }
 
 // ── Main export ────────────────────────────────────────────────────────────────
-export default function HypothesesView({ iid, data, canEdit = true }) {
+export default function HypothesesView({ iid, data, canEdit = true, onNavigateDetail }) {
   const [hypsData, setHypsData] = useState(null);
   const [evidData, setEvidData] = useState(null);
   const [err, setErr] = useState(null);
@@ -1308,6 +1296,19 @@ export default function HypothesesView({ iid, data, canEdit = true }) {
       live = false;
     };
   }, [iid]);
+
+  useEffect(() => {
+    if (!hypDetail) {
+      onNavigateDetail?.(null);
+      return undefined;
+    }
+    const label = hypDetail.human_id || hypDetail.id || 'Hypothesis';
+    onNavigateDetail?.({
+      trail: [{ label }],
+      back: { label: 'All hypotheses', onClick: () => setHypDetail(null) },
+    });
+    return () => onNavigateDetail?.(null);
+  }, [hypDetail?.id, hypDetail?.human_id, onNavigateDetail]);
 
   // Group correlated signals by target_hid → {hid: [sig, ...]}
   const corsById = useMemo(() => {
@@ -1361,7 +1362,6 @@ export default function HypothesesView({ iid, data, canEdit = true }) {
           iid={iid}
           data={data}
           canEdit={canEdit}
-          onBack={() => setHypDetail(null)}
           onHypsUpdate={(fresh) => {
             if (fresh && fresh.hypotheses) setHypsData(fresh);
           }}

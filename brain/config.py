@@ -365,6 +365,11 @@ KG_SHARED_ENTITY_CONTEXT_COSINE = float(os.environ.get("BRAIN_KG_SHARED_ENTITY_C
 # GROUNDED — via a shared ENTITY's topic (hard) or a measured nearest-centroid
 # cosine ≥ floor (geometry). Nothing attaches below the floor → no hallucinated
 # membership. Every HAS_TOPIC edge stores its method + score (a receipt).
+#
+# A separate TOPIC_AFFINITY edge gives every remaining embedded signal/entity a
+# topic entry point. It is deliberately NOT membership: it records the nearest
+# semantic neighbourhood for navigation/recall and is never allowed to assert a
+# fact, inflate a topic's member_count, or bypass the jury/NLI gates.
 TOPIC_MIN_CLUSTER_SIZE = int(os.environ.get("BRAIN_TOPIC_MIN_CLUSTER_SIZE", "8"))
                                  # HDBSCAN min_cluster_size. Scaled up from 5 (tuned on 2,182
                                  # signals) to 8 for the 3,555-signal set: smaller values shattered
@@ -378,6 +383,15 @@ TOPIC_CLUSTER_EPSILON = float(os.environ.get("BRAIN_TOPIC_CLUSTER_EPSILON", "0.1
 TOPIC_MIN_SAMPLES = 2            # smaller → fewer points dumped to noise (we rescue noise anyway)
 TOPIC_UMBRELLA_COSINE = 0.55     # leaf-centroid cosine ≥ this → merge under one umbrella (spec band)
 TOPIC_ENTITY_PROPAGATE = True    # structured signals inherit a topic via their mentioned entities
+# HDBSCAN reliably finds dense *regions*, but a small topical corpus can contain one
+# oversized region dominated by a common source/product word (for example "Jiffy" or
+# "Notion"). Refine only those broad parents with average-linkage semantic splits;
+# every accepted child still needs multiple real records and leftovers remain noise.
+TOPIC_REFINE_LARGE_CLUSTERS = os.environ.get("BRAIN_TOPIC_REFINE_LARGE", "1") not in ("0", "false", "")
+TOPIC_REFINE_PARENT_MIN_SIZE = int(os.environ.get("BRAIN_TOPIC_REFINE_PARENT_MIN", "40"))
+TOPIC_REFINE_MIN_CLUSTER_SIZE = int(os.environ.get("BRAIN_TOPIC_REFINE_MIN_CLUSTER", "4"))
+TOPIC_REFINE_COSINE_DISTANCE = float(os.environ.get("BRAIN_TOPIC_REFINE_COSINE_DISTANCE", "0.45"))
+TOPIC_REFINE_MIN_COVERAGE = float(os.environ.get("BRAIN_TOPIC_REFINE_MIN_COVERAGE", "0.60"))
 # Population floors — measured on the real 2,182 signals (parameter sweep, 2026-05-31).
 # Both stay above the spec's "<0.45 = unrelated" line; every geometry edge stores its cosine
 # as a receipt. The CONTENT GATE below matters more than the floor: the embedding of a 1-2
@@ -388,6 +402,10 @@ TOPIC_NOISE_RESCUE_COSINE = 0.56 # a text signal HDBSCAN dropped to noise rejoin
 # ONLINE topic assignment (streaming): join a NEW signal to the nearest EXISTING topic centroid ≥ the
 # floor above, without a re-cluster. Additive; the incremental chain runs it. Default ON.
 TOPIC_ONLINE = os.environ.get("BRAIN_TOPIC_ONLINE", "1") not in ("0", "false", "")
+TOPIC_AFFINITY = os.environ.get("BRAIN_TOPIC_AFFINITY", "1") not in ("0", "false", "")
+TOPIC_AFFINITY_TOP_K = max(1, int(os.environ.get("BRAIN_TOPIC_AFFINITY_TOP_K", "1")))
+                                # one nearest leaf by default: universal, inspectable context without
+                                # turning every ambiguous record into multiple apparent memberships.
 TOPIC_POPULATE_MIN_WORDS = 3     # geometry needs ≥ this many words of REAL normalized_text
 TOPIC_POPULATE_MIN_TEXT_LEN = 12 # …AND ≥ this many chars of normalized_text. Geometry attaches a
                                  # signal to its nearest topic by EMBEDDING distance; a contentless
@@ -573,10 +591,31 @@ PPR_HUB_PENALTY = float(os.environ.get("PPR_HUB_PENALTY", "1.0"))  # edge weight
 FRONTIER_WAVES = int(os.environ.get("FRONTIER_WAVES", "3"))   # max R4→R6 expansion loops
 FRONTIER_TOP_K = int(os.environ.get("FRONTIER_TOP_K", "6"))   # consensus next-hop hints re-seeded
 
+# R4 hybrid traversal — PPR remains the structural retriever, then reciprocal-rank
+# fusion combines it with semantic text-unit relevance and literal query-token coverage.
+# This is rank-only: every candidate still goes through the calibrated ML floor, jury
+# consensus + quoted-span lock, and final NLI. The cap always retains the complete PPR
+# pool first, so hybrid recall is a safe superset rather than a lossy replacement.
+RECALL_HYBRID_FUSION = os.environ.get("READ_HYBRID_RECALL", "1") not in ("0", "false", "")
+RECALL_HYBRID_MAX_CANDIDATES = int(os.environ.get("READ_HYBRID_RECALL_MAX", "1200"))
+RECALL_RRF_K = int(os.environ.get("READ_RECALL_RRF_K", "60"))
+RECALL_RRF_PPR_WEIGHT = float(os.environ.get("READ_RECALL_RRF_PPR_WEIGHT", "1.0"))
+RECALL_RRF_SEMANTIC_WEIGHT = float(os.environ.get("READ_RECALL_RRF_SEMANTIC_WEIGHT", "0.85"))
+RECALL_RRF_LEXICAL_WEIGHT = float(os.environ.get("READ_RECALL_RRF_LEXICAL_WEIGHT", "0.70"))
+# Integration reserves are a bounded coverage guard for the dynamically planned tools
+# (not a hardcoded list): top semantic candidates from each planned source can reach the
+# jury even when a high-degree source dominates PPR.
+RECALL_PRIORITY_RESERVE_PER_INTEGRATION = int(os.environ.get("READ_RECALL_PRIORITY_RESERVE", "3"))
+RECALL_PRIORITY_RESERVE_MIN_COSINE = float(os.environ.get("READ_RECALL_PRIORITY_MIN_COSINE", "0.32"))
+
 # ── R2/R3 scope + anchors ──────────────────────────────────────────────────────
 SCOPE_TOP_TOPICS  = int(os.environ.get("SCOPE_TOP_TOPICS", "3"))   # topics entered (dynamic count)
 SCOPE_TOP_ANCHORS = int(os.environ.get("SCOPE_TOP_ANCHORS", "8"))  # seed entity/signal nodes
 SCOPE_MIN_TOPIC_COSINE = float(os.environ.get("SCOPE_MIN_TOPIC_COSINE", "0.35"))  # below → out of scope
+SCOPE_TOPIC_AFFINITY_MIN_COSINE = float(os.environ.get("SCOPE_TOPIC_AFFINITY_MIN_COSINE", "0.28"))
+SCOPE_TOPIC_AFFINITY_MAX_PER_TOPIC = int(os.environ.get("SCOPE_TOPIC_AFFINITY_MAX_PER_TOPIC", "250"))
+                                # affinity is a recall bridge, not a membership. Low-score links stay
+                                # inspectable in the KG but do not consume an investigation's bounded frame.
 
 # ── R7 bound (PCST) ──────────────────────────────────────────────────────────
 SUBGRAPH_MAX_NODES = int(os.environ.get("SUBGRAPH_MAX_NODES", "50"))  # PCST target size
@@ -584,11 +623,14 @@ SUBGRAPH_MAX_NODES = int(os.environ.get("SUBGRAPH_MAX_NODES", "50"))  # PCST tar
 # ── Edge-trust ladder — weights traversal (PPR + path-finding). Hard edges assert,
 # weak edges rank. SIMILAR_TO/TEMPORAL_NEAR/REFERENCES are not yet materialized in
 # the KG (deferred §3b) — listed here so the read path is correct the moment they
-# land. HAS_TOPIC/ENTITY_TOPIC/SUBTOPIC_OF are navigational (low weight). ─────────
+# land. HAS_TOPIC/ENTITY_TOPIC/SUBTOPIC_OF are navigational (low weight).
+# TOPIC_AFFINITY is retrieval-only context and is intentionally excluded from PPR;
+# R2 consumes it to choose evidence, then PPR moves only through evidentiary edges. ─
 EDGE_TRUST = {
     "REFERENCES": 1.0, "SHARED_ENTITY": 0.9, "REL_": 0.8, "MENTIONS": 0.7,
     "SIMILAR_TO": 0.5, "TEMPORAL_NEAR": 0.4,
     "HAS_TOPIC": 0.3, "ENTITY_TOPIC": 0.3, "SUBTOPIC_OF": 0.2,
+    "TOPIC_AFFINITY": 0.08,
 }
 EDGE_TRUST_DEFAULT = float(os.environ.get("EDGE_TRUST_DEFAULT", "0.5"))
 
@@ -629,6 +671,10 @@ FRONTIER_STAY_IN_SCOPE = os.environ.get("READ_FRONTIER_IN_SCOPE", "1") not in ("
 # typical ~0.8 — so one claim's entailment wobble can't flip high↔medium run-to-run.
 # The root-cause sentence itself is also NLI-checked and must be grounded for "high".
 ANSWER_GROUNDING_DOWNGRADE = float(os.environ.get("READ_GROUNDING_DOWNGRADE", "0.5"))
+# A causal verdict is much stronger than a useful evidence summary.  Below this
+# chain-grounding rate, the investigator may report literal observations but must not
+# present an unverified root cause as a conclusion.
+ANSWER_CAUSAL_MIN_GROUNDING = float(os.environ.get("READ_CAUSAL_MIN_GROUNDING", "0.6"))
 # STRUCTURAL confidence (Stage 3): when the telemetry shows a high-volume failure concentration
 # on ONE version with a clean comparison build, corroborated across ≥N independent tools, that IS
 # strong verification — independent of DeBERTa-NLI (which scores correct prose near 0). Used as a
@@ -650,11 +696,28 @@ STRUCT_CONF_HEALTHY_PCT       = float(os.environ.get("READ_STRUCT_CONF_HEALTHY_P
 # and derives counts + distinct actors + an outcome/version breakdown the reasoner can
 # cite. It does NOT enter topics or the KG; it is query-time evidence (P2).
 READ_EVENT_SCAN = os.environ.get("READ_EVENT_SCAN", "1") not in ("0", "false", "")
-# streams (by name) that carry quantifiable per-actor telemetry. Matched on the stream
-# name so a new analytics tool with an `events`/`charges` stream is picked up for free.
+# Streams are only candidates. A candidate must pass the source-role and schema-level
+# business telemetry contract in events.py; an engineering `events` feed is never a
+# checkout/user-event feed. Role lists are metadata defaults and can be extended for a
+# custom connector with environment variables.
 READ_EVENT_STREAMS = tuple(s for s in os.environ.get(
     "READ_EVENT_STREAMS",
     "events,charges,event_segmentation,logs,transactions").split(",") if s.strip())
+READ_PRODUCT_ANALYTICS_INTEGRATIONS = tuple(s for s in os.environ.get(
+    "READ_PRODUCT_ANALYTICS_INTEGRATIONS",
+    "amplitude,mixpanel,posthog,segment,heap,fullstory,pendo").split(",") if s.strip())
+READ_TRANSACTIONAL_INTEGRATIONS = tuple(s for s in os.environ.get(
+    "READ_TRANSACTIONAL_INTEGRATIONS",
+    "stripe,shopify,chargebee,paddle,braintree,adyen").split(",") if s.strip())
+READ_OPERATIONAL_INTEGRATIONS = tuple(s for s in os.environ.get(
+    "READ_OPERATIONAL_INTEGRATIONS",
+    "datadog,sentry,newrelic,pagerduty").split(",") if s.strip())
+READ_ENGINEERING_INTEGRATIONS = tuple(s for s in os.environ.get(
+    "READ_ENGINEERING_INTEGRATIONS",
+    "github,gitlab,jira,linear,figma,bitbucket").split(",") if s.strip())
+READ_NARRATIVE_INTEGRATIONS = tuple(s for s in os.environ.get(
+    "READ_NARRATIVE_INTEGRATIONS",
+    "notion,slack,zendesk,intercom,web_scrape,confluence,reddit").split(",") if s.strip())
 # When an integration contributes a TRANSACTIONAL stream (charges/transactions/…) to a scan,
 # its generic webhook/log stream (`events`/`logs`) often MIRRORS those transactions (Stripe
 # `events` are charge.* webhooks that duplicate `charges`) — counting both double-counts the
@@ -886,13 +949,20 @@ DEFERRED_REF_MAX_PER       = int(os.environ.get("BRAIN_DEFERRED_REF_MAX_PER", "2
 # until this flips). graph._PPR_EDGE_OK consults this.
 PPR_ADMIT_WEAK_EDGES = os.environ.get("READ_PPR_ADMIT_WEAK", "0") not in ("0", "false", "")
 
-# ── Completeness critic + per-node drop-trace (Phase 6) — DEFAULT-OFF, additive/diagnostic. ──
+# ── Completeness critic + per-node drop-trace (Phase 6) ──────────────────────────
+#
+# The critic is deliberately small: it checks that an anchored entity / named priority
+# integration did not disappear purely because the first bounded recall pool missed it.
+# It NEVER relaxes the ML, jury-consensus, or verbatim-span gate.  The defaults keep
+# this useful on a laptop-scale deployment (one 24-record repair pass at most), rather
+# than turning every investigation into an unbounded second retrieval job.
 READ_DROP_TRACE        = os.environ.get("READ_DROP_TRACE", "0") not in ("0", "false", "")
 DROP_TRACE_MAX_ROWS    = int(os.environ.get("READ_DROP_TRACE_MAX", "400"))
-READ_CRITIC            = os.environ.get("READ_CRITIC", "0") not in ("0", "false", "")
-CRITIC_MAX_ROUNDS      = int(os.environ.get("READ_CRITIC_MAX_ROUNDS", "3"))
+READ_CRITIC            = os.environ.get("READ_CRITIC", "1") not in ("0", "false", "")
+CRITIC_MAX_ROUNDS      = int(os.environ.get("READ_CRITIC_MAX_ROUNDS", "1"))
 CRITIC_STOP_DRY_ROUNDS = int(os.environ.get("READ_CRITIC_STOP_DRY_ROUNDS", "2"))
-CRITIC_GAP_PULL_K      = int(os.environ.get("READ_CRITIC_GAP_PULL_K", "12"))
+CRITIC_GAP_PULL_K      = int(os.environ.get("READ_CRITIC_GAP_PULL_K", "8"))
+CRITIC_MAX_CANDIDATES  = int(os.environ.get("READ_CRITIC_MAX_CANDIDATES", "24"))
 
 # ── Evidence Analyst tool belt (Phase 1) — all caps env-tunable, receipts report any cap ──
 EVIDENCE_SCAN_CAP = int(os.environ.get("READ_EVIDENCE_SCAN_CAP", "20000"))          # residual row-side eval bound

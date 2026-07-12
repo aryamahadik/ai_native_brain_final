@@ -98,7 +98,7 @@ function FreshBadge({ freshness, applied, compact }) {
   return compact ? null : <Chip mono>Filed</Chip>;
 }
 
-function NotionPage({ iid, file, onBack, onDelete }) {
+function NotionPage({ iid, file, onDelete }) {
   const [full, setFull] = useState(file.blocks ? file : null);
   useEffect(() => {
     let live = true;
@@ -111,8 +111,7 @@ function NotionPage({ iid, file, onBack, onDelete }) {
   const ext = (full?.name || file.name || '').split('.').pop();
   return (
     <div className="fade-in" style={{ width: '100%', maxWidth: 'none' }}>
-      <div className="row between" style={{ marginBottom: 14 }}>
-        <Button variant="ghost" size="sm" icon="chevLeft" onClick={onBack}>All files</Button>
+      <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 14 }}>
         <Button variant="danger" size="sm" icon="trash" onClick={() => onDelete(file)}>
           Delete
         </Button>
@@ -194,7 +193,7 @@ function UpdateNotice({ applied, fileName, onDismiss }) {
   );
 }
 
-export default function FilesView({ iid, onInitiativeUpdated }) {
+export default function FilesView({ iid, onInitiativeUpdated, onNavigateDetail }) {
   const [files, setFiles] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [open, setOpen] = useState(null);     // a file → its Notion page
@@ -203,6 +202,18 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
   const [drag, setDrag] = useState(false);
   const [notice, setNotice] = useState(null); // { applied, fileName }
   const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) {
+      onNavigateDetail?.(null);
+      return undefined;
+    }
+    onNavigateDetail?.({
+      trail: [{ label: open.name || 'File' }],
+      back: { label: 'All files', onClick: () => setOpen(null) },
+    });
+    return () => onNavigateDetail?.(null);
+  }, [open?.id, open?.name, onNavigateDetail]);
 
   const load = useCallback(() => {
     let live = true;
@@ -242,7 +253,7 @@ export default function FilesView({ iid, onInitiativeUpdated }) {
     catch (e) { toast(e?.message || 'Could not delete the file', { type: 'error' }); load(); }
   };
 
-  if (open) return <div className="fade-in" style={{ width: '100%', maxWidth: 'none' }}><NotionPage iid={iid} file={open} onBack={() => setOpen(null)} onDelete={onDelete} /></div>;
+  if (open) return <div className="fade-in" style={{ width: '100%', maxWidth: 'none' }}><NotionPage iid={iid} file={open} onDelete={onDelete} /></div>;
 
   const fileCount = files?.length || 0;
   const totalBytes = (files || []).reduce((sum, f) => sum + (Number(f.size_bytes) || 0), 0);

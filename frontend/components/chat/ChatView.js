@@ -572,7 +572,7 @@ function Badges({ badge }) {
 }
 // One reasoning step — a boxless rail (dot glyph / spinner + continuous line) next to a body
 // (name · tcode chip · — sub · mono tool name · badges · confirm · ms · detail · srcs · choices · widget · OutBox).
-function StepRow({ s, running }) {
+function StepRow({ s, running, last = false }) {
   const kd = liveKind(s);
   const st = running ? 'run' : (s.state === 'err' ? 'err' : s.state === 'wait' ? 'wait' : 'done');
   const cls = ['tstep', `tstep--${st}`];
@@ -589,7 +589,7 @@ function StepRow({ s, running }) {
   if (kd.soft && s.kind !== 'skill' && s.kind !== 'selfcheck') {
     return (
       <div className={cls.join(' ')} data-step>
-        <div className="tstep__rail"><span className="tstep__dot">{running ? <span className="tspin" /> : <Icon name={kd.icon} size={13} />}</span><span className="tstep__line" /></div>
+        <div className="tstep__rail"><span className="tstep__dot">{running ? <span className="tspin" /> : <Icon name={kd.icon} size={13} />}</span>{!last && <span className="tstep__line" />}</div>
         <div className="tstep__body"><div className="tstep__detail" style={{ marginTop: 0 }}>{inlineBold(title)}</div></div>
       </div>
     );
@@ -598,7 +598,7 @@ function StepRow({ s, running }) {
     <div className={cls.join(' ')} data-step>
       <div className="tstep__rail">
         <span className="tstep__dot">{running ? <span className="tspin" /> : <Icon name={kd.icon} size={13} />}</span>
-        <span className="tstep__line" />
+        {!last && <span className="tstep__line" />}
       </div>
       <div className="tstep__body">
         <div className="tstep__top">
@@ -713,7 +713,7 @@ function Trace({ steps = [], live, liveLabel = 'Thinking…', ms, tag = '', keep
               <span>{route.title}{route.d ? <> <span className="trace__route-d">{route.d}</span></> : null}</span>
             </div>
           ) : null}
-          {children ? children : rows.map((s, i) => <StepRow key={`${s.kind}-${i}`} s={s} running={live && i === lastIdx && s.kind !== 'reason'} />)}
+          {children ? children : rows.map((s, i) => <StepRow key={`${s.kind}-${i}`} s={s} running={live && i === lastIdx && s.kind !== 'reason'} last={i === lastIdx} />)}
         </div>
       ) : null}
     </div>
