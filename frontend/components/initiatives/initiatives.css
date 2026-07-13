@@ -2341,6 +2341,63 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 }
 .iv-dstat-v--accent { color: var(--accent); }
 .iv-dstat-v--ladder { margin-top: 3px; }
+.iv-dstat-v--mode {
+    font-size: var(--t-xs);
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: .01em;
+    white-space: nowrap;
+}
+
+/* Decide: a strict four-column decision receipt.  It deliberately uses one type scale per role so
+   a ledger link, a percentage and the evidence state cannot visually compete or jump out of alignment. */
+.iv-page .dc-math__head { display: block; margin-bottom: 10px; }
+.iv-page .dc-math__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--hairline);
+    border: 1px solid var(--hairline);
+}
+.iv-page .dc-math__cell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 4px;
+    min-width: 0;
+    padding: 10px 11px;
+    background: var(--canvas);
+}
+.iv-page .dc-math__label {
+    font-family: var(--mono);
+    font-size: var(--t-micro);
+    font-weight: 500;
+    line-height: 1.25;
+    letter-spacing: .075em;
+    text-transform: uppercase;
+    color: var(--text-3);
+}
+.iv-page .dc-math__value {
+    font-family: var(--mono);
+    font-size: var(--t-body);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--text-strong);
+    font-variant-numeric: tabular-nums;
+}
+.iv-page .dc-math__value--accent { color: var(--accent); }
+.iv-page .dc-math__value--muted { color: var(--text-3); }
+.iv-page .dc-math__sub,
+.iv-page .dc-math__note {
+    font-size: var(--t-xs);
+    line-height: 1.45;
+    color: var(--text-3);
+}
+.iv-page .dc-math__note { margin: 10px 0 0; }
+@media (max-width: 520px) {
+    .iv-page .dc-math__grid { grid-template-columns: 1fr; }
+}
 
 /* editorial tab rail */
 .iv-tabs2 {
@@ -11185,9 +11242,9 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     border-bottom: 0;
 }
 
-/* ── List table: dedicated Type / Category / Product columns + aligned Signals ──────────────────
-   The crammed "code · type · category · product" meta line under each name was split out into its
-   own columns. These are scoped to .iv-list-root so the DETAIL views are untouched. */
+/* ── List table: dedicated Type / Product columns + aligned Signals ──────────────────────────────
+   Category remains visible in compact initiative context, while the desktop audit grid reserves that
+   width for the decision and evidence fields that matter during portfolio review. */
 .iv-list-root .iv-ltbl-scroll { overflow-x: auto; }        /* scroll safety now the table has more columns */
 
 /* FIXED grid: the <colgroup> (LI_COLS) governs every column, so the header and all rows line up
@@ -11213,12 +11270,11 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 
 /* the meta columns stay compact + on one line */
 .iv-list-root .ini-tbl .iv-c-type,
-.iv-list-root .ini-tbl .iv-c-cat,
 .iv-list-root .ini-tbl .iv-c-impact,
 .iv-list-root .ini-tbl .iv-c-prod,
 .iv-list-root .ini-tbl .iv-c-sig { white-space: nowrap; }
 
-/* a small inline tag for the Type / Category / Impact / Product cells */
+/* a small inline tag for the Type / Impact / Product cells */
 .iv-list-root .ini-tbl .iv-celltag {
     display: inline-flex; align-items: center; gap: 7px;
     font-size: var(--t-sm); color: var(--text-2); white-space: nowrap;
@@ -11248,6 +11304,149 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
    line. Left-aligning both fixes it. */
 .iv-list-root .ini-tbl thead th.iv-c-sig,
 .iv-list-root .ini-tbl tbody td.iv-c-sig { text-align: left; }
+
+/* ── Responsive initiative list ──────────────────────────────────────────────
+   The list used to enforce a 1040px table and offer a horizontal scrollbar. That
+   is especially poor inside the app shell, where a 13-inch display has far less
+   usable canvas than its viewport width suggests. The list now has three honest
+   density modes instead: full audit view on wide canvases; decision view on
+   laptops; and information cards on compact screens. Nothing is truncated by a
+   scroll-only column: lower-priority fields either join the title's context line
+   or remain explicitly visible in the compact card. */
+.iv-list-root .ini-name__compact {
+    display: none;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: var(--t-micro);
+    letter-spacing: .045em;
+    text-transform: uppercase;
+    color: var(--text-3);
+}
+
+/* Laptop / narrowed app-shell view: preserve title, phase, portfolio mode,
+   evidence volume and confidence. Type/category/product remain readable in the
+   initiative context line rather than consuming four independent columns. */
+@media (max-width: 1480px) {
+    .iv-list-root .iv-ltbl-scroll { overflow: visible; }
+    .iv-list-root .ini-tbl { min-width: 0; table-layout: fixed; }
+    .iv-list-root .ini-tbl .ini-col-product,
+    .iv-list-root .ini-tbl .ini-col-team,
+    .iv-list-root .ini-tbl .ini-col-updated,
+    .iv-list-root .ini-tbl .iv-c-prod,
+    .iv-list-root .ini-tbl .iv-c-team,
+    .iv-list-root .ini-tbl .iv-c-updated { display: none; }
+    .iv-list-root .ini-tbl .ini-col-initiative { width: 37% !important; }
+    .iv-list-root .ini-tbl .ini-col-type { width: 11% !important; }
+    .iv-list-root .ini-tbl .ini-col-impact { width: 10% !important; }
+    .iv-list-root .ini-tbl .ini-col-phase { width: 11% !important; }
+    .iv-list-root .ini-tbl .ini-col-lifecycle { width: 13% !important; }
+    .iv-list-root .ini-tbl .ini-col-signals { width: 7% !important; }
+    .iv-list-root .ini-tbl .ini-col-confidence { width: 8% !important; }
+    .iv-list-root .ini-tbl .ini-col-actions { width: 3% !important; }
+    .iv-list-root .ini-name__compact { display: block; }
+}
+
+/* Smaller laptops keep the decision fields only. The compact title context
+   retains type/category/product while impact is still available in the detail. */
+@media (max-width: 1180px) {
+    .iv-list-root .ini-tbl .ini-col-type,
+    .iv-list-root .ini-tbl .ini-col-impact,
+    .iv-list-root .ini-tbl .iv-c-type,
+    .iv-list-root .ini-tbl .iv-c-impact { display: none; }
+    .iv-list-root .ini-tbl .ini-col-initiative { width: 43% !important; }
+    .iv-list-root .ini-tbl .ini-col-phase { width: 15% !important; }
+    .iv-list-root .ini-tbl .ini-col-lifecycle { width: 16% !important; }
+    .iv-list-root .ini-tbl .ini-col-signals { width: 9% !important; }
+    .iv-list-root .ini-tbl .ini-col-confidence { width: 13% !important; }
+    .iv-list-root .ini-tbl .ini-col-actions { width: 4% !important; }
+}
+
+/* Phone and narrow split-pane: turn each semantic table row into a complete
+   card. This removes horizontal scrolling altogether while retaining every
+   field, labelled in place, so the mobile view is not a lossy projection. */
+@media (max-width: 760px) {
+    .iv-list-root .iv-ltbl-scroll { overflow: visible; }
+    .iv-list-root .ini-tbl,
+    .iv-list-root .ini-tbl tbody { display: block; width: 100%; min-width: 0; }
+    .iv-list-root .ini-tbl colgroup,
+    .iv-list-root .ini-tbl thead { display: none; }
+    .iv-list-root .ini-tbl tbody {
+        display: grid;
+        gap: 10px;
+    }
+    .iv-list-root .ini-tbl tbody tr {
+        position: relative;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        overflow: hidden;
+        border: 1px solid var(--hairline);
+        border-radius: var(--r);
+        background: var(--over);
+    }
+    .iv-list-root .ini-tbl tbody tr:hover { background: var(--hover); }
+    .iv-list-root .ini-tbl tbody td {
+        display: flex !important;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-width: 0;
+        min-height: 43px;
+        padding: 10px 12px !important;
+        border: 0 !important;
+        border-top: 1px solid color-mix(in srgb, var(--hairline) 62%, transparent) !important;
+        overflow: hidden;
+        text-align: right;
+    }
+    .iv-list-root .ini-tbl tbody td::before {
+        content: attr(data-label);
+        flex: none;
+        font-family: var(--mono);
+        font-size: var(--t-micro);
+        letter-spacing: .075em;
+        text-transform: uppercase;
+        color: var(--text-3);
+        text-align: left;
+    }
+    .iv-list-root .ini-tbl tbody td:nth-child(odd) {
+        border-right: 1px solid color-mix(in srgb, var(--hairline) 62%, transparent) !important;
+    }
+    .iv-list-root .ini-tbl tbody .ini-cell--initiative {
+        display: block !important;
+        grid-column: 1 / -1;
+        min-height: 0;
+        padding: 13px 46px 12px 14px !important;
+        border-top: 0 !important;
+        border-right: 0 !important;
+        text-align: left;
+    }
+    .iv-list-root .ini-tbl tbody .ini-cell--initiative::before,
+    .iv-list-root .ini-tbl tbody .ini-cell--actions::before { content: none; }
+    .iv-list-root .ini-tbl tbody .ini-cell--actions {
+        position: absolute;
+        top: 7px;
+        right: 5px;
+        display: block !important;
+        min-height: 0;
+        padding: 0 !important;
+        border: 0 !important;
+        overflow: visible;
+    }
+    .iv-list-root .ini-tbl tbody .iv-celltag,
+    .iv-list-root .ini-tbl tbody .ini-conf,
+    .iv-list-root .ini-tbl tbody .col,
+    .iv-list-root .ini-tbl tbody .avatars { margin-left: auto; min-width: 0; }
+    .iv-list-root .ini-tbl tbody .ini-conf { justify-content: flex-end; }
+    .iv-list-root .ini-tbl tbody .ini-conf__bar { width: 42px; }
+    .iv-list-root .ini-tbl tbody .ini-name__compact { display: block; margin-top: 4px; }
+}
+
+@media (max-width: 520px) {
+    .iv-list-root .ini-tbl tbody tr { grid-template-columns: minmax(0, 1fr); }
+    .iv-list-root .ini-tbl tbody td:nth-child(odd) { border-right: 0 !important; }
+}
 
 /* ── New-initiative: AI/manual choice + premium manual form ─────────────────── */
 .iv-choicelist { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 4px; }

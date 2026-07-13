@@ -203,14 +203,25 @@ def chosen_solution(iid, target=None):
 
 
 def set_initiative_stage(iid, stage, target=None):
-    """The ONE write Act makes to the initiatives doc: flip its stage (canonical value only — 'act'/'measure'
-    are in STAGES so this never hits the alias-normalize bug). Returns True/False."""
+    """Advance the initiative's working stage and reopen its portfolio lifecycle.
+
+    Measure is a working phase, not a shipment claim. Entering it after Act therefore remains `in_progress` until
+    the Measure baseline is explicitly locked; returning to Act likewise reopens a previously shipped/rolled-back
+    item rather than preserving a stale outcome badge.
+    """
     target = ensure_schema(target)
     if stage not in ("decide", "act", "measure"):
         return False
     try:
-        _arcade(f"UPDATE {_INIT} SET stage=:ps, updated_at=:pu WHERE id=:id",
-                {"ps": stage, "pu": _now(), "id": iid}, target, kind="command")
+        current = read_initiative(iid, target)
+        order = {"identify": 0, "validate": 1, "decide": 2, "act": 3, "measure": 4}
+        current_stage = (current or {}).get("stage") or "identify"
+        # An async retry or a late task event must never regress a completed/Measured initiative or reopen
+        # its shipped/rolled-back lifecycle badge.
+        if order.get(stage, -1) <= order.get(current_stage, 0):
+            return bool(current)
+        _arcade(f"UPDATE {_INIT} SET stage=:ps, lifecycle_status=:pl, updated_at=:pu WHERE id=:id",
+                {"ps": stage, "pl": "in_progress", "pu": _now(), "id": iid}, target, kind="command")
         return True
     except Exception as e:
         print("[act] set_initiative_stage failed:", e)
@@ -314,7 +325,12 @@ def new_task_doc(iid, fields, target=None):
         "kind": kind, "parent_id": parent_id, "root_id": fields.get("root_id") or tid,
         "task_ref": _task_ref(tid),
         "title": (fields.get("title") or "Untitled task").strip()[:240],
-        "description": (fields.get("description") or "").strip()[:6000],
+        "overview": (fields.get("overview") or "").strip()[:3000],
+        # A completed code analysis appends a compact, marked evidence section to the task description.  Keep
+        # enough room for both the human brief and that durable receipt; API updates preserve the marked section.
+        "description": (fields.get("description") or "").strip()[:10000],
+        "acceptance": (fields.get("acceptance") or "").strip()[:6000],
+        "tech": (fields.get("tech") or "").strip()[:8000],
         "flow": flow,
         # workflow_id = the product workflow this task's board is bound to ("" = resolve by flow→tag at
         # read time; carried explicitly for custom-tag boards + so a tag SWAP can remap this exact task).
@@ -450,6 +466,9 @@ def purge_initiative(iid, target=None):
     removed = 0
     try:
         tasks = list_tasks(iid, target)
+        # Remove task-owned busy blocks before their source task rows disappear. Calendar events are stored
+        # separately, so relying on task deletion alone leaves orphaned meetings on an assignee's calendar.
+        clear_initiative_calendar_events(iid, target=target, tasks=tasks)
         with _write_lock:
             for t in tasks:
                 tid = t.get("id")
@@ -468,6 +487,42 @@ def purge_initiative(iid, target=None):
     except Exception as e:
         print("[act] purge_initiative failed:", e)
     return removed
+
+
+def clear_initiative_calendar_events(iid, target=None, tasks=None):
+    """Delete every Act-owned calendar mirror for an initiative without altering task history.
+
+    Used for terminal portfolio outcomes (Shipped/Rolled back) and before destructive initiative deletion.
+    Clearing the stored id makes a later reopened/re-scheduled task create a fresh, valid mirror instead of
+    retaining a stale calendar reference. Best-effort by design: calendar availability cannot block lifecycle
+    or deletion writes. Returns the number of mirror ids cleared from task records.
+    """
+    target = ensure_schema(target)
+    rows = tasks if isinstance(tasks, list) else list_tasks(iid, target)
+    event_ids = {str(t.get("calendar_event_id") or "").strip() for t in rows} - {""}
+    if not event_ids:
+        return 0
+    try:
+        from calevents import store as _calendar_store
+        for event_id in event_ids:
+            try:
+                _calendar_store.delete_event(event_id, target=target)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    cleared = 0
+    for task in rows:
+        if not task.get("calendar_event_id"):
+            continue
+        try:
+            task = dict(task)
+            task["calendar_event_id"] = ""
+            persist_task(task, target)
+            cleared += 1
+        except Exception:
+            pass
+    return cleared
 
 
 def persist_task(task, target=None):

@@ -16,6 +16,7 @@ import {
   anchorHypothesis,
   removeHypothesis,
   markEvidence,
+  getInitiative,
 } from "@/lib/initiativesApi";
 import { toast, confirmDialog } from "@/lib/notify";
 import {
@@ -52,6 +53,10 @@ const STATUS_BADGE = {
   likely: { label: "Likely", color: "var(--success)" },
   possible: { label: "Possible", color: "var(--warn)" },
   unlikely: { label: "Unlikely", color: "var(--text-3)" },
+  leading: { label: "Leading", color: "var(--success)" },
+  plausible: { label: "Plausible", color: "var(--warn)" },
+  provisional: { label: "Provisional", color: "var(--accent)" },
+  "ruled out": { label: "Ruled out", color: "var(--danger)" },
 };
 const FACTOR_INFO = {
   "Evidence volume": "Number of signals backing this hypothesis",
@@ -112,7 +117,9 @@ function sigToAttached(sig) {
   return {
     id: sig.id,
     type,
-    label: sig.label,
+    label: sig.solution_kind === "solution" && sig.solution_statement
+      ? sig.solution_statement
+      : sig.label,
     by: sig.by?.name || "Atmos",
     when: relT(sig.time),
     summary: sig.summary || sig.why || "",
@@ -424,11 +431,96 @@ function PostEvidenceRowList({ items, iid }) {
   );
 }
 
+// Proposed actions are deliberately rendered differently from evidence.  They
+// route to a hypothesis/solution for human review, but they are not a causal
+// claim and never contribute to confidence on their own.
+function proposalInterventionKey(sig) {
+  // IMPORTANT: destination solution/hypothesis is intentionally NOT part of
+  // this key. Different actions may address the same solution (e.g. rollback
+  // versus remove a promotion) and must remain separately reviewable.
+  const action = String(sig?.solution_statement || sig?.label || sig?.id || "").toLowerCase();
+  return action.replace(/[^a-z0-9]+/g, " ").trim() || String(sig?.id || "proposal");
+}
+
+function proposalTotals(items) {
+  const actions = new Set((items || []).map(proposalInterventionKey));
+  const signals = (items || []).reduce((n, item) => n + Math.max(1, Number(item?.dupe_count) || 1), 0);
+  return { actions: actions.size, signals };
+}
+
+function PostProposalRowList({ items, iid }) {
+  const [openItem, setOpenItem] = useState(null);
+  // Collapse repeated, same-intervention proposals into one compact row. The
+  // count includes a signal's own deduplicated cluster count, so ×3 means three
+  // captured records—not an arbitrary UI counter.
+  const proposals = useMemo(() => {
+    const groups = new Map();
+    for (const sig of items) {
+      const receipt = sig.post_evidence || {};
+      const alignment = receipt.alignment || {};
+      const key = proposalInterventionKey(sig);
+      const n = Math.max(1, Number(sig.dupe_count) || 1);
+      const prior = groups.get(key);
+      if (prior) {
+        prior.signalCount += n;
+        prior.records.push({ sig, att: sigToAttached(sig) });
+      } else {
+        groups.set(key, {
+          key, sig, att: sigToAttached(sig), receipt, alignment,
+          signalCount: n, records: [{ sig, att: sigToAttached(sig) }],
+        });
+      }
+    }
+    return [...groups.values()];
+  }, [items]);
+  if (!proposals.length) return <p className="faint" style={xs}>No proposed solutions linked yet.</p>;
+  return openItem ? (
+    <AttDetail
+      att={openItem}
+      pair={{ src: POST_SRC_LABEL[openItem.source] }}
+      iid={iid}
+      onClose={() => setOpenItem(null)}
+    />
+  ) : (
+    <div>
+      {proposals.map(({ key, sig, att, receipt, alignment, signalCount, records }) => {
+        const completed = records.filter(({ sig: item }) => item.solution_review?.status === "accepted");
+        const pending = records.length - completed.length;
+        const review = completed[0]?.sig?.solution_review || sig.solution_review || {};
+        const matchedSolution = alignment.matched_solution_human_id || receipt.solution_id || "linked solution";
+        const matchedHypothesis = alignment.matched_hypothesis_human_id || receipt.hypothesis_id || "this hypothesis";
+        return (
+          <div key={key} className="row" style={{ padding: "11px 0", gap: 10, alignItems: "flex-start", borderTop: "1px solid var(--line)" }}>
+            <span className="chip chip--mono" style={{ ...xs, color: "var(--accent)", marginTop: 1 }}>PROPOSAL</span>
+            <div className="col" style={{ gap: 4, minWidth: 0, flex: 1 }}>
+              <div className="strong" style={{ fontSize: "var(--t-sm)", lineHeight: 1.4 }}>{sig.solution_statement || sig.label}</div>
+              <div className="faint" style={{ ...xs, lineHeight: 1.4 }}>
+                Matches <b className="strong" style={{ color: "var(--text)" }}>{matchedSolution}</b>
+                {matchedHypothesis ? <> · {matchedHypothesis}</> : null}
+                {alignment.match_score != null ? ` · ${Math.round(Number(alignment.match_score) * 100)}% fit` : ""}
+                {` · ×${signalCount} signal${signalCount === 1 ? "" : "s"}`}
+              </div>
+            </div>
+            <div className="col" style={{ alignItems: "flex-end", gap: 5, flexShrink: 0 }}>
+              {pending > 0 ? (
+                <span className="chip chip--mono" style={{ ...xs, color: "var(--warn)" }}>{pending} TO REVIEW</span>
+              ) : (
+                <span className="chip chip--mono" style={{ ...xs, color: "var(--success)" }}>TASK CREATED{review.task_ref ? ` · ${review.task_ref}` : ""}</span>
+              )}
+              <Button variant="ghost" size="sm" iconRight="chevRight" onClick={() => setOpenItem(att)}>Source</Button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // One phase subsection ("Pre-initiative evidence" / "Post-initiative evidence"): a label + subtitle,
 // a Supporting/Counter toggle with a count pill per tab, and the active tab's flat row list below.
-function EvidenceRowSection({ label, sub, forItems, againstItems, RowList, rowListProps = {}, emptyWord }) {
-  const hasAny = forItems.length > 0 || againstItems.length > 0;
-  const [tab, setTab] = useState(forItems.length ? "for" : "against");
+function EvidenceRowSection({ label, sub, forItems, againstItems, proposalItems = [], RowList, ProposalRowList, rowListProps = {}, emptyWord }) {
+  const hasAny = forItems.length > 0 || againstItems.length > 0 || proposalItems.length > 0;
+  const [tab, setTab] = useState(forItems.length ? "for" : againstItems.length ? "against" : "proposals");
   if (!hasAny) {
     return (
       <div className="ev-sec">
@@ -436,11 +528,12 @@ function EvidenceRowSection({ label, sub, forItems, againstItems, RowList, rowLi
           <span className="eyebrow">{label}</span>
           {sub && <span className="ev-sec__sub">{sub}</span>}
         </div>
-        <p className="ev-note" style={{ marginTop: 9 }}>No {emptyWord} signals map to this hypothesis yet.</p>
+        <p className="ev-note" style={{ marginTop: 9 }}>No {emptyWord} evidence or proposals map to this hypothesis yet.</p>
       </div>
     );
   }
-  const active = tab === "against" ? againstItems : forItems;
+  const active = tab === "against" ? againstItems : tab === "proposals" ? proposalItems : forItems;
+  const proposalSummary = proposalTotals(proposalItems);
   return (
     <div className="ev-sec">
       <div className="ev-sec__head">
@@ -462,9 +555,20 @@ function EvidenceRowSection({ label, sub, forItems, againstItems, RowList, rowLi
           >
             Counter-evidence<span className="ev-seg__n">{againstItems.length}</span>
           </button>
+          {proposalItems.length > 0 && (
+            <button
+              type="button"
+              className={`seg__item ${tab === "proposals" ? "seg__item--active" : ""}`}
+            onClick={() => setTab("proposals")}
+            >
+              Proposed solutions<span className="ev-seg__n">{proposalSummary.actions}</span>
+            </button>
+          )}
         </span>
       </div>
-      <RowList key={tab} items={active} {...rowListProps} />
+      {tab === "proposals" && ProposalRowList
+        ? <ProposalRowList key={tab} items={active} {...rowListProps} />
+        : <RowList key={tab} items={active} {...rowListProps} />}
     </div>
   );
 }
@@ -475,8 +579,10 @@ function EvidenceBlock({ h, iid }) {
   const invAgainst = h.investigation_evidence_against || [];
   const postFor = h.post_evidence_for || [];
   const postAgainst = h.post_evidence_against || [];
-  const total = invFor.length + invAgainst.length + postFor.length + postAgainst.length;
-  if (!total) return null;
+  const postProposals = h.post_solution_proposals || [];
+  const evidenceTotal = invFor.length + invAgainst.length + postFor.length + postAgainst.length;
+  const proposalSummary = proposalTotals(postProposals);
+  if (!(evidenceTotal + proposalSummary.signals)) return null;
 
   return (
     <div className="block block--box ev-block">
@@ -489,7 +595,9 @@ function EvidenceBlock({ h, iid }) {
       >
         <div className="col gap1"><span className="eyebrow">EVIDENCE</span></div>
         <span className="grow" />
-        <Chip mono>{total} LINKED</Chip>
+        <Chip mono>{evidenceTotal} EVIDENCE</Chip>
+        {proposalSummary.actions > 0 && <Chip mono accent>{proposalSummary.actions} PROPOSAL{proposalSummary.actions === 1 ? "" : "S"}</Chip>}
+        {proposalSummary.signals > 0 && <Chip mono>×{proposalSummary.signals} SIGNAL{proposalSummary.signals === 1 ? "" : "S"}</Chip>}
         <span className={`ev-block__chev ${open ? "open" : ""}`} aria-hidden="true">
           <Icon name="chevDown" size={16} />
         </span>
@@ -507,7 +615,9 @@ function EvidenceBlock({ h, iid }) {
             label="POST-INITIATIVE EVIDENCE"
             forItems={postFor}
             againstItems={postAgainst}
+            proposalItems={postProposals}
             RowList={PostEvidenceRowList}
+            ProposalRowList={PostProposalRowList}
             rowListProps={{ iid }}
             emptyWord="post-initiative"
           />
@@ -866,7 +976,7 @@ function CorCard({
 }
 
 // ── HypList — the list of hypotheses (default landing) ────────────────────────
-function HypList({ hyps, corsById, onOpen }) {
+function HypList({ hyps, onOpen }) {
   const anchored = hyps.filter((h) => h.anchored).length;
   // Highest-confidence hypothesis first (don't mutate the prop — spread then sort).
   const sortedHyps = [...hyps].sort(
@@ -903,31 +1013,18 @@ function HypList({ hyps, corsById, onOpen }) {
             const rScore = (h.confidence_pct || 0) / 10;
             const pct = h.confidence_pct || 0;
             const conf = pct / 100;
-            const cors = corsById[h.human_id] || corsById[h.id] || [];
             const invForLen = h.investigation_evidence_for?.length;
             const invAgainstLen = h.investigation_evidence_against?.length;
             const invSup =
               invForLen != null ? invForLen : (h.evidence_count ?? 0);
             const invCtr =
               invAgainstLen != null ? invAgainstLen : (h.counter_count ?? 0);
-            const liveCount = cors.length;
-            const supCount =
-              invSup > 0 || invCtr > 0
-                ? invSup
-                : cors.filter(
-                    (c) =>
-                      !String(c.hypothesis_impact || "")
-                        .toLowerCase()
-                        .startsWith("weak"),
-                  ).length;
-            const ctrCount =
-              invSup > 0 || invCtr > 0
-                ? invCtr
-                : cors.filter((c) =>
-                    String(c.hypothesis_impact || "")
-                      .toLowerCase()
-                      .startsWith("weak"),
-                  ).length;
+            const postSup = h.post_evidence_for?.length ?? h.post_evidence_for_n ?? 0;
+            const postCtr = h.post_evidence_against?.length ?? h.post_evidence_against_n ?? 0;
+            const proposalCount = h.post_solution_proposals?.length ?? h.post_solution_proposals_n ?? 0;
+            const liveCount = postSup + postCtr;
+            const supCount = invSup + postSup;
+            const ctrCount = invCtr + postCtr;
             return (
               <div
                 key={h.id}
@@ -948,6 +1045,7 @@ function HypList({ hyps, corsById, onOpen }) {
                         ANCHORED
                       </Chip>
                     )}
+                    {h.provisional && <Chip mono>PROVISIONAL · REVIEW REQUIRED</Chip>}
                     {(supCount > 0 || ctrCount > 0 || liveCount > 0) && (
                       <>
                         <span>{supCount} supporting</span>
@@ -957,6 +1055,12 @@ function HypList({ hyps, corsById, onOpen }) {
                           <>
                             <span>·</span>
                             <span>{liveCount} live</span>
+                          </>
+                        )}
+                        {proposalCount > 0 && (
+                          <>
+                            <span>·</span>
+                            <span>{proposalCount} proposed solution{proposalCount !== 1 ? "s" : ""}</span>
                           </>
                         )}
                       </>
@@ -994,17 +1098,14 @@ function HypList({ hyps, corsById, onOpen }) {
 // ── HypDetail — full hypothesis detail with embedded correlations ──────────────
 function HypDetail({
   h,
-  hyps,
-  cors,
-  corsById,
   validate,
   intro,
   iid,
   data,
   canEdit = true,
   onHypsUpdate,
+  onInitiativeUpdated,
 }) {
-  const [openCorId, setOpenCorId] = useState(null);
   const [anchorBusy, setAnchorBusy] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -1016,7 +1117,7 @@ function HypDetail({
 
   const band = BAND[h.band] || BAND.low;
   const rScore = (h.confidence_pct || 0) / 10;
-  const statusBadge = STATUS_BADGE[h.status] || STATUS_BADGE.possible;
+  const statusBadge = STATUS_BADGE[String(h.status || h.assessment || "possible").toLowerCase()] || STATUS_BADGE.possible;
   const factors = validate?.confidence?.factors || [];
   const threshold = validate?.confidence?.threshold || intro?.threshold;
 
@@ -1025,21 +1126,9 @@ function HypDetail({
   const invSup = invFor.length;
   const invCtr = invAgainst.length;
 
-  // Live correlations — chat, transcripts, pages tagged after initiative creation
-  const isCounter = (c) => {
-    const hi = String(c.hypothesis_impact || "").toLowerCase();
-    return (
-      hi.startsWith("weak") ||
-      hi.includes("counter") ||
-      hi.includes("against") ||
-      hi.includes("contradicts")
-    );
-  };
-  const signalSupporting = cors.filter((c) => !isCounter(c));
-  const signalCounter = cors.filter((c) => isCounter(c));
-
-  const supporting = signalSupporting;
-  const counter = signalCounter;
+  const postSupporting = h.post_evidence_for?.length ?? h.post_evidence_for_n ?? 0;
+  const postCounter = h.post_evidence_against?.length ?? h.post_evidence_against_n ?? 0;
+  const postProposals = h.post_solution_proposals?.length ?? h.post_solution_proposals_n ?? 0;
 
   // anchor toggle
   const toggleAnchor = async () => {
@@ -1048,7 +1137,12 @@ function HypDetail({
     const next = !h.anchored;
     try {
       const res = await anchorHypothesis(iid, h.id, next);
-      if (mounted.current && res) onHypsUpdate(res);
+      if (mounted.current && res) {
+        onHypsUpdate(res);
+        // Anchor is a lifecycle transition (Identify → Validate); refresh the parent detail/list shell
+        // from the authoritative initiative row rather than trying to re-create stage state in this view.
+        if (next) onInitiativeUpdated?.(await getInitiative(iid));
+      }
     } catch (e) {
       if (mounted.current)
         toast(e.message || "Could not update anchor", { tone: "error" });
@@ -1074,8 +1168,8 @@ function HypDetail({
           <div className="detail-hero">
             <div className="row gap2" style={{ marginBottom: 11 }}>
               <Chip mono>{h.human_id || h.id}</Chip>
-              <span className="chip chip--mono" style={{ color: band, borderColor: band }}>
-                <span className="dot" style={{ background: band }} />
+              <span className="chip chip--mono" style={{ color: statusBadge.color, borderColor: statusBadge.color }}>
+                <span className="dot" style={{ background: statusBadge.color }} />
                 {statusBadge.label.toUpperCase()}
               </span>
               {h.anchored && (
@@ -1083,6 +1177,7 @@ function HypDetail({
                   <Icon name="target" size={11} /> ANCHORED
                 </Chip>
               )}
+              {h.provisional && <Chip mono>REQUIRES HUMAN ANCHOR</Chip>}
               {h.origin === "investigation" && <Chip mono>FROM INVESTIGATION</Chip>}
             </div>
             <h2 style={{ fontSize: 23, lineHeight: 1.3 }}>{h.statement}</h2>
@@ -1120,68 +1215,9 @@ function HypDetail({
                 Supporting/Counter toggle over a flat row list. */}
             <EvidenceBlock h={h} iid={iid} />
 
-            {/* LIVE CORRELATIONS — post-create signals + aligned solution clusters */}
-            <div className="block block--box iv-live-cor">
-              <div className="block__head">
-                <span className="eyebrow">LIVE CORRELATIONS</span>
-              </div>
-              <p className="faint" style={{ ...xs, margin: "-4px 0 8px" }}>
-                Chat messages, meeting transcripts, and tagged pages scored after this initiative
-                was created.
-              </p>
-              <div className="faint" style={{ ...xs, marginBottom: 8 }}>
-                {supporting.length} proposed solution
-                {supporting.length !== 1 ? "s" : ""}
-              </div>
-              {supporting.length === 0 ? (
-                <p className="faint" style={xs}>
-                  No live signals are linked yet. Tag chat or attach transcripts — as they score
-                  they appear here with attached evidence.
-                </p>
-              ) : (
-                <div className="col gap2">
-                  {supporting.map((item) => (
-                    <CorCard
-                      key={item.id}
-                      sig={item}
-                      open={openCorId === item.id}
-                      onToggle={() =>
-                        setOpenCorId(openCorId === item.id ? null : item.id)
-                      }
-                      iid={iid}
-                      sharedCount={sharedHypCount(item.id, hyps, corsById)}
-                    />
-                  ))}
-                </div>
-              )}
-
-            </div>
-
-            {/* LIVE COUNTER-SIGNALS */}
-            {counter.length > 0 && (
-              <div className="block block--box iv-live-cor">
-                <div className="block__head">
-                  <span className="eyebrow">LIVE COUNTER-SIGNALS</span>
-                </div>
-                <div className="faint" style={{ ...xs, marginBottom: 8 }}>
-                  {counter.length} signal{counter.length !== 1 ? "s" : ""}
-                </div>
-                <div className="col gap2">
-                  {counter.map((item) => (
-                    <CorCard
-                      key={item.id}
-                      sig={item}
-                      open={openCorId === item.id}
-                      onToggle={() =>
-                        setOpenCorId(openCorId === item.id ? null : item.id)
-                      }
-                      iid={iid}
-                      sharedCount={sharedHypCount(item.id, hyps, corsById)}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* Post-creation statements are rendered once, above, in the typed
+                Evidence block.  Actions are shown only in Decide for review,
+                which prevents a reply from appearing as causal support here. */}
           </div>
         </div>
 
@@ -1236,12 +1272,18 @@ function HypDetail({
                 })()}
                 <div className="col gap1 lstat">
                   <span className="metric__label">LIVE · SUPPORT</span>
-                  <span className="metric__value" style={{ fontSize: 20 }}>{supporting.length}</span>
+                  <span className="metric__value" style={{ fontSize: 20 }}>{postSupporting}</span>
                 </div>
                 <div className="col gap1 lstat">
                   <span className="metric__label">LIVE · AGAINST</span>
-                  <span className="metric__value" style={{ fontSize: 20 }}>{counter.length}</span>
+                  <span className="metric__value" style={{ fontSize: 20 }}>{postCounter}</span>
                 </div>
+                {postProposals > 0 && (
+                  <div className="col gap1 lstat">
+                    <span className="metric__label">POST · PROPOSALS</span>
+                    <span className="metric__value" style={{ fontSize: 20 }}>{postProposals}</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1264,7 +1306,7 @@ function HypDetail({
 }
 
 // ── Main export ────────────────────────────────────────────────────────────────
-export default function HypothesesView({ iid, data, canEdit = true, onNavigateDetail }) {
+export default function HypothesesView({ iid, data, canEdit = true, onNavigateDetail, onInitiativeUpdated }) {
   const [hypsData, setHypsData] = useState(null);
   const [evidData, setEvidData] = useState(null);
   const [err, setErr] = useState(null);
@@ -1310,17 +1352,6 @@ export default function HypothesesView({ iid, data, canEdit = true, onNavigateDe
     return () => onNavigateDetail?.(null);
   }, [hypDetail?.id, hypDetail?.human_id, onNavigateDetail]);
 
-  // Group correlated signals by target_hid → {hid: [sig, ...]}
-  const corsById = useMemo(() => {
-    const sigs = evidData?.correlated?.signals || [];
-    return sigs.reduce((map, s) => {
-      const key = s.target_hid || "__none__";
-      if (!map[key]) map[key] = [];
-      map[key].push(s);
-      return map;
-    }, {});
-  }, [evidData]);
-
   if (err) {
     return (
       <div className="fade-in">
@@ -1349,14 +1380,10 @@ export default function HypothesesView({ iid, data, canEdit = true, onNavigateDe
 
   if (hypDetail) {
     const currentH = hyps.find((h) => h.id === hypDetail.id) || hypDetail;
-    const cors = corsById[currentH.human_id] || corsById[currentH.id] || [];
     return (
       <div className="fade-in">
         <HypDetail
           h={currentH}
-          hyps={hyps}
-          cors={cors}
-          corsById={corsById}
           validate={validate}
           intro={intro}
           iid={iid}
@@ -1365,6 +1392,7 @@ export default function HypothesesView({ iid, data, canEdit = true, onNavigateDe
           onHypsUpdate={(fresh) => {
             if (fresh && fresh.hypotheses) setHypsData(fresh);
           }}
+          onInitiativeUpdated={onInitiativeUpdated}
         />
       </div>
     );
@@ -1374,7 +1402,6 @@ export default function HypothesesView({ iid, data, canEdit = true, onNavigateDe
     <div className="fade-in">
       <HypList
         hyps={hyps}
-        corsById={corsById}
         intro={intro}
         onOpen={setHypDetail}
       />

@@ -54,21 +54,45 @@ function MenuItem({ it, onPick }) {
   );
 }
 
-export function Menu({ anchorRect, items = [], search = false, placeholder = 'Search…', close, zoom = 1 }) {
+export function Menu({ anchor, anchorRect, items = [], search = false, placeholder = 'Search…', close, zoom }) {
   const ref = useRef(null);
   const searchRef = useRef(null);
+  const { density: providerDensity } = useAtmos();
+  const resolvedZoom = zoom || providerDensity || 1;
   const [q, setQ] = useState('');
   const scored = items.some((it) => it && it.score != null);
 
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const { left, top } = positionAnchored(anchorRect, node, { z: zoom, gap: 4 });
-    node.style.left = left + 'px';
-    node.style.top = top + 'px';
+    let frame = null;
+    const position = () => {
+      const rect = anchor?.getBoundingClientRect?.() || anchorRect;
+      if (!rect) return;
+      const { left, top } = positionAnchored(rect, node, { z: resolvedZoom, gap: 4 });
+      node.style.left = left + 'px';
+      node.style.top = top + 'px';
+    };
+    position();
+    const schedule = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(position);
+    };
+    // Anchors move when an app pane scrolls, the window is resized or browser zoom changes. Re-measuring
+    // the live element keeps every menu (owner, assignee, selects, contextual menus) attached to its trigger.
+    window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, true);
+    window.visualViewport?.addEventListener('resize', schedule);
+    window.visualViewport?.addEventListener('scroll', schedule);
     if (search && searchRef.current) setTimeout(() => searchRef.current && searchRef.current.focus(), 20);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedule);
+      window.removeEventListener('scroll', schedule, true);
+      window.visualViewport?.removeEventListener('resize', schedule);
+      window.visualViewport?.removeEventListener('scroll', schedule);
+    };
+  }, [anchor, anchorRect, search, resolvedZoom]);
 
   const pick = (it) => { close && close(); it.onClick && it.onClick(); };
   const ql = q.toLowerCase();
@@ -84,7 +108,7 @@ export function Menu({ anchorRect, items = [], search = false, placeholder = 'Se
   return (
     <>
       <div style={{ position: 'fixed', inset: 0, zIndex: 'calc(var(--z-modal) + 1)' }} onClick={close} />
-      <div ref={ref} className={cls} style={{ zoom, zIndex: 'calc(var(--z-modal) + 2)' }}>
+      <div ref={ref} className={cls} style={{ zoom: resolvedZoom, zIndex: 'calc(var(--z-modal) + 2)', maxHeight: `calc((100vh - 16px) / ${resolvedZoom})` }}>
         {search ? (
           <>
             <div className="menu__search">
@@ -112,7 +136,7 @@ export function useMenu() {
     const rect = el.getBoundingClientRect();
     const search = opts.search != null ? opts.search : items.filter((i) => !i.sep).length >= 6;
     const handle = pushOverlay(({ close }) => (
-      <Menu anchorRect={rect} items={items} search={search} placeholder={opts.placeholder} close={close} zoom={density} />
+      <Menu anchor={el} anchorRect={rect} items={items} search={search} placeholder={opts.placeholder} close={close} zoom={density} />
     ));
     _openMenuHandle = handle;
     return handle;

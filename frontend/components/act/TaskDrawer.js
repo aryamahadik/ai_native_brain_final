@@ -66,6 +66,11 @@ const LABEL_POOL = ['checkout', 'caching', 'mobile', 'billing', 'infra', 'copy',
 
 /* a task is "techy" (shows TECHNICAL DETAILS + the dev box) when it's tech-flow. */
 const isTechy = (t) => t.flow === 'tech';
+// The backend uses comments only as an idempotent replacement boundary. They are implementation metadata, not
+// task prose, so never make the user edit or even see them in the description editor.
+const descriptionForEditor = (value) => String(value || '')
+  .replace(/<!-- atmos:code-analysis:(?:start|end) -->\s*/g, '')
+  .trim();
 
 /* --------------------------------------------------------------------------- */
 export default function TaskDrawer({ iid, task, tasks, members, workflow, onClose, onOpen, onChanged }) {
@@ -96,24 +101,57 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
      deep-linked (t.id change) via the effect below — never during render. */
   const [title, setTitle] = useState(t.title || '');
   const [overview, setOverview] = useState(t.overview || '');
-  const [desc, setDesc] = useState(t.description || '');
+  const [desc, setDesc] = useState(descriptionForEditor(t.description));
   const [acceptance, setAcceptance] = useState(t.acceptance || '');
   const [tech, setTech] = useState(t.tech || '');
   const [est, setEst] = useState(String(t.dev_hours || 0));
   const [labels, setLabels] = useState(t.labels || []);
   const [bugOpen, setBugOpen] = useState(false);   // the "File a bug" create-modal (a real form popup)
   const [fitMap, setFitMap] = useState({});         // uid -> { fit, reason, basis }: AI profile-fit for THIS task
+  // Code analysis runs off-request. Keep its latest task document locally so the ticket can expose real progress
+  // without waiting for the whole Act cockpit to refresh or making the user close/reopen the task.
+  const [analysisTask, setAnalysisTask] = useState(t);
 
   useEffect(() => {
     setTitle(t.title || '');
     setOverview(t.overview || '');
-    setDesc(t.description || '');
+    setDesc(descriptionForEditor(t.description));
     setAcceptance(t.acceptance || '');
     setTech(t.tech || '');
     setEst(String(t.dev_hours || 0));
     setLabels(t.labels || []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t.id]);
+
+  useEffect(() => { setAnalysisTask(t); }, [t]);
+
+  const analysisStatus = (analysisTask?.code_analysis || t.code_analysis || {}).status;
+  useEffect(() => {
+    if (!techy || analysisStatus !== 'analyzing') return undefined;
+    let live = true;
+    let timer = null;
+    const poll = async () => {
+      try {
+        const out = await api.getTask(t.id);
+        if (!live || !out?.task) return;
+        setAnalysisTask(out.task);
+        if ((out.task.code_analysis || {}).status !== 'analyzing') {
+          // Surface the durable generated receipt immediately when the human has not edited this field during
+          // the run. If they have, preserve their in-progress draft; the backend still safely merges both on save.
+          setDesc((current) => current === descriptionForEditor(t.description)
+            ? descriptionForEditor(out.task.description)
+            : current);
+          onChanged(); // refresh board/task counts once when the background worker reaches a terminal state
+          return;
+        }
+      } catch {
+        // Keep the last receipt visible; a temporary polling failure must not make an active analysis look failed.
+      }
+      if (live) timer = setTimeout(poll, 1800);
+    };
+    poll();
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [t.id, techy, analysisStatus, onChanged]);
 
   /* AI PROFILE-FIT — score every teammate's profile (role/title/bio) against THIS task's title +
      description, so the assignee dropdown shows a /10 confidence + reason (the same idea as the
@@ -315,7 +353,7 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
                 </button>
               } />
             <RichSec eyebrow="DESCRIPTION" value={desc} onChange={setDesc}
-              onBlur={() => commit('description', desc, t.description)}
+              onBlur={() => commit('description', desc, descriptionForEditor(t.description))}
               placeholder="Add a description — context, goal, acceptance…" />
             <RichSec eyebrow="ACCEPTANCE CRITERIA" value={acceptance} onChange={setAcceptance}
               onBlur={() => commit('acceptance', acceptance, t.acceptance)}
@@ -325,6 +363,8 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
                 onBlur={() => commit('tech', tech, t.tech)}
                 placeholder="Approach, design notes, risks…" />
             )}
+
+            {techy && <CodeAnalysisPanel analysis={(analysisTask || t).code_analysis || {}} />}
 
             {/* attachments */}
             <div className="tkt-sec">
@@ -556,6 +596,67 @@ function RichSec({ eyebrow, value, onChange, onBlur, placeholder, action }) {
       <textarea className="tkt-desc" value={value} placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
     </div>
+  );
+}
+
+function CodeAnalysisPanel({ analysis }) {
+  const ca = analysis || {};
+  if (!ca.status && !(ca.log || []).length) return null;
+  const status = ca.status || 'analyzing';
+  const tone = status === 'done' ? 'ok' : status === 'failed' ? 'bad' : 'run';
+  const label = status === 'done' ? 'Ready' : status === 'failed' ? 'Needs attention' : 'Analyzing';
+  const log = Array.isArray(ca.log) ? ca.log : [];
+  const locs = Array.isArray(ca.located) ? ca.located : [];
+  const issues = Array.isArray(ca.grounded_issues) ? ca.grounded_issues : [];
+  const issueLabel = (v) => typeof v === 'string' ? v : (v?.issue || v?.title || v?.statement || 'Grounded issue');
+  return (
+    <section className={`tkt-sec tkt-analysis tkt-analysis--${tone}`} aria-live={status === 'analyzing' ? 'polite' : undefined}>
+      <div className="row between" style={{ alignItems: 'center', gap: 10 }}>
+        <div className="eyebrow">AI CODEBASE ANALYSIS</div>
+        <span className={`tkt-analysis__status tkt-analysis__status--${tone}`}>
+          <span className="dot" />{label}
+        </span>
+      </div>
+      <div className="tkt-analysis__meta">
+        {ca.repository ? <span className="mono">{ca.repository}</span> : <span>Approved repository</span>}
+        {ca.attempt > 1 ? <span>attempt {ca.attempt}</span> : null}
+      </div>
+      {ca.summary && <p className="tkt-analysis__summary">{ca.summary}</p>}
+      {ca.retry_note && <p className="tkt-analysis__waiting">{ca.retry_note}</p>}
+      {ca.error && <p className="tkt-analysis__error">{ca.error}</p>}
+      {issues.length > 0 && (
+        <div className="tkt-analysis__group">
+          <span className="tkt-analysis__label">Grounded focus</span>
+          <ul>{issues.slice(0, 6).map((issue, i) => <li key={i}>{issueLabel(issue)}</li>)}</ul>
+        </div>
+      )}
+      {locs.length > 0 && (
+        <div className="tkt-analysis__group">
+          <span className="tkt-analysis__label">Located code</span>
+          <div className="tkt-analysis__locations">
+            {locs.slice(0, 8).map((loc, i) => (
+              <div className="tkt-analysis__location" key={`${loc.file || 'location'}-${i}`}>
+                <code>{loc.file || 'repository reference'}{loc.line ? `:${loc.line}` : ''}</code>
+                <span>{loc.why || loc.symbol || 'Relevant implementation reference.'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {log.length > 0 && (
+        <div className="tkt-analysis__group tkt-analysis__logwrap">
+          <span className="tkt-analysis__label">Processing log</span>
+          <ol className="tkt-analysis__log">
+            {log.slice(-8).map((entry, i) => (
+              <li key={`${entry.at || 'event'}-${i}`}>
+                <span>{entry.message || entry.kind || 'Processing update'}</span>
+                {entry.at ? <time>{fmtDateTime(entry.at)}</time> : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </section>
   );
 }
 

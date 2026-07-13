@@ -15,7 +15,7 @@ function fmtDue(d) { const s = CAL_MON[d.getMonth()] + ' ' + d.getDate(); return
 function parseDue(label) { if (!label) return null; const t = Date.parse(/\d{4}/.test(label) ? label : label + ' ' + new Date().getFullYear()); return isNaN(t) ? null : new Date(t); }
 function sameDay(a, b) { return a && b && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
 
-function DatePickerPopover({ anchorRect, value, onPick, allowClear = true, close, zoom = 1 }) {
+function DatePickerPopover({ anchor, anchorRect, value, onPick, allowClear = true, close, zoom = 1 }) {
   const ref = useRef(null);
   const sel = parseDue(value);
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -25,11 +25,23 @@ function DatePickerPopover({ anchorRect, value, onPick, allowClear = true, close
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const { left, top } = positionAnchored(anchorRect, node, { z: zoom, gap: 4 });
-    node.style.left = left + 'px';
-    node.style.top = top + 'px';
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let frame = null;
+    const position = () => {
+      const rect = anchor?.getBoundingClientRect?.() || anchorRect;
+      if (!rect) return;
+      const { left, top } = positionAnchored(rect, node, { z: zoom, gap: 4 });
+      node.style.left = left + 'px'; node.style.top = top + 'px';
+    };
+    position();
+    const schedule = () => { if (frame) cancelAnimationFrame(frame); frame = requestAnimationFrame(position); };
+    window.addEventListener('resize', schedule); window.addEventListener('scroll', schedule, true);
+    window.visualViewport?.addEventListener('resize', schedule); window.visualViewport?.addEventListener('scroll', schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedule); window.removeEventListener('scroll', schedule, true);
+      window.visualViewport?.removeEventListener('resize', schedule); window.visualViewport?.removeEventListener('scroll', schedule);
+    };
+  }, [anchor, anchorRect, zoom]);
 
   const pick = (d) => { close && close(); onPick && onPick(fmtDue(d)); };
   const y = view.getFullYear(), mo = view.getMonth();
@@ -73,7 +85,7 @@ export function useDatePicker() {
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     const handle = pushOverlay(({ close }) => (
-      <DatePickerPopover anchorRect={rect} value={opts.value} onPick={opts.onPick} allowClear={opts.allowClear} close={close} zoom={density} />
+      <DatePickerPopover anchor={el} anchorRect={rect} value={opts.value} onPick={opts.onPick} allowClear={opts.allowClear} close={close} zoom={density} />
     ));
     _openDateHandle = handle;
     return handle;

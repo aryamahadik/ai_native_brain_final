@@ -2591,6 +2591,165 @@ aggregate count with the highest-failure cohort. A pre-trigger conflict or mecha
 post-check aligns the reader-facing confidence text with that cap; a high badge/prose label must
 never survive merely because outcome telemetry is dramatic.
 
+## 0aw. INITIATIVE ACTION-GROUNDING + ACT CODE RECEIPTS + LIFECYCLE (2026-07-13)
+
+**Solution confidence is not hypothesis confidence.** A hypothesis answers whether a cause is plausible; a
+solution answers whether a specific intervention is sufficiently evidenced to pursue. `server.py`
+`_attach_hyp_conf_to_solutions` therefore no longer inherits a fixed fraction of an aligned/anchored
+hypothesis score. Anchoring is strictly a navigation/selection action. A solution receives a confidence only
+when it has direct attached supporting evidence. The deterministic ` _solution_attachment_grounding` receipt
+uses the existing attachment relation plus its ML `worth_score` (band fallback only for legacy attachments),
+logarithmically bounded duplicate volume, unique source/anchor breadth, and an explicit counter-evidence
+penalty. The hypothesis score is a bounded 30% context term, never a floor; no direct evidence means an honest
+unscored candidate. The response includes `confidence_components` so Decide can explain supporting signals,
+source breadth, hypothesis context, and counters. A ruled-out hypothesis caps any linked intervention at low.
+
+**Technical Act tasks retain their codebase analysis.** `act/api_routes.py::_spawn_code_analysis` writes a
+bounded structured `code_analysis.log` receipt (`started → evidence → searching → located → complete`, including
+rate-limit waits) while it runs. It exposes phase/counts only, never raw code/tool traces. On success it stores
+the full structured outcome and deterministically upserts a marked, readable **AI codebase analysis** block into
+the task's description (repository, grounded focus, summary, file:line references); a later task-description
+edit preserves/replaces that generated block rather than silently deleting it. Task documents/API updates now
+persist overview, acceptance criteria, and technical details too. `TaskDrawer` polls an analyzing task directly
+and renders the live processing receipt plus located code in a dedicated section; the durable description is the
+cross-session record.
+
+**Portfolio lifecycle is separate from workflow stage.** `initiatives.stage` remains
+Identify → Validate → Decide → Act → Measure. `lifecycle_status` is the independent portfolio outcome state:
+`in_progress` until a Measure baseline is locked, then `tracking`, `shipped`, `rolled_back` (or `paused`).
+`initiatives.store._write_measure` writes Measure and lifecycle atomically, so lock/unlock/status/reading paths
+cannot cause a detail/table mismatch. Legacy rows derive safely from a locked Measure status. The initiatives
+table has a Mode column and the detail header has the same live mode; Measure's Tracking/Shipped/Rolled back
+controls update both. A child detail update republishes the fresh initiative to the parent list and reloads its
+lean row, avoiding stale table data after any lifecycle or Measure write.
+
+**Decision-chain math is deliberately four-dimensional.** A solution card and its detail now show (1) the
+aligned hypothesis confidence, (2) the solution↔hypothesis fit, (3) direct solution-evidence confidence, and
+(4) the whole-chain confidence. `confidence_components` distinguishes a user-selected `ledger_link` from a
+`semantic_fallback`: a ledger link establishes only that the intervention addresses that hypothesis; it is never
+treated as proof that the intervention will work. Semantic relatedness is an embedding comparison, disclosed
+separately and never causal evidence. The chain calculation is disclosed as direct-evidence contribution plus a
+bounded hypothesis-context contribution minus counter-evidence penalty. Until a solution has direct attached
+support, its direct and chain scores remain **unscored / awaiting direct evidence**; no `TOP CONFIDENCE` label
+may be rendered for an anchored candidate. This prevents the familiar 73%-hypothesis score from being
+misrepresented as the confidence of every proposed action while preserving the context needed for comparison.
+
+**Initiatives list is responsive without horizontal scrolling.** `LTableView` keeps the full eleven-column
+audit layout only on wide canvases (Category intentionally remains in the compact title context, not a dedicated
+desktop column). At laptop widths it retains the decision-critical title, phase, portfolio mode, signal volume,
+confidence and actions; Type/Category/Product move into a compact title-context line.
+On narrow split panes and phones each semantic table row becomes a complete, labelled card—every field remains
+available in place, including owner and updated time. This is CSS-only presentation adaptation: the same row
+data and click/action semantics are retained, and the list never relies on a hidden horizontal scrollbar.
+
+**Decision fit, phase automation, and task-calendar cleanup (2026-07-13).** A ledger-linked solution now always
+emits a numeric `hypothesis_solution_fit_pct`, even while the embedder is cold: it combines durable ledger
+provenance, cosine when available, and a bounded lexical target-overlap fallback. This is explicitly an
+**alignment** measure—whether the action addresses the hypothesis—not outcome confidence, so direct solution
+evidence and whole-chain confidence remain unscored until attached evidence exists. Workflow actions advance
+monotonically: anchor → Validate, make-current solution → Decide, and all closed/canceled Act tasks → Measure;
+later/retried events cannot pull an initiative backward. Shipped/Rolled back render the full five-segment phase
+bar as complete in detail, sidebar, and portfolio list. Closing/canceling a task now removes its task-owned
+calendar busy block; a Shipped/Rolled back portfolio decision and initiative deletion also purge any remaining
+mirrored task events before task rows are removed. Technical Act code analysis defaults to OpenRouter Nemotron 3 Ultra, with Laguna XS.2 then Laguna M.1
+as hard-error fallbacks; rate-limit retries remain wait-and-retry rather than changing the model mid-attempt.
+
+## 0ax. REPORTS — dedicated executive brief, separate from Investigation (2026-07-13)
+
+The Reports surface is a **separate presentation projection**, never a re-skin of the interactive Investigation
+workspace. `frontend/components/reports/ReportDocument.js` reads the same frozen ReportSpec but deliberately
+does not import `SectionBlock`, `CausalChain`, `TimelineBlock`, `EvidenceTable`, or `ChartBlock`. It constructs a
+finite research brief: cover, executive thesis, confidence receipt, KPI band, native purpose-built SVG/bar data
+views, a compact causal briefing, selected evidence timeline, source-coverage bars, decision record, and method
+limits. The raw KG/evidence explorer and its record-level controls remain exclusively in Investigation. The report
+reader is wide and responsive (`.rpt-detail` up to 1280px; document grid collapses without horizontal overflow).
+
+Downloads use the same principle. `reports/html_render.render_report_html` delegates to
+`reports/executive_template.py`, a print-specific, deterministic template with original cover art, data-derived
+charts, concise causal cards, timeline, source coverage, decision record, and disclosure/method note. It consumes
+only fields already present in the frozen ReportSpec/metadata; it does not invoke a model or invent a metric. This
+means on-platform and PDF reports have a consistent executive hierarchy while preserving exactly the underlying
+investigation evidence and provenance.
+
+## 0ay. POST-CREATION INITIATIVE SIGNAL BOUNDARY (2026-07-13)
+
+**Typed post-creation evidence, not a blanket freeze (supersedes the prior context-only rule).**
+`initiative_files` are created only after an initiative exists, so their ids form a durable provenance boundary.
+Every later chat, transcript, Page, or upload is classified once as `statement`, `solution`, or `yapping`, then
+receives a relatedness receipt. A grounded, classifier-confirmed **statement** may be tested only against its
+specific matched hypothesis: a cached stance judge returns `support`, `counter`, or `neutral`. Only support/counter
+write an idempotent `{signal_id, direction, source, at}` receipt into that hypothesis's `post_evidence_receipts`.
+The derived confidence adds a bounded +3-per-support/source-diversity adjustment (maximum +12) or a bounded
+-4-per-counter adjustment (maximum -18); a repeated opinion cannot compound either side. Neutral/context notes
+remain visible but have no causal effect.
+
+If a grounded causal statement has no matching existing hypothesis, the correlation model may propose exactly one
+new `origin="post_signal"` hypothesis only when the classifier itself is AI-confirmed and its confidence meets
+`POST_STATEMENT_NEW_HYP_CONFIDENCE` (default .72). It is visibly **Provisional**, capped below 50% until a PM
+anchors it; anchoring promotes it through the normal Identify → Validate decision. This permits genuine new causal
+information without turning a vague comment such as “there may be another reason” into a fabricated cause.
+
+**Actions are review-only; statements never become solution evidence.**
+`server.py::_post_creation_solution_reviews` admits only a related, classifier-confirmed `kind="solution"` record
+to the Decide review queue. It compares the normalized proposed action to existing investigation-born intervention
+cards—not to its reply parent, current solution, or nearest hypothesis. EmbeddingGemma plus DeBERTa
+non-contradiction handles clear matches; a bounded same-intervention jury resolves wording variants such as
+“revert” / “roll back” only in the close semantic border zone. The matched solution's durable `from_hyp_id` supplies
+the displayed hypothesis. The proposal is also projected into that hypothesis's **Post-initiative evidence →
+Proposed solutions** tab, so Hypotheses and Decide never disagree about what action is being considered. If no safe
+solution/hypothesis match exists, a related classified action creates a clearly labelled `origin="post_action"`
+**Provisional routing hypothesis**. It starts at zero causal evidence, is capped below 50%, and exists only to make
+the action reviewable from the right hypothesis; it is not a causal claim and cannot raise confidence. Near ties,
+novel remedies, cold-model cases, and contradictions remain unassigned in Decide rather than becoming duplicate
+solution cards. A PM must review it and make the solution current before turning it into an Act task. No
+action/proposal can inflate hypothesis, solution, or whole-chain confidence.
+
+**Post-creation decision completion + whole-initiative math (2026-07-13).** A matched proposal keeps its
+ingest-time solution/hypothesis alignment receipt and is rendered as a distinct **Proposed solution** card in
+the hypothesis's Post-initiative Evidence section; it is never visually or mathematically folded into supporting
+evidence. When a PM accepts it to create an Act task, `act_solution_task` stores an idempotent review receipt
+(`accepted`, task id/ref, timestamp) on that captured signal. Decide reloads and shows **Review completed · Task
+created**, rather than leaving the same item pending. The acceptance receipt is workflow provenance only.
+
+Hypothesis confidence can move only for receipt-carrying post statements after the existing relatedness, typed
+statement, target-hypothesis, and support/counter checks. The initiative confidence is derived from the frozen
+investigation base plus the existing bounded solution corroboration delta and a separately materialized,
+conservative weighted aggregation of those exact statement deltas (primary hypothesis 1.0; anchored 0.72;
+other hypotheses 0.55; total post-statement bound −18…+12). It stores the post-statement component separately
+for auditability, never compounds from the effective value, and never reads an action proposal into the formula.
+
+**There is no hidden automatic carry path.** `_decide_process_signal` persists classification only;
+`_integrate_solution_clusters_into_decide` is an explicit compatibility no-op; and every legacy caller is guarded.
+`_reconcile_post_creation_decide_artifacts` invokes
+`initiatives.store.purge_post_creation_solution_artifacts` to remove previously auto-created signal-born solution
+cards and file-backed attachments, clear stale file attach pointers, and preserve the underlying file, its
+correlation receipt, and any already-created Act task. The repair keys only on actual `initiative_files` ids—not
+text, embeddings, labels, or timestamps—so an investigation-snapshot attachment is never accidentally removed.
+`initiatives.store.attach_signal_to_solution` repeats the same file-id check as defense in depth, and the legacy
+move-signal route rejects a post-creation id rather than offering a second write path around it.
+The Decide UI has separate **Post-creation solution/task review** and **Attached signals** treatments; the review
+counter contains pending proposals only, never already accepted evidence.
+
+**The causal ledger is typed after creation.** `_persist_signal_correlation` records post-creation relatedness
+for Identify/Validate and calls the confidence ledger writer only for statement evidence that passes the exact
+support/counter gates above. It assigns actions a routing target only, either through a matched intervention's
+hypothesis or a zero-evidence provisional routing hypothesis. The compatibility repair removes legacy file-created
+hypotheses, untyped contributor bumps, stale causal pointers, and stale primary pointers strictly by file id while
+preserving new receipt-backed post-statement evidence and post-action routing receipts. It never removes the
+captured message or any investigation-snapshot evidence.
+
+**Post-creation Page ingestion (2026-07-13).** Tagging a Page to an initiative first flushes the editor's
+pending block save, then synchronously stores a Page-originated `initiative_file` with the source Page id/revision,
+relatedness receipt, and solution-vs-statement classification. The projection used for classification includes
+paragraphs, tables, inline databases, equations, bookmarks, and supported rich blocks; table/database-only pages
+are no longer reduced to a title. The API returns a per-initiative stored/classified receipt and never reports a
+zero-write request as a successful send. A Page attachment cannot widen source access: public Pages become
+workspace signals; private/restricted Pages become restricted signals for the original audience plus owner/tagger.
+The retired `_map_solution_clusters_to_hypotheses` bridge is an explicit review-only no-op, so a post-creation
+solution cluster cannot regain a false nearest-hypothesis link through a legacy read path. A bounded lazy
+backfill stamps `post_evidence_v` and routes legacy statements through the same typed policy once; it never
+reruns the investigation or discards a raw capture.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

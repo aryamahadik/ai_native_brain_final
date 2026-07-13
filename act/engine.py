@@ -170,10 +170,35 @@ def apply_transition(tid, to, *, actor=None, auto=False, workflow=None, force=Fa
     if not ok:
         return task, events
     store.persist_task(task)
+    # The calendar mirror is owned by the task lifecycle, not the calendar UI.  Closing/canceling a task
+    # therefore removes its busy block immediately, including automatic Verifying → Done transitions.
+    try:
+        from . import calendar_sync
+        mirrored = calendar_sync.mirror_task_event(task)
+        if (task.get("calendar_event_id") or "") != mirrored:
+            task["calendar_event_id"] = mirrored
+            store.persist_task(task)
+    except Exception:
+        pass  # calendar is deliberately fail-open; a task transition must remain durable
     if to in flows.wf_done_states(wf) or to == "canceled" or "canceled" in (task.get("cross_flags") or []):
         _ripple_up(task)
     recompute(task["initiative_id"])
+    _advance_initiative_to_measure_if_complete(task["initiative_id"])
     return store.get_task(tid), events
+
+
+def _advance_initiative_to_measure_if_complete(iid):
+    """Complete the Act → Measure hand-off only after every surviving task is closed.
+
+    This is checked after the child-to-parent ripple has settled, so a parent returning to Verifying keeps the
+    initiative in Act.  A canceled task counts as closed; an empty Act board does not invent a completion.
+    """
+    try:
+        tasks = store.list_tasks(iid)
+        if tasks and all(_is_closed(t) for t in tasks):
+            store.set_initiative_stage(iid, "measure")
+    except Exception:
+        pass
 
 
 def _ripple_up(task):

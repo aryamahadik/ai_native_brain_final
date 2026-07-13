@@ -21,7 +21,7 @@ export function presFor(id) {
 }
 export function personEmail(m) { return m.email || (m.name || 'user').toLowerCase().split(/\s+/).join('.') + '@acme.co'; }
 
-function PersonCardPopover({ anchorRect, member, close, zoom = 1, toast }) {
+function PersonCardPopover({ anchor, anchorRect, member, close, zoom = 1, toast }) {
   const ref = useRef(null);
   const m = member;
   const p = m.pres || presFor(m.id || m.name);
@@ -36,11 +36,23 @@ function PersonCardPopover({ anchorRect, member, close, zoom = 1, toast }) {
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const { left, top } = positionAnchored(anchorRect, node, { z: zoom, gap: 6 });
-    node.style.left = left + 'px';
-    node.style.top = top + 'px';
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let frame = null;
+    const position = () => {
+      const rect = anchor?.getBoundingClientRect?.() || anchorRect;
+      if (!rect) return;
+      const { left, top } = positionAnchored(rect, node, { z: zoom, gap: 6 });
+      node.style.left = left + 'px'; node.style.top = top + 'px';
+    };
+    position();
+    const schedule = () => { if (frame) cancelAnimationFrame(frame); frame = requestAnimationFrame(position); };
+    window.addEventListener('resize', schedule); window.addEventListener('scroll', schedule, true);
+    window.visualViewport?.addEventListener('resize', schedule); window.visualViewport?.addEventListener('scroll', schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedule); window.removeEventListener('scroll', schedule, true);
+      window.visualViewport?.removeEventListener('resize', schedule); window.visualViewport?.removeEventListener('scroll', schedule);
+    };
+  }, [anchor, anchorRect, zoom]);
 
   return (
     <>
@@ -78,7 +90,7 @@ export function usePersonCard() {
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     const handle = pushOverlay(({ close }) => (
-      <PersonCardPopover anchorRect={rect} member={member} close={close} zoom={density} toast={toast} />
+      <PersonCardPopover anchor={el} anchorRect={rect} member={member} close={close} zoom={density} toast={toast} />
     ));
     _openPersonHandle = handle;
     return handle;

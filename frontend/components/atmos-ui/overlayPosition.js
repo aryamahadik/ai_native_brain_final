@@ -8,16 +8,24 @@
 // Returns {left, top} in the overlay's own (unzoomed) px — assign to style.
 
 export function positionAnchored(anchorRect, node, { z = 1, gap = 4, flipLeft = true } = {}) {
+  const zoom = Number.isFinite(Number(z)) && Number(z) > 0 ? Number(z) : 1;
   const w = node.offsetWidth;
   const h = node.offsetHeight;
-  const vw = window.innerWidth / z;
-  const vh = window.innerHeight / z;
+  const vv = window.visualViewport;
+  const vw = (vv?.width || window.innerWidth) / zoom;
+  const vh = (vv?.height || window.innerHeight) / zoom;
+  const margin = 8;
 
-  let left = anchorRect.left / z;
-  let top = (anchorRect.bottom + gap) / z;
+  let left = anchorRect.left / zoom;
+  let top = (anchorRect.bottom + gap) / zoom;
 
-  if (flipLeft && left + w > vw - 8) left = Math.max(8, anchorRect.right / z - w);
-  if (top + h > vh - 8) top = Math.max(8, (anchorRect.top - gap) / z - h);
+  if (flipLeft && left + w > vw - margin) left = anchorRect.right / zoom - w;
+  if (top + h > vh - margin) top = anchorRect.top / zoom - gap - h;
+
+  // Always clamp BOTH directions after flipping. The old one-sided clamp let a large or zoomed menu
+  // escape far left/right, and menus taller than the available canvas could still be pushed below it.
+  left = Math.max(margin, Math.min(left, Math.max(margin, vw - w - margin)));
+  top = Math.max(margin, Math.min(top, Math.max(margin, vh - h - margin)));
 
   return { left, top };
 }

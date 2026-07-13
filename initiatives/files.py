@@ -172,6 +172,8 @@ def _shape(r, full=False):
         "visibility": r.get("visibility") or "workspace",
         "audience": r.get("audience") if isinstance(r.get("audience"), list) else [],
         "kind": r.get("kind") or "file",
+        "source_page_id": r.get("source_page_id") or "",
+        "source_page_rev": int(r.get("source_page_rev") or 0),
         # who attached this — set for live-chat initiative tags (the tagger); None for uploads / meeting transcripts
         "by": r.get("tagged_by") if isinstance(r.get("tagged_by"), dict) else None,
         # the GLM correlation verdict for this signal vs the initiative + its hypotheses (Validate → Evidence):
@@ -217,6 +219,11 @@ def create_file(initiative_id, payload, target=None):
         "visibility": payload.get("visibility") if payload.get("visibility") in ("workspace", "restricted") else "workspace",
         "audience": [str(x) for x in payload.get("audience")][:200] if isinstance(payload.get("audience"), list) else [],
         "kind": (payload.get("kind") or "file")[:24],   # file | transcript | chat
+        # Durable provenance for a Page-originated signal.  It supports an
+        # auditable source link and lets the write path distinguish a page snapshot
+        # from an uploaded file without relying on the visible name.
+        "source_page_id": (payload.get("source_page_id") or payload.get("page_id") or "")[:120],
+        "source_page_rev": int(payload.get("source_page_rev") or 0),
         # the tagger (live-chat initiative tag): {id,name,email,initials}. Stored as `tagged_by` (NOT `by`,
         # which is a SQL reserved word that misparses in a column projection). None for uploads/transcripts.
         "tagged_by": (payload.get("by") or payload.get("tagged_by")) if isinstance(payload.get("by") or payload.get("tagged_by"), dict) else None,
@@ -262,7 +269,7 @@ def _register_in_storage(doc, target):
 # initiative-detail load; the full page bytes are fetched on demand via get_file.
 _LIST_COLS = ("id, initiative_id, name, ext, mime, engine, size_bytes, chars, block_count, excerpt, "
               "freshness, applied, visibility, audience, kind, tagged_by, correlation, marked_evidence, "
-              "solution_meta, created_at")
+              "solution_meta, source_page_id, source_page_rev, created_at")
 
 
 def list_files(initiative_id, target=None):
@@ -392,6 +399,8 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
             "relation_score": cor.get("score") if isinstance(cor.get("score"), (int, float)) else None,
             "why": (cor.get("why") or "")[:300],
             "hypothesis_impact": (cor.get("hypothesis_impact") or "")[:160],
+            "post_evidence": cor.get("post_evidence") if isinstance(cor.get("post_evidence"), dict) else {},
+            "evidence_direction": cor.get("evidence_direction") or "",
             "fits_hypothesis": cor.get("fits_hypothesis") or None,
             "target_hid": cor.get("target_hid") or None,         # precomputed at ingest (no read-time enrichment)
             "target_label": cor.get("target_label") or None,
@@ -403,7 +412,17 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
             # not yet classified (shows "scoring…"); else is_solution + the kind (solution/statement/yapping/dupe).
             "is_solution": bool(sm.get("is_solution")),
             "solution_kind": (sm.get("kind") or "") if sm.get("applied") else "",
+            # The normalized intervention is deliberately separate from the chat
+            # title.  Decide uses it to match a later proposal against an existing
+            # investigation-born solution; thread/reply wording must never choose
+            # that target.
+            "solution_statement": (sm.get("statement") or "")[:600] if sm.get("applied") else "",
             "solution_done": bool(sm.get("applied")),
+            # An accepted post-creation proposal keeps an explicit review receipt on
+            # the originating signal.  This lets Decide show "task created" after a
+            # reload instead of presenting the same proposal as perpetually pending.
+            # It is workflow state only — never evidence or a confidence input.
+            "solution_review": sm.get("review") if isinstance(sm.get("review"), dict) else {},
             # how many identical signals are folded into this one (1 = unique; >1 = N duplicates raised the count)
             "dupe_count": max(1, int(sm.get("count") or 1)),
         }

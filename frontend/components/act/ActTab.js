@@ -149,7 +149,10 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
   const sel = open ? tasks.find((t) => t.id === open) : null;
 
-  if (!cock.started) return <Launcher iid={iid} cock={cock} onStarted={load} canEdit={canEdit} />;
+  if (!cock.started) return <Launcher iid={iid} cock={cock} onStarted={async () => {
+    await load();
+    try { const it = await updateInitiative(iid, {}); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* best effort */ }
+  }} canEdit={canEdit} />;
   if (tasks.length === 0) {
     return (
       <div className="card card--pad">
@@ -169,7 +172,16 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     } catch (e) { toast(e.message); }
   };
   const transition = async (tid, to) => {
-    try { const r = await api.transitionTask(tid, to); if (!r.ok) toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'Move not allowed'); load(); }
+    try {
+      const r = await api.transitionTask(tid, to);
+      if (!r.ok) toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'Move not allowed');
+      else {
+        // A final closed task can advance Act → Measure on the server. Refresh the shared initiative
+        // immediately so the header/sidebar/table phase bars do not wait for a navigation round-trip.
+        try { const it = await updateInitiative(iid, {}); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* best effort */ }
+      }
+      load();
+    }
     catch (e) { toast(e.message); }
   };
   // "New task" / "New bug" open the reference CreateTaskModal (Task/Bug picker + full form).
@@ -219,7 +231,12 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} canEdit={canEdit}
       workflow={taskWorkflow(sel, wfBy, workflows)} onClose={() => setOpen(null)}
       onOpen={(id) => setOpen(id)}
-      onChanged={(closed) => { if (closed) setOpen(null); load(); }} />
+      onChanged={(closed) => {
+        if (closed) setOpen(null);
+        load();
+        // Drawer transitions may be the final task too; keep phase state in the initiative shell live.
+        void updateInitiative(iid, {}).then((it) => onInitiativeUpdated && onInitiativeUpdated(it)).catch(() => {});
+      }} />
   );
 
   return (

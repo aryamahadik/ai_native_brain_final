@@ -356,13 +356,13 @@
 .atmos-ui .menu{
   position:fixed; z-index:var(--z-drop); min-width:180px; background:var(--over);
   border:1px solid var(--hairline); border-radius:0; box-shadow:var(--shadow-pop); padding:5px;
-  opacity:0; transform:translateY(-4px); animation:au-menu-in var(--d1) var(--ease) forwards;
+  opacity:0; transform:translateY(-4px); animation:au-menu-in var(--d1) var(--ease) forwards; overflow-y:auto;
 }
 @keyframes au-menu-in{to{opacity:1; transform:translateY(0);}}
 .atmos-ui .menu__item{display:flex; align-items:center; gap:9px; padding:7px 9px; border-radius:var(--r-sm); font-size:var(--t-sm); color:var(--text); cursor:pointer;}
 .atmos-ui .menu__item:hover{background:var(--hover);}
-.atmos-ui .menu__item svg{width:14px; height:14px; color:var(--text-3);}
-.atmos-ui .menu__item--danger{color:var(--danger);} .atmos-ui .menu__item--danger svg{color:var(--danger);}
+.atmos-ui .menu__item > svg{width:14px; height:14px; color:var(--text-3);}
+.atmos-ui .menu__item--danger{color:var(--danger);} .atmos-ui .menu__item--danger > svg{color:var(--danger);}
 .atmos-ui .menu__sep{height:1px; background:var(--hairline); margin:5px 0;}
 .atmos-ui .menu--search{ padding:0; min-width:236px; }
 .atmos-ui .menu__search{ display:flex; align-items:center; gap:7px; padding:9px 11px; border-bottom:1px solid var(--hairline); color:var(--text-3); }
@@ -371,11 +371,15 @@
 .atmos-ui .menu__item-t{ flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .atmos-ui .menu__item-sub{ font-family:var(--mono); font-size:9px; color:var(--text-3); flex:none; }
 .atmos-ui .menu__item .avatar{ flex:none; }
+/* DiceBear avatars render an SVG inside a clipping span. Keep that SVG at the avatar's own dimensions;
+   the generic menu icon selector must never shrink it into a half-visible glyph. */
+.atmos-ui .menu__item [role="img"]{ flex:none; width:20px !important; height:20px !important; overflow:hidden; border-radius:50% !important; }
+.atmos-ui .menu__item [role="img"] svg{ display:block; width:100% !important; height:100% !important; color:initial; }
 .atmos-ui .menu__item .brandlogo{ flex:none; }
 .atmos-ui .menu__dot{ width:8px; height:8px; border-radius:50%; flex:none; box-shadow:0 0 0 2px var(--over); }
 .atmos-ui .menu__item--on{ color:var(--text-strong); font-weight:500; }
 .atmos-ui .menu__item-ck{ display:flex; flex:none; }
-.atmos-ui .menu__item-ck svg{ color:var(--accent); }
+.atmos-ui .menu__item-ck svg{ width:14px; height:14px; color:var(--accent); }
 /* ticket-assignment match score column (people ranked best-match first) */
 .atmos-ui .menu--scored{ min-width:288px; }
 .atmos-ui .menu__item-score{ display:flex; align-items:center; gap:7px; flex:none; }
@@ -3198,4 +3202,3 @@
 .atmos-ui .wfc-port--out:hover{ transform:translateY(-50%) scale(1.3); }
 .atmos-ui .wfc-add{ position:absolute; top:9px; right:9px; z-index:4; display:inline-flex; align-items:center; gap:4px; height:26px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-pill); background:var(--over); color:var(--text-2); font:inherit; font-size:11px; cursor:pointer; box-shadow:var(--shadow-sm); }
 .atmos-ui .wfc-add:hover{ color:var(--text-strong); border-color:var(--frame); }
-

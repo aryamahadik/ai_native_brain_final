@@ -1,17 +1,9 @@
-"""html_render.py — a stored report (ReportSpec) → a premium, McKinsey-grade print HTML document.
+"""Compatibility entry point for stored ReportSpec → print-ready executive HTML.
 
-The PDF's source markup, modeled on a top-tier consulting/banking research report:
-  • a full-bleed COVER with generative initiative-themed artwork + a serif title,
-  • a THESIS page (the AI executive summary as a large serif statement),
-  • a CONTENTS page with per-chapter art thumbnails,
-  • full-bleed CHAPTER OPENERS (art + a big serif chapter title) grouping the sections,
-  • editorial SECTION pages: numbered, serif leads, stat callouts, charts, sidebars,
-  • disclosures + a running footer.
-
-The artwork (reports/artwork.py) is GENERATED + seeded per initiative+version, so every
-report looks visually distinct and premium. Pure Python (runs in the PDF subprocess).
-
-Entry point: `render_report_html(report, logo_data_uri=None) -> str`.
+`render_report_html` delegates to :mod:`reports.executive_template`, the dedicated
+report projection shared with the Reports product direction.  The older section
+helpers remain below only to keep historical utility imports safe; they are not the
+active download layout.  Pure Python, no network or model calls.
 """
 
 import html
@@ -19,6 +11,7 @@ import re
 
 from . import charts_svg
 from . import artwork
+from .executive_template import render_executive_report_html
 
 
 def esc(v):
@@ -438,76 +431,13 @@ def _chapter_opener(ch, idx, theme):
 
 
 def render_report_html(report, logo_data_uri=None):
-    report = report or {}
-    meta = report.get("meta") if isinstance(report.get("meta"), dict) else {}
-    spec = report.get("spec") if isinstance(report.get("spec"), dict) else {}
-    sections = [s for s in (spec.get("sections") or []) if isinstance(s, dict)]
+    """Compatibility entry point used by the PDF renderer.
 
-    # theme (palette + motifs + layout) seeded per initiative+version
-    seed = artwork.seed_for(meta.get("initiative_id"), meta.get("version"))
-    theme = artwork.choose_theme(seed, category=meta.get("category"), data=None)
-    pal = theme["pal"]
-    charts_svg.set_accent(pal["accent"])   # theme the PDF charts to the report palette
-
-    # art data hints (so the artwork "relates" to the initiative)
-    cov = spec.get("coverage") or {}
-    bars = []
-    for s in sections:
-        if s.get("id") == "source-mix":
-            for blk in s.get("blocks") or []:
-                series = ((blk.get("chart") or {}).get("data") or {}).get("series") or []
-                bars = [x.get("value") for x in series if isinstance(x, dict) and isinstance(x.get("value"), (int, float))]
-    meta["_art_data"] = {"signals": meta.get("signals") or 0,
-                         "integrations": len(cov.get("contributed") or []),
-                         "bars": bars}
-
-    # the exec summary text (for the thesis page)
-    exec_text = ""
-    for s in sections:
-        if s.get("id") == "exec-summary":
-            for blk in s.get("blocks") or []:
-                if blk.get("text"):
-                    exec_text = blk["text"]
-                    break
-
-    chapters = _group_chapters(sections)
-
-    # ── assemble the document ──
-    pieces = [_cover(meta, theme, logo_data_uri)]
-    if exec_text:
-        pieces.append(_thesis(meta, theme, exec_text))
-    pieces.append(_contents(chapters, theme))
-
-    n = 1
-    for ci, ch in enumerate(chapters, 1):
-        # a chapter is worth an opener when it holds ≥1 renderable section
-        rendered = []
-        for s in ch["sections"]:
-            html_sec = _render_section(s, n, sidebar=(s.get("id") in _SIDEBAR_IDS))
-            if html_sec:
-                rendered.append(html_sec)
-                n += 1
-        if not rendered:
-            continue
-        pieces.append(_chapter_opener(ch, ci, theme))
-        pieces.append(f'<div class="rpt-sheet rpt-chapter-body"><div class="rpt-flow">{"".join(rendered)}</div></div>')
-
-    # disclosures footer page furniture (in-flow)
-    disc = (
-        f'<div class="rpt-disclosure">'
-        f'<div class="rpt-disc-rule" style="background:{pal["accent"]}"></div>'
-        f'<div class="rpt-disc-body"><b>Atmosphor · Company Brain.</b> This report was assembled from the '
-        f'workspace\'s connected data and the investigation that generated initiative '
-        f'{esc(meta.get("human_id") or "")}. Every figure traces to a grounded source; causal statements '
-        f'are evidence-backed hypotheses, not asserted facts. Confidential — internal use only. '
-        f'Generated {esc((meta.get("regenerated_at") or meta.get("generated_at") or "")[:10])}'
-        f'{" · v" + str(meta.get("version")) if meta.get("version") else ""}.</div></div>'
-    )
-    pieces.append(disc)
-
-    css = _CSS.replace("__ACC__", pal["accent"]).replace("__ACC_SOFT__", artwork._rgba(pal["accent"], 0.10))
-    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head>'
-            f'<body>{"".join(pieces)}</body></html>')
+    The legacy section/chapter renderer remains below for historical migrations, but
+    every new download uses the dedicated executive template so it cannot reproduce
+    Investigation's raw graph or accordion layout.
+    """
+    return render_executive_report_html(report, logo_data_uri=logo_data_uri)
 
 
 _CSS = r"""

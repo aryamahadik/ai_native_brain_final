@@ -2331,30 +2331,67 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
             print("route chat tag failed:", e)
 
 
+def _initiative_file_visibility_from_page(page, author=None):
+    """Translate a Page ACL into the narrower initiative-file ACL.
+
+    A private or restricted page is still useful as a signal, but attaching it to an
+    initiative must never widen its readership.  Initiative files only have
+    ``workspace`` and ``restricted`` visibility, so public Pages become workspace
+    signals and every non-public Page remains restricted to its original audience
+    plus its owner/tagger.  This is deliberately computed at the write boundary,
+    where both the source Page and the destination initiative are known.
+    """
+    page = page if isinstance(page, dict) else {}
+    author = author if isinstance(author, dict) else {}
+    visibility = str(page.get("visibility") or "private").lower()
+    if visibility == "public":
+        return "workspace", []
+    owner = page.get("owner") if isinstance(page.get("owner"), dict) else {}
+    audience = {
+        str(uid) for uid in (page.get("audience") or []) if str(uid or "").strip()
+    }
+    for identity in (owner, author):
+        uid = identity.get("id") or identity.get("user_id")
+        if uid:
+            audience.add(str(uid))
+    # A page with a malformed legacy private ACL must fail closed, rather than
+    # silently becoming workspace-visible through an initiative attachment.
+    return "restricted", sorted(audience)
+
+
 def _route_page_to_initiatives(page, iids, author, db, workspace_id=None):
-    """A PAGE (from the Pages section) tagged to one or more initiatives → for EACH initiative the WHOLE page
-    flows as an initiative SIGNAL through the SAME pipeline as a live-chat tag: judge relevance (correlate),
-    classify (solution/statement/noise), store as a 'page' initiative_file, and route into hypotheses + Decide +
-    the validate graph. Best-effort; NEVER raises. Runs on a daemon thread — the page dict (already read in the
-    request, where the user/db contextvars were set) + db + workspace_id are passed explicitly."""
+    """Store and classify a tagged Page for every selected initiative.
+
+    This is a synchronous, receipt-carrying write path.  A page signal receives the
+    normal relatedness + solution/statement classification: a grounded causal
+    statement may enter the typed hypothesis receipt ledger, while an action is
+    review-only and cannot create a solution.  The caller receives a result per
+    initiative so a storage failure can never be presented as a successful "sent" action.
+    """
     iids = [i for i in dict.fromkeys(iids or []) if i][:8]
     if not iids or not isinstance(page, dict):
-        return
+        return {"created": 0, "requested": len(iids), "results": []}
     pid = page.get("id") or ""
     blocks = page.get("blocks") if isinstance(page.get("blocks"), list) else []
     text = (_blocks_text(blocks, cap=6000) or "").strip()
     title = (page.get("title") or "Untitled page").strip()[:120]
     if not text and not title:
-        return
+        return {"created": 0, "requested": len(iids), "results": []}
     body = (f"{title}\n\n{text}").strip()[:8000]              # the page content the AI judges + classifies
     author = author if isinstance(author, dict) else {}
     who = (author.get("name") or "Teammate").strip()[:80]
     label = (re.sub(r"\s+", " ", title).strip())[:60] or "Page"
     created = 0
+    results = []
+    file_visibility, file_audience = _initiative_file_visibility_from_page(page, author)
     for iid in iids:
+        result = {"initiative_id": str(iid), "ok": False, "stored": False,
+                  "classified": False, "error": ""}
         try:
             it = initiatives.get_initiative(iid, target=db, detail=True)
             if not it:
+                result["error"] = "initiative_not_found"
+                results.append(result)
                 continue
             # auto-update stays OFF by default (same as the chat tag) — a new signal flows ONLY into correlation/Decide.
             freshness = {"relevant": True, "fresh": True, "reason": "", "summary": ""}
@@ -2365,7 +2402,17 @@ def _route_page_to_initiatives(page, iids, author, db, workspace_id=None):
                              "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
             # PRE-SCORE: correlate + classify BEFORE create_file so the page lands in its CORRECT bucket
             # (related/unrelated) WITH its solution label immediately — never a "scoring…" state.
-            verdict = _correlate_signal_to_initiative(it, body, source="page", fid="", db=db, freshness=freshness)
+            # Capture must be durable even when an optional model is temporarily
+            # unavailable.  Store a retryable pending receipt first; the normal
+            # post-create path below will retry scoring without losing the page.
+            verdict_ready = True
+            try:
+                verdict = _correlate_signal_to_initiative(it, body, source="page", fid="", db=db, freshness=freshness)
+            except Exception as e:                                # noqa: BLE001
+                print("page tag pre-correlation deferred:", e)
+                verdict_ready = False
+                verdict = {"applied": False, "correlation_state": "pending_retry",
+                           "causal_ledger_excluded": True}
             sol_meta = _decide_classify_for_create(it, iid, body, db, source="page")
             file_rec = None
             try:
@@ -2375,21 +2422,34 @@ def _route_page_to_initiatives(page, iids, author, db, workspace_id=None):
                     "chars": len(body), "size_bytes": len(body.encode("utf-8")),
                     "excerpt": initiatives.files.blocks_excerpt(blocks) or text[:200],
                     "freshness": freshness, "applied": applied,
-                    "visibility": page.get("visibility") or "workspace", "by": author or None,
-                    "page_id": pid,                                 # back-reference to the source page
+                    "visibility": file_visibility, "audience": file_audience, "by": author or None,
+                    "source_page_id": pid, "source_page_rev": page.get("rev"),
                     "correlation": verdict, "solution_meta": sol_meta,   # scored + classified at create
                 }, target=db)
             except Exception as e:                            # noqa: BLE001
                 print("page tag initiative file failed:", e)
-            if file_rec and (file_rec or {}).get("id"):
-                created += 1
+                result["error"] = "signal_storage_failed"
+            fid = (file_rec or {}).get("id")
+            if not fid:
+                results.append(result)
+                continue
+            created += 1
+            result.update({"ok": True, "stored": True, "signal_id": str(fid)})
             try:
-                fid = (file_rec or {}).get("id")
-                if fid:
-                    _persist_signal_correlation(it, iid, fid, body, "page", freshness, db, label=label,
-                                                verdict=verdict, skip_if_applied=False)
+                _persist_signal_correlation(it, iid, fid, body, "page", freshness, db, label=label,
+                                            restricted=(file_visibility == "restricted"), audience=file_audience,
+                                            verdict=verdict if verdict_ready else None, skip_if_applied=False)
+                # Read the durable record back; do not report a classifier success
+                # just because an in-memory helper returned without throwing.
+                stored = initiatives.files.get_file(iid, fid, target=db) or {}
+                corr = stored.get("correlation") if isinstance(stored.get("correlation"), dict) else {}
+                meta = stored.get("solution_meta") if isinstance(stored.get("solution_meta"), dict) else {}
+                result["classified"] = bool(corr.get("applied") and meta.get("applied"))
+                if not result["classified"]:
+                    result["classification_state"] = "pending_retry"
             except Exception as e:                            # noqa: BLE001
                 print("page tag correlate failed:", e)
+                result["classification_state"] = "pending_retry"
             try:
                 activity.record_for(db, "initiative.page_signal",
                                     title=f"Page signal added — {it.get('name') or ''}",
@@ -2400,9 +2460,12 @@ def _route_page_to_initiatives(page, iids, author, db, workspace_id=None):
                                     meta={"relevant": bool(freshness["relevant"]), "page_id": pid})
             except Exception as e:                            # noqa: BLE001
                 print("page tag activity failed:", e)
+            results.append(result)
         except Exception as e:                                # noqa: BLE001
             print("route page tag failed:", e)
-    return created
+            result["error"] = "signal_processing_failed"
+            results.append(result)
+    return {"created": created, "requested": len(iids), "results": results}
 
 
 # Register the chat-tag router with livechat NOW that _route_chat_tag_to_initiatives is defined (the
@@ -2897,10 +2960,24 @@ def get_initiative_ep(iid: str):
     # labels were just persisted above by _maybe_label_signals) and MATERIALIZE it change-only so the
     # lean list can show the SAME number cheaply — never re-running this heavy math per row. The persist
     # does NOT bump updated_at (would reorder the list / un-stale the row).
-    _cbase, _ceff, _cboost = _apply_effective_confidence(it)
+    # This detail route uses the full, receipt-carrying hypothesis cards so the
+    # portfolio number can include only grounded post-statement evidence.  Action
+    # proposals are absent from this calculation by construction.
     try:
-        if _si(it.get("confidence_pct_effective")) != _ceff:   # persist only when the number actually changed
-            initiatives.set_effective_confidence(it.get("id"), _cbase, _ceff, _cboost)
+        _ov, _th = _hyp_overall(it)
+        _cards, _fresh, _polish = _current_hypothesis_cards(it, _ov, _th)
+        _enrich_hypothesis_statement_evidence(_cards, iid)
+    except Exception:
+        _cards = None
+    _cbase, _ceff, _cboost, _cpost = _apply_effective_confidence(it, _cards)
+    try:
+        if (_si(it.get("confidence_pct_effective")) != _ceff
+                or _si(it.get("confidence_post_evidence_adjustment")) != _cpost):
+            # Persist when either the displayed value or its receipt-backed
+            # explanation changes.  This prevents a stale "why" on a coincidentally
+            # unchanged rounded percentage.
+            initiatives.set_effective_confidence(it.get("id"), _cbase, _ceff, _cboost,
+                                                  post_evidence_adjustment=_cpost)
             it["confidence_pct_effective"] = _ceff
     except Exception as _me:                     # noqa: BLE001
         print("materialize effective confidence failed:", _me)
@@ -4344,7 +4421,7 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
 # per-hypothesis confidence — EVERY card is anchored to the investigation's measured verdict confidence and
 # scaled by each hypothesis's relative strength, so the leading hypothesis is always highest and none reads
 # higher than the verdict. Built + cached on first view (the AI touch runs once); anchoring persists. Pure read.
-_HYP_BUILD_VERSION = 2   # bump when the build/confidence model changes → stale caches rebuild, not serve old numbers
+_HYP_BUILD_VERSION = 4   # v4 also projects post-creation action proposals onto their routing hypothesis
 _REF_RX = re.compile(r"^[FE]\d+$", re.I)
 
 
@@ -4717,13 +4794,11 @@ def _classify_statement_stance(statement_text, hyp_statement):
     was created) support or counter ONE SPECIFIC hypothesis it was already aligned to — the alignment itself
     is the existing deterministic-cosine target_hid from _correlate_signal_to_initiative, this only judges
     DIRECTION. Content-hash cached on the (statement, hypothesis) pair so the same pair always gets the same
-    verdict. Fallback-safe: an unreachable/unparseable model defaults to 'support' (never silently drops
-    evidence — mirrors _decide_classify's fallback-model discipline, just without a second model tier since
-    a mis-classified direction is low-stakes display-only, unlike the solution/statement split)."""
+    verdict. A failed/unclear judgement is neutral: it remains visible context but never inflates confidence."""
     t = (statement_text or "").strip()
     h = (hyp_statement or "").strip()
     if not t or not h:
-        return "support"
+        return "neutral"
     import hashlib
     _ck = hashlib.sha1((f"v1||{' '.join(t.lower().split())[:2000]}||{' '.join(h.lower().split())[:600]}").encode("utf-8")).hexdigest()
     _cdir = os.path.expanduser("~/.cache/atmos_kg")
@@ -4733,17 +4808,18 @@ def _classify_statement_stance(statement_text, hyp_statement):
             if os.path.exists(_cpath):
                 with open(_cpath, "r", encoding="utf-8") as _fh:
                     _hit = json.load(_fh)
-                if isinstance(_hit, dict) and _hit.get("stance") in ("support", "counter"):
+                if isinstance(_hit, dict) and _hit.get("stance") in ("support", "counter", "neutral"):
                     return _hit["stance"]
         except Exception:                                            # noqa: BLE001
             pass
     sys = ("You judge ONE captured statement (a chat note, meeting excerpt, or tagged page) against ONE "
            "specific hypothesis it has already been matched to. Does the statement SUPPORT the hypothesis "
            "(consistent with / corroborates it being the cause) or COUNTER it (contradicts it, or points to "
-           "a different cause)? Return ONLY JSON: {\"stance\":\"support|counter\"}.")
+           "a different cause), or is it contextual/unclear? Return ONLY JSON: "
+           "{\"stance\":\"support|counter|neutral\"}.")
     user = f"HYPOTHESIS:\n{h[:400]}\n\nSTATEMENT:\n{t[:800]}"
     msgs = [{"role": "system", "content": sys}, {"role": "user", "content": user}]
-    stance = "support"
+    stance = "neutral"
     for _model in [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL]:
         if not _model:
             continue
@@ -4751,7 +4827,7 @@ def _classify_statement_stance(statement_text, hyp_statement):
             out = _nvidia_complete(msgs, max_tokens=2000, model=_model, reasoning_effort="low", seed=7)
             obj = _parse_json_obj(out) or {}
             s = str(obj.get("stance") or "").lower()
-            if s in ("support", "counter"):
+            if s in ("support", "counter", "neutral"):
                 stance = s
                 break
         except Exception as e:                                        # noqa: BLE001
@@ -4768,14 +4844,12 @@ def _classify_statement_stance(statement_text, hyp_statement):
 
 
 def _enrich_hypothesis_statement_evidence(cards, iid):
-    """POST-initiative evidence: RELATED captured signals classified as STATEMENTS (not solutions — those
-    stay on the separate Live-Correlations/Decide path, untouched), each already aligned to a hypothesis at
-    ingest (correlation.target_hid, deterministic cosine — see _correlate_signal_to_initiative) and — HERE,
-    read-time, cached — AI-judged as SUPPORTING or COUNTER to that specific hypothesis (_classify_statement_
-    stance). Purely additive display data (c['post_evidence_for'/'against']): does NOT touch the hypothesis
-    confidence ledger (bump_hypothesis_evidence) or evidence_for/against counts, which stay driven by the
-    investigation + the existing solution-signal correlation path — same 'never invents, only enriches'
-    discipline as _enrich_hypothesis_investigation_evidence."""
+    """Project typed post-creation records onto each hypothesis card.
+
+    Grounded statements are shown as support/counter evidence. Solution/task
+    proposals are shown separately as proposed interventions against their routing
+    hypothesis; they are deliberately not counted as support/counter evidence.
+    """
     try:
         clusters = initiatives.files.signal_clusters(iid, viewer_id=_my_id())
     except Exception as e:                                            # noqa: BLE001
@@ -4783,14 +4857,18 @@ def _enrich_hypothesis_statement_evidence(cards, iid):
         clusters = []
     related = next((c for c in clusters if c.get("related")), None)
     sigs = (related or {}).get("signals") or (related or {}).get("sample") or []
-    by_hid = {}
+    by_hid, proposals_by_hid = {}, {}
     for s in sigs:
-        if s.get("solution_kind") != "statement":
-            continue
         hid = s.get("target_hid")
         if not hid:
             continue
-        by_hid.setdefault(hid, []).append(s)
+        stored = s.get("post_evidence") if isinstance(s.get("post_evidence"), dict) else {}
+        if (s.get("solution_kind") == "solution"
+                and stored.get("role") == "solution_proposal"
+                and stored.get("status") in ("linked_solution_proposal", "new_provisional_action_hypothesis")):
+            proposals_by_hid.setdefault(hid, []).append(s)
+        elif s.get("solution_kind") == "statement":
+            by_hid.setdefault(hid, []).append(s)
     for c in cards or []:
         if not isinstance(c, dict):
             continue
@@ -4798,12 +4876,18 @@ def _enrich_hypothesis_statement_evidence(cards, iid):
         support, counter = [], []
         for s in items:
             text = s.get("summary") or s.get("why") or s.get("label") or ""
-            stance = _classify_statement_stance(text, c.get("statement") or "")
-            (counter if stance == "counter" else support).append(s)
+            stored = s.get("post_evidence") if isinstance(s.get("post_evidence"), dict) else {}
+            stance = stored.get("direction") if stored.get("status") == "linked" else _classify_statement_stance(text, c.get("statement") or "")
+            if stance == "counter":
+                counter.append(s)
+            elif stance == "support":
+                support.append(s)
         c["post_evidence_for"] = support
         c["post_evidence_against"] = counter
         c["post_evidence_for_n"] = len(support)
         c["post_evidence_against_n"] = len(counter)
+        c["post_solution_proposals"] = proposals_by_hid.get(c.get("id")) or []
+        c["post_solution_proposals_n"] = len(c["post_solution_proposals"])
 
 
 def _normalize_raw_hyps(raw, cap=8):
@@ -4865,8 +4949,10 @@ def _normalize_raw_hyps(raw, cap=8):
             "evidence_against": ea_refs,
             # provenance: 'investigation' (the R8 ledger) vs 'signal' (added by a chat/transcript signal in
             # Validate → Evidence); signal_count = how many signals have backed it (drives the UI badge).
-            "origin": (h.get("origin") if h.get("origin") in ("investigation", "signal") else "investigation"),
+            "origin": (h.get("origin") if h.get("origin") in ("investigation", "signal", "post_signal", "post_action") else "investigation"),
             "signal_count": (len(h.get("contributors")) if isinstance(h.get("contributors"), list) else 0),
+            "provisional": bool(h.get("provisional")),
+            "post_evidence_receipts": h.get("post_evidence_receipts") if isinstance(h.get("post_evidence_receipts"), list) else [],
         })
         if len(out) >= cap:
             break
@@ -4988,17 +5074,31 @@ def _build_initiative_hypotheses(norm, overall_pct, threshold, ctx, primary_id="
         ef, ea = h["evidence_for_n"], h["evidence_against_n"]   # totals incl. live-signal bumps → confidence math
         is_primary = (hid == primary_id) if primary_id else (i == 0)   # the investigation's chosen root cause
         r = 1.0 if is_primary else _hyp_rel_strength(assess, ef, ea)
-        pct = max(6, min(ov, int(round(ov * r))))   # ≤ the verdict; primary (r=1) == the verdict
+        base_pct = max(6, min(ov, int(round(ov * r))))
+        receipts = h.get("post_evidence_receipts") if isinstance(h.get("post_evidence_receipts"), list) else []
+        support = [x for x in receipts if isinstance(x, dict) and x.get("direction") != "against"]
+        counter = [x for x in receipts if isinstance(x, dict) and x.get("direction") == "against"]
+        diversity = len({str(x.get("source") or "") for x in support if x.get("source")})
+        # Only receipt-carrying, de-duplicated statements affect this adjustment.
+        # A repeated opinion cannot run confidence upward; counter evidence has a
+        # larger per-record penalty and both sides are bounded.
+        boost = min(12, 3 * len(support) + min(3, diversity))
+        penalty = min(18, 4 * len(counter))
+        pct = max(6, min(INITIATIVE_CONF_CEIL, base_pct + boost - penalty))
         if assess == "ruled_out":
             pct = min(pct, max(6, int(round(ov * 0.3))))
+        if h.get("provisional"):
+            pct = min(pct, 49)
         band = "high" if pct >= hi else "medium" if pct >= 50 else "low"
-        status = ("Ruled out" if assess == "ruled_out" else
+        status = ("Ruled out" if assess == "ruled_out" else "Provisional" if h.get("provisional") else
                   "Leading" if (is_primary or assess == "likely") else "Plausible")
         cards.append({
             "id": hid, "statement": polished.get(hid) or h["statement"], "statement_raw": h["statement"],
             "assessment": assess, "rationale": h["rationale"], "evidence_count": inv_ef, "counter_count": inv_ea,
             "confidence_pct": pct, "band": band, "status": status, "primary": is_primary, "anchored": False,
             "origin": h.get("origin", "investigation"), "signal_count": h.get("signal_count", 0),
+            "provisional": bool(h.get("provisional")), "post_evidence_for_n": len(support),
+            "post_evidence_against_n": len(counter), "post_evidence_confidence_adjustment": boost - penalty,
         })
     # the investigation's leading hypothesis first, then by confidence — never bury the chosen root cause.
     cards.sort(key=lambda c: (not c["primary"], -c["confidence_pct"], c["id"]))
@@ -5050,120 +5150,16 @@ def _current_hypothesis_cards(it, overall, threshold):
     return built, False, new_polish
 
 
-# ── SOLUTION-CLUSTER → HYPOTHESIS flow (Validate→Hypotheses, solutions only) ──────────────────────────────
-# A correlated SOLUTION-cluster either FITS an existing hypothesis (→ it's attached + that hypothesis's
-# confidence rises) or it's NOVEL (→ a new hypothesis is created). That routing already happens per signal at
-# INGEST (_correlate_signal_to_initiative → _apply_correlation_to_hypotheses: cosine-fit → bump_hypothesis_evidence,
-# else → add_signal_hypothesis). Here we READ that back from the ledger (the ground truth) and surface it on the
-# Hypotheses tab for SOLUTION clusters only — no re-routing, no LLM, no mutation on a GET.
-def _route_solution_hypothesis_to_decide(iid, cluster, hid, is_new, db=None):
-    """OPEN SEAM — the 'second lane' (intentional light no-op for now): a SOLUTION-cluster that has landed on a
-    hypothesis (FIT → attached + confidence ↑, or NOVEL → new hypothesis) and is ready to carry into the DECIDE
-    phase. Mirrors _route_solution_cluster_to_decide; kept tiny + explicit so wiring Decide later is trivial."""
-    try:
-        return {"routed": True, "lane": "hypothesis", "cluster_id": (cluster or {}).get("anchor_signal_id"),
-                "hypothesis_id": hid, "is_new": bool(is_new)}
-    except Exception:                                                # noqa: BLE001
-        return {"routed": False}
-
-
-def _cluster_cosine_fit(cluster, ledger):
-    """DISPLAY-ONLY fallback for a correlated solution-cluster that isn't in the ledger yet (legacy/edge): cosine
-    its statement vs each hypothesis. Returns (hid, is_new): a fit (≥ INITIATIVE_FIT_COSINE) → (hid, False); no
-    fit → (None, True) = would create a new hypothesis. Never mutates. Fail-open → (None, True)."""
-    stmt = (cluster.get("statement") or "").strip()
-    hyps = [h for h in ledger if isinstance(h, dict) and h.get("statement")]
-    if not stmt or not hyps:
-        return None, True
-    vecs = _dec_embed([stmt] + [h["statement"] for h in hyps])
-    if vecs is None or len(vecs) != len(hyps) + 1:
-        return None, True
-    best, best_cos = None, 0.0
-    for i, h in enumerate(hyps):
-        cos = _dec_cos(vecs[0], vecs[i + 1])
-        if cos > best_cos:
-            best, best_cos = h.get("id"), cos
-    return (best, False) if (best and best_cos >= INITIATIVE_FIT_COSINE) else (None, True)
-
-
-def _folded_signals_by_root(files):
-    """Map each ROOT (non-dupe) signal id → the dupe files that fold (transitively) into it. So a cluster can list
-    ALL the original chats that combined — the same-meaning fold hides dupes from member_signal_ids, but we want to
-    SEE every chat (Decide expand) and CHECK every chat against the hypothesis ledger. Never raises."""
-    by_id = {f.get("id"): f for f in files if isinstance(f, dict)}
-    def _root(sid):
-        seen = set(); cur = sid
-        while cur and cur not in seen:
-            seen.add(cur)
-            sm = (by_id.get(cur) or {}).get("solution_meta")
-            d = sm.get("dupe_of") if isinstance(sm, dict) else None
-            if not d:
-                break
-            cur = d
-        return cur
-    out = {}
-    for f in files:
-        sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
-        if sm.get("dupe_of"):
-            out.setdefault(_root(f.get("id")), []).append(f)
-    return out
-
-
 def _map_solution_clusters_to_hypotheses(it, db=None):
-    """For each CORRELATED solution-cluster, which hypothesis did it land on (read from the ledger — the routing
-    already ran at ingest)? CREATED-a-new-hypothesis takes priority over merely-aligned, and we check EVERY chat in
-    the cluster (members + their folded dupes) so a hypothesis created by a now-folded chat still shows as 'creates
-    new'. Returns {flow, by_hyp}. Invokes the Decide second-lane seam. Pure read; never raises."""
-    iid = it.get("id")
-    try:
-        clusters = (_build_solution_clusters(it, db) or {}).get("correlated", [])
-    except Exception as e:                                           # noqa: BLE001
-        print("solution→hyp: build clusters failed:", e)
-        clusters = []
-    if not clusters:
-        return {"flow": [], "by_hyp": {}}
-    ledger = it.get("hypotheses_src") if isinstance(it.get("hypotheses_src"), list) else []
-    created_by, attached_by, hstmt = {}, {}, {}
-    for h in ledger:
-        if not isinstance(h, dict):
-            continue
-        hid = h.get("id")
-        hstmt[hid] = h.get("statement") or ""
-        if h.get("from_signal_id"):
-            created_by[h["from_signal_id"]] = hid          # this signal CREATED this (signal-origin) hypothesis
-        for sid in (h.get("contributors") or []):
-            attached_by.setdefault(sid, hid)               # this signal BUMPED this hypothesis
-    try:
-        folded = _folded_signals_by_root(initiatives.files.list_files(iid, target=db))
-    except Exception:                                                # noqa: BLE001
-        folded = {}
-    flow, by_hyp = [], {}
-    for c in clusters:
-        members = c.get("member_signal_ids") or []
-        all_sigs = set(members)                            # every chat in the cluster: members + their folded dupes
-        for sid in members:
-            all_sigs |= {d.get("id") for d in folded.get(sid, []) if d.get("id")}
-        created_hid = next((created_by[s] for s in all_sigs if s in created_by), None)   # CREATED wins over aligned
-        attached_hid = next((attached_by[s] for s in all_sigs if s in attached_by and attached_by[s] != created_hid), None)
-        if created_hid:
-            hid, is_new, routed = created_hid, True, True
-        elif attached_hid:
-            hid, is_new, routed = attached_hid, False, True
-        else:                                              # not in the ledger → cosine fit for DISPLAY only
-            routed = False
-            hid, is_new = _cluster_cosine_fit(c, ledger)
-        # if the cluster ALSO aligns to a DIFFERENT existing hypothesis, surface it (created new + aligns)
-        also_aligned = attached_hid if (created_hid and attached_hid and attached_hid != created_hid) else ""
-        flow.append({"cluster_id": c.get("anchor_signal_id"), "statement": c.get("statement"),
-                     "count": c.get("count"), "member_count": c.get("member_count"),
-                     "fit_hid": hid, "fit_statement": (hstmt.get(hid) or "")[:160] if hid else "",
-                     "is_new": bool(is_new), "routed": routed,
-                     "also_aligned_hid": also_aligned, "also_aligned_statement": (hstmt.get(also_aligned) or "")[:120] if also_aligned else ""})
-        if hid:
-            by_hyp.setdefault(hid, []).append({"cluster_id": c.get("anchor_signal_id"), "statement": c.get("statement"),
-                                               "count": c.get("count"), "is_new": bool(is_new)})
-        _route_solution_hypothesis_to_decide(iid, c, hid, is_new, db)   # OPEN SEAM — second lane → Decide
-    return {"flow": flow, "by_hyp": by_hyp}
+    """Compatibility projection for the retired signal-cluster → hypothesis path.
+
+    Later *actions* are matched only to an existing intervention in Decide; they
+    never select a causal hypothesis by proximity.  Later *statements* now travel
+    through the typed receipt ledger in ``_apply_post_statement_evidence`` instead
+    of this historical solution-cluster bridge.  Keep the bridge empty so an old
+    client cannot silently reintroduce the wrong-hypothesis routing path.
+    """
+    return {"flow": [], "by_hyp": {}, "review_only": True}
 
 
 # ── Confidence: aligned SOLUTION clusters raise confidence (grounded + bounded, diminishing returns) ──────────
@@ -5176,17 +5172,78 @@ HYP_SOL_SCALE = float(os.environ.get("HYP_SOL_SCALE", "2.5"))               # di
 INIT_SOL_BOOST_MAX = float(os.environ.get("INIT_SOL_BOOST_MAX", "15"))       # max pts the INITIATIVE overall gains
 INIT_SOL_SCALE = float(os.environ.get("INIT_SOL_SCALE", "3.0"))
 
-# ── Reverse flow: a SOLUTION aligned to a hypothesis INHERITS a confidence from that hypothesis (grounded) ─────
-# A default solution is generated FROM a specific hypothesis (from_hyp_id) — so its "worth pursuing" confidence is
-# anchored to the hypothesis's OWN verdict-scaled confidence (which rises as direct evidence bumps that hypothesis),
-# plus a small bounded boost from the solution's OWN attached signals (the "new data aligns to the solution" path).
-# These two terms are independent (the hypothesis boost from solution-clusters is NOT re-added here — those same
-# clusters are the solution's attachments, so it would double-count). An UNALIGNED solution gets NO number (honest —
-# never fabricated). All bounded by INITIATIVE_CONF_CEIL. See _attach_hyp_conf_to_solutions.
-SOL_HYP_INHERIT = float(os.environ.get("SOL_HYP_INHERIT", "0.9"))            # fraction of the aligned hypothesis's confidence a solution inherits as its base
-SOL_HYP_BASE_FLOOR = int(os.environ.get("SOL_HYP_BASE_FLOOR", "30"))         # an aligned solution never reads below this
-SOL_SUPPORT_BOOST_MAX = float(os.environ.get("SOL_SUPPORT_BOOST_MAX", "12")) # max pts a solution gains from its OWN attached (correlated) signals
-SOL_SUPPORT_SCALE = float(os.environ.get("SOL_SUPPORT_SCALE", "2.5"))
+# ── Reverse flow: solution confidence is evidence-derived, never hypothesis inheritance ─────────────────────────
+# A hypothesis answers “is this a plausible cause?”; a solution answers “is THIS intervention grounded enough to
+# pursue?”.  Those are different claims.  The old model inherited 90% of a hypothesis score, so every default
+# solution attached to H1 rendered with virtually the same confidence.  That was a presentation of an AI routing
+# assumption as proof.  A solution now receives a number ONLY when it has direct, attached evidence.  Its linked
+# hypothesis is a bounded context term, while direct alignment quality, independent evidence breadth and
+# contradictions determine the rest.  `from_hyp_id`/an anchor decides navigation only — never confidence.
+SOL_HYP_CONTEXT_WEIGHT = float(os.environ.get("SOL_HYP_CONTEXT_WEIGHT", "0.30"))
+SOL_DIRECT_EVIDENCE_WEIGHT = float(os.environ.get("SOL_DIRECT_EVIDENCE_WEIGHT", "0.70"))
+SOL_EVIDENCE_SCALE = float(os.environ.get("SOL_EVIDENCE_SCALE", "2.5"))
+SOL_EVIDENCE_MIN_ATTACHMENTS = int(os.environ.get("SOL_EVIDENCE_MIN_ATTACHMENTS", "1"))
+SOL_COUNTER_PENALTY_MAX = float(os.environ.get("SOL_COUNTER_PENALTY_MAX", "35"))
+# Hypothesis → solution FIT is intentionally a different receipt from solution confidence.  It answers
+# "does this intervention target this explanation?" using the durable decision ledger plus meaning/target
+# overlap.  It does NOT assert that the intervention will work; that requires direct solution evidence below.
+SOL_HYP_FIT_LEDGER_WEIGHT = float(os.environ.get("SOL_HYP_FIT_LEDGER_WEIGHT", "0.45"))
+SOL_HYP_FIT_SEMANTIC_WEIGHT = float(os.environ.get("SOL_HYP_FIT_SEMANTIC_WEIGHT", "0.40"))
+SOL_HYP_FIT_LEXICAL_WEIGHT = float(os.environ.get("SOL_HYP_FIT_LEXICAL_WEIGHT", "0.15"))
+
+# Keep the weights explicit and normalized.  This is defensive: an env misconfiguration must not silently turn a
+# hypothesis link back into a full inherited confidence score.
+_SOL_WEIGHT_TOTAL = max(0.01, SOL_HYP_CONTEXT_WEIGHT + SOL_DIRECT_EVIDENCE_WEIGHT)
+SOL_HYP_CONTEXT_WEIGHT /= _SOL_WEIGHT_TOTAL
+SOL_DIRECT_EVIDENCE_WEIGHT /= _SOL_WEIGHT_TOTAL
+
+_SOL_FIT_WEIGHT_TOTAL = max(0.01, SOL_HYP_FIT_LEDGER_WEIGHT + SOL_HYP_FIT_SEMANTIC_WEIGHT + SOL_HYP_FIT_LEXICAL_WEIGHT)
+SOL_HYP_FIT_LEDGER_WEIGHT /= _SOL_FIT_WEIGHT_TOTAL
+SOL_HYP_FIT_SEMANTIC_WEIGHT /= _SOL_FIT_WEIGHT_TOTAL
+SOL_HYP_FIT_LEXICAL_WEIGHT /= _SOL_FIT_WEIGHT_TOTAL
+
+
+def _solution_hypothesis_fit(statement, hypothesis, semantic_score=None, ledger_link=False):
+    """Return a deterministic, visible alignment receipt for one solution ↔ hypothesis pair.
+
+    The ledger term captures explicit PM/AI provenance; cosine captures semantic relation when the local
+    embedder is available; token F1 is the cold-start fallback.  This means *every* linked solution has a
+    bounded fit number, including immediately after initiative creation when embeddings have not warmed up.
+    It is deliberately not fed into the action-confidence formula below.
+    """
+    def _terms(value):
+        return set(re.findall(r"[a-z0-9][a-z0-9_-]{2,}", str(value or "").lower()))
+
+    sol_terms, hyp_terms = _terms(statement), _terms(hypothesis)
+    overlap = len(sol_terms & hyp_terms)
+    lexical = (2.0 * overlap / max(1, len(sol_terms) + len(hyp_terms)))
+    lexical = max(0.0, min(1.0, lexical))
+    try:
+        semantic = max(0.0, min(1.0, float(semantic_score)))
+    except (TypeError, ValueError):
+        semantic = None
+
+    if ledger_link:
+        # Provenance is a strong alignment receipt, but it cannot become a synthetic 100% action claim.
+        semantic_part = semantic if semantic is not None else lexical
+        fit = (SOL_HYP_FIT_LEDGER_WEIGHT +
+               SOL_HYP_FIT_SEMANTIC_WEIGHT * semantic_part +
+               SOL_HYP_FIT_LEXICAL_WEIGHT * lexical)
+        method = "ledger_semantic_lexical" if semantic is not None else "ledger_lexical_fallback"
+    elif semantic is not None:
+        # No durable ledger: normalize the usable semantic/lexical portions rather than silently adding a
+        # provenance credit that does not exist.
+        tail = max(0.01, SOL_HYP_FIT_SEMANTIC_WEIGHT + SOL_HYP_FIT_LEXICAL_WEIGHT)
+        fit = (SOL_HYP_FIT_SEMANTIC_WEIGHT * semantic + SOL_HYP_FIT_LEXICAL_WEIGHT * lexical) / tail
+        method = "semantic_lexical_fallback"
+    else:
+        fit, method = lexical, "lexical_fallback"
+    return {
+        "hypothesis_solution_fit_pct": int(round(max(0.0, min(1.0, fit)) * 100)),
+        "semantic_relatedness_pct": int(round(semantic * 100)) if semantic is not None else None,
+        "lexical_target_overlap_pct": int(round(lexical * 100)),
+        "fit_method": method,
+    }
 
 
 def _sol_conf_boost(n_clusters, n_signals, max_boost, scale):
@@ -5216,35 +5273,75 @@ def _initiative_overall_eff(it):
     return int(base or 0), min(INITIATIVE_CONF_CEIL, int(base or 0) + boost), boost
 
 
-def _apply_effective_confidence(it):
-    """Compute the effective confidence = base grounded verdict + a bounded boost from aligned solution
-    clusters, and layer it onto `it` in place (only mutates the displayed number when a boost applies).
+def _initiative_post_evidence_adjustment(cards):
+    """Return the bounded initiative-level effect of receipted post statements.
+
+    A card's ``post_evidence_confidence_adjustment`` has already passed the
+    relatedness, statement-kind, target-hypothesis and support/counter gates.  We
+    aggregate those independent receipts once, with the investigation's leading
+    hypothesis carrying the most weight.  This is deliberately conservative and
+    never consumes solution proposals: an action says what to try, not whether a
+    causal explanation is true.
+    """
+    weighted = 0.0
+    saw = False
+    for c in cards or []:
+        if not isinstance(c, dict):
+            continue
+        try:
+            delta = int(c.get("post_evidence_confidence_adjustment") or 0)
+        except (TypeError, ValueError):
+            delta = 0
+        if not delta:
+            continue
+        saw = True
+        # Strongest measured explanation moves the initiative most; alternatives
+        # can still reveal a material counter-signal without swamping the verdict.
+        weight = 1.0 if c.get("primary") else (0.72 if c.get("anchored") else 0.55)
+        weighted += delta * weight
+    if not saw:
+        return 0
+    return max(-18, min(12, int(round(weighted))))
+
+
+def _apply_effective_confidence(it, cards=None):
+    """Compute effective confidence from the base verdict, solution corroboration, and receipted post statements.
+
+    Action proposals are excluded before this function is called. The helper layers
+    the derived number onto ``it`` only for display/materialization.
     Computed FRESH from the base each call — NEVER from the effective (no compounding). Returns
     (base, eff, boost) so the caller can MATERIALIZE it (see initiatives.set_effective_confidence) — the
     detail route persists it so the lean list can show the SAME number without re-running this heavy
     math per row. Pure read (the persist is the caller's job); never raises."""
     try:
-        base, eff, boost = _initiative_overall_eff(it)
-        if boost > 0:
+        base, eff, solution_boost = _initiative_overall_eff(it)
+        post_adjustment = _initiative_post_evidence_adjustment(cards)
+        boost = solution_boost + post_adjustment
+        eff = max(0, min(INITIATIVE_CONF_CEIL, eff + post_adjustment))
+        if boost != 0:
             it["confidence_base_pct"] = base
             it["confidence_solution_boost"] = boost
+            it["confidence_post_evidence_adjustment"] = post_adjustment
             it["confidence_pct"] = eff
             v = it.get("validate") if isinstance(it.get("validate"), dict) else None
             if isinstance(v, dict) and isinstance(v.get("confidence"), dict):
                 v["confidence"]["overall_base"] = v["confidence"].get("overall")
                 v["confidence"]["overall"] = eff
-        return base, eff, boost
+        return base, eff, boost, post_adjustment
     except Exception as e:                                            # noqa: BLE001
         print("initiative confidence boost failed:", e)
         b = _si(it.get("confidence_pct"))
-        return b, b, 0
+        return b, b, 0, 0
 
 
 def _attach_solution_flow(it, cards, threshold=60):
-    """Annotate each hypothesis card with the SOLUTION-clusters backing it AND raise its confidence by a bounded,
-    diminishing CORROBORATION boost (more distinct aligned solution clusters → higher confidence, capped at the
-    ceiling — can now rise ABOVE the investigation's base verdict). Returns (flow, overall_eff, overall_boost).
-    Read-only + computed fresh each view (the cards cache keeps the BASE confidence; the boost is layered here)."""
+    """Attach solution-flow context and derive overall confidence for a hypothesis view.
+
+    The solution flow remains a bounded corroboration receipt; independently
+    grounded post statements then add their separate bounded adjustment.  Action
+    proposals never enter either math path. Returns the flow, effective overall,
+    combined delta, and post-statement delta.
+    """
     sol_map = _map_solution_clusters_to_hypotheses(it)
     by_hyp = sol_map.get("by_hyp", {})
     flow = sol_map.get("flow", [])
@@ -5263,15 +5360,19 @@ def _attach_solution_flow(it, cards, threshold=60):
             c["confidence_boost"] = newpct - base
             c["confidence_pct"] = newpct
             c["band"] = "high" if newpct >= hi else "medium" if newpct >= 50 else "low"
-    base_overall, eff_overall, overall_boost = _initiative_overall_eff(it)
-    return flow, eff_overall, overall_boost
+    base_overall, eff_overall, solution_boost = _initiative_overall_eff(it)
+    post_adjustment = _initiative_post_evidence_adjustment(cards)
+    overall_boost = solution_boost + post_adjustment
+    eff_overall = max(0, min(INITIATIVE_CONF_CEIL, eff_overall + post_adjustment))
+    return flow, eff_overall, overall_boost, post_adjustment
 
 
 @app.get("/api/initiatives/{iid}/hypotheses")
 def initiative_hypotheses_ep(iid: str):
     """Validate → Hypotheses: grab the investigation's hypotheses, lightly AI-touched, each with a grounded
     confidence + anchor state. Built + cached on first view (AI touch runs once); legacy initiatives
-    reconstruct from the stored case file. PURE READ of the investigation — invents nothing."""
+    reconstruct from the stored case file.  A bounded one-time migration may classify legacy post-creation
+    *statements* into receipt-carrying support/counter evidence; actions remain outside this causal ledger."""
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:
@@ -5279,6 +5380,13 @@ def initiative_hypotheses_ep(iid: str):
         return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
+    try:
+        if _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
+            it = initiatives.get_initiative(iid, detail=True) or it
+        if _backfill_post_statement_evidence(it, iid, _auth_ctx.active_db()):
+            it = initiatives.get_initiative(iid, detail=True) or it
+    except Exception as e:
+        print("post evidence migration failed:", e)
     overall, threshold = _hyp_overall(it)
     cards, fresh, polish = _current_hypothesis_cards(it, overall, threshold)
     if not fresh and cards:
@@ -5286,7 +5394,7 @@ def initiative_hypotheses_ep(iid: str):
             initiatives.set_hypotheses(iid, cards, version=_HYP_BUILD_VERSION, polish=polish)   # cache (no stale-clock bump)
         except Exception as e:
             print("cache hypotheses failed:", e)
-    flow, overall_eff, overall_boost = _attach_solution_flow(it, cards, threshold)   # boost confidence by aligned solutions (cache stays clean)
+    flow, overall_eff, overall_boost, overall_post_adjustment = _attach_solution_flow(it, cards, threshold)
     inv_payload = _investigation_payload(it)
     inv_catalog = _build_evidence_catalog(inv_payload)
     raw_norm, _ = _recover_hypotheses(it)
@@ -5296,7 +5404,8 @@ def initiative_hypotheses_ep(iid: str):
     env["solution_flow"] = flow
     env["intro"]["solution_clusters"] = len(flow)
     env["intro"]["overall_base"] = overall          # the investigation's verdict before solution corroboration
-    env["intro"]["overall_boost"] = overall_boost   # points added by aligned solution clusters
+    env["intro"]["overall_boost"] = overall_boost   # derived solution + statement-evidence delta
+    env["intro"]["overall_post_evidence_adjustment"] = overall_post_adjustment
     return env
 
 
@@ -5309,6 +5418,10 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
         return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
+    if req.anchored:
+        # Anchoring is the explicit human approval for a post-signal causal draft.
+        # It does nothing for investigation-born hypotheses.
+        it = initiatives.promote_post_signal_hypothesis(iid, hid) or it
     overall, threshold = _hyp_overall(it)
     cards, _fresh, polish = _current_hypothesis_cards(it, overall, threshold)   # rebuilds a stale-model cache first
     found = False
@@ -5321,6 +5434,10 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
         return {"ok": False, "error": "hypothesis not found"}
     try:
         initiatives.set_hypotheses(iid, cards, touch=True, version=_HYP_BUILD_VERSION, polish=polish)
+        # Anchoring is the explicit Identify → Validate decision.  The store guard is monotonic, so a
+        # retry/unanchor can never pull a later initiative backwards.
+        if req.anchored:
+            initiatives.advance_stage(iid, "validate")
     except Exception as e:
         print("anchor hypothesis failed:", e)
         return _err(e)
@@ -5329,7 +5446,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
                     detail=(next((c.get("statement") for c in cards if c.get("id") == hid), "") or "")[:160],
                     target_type="initiative", target_id=iid, target_label=it.get("name") or "",
                     meta={"hypothesis": hid})
-    flow, overall_eff, overall_boost = _attach_solution_flow(it, cards, threshold)   # keep backing + confidence boost on the cards
+    flow, overall_eff, overall_boost, overall_post_adjustment = _attach_solution_flow(it, cards, threshold)
     inv_payload = _investigation_payload(it)
     inv_catalog = _build_evidence_catalog(inv_payload)
     raw_norm, _ = _recover_hypotheses(it)
@@ -5340,6 +5457,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
     env["intro"]["solution_clusters"] = len(flow)
     env["intro"]["overall_base"] = overall
     env["intro"]["overall_boost"] = overall_boost
+    env["intro"]["overall_post_evidence_adjustment"] = overall_post_adjustment
     return env
 
 
@@ -5363,12 +5481,13 @@ def initiative_remove_hypothesis_ep(iid: str, hid: str):
                     target_label=it.get("name") or "", meta={"hypothesis": hid})
     overall, threshold = _hyp_overall(row)
     cards, _fresh, _polish = _current_hypothesis_cards(row, overall, threshold)
-    flow, overall_eff, overall_boost = _attach_solution_flow(row, cards, threshold)
+    flow, overall_eff, overall_boost, overall_post_adjustment = _attach_solution_flow(row, cards, threshold)
     env = _hyp_envelope(cards, overall_eff, threshold)
     env["solution_flow"] = flow
     env["intro"]["solution_clusters"] = len(flow)
     env["intro"]["overall_base"] = overall
     env["intro"]["overall_boost"] = overall_boost
+    env["intro"]["overall_post_evidence_adjustment"] = overall_post_adjustment
     return env
 
 
@@ -5398,10 +5517,23 @@ DECIDE_WORTH_GREY = float(os.environ.get("DECIDE_WORTH_GREY", "0.30"))
 # same-solution like an SOP-packet restatement ≈ 0.83, a distinct proposal like 'replace the machine' ≈ 0.58, so
 # 0.78 cleanly merges the former, keeps the latter its own solution). Must also pass NLI not-contradiction.
 DECIDE_MERGE_COSINE = float(os.environ.get("DECIDE_MERGE_COSINE", "0.78"))
-# The CLUSTER integration is the SINGLE source of Decide attachments. The old per-signal attach
-# (_decide_process_signal) is OFF by default so a solution-signal can't land on BOTH the current default (per-signal)
-# AND its own cluster solution (integration) — the double-attach / duplicate-solution bug. Set 1 to restore.
-DECIDE_PERSIGNAL_ATTACH = os.environ.get("DECIDE_PERSIGNAL_ATTACH", "0") == "1"
+# A post-initiative proposal is allowed to *route for review* only when it
+# expresses the same intervention as a card from the frozen investigation.
+# This is intentionally the same semantic floor used by the existing
+# same-solution guard, plus an ambiguity margin; we never fall back to the
+# currently selected solution merely because it happens to exist.
+DECIDE_POST_ROUTE_COSINE = float(os.environ.get("DECIDE_POST_ROUTE_COSINE", str(DECIDE_SAME_SOLUTION_COSINE)))
+DECIDE_POST_ROUTE_MARGIN = float(os.environ.get("DECIDE_POST_ROUTE_MARGIN", "0.035"))
+# A paraphrase can fall just below the strict duplicate threshold (for example,
+# “revert” vs “roll back”).  We only consult the expensive same-intervention
+# jury in this narrow semantic neighbourhood; it still has to clear the NLI
+# contradiction guard and the action remains a human-reviewed proposal.
+DECIDE_POST_ROUTE_JURY_FLOOR = float(os.environ.get("DECIDE_POST_ROUTE_JURY_FLOOR", "0.38"))
+_DECIDE_POST_ROUTE_V = 2
+# Post-initiative signals are deliberately never direct solution attachments.  They can be classified as a
+# solution/task proposal and surfaced for human review, but the immutable investigation snapshot is the only
+# source allowed to establish a solution or to carry direct solution evidence.  This is a hard product invariant,
+# not a feature flag: an environment setting must not turn a later qualitative statement into scored evidence.
 
 
 def _dec_embed(texts):
@@ -5453,6 +5585,152 @@ def _decide_same_solution(a, b, cos):
     if cos < DECIDE_SAME_SOLUTION_COSINE:
         return False
     return not _decide_contradiction((a or "").strip(), (b or "").strip())
+
+
+def _resolve_post_action_tie(proposal, ranked):
+    """Resolve a near-tie by intervention meaning, never by a reply/thread parent.
+
+    Embeddings are intentionally broad around a shared incident.  This tiny cached
+    jury is used only after the bounded candidate ranker finds a near tie; it asks
+    whether the operational action itself is the same (target + mechanism + outcome).
+    Thus "revert" and "roll back" can merge while error handling/monitoring do not.
+    """
+    options = [(str(c.get("id") or ""), str(c.get("statement") or "")[:700]) for _score, c in (ranked or [])[:3]]
+    if not proposal or not options:
+        return ""
+    import hashlib
+    raw = "||".join([proposal[:900]] + [f"{sid}:{stmt}" for sid, stmt in options])
+    key = hashlib.sha1(("post-action-tie-v1||" + raw.lower()).encode("utf-8")).hexdigest()
+    path = os.path.join(os.path.expanduser("~/.cache/atmos_kg"), f"post_action_tie_{key}.json")
+    if DECIDE_CLASSIFY_CACHE:
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                hit = json.load(fh)
+            selected = str((hit or {}).get("solution_id") or "")
+            if selected in {sid for sid, _ in options}:
+                return selected
+        except Exception:
+            pass
+    rendered = "\n".join(f"{sid}: {stmt}" for sid, stmt in options)
+    sys = ("Choose whether a proposed action is the SAME operational intervention as exactly one candidate. "
+           "Compare target, mechanism, and intended outcome; ignore wording and do not use causal/reply context. "
+           "If it is a different fix or cannot be distinguished, return an empty id. Return ONLY JSON: "
+           "{\"solution_id\":\"candidate id or empty\"}.")
+    try:
+        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content":
+                                 f"PROPOSED ACTION:\n{proposal[:900]}\n\nCANDIDATES:\n{rendered}"}],
+                               max_tokens=1200, model=DECIDE_CLASSIFY_MODEL, reasoning_effort="low", seed=11)
+        selected = str((_parse_json_obj(out) or {}).get("solution_id") or "")
+    except Exception as e:
+        print("post action tie jury failed:", e)
+        selected = ""
+    if selected not in {sid for sid, _ in options}:
+        selected = ""
+    if DECIDE_CLASSIFY_CACHE:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"solution_id": selected}, fh)
+        except Exception:
+            pass
+    return selected
+
+
+def _post_solution_alignment(cards, it, proposal):
+    """Safely match a *later* action proposal to an existing intervention card.
+
+    This is deliberately intervention-to-intervention matching, never
+    proposal-to-parent-message or proposal-to-hypothesis matching.  A reply such as
+    "roll back" may be threaded under "there could be other causes", but the
+    thread only supplies provenance; it cannot redirect the rollback proposal to
+    that alternative causal hypothesis.  The selected solution's durable
+    investigation ledger link supplies the hypothesis after the match.
+
+    ``unmatched`` and ``ambiguous`` are first-class outcomes.  They are safer than
+    attaching a real but new proposal to the current solution, and they prevent the
+    retired signal-born-card path from manufacturing duplicates.
+    """
+    stmt = (proposal or "").strip()[:1200]
+    candidates = [c for c in (cards or []) if isinstance(c, dict) and (c.get("statement") or "").strip()]
+    base = {
+        "alignment_version": _DECIDE_POST_ROUTE_V,
+        "alignment_status": "unmatched",
+        "matched_solution_id": "",
+        "matched_solution_human_id": "",
+        "matched_hypothesis_id": "",
+        "matched_hypothesis_human_id": "",
+        "match_score": None,
+        "match_method": "none",
+        "match_reason": "No existing investigation-born intervention was a safe semantic match.",
+    }
+    if not stmt or not candidates:
+        return base
+    vecs = _dec_embed([stmt] + [c.get("statement") or "" for c in candidates])
+    if vecs is None or len(vecs) != len(candidates) + 1:
+        return {**base, "match_reason": "Matching is deferred until the local semantic model is available."}
+    ranked = sorted(
+        ((float(_dec_cos(vecs[0], v)), c) for c, v in zip(candidates, vecs[1:])),
+        key=lambda row: (-row[0], str(row[1].get("id") or "")),
+    )
+    best_score, best = ranked[0]
+    second_score = ranked[1][0] if len(ranked) > 1 else -1.0
+    used_action_jury = False
+    if best_score < DECIDE_POST_ROUTE_COSINE:
+        # Do not ask a model to rescue a completely unrelated action.  In the
+        # small semantic border zone, however, have it compare the actual
+        # intervention (target + mechanism + desired outcome), not causal words
+        # or a chat reply's parent.  This is what makes wording variants like
+        # “revert” / “roll back” route to the existing remediation safely.
+        if best_score < DECIDE_POST_ROUTE_JURY_FLOOR:
+            return {**base, "match_score": round(best_score, 3),
+                    "match_reason": "The proposal is not close enough to an existing intervention to route automatically."}
+        selected_id = _resolve_post_action_tie(stmt, ranked)
+        selected = next((candidate for _score, candidate in ranked if candidate.get("id") == selected_id), None)
+        if not selected:
+            return {**base, "match_score": round(best_score, 3),
+                    "match_reason": "No existing intervention was a safe same-action match; this proposal needs human routing."}
+        best = selected
+        best_score = next(score for score, candidate in ranked if candidate.get("id") == selected_id)
+        used_action_jury = True
+    # Near-tied alternatives are intentionally left for review.  A weak semantic
+    # rank is never enough to decide which remedy a person meant.
+    if second_score >= DECIDE_POST_ROUTE_COSINE and (best_score - second_score) < DECIDE_POST_ROUTE_MARGIN:
+        selected_id = _resolve_post_action_tie(stmt, ranked)
+        selected = next((candidate for _score, candidate in ranked if candidate.get("id") == selected_id), None)
+        if not selected:
+            return {**base, "alignment_status": "ambiguous", "match_score": round(best_score, 3),
+                    "match_reason": "More than one existing intervention is an equally plausible match."}
+        best = selected
+        best_score = next(score for score, candidate in ranked if candidate.get("id") == selected_id)
+        used_action_jury = True
+    # The tie jury establishes paraphrase equivalence.  It does not bypass the
+    # contradiction guard: an opposite action must never be routed as the same
+    # solution merely because both mention the same incident.
+    same = (not _decide_contradiction(stmt, best.get("statement") or "")) if used_action_jury else _decide_same_solution(stmt, best.get("statement") or "", best_score)
+    if not same:
+        return {**base, "match_score": round(best_score, 3),
+                "match_reason": "The closest intervention conflicts with, or is not the same as, this proposal."}
+    hid = (best.get("from_hyp_id") or best.get("best_fit_hyp_id") or "").strip()
+    try:
+        hyps, _ = _recover_hypotheses(it)
+    except Exception:
+        hyps = []
+    hyp = next((h for h in hyps if isinstance(h, dict) and h.get("id") == hid), None)
+    initiative_human_id = str((it or {}).get("human_id") or "")
+    hyp_human_id = str((hyp or {}).get("human_id") or (f"{initiative_human_id}-{hid}" if initiative_human_id and hid else hid) or "")
+    return {
+        **base,
+        "alignment_status": "matched",
+        "matched_solution_id": str(best.get("id") or ""),
+        "matched_solution_human_id": str(best.get("human_id") or best.get("id") or ""),
+        "matched_hypothesis_id": hid,
+        "matched_hypothesis_human_id": hyp_human_id,
+        "match_score": round(best_score, 3),
+        "match_method": "same_intervention_jury_nli" if used_action_jury else "same_intervention_embedding_nli",
+        "match_reason": ("Matched by a same-intervention jury and a non-contradiction check."
+                         if used_action_jury else
+                         "Matched to the existing intervention by semantic equivalence and a non-contradiction check."),
+    }
 
 
 def _worth_band(score):
@@ -5651,20 +5929,72 @@ def _attach_solution_hyp_fit(cards, it):
         print("solution hypothesis fit failed:", e)
 
 
+def _solution_attachment_grounding(attachments):
+    """Return an auditable, direct-evidence score for ONE solution.
+
+    A duplicate count represents repeated reports, not independent corroboration, so its contribution is
+    logarithmic.  A source/cluster can contribute at most once to breadth.  `worth_score` is the existing ML cosine
+    receipt where available; legacy/card clusters fall back to their stored verdict band.  Counter-evidence is
+    retained as a separate penalty rather than silently discarded.  This helper is deterministic and deliberately
+    does not call an LLM.
+    """
+    import math
+    rows = [a for a in (attachments or []) if isinstance(a, dict)]
+    positive, counter = [], []
+    sources, anchors = set(), set()
+    quality_sum = quality_weight = 0.0
+    for a in rows:
+        relation = str(a.get("relation") or "neither").lower()
+        worth = str(a.get("worth") or "grey").lower()
+        try:
+            score = float(a.get("worth_score"))
+        except (TypeError, ValueError):
+            score = {"green": 0.72, "yellow": 0.52, "grey": 0.30, "red": 0.12}.get(worth, 0.30)
+        score = max(0.0, min(1.0, score))
+        # Cluster/member volume is useful corroboration, but never equivalent to N independent sources.
+        count = max(1, int(a.get("count") or 1))
+        volume = 1.0 + 0.20 * math.log1p(max(0, count - 1))
+        row = {"score": score, "volume": volume, "relation": relation,
+               "source": str(a.get("source") or "unknown"),
+               "anchor": str(a.get("signal_id") or "")}
+        if relation in ("contradicts", "counter", "against") or worth == "red":
+            counter.append(row)
+            continue
+        if relation in ("aligns", "same", "supports", "support"):
+            positive.append(row)
+            quality_sum += score * volume
+            quality_weight += volume
+            sources.add(row["source"])
+            if row["anchor"]:
+                anchors.add(row["anchor"])
+
+    # Evidence saturation avoids a large imported cluster inflating confidence indefinitely.
+    support_mass = sum(r["score"] * r["volume"] for r in positive)
+    support_coverage = 1.0 - math.exp(-support_mass / max(0.5, SOL_EVIDENCE_SCALE))
+    quality = (quality_sum / quality_weight) if quality_weight else 0.0
+    source_breadth = 1.0 - math.exp(-len(sources) / 1.5)
+    anchor_breadth = 1.0 - math.exp(-len(anchors) / 2.0)
+    direct_score = 100.0 * (0.45 * support_coverage + 0.30 * quality +
+                            0.15 * source_breadth + 0.10 * anchor_breadth)
+    counter_mass = sum((0.45 + 0.55 * r["score"]) * r["volume"] for r in counter)
+    counter_penalty = SOL_COUNTER_PENALTY_MAX * (1.0 - math.exp(-counter_mass / 1.5))
+    return {
+        "direct_score": round(max(0.0, min(100.0, direct_score)), 1),
+        "counter_penalty": round(max(0.0, counter_penalty), 1),
+        "direct_attachments": len(positive), "counter_attachments": len(counter),
+        "source_count": len(sources), "anchor_count": len(anchors),
+        "has_direct_grounding": len(positive) >= max(1, SOL_EVIDENCE_MIN_ATTACHMENTS),
+    }
+
+
 def _attach_hyp_conf_to_solutions(cards, it):
-    """Decide → per-solution CONFIDENCE (the reverse of _attach_solution_flow). A solution ALIGNED to a hypothesis
-    (best_fit_hyp_id) inherits confidence from TWO independent, non-overlapping terms:
-      • base = the hypothesis's OWN verdict-scaled confidence × SOL_HYP_INHERIT (from _build_initiative_hypotheses,
-        which already folds in direct evidence bumps + the verdict) — deliberately NOT the _attach_solution_flow
-        SOLUTION-CLUSTER-boosted value, because those very clusters are ALSO auto-carried as this solution's
-        attachments (below) → counting them here too would DOUBLE-COUNT one piece of evidence on both sides.
-      • own_boost = the solution's OWN attached (correlated) signals — the "new data aligns to the solution" path.
-    So signal→hypothesis→solution still rides through: a new signal either bumps the hypothesis (→ base rises via
-    evidence_for_n / the verdict) or attaches to the solution (→ own_boost rises) — each counted ONCE. A solution
-    aligned to a RULED-OUT cause gets NO floor (it can't read higher than the low cause it addresses). UNALIGNED →
-    no number (honest; never fabricated). Bounded by INITIATIVE_CONF_CEIL. Must run AFTER _attach_solution_hyp_fit.
-    Read-only over the SOLUTION cards; warms the hypotheses cache if it was cold (so Decide doesn't re-polish every
-    view). Never raises."""
+    """Decide → per-solution confidence, derived from the solution's OWN grounded evidence.
+
+    `best_fit_hyp_id` supplies causal context only.  It is never a floor and never makes an un-evidenced default
+    proposal look verified.  The direct evidence receipt is emitted on every card so the UI can explain exactly why
+    two solutions for the same hypothesis legitimately receive different scores (or both remain unscored).
+    Must run after `_attach_solution_hyp_fit`; read-only and deterministic after the existing evidence/ML writes.
+    """
     if not cards:
         return
     try:
@@ -5679,93 +6009,233 @@ def _attach_hyp_conf_to_solutions(cards, it):
                 initiatives.set_hypotheses(it.get("id"), hyp_cards, version=_HYP_BUILD_VERSION, polish=polish)
             except Exception as e:                                    # noqa: BLE001
                 print("warm hypotheses cache from solutions failed:", e)
-        conf_by_hyp = {h["id"]: int(h.get("confidence_pct") or 0) for h in hyp_cards}   # OWN base, pre solution-cluster boost
+        conf_by_hyp = {h["id"]: int(h.get("confidence_pct") or 0) for h in hyp_cards}
+        statement_by_hyp = {h["id"]: h.get("statement") or "" for h in hyp_cards}
         assess_by_hyp = {h["id"]: (h.get("assessment") or "") for h in hyp_cards}
         hi = max(int(threshold or 60), 70)
         for c in cards:
             hid = c.get("best_fit_hyp_id")
             hyp_conf = conf_by_hyp.get(hid) if hid else None
-            if not hyp_conf:
+            grounding = _solution_attachment_grounding(c.get("attachments") or [])
+            semantic_fit = next((f.get("score") for f in (c.get("hyp_fit") or [])
+                                 if isinstance(f, dict) and f.get("id") == hid), None)
+            fit_receipt = _solution_hypothesis_fit(
+                c.get("statement") or "", statement_by_hyp.get(hid) or "", semantic_fit,
+                ledger_link=(c.get("fit_source") == "grounded"),
+            ) if hid else {
+                "hypothesis_solution_fit_pct": None, "semantic_relatedness_pct": None,
+                "lexical_target_overlap_pct": None, "fit_method": "unlinked",
+            }
+            # `from_hyp_id` is a durable ledger/provenance link, not a fabricated 100%-confidence claim. The
+            # embedding value is disclosed separately as semantic relatedness because cause→intervention prose is
+            # intentionally asymmetric; it must never be mistaken for proof that the intervention will work.
+            linkage = "ledger_link" if c.get("fit_source") == "grounded" else (
+                "semantic_fallback" if c.get("fit_source") == "cosine" else "unlinked")
+            c["confidence_components"] = {
+                **grounding,
+                "hypothesis_context_pct": int(hyp_conf or 0),
+                "hypothesis_id": hid or "",
+                "fit_source": c.get("fit_source") or "",
+                "solution_hypothesis_linkage": linkage,
+                **fit_receipt,
+                "direct_solution_evidence_pct": int(round(grounding["direct_score"])),
+                "hypothesis_context_contribution_pct": None,
+                "direct_solution_contribution_pct": None,
+                "counter_evidence_penalty_pct": int(round(grounding["counter_penalty"])),
+                "chain_confidence_pct": None,
+                "chain_status": "awaiting_direct_evidence",
+                "chain_formula": "0.30 × hypothesis context + 0.70 × direct solution evidence − counter-evidence penalty",
+                "method": "direct_solution_evidence_v1",
+            }
+            # A proposal without a direct receipt is useful to *consider*, but it is not evidence-backed enough
+            # for a confidence number.  This is the critical separation from the old inherited-score behavior.
+            if not hyp_conf or not grounding["has_direct_grounding"]:
+                c["confidence_base_pct"] = None
+                c["confidence_boost"] = 0
                 c["confidence_pct"], c["band"] = None, None
                 continue
-            inherited = int(round(hyp_conf * SOL_HYP_INHERIT))
-            # a ruled-out cause lends no floor — its solution can't read higher than the low cause it addresses
-            base = inherited if assess_by_hyp.get(hid) == "ruled_out" else max(SOL_HYP_BASE_FLOOR, inherited)
-            # own corroboration: distinct attached signal clusters drive it, total support adds a small nudge
-            own_boost = _sol_conf_boost(int(c.get("attachment_count") or 0), int(c.get("support") or 0),
-                                        SOL_SUPPORT_BOOST_MAX, SOL_SUPPORT_SCALE)
-            pct = min(INITIATIVE_CONF_CEIL, base + own_boost)
-            c["confidence_base_pct"] = base
-            c["confidence_boost"] = pct - base
+            context = hyp_conf * SOL_HYP_CONTEXT_WEIGHT
+            direct = grounding["direct_score"] * SOL_DIRECT_EVIDENCE_WEIGHT
+            # A solution attached to a ruled-out hypothesis cannot claim high confidence just because a nearby
+            # signal was semantically similar.  Keep the evidence visible but cap the action claim as low.
+            ceiling = 49 if assess_by_hyp.get(hid) == "ruled_out" else INITIATIVE_CONF_CEIL
+            pct = max(0, min(ceiling, int(round(context + direct - grounding["counter_penalty"]))))
+            c["confidence_base_pct"] = int(round(context))
+            c["confidence_boost"] = int(round(direct - grounding["counter_penalty"]))
             c["confidence_pct"] = pct
             c["band"] = "high" if pct >= hi else "medium" if pct >= 50 else "low"
+            c["confidence_components"].update({
+                "hypothesis_context_contribution_pct": int(round(context)),
+                "direct_solution_contribution_pct": int(round(direct)),
+                "chain_confidence_pct": pct,
+                "chain_status": "evidence_qualified",
+            })
     except Exception as e:                                            # noqa: BLE001
         print("solution confidence-from-hypothesis failed:", e)
 
 
-def _sol_envelope(cards, it):
-    current = (it.get("current_solution_id") or "").strip()
+def _post_creation_solution_reviews(cards, it):
+    """Return the *review-only* post-creation solution/task proposals.
 
-    # Collect correlated evidence signals (from Validate→Correlations) that are NOT yet attached
-    # to any solution. These surface as "pending review" in the Decide UI so the PM can accept/reject
-    # them before they go to Act. This is the Validate→Decide bridge.
-    _pending_by_sol = {}  # sol_id → [signal, ...]
+    The post-creation path intentionally has two different classes: statements
+    enter the typed hypothesis-evidence ledger only when grounded; solution/task
+    proposals are possible work. The old bridge discarded that distinction and
+    sent every related chat into a solution's review queue. This helper keeps the
+    boundary at the server edge. It never creates a solution or an attachment,
+    and it honors the persisted dismissal receipt so rejected proposals do not
+    reappear.
+    """
+    pending_by_sol = {}
+    unassigned = []
+    if not cards:
+        return {"by_solution": pending_by_sol, "unassigned": unassigned}
     try:
-        _clusters = initiatives.files.signal_clusters(it.get("id"))
-        _evidence_signals = []
-        for _cl in _clusters:
-            if _cl.get("related"):
-                _evidence_signals.extend(_cl.get("signals") or _cl.get("sample") or [])
-
-        # Already-attached signal IDs (across all solutions)
-        _attached_ids = set()
-        for _c in cards:
-            for _a in (_c.get("attachments") or []):
-                _attached_ids.add(_a.get("signal_id"))
-
-        # The current solution gets all pending signals routed to it (the default target)
-        _current_sol = current or (cards[0].get("id") if cards else None)
-
-        if _current_sol and _evidence_signals:
-            for _sig in _evidence_signals:
-                if _sig.get("id") in _attached_ids:
+        clusters = initiatives.files.signal_clusters(it.get("id"), viewer_id=_my_id())
+        attached_ids = {
+            str(a.get("signal_id") or "")
+            for card in cards for a in (card.get("attachments") or [])
+            if isinstance(a, dict) and a.get("signal_id")
+        }
+        dismissed_ids = {str(x) for x in (it.get("decide_dismissed_signals") or []) if x}
+        for cluster in clusters:
+            # An unrelated proposal belongs in Validate until a PM marks it as evidence.
+            if not cluster.get("related"):
+                continue
+            for sig in (cluster.get("signals") or cluster.get("sample") or []):
+                # Critical boundary: a post-creation statement, observation, or noise item remains
+                # Identify context.  Only a classifier-confirmed intervention can enter review.
+                if not sig.get("is_solution") or sig.get("solution_kind") != "solution":
                     continue
-                # Only include signals that have a correlation score or are marked
-                _score = _sig.get("relation_score")
-                if _score is None and not _sig.get("marked"):
+                signal_id = str(sig.get("id") or "")
+                if not signal_id or signal_id in attached_ids or signal_id in dismissed_ids:
                     continue
-                _pending_by_sol.setdefault(_current_sol, []).append({
-                    "signal_id": _sig.get("id"),
-                    "label": _sig.get("label") or _sig.get("summary") or "",
-                    "source": _sig.get("source") or "chat",
-                    "relation": "aligns" if (_sig.get("correlated") or (_score or 0) >= 5) else "neither",
-                    "worth": "green" if (_score or 0) >= 5 else "yellow" if (_score or 0) >= 3 else "grey",
-                    "worth_score": _score,
-                    "count": _sig.get("dupe_count") or 1,
+                score = sig.get("relation_score")
+                if score is None and not sig.get("marked"):
+                    continue
+                # Match the proposed ACTION to an existing intervention.  Prefer
+                # the immutable ingest-time receipt over a new read-time semantic
+                # decision: the proposal must stay under the very solution and
+                # hypothesis the user saw in Validate, even if an embedding/model
+                # later changes.  Legacy rows without a receipt are safely routed
+                # once below.
+                proposed_statement = sig.get("solution_statement") or sig.get("label") or sig.get("summary") or ""
+                post = sig.get("post_evidence") if isinstance(sig.get("post_evidence"), dict) else {}
+                stored_alignment = post.get("alignment") if isinstance(post.get("alignment"), dict) else {}
+                stored_solution_id = str(post.get("solution_id") or "")
+                if (post.get("role") == "solution_proposal"
+                        and post.get("status") == "linked_solution_proposal"
+                        and stored_solution_id):
+                    alignment = {
+                        **stored_alignment,
+                        "alignment_status": "matched",
+                        "matched_solution_id": stored_solution_id,
+                        "matched_hypothesis_id": str(post.get("hypothesis_id") or stored_alignment.get("matched_hypothesis_id") or ""),
+                    }
+                else:
+                    alignment = _post_solution_alignment(cards, it, proposed_statement)
+                review_state = sig.get("solution_review") if isinstance(sig.get("solution_review"), dict) else {}
+                review = {
+                    "signal_id": signal_id,
+                    "label": sig.get("label") or sig.get("summary") or "",
+                    "proposal_statement": proposed_statement,
+                    "source": sig.get("source") or "chat",
+                    "relation": "aligns" if (sig.get("correlated") or (score or 0) >= 5) else "neither",
+                    "worth": "green" if (score or 0) >= 5 else "yellow" if (score or 0) >= 3 else "grey",
+                    "worth_score": score,
+                    "count": sig.get("dupe_count") or 1,
                     "member_count": 0,
                     "members": [],
-                    "how": _sig.get("why") or _sig.get("hypothesis_impact") or "",
-                    "at": _sig.get("time") or "",
+                    "how": sig.get("why") or sig.get("hypothesis_impact") or "",
+                    "at": sig.get("time") or "",
                     "is_pending": True,
-                })
+                    "review_origin": "post_initiative_solution",
+                    "review_status": str(review_state.get("status") or "pending"),
+                    "review_task_id": str(review_state.get("task_id") or ""),
+                    "review_task_ref": str(review_state.get("task_ref") or ""),
+                    **alignment,
+                }
+                target_id = alignment.get("matched_solution_id")
+                if alignment.get("alignment_status") == "matched" and target_id:
+                    pending_by_sol.setdefault(target_id, []).append(review)
+                else:
+                    # A new or ambiguous proposal remains visible, but is never
+                    # silently turned into a candidate card or attached to a
+                    # hypothesis/solution.  A person can decide its destination.
+                    unassigned.append(review)
     except Exception as e:
-        print("sol_envelope pending signals failed:", e)
+        print("post-creation solution review build failed:", e)
+    return {"by_solution": pending_by_sol, "unassigned": unassigned}
 
-    return {"ok": True, "solutions": cards, "pending": _pending_by_sol,
+
+def _reconcile_post_creation_decide_artifacts(it, iid, db=None):
+    """Remove legacy automatic Decide writes for files captured after creation.
+
+    ``initiative_files`` has no pre-creation rows: each row is created only after its
+    initiative exists.  Its ids are therefore a precise, durable provenance boundary
+    for the repair; we never infer it from wording, relation score, or timestamps.
+    """
+    try:
+        post_files = [f for f in initiatives.files.list_files(iid, target=db) if f.get("id")]
+        post_ids = [f.get("id") for f in post_files]
+        if not post_ids:
+            return 0
+        _, removed_solutions = initiatives.purge_post_creation_solution_artifacts(iid, post_ids, target=db)
+        # Remove only the retired untyped carry path.  Receipt-backed post-statement
+        # evidence is explicitly preserved by the store repair.
+        _, removed_hypotheses = initiatives.purge_post_creation_hypothesis_artifacts(iid, post_ids, target=db)
+        # Clear legacy file metadata too.  It was only an implementation pointer to
+        # the now-removed automatic attachment, not evidence provenance.
+        repaired_files = 0
+        for f in post_files:
+            fid = f.get("id")
+            meta = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+            if meta.get("attached_solution"):
+                clean = dict(meta)
+                for key in ("attached_solution", "relation", "worth", "worth_score", "how", "new_solution"):
+                    clean.pop(key, None)
+                initiatives.files.set_solution_meta(iid, fid, clean, target=db)
+                repaired_files += 1
+            cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+            if (_si(cor.get("post_evidence_v")) < POST_STATEMENT_EVIDENCE_V
+                    and any(key in cor for key in ("target_hid", "target_label", "fits_hypothesis", "new_hypothesis", "hypothesis_impact"))):
+                clean_cor = dict(cor)
+                for key in ("target_hid", "target_label", "fits_hypothesis", "new_hypothesis", "hypothesis_impact"):
+                    clean_cor.pop(key, None)
+                clean_cor["causal_ledger_excluded"] = True
+                initiatives.files.set_correlation(iid, fid, clean_cor, target=db)
+                repaired_files += 1
+        return int(removed_solutions or 0) + int(removed_hypotheses or 0) + repaired_files
+    except Exception as e:                                            # noqa: BLE001
+        print("reconcile post-creation Decide artifacts failed:", e)
+        return 0
+
+
+def _sol_envelope(cards, it):
+    current = (it.get("current_solution_id") or "").strip()
+    reviews = _post_creation_solution_reviews(cards, it)
+    pending_by_sol = reviews.get("by_solution") or {}
+    unassigned = reviews.get("unassigned") or []
+
+    return {"ok": True, "solutions": cards, "pending": pending_by_sol, "unassigned_reviews": unassigned,
             "intro": {"count": len(cards), "current_id": current, "has_current": bool(current),
                       "total_support": sum(int(c.get("support") or 0) for c in cards),
                       "from_signals": sum(1 for c in cards if c.get("origin") == "signal"),
                       "attached": sum(int(c.get("attachment_count") or 0) for c in cards),
-                      "pending_total": sum(len(v) for v in _pending_by_sol.values())},
-            "note": ("Solutions for this initiative. The default set is generated from the investigation's root "
-                     "cause — pick the starting one. New signals classified as solutions attach to a solution "
-                     "(aligns), branch to another, or seed a new one, each with a worth verdict.")}
+                      "pending_total": sum(len(v) for v in pending_by_sol.values()) + len(unassigned)},
+            "note": ("Solutions are generated from the investigation snapshot. Post-creation statements stay in "
+                     "the hypothesis evidence ledger when grounded; only classified post-creation solution/task proposals appear here for "
+                     "review. A later proposal is matched only to the same existing intervention; otherwise it "
+                     "remains explicitly unassigned rather than becoming a duplicate.")}
 
 
 @app.get("/api/initiatives/{iid}/solutions")
 def initiative_solutions_ep(iid: str):
-    """Decide → Solutions: the default solutions (generated at create) + any signal-attached/seeded ones, each
-    with attached signals + a 4-level worth verdict. Built + cached on first view; pure read after. """
+    """Decide → investigation-born solution candidates plus review-only later proposals.
+
+    The solution ledger is built from the creation-time investigation.  Post-creation
+    chats/files can be classified as solution/task proposals, but appear only in the
+    pending review envelope and never mutate the ledger on read.
+    """
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                            # noqa: BLE001
@@ -5787,14 +6257,14 @@ def initiative_solutions_ep(iid: str):
                 it = initiatives.get_initiative(iid, detail=True) or it
         except Exception as e:                                        # noqa: BLE001
             print("lazy default-solutions backfill failed:", e)
-    # AUTO-CARRY (no gate): the validated solution-clusters (correlated auto + PM-marked) ALWAYS map into Decide —
-    # merged into a same-meaning solution or seeded as their own. Idempotent; re-fetch `it` only when something
-    # was carried. As new signals arrive they keep flowing in on each view (the list grows). No "Proceed" button.
+    # Repair documents produced by the retired automatic post-creation carry.  The new
+    # contract is review-only for post-creation solution/task proposals; statements never
+    # reach Decide, and no later file can become a direct solution attachment.
     try:
-        if _integrate_solution_clusters_into_decide(it, iid):
+        if _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
             it = initiatives.get_initiative(iid, detail=True) or it
     except Exception as e:                                            # noqa: BLE001
-        print("decide cluster carry failed:", e)
+        print("decide post-creation reconciliation failed:", e)
     cards, fresh = _current_solution_cards(it)
     if not fresh and cards:
         try:
@@ -5802,7 +6272,7 @@ def initiative_solutions_ep(iid: str):
         except Exception as e:                                        # noqa: BLE001
             print("cache solutions failed:", e)
     _attach_solution_hyp_fit(cards, it)          # WHICH hypothesis each solution addresses (grounded → alignment)
-    _attach_hyp_conf_to_solutions(cards, it)     # per-solution confidence inherited from its aligned hypothesis
+    _attach_hyp_conf_to_solutions(cards, it)     # per-solution confidence from direct, attached evidence
     return _sol_envelope(cards, it)
 
 
@@ -5862,6 +6332,16 @@ def initiative_move_signal_ep(iid: str, sid: str, req: MoveSignalIn):
     sig = (req.signal_id or "").strip()
     if not sig:
         return {"ok": False, "error": "no signal"}
+    # A signal stored as an initiative file is post-creation by construction.  It
+    # may be reviewed or made into Act work, but must never be moved between
+    # solutions as direct evidence through this legacy drag-and-drop route.
+    try:
+        if initiatives.files.get_file(iid, sig, target=_auth_ctx.active_db()):
+            _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db())
+            return {"ok": False, "error": "post_creation_review_only"}
+    except Exception as e:                                            # noqa: BLE001
+        print("move-signal provenance check failed:", e)
+        return {"ok": False, "error": "could not verify signal provenance"}
     # find the attachment object + its source solution (so the re-attach preserves the full shape)
     att, src_sid = None, ""
     for s in (it.get("solutions_src") or []):
@@ -5896,13 +6376,16 @@ def initiative_solution_detail_ep(iid: str, sid: str):
         return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
-    # Ensure solution clusters are integrated (same as list view) so attachments are fresh
+    # Same provenance repair as the list endpoint.  Detail must not reintroduce a
+    # post-creation solution through a different read path.
     try:
-        if _integrate_solution_clusters_into_decide(it, iid):
+        if _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
             it = initiatives.get_initiative(iid, detail=True) or it
     except Exception as e:
-        print("decide cluster carry (detail) failed:", e)
+        print("decide post-creation reconciliation (detail) failed:", e)
     cards, _f = _current_solution_cards(it)
+    _attach_solution_hyp_fit(cards, it)
+    _attach_hyp_conf_to_solutions(cards, it)
     card = next((c for c in cards if c.get("id") == sid), None)
     if not card:
         return {"ok": False, "error": "solution not found"}
@@ -5926,6 +6409,10 @@ def initiative_select_solution_ep(iid: str, sid: str, req: SolutionSelect):
     old_current = (it.get("current_solution_id") or "").strip()
     changed = bool(req.select and sid and old_current and old_current != sid)
     initiatives.set_current_solution(iid, sid if req.select else "")
+    # Choosing an intervention is the explicit Validate → Decide decision. Clearing a selection leaves
+    # the phase intact; teams may need to compare candidates without rewinding their investigation.
+    if req.select:
+        initiatives.advance_stage(iid, "decide")
     wiped_act = 0
     if changed or (not req.select and old_current):
         try:
@@ -6222,15 +6709,10 @@ def _decide_classify_dedup(it, iid, fid, text, db, source="chat"):
                 dupe = best
     if dupe is not None:
         gm = dupe["solution_meta"]
-        newcount = initiatives.files.bump_solution_count(iid, dupe["id"], target=db) or (int(gm.get("count") or 1) + 1)
-        if gm.get("attached_solution"):   # keep the solution's attachment count current
-            try:
-                initiatives.attach_signal_to_solution(iid, gm["attached_solution"], {
-                    "signal_id": dupe["id"], "relation": gm.get("relation") or "neither", "worth": gm.get("worth") or "grey",
-                    "worth_score": gm.get("worth_score"), "how": gm.get("how") or "", "count": newcount,
-                    "source": dupe.get("kind") or "chat", "label": dupe.get("name") or "", "at": initiatives.store._now()}, target=db)
-            except Exception as e:                                   # noqa: BLE001
-                print("decide dupe re-attach failed:", e)
+        # Preserve the duplicate receipt on the post-creation proposal itself.  Do
+        # not refresh a legacy solution attachment here: those attachments are
+        # repaired out of the ledger by `_reconcile_post_creation_decide_artifacts`.
+        initiatives.files.bump_solution_count(iid, dupe["id"], target=db)
         return {"applied": True, "is_solution": False, "dupe_of": dupe["id"], "count": 0, "hash": h, "kind": "dupe"}, True
     cls = _decide_classify(t, _decide_ctx(it), ctx_key=_decide_ctx_key(it), it=it)   # ctx in the prompt; STABLE key for caching; it → coherent v3 kind
     is_sol = bool(cls.get("is_solution"))
@@ -6276,31 +6758,34 @@ def _decide_classify_for_create(it, iid, text, db, source="chat"):
 
 
 def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, marked=False, db=None, label=""):
-    """Decide intake for ONE new signal: dedup → cheap classify (solution / statement / yapping) → if a SOLUTION
-    and eligible (correlated OR PM-marked), attach to a solution (aligns→current, contradicts→another/new,
-    neither→current) with a 4-level worth verdict. Persists on the signal (solution_meta) + the solution
-    (attachment). Idempotent via solution_meta.applied. Never raises (a failure just leaves it unprocessed)."""
+    """Classify one post-creation signal without changing the solution ledger.
+
+    A file is always captured *after* an initiative was created.  A solution/task
+    classification earns it a review card; a statement stays Identify context.  Neither
+    outcome is direct solution evidence, so this function deliberately persists only
+    ``solution_meta`` and never creates, selects, or attaches a Decide solution.
+    """
     if not DECIDE_INTAKE_ENABLED:
-        return
+        return {}
     try:
         t = (text or "").strip()
         if not t:
-            return
+            return {}
         it = initiatives.get_initiative(iid, db, detail=True) or it   # fresh solutions_src / current pick
         try:
             f = initiatives.files.get_file(iid, fid, target=db) or {}
         except Exception:                                            # noqa: BLE001
             f = {}
         meta = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
-        eligible = bool((verdict or {}).get("correlated")) or bool(marked) or bool(f.get("marked_evidence"))
         # a signal labeled by an OLDER classifier version → RE-classify. As of v3 (the AI relatedness/noise
         # rebuild) this INCLUDES stale 'solution' labels so a wrongly-labeled solution is re-evaluated + demoted
         # if now unrelated/noise (the in-place re-classify keeps the hash/count → no dedup re-bump). Dupes stay.
         stale = (meta.get("applied") and _si(meta.get("cls_v")) < _DECIDE_CLASSIFY_V
                  and not meta.get("dupe_of") and (meta.get("kind") in ("statement", "yapping", "solution")))
-        # idempotent: skip if already processed — UNLESS it became eligible (PM marked it) and isn't attached, OR it's stale
-        if meta.get("applied") and not stale and not (eligible and meta.get("is_solution") and not meta.get("attached_solution")):
-            return
+        # A stored classification is already enough for the review queue.  Marking a
+        # signal changes its Validate bucket, not its solution provenance.
+        if meta.get("applied") and not stale:
+            return meta
         # 1) DEDUP + CLASSIFY — reuse a PRE-SET classification when present + fresh; RE-classify in place when stale
         # (classify only — keep the existing hash/count, no dedup re-bump); else run the full dedup+classify pipeline.
         if stale:
@@ -6314,87 +6799,19 @@ def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, mark
             base, is_dupe = _decide_classify_dedup(it, iid, fid, t, db, source=source)
             if is_dupe:
                 initiatives.files.set_solution_meta(iid, fid, base, target=db)
-                return
+                return base
         if not base.get("is_solution"):
             initiatives.files.set_solution_meta(iid, fid, base, target=db)
-            return
-        # The CLUSTER integration (_integrate_solution_clusters_into_decide) is now the SINGLE source of Decide
-        # attachments. The old per-signal attach is OFF by default — running both let one solution-signal land on
-        # the current default AND on its own cluster solution (the double-attach + duplicate-solution bug). So we
-        # CLASSIFY + persist here and stop; the carry (gated behind 'Proceed to Decide') does the attaching.
-        if not (DECIDE_PERSIGNAL_ATTACH and eligible):
-            initiatives.files.set_solution_meta(iid, fid, base, target=db)
-            return
-        # PERSIST THE LABEL NOW — before the risky attach (embeddings / NLI / add_solution / attach). If any of
-        # those throw, the signal is STILL labeled (no "scoring…"); the attach just enriches it. This is the key
-        # fix: the label no longer depends on the whole attach succeeding.
+            return base
+        # Hard provenance boundary: all paths after this function receive an
+        # initiative-file id, which is necessarily post-creation.  It may enter the
+        # review queue if it is a solution/task; it cannot become a candidate or direct
+        # evidence merely because it correlates with a hypothesis.
         initiatives.files.set_solution_meta(iid, fid, base, target=db)
-        # 3) ATTACH — vs the PM's current solution (default to the first solution if none picked yet)
-        src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
-        if not src:
-            return   # already labeled above; no solutions to attach to yet
-        cur_id = (it.get("current_solution_id") or "").strip()
-        current = next((s for s in src if isinstance(s, dict) and s.get("id") == cur_id), None) or src[0]
-        others = [s for s in src if isinstance(s, dict) and s.get("id") != current.get("id")]
-        stmt = base["statement"]
-        problem = ((it.get("problem_statement") or {}).get("what") or (it.get("snapshot") or {}).get("root_cause")
-                   or (it.get("source") or {}).get("query") or it.get("name") or "")
-        vecs = _dec_embed([stmt, current.get("statement") or "", problem] + [s.get("statement") or "" for s in others])
-        if vecs:
-            sig_v, cur_v, prob_v, other_vecs = vecs[0], vecs[1], vecs[2], vecs[3:]
-        else:
-            sig_v = cur_v = prob_v = None
-            other_vecs = [None] * len(others)
-        # SAME-SOLUTION semantic dedup (priority): is this solution-signal talking about the SAME solution as
-        # one we ALREADY have — different words, same meaning? Compare it to EVERY existing solution and take the
-        # best match above the "same solution" line. If matched, FOLD it into that solution (its support count
-        # rises, like a duplicate) instead of creating a new solution. Only if it matches NO existing solution do
-        # we fall through to the relation logic (and possibly seed a genuinely-new solution).
-        all_sols = [current] + others
-        all_vecs = [cur_v] + other_vecs
-        same_i, same_cos = -1, -1.0
-        for i, sv in enumerate(all_vecs):
-            c = _dec_cos(sig_v, sv)
-            if c > same_cos:
-                same_i, same_cos = i, c
-        if same_i >= 0 and _decide_same_solution(stmt, all_sols[same_i].get("statement") or "", same_cos):
-            tsol = all_sols[same_i]   # SAME solution, different words (similar + not contradictory) → fold in, raise its support
-            target_id, target_stmt, target_vec, new_created = tsol.get("id"), tsol.get("statement") or "", all_vecs[same_i], False
-            relation = "aligns"
-        else:
-            cur_cos = _dec_cos(sig_v, cur_v)
-            if _decide_contradiction(current.get("statement") or "", stmt):
-                relation = "contradicts"
-            elif cur_cos >= DECIDE_ALIGN_COSINE:
-                relation = "aligns"
-            else:
-                relation = "neither"
-            target_id, target_stmt, target_vec, new_created = current.get("id"), current.get("statement") or "", cur_v, False
-            if relation == "contradicts":
-                best, best_cos, best_vec = None, -1.0, None
-                for s, sv in zip(others, other_vecs):
-                    c = _dec_cos(sig_v, sv)
-                    if c > best_cos:
-                        best, best_cos, best_vec = s, c, sv
-                if best is not None and best_cos >= DECIDE_ALIGN_COSINE:
-                    target_id, target_stmt, target_vec = best.get("id"), best.get("statement") or "", best_vec
-                else:   # genuinely new (matches no existing solution) → seed a NEW solution from this signal
-                    _it2, new_sid = initiatives.add_solution(iid, {"statement": stmt, "detail": "", "from_signal_id": fid}, target=db)
-                    if new_sid:
-                        target_id, target_stmt, target_vec, new_created = new_sid, stmt, sig_v, True
-        # 4) WORTH — new solution: how on-target it is for the problem; else how clearly it backs the target
-        wscore = _dec_cos(sig_v, prob_v) if new_created else _dec_cos(sig_v, target_vec)
-        band = _worth_band(wscore)
-        how = _decide_worth_prose(stmt, target_stmt, relation) if band in ("green", "yellow") else ""
-        initiatives.attach_signal_to_solution(iid, target_id, {
-            "signal_id": fid, "relation": relation, "worth": band, "worth_score": round(float(wscore), 4),
-            "how": how, "count": int(base.get("count") or 1), "source": f.get("kind") or source or "chat",
-            "label": f.get("name") or label or "", "at": initiatives.store._now()}, target=db)
-        base.update({"attached_solution": target_id, "relation": relation, "worth": band, "how": how,
-                     "new_solution": bool(new_created)})
-        initiatives.files.set_solution_meta(iid, fid, base, target=db)
+        return base
     except Exception as e:                                            # noqa: BLE001
         print("decide process signal failed:", e)
+        return {}
 
 
 def _decide_detach_unmarked(iid, fid, db=None):
@@ -6426,17 +6843,70 @@ def _me_min():
 
 
 def _blocks_text(blocks, cap=4000):
-    """Flatten a signal file's Notion-like blocks back to plain text (for re-correlating a marked signal)."""
-    out = []
-    for b in (blocks or []):
-        if not isinstance(b, dict):
+    """Flatten all informative Page/file block shapes into classifier input.
+
+    The earlier implementation only read paragraph text and table headers.  A Page
+    built from a table, inline database, bookmark, equation, or rich block therefore
+    arrived at an initiative as an almost-empty title and could not be classified.
+    This is a bounded projection for retrieval/classification, not an attempt to
+    serialize arbitrary block JSON into the model context.
+    """
+    def scalar(value, depth=0):
+        if value is None or depth > 3:
+            return ""
+        if isinstance(value, (str, int, float, bool)):
+            return str(value).strip()
+        if isinstance(value, list):
+            return ", ".join(filter(None, (scalar(x, depth + 1) for x in value)))[:1000]
+        if isinstance(value, dict):
+            preferred = ("name", "label", "title", "text", "value", "url", "email")
+            bits = [scalar(value.get(key), depth + 1) for key in preferred if value.get(key) not in (None, "")]
+            return " · ".join(filter(None, bits))[:1000]
+        return ""
+
+    def block_text(block):
+        if not isinstance(block, dict):
+            return ""
+        text = scalar(block.get("text"))
+        if text:
+            return text
+        typ = str(block.get("type") or "").lower()
+        if typ == "table":
+            rows = [block.get("header") or []] + list(block.get("rows") or [])
+            lines = [" | ".join(filter(None, (scalar(cell) for cell in row)))
+                     for row in rows if isinstance(row, list)]
+            title = scalar(block.get("dbtitle"))
+            return "\n".join(filter(None, ([f"Table: {title}"] if title else []) + lines))
+        if typ == "database":
+            props = block.get("props") if isinstance(block.get("props"), list) else []
+            headings = [scalar(prop.get("name")) or "Property" for prop in props if isinstance(prop, dict)]
+            rows = []
+            for row in (block.get("rows") or [])[:250]:
+                cells = row.get("cells") if isinstance(row, dict) and isinstance(row.get("cells"), dict) else {}
+                rows.append(" | ".join(scalar(cells.get(prop.get("id"))) for prop in props if isinstance(prop, dict)))
+            title = scalar(block.get("dbtitle"))
+            return "\n".join(filter(None, ([f"Database: {title}"] if title else []) + [" | ".join(headings)] + rows))
+        if typ == "equation":
+            return scalar(block.get("latex"))
+        if typ == "bookmark":
+            return " — ".join(filter(None, (scalar(block.get("title")), scalar(block.get("url")))))
+        if typ in ("image", "embed", "initiative_view", "storage_file"):
+            return " — ".join(filter(None, (scalar(block.get("caption")), scalar(block.get("label")), scalar(block.get("name")), scalar(block.get("url")))))
+        return " — ".join(filter(None, (scalar(block.get("title")), scalar(block.get("label")), scalar(block.get("name")))))
+
+    out, size = [], 0
+    for block in (blocks or []):
+        text = block_text(block)
+        if not text:
             continue
-        t = b.get("text") or (" ".join(b.get("header") or []) if b.get("type") == "table" else "")
-        if t:
-            out.append(str(t))
-        if sum(len(x) for x in out) > cap:
+        room = max(0, int(cap) - size)
+        if not room:
             break
-    return (" ".join(out))[:cap].strip()
+        chunk = text[:room].strip()
+        if chunk:
+            out.append(chunk)
+            size += len(chunk) + 1
+    return "\n".join(out)[:cap].strip()
 
 
 # ── lazy background scoring: signals attached BEFORE the correlation pass existed (or whose ingest GLM
@@ -6645,116 +7115,34 @@ def _signal_hyp_label_map(it):
 
 
 
-# ── SOLUTION-CLUSTERS (a solution = a cluster of signals) — for Identify + Validate→Correlations ──────────
+# ── POST-CREATION SOLUTION CLUSTERS — Identify + Validate review only ──────────────────────────────────────
 # A signal classified `solution` anchors a cluster (count=1); duplicates + same-meaning signals fold in
-# (count grows). CORRELATED clusters = the Decide solutions (solutions_src + attachments) — they AUTO-carry to
-# Decide. NO-CORRELATION clusters = uncorrelated solution-signals grouped by same-meaning — the PM marks one to
-# carry it to Decide. Inter-correlation = how the clusters relate to EACH OTHER (cosine + NLI, cached).
+# (count grows).  These are *post-creation proposals*, not evidence for an investigation-created decision.
+# Related proposals can be surfaced in the Decide review queue; uncorrelated proposals remain in Validate until a
+# PM marks them.  Neither class auto-creates a Decide solution nor attaches to one.  Inter-correlation remains a
+# useful read-only relationship among proposals (cosine + NLI, cached).
 def _route_solution_cluster_to_decide(iid, cluster, source, db=None):
-    """OPEN SEAM (intentional, light no-op for now): a solution-cluster that should be carried into the Decide
-    phase. `source` ∈ {'correlated' (auto), 'marked' (PM marked a no-correlation cluster)}. Correlated clusters
-    ARE already Decide solutions (auto); a marked no-correlation cluster becomes eligible via the standard
-    mark-evidence attach. This records intent + is the single, clearly-marked place to wire the full Decide
-    consumption LATER (re-route signals to a Decide solution, dedupe anchors, etc.). Returns a small receipt."""
+    """Return the review receipt for a post-creation proposal without mutating Decide.
+
+    This compatibility seam remains because Validate calls it while rendering historic
+    data.  The old implementation subsequently auto-carried the cluster into
+    ``solutions_src``; that breached the identify/decide provenance boundary.
+    """
     try:
-        # the receipt the evidence endpoint logs per correlated cluster; the ACTUAL carry into the Decide
-        # solution list is done by _integrate_solution_clusters_into_decide (run on the Decide GET + on mark).
-        return {"routed": True, "source": source, "cluster_id": cluster.get("id") or cluster.get("anchor_signal_id")}
+        return {"routed": True, "review_only": True, "source": source,
+                "cluster_id": cluster.get("id") or cluster.get("anchor_signal_id")}
     except Exception:                                                # noqa: BLE001
         return {"routed": False}
 
 
 def _integrate_solution_clusters_into_decide(it, iid, db=None):
-    """Carry the SOLUTION CLUSTERS into the Decide solution list. The `correlated` pool holds BOTH the auto-carried
-    (correlated) clusters AND the PM-marked no-correlation clusters (marking routes a signal into the correlated
-    pool), so integrating that one pool covers both. Each cluster becomes a Decide solution — MERGED into an
-    existing same-meaning solution (cosine ≥ SAME_SOLUTION AND not a contradiction) if one exists, else seeded as a
-    NEW solution — with every member signal attached (its worth carried, relation 'aligns', count folded). Fully
-    idempotent: a cluster anchor seeds at most one solution (add_solution is idempotent by from_signal_id), and
-    attachments are idempotent by signal_id. Never auto-picks the current solution (the PM chooses). Returns the
-    number of NEW solutions created. Never raises."""
-    try:
-        clusters = (_build_solution_clusters(it, db) or {}).get("correlated", [])
-    except Exception as e:                                           # noqa: BLE001
-        print("decide carry: build clusters failed:", e)
-        clusters = []
-    if not clusters:
-        return 0
-    src = [s for s in (it.get("solutions_src") or []) if isinstance(s, dict)]
-    dismissed = set(d for d in (it.get("decide_dismissed") or []) if isinstance(d, str))   # clusters the PM removed
-    dismissed_sigs = set(d for d in (it.get("decide_dismissed_signals") or []) if isinstance(d, str))   # attachments the PM deleted
-    try:                                                             # each member's FOLDED dupe chats → so the
-        folded = _folded_signals_by_root(initiatives.files.list_files(iid, target=db))   # attachment can expand + show them
-    except Exception:                                                # noqa: BLE001
-        folded = {}
-    now = initiatives.store._now()
-    changed = 0
-    def _attached_ids(sid):
-        s = next((x for x in src if x.get("id") == sid), None)
-        return {a.get("signal_id") for a in (s.get("attachments") or []) if isinstance(a, dict)} if s else set()
-    for c in clusters:
-        anchor = (c.get("anchor_signal_id") or "").strip()
-        stmt = (c.get("statement") or c.get("label") or "").strip()
-        if not anchor or not stmt or anchor in dismissed:   # the PM removed this cluster → don't re-carry it
-            continue
-        members = c.get("members") or [{"signal_id": anchor, "label": c.get("label") or "",
-                                        "count": c.get("count") or 1, "worth": "grey"}]
-        # idempotency / target: did this cluster anchor already seed a solution?
-        target_sid = next((s.get("id") for s in src if s.get("from_signal_id") == anchor), None)
-        if not target_sid:
-            # Merge ONLY into a NEAR-DUPLICATE existing solution (cosine ≥ DUPE, not a contradiction) — a loose
-            # same-meaning bar wrongly folds a distinct proposal ("replace the machine") into a domain-adjacent
-            # default ("printed SOP packet"). Distinct proposals must stay their OWN solution. (Same-meaning
-            # signals are already folded into ONE cluster upstream, so cross-cluster dedup isn't needed here.)
-            cand = [s for s in src if (s.get("statement") or "").strip()]
-            if cand:
-                vecs = _dec_embed([stmt] + [s["statement"] for s in cand])
-                if vecs is not None and len(vecs) == len(cand) + 1:
-                    best, best_cos = None, 0.0
-                    for s, sv in zip(cand, vecs[1:]):
-                        cc = _dec_cos(vecs[0], sv)
-                        if cc > best_cos:
-                            best, best_cos = s, cc
-                    if best is not None and best_cos >= DECIDE_MERGE_COSINE and not _decide_contradiction(stmt, best["statement"]):
-                        target_sid = best.get("id")
-            if not target_sid:                                       # genuinely new proposal → seed a solution
-                row, target_sid = initiatives.add_solution(iid, {"statement": stmt, "detail": "",
-                                                                  "from_signal_id": anchor}, target=db)
-                if not target_sid:
-                    continue
-                if isinstance(row, dict) and isinstance(row.get("solutions_src"), list):
-                    src = [s for s in row["solutions_src"] if isinstance(s, dict)]   # refresh local view incl. the new one
-                changed += 1
-        # ONE attachment per CLUSTER (keyed by the anchor) — like a solution-signal with its ×count, the individual
-        # member signals nested so the UI can expand them. (Not one row per member.) Idempotent by the anchor.
-        already = _attached_ids(target_sid)
-        if anchor in already or anchor in dismissed_sigs:            # already attached, or the PM deleted it
-            continue
-        # the signals PROPOSED this solution → strong support (green) unless a real verdict was computed for them
-        cworth = next((m.get("worth") for m in members if m.get("worth") in ("green", "yellow", "red")), "green")
-        # the INDIVIDUAL chats that combined into this solution = each member + its folded dupes (so the UI can
-        # expand the cluster row and read every original chat, even the same-meaning ones the fold hid).
-        chats = []
-        for m in members:
-            msid = (m.get("signal_id") or "").strip()
-            if not msid:
-                continue
-            chats.append({"signal_id": msid, "label": m.get("label") or "", "count": 1})
-            for dup in folded.get(msid, []):
-                chats.append({"signal_id": dup.get("id"), "label": dup.get("name") or "", "count": 1})
-        try:
-            row = initiatives.attach_signal_to_solution(iid, target_sid, {
-                "signal_id": anchor, "relation": "aligns", "worth": cworth, "worth_score": None, "how": "",
-                "count": int(c.get("count") or 1), "member_count": len(chats) or int(c.get("member_count") or len(members)),
-                "source": c.get("source") or "chat", "label": stmt,
-                "members": chats,
-                "at": now}, target=db)
-            if isinstance(row, dict) and isinstance(row.get("solutions_src"), list):
-                src = [s for s in row["solutions_src"] if isinstance(s, dict)]   # keep local view current
-            changed += 1
-        except Exception as e:                                       # noqa: BLE001
-            print("decide carry: attach failed:", e)
-    return changed
+    """Retired compatibility no-op.
+
+    Post-creation clusters may be reviewed, but cannot create candidates or direct
+    attachments.  Keeping this function as a no-op makes the invariant resilient to
+    legacy callers while avoiding a hidden write path back into the solution ledger.
+    """
+    return 0
 
 
 def _sol_cluster_inter(clusters, db=None):
@@ -6884,13 +7272,15 @@ def initiative_evidence_ep(iid: str):
     correlated = next((c for c in clusters if c.get("related")), None)
     uncorrelated = next((c for c in clusters if not c.get("related")), None)
     pending = sum(1 for c in clusters for s in (c.get("signals") or []) if not s.get("correlation_done"))
-    # SOLUTION-CLUSTERS: correlated (auto-carry to Decide) + no-correlation (markable). Pure read + cached NLI.
+    # SOLUTION-CLUSTERS: post-creation solution/task proposals for review, plus no-correlation proposals a PM can
+    # mark as evidence.  They never auto-carry into the Decide ledger. Pure read + cached NLI.
     try:
         sol_clusters = _build_solution_clusters(it)
     except Exception as e:                                        # noqa: BLE001
         print("build solution clusters failed:", e)
         sol_clusters = {"correlated": [], "no_correlation": [], "inter": {}}
-    # OPEN SEAM: each correlated solution-cluster auto-carries to Decide (it already IS a Decide solution).
+    # Compatibility receipt only — each correlated solution-cluster is reviewable,
+    # not automatically promoted to a Decide solution.
     for _c in sol_clusters.get("correlated", []):
         _route_solution_cluster_to_decide(iid, _c, "correlated")
     # Inline the solution-cluster COUNT (duped + same-meaning) + anchor onto each signal row, so the EXISTING
@@ -6944,9 +7334,8 @@ def initiative_evidence_ep(iid: str):
                       "sol_correlated": len(sol_clusters.get("correlated", [])),
                       "sol_no_correlation": len(sol_clusters.get("no_correlation", []))},
             "note": ("Signals from live chat and meetings, mapped to this initiative by GLM. Each correlated "
-                     "signal carries a relation score (0-10) and how it moved a hypothesis. An uncorrelated "
-                     "signal can still be marked as evidence — that routes it into the hypotheses and keeps it "
-                     "for the Decide stage.")}
+                     "signal carries a relation score (0-10) and its typed hypothesis receipt when grounded. "
+                     "A classified solution/task is a review proposal; statements never become solution evidence.")}
 
 
 @app.post("/api/initiatives/{iid}/evidence/{fid}/mark")
@@ -6972,7 +7361,8 @@ def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
         if not f.get("marked_evidence"):                         # first mark only — idempotent
             initiatives.files.mark_evidence(iid, fid, by=_me_min())
             _mark_evidence_node(iid, fid, f)                     # surface in the validate graph — NO hypothesis is created/run
-            # Decide: a marked-as-evidence signal now ENTERS Decide — classify + (if a solution) attach it.
+            # Classify for the post-creation review queue. Marking changes Validate
+            # evidence only; it must not attach a later file to an investigation-born solution.
             try:
                 _decide_process_signal(it, iid, fid, _blocks_text(f.get("blocks")) or f.get("excerpt") or f.get("name") or "",
                                        source=f.get("kind") or "chat", verdict=(f.get("correlation") or {}), marked=True)
@@ -6994,9 +7384,12 @@ def initiative_mark_evidence_ep(iid: str, fid: str, req: EvidenceMark):
 
 @app.post("/api/initiatives/{iid}/solution-cluster/mark")
 def initiative_mark_solution_cluster_ep(iid: str, req: SolutionClusterMark):
-    """Mark a NO-CORRELATION solution-cluster as evidence (or undo) → carry it to Decide. Marks EVERY member
-    signal via the standard per-signal mark flow (which makes each eligible → attaches it to a Decide solution),
-    so the whole cluster moves as a unit. Then invokes the open Decide-carry seam. Returns the fresh envelope."""
+    """Mark a post-creation NO-CORRELATION solution cluster as Validate evidence (or undo).
+
+    Marking makes the proposal eligible for the review queue, but it does not create
+    a solution or attach it as direct evidence.  That preserves the distinction between
+    later context and the immutable investigation snapshot.
+    """
     try:
         it = initiatives.get_initiative(iid, detail=True)
     except Exception as e:                                        # noqa: BLE001
@@ -7005,17 +7398,12 @@ def initiative_mark_solution_cluster_ep(iid: str, req: SolutionClusterMark):
         return {"ok": False, "error": "not found"}
     ids = [s for s in (req.member_signal_ids or []) if s][:50]
     for fid in ids:
-        try:                                  # reuse the per-signal mark path (mark_evidence + graph node + Decide attach)
+        try:                                  # reuse the per-signal mark path (mark evidence + graph node + review label)
             initiative_mark_evidence_ep(iid, fid, EvidenceMark(marked=req.marked))
         except Exception as e:                                    # noqa: BLE001
             print("solution-cluster member mark failed:", e)
-    if req.marked and ids:                    # the marked cluster carries into Decide immediately (auto, no gate)
+    if req.marked and ids:
         _route_solution_cluster_to_decide(iid, {"anchor_signal_id": ids[0], "member_signal_ids": ids}, "marked")
-        try:
-            it2 = initiatives.get_initiative(iid, detail=True) or it
-            _integrate_solution_clusters_into_decide(it2, iid)
-        except Exception as e:                                        # noqa: BLE001
-            print("decide carry on mark failed:", e)
     activity.record("initiative.solution_cluster_marked" if req.marked else "initiative.solution_cluster_unmarked",
                     title=("Marked a solution-cluster as evidence" if req.marked else "Unmarked a solution-cluster"),
                     detail=f"{len(ids)} signal(s)", target_type="initiative", target_id=iid,
@@ -7473,6 +7861,151 @@ def _apply_correlation_to_hypotheses(iid, verdict, fid="", db=None, forced=False
     return ""
 
 
+POST_STATEMENT_EVIDENCE_V = 2
+POST_STATEMENT_NEW_HYP_CONFIDENCE = float(os.environ.get("POST_STATEMENT_NEW_HYP_CONFIDENCE", "0.72"))
+
+
+def _route_post_solution_proposal(it, iid, fid, proposal, source, verdict, db=None):
+    """Project a later action proposal onto a hypothesis without crediting causality.
+
+    First match the intervention to an existing solution, then inherit only that
+    solution's durable hypothesis link. If no solution/hypothesis safely matches,
+    create one provisional ``post_action`` routing hypothesis so the proposal is
+    visible in Hypotheses as well as Decide. The action is never a supporting
+    receipt: its confidence contribution is exactly zero until later evidence
+    independently supports or counters it.
+    """
+    proposal = (proposal or "").strip()[:1200]
+    if not proposal or not verdict.get("correlated"):
+        return ""
+    try:
+        cards, _fresh = _current_solution_cards(it)
+        _attach_solution_hyp_fit(cards, it)
+    except Exception as e:                                           # noqa: BLE001
+        print("post proposal solution cards failed:", e)
+        cards = []
+    alignment = _post_solution_alignment(cards, it, proposal) if cards else {
+        "alignment_status": "unmatched", "match_reason": "No existing intervention is available for matching.",
+        "matched_solution_id": "", "matched_hypothesis_id": "",
+    }
+    hid = str(alignment.get("matched_hypothesis_id") or "")
+    hyps, _ = _recover_hypotheses(it)
+    by_id = {str(h.get("id") or ""): h for h in hyps if isinstance(h, dict) and h.get("id")}
+    if alignment.get("alignment_status") == "matched" and hid and hid in by_id:
+        verdict.update({
+            "fits_hypothesis": hid,
+            "target_hid": hid,
+            "target_label": (by_id[hid].get("statement") or "")[:600],
+            "hypothesis_impact": f"proposal mapped to {hid}",
+            "causal_ledger_excluded": True,
+            "post_evidence": {
+                "status": "linked_solution_proposal", "role": "solution_proposal",
+                "hypothesis_id": hid, "solution_id": alignment.get("matched_solution_id") or "",
+                "source": source, "alignment": alignment,
+            },
+        })
+        return verdict["hypothesis_impact"]
+
+    # The user can still inspect and route an unmatched action from Hypotheses.
+    # It gets an explicit, low-confidence *routing* hypothesis rather than an
+    # invented causal claim or a silently duplicated solution.
+    route_statement = f"Investigate whether this proposed intervention addresses the current problem: {proposal}"
+    _row, new_hid = initiatives.add_signal_hypothesis(iid, {
+        "statement": route_statement, "assessment": "possible",
+        "rationale": ("Post-initiative action proposal has no safe match to an existing intervention; "
+                      "human review is required before it becomes work."),
+        "evidence_for_n": 0, "from_signal_id": fid, "origin": "post_action",
+        "provisional": True, "source": source,
+    }, target=db)
+    if new_hid:
+        verdict.update({
+            "fits_hypothesis": new_hid,
+            "target_hid": new_hid,
+            "target_label": route_statement[:600],
+            "hypothesis_impact": f"new provisional routing hypothesis {new_hid}",
+            "causal_ledger_excluded": True,
+            "post_evidence": {
+                "status": "new_provisional_action_hypothesis", "role": "solution_proposal",
+                "hypothesis_id": new_hid, "solution_id": "", "source": source,
+                "alignment": alignment,
+            },
+        })
+        return verdict["hypothesis_impact"]
+    verdict["post_evidence"] = {
+        "status": "unmatched_solution_proposal", "role": "solution_proposal", "source": source,
+        "alignment": alignment,
+    }
+    return ""
+
+
+def _apply_post_statement_evidence(it, iid, fid, text, source, verdict, solution_meta=None, db=None):
+    """Route one later statement or solution proposal through its typed path.
+
+    A statement can independently support/counter an existing hypothesis or create
+    a provisional causal hypothesis. A classified action maps to the solution's
+    hypothesis (or a provisional routing hypothesis) but never alters confidence.
+    """
+    verdict["post_evidence_v"] = POST_STATEMENT_EVIDENCE_V
+    verdict["causal_ledger_excluded"] = True
+    verdict["post_evidence"] = {"status": "not_statement", "role": "context"}
+    solution_meta = solution_meta if isinstance(solution_meta, dict) else {}
+    if solution_meta.get("is_solution") and solution_meta.get("kind") == "solution":
+        proposal = solution_meta.get("statement") or text
+        return _route_post_solution_proposal(it, iid, fid, proposal, source, verdict, db=db)
+    if not verdict.get("correlated") or str(verdict.get("kind") or "") != "statement":
+        for key in ("fits_hypothesis", "target_hid", "target_label", "new_hypothesis", "hypothesis_impact"):
+            verdict.pop(key, None)
+        return ""
+    hyps, _ = _recover_hypotheses(it)
+    by_id = {str(h.get("id") or ""): h for h in hyps if isinstance(h, dict) and h.get("id")}
+    hid = str(verdict.get("fits_hypothesis") or "")
+    if hid and hid in by_id:
+        stance = _classify_statement_stance(text, by_id[hid].get("statement") or "")
+        if stance not in ("support", "counter"):
+            verdict["post_evidence"] = {"status": "neutral", "role": "context", "hypothesis_id": hid}
+            return ""
+        direction = "against" if stance == "counter" else "for"
+        initiatives.record_post_hypothesis_evidence(iid, hid, fid, direction=direction, source=source, target=db)
+        verdict.update({
+            "fits_hypothesis": hid, "target_hid": hid,
+            "target_label": (by_id[hid].get("statement") or "")[:600],
+            "evidence_direction": direction,
+            "hypothesis_impact": f"{'weakened' if direction == 'against' else 'strengthened'} {hid}",
+            "causal_ledger_excluded": False,
+            "post_evidence": {"status": "linked", "role": "statement_evidence", "hypothesis_id": hid,
+                              "direction": direction, "source": source},
+        })
+        return verdict["hypothesis_impact"]
+
+    # A novel hypothesis is allowed only from a classifier-confirmed statement and
+    # a model-authored causal candidate with a strong confidence receipt.  This is
+    # what prevents a generic comment or an unmatched action from fabricating H+1.
+    candidate = verdict.get("new_hypothesis") if isinstance(verdict.get("new_hypothesis"), dict) else {}
+    try:
+        classified_confidence = float(verdict.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        classified_confidence = 0.0
+    if (candidate.get("statement") and verdict.get("decided_by") == "ai"
+            and classified_confidence >= POST_STATEMENT_NEW_HYP_CONFIDENCE):
+        _row, new_hid = initiatives.add_signal_hypothesis(iid, {
+            "statement": candidate.get("statement"), "assessment": "possible",
+            "rationale": verdict.get("why") or "", "evidence_for_n": 1,
+            "from_signal_id": fid, "origin": "post_signal", "provisional": True, "source": source,
+        }, target=db)
+        if new_hid:
+            verdict.update({
+                "fits_hypothesis": new_hid, "target_hid": new_hid,
+                "target_label": (candidate.get("statement") or "")[:600],
+                "hypothesis_impact": f"new provisional hypothesis {new_hid}",
+                "causal_ledger_excluded": False,
+                "post_evidence": {"status": "new_provisional_hypothesis", "role": "statement_evidence",
+                                  "hypothesis_id": new_hid, "direction": "for", "source": source},
+            })
+            return verdict["hypothesis_impact"]
+    verdict["post_evidence"] = {"status": "unmatched", "role": "context"}
+    return ""
+
+
 def _live_graph_node(fid, source, label, verdict, restricted=False, audience=None):
     """The Validate-graph node for a live chat/meeting signal, built from its verdict (persisted at ingest)."""
     sc = verdict.get("score")
@@ -7513,10 +8046,14 @@ def _unmark_graph_node(iid, fid):
 def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
                                 label="", restricted=False, audience=None, forced=False,
                                 verdict=None, skip_if_applied=True):
-    """ALL correlation work for ONE signal, done ONCE at INGEST and fully PERSISTED so the read path is a pure
-    DB fetch: deterministically categorize it (cosine), route into the hypothesis ledger (bump the one it fits /
-    create one if novel), stamp the target hypothesis, persist the verdict, and APPEND its node to the STORED
-    Validate graph. IDEMPOTENT — a signal already scored (applied) is NOT re-run unless `forced`.
+    """ALL correlation work for ONE *post-creation* signal, done once at ingest.
+
+    It persistently categorizes relatedness for Identify/Validate. A later action
+    maps to a routing hypothesis for review; a classifier-confirmed **statement**
+    may contribute receipt-carrying support/counter evidence or seed a provisional
+    causal hypothesis.
+    IDEMPOTENT
+    — a signal already scored (applied) is NOT re-run unless `forced`.
     `verdict` — pass a PRE-COMPUTED verdict (the ingest path scores BEFORE create_file so the signal shows
     already-scored, then calls this with skip_if_applied=False to do routing/graph/Decide-attach without
     recomputing). Returns the verdict. Never raises."""
@@ -7527,7 +8064,9 @@ def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
                 # STALE-VERSION RE-SCORE: a verdict minted by an OLDER classifier (corr_v < _CORR_VERDICT_V), and
                 # NOT a PM force-mark, falls THROUGH to recompute below (the 2026-07-11 AI-relatedness/noise
                 # rebuild re-buckets already-scored signals). A current-version verdict short-circuits as before.
-                _stale = _si(existing.get("corr_v")) < _CORR_VERDICT_V and not existing.get("pm_marked")
+                _stale = ((_si(existing.get("corr_v")) < _CORR_VERDICT_V
+                           or _si(existing.get("post_evidence_v")) < POST_STATEMENT_EVIDENCE_V)
+                          and not existing.get("pm_marked"))
                 if not _stale:
                     # Correlation is done — but the Decide labeling (dedup + solution/not classify) is a SEPARATE,
                     # independently-idempotent step (keyed on solution_meta.applied). Run it here so a legacy or
@@ -7553,11 +8092,19 @@ def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
             if seed:
                 verdict["new_hypothesis"] = {"statement": seed[:600], "assessment": "possible"}
                 verdict["target_label"] = seed[:600]
-    impact = _apply_correlation_to_hypotheses(iid, verdict, fid, db, forced=forced)
-    verdict["hypothesis_impact"] = impact
-    m = re.search(r"\bH\d+\b", impact or "")           # finalize target hid (a new hypothesis just got its id)
-    if m:
-        verdict["target_hid"] = m.group(0)
+    # Classification must happen before typed routing: an action is distinguished
+    # from a statement by the durable solution_meta receipt, not by reply context.
+    try:
+        solution_meta = _decide_process_signal(it, iid, fid, text, source=source,
+                                                verdict=verdict, marked=False, db=db, label=label) or {}
+    except Exception as e:                                           # noqa: BLE001
+        print("decide intake before post routing failed:", e)
+        solution_meta = {}
+    # Typed post-creation boundary: grounded statements affect only the matched
+    # hypothesis; actions map to a routing hypothesis but never causal confidence.
+    # This runs before persisting so source, ledger and UI share one durable receipt.
+    impact = _apply_post_statement_evidence(it, iid, fid, text, source, verdict,
+                                             solution_meta=solution_meta, db=db)
     verdict["applied"] = True
     if forced:
         verdict["pm_marked"] = verdict["pm_routed"] = True
@@ -7573,14 +8120,48 @@ def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
             initiatives.remove_validate_graph_signal(iid, f"sig_{fid}", target=db)
     except Exception as e:                                           # noqa: BLE001
         print("graph node update failed:", e)
-    # Decide intake: classify (solution vs not) + dedup + (if a correlated solution) attach to a solution.
-    # Runs for ALL signals; only a correlated solution-signal actually attaches (uncorrelated ones wait for a
-    # PM mark-as-evidence). Best-effort — never blocks the correlation write.
-    try:
-        _decide_process_signal(it, iid, fid, text, source=source, verdict=verdict, marked=False, db=db, label=label)
-    except Exception as e:                                           # noqa: BLE001
-        print("decide intake (persist) failed:", e)
     return verdict
+
+
+def _backfill_post_statement_evidence(it, iid, db=None, cap=16):
+    """One bounded migration pass for files captured under the former context-only policy.
+
+    It reuses the exact live ingest path and writes ``post_evidence_v`` on every
+    visited record, so it runs once per legacy signal rather than turning every
+    Hypotheses view into a model batch.  This repairs existing Pages/chats without
+    trusting their stale nearest-hypothesis fields.
+    """
+    try:
+        files = initiatives.files.list_files(iid, target=db)
+    except Exception:
+        return 0
+    repaired = 0
+    for lean in files:
+        if repaired >= cap:
+            break
+        if (lean.get("kind") or "") not in ("chat", "transcript", "file", "page"):
+            continue
+        cor = lean.get("correlation") if isinstance(lean.get("correlation"), dict) else {}
+        if _si(cor.get("post_evidence_v")) >= POST_STATEMENT_EVIDENCE_V:
+            continue
+        fid = lean.get("id")
+        if not fid:
+            continue
+        try:
+            full = initiatives.files.get_file(iid, fid, target=db) or {}
+            text = _blocks_text(full.get("blocks") or [], cap=6000)
+            text = (f"{full.get('name') or lean.get('name') or ''}\n\n{text}").strip()
+            if not text:
+                continue
+            fresh_it = initiatives.get_initiative(iid, target=db, detail=True) or it
+            _persist_signal_correlation(fresh_it, iid, fid, text, lean.get("kind") or "chat",
+                                        lean.get("freshness") or {}, db, label=lean.get("name") or "",
+                                        restricted=lean.get("visibility") == "restricted",
+                                        audience=lean.get("audience") or [], skip_if_applied=False)
+            repaired += 1
+        except Exception as e:                                    # noqa: BLE001
+            print("post statement evidence backfill failed:", e)
+    return repaired
 
 
 def _process_initiative_file(iid, filename, data, pre_extracted=None):
@@ -8020,11 +8601,17 @@ def tag_page_initiatives_ep(pid: str, req: PageTagInitiatives):
     # contextvars propagate (unlike a fresh daemon thread). So the signal is fully created + correlated +
     # routed BEFORE we respond — no race, errors surface, and the initiative view shows it on next refresh.
     try:
-        created = _route_page_to_initiatives(page, iids, author, db, wid)
+        routed = _route_page_to_initiatives(page, iids, author, db, wid) or {}
     except Exception as e:                                       # noqa: BLE001
         print("tag page route failed:", e)
         return {"ok": False, "error": "could not tag the page to initiatives"}
-    return {"ok": True, "tagged": int(created or 0), "requested": len(iids)}
+    tagged = int(routed.get("created") or 0)
+    results = routed.get("results") if isinstance(routed.get("results"), list) else []
+    # A zero-write result is a failure, not a benign success toast.  Preserve the
+    # per-initiative receipt so callers can offer a retry without guessing.
+    return {"ok": bool(tagged), "tagged": tagged, "requested": len(iids),
+            "results": results,
+            "error": "Could not store this page as an initiative signal" if not tagged else ""}
 
 
 class PageCommentReq(BaseModel):
@@ -9105,9 +9692,15 @@ CHAT_MODELS = {
     # (≤65536 verified, first token ~1.5s). Supports reasoning (thinking/effort via the openrouter mech).
     "nemotron-3-super":      {"provider": "openrouter", "id": "nvidia/nemotron-3-super-120b-a12b:free",
                               "max_tokens": int(os.environ.get("CHAT_NEMOTRON_MAX", "32768")), "extra": {}},
+    # Code-analysis primary: larger reasoning model for repository traversal. The specialized Act pipeline
+    # below has the same model and an explicit Laguna fallback chain.
+    "nemotron-3-ultra":      {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+                              "max_tokens": int(os.environ.get("CHAT_NEMOTRON_ULTRA_MAX", "32768")), "extra": {}},
     # OpenRouter — Poolside Laguna XS.2 (free). REAL caps: 256K context · 32768 max OUTPUT · supports reasoning.
-    "laguna-xs2":            {"provider": "openrouter", "id": "poolside/laguna-xs.2:free",
+    "laguna-xs2":            {"provider": "openrouter", "id": "poolside/laguna-xs-2.1:free",
                               "max_tokens": int(os.environ.get("CHAT_LAGUNA_MAX", "32768")), "extra": {}},
+    "laguna-m1":             {"provider": "openrouter", "id": "poolside/laguna-m.1:free",
+                              "max_tokens": int(os.environ.get("CHAT_LAGUNA_M1_MAX", "32768")), "extra": {}},
 }
 DEFAULT_CHAT_MODEL = "nemotron-3-super"
 # NVIDIA's free `integrate.api.nvidia.com` endpoint is currently unreliable — it read-times-out on EVERY
@@ -9146,14 +9739,14 @@ def _resolve_chat_model(name):
 # budget. When the user is on a WEAK-for-code model, a code turn silently swaps to a STRONG one (default
 # gpt-oss-120b) so the code-analysis FLOW is stable regardless of the chat model. Respect the user's pick
 # for strong models; override only for the weak ones. Both are knobs.
-CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "nemotron-3-super")      # the stable code-lane model (NVIDIA gpt-oss is down)
-CODE_AGENT_FORCE = os.environ.get("CODE_AGENT_FORCE", "0") == "1"              # always override (even strong picks)
+CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "nemotron-3-ultra")      # stable high-capacity code-lane model
+CODE_AGENT_FORCE = os.environ.get("CODE_AGENT_FORCE", "1") == "1"              # code analysis must use its dedicated model
 # A code-analysis turn (trace a flow, find a bug, explain a system) legitimately needs MORE tool steps
 # than a quick lookup — the agentloop default MAX_TURNS=14 is "sparse" for a deep trace. Bump the budget
 # for code turns so the agent can chain Semantic→Grep→Read→Trace across several files without hitting the
 # forced-synthesis fallback mid-investigation. Knob; 0 = use the agentloop default.
 CODE_AGENT_MAX_TURNS = int(os.environ.get("CODE_AGENT_MAX_TURNS", "22"))
-_STRONG_CODE_MODELS = {"gpt-oss-120b", "kimi-k2.6", "nemotron-3-super", "glm-5.1", "laguna-xs2"}
+_STRONG_CODE_MODELS = {"gpt-oss-120b", "kimi-k2.6", "nemotron-3-super", "nemotron-3-ultra", "glm-5.1", "laguna-xs2", "laguna-m1"}
 _WEAK_CODE_MODELS = {"minimax-m3", "step-3.7-flash", "gemini-3.1-flash-lite", "gemma-4-31b"}
 
 
@@ -9190,7 +9783,9 @@ THINKING_CAPS = {
     # OpenRouter Gemma — full on/off + graded effort via OpenRouter's unified `reasoning` param.
     "gemma-4-31b":           {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "medium"},
     "nemotron-3-super":      {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "medium"},
-    "nemotron-3-super":      {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "medium"},
+    "nemotron-3-ultra":      {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "high"},
+    "laguna-xs2":            {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "high"},
+    "laguna-m1":             {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "high"},
 }
 
 

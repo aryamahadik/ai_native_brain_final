@@ -2,7 +2,7 @@
 
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getSolutions, getHypotheses, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
+import { getSolutions, getHypotheses, getInitiative, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
@@ -29,6 +29,17 @@ const SRC = {
   file:       { icon: '📄', label: 'File' },
   page:       { icon: '📃', label: 'Page' },
 };
+
+function reviewRouteLabel(a, fallback = 'this solution') {
+  if (a?.alignment_status === 'matched') {
+    const solution = a.matched_solution_human_id || 'existing solution';
+    const hypothesis = a.matched_hypothesis_human_id;
+    const score = a.match_score != null ? ` · match ${Math.round(Number(a.match_score) * 100)}%` : '';
+    return `matches ${solution}${hypothesis ? ` · addresses ${hypothesis}` : ''}${score}`;
+  }
+  if (a?.alignment_status === 'ambiguous') return 'needs human routing · ambiguous match';
+  return a?.review_origin === 'post_initiative_solution' ? 'needs human routing' : fallback;
+}
 
 function deriveEffort(sol) {
   const n = sol.support || (sol.attachments || []).length;
@@ -63,6 +74,7 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
   const isLive = a.source === 'chat' || a.source === 'transcript';
   const memberCount = a.member_count || (a.members ? a.members.length : 0);
   const worthScore = a.worth_score != null ? `R ${Number(a.worth_score).toFixed(1)}` : null;
+  const reviewAccepted = a.review_origin === 'post_initiative_solution' && a.review_status === 'accepted';
   // one shared left gutter for the expanded rows + action row — equals the lead-icon box (20px emoji)
   // plus the flex gap (10px) plus a hair, so everything lines up under the main text, not a magic number.
   const IND = 34;
@@ -95,6 +107,20 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
                 <span className="chip chip--mono" style={{ ...xs, color: 'var(--accent)' }}>LIVE</span>
               </>
             )}
+            {a.review_origin === 'post_initiative_solution' && (
+              <>
+                <span>·</span>
+                <span className="chip chip--mono" style={{ ...xs, color: reviewAccepted ? 'var(--success)' : undefined }}>
+                  {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'POST-CREATION PROPOSAL'}
+                </span>
+                {a.match_reason && (
+                  <>
+                    <span>·</span>
+                    <span title={a.match_reason}>{a.alignment_status === 'matched' ? 'same intervention' : 'not auto-attached'}</span>
+                  </>
+                )}
+              </>
+            )}
             {a.count > 0 && (
               <>
                 <span>·</span>
@@ -108,6 +134,11 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
               </>
             )}
           </div>
+          {a.review_origin === 'post_initiative_solution' && a.alignment_status !== 'matched' && a.match_reason && (
+            <div className="faint" style={{ ...xs, marginTop: 4, lineHeight: 1.35 }}>
+              Not linked to a hypothesis automatically: {a.match_reason}
+            </div>
+          )}
         </div>
         <span className="att-row__go"><Icon name="chevDown" size={14} /></span>
       </div>
@@ -123,7 +154,13 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
           ))}
         </div>
       )}
-      {canEdit && (
+      {canEdit && reviewAccepted && (
+        <div className="row gap2" style={{ padding: '0 0 12px', paddingLeft: IND, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span className="chip chip--mono" style={{ ...xs, color: 'var(--success)' }}>✓ REVIEW COMPLETED</span>
+          <span className="faint" style={xs}>{a.review_task_ref ? `Act task ${a.review_task_ref} was created.` : 'An Act task was created.'}</span>
+        </div>
+      )}
+      {canEdit && !reviewAccepted && (
         <div className="row gap2" style={{ padding: '0 0 12px', paddingLeft: IND, alignItems: 'center', flexWrap: 'wrap' }}>
           <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
             onClick={() => onAccept && onAccept(a)}>
@@ -146,11 +183,6 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId }) {
   const fitById = {};
   for (const f of (sol.hyp_fit || [])) fitById[f.id] = f.score;
   const hasFit = (sol.hyp_fit || []).length > 0;
-  let topConfId = null, topConf = -1;
-  for (const h of hyps) {
-    const pct = h.confidence_pct != null ? h.confidence_pct : -1;
-    if (pct > topConf) { topConf = pct; topConfId = h.id; }
-  }
   // when cosine scores exist, show the hypotheses that were scored; when they don't (embedder cold / legacy
   // card), still list every hypothesis so a GROUNDED alignment (best_fit_hyp_id) stays visible + marked BEST FIT.
   let list = hasFit ? hyps.filter((h) => fitById[h.id] != null) : [...hyps];
@@ -192,12 +224,17 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId }) {
                   <Chip mono accent={isAnchored(h)}>
                     {isAnchored(h) ? `ANCHORED · ${h.human_id || h.id}` : (h.human_id || h.id)}
                   </Chip>
-                  {h.id === topConfId && <Chip mono active>TOP CONFIDENCE</Chip>}
                   {aligned && <Chip mono accent>BEST FIT</Chip>}
                   <span className="grow" />
-                  <span className="mono faint" style={xs}>{score != null ? score.toFixed(2) : ''}</span>
+                  {h.confidence_pct != null && <span className="mono faint" style={xs}>hypothesis {h.confidence_pct}%</span>}
                 </div>
                 <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{h.statement}</div>
+                {score != null && (
+                  <p className="faint" style={{ ...xs, marginTop: 6 }}>
+                    Semantic relatedness <b className="strong" style={{ color: 'var(--text)' }}>{Math.round(score * 100)}%</b>
+                    {' '}· an embedding comparison, not action-effectiveness evidence.
+                  </p>
+                )}
                 {h.rationale && (
                   <p className="faint" style={{ ...xs, marginTop: 6 }}>
                     {aligned && <b className="strong" style={{ color: 'var(--text)' }}>This solution best fits this hypothesis. </b>}
@@ -217,26 +254,44 @@ function AlignChip({ sol, hyps }) {
   if (!hyps || !hyps.length || sol.best_fit_hyp_id == null) return null;
   const h = hyps.find((x) => x.id === sol.best_fit_hyp_id);
   if (!h) return null;
-  let topConfId = null, topConf = -1;
-  for (const x of hyps) {
-    const pct = x.confidence_pct != null ? x.confidence_pct : -1;
-    if (pct > topConf) { topConf = pct; topConfId = x.id; }
-  }
   return (
-    <>
-      <Chip mono accent={!!h.anchored}>
-        {h.anchored ? 'ANCHORED · ' : 'ALIGNS · '}{h.human_id || h.id}
-      </Chip>
-      {h.id === topConfId && <Chip mono active>TOP CONFIDENCE</Chip>}
-    </>
+    <Chip mono accent={!!h.anchored}>
+      {h.anchored ? 'ANCHORED · ' : 'ALIGNS · '}{h.human_id || h.id}
+    </Chip>
   );
+}
+
+function chainMath(sol, hyps = []) {
+  const cc = sol.confidence_components || {};
+  const hyp = hyps.find((h) => h?.id === (cc.hypothesis_id || sol.best_fit_hyp_id)) || null;
+  const hypothesisPct = cc.hypothesis_context_pct ?? hyp?.confidence_pct ?? null;
+  const semanticPct = cc.semantic_relatedness_pct;
+  const alignmentPct = cc.hypothesis_solution_fit_pct ?? semanticPct ?? null;
+  const lexicalPct = cc.lexical_target_overlap_pct ?? null;
+  const fitMethod = cc.fit_method || '';
+  const linkage = cc.solution_hypothesis_linkage || (sol.fit_source === 'grounded' ? 'ledger_link' : sol.fit_source === 'cosine' ? 'semantic_fallback' : 'unlinked');
+  const linkageLabel = linkage === 'ledger_link' ? 'Ledger-linked'
+    : linkage === 'semantic_fallback' ? 'Semantic fallback' : 'Not linked';
+  const evidenceReady = cc.has_direct_grounding === true && sol.confidence_pct != null;
+  return {
+    cc, hyp, hypothesisPct, semanticPct, alignmentPct, lexicalPct, fitMethod, linkage, linkageLabel, evidenceReady,
+    directEvidencePct: cc.direct_solution_evidence_pct ?? null,
+    chainPct: cc.chain_confidence_pct ?? (evidenceReady ? sol.confidence_pct : null),
+  };
 }
 
 function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId, canEdit = true }) {
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   const effort = deriveEffort(sol);
-  const totalReview = atts.length + (pendingSignals || []).length;
+  // Direct attachments are already accepted evidence.  The review control is
+  // intentionally reserved for post-creation solution/task proposals; statements
+  // never reach this component from the server.
+  const reviewItems = pendingSignals || [];
+  const openReviews = reviewItems.filter((a) => a.review_status !== 'accepted');
+  const completedReviews = reviewItems.filter((a) => a.review_status === 'accepted');
+  const totalReview = reviewItems.length;
+  const math = chainMath(sol, hyps);
   return (
     <div className="hyprow-wrap">
       <div className="hyprow">
@@ -252,15 +307,24 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
             <span className="ent-code">{sol.human_id || sol.id}</span>
             {sol.is_current && <Chip mono accent>CURRENT</Chip>}
             <AlignChip sol={sol} hyps={hyps} />
-            {sol.confidence_pct != null && (
+            {math.hypothesisPct != null && (
               <>
                 <span>·</span>
                 <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
-                  <span className="dot" style={{ background: BAND_COLOR[sol.band] || 'var(--text-3)' }} />
-                  {sol.confidence_pct}% conf
+                  Hypothesis {math.hypothesisPct}%
                 </span>
               </>
             )}
+            <span>·</span>
+            <span title={math.linkage === 'ledger_link' ? 'Explicit solution-to-hypothesis ledger link' : 'Best semantic hypothesis match'}>{math.linkageLabel}</span>
+            {math.alignmentPct != null && <><span>·</span><span>Fit {math.alignmentPct}%</span></>}
+            <span>·</span>
+            <span>{math.evidenceReady ? `Solution evidence ${math.directEvidencePct}%` : 'Solution evidence awaiting'}</span>
+            <span>·</span>
+            <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <span className="dot" style={{ background: math.evidenceReady ? (BAND_COLOR[sol.band] || 'var(--text-3)') : 'var(--text-3)' }} />
+              {math.evidenceReady ? `Chain ${math.chainPct}%` : 'Chain unscored'}
+            </span>
             <span>Effort {effort}</span>
             <span>·</span>
             <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
@@ -273,18 +337,19 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
                 <span>{atts.length} attached</span>
               </>
             )}
-            {(pendingSignals || []).length > 0 && (
+            {openReviews.length > 0 && (
               <>
                 <span>·</span>
-                <span style={{ color: 'var(--accent)' }}>{(pendingSignals || []).length} pending</span>
+                <span style={{ color: 'var(--accent)' }}>{openReviews.length} to review</span>
               </>
             )}
+            {completedReviews.length > 0 && <><span>·</span><span style={{ color: 'var(--success)' }}>{completedReviews.length} completed</span></>}
           </div>
         </div>
         {totalReview > 0 && (
           <Button size="sm"
             onClick={(e) => { e.stopPropagation(); onToggleReview(); }}>
-            {totalReview} to review <Icon name="chevDown" size={13} />
+            {openReviews.length ? `${openReviews.length} to review` : `${completedReviews.length} completed`} <Icon name="chevDown" size={13} />
           </Button>
         )}
         {hyps.length > 0 && (
@@ -302,17 +367,9 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
       {reviewOpen && totalReview > 0 && (
         <div className="block block--box" style={{ margin: '0 0 10px 0' }}>
           <div className="col">
-            {(pendingSignals || []).map((a) => (
+            {reviewItems.map((a) => (
               <RouteCard key={a.signal_id} a={a}
-                routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
-                onAccept={onAccept} onReject={onReject}
-                acceptBusy={acceptBusySig === a.signal_id}
-                rejectBusy={attBusy === a.signal_id}
-                canAccept={canAccept} canEdit={canEdit} />
-            ))}
-            {atts.map((a) => (
-              <RouteCard key={a.signal_id} a={a}
-                routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: true }}
+                routing={{ label: reviewRouteLabel(a), color: 'var(--accent)', hideTarget: false }}
                 onAccept={onAccept} onReject={onReject}
                 acceptBusy={acceptBusySig === a.signal_id}
                 rejectBusy={attBusy === a.signal_id}
@@ -401,6 +458,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
         || [...(initiative?.hypotheses || []), ...(initiative?.hypotheses_src || [])].find((h) => h && h.id === sol.best_fit_hyp_id)))
     || null;
   const hyp = alignedHyp || anchoredHypothesis(initiative);
+  const math = chainMath(sol, hyps || []);
 
   // Solution evidence → Data deep-link. Attachments/members are a MIX of KG signal ids and captured
   // `if_…` file ids; kgSignalIds keeps only the browsable KG ones (else the stat stays inert).
@@ -470,12 +528,12 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
 
             {pend.length > 0 && (
               <div className="block block--box">
-                <div className="block__head"><span className="eyebrow">PENDING REVIEW · {pend.length}</span></div>
-                <p className="faint" style={{ ...xs, margin: '-4px 0 10px' }}>Signals from Validate mapped to this solution — accept to attach them as evidence, or reject.</p>
+                <div className="block__head"><span className="eyebrow">POST-CREATION SOLUTION/TASK REVIEW · {pend.length}</span></div>
+                <p className="faint" style={{ ...xs, margin: '-4px 0 10px' }}>Only later solution/task proposals appear here. Grounded statements are shown with their hypothesis evidence; accepting a proposal creates Act work and does not turn it into direct solution evidence.</p>
                 <div className="col">
                   {pend.map((a) => (
                     <RouteCard key={a.signal_id} a={a}
-                      routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: false }}
+                      routing={{ label: reviewRouteLabel(a), color: 'var(--accent)', hideTarget: false }}
                       onAccept={onAddSignal ? () => onAddSignal(a) : null}
                       onReject={onDeleteAtt ? () => onDeleteAtt(a) : null}
                       acceptBusy={addBusySig === a.signal_id}
@@ -521,14 +579,14 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
                   <span className="metric__value" style={{ fontSize: 23 }}>{sol.support || 0}</span>
                 </div>
                 <div className="col gap1 lstat">
-                  <span className="metric__label">Confidence</span>
+                  <span className="metric__label">Chain confidence</span>
                   <span className="metric__value row gap1" style={{ fontSize: 23, alignItems: 'center' }}>
-                    {sol.confidence_pct != null ? (
+                    {math.evidenceReady ? (
                       <>
                         <span className="dot" style={{ background: BAND_COLOR[sol.band] || 'var(--text-3)' }} />
-                        {sol.confidence_pct}%
+                        {math.chainPct}%
                       </>
-                    ) : <span className="faint" style={{ fontSize: 15 }}>unaligned</span>}
+                    ) : <span className="faint" style={{ fontSize: 15 }}>awaiting evidence</span>}
                   </span>
                 </div>
                 <div className="col gap1 lstat">
@@ -541,6 +599,36 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
                 </div>
               </div>
             </div>
+            <div className="drail__card dc-math">
+              <span className="eyebrow dc-math__head">EVIDENCE MATH · DECISION CHAIN</span>
+              <div className="dc-math__grid">
+                <div className="dc-math__cell">
+                  <span className="dc-math__label">Hypothesis confidence</span>
+                  <span className="dc-math__value">{math.hypothesisPct != null ? `${math.hypothesisPct}%` : '—'}</span>
+                </div>
+                <div className="dc-math__cell">
+                  <span className="dc-math__label">Hypothesis → solution fit</span>
+                  <span className="dc-math__value">{math.alignmentPct != null ? `${math.alignmentPct}%` : 'Unlinked'}</span>
+                  <span className="dc-math__sub">{math.linkageLabel}{math.semanticPct != null ? ` · semantic ${math.semanticPct}%` : math.lexicalPct != null ? ` · target overlap ${math.lexicalPct}%` : ''}</span>
+                </div>
+                <div className="dc-math__cell">
+                  <span className="dc-math__label">Direct solution evidence</span>
+                  <span className="dc-math__value">{math.evidenceReady ? `${math.directEvidencePct}%` : 'Awaiting'}</span>
+                  <span className="dc-math__sub">{math.cc.direct_attachments || 0} supporting · {math.cc.counter_attachments || 0} counter</span>
+                </div>
+                <div className="dc-math__cell">
+                  <span className="dc-math__label">Whole-chain confidence</span>
+                  <span className={`dc-math__value ${math.evidenceReady ? 'dc-math__value--accent' : 'dc-math__value--muted'}`}>
+                    {math.evidenceReady ? `${math.chainPct}%` : 'Unscored'}
+                  </span>
+                </div>
+              </div>
+              <p className="dc-math__note">
+                {math.evidenceReady
+                  ? `${math.cc.hypothesis_context_contribution_pct || 0} pts of hypothesis context + ${math.cc.direct_solution_contribution_pct || 0} pts of direct solution evidence${math.cc.counter_evidence_penalty_pct ? ` − ${math.cc.counter_evidence_penalty_pct} pts counter-evidence` : ''}.`
+                  : 'Fit measures whether the action addresses this hypothesis; it is not proof the action works. No direct signal supports this intervention yet, so it remains a candidate.'}
+              </p>
+            </div>
             {hyp?.statement && (() => {
               const pct = hyp.confidence_pct != null
                 ? hyp.confidence_pct
@@ -552,12 +640,13 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
                     <div className="row gap1" style={{ marginBottom: 6 }}>
                       <span className="ent-code">{hyp.human_id || hyp.id}</span>
                       {alignedHyp && <Chip mono accent>{sol.fit_source === 'grounded' ? 'GROUNDED FIT' : 'ALIGNS'}</Chip>}
+                      {hyp.anchored && <Chip mono>ANCHORED</Chip>}
                     </div>
                     <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{hyp.statement}</div>
                     {pct != null && (
                       <div style={{ marginTop: 10 }}>
                         <div className="row between" style={xs}>
-                          <span className="mono faint">{hyp.anchored ? 'ANCHORED' : 'CONFIDENCE'}</span>
+                          <span className="mono faint">HYPOTHESIS CONFIDENCE</span>
                           <span className="mono strong">{pct}%</span>
                         </div>
                         <div className="bar" style={{ marginTop: 5 }}>
@@ -565,13 +654,32 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
                         </div>
                       </div>
                     )}
-                    {alignedHyp && sol.confidence_pct != null && (
+                    {alignedHyp && (
                       <p className="faint" style={{ ...xs, marginTop: 8 }}>
-                        This solution inherits <b className="strong" style={{ color: 'var(--text)' }}>{sol.confidence_pct}%</b> confidence
-                        from this hypothesis{sol.confidence_boost > 0 ? ` (+${sol.confidence_boost} from its own evidence)` : ''}.
-                        As new signals corroborate the hypothesis, this rises.
+                        Hypothesis → solution fit: <b className="strong" style={{ color: 'var(--text)' }}>{math.alignmentPct != null ? `${math.alignmentPct}%` : 'unlinked'}</b>
+                        {` · ${math.linkageLabel}`}{math.semanticPct != null ? ` · semantic relatedness ${math.semanticPct}%` : math.lexicalPct != null ? ` · target overlap ${math.lexicalPct}%` : ''}.
                       </p>
                     )}
+                    {alignedHyp && (() => {
+                      const cc = math.cc;
+                      if (!math.evidenceReady) {
+                        return (
+                          <p className="faint" style={{ ...xs, marginTop: 8 }}>
+                            Candidate only — this hypothesis supplies context, but this solution has no direct
+                            supporting signal attached yet. It is intentionally not assigned a confidence score.
+                          </p>
+                        );
+                      }
+                      return (
+                        <p className="faint" style={{ ...xs, marginTop: 8 }}>
+                          <b className="strong" style={{ color: 'var(--text)' }}>{math.chainPct}% whole-chain confidence</b>
+                          {' '}from {cc.direct_attachments || 0} direct supporting signal{(cc.direct_attachments || 0) === 1 ? '' : 's'}
+                          {cc.source_count ? ` across ${cc.source_count} source${cc.source_count === 1 ? '' : 's'}` : ''};
+                          {' '}the hypothesis contributes context ({cc.hypothesis_context_pct || 0}%), not an inherited score.
+                          {cc.counter_attachments ? ` ${cc.counter_attachments} counter-signal${cc.counter_attachments === 1 ? '' : 's'} lowers it.` : ''}
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
               );
@@ -604,7 +712,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
   );
 }
 
-export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail }) {
+export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail, onInitiativeUpdated }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [detailId, setDetailId] = useState(null);
@@ -665,6 +773,10 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
       if (res && res.ok) toast(res.already ? `Already in Act as ${res.task?.task_ref || 'a task'}.`
         : res.analyzing ? `Technical task — analyzing the codebase. It'll appear in Act when ready.`
         : `Added to Act as ${res.task?.task_ref || 'a new task'}.`);
+      // The server persists the proposal's accepted-review receipt with the Act
+      // task. Reload the decision payload so this row immediately changes from
+      // "Accept" to the durable completed state instead of looking pending.
+      if (res && res.ok && mounted.current) load();
       else toast(res?.error === 'not_found' ? 'Open the Act tab once to start it, then try again.' : 'Could not add to Act.');
     } catch (e) {
       if (mounted.current) toast(e.message || 'Could not add to Act.');
@@ -713,6 +825,9 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
       const res = await selectSolution(iid, sol.id, true);
       if (mounted.current && res && res.ok) {
         setData(res);
+        // Making a current solution advances the canonical initiative to Decide. Refresh the shared shell
+        // so its phase ladders and the portfolio table update immediately.
+        onInitiativeUpdated?.(await getInitiative(iid));
         if (res.wiped_act) toast(`Cleared ${res.wiped_act} Act task${res.wiped_act === 1 ? '' : 's'} from the previous solution.`);
       }
     } catch {
@@ -764,6 +879,7 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
   const sols = data.solutions || [];
   const intro = data.intro || {};
   const pending = data.pending || {};
+  const unassignedReviews = data.unassigned_reviews || [];
   if (detailSol) {
     return (
       <div className="fade-in">
@@ -862,6 +978,24 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                 ))}
               </div>
             </>
+          )}
+
+          {unassignedReviews.length > 0 && (
+            <div className="block block--box" style={{ marginTop: 22 }}>
+              <div className="block__head">
+                <span className="eyebrow">UNASSIGNED POST-CREATION PROPOSALS · {unassignedReviews.length}</span>
+              </div>
+              <p className="faint" style={{ ...xs, margin: '-4px 0 10px' }}>
+                These actions did not safely match an existing intervention. They remain separate for human review; they are not new solution cards and do not affect hypothesis confidence.
+              </p>
+              <div className="col">
+                {unassignedReviews.map((a) => (
+                  <RouteCard key={a.signal_id} a={a}
+                    routing={{ label: reviewRouteLabel(a), color: 'var(--warn)', hideTarget: false }}
+                    canAccept={false} canEdit={false} />
+                ))}
+              </div>
+            </div>
           )}
         </>
       )}

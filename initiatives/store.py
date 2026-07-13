@@ -80,6 +80,25 @@ def _norm_stage(s):
 CONFIDENCE = ("none", "low", "medium", "high")
 _CONF_PCT = {"high": 85, "medium": 65, "low": 45, "none": 30}
 
+# Lifecycle is intentionally separate from the five-stage working flow.  `stage` answers where a team is working
+# (Identify → Validate → Decide → Act → Measure); `lifecycle_status` answers the outcome state a portfolio needs to
+# see (in progress → tracking → shipped/rolled back).  Keeping both prevents a shipped initiative from losing its
+# Measure history or a Measure-stage initiative from being prematurely labelled shipped.
+LIFECYCLE_STATUSES = ("in_progress", "tracking", "shipped", "rolled_back", "paused")
+
+
+def _lifecycle_status(raw):
+    """Read a canonical lifecycle status, deriving a safe value for legacy initiatives with no field."""
+    raw = raw if isinstance(raw, dict) else {}
+    explicit = str(raw.get("lifecycle_status") or "").strip().lower()
+    if explicit in LIFECYCLE_STATUSES:
+        return explicit
+    measure = raw.get("measure") if isinstance(raw.get("measure"), dict) else {}
+    measured = str(measure.get("status") or "").strip().lower()
+    if measure.get("locked") and measured in LIFECYCLE_STATUSES:
+        return measured
+    return "in_progress"
+
 
 def _active_db():
     try:
@@ -502,6 +521,7 @@ def _shape(r, detail=False, target=None):
         "category": r.get("category") or "quality",
         "impact": r.get("impact") or "medium",
         "stage": _norm_stage(r.get("stage") or "identify"),
+        "lifecycle_status": _lifecycle_status(r),
         "signals": _int(r.get("signals")),
         # the full scoped count rides on the LIST too (not just detail) so the table can show the SAME
         # number as the detail page (which reads `signals_total || signals`) — keeps the two views in lockstep.
@@ -513,6 +533,7 @@ def _shape(r, detail=False, target=None):
         # detail page shows — without re-running the heavy boost math per row (see set_effective_confidence).
         "confidence_pct_effective": _int(r.get("confidence_pct_effective")),
         "confidence_solution_boost": _int(r.get("confidence_solution_boost")),
+        "confidence_post_evidence_adjustment": _int(r.get("confidence_post_evidence_adjustment")),
         "confidence_base_pct": _int(r.get("confidence_base_pct")) or _int(r.get("confidence_pct")),
         "tc": r.get("tc") if isinstance(r.get("tc"), dict) else {},
         # owner = the reassignable steward (defaults to the creator); reporter = the FIXED creator/investigator.
@@ -575,8 +596,8 @@ def _shape(r, detail=False, target=None):
             for _s in (out["solutions"] + out["solutions_src"]):
                 if isinstance(_s, dict) and _s.get("id"):
                     _s["human_id"] = f"{_hp}-{_s['id']}"
-        # Decide curation: cluster anchor signal-ids / attachment signal-ids the PM REMOVED from Decide (the
-        # auto-carry skips them so they don't re-appear). (The carry is automatic — no proceed gate.)
+        # Decide curation: historic solution anchors and review/attachment signal ids dismissed by the PM.
+        # Post-creation proposals use the signal list as their durable "do not show again" receipt.
         out["decide_dismissed"] = r.get("decide_dismissed") if isinstance(r.get("decide_dismissed"), list) else []
         out["decide_dismissed_signals"] = r.get("decide_dismissed_signals") if isinstance(r.get("decide_dismissed_signals"), list) else []
         out["sol_label_backfill_v"] = _int(r.get("sol_label_backfill_v"))   # one-time Decide-labeling backfill guard
@@ -620,6 +641,7 @@ def create_from_investigation(payload, target=None):
         "category": d["category"],
         "impact": d["impact"],
         "stage": d["stage"],
+        "lifecycle_status": "in_progress",
         # the table count == the Identify count: the distinct real signals we actually cluster
         "signals": ident.get("signals_total") or d["signals"],
         "confidence": d["confidence"],
@@ -719,20 +741,24 @@ def get_initiative(iid, target=None, detail=False):
         return None
 
 
-def set_effective_confidence(iid, base_pct, eff_pct, boost, target=None):
-    """MATERIALIZE the response-only solution-corroboration boost so the LEAN list can show the SAME
-    effective confidence the detail page computes — WITHOUT re-running the heavy solution-cluster build
-    (DB reads + embedding) per row on every list load. Called from the detail route (which freshly labels
-    + boosts) only when the value actually CHANGES. Deliberately does NOT touch updated_at: the list is
-    ORDER BY updated_at DESC and stale-detection reads it, so a read-time materialization must never
-    reorder or un-stale a row. The base `confidence_pct` is never overwritten → no compounding.
-    Best-effort; never raises into the request."""
+def set_effective_confidence(iid, base_pct, eff_pct, boost, target=None, post_evidence_adjustment=0):
+    """Materialize the derived initiative confidence for lean portfolio reads.
+
+    ``boost`` is the complete derived delta (legacy solution corroboration plus
+    admissible post-creation *statement* evidence). ``post_evidence_adjustment``
+    is stored separately for an auditable explanation.  A proposed intervention
+    is intentionally never passed as evidence here.  This remains a read-time
+    materialization: it must not alter ``updated_at`` or the grounded base.
+    Best-effort; never raises into the request.
+    """
     try:
         target = ensure_schema(target)
         _arcade(
             f"UPDATE {_TYPE} SET confidence_pct_effective=:pe, confidence_base_pct=:pb, "
-            f"confidence_solution_boost=:pbo WHERE id=:id",
-            {"pe": _int(eff_pct), "pb": _int(base_pct), "pbo": _int(boost), "id": iid},
+            f"confidence_solution_boost=:pbo, confidence_post_evidence_adjustment=:ppe "
+            f"WHERE id=:id",
+            {"pe": _int(eff_pct), "pb": _int(base_pct), "pbo": _int(boost),
+             "ppe": _int(post_evidence_adjustment), "id": iid},
             target, kind="command")
     except Exception as e:                                            # noqa: BLE001
         print("[initiatives] set_effective_confidence failed:", e)
@@ -780,7 +806,12 @@ def update_initiative(iid, patch, target=None, override=False):
     if "impact" in patch:
         sets.append("impact=:pimpact"); params["pimpact"] = _clean(patch.get("impact"), IMPACTS, existing["impact"])
     if "stage" in patch:
-        sets.append("stage=:pstage"); params["pstage"] = _clean(patch.get("stage"), STAGES, _norm_stage(existing.get("stage")))
+        next_stage = _clean(patch.get("stage"), STAGES, _norm_stage(existing.get("stage")))
+        sets.append("stage=:pstage"); params["pstage"] = next_stage
+        # Re-opening a completed item into real work must not leave a misleading shipped/rollback portfolio
+        # outcome behind. Entering Measure itself does not imply shipped — only its explicit controls do.
+        if next_stage != "measure":
+            sets.append("lifecycle_status=:plifecycle"); params["plifecycle"] = "in_progress"
     if "archived" in patch:
         sets.append("archived=:parch"); params["parch"] = bool(patch.get("archived"))
     if "product_id" in patch:
@@ -826,6 +857,35 @@ def update_initiative(iid, patch, target=None, override=False):
         print("[initiatives] update failed:", e)
         return existing
     return get_initiative(iid, target)
+
+
+def advance_stage(iid, stage, target=None):
+    """Move an initiative forward through the five-stage workflow, never backward.
+
+    Workflow actions own these transitions (anchor → Validate, select solution → Decide, completed Act →
+    Measure).  The monotonic guard keeps a late or retried action from regressing a team that is already
+    further along.  Manual portfolio edits remain available through ``update_initiative``.
+    """
+    _require_perm()
+    target = ensure_schema(target)
+    wanted = _norm_stage(stage)
+    with _update_lock:
+        existing = get_initiative(iid, target)
+        if not existing:
+            return None
+        current = _norm_stage(existing.get("stage"))
+        if STAGES.index(wanted) <= STAGES.index(current):
+            return existing
+        # Entering Measure is not a shipment claim. Explicit Measure controls alone may set tracking,
+        # shipped, or rolled back, so every workflow advance starts the portfolio state honestly in progress.
+        try:
+            _arcade(f"UPDATE {_TYPE} SET stage=:pstage, lifecycle_status=:plifecycle, updated_at=:pup WHERE id=:id",
+                    {"pstage": wanted, "plifecycle": "in_progress", "pup": _now(), "id": iid}, target,
+                    kind="command")
+        except Exception as e:
+            print("[initiatives] advance_stage failed:", e)
+            return existing
+    return get_initiative(iid, target, detail=True)
 
 
 def refresh_identify(iid, ident, clusters, validate, target=None):
@@ -897,9 +957,19 @@ _MEASURE_STATUSES = ("tracking", "shipped", "rolled_back", "paused")
 
 
 def _write_measure(iid, measure, target):
+    """Persist Measure and its portfolio lifecycle atomically.
+
+    Before a baseline is locked (including the transition into the Measure stage) an initiative remains
+    `in_progress`. Locking establishes `tracking`; the explicit Measure controls can then mark it `shipped` or
+    `rolled_back`. This single writer is used by lock/unlock/status/reading paths, so table and detail cannot
+    disagree because one write was missed.
+    """
     now = _now()
-    _arcade(f"UPDATE {_TYPE} SET measure=:pm, updated_at=:pup WHERE id=:id",
-            {"pm": measure, "pup": now, "id": iid}, target, kind="command")
+    measure = measure if isinstance(measure, dict) else {}
+    requested = str(measure.get("status") or "").strip().lower()
+    lifecycle = requested if measure.get("locked") and requested in LIFECYCLE_STATUSES else "in_progress"
+    _arcade(f"UPDATE {_TYPE} SET measure=:pm, lifecycle_status=:pls, updated_at=:pup WHERE id=:id",
+            {"pm": measure, "pls": lifecycle, "pup": now, "id": iid}, target, kind="command")
     return get_initiative(iid, target, detail=True)
 
 
@@ -994,7 +1064,16 @@ def set_measure_status(iid, status, target=None):
         return {"ok": False, "error": "metric not locked"}
     measure = {**measure, "status": status if status in _MEASURE_STATUSES else "tracking"}
     try:
-        return {"ok": True, "initiative": _write_measure(iid, measure, target)}
+        fresh = _write_measure(iid, measure, target)
+        # A terminal portfolio decision closes the initiative's calendar footprint too. This is defensive
+        # against a legacy/manual stage jump with a still-open task; the task history remains intact.
+        if measure["status"] in ("shipped", "rolled_back"):
+            try:
+                from act import store as _act_store
+                _act_store.clear_initiative_calendar_events(iid, target=target)
+            except Exception:
+                pass
+        return {"ok": True, "initiative": fresh}
     except Exception as e:
         print("[initiatives] set_measure_status failed:", e)
         return {"ok": False, "error": str(e)}
@@ -1203,8 +1282,10 @@ def add_solution(iid, sol, target=None):
 
 def attach_signal_to_solution(iid, sid, attachment, target=None):
     """Record (or refresh) a signal attachment on solution `sid` in solutions_src. Idempotent by signal_id
-    (re-attach replaces in place). Clears the cards cache. attachment = {signal_id, relation, worth,
-    worth_score, how, count, source, label, at}. Returns the fresh detail row (unchanged on miss)."""
+    (re-attach replaces in place).  Initiative-file ids are post-creation context and are rejected here;
+    only investigation-snapshot evidence may be attached. Clears the cards cache. attachment = {signal_id,
+    relation, worth, worth_score, how, count, source, label, at}. Returns the fresh detail row (unchanged on
+    miss)."""
     _require_perm()
     target = ensure_schema(target)
     sig_id = (attachment.get("signal_id") or "")[:40]
@@ -1214,6 +1295,19 @@ def attach_signal_to_solution(iid, sid, attachment, target=None):
         existing = get_initiative(iid, target, detail=True)
         if not existing:
             return None
+        # Defense in depth for callers outside server.py: an initiative file is
+        # created after its initiative and therefore cannot be direct evidence for
+        # an investigation-created solution.  Import lazily to avoid the module's
+        # normal store↔files import cycle at import time.
+        try:
+            from . import files as _files
+            if _files.get_file(iid, sig_id, target=target):
+                return existing
+        except Exception:
+            # The API-level callers independently enforce this invariant.  A store
+            # lookup failure should not make a legacy, non-file snapshot attachment
+            # impossible to preserve/move.
+            pass
         src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
         hit = next((s for s in src if isinstance(s, dict) and s.get("id") == sid), None)
         if hit is None:
@@ -1289,6 +1383,60 @@ def detach_signal_from_solution(iid, signal_id, target=None):
             print("[initiatives] detach_signal_from_solution failed:", e)
             return existing
         return get_initiative(iid, target, detail=True)
+
+
+def purge_post_creation_solution_artifacts(iid, signal_ids, target=None):
+    """Remove legacy Decide artifacts created from post-initiative files.
+
+    A captured chat, meeting, page, or upload is *new* initiative context.  It may be
+    classified as a proposed solution and shown for review, but it is not part of the
+    investigation snapshot that established a candidate solution.  Older versions
+    auto-carried those files into ``solutions_src`` and/or attached them as direct
+    evidence.  This one-time, idempotent repair removes those writes while preserving
+    the files themselves, their correlation receipts, and any Act work already created.
+    """
+    _require_perm()
+    target = ensure_schema(target)
+    blocked = {str(x) for x in (signal_ids or []) if str(x)}
+    if not blocked:
+        return None, 0
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None, 0
+        src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
+        kept, removed_ids, attachment_removals = [], set(), 0
+        for sol in src:
+            if not isinstance(sol, dict):
+                kept.append(sol)
+                continue
+            from_signal = str(sol.get("from_signal_id") or "")
+            # Signal-born cards are valid only when their source was in the immutable
+            # investigation snapshot.  Every supplied id is an initiative-file id,
+            # therefore necessarily post-creation.
+            if sol.get("origin") == "signal" and from_signal in blocked:
+                removed_ids.add(str(sol.get("id") or ""))
+                continue
+            attachments = sol.get("attachments") if isinstance(sol.get("attachments"), list) else []
+            filtered = [a for a in attachments
+                        if isinstance(a, dict) and str(a.get("signal_id") or "") not in blocked]
+            attachment_removals += max(0, len(attachments) - len(filtered))
+            kept.append({**sol, "attachments": filtered} if len(filtered) != len(attachments) else sol)
+        changed = bool(removed_ids or attachment_removals)
+        if not changed:
+            return existing, 0
+        current = str(existing.get("current_solution_id") or "")
+        if current in removed_ids:
+            current = ""
+        try:
+            _arcade(f"UPDATE {_TYPE} SET solutions_src=:psrc, current_solution_id=:pc, solutions=:pe, "
+                    f"solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                    {"psrc": kept, "pc": current, "pe": [], "pz": 0, "pup": _now(), "id": iid},
+                    target, kind="command")
+        except Exception as e:
+            print("[initiatives] purge_post_creation_solution_artifacts failed:", e)
+            return existing, 0
+        return get_initiative(iid, target, detail=True), len(removed_ids) + attachment_removals
 
 
 def apply_file_update(iid, changes, target=None):
@@ -1374,9 +1522,14 @@ def _next_hyp_id(src):
 
 
 def add_signal_hypothesis(iid, hyp, target=None):
-    """Append a NEW signal-born hypothesis to hypotheses_src (origin='signal', badged in the UI). `hyp` =
-    {statement, assessment?, rationale?, evidence_for_n?, from_signal_id?}. Clears the cards cache so the
-    next view re-derives. Returns (fresh_detail_row, new_hid) — ('', '') on failure / empty statement."""
+    """Append a NEW post-signal or post-action hypothesis to ``hypotheses_src``.
+
+    ``post_signal`` is a causal statement with a supporting receipt. ``post_action``
+    is a routing-only provisional hypothesis created for an unmatched intervention:
+    it deliberately starts with *zero* causal evidence and cannot change confidence
+    until independently grounded evidence arrives. Clears the card cache and returns
+    ``(fresh_detail_row, new_hid)``.
+    """
     _require_perm()
     target = ensure_schema(target)
     stmt = (hyp.get("statement") or "").strip()[:600]
@@ -1392,20 +1545,32 @@ def add_signal_hypothesis(iid, hyp, target=None):
         # concurrent ingest (no from_signal_id guard here = duplicate hypotheses). Return the existing one.
         if sid:
             for h in src:
-                if isinstance(h, dict) and h.get("origin") == "signal" and h.get("from_signal_id") == sid:
+                if isinstance(h, dict) and h.get("origin") in ("signal", "post_signal", "post_action") and h.get("from_signal_id") == sid:
                     return existing, h.get("id")
         if len(src) >= _HYP_MAX:
             return existing, ""   # ledger full — don't unbounded-grow
         assess = hyp.get("assessment") if hyp.get("assessment") in ("likely", "possible", "ruled_out") else "possible"
         hid = _next_hyp_id(src)
+        origin = hyp.get("origin") if hyp.get("origin") in ("signal", "post_signal", "post_action") else "signal"
+        initial_for = (0 if origin == "post_action"
+                       else max(1, min(3, _int(hyp.get("evidence_for_n"), 1))))
         entry = {
             "id": hid, "statement": stmt, "assessment": assess,
             "rationale": (hyp.get("rationale") or "").strip()[:600],
-            "evidence_for_n": max(1, min(3, _int(hyp.get("evidence_for_n"), 1))),
+            "evidence_for_n": initial_for,
             "evidence_against_n": 0,
-            "origin": "signal",                 # vs 'investigation' — drives the "AI-suggested" badge
+            # ``post_signal`` means a later, grounded causal statement.  It is a
+            # provisional hypothesis until a PM anchors it; a post action alone is
+            # never allowed to create this row.
+            "origin": origin,
+            "provisional": bool(hyp.get("provisional")) if origin in ("post_signal", "post_action") else False,
             "from_signal_id": sid,
-            "contributors": [sid] if sid else [],
+            "contributors": [sid] if sid and origin != "post_action" else [],
+            "post_evidence_receipts": ([{"signal_id": sid, "direction": "for",
+                                         "source": (hyp.get("source") or "")[:24], "at": _now()}]
+                                       if origin == "post_signal" and sid else []),
+            "post_action_receipts": ([{"signal_id": sid, "source": (hyp.get("source") or "")[:24],
+                                       "at": _now()}] if origin == "post_action" and sid else []),
             "created_at": _now(),
         }
         new_src = src + [entry]
@@ -1421,7 +1586,7 @@ def add_signal_hypothesis(iid, hyp, target=None):
 
 
 def remove_hypothesis(iid, hid, target=None):
-    """Remove a SIGNAL-BORN hypothesis (origin='signal' — the AI-suggested ones from new chat/meeting signals)
+    """Remove a signal/action-born hypothesis (never an investigation hypothesis)
     from hypotheses_src. The investigation's OWN hypotheses are NOT removable here. Clears the cards cache so the
     next view re-derives. Returns the fresh detail row (unchanged on a miss / a non-signal hypothesis)."""
     _require_perm()
@@ -1435,7 +1600,7 @@ def remove_hypothesis(iid, hid, target=None):
             return None
         src = existing.get("hypotheses_src") if isinstance(existing.get("hypotheses_src"), list) else []
         hit = next((h for h in src if isinstance(h, dict) and h.get("id") == hid), None)
-        if hit is None or hit.get("origin") != "signal":   # only signal-born hypotheses are deletable
+        if hit is None or hit.get("origin") not in ("signal", "post_signal", "post_action"):
             return existing
         new_src = [h for h in src if not (isinstance(h, dict) and h.get("id") == hid)]
         try:
@@ -1480,6 +1645,69 @@ def bump_hypothesis_evidence(iid, hid, direction="for", signal_id=None, target=N
                     {"psrc": src, "phyps": [], "phver": 0, "pup": _now(), "id": iid}, target, kind="command")
         except Exception as e:
             print("[initiatives] bump_hypothesis_evidence failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
+
+
+def record_post_hypothesis_evidence(iid, hid, signal_id, direction="for", source="", target=None):
+    """Credit one post-initiative *statement* to an existing hypothesis.
+
+    The receipt is the idempotency key and preserves direction/source, so confidence
+    can use only independently captured, grounded statements.  Proposed solutions
+    never call this function.
+    """
+    target = ensure_schema(target)
+    sid = (signal_id or "")[:40]
+    if not sid:
+        return None
+    direction = "against" if direction == "against" else "for"
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("hypotheses_src") if isinstance(existing.get("hypotheses_src"), list) else []
+        hit = next((h for h in src if isinstance(h, dict) and h.get("id") == hid), None)
+        if hit is None:
+            return existing
+        receipts = hit.get("post_evidence_receipts") if isinstance(hit.get("post_evidence_receipts"), list) else []
+        if any(isinstance(r, dict) and str(r.get("signal_id") or "") == sid for r in receipts):
+            return existing
+        if direction == "against":
+            hit["evidence_against_n"] = _int(hit.get("evidence_against_n")) + 1
+        else:
+            hit["evidence_for_n"] = _int(hit.get("evidence_for_n")) + 1
+        contribs = hit.get("contributors") if isinstance(hit.get("contributors"), list) else []
+        if sid not in contribs:
+            hit["contributors"] = (contribs + [sid])[:500]
+        hit["post_evidence_receipts"] = (receipts + [{
+            "signal_id": sid, "direction": direction, "source": (source or "")[:24], "at": _now(),
+        }])[-200:]
+        try:
+            _arcade(f"UPDATE {_TYPE} SET hypotheses_src=:psrc, hypotheses=:phyps, hypotheses_v=:phver, updated_at=:pup WHERE id=:id",
+                    {"psrc": src, "phyps": [], "phver": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] record_post_hypothesis_evidence failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
+
+
+def promote_post_signal_hypothesis(iid, hid, target=None):
+    """Anchoring a provisional post-signal/action routing hypothesis is human review."""
+    target = ensure_schema(target)
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("hypotheses_src") if isinstance(existing.get("hypotheses_src"), list) else []
+        hit = next((h for h in src if isinstance(h, dict) and h.get("id") == hid), None)
+        if hit is None or hit.get("origin") not in ("post_signal", "post_action") or not hit.get("provisional"):
+            return existing
+        hit["provisional"] = False
+        try:
+            _arcade(f"UPDATE {_TYPE} SET hypotheses_src=:psrc, hypotheses=:phyps, hypotheses_v=:phver, updated_at=:pup WHERE id=:id",
+                    {"psrc": src, "phyps": [], "phver": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] promote_post_signal_hypothesis failed:", e)
             return existing
         return get_initiative(iid, target, detail=True)
 
@@ -1590,6 +1818,86 @@ def remove_signal_from_hypotheses(iid, sid, target=None):
             print("[initiatives] remove_signal_from_hypotheses failed:", e)
             return it
         return get_initiative(iid, target, detail=True)
+
+
+def purge_post_creation_hypothesis_artifacts(iid, signal_ids, target=None):
+    """Remove causal-ledger writes made by legacy post-creation initiative files.
+
+    ``initiative_files`` do not exist until *after* an initiative has been created.
+    They are useful context and may become an explicitly reviewed Act proposal, but
+    they are not evidence from the frozen investigation and must not create, boost,
+    or become the primary causal hypothesis.  Older ingestion paths did exactly
+    that.  This repair is provenance-based (file ids only), idempotent, and leaves
+    the messages/files themselves untouched.
+    """
+    target = ensure_schema(target)
+    blocked = {str(x) for x in (signal_ids or []) if str(x)}
+    if not blocked:
+        return None, 0
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None, 0
+        src = existing.get("hypotheses_src") if isinstance(existing.get("hypotheses_src"), list) else []
+        kept, removed_ids, changed, contributor_removals = [], set(), False, 0
+        for raw in src:
+            if not isinstance(raw, dict):
+                kept.append(raw)
+                continue
+            h = dict(raw)
+            creator = str(h.get("from_signal_id") or "")
+            # A signal-origin hypothesis whose creator is post-initiative context
+            # has no investigation-born causal receipt and must disappear entirely.
+            if h.get("origin") == "signal" and creator in blocked:
+                removed_ids.add(str(h.get("id") or ""))
+                changed = True
+                continue
+            contributors = h.get("contributors") if isinstance(h.get("contributors"), list) else []
+            # New typed post-statement evidence is explicitly receipted.  Preserve
+            # it during the legacy clean-up; only the old untyped carry path is
+            # being removed here.
+            receipts = h.get("post_evidence_receipts") if isinstance(h.get("post_evidence_receipts"), list) else []
+            protected = {str(r.get("signal_id") or "") for r in receipts if isinstance(r, dict)}
+            retained = [sid for sid in contributors if str(sid) not in blocked or str(sid) in protected]
+            removed_n = len(contributors) - len(retained)
+            if removed_n:
+                changed = True
+                contributor_removals += removed_n
+                h["contributors"] = retained
+                # Never reduce below the investigation's original evidence receipt
+                # when it is available.  Legacy rows lacking the explicit baseline
+                # conservatively floor at zero.
+                try:
+                    base = int(h.get("investigation_evidence_for_n") or 0)
+                except (TypeError, ValueError):
+                    base = 0
+                try:
+                    current = int(h.get("evidence_for_n") or 0)
+                except (TypeError, ValueError):
+                    current = 0
+                h["evidence_for_n"] = max(base, current - removed_n)
+            kept.append(h)
+        if not changed:
+            return existing, 0
+        current_primary = str(existing.get("primary_hyp_id") or "")
+        remaining_ids = {str(h.get("id") or "") for h in kept if isinstance(h, dict)}
+        # A deleted post-created hypothesis must not remain the initiative's primary
+        # cause. Prefer an investigation hypothesis, then the first durable entry.
+        if current_primary and current_primary not in remaining_ids:
+            replacement = next((str(h.get("id") or "") for h in kept
+                                if isinstance(h, dict) and h.get("origin") == "investigation" and h.get("id")), "")
+            if not replacement:
+                replacement = next((str(h.get("id") or "") for h in kept if isinstance(h, dict) and h.get("id")), "")
+            current_primary = replacement
+        try:
+            _arcade(f"UPDATE {_TYPE} SET hypotheses_src=:psrc, hypotheses=:phyps, hypotheses_v=:phver, "
+                    "primary_hyp_id=:ppid, updated_at=:pup WHERE id=:id",
+                    {"psrc": kept, "phyps": [], "phver": 0, "ppid": current_primary,
+                     "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:
+            print("[initiatives] purge_post_creation_hypothesis_artifacts failed:", e)
+            return existing, 0
+        return get_initiative(iid, target, detail=True), len(removed_ids) + contributor_removals
 
 
 def remove_signal(iid, sid, target=None):

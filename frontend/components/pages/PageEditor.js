@@ -491,12 +491,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   useEffect(() => { let live = true; loadMembers().then((m) => { if (live && m && m.length) setMembers(m); }); return () => { live = false; }; }, []);
 
   const flush = useCallback(async () => {
-    const toSave = pendingBlocks.current; if (!toSave) return; pendingBlocks.current = null; setSaved('saving');
+    const toSave = pendingBlocks.current; if (!toSave) return true; pendingBlocks.current = null; setSaved('saving');
     try {
       const res = await saveBlocks(pid, toSave, revRef.current);
-      if (res?.conflict) { revRef.current = res.rev; setBlocks(res.blocks || []); setSaved('saved'); saveRetry.current = 0; }
-      else if (res?.ok) { revRef.current = res.rev; setSaved('saved'); saveRetry.current = 0; }
-      else setSaved('error');   // backend REJECTED (e.g. forbidden) — a real, non-transient error; don't retry-loop
+      if (res?.conflict) { revRef.current = res.rev; setBlocks(res.blocks || []); setSaved('saved'); saveRetry.current = 0; return false; }
+      if (res?.ok) { revRef.current = res.rev; setSaved('saved'); saveRetry.current = 0; return true; }
+      setSaved('error');   // backend REJECTED (e.g. forbidden) — a real, non-transient error; don't retry-loop
+      return false;
     } catch {
       // Transient failure: the server was momentarily unreachable (the dev hot-reload race / a network blip).
       // Don't lose the edit — re-queue it (unless a NEWER edit already superseded it) and retry with backoff so
@@ -506,6 +507,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       setSaved('saving');
       clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(flush, Math.min(500 * saveRetry.current, 5000));
+      return false;
     }
   }, [pid]);
   const queueSave = useCallback((next) => { pendingBlocks.current = next; setSaved('saving'); clearTimeout(saveTimer.current); saveTimer.current = setTimeout(flush, 350); }, [flush]);
@@ -787,17 +789,27 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     if (tagBusy || !tagSel.length) return;
     setTagBusy(true);
     try {
+      // Never classify an older page snapshot.  The most recent content lives in
+      // the editor's debounced save queue, so persist it before the server reads
+      // the page for the initiative signal.
+      clearTimeout(saveTimer.current);
+      if (!(await flush())) {
+        toast('Save this page before sending it to an initiative.', { type: 'error' });
+        return;
+      }
       const res = await tagPageToInitiatives(pid, tagSel);
       const n = res.tagged ?? tagSel.length;
       if (n > 0) {
-        toast(`Sent this page to ${n} initiative${n === 1 ? '' : 's'} — it's now a captured signal.`, { type: 'info' });
+        const pending = (res.results || []).filter((item) => item?.classification_state === 'pending_retry').length;
+        const partial = n < tagSel.length;
+        toast(`${partial ? `Sent this page to ${n} of ${tagSel.length} initiatives` : `Sent this page to ${n} initiative${n === 1 ? '' : 's'}`}${pending ? ` — ${pending} classification${pending === 1 ? '' : 's'} will retry automatically.` : partial ? ' — retry the remaining destination.' : ' — it is now a captured signal.'}`, { type: partial ? 'warn' : 'info' });
         setTagOpen(false); setTagSel([]);
       } else {
         toast('The page could not be added — please try again.', { type: 'error' });
       }
     } catch (e) { toast(e.message || 'Could not tag the page.', { type: 'error' }); }
     finally { setTagBusy(false); }
-  }, [pid, tagSel, tagBusy]);
+  }, [pid, tagSel, tagBusy, flush]);
 
   const toggleVisibility = useCallback(() => {
     if (!canManage) return;   // only the creator may change a page's visibility

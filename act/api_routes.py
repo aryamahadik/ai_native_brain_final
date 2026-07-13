@@ -256,9 +256,12 @@ def _github_repo_url(repo):
     return f"https://github.com/{full}" if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full) else ""
 
 
-# Which model drives the agentic code analysis. DEFAULT = Kimi K2.6 (per request; it tool-calls correctly under
-# the lane="agentic" prompt — same as the chat agent). Swap via ACT_CODE_MODEL=kimi|minimax|gpt-oss|glm.
+# Which model drives agentic code analysis. Nemotron 3 Ultra is the primary reasoning pass; Laguna XS.2 and
+# Laguna M.1 are independent OpenRouter fallbacks. The configured chain remains overrideable for operations.
 _CODE_MODELS = {
+    "nemotron-ultra": {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free", "max_tokens": 32768, "extra": {}},
+    "laguna-xs2": {"provider": "openrouter", "id": "poolside/laguna-xs-2.1:free", "max_tokens": 32768, "extra": {}},
+    "laguna-m1": {"provider": "openrouter", "id": "poolside/laguna-m.1:free", "max_tokens": 32768, "extra": {}},
     "kimi": {"provider": "nvidia", "id": "moonshotai/kimi-k2.6", "max_tokens": 262144, "extra": {}},
     "minimax": {"provider": "nvidia", "id": "minimaxai/minimax-m3", "max_tokens": 131072, "extra": {}},
     "gpt-oss": {"provider": "nvidia", "id": "openai/gpt-oss-120b", "max_tokens": 131072,
@@ -266,20 +269,20 @@ _CODE_MODELS = {
     "glm": {"provider": "nvidia", "id": "z-ai/glm-5.1", "max_tokens": 131072,
             "extra": {"chat_template_kwargs": {"enable_thinking": True}}},
 }
-_CODE_MODEL = _CODE_MODELS.get((os.environ.get("ACT_CODE_MODEL", "kimi") or "kimi").strip().lower(),
-                               _CODE_MODELS["kimi"])
+_CODE_MODEL = _CODE_MODELS.get((os.environ.get("ACT_CODE_MODEL", "nemotron-ultra") or "nemotron-ultra").strip().lower(),
+                               _CODE_MODELS["nemotron-ultra"])
 
 
 def _code_model_chain():
     """The code-analysis model fallback chain: the configured primary first, then the alternates. If the primary
-    fails with a HARD (non-rate-limit) error, _locate_code tries the next — 'use kimi 2.6 OR minimax m3'. Order
-    overridable via ACT_CODE_MODEL_CHAIN=kimi,minimax,gpt-oss (rate-limits are waited out, not failed over)."""
+    fails with a HARD (non-rate-limit) error, _locate_code tries the next independent model. Order is overridable
+    via ACT_CODE_MODEL_CHAIN=nemotron-ultra,laguna-xs2,laguna-m1 (rate-limits are waited out, not failed over)."""
     env = (os.environ.get("ACT_CODE_MODEL_CHAIN", "") or "").strip()
     if env:
         keys = [k.strip().lower() for k in env.split(",") if k.strip().lower() in _CODE_MODELS]
     else:
-        primary = (os.environ.get("ACT_CODE_MODEL", "kimi") or "kimi").strip().lower()
-        keys = [primary] + [k for k in ("kimi", "minimax", "gpt-oss") if k != primary]
+        primary = (os.environ.get("ACT_CODE_MODEL", "nemotron-ultra") or "nemotron-ultra").strip().lower()
+        keys = [primary] + [k for k in ("nemotron-ultra", "laguna-xs2", "laguna-m1") if k != primary]
     seen, chain = set(), []
     for k in keys:
         if k in _CODE_MODELS and k not in seen:
@@ -310,7 +313,7 @@ def _is_rate_limited(exc):
 def _is_openrouter_model(model):
     """An org/model slug served by OpenRouter (Nemotron) rather than NVIDIA-hosted (gpt-oss/kimi/minimax/glm)."""
     m = (model or "").lower()
-    return "nemotron" in m or m.endswith(":free")
+    return m.startswith(("nvidia/nemotron", "poolside/")) or "nemotron" in m or m.endswith(":free")
 
 
 def _llm(messages, max_tokens=800, model=None, retries=4, reasoning=None):
@@ -644,6 +647,64 @@ def _locate_code(issues, focus="", repo=None):
     return text[:4000], located
 
 
+_CODE_ANALYSIS_START = "<!-- atmos:code-analysis:start -->"
+_CODE_ANALYSIS_END = "<!-- atmos:code-analysis:end -->"
+
+
+def _code_analysis_description_block(analysis):
+    """A compact, durable receipt placed in the task description once analysis succeeds.
+
+    The complete structured payload remains in `task.code_analysis`; this readable version is intentionally
+    short enough to survive normal task edits and only includes model conclusions backed by located repository
+    references.  HTML comments make replacement idempotent without changing what the user sees in the textarea.
+    """
+    analysis = analysis if isinstance(analysis, dict) else {}
+    if analysis.get("status") != "done":
+        return ""
+    repo = str(analysis.get("repository") or "approved repository").strip()
+    summary = str(analysis.get("summary") or "No summary returned.").strip()[:1800]
+    located = [x for x in (analysis.get("located") or []) if isinstance(x, dict)][:8]
+    issues = [x for x in (analysis.get("grounded_issues") or []) if isinstance(x, (str, dict))][:8]
+    lines = [_CODE_ANALYSIS_START, "## AI codebase analysis", "",
+             f"Repository: `{repo}`", "", summary]
+    if issues:
+        lines.extend(["", "Grounded focus:"])
+        for issue in issues:
+            label = issue.get("issue") or issue.get("title") or issue.get("statement") if isinstance(issue, dict) else issue
+            if label:
+                lines.append(f"- {str(label).strip()[:220]}")
+    if located:
+        lines.extend(["", "Located implementation references:"])
+        for loc in located:
+            file = str(loc.get("file") or "").strip()
+            line = loc.get("line")
+            where = f"{file}:{line}" if file and line else (file or "repository reference")
+            why = str(loc.get("why") or loc.get("symbol") or "Relevant implementation reference.").strip()
+            lines.append(f"- `{where}` — {why[:220]}")
+    elif summary:
+        lines.extend(["", "No concrete file reference was found; verify the selected repository before implementation."])
+    lines.extend([_CODE_ANALYSIS_END])
+    return "\n".join(lines)[:3600]
+
+
+def _merge_code_analysis_into_description(description, analysis):
+    """Replace the generated analysis receipt while preserving every human-authored part of a task description."""
+    text = str(description or "")
+    # Remove an old complete (or interrupted) generated section.  A non-greedy DOTALL expression keeps user prose
+    # before/after the marker intact and makes re-runs deterministic.
+    text = re.sub(re.escape(_CODE_ANALYSIS_START) + r".*?" + re.escape(_CODE_ANALYSIS_END), "", text,
+                  flags=re.DOTALL).strip()
+    block = _code_analysis_description_block(analysis)
+    if not block:
+        return text[:10000]
+    # The generated analysis is bounded to 3.6k and an editable description to 10k; preserve both for normal
+    # tasks while still enforcing a sane document ceiling in case an old/imported task was unexpectedly huge.
+    room = max(0, 14000 - len(block) - 2)
+    if len(text) > room:
+        text = text[:room].rstrip() + "\n\n[Description shortened to retain the grounded code-analysis receipt.]"
+    return f"{text}\n\n{block}".strip()
+
+
 def _spawn_code_analysis(iid, tid, solution, initiative, focus="", codebase=None):
     """Run the slow code-analysis pipeline off-request against a SNAPSHOT of the approved repository.
 
@@ -657,6 +718,30 @@ def _spawn_code_analysis(iid, tid, solution, initiative, focus="", codebase=None
     sol, it = dict(solution or {}), dict(initiative or {})
     repo = dict(codebase or {})
 
+    def _event(kind, message):
+        return {"at": store._now(), "kind": str(kind)[:32], "message": str(message)[:360]}
+
+    def _append_event(kind, message, patch=None):
+        """Persist a bounded, user-readable processing event for the live task drawer.
+
+        The analysis worker deliberately exposes phases and counts, never raw repository content or model/tool
+        traces. That gives the user an honest live receipt without leaking code into activity logs.
+        """
+        try:
+            t = store.get_task(tid, target=db)
+            if not t:
+                return None
+            ca = dict(t.get("code_analysis") if isinstance(t.get("code_analysis"), dict) else {})
+            log = [dict(x) for x in (ca.get("log") or []) if isinstance(x, dict)]
+            log.append(_event(kind, message))
+            ca["log"] = log[-40:]
+            if isinstance(patch, dict):
+                ca.update(patch)
+            t["code_analysis"] = ca
+            return store.persist_task(t, target=db)
+        except Exception:
+            return None
+
     def _mark_waiting(attempt, delay):
         """Keep the task in 'analyzing' but tell the UI we're waiting out a rate limit (never mark it failed)."""
         try:
@@ -667,6 +752,9 @@ def _spawn_code_analysis(iid, tid, solution, initiative, focus="", codebase=None
             ca.update({"status": "analyzing", "attempt": attempt,
                        "retry_note": f"The code model is rate-limited — waiting {int(delay)}s and retrying "
                                      f"(attempt {attempt})…"})
+            log = [dict(x) for x in (ca.get("log") or []) if isinstance(x, dict)]
+            log.append(_event("waiting", f"Model rate-limited; retrying in {int(delay)} seconds (attempt {attempt})."))
+            ca["log"] = log[-40:]
             t["code_analysis"] = ca
             store.persist_task(t, target=db)
         except Exception:
@@ -678,10 +766,17 @@ def _spawn_code_analysis(iid, tid, solution, initiative, focus="", codebase=None
         try:
             issues, summary, located, status, err = [], "", [], "failed", "analysis_incomplete"
             attempt = 0
+            _append_event("started", "Preparing grounded codebase analysis.", {
+                "status": "analyzing", "repository": repo.get("full_name") or "", "retry_note": "",
+            })
             while True:                          # WAIT-AND-RETRY on a 429: stay idle and try again until it answers
                 attempt += 1
                 try:
                     issues = _synthesize_issues(sol, it, focus)
+                    _append_event("evidence", f"Derived {len(issues)} grounded issue focus area{'s' if len(issues) != 1 else ''} from the initiative evidence.", {
+                        "status": "analyzing", "attempt": attempt, "retry_note": "",
+                    })
+                    _append_event("searching", f"Searching approved repository {repo.get('full_name') or 'for the task scope'} for implementation evidence.")
                     # Act workers have no chat-thread context.  Bind a unique tenant/user scope explicitly so
                     # their clone cannot collide with another task and the code tools have NO local fallback.
                     import agentloop.tools_code as _tc
@@ -693,6 +788,7 @@ def _spawn_code_analysis(iid, tid, solution, initiative, focus="", codebase=None
                         github_repo=repo.get("full_name") or "",
                     ):
                         summary, located = _locate_code(issues, focus, repo=repo)
+                    _append_event("located", f"Located {len(located)} code reference{'s' if len(located) != 1 else ''}; assembling the task receipt.")
                     status, err = "done", ""
                     break
                 except Exception as e:           # the thread must NEVER raise
@@ -709,11 +805,18 @@ def _spawn_code_analysis(iid, tid, solution, initiative, focus="", codebase=None
             if not task:
                 return
             prev = task.get("code_analysis") if isinstance(task.get("code_analysis"), dict) else {}
-            task["code_analysis"] = {"status": status, "grounded_issues": issues, "located": located,
-                                     "summary": summary, "source": "code_agent", "retry_note": "", "attempt": attempt,
-                                     "repository": repo.get("full_name") or prev.get("repository") or "",
-                                     "started_at": prev.get("started_at") or store._now(),
-                                     "finished_at": store._now(), "error": err}
+            log = [dict(x) for x in (prev.get("log") or []) if isinstance(x, dict)]
+            done_message = (f"Analysis complete: {len(located)} grounded code reference{'s' if len(located) != 1 else ''} saved to the task description."
+                            if status == "done" else "Analysis could not complete; the failure is retained for review.")
+            log.append(_event("complete" if status == "done" else "failed", done_message))
+            analysis = {"status": status, "grounded_issues": issues, "located": located,
+                        "summary": summary, "source": "code_agent", "retry_note": "", "attempt": attempt,
+                        "repository": repo.get("full_name") or prev.get("repository") or "",
+                        "started_at": prev.get("started_at") or store._now(),
+                        "finished_at": store._now(), "error": err, "log": log[-40:]}
+            task["code_analysis"] = analysis
+            if status == "done":
+                task["description"] = _merge_code_analysis_into_description(task.get("description") or "", analysis)
             store.persist_task(task, target=db)
             try:
                 engine.recompute(iid)
@@ -744,7 +847,10 @@ class MetaIn(BaseModel):
 
 class TaskIn(BaseModel):
     title: str | None = None
+    overview: str | None = None
     description: str | None = None
+    acceptance: str | None = None
+    tech: str | None = None
     flow: str | None = None
     parent_id: str | None = None
     kind: str | None = None
@@ -857,6 +963,43 @@ def _proposals(iid, it=None, sol=None, tasks=None, meta=None):
                     "worth_score": a.get("worth_score"), "source": a.get("source") or "",
                     "proposed": draft, "duplicate_of": drafting.is_duplicate(draft["title"], existing)})
     return out
+
+
+def _mark_post_creation_review_accepted(iid, signal_id, task):
+    """Persist completion for a reviewed post-creation solution proposal.
+
+    The signal itself remains an immutable proposal/context record.  This tiny
+    workflow receipt only records that the human accepted it and which Act task
+    resulted, so Decide can replace ``Accept · create task`` with a durable
+    ``Task created`` state after reload.  It never attaches the signal as causal
+    evidence or changes any hypothesis/initiative confidence.
+    """
+    sid = str(signal_id or "").strip()
+    if not sid or not isinstance(task, dict):
+        return
+    try:
+        from initiatives import files as initiative_files
+        file_row = initiative_files.get_file(iid, sid)
+        meta = file_row.get("solution_meta") if isinstance((file_row or {}).get("solution_meta"), dict) else {}
+        if not meta.get("applied") or not meta.get("is_solution") or meta.get("kind") != "solution":
+            return
+        old = meta.get("review") if isinstance(meta.get("review"), dict) else {}
+        task_id = str(task.get("id") or "")
+        task_ref = str(task.get("task_ref") or "")
+        if old.get("status") == "accepted" and old.get("task_id") == task_id:
+            return
+        next_meta = dict(meta)
+        next_meta["review"] = {
+            "status": "accepted",
+            "task_id": task_id,
+            "task_ref": task_ref,
+            "accepted_at": store._now(),
+        }
+        initiative_files.set_solution_meta(iid, sid, next_meta)
+    except Exception as e:  # noqa: BLE001
+        # The Act task is already durable.  A review-display write must never make
+        # task creation fail; a subsequent idempotent click repairs it.
+        print("[act] post-creation review receipt failed:", e)
 
 
 def _reconcile_task_workflows(iid, tasks):
@@ -1238,6 +1381,7 @@ def register(app):
         # idempotent: this exact solution already pushed → return the existing task, don't duplicate
         existing = next((t for t in store.list_tasks(iid) if t.get("from_signal_id") == sid), None)
         if existing:
+            _mark_post_creation_review_accepted(iid, sid, existing)
             return {"ok": True, "task": existing, "already": True}
         meta = store.get_meta(iid) or store.upsert_meta(iid, {
             "current_solution_id": sid, "solution": sol,
@@ -1262,6 +1406,7 @@ def register(app):
             store.set_initiative_stage(iid, "act")
             engine.recompute(iid)
             if task:
+                _mark_post_creation_review_accepted(iid, sid, task)
                 _spawn_code_analysis(iid, task["id"], sol, it, focus=statement, codebase=codebase)
             _log("act.solution_task_added", title=f"Analyzing the codebase for an Act task: {statement[:60]}",
                  target_type="initiative", target_id=iid)
@@ -1270,6 +1415,8 @@ def register(app):
         task = store.create_task(iid, base)
         store.set_initiative_stage(iid, "act")
         engine.recompute(iid)
+        if task:
+            _mark_post_creation_review_accepted(iid, sid, task)
         _log("act.solution_task_added", title=f"Added solution as an Act task: {statement[:60]}",
              target_type="initiative", target_id=iid)
         return {"ok": bool(task), "task": task}
@@ -1372,8 +1519,17 @@ def register(app):
         # WHITELIST — priority/label/version are read-only cascades (never writable on a task)
         if patch.get("title") is not None:
             t["title"] = patch["title"].strip()[:240]
+        if patch.get("overview") is not None:
+            t["overview"] = patch["overview"][:3000]
         if patch.get("description") is not None:
-            t["description"] = patch["description"][:6000]
+            # Do not let an ordinary description edit erase the durable code-analysis receipt that the background
+            # worker added.  The worker owns the marked section; the editor owns everything before it.
+            t["description"] = _merge_code_analysis_into_description(
+                patch["description"][:10000], t.get("code_analysis") or {})
+        if patch.get("acceptance") is not None:
+            t["acceptance"] = patch["acceptance"][:6000]
+        if patch.get("tech") is not None:
+            t["tech"] = patch["tech"][:8000]
         if patch.get("flow") in store.FLOWS and t["kind"] != "subbug":
             t["flow"] = patch["flow"]      # a sub-bug is always Tech
         if patch.get("assignee") is not None:

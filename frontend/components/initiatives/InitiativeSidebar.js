@@ -35,6 +35,7 @@ export default function InitiativeSidebar({
   onTabChange,
   initiativeName = 'Initiative',
   stageIdx = 0,
+  complete = false,
   conf = 0,
   signals = 0,
 }) {
@@ -64,8 +65,8 @@ export default function InitiativeSidebar({
           <SubnavGroup>{section.label}</SubnavGroup>
           {section.items.map((item) => {
             const si = STAGE_ORDER.indexOf(item.key);
-            const done = si > -1 && si < stageIdx;
-            const current = si > -1 && si === stageIdx;
+            const done = si > -1 && (complete || si < stageIdx);
+            const current = !complete && si > -1 && si === stageIdx;
             return (
               <SubItem
                 key={item.key}

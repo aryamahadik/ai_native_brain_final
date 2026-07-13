@@ -265,6 +265,14 @@ const STAGE_META = {
   act: { label: "Act", color: "#b8862f" },
   measure: { label: "Measure", color: "#2f9e6b" },
 };
+const LIFECYCLE_META = {
+  in_progress: { label: "In progress", color: "var(--accent)" },
+  tracking: { label: "Tracking", color: "var(--warn)" },
+  shipped: { label: "Shipped", color: "var(--success)" },
+  rolled_back: { label: "Rolled back", color: "var(--danger)" },
+  paused: { label: "Paused", color: "var(--text-3)" },
+};
+const lifecycleMeta = (status) => LIFECYCLE_META[status] || LIFECYCLE_META.in_progress;
 // small colorful icon per stage (mirrors InitiativeSidebar workflow icons)
 const STAGE_ICON = {
   identify: "target",
@@ -936,6 +944,12 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
         onNavigate={onNavigate}
         members={memberOpts}
         can={can}
+        onInitiativeUpdated={(next) => {
+          if (next?.id) patchItem(next.id, next);
+          // Lifecycle/Measure writes affect ordering and counts as well as the visible row. Re-read the lean list
+          // so the table never waits for the user to leave the detail page before reflecting a shipped/rollback.
+          load();
+        }}
       />
     );
   }
@@ -1581,21 +1595,21 @@ function Row({
 const LI_COLS = [
   ["initiative", "26%"],
   ["type", "8%"],
-  ["category", "9%"],
   ["impact", "7%"],
-  ["product", "9%"],
+  ["product", "10%"],
   ["phase", "7%"],
+  ["lifecycle", "9%"],
   ["signals", "7%"],
-  ["confidence", "11%"],
-  ["team", "6%"],
-  ["updated", "7%"],
+  ["confidence", "10%"],
+  ["team", "7%"],
+  ["updated", "6%"],
   ["actions", "3%"],
 ];
 function LIColgroup() {
   return (
     <colgroup>
       {LI_COLS.map(([k, w]) => (
-        <col key={k} style={{ width: w }} />
+        <col key={k} className={`ini-col-${k}`} style={{ width: w }} />
       ))}
     </colgroup>
   );
@@ -1606,15 +1620,15 @@ function LIThead() {
       <tr>
         <th>Initiative</th>
         <th className="iv-c-type">Type</th>
-        <th className="iv-c-cat">Category</th>
         <th className="iv-c-impact">Impact</th>
         <th className="iv-c-prod">Product</th>
-        <th>Phase</th>
+        <th className="iv-c-phase">Phase</th>
+        <th className="iv-c-mode">Mode</th>
         <th className="iv-c-sig">Signals</th>
-        <th>Confidence</th>
-        <th>Team</th>
-        <th>Updated</th>
-        <th aria-label="Actions" />
+        <th className="iv-c-conf">Confidence</th>
+        <th className="iv-c-team">Team</th>
+        <th className="iv-c-updated">Updated</th>
+        <th className="iv-c-actions" aria-label="Actions" />
       </tr>
     </thead>
   );
@@ -1673,6 +1687,7 @@ function LRow({
   const nextStage = STAGES[(STAGES.indexOf(stage) + 1) % STAGES.length];
   const isProblem = tm.tone === "rose";
   const pct = Math.max(0, Math.min(100, it.confidence_pct || 0));
+  const lifecycle = lifecycleMeta(it.lifecycle_status);
   const confCls =
     pct >= 70 ? " ini-conf__n--ready" : pct < 50 ? " ini-conf__n--low" : "";
 
@@ -1744,8 +1759,8 @@ function LRow({
       style={dimmed ? { opacity: 0.75 } : undefined}
       onClick={() => onOpen(it.id)}
     >
-      {/* Initiative — name + code (type · category · product now have their own columns) */}
-      <td>
+      {/* Initiative — name + code; compact layouts retain type/category/product as context. */}
+      <td data-label="Initiative" className="ini-cell--initiative">
         <div className="ini-name">
           <span className="ini-name__t" title={it.name}>
             {it.name}
@@ -1756,27 +1771,22 @@ function LRow({
               <span className="dot dot--warn" title="Stale" />
             )}
           </span>
+          <span className="ini-name__compact" aria-label="Initiative context">
+            {tm.label} · {cm.label} · {it.product_name || "Unbound"}
+          </span>
         </div>
       </td>
 
       {/* Type — problem / opportunity */}
-      <td className="iv-c-type">
+      <td data-label="Type" className="iv-c-type">
         <span className="iv-celltag" title={tm.label}>
           <span className={`dot ${isProblem ? "dot--danger" : "dot--info"}`} />
           <span className="iv-celltag__t">{tm.label}</span>
         </span>
       </td>
 
-      {/* Category */}
-      <td className="iv-c-cat">
-        <span className="iv-celltag" title={cm.label}>
-          {cm.icon && <Ic k={cm.icon} size={12} />}
-          <span className="iv-celltag__t">{cm.label}</span>
-        </span>
-      </td>
-
       {/* Impact — the 3-bar logo + label (same visual as the detail header) */}
-      <td className="iv-c-impact">
+      <td data-label="Impact" className="iv-c-impact">
         <span className="iv-celltag" title={`${im.label} impact`}>
           <ImpactBars impact={it.impact} />
           <span className="iv-celltag__t">{im.label}</span>
@@ -1784,7 +1794,7 @@ function LRow({
       </td>
 
       {/* Product — a dedicated column; unbound initiatives read "Unknown product" */}
-      <td className="iv-c-prod">
+      <td data-label="Product" className="iv-c-prod">
         {it.product_name ? (
           <span className="iv-celltag" title={it.product_name}>
             <span
@@ -1801,24 +1811,33 @@ function LRow({
       </td>
 
       {/* Phase — ladder motif (done/current segments) + mono stage label */}
-      <td>
+      <td data-label="Phase">
         <div className="col gap1">
-          <Ladder done={stageIdx} total={STAGES.length} current />
+          <Ladder done={['shipped', 'rolled_back'].includes(it.lifecycle_status) ? STAGES.length : stageIdx} total={STAGES.length} current={!['shipped', 'rolled_back'].includes(it.lifecycle_status)} />
           <span className="label" style={{ letterSpacing: ".08em" }}>
-            {sm.label}
+            {['shipped', 'rolled_back'].includes(it.lifecycle_status) ? 'Complete' : sm.label}
           </span>
         </div>
+      </td>
+
+      {/* Portfolio lifecycle is independent of the working phase. Until a Measure baseline is locked the item
+          remains In progress; Measure controls then materialize Tracking, Shipped, or Rolled back here. */}
+      <td data-label="Mode">
+        <span className="iv-celltag" title={lifecycle.label}>
+          <span className="dot" style={{ background: lifecycle.color }} />
+          <span className="iv-celltag__t">{lifecycle.label}</span>
+        </span>
       </td>
 
       {/* Signals — same count the detail page shows (signals_total || signals); left-aligned so the
           header label and the number line up (the old td-right header was overridden to the left by the
           table's base thead rule, leaving them misaligned). */}
-      <td className="iv-c-sig td-num muted">
+      <td data-label="Signals" className="iv-c-sig td-num muted">
         {(it.signals_total || it.signals || 0).toLocaleString()}
       </td>
 
       {/* Confidence — number then bar */}
-      <td>
+      <td data-label="Confidence">
         {it.confidence_pct ? (
           <div className="ini-conf">
             <span className={`ini-conf__n${confCls}`}>
@@ -1834,7 +1853,7 @@ function LRow({
       </td>
 
       {/* Team — owner (reassignable) + reporter (fixed; shown only when it differs from the owner) */}
-      <td>
+      <td data-label="Team">
         <AvatarStack>
           {it.owner?.name && (
             <Avatar
@@ -1856,12 +1875,12 @@ function LRow({
       </td>
 
       {/* Updated */}
-      <td className="mono faint" style={{ fontSize: "var(--t-xs)" }}>
+      <td data-label="Updated" className="mono faint" style={{ fontSize: "var(--t-xs)" }}>
         {relTime(it.updated_at)}
       </td>
 
       {/* Action menu */}
-      <td className="td-right" onClick={(e) => e.stopPropagation()}>
+      <td data-label="Actions" className="td-right ini-cell--actions" onClick={(e) => e.stopPropagation()}>
         <IconButton
           variant="ghost"
           size="sm"
@@ -2139,7 +2158,7 @@ const DETAIL_TABS = [
   "Activity",
 ];
 
-function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null, can = () => true }) {
+function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null, can = () => true, onInitiativeUpdated }) {
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState(initialTab || "Overview"); // default to the Overview workspace pane (app2)
@@ -2177,6 +2196,12 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     setTab(nextTab);
   }, []);
 
+  const publishInitiative = useCallback((next) => {
+    if (!next) return;
+    setData(next);
+    onInitiativeUpdated?.(next);
+  }, [onInitiativeUpdated]);
+
   useEffect(() => {
     const detailTrail = nestedNav?.trail || (openCluster ? [{ label: "Identify" }, { label: "Cluster records" }] : []);
     const detailBack = nestedNav?.back || (openCluster
@@ -2200,7 +2225,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   const reassignOwner = async (owner) => {
     try {
       await updateInitiative(id, { owner });
-      setData(await getInitiative(id));
+      publishInitiative(await getInitiative(id));
       toast(`Owner changed to ${owner?.name || "the selected member"}.`);
     } catch (e) {
       toast(e.message || "Could not change the owner.", { type: "error" });
@@ -2215,6 +2240,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
           onTabChange={onTabChange}
           initiativeName={data?.name || "Initiative"}
           stageIdx={STAGES.indexOf(normStage(data?.stage))}
+          complete={['shipped', 'rolled_back'].includes(data?.lifecycle_status)}
           conf={(data?.confidence_pct || 0) / 100}
           signals={data?.signals_total || data?.signals || 0}
         />
@@ -2239,7 +2265,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                 isOwner={!!data.is_owner}
                 onClose={() => setOpenCluster(null)}
                 onDeleted={(fresh) => {
-                  setData(fresh);
+                  publishInitiative(fresh);
                   setOpenCluster((oc) => {
                     if (!oc) return oc;
                     if (oc.kind === "signal") {
@@ -2269,7 +2295,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                 {tab === "Identify" && (
                   <IdentifyTab data={data} onOpenCluster={setOpenCluster} canEdit={canEdit} />
                 )}
-                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} />}
+                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} onInitiativeUpdated={publishInitiative} />}
                 {tab === "Decide" && (
                   <DecideView
                     iid={id}
@@ -2277,6 +2303,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                     onGoToAct={() => onTabChange("Act")}
                     canEdit={canEdit}
                     onNavigateDetail={setNestedNav}
+                    onInitiativeUpdated={publishInitiative}
                   />
                 )}
                 {tab === "Act" && (
@@ -2284,19 +2311,19 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                     data={data}
                     members={members}
                     selectedTaskId={initialTaskId}
-                    onInitiativeUpdated={setData}
+                    onInitiativeUpdated={publishInitiative}
                     canEdit={canEdit}
                   />
                 )}
                 {tab === "Measure" && (
-                  <MeasureView iid={id} data={data} onInitiativeUpdated={setData} can={can}
+                  <MeasureView iid={id} data={data} onInitiativeUpdated={publishInitiative} can={can}
                     canAct={canEdit || can("initiative.measure_act") || can("launch.take_reading")} />
                 )}
                 {tab === "Discussion" && (
                   <DiscussionTab iid={id} initiative={data} />
                 )}
                 {tab === "Files" && (
-                  <FilesView iid={id} onInitiativeUpdated={setData} onNavigateDetail={setNestedNav} />
+                  <FilesView iid={id} onInitiativeUpdated={publishInitiative} onNavigateDetail={setNestedNav} />
                 )}
                 {tab === "Activity" && (
                   <ActivityTab iid={id} initiative={data} />
@@ -2323,11 +2350,11 @@ function ImpactBars({ impact }) {
 }
 
 // app2 phase ladder — 5 segments, done/current filled with the accent.
-function DhLadder({ stageIdx }) {
+function DhLadder({ stageIdx, complete = false }) {
   return (
     <span className="iv-ladder" aria-hidden="true">
       {[0, 1, 2, 3, 4].map((idx) => (
-        <i key={idx} className={idx < stageIdx ? "done" : idx === stageIdx ? "cur" : ""} />
+        <i key={idx} className={complete || idx < stageIdx ? "done" : idx === stageIdx ? "cur" : ""} />
       ))}
     </span>
   );
@@ -2339,6 +2366,8 @@ function DetailHeader({ it, members, onGoToTab, onReassignOwner }) {
   const stageIdx = STAGES.indexOf(normStage(it.stage));
   const signals = it.signals_total || it.signals || 0;
   const conf = (it.confidence_pct || 0) / 100;
+  const lifecycle = lifecycleMeta(it.lifecycle_status);
+  const complete = ['shipped', 'rolled_back'].includes(it.lifecycle_status);
   const openMenu = useMenu();
   // the current OWNER, the fixed REPORTER, or a platform admin may change the owner (server re-enforces). is_owner
   // is stamped by get_initiative_ep = owner OR reporter OR admin, so it's the single "can manage" gate.
@@ -2454,7 +2483,14 @@ function DetailHeader({ it, members, onGoToTab, onReassignOwner }) {
           <div className="iv-dstat">
             <span className="iv-dstat-l">Phase</span>
             <span className="iv-dstat-v iv-dstat-v--ladder">
-              <DhLadder stageIdx={stageIdx} />
+              <DhLadder stageIdx={stageIdx} complete={complete} />
+            </span>
+          </div>
+          <div className="iv-dstat">
+            <span className="iv-dstat-l">Mode</span>
+            <span className="iv-dstat-v iv-dstat-v--mode row gap1" title="Portfolio lifecycle status">
+              <span className="dot" style={{ background: lifecycle.color }} />
+              {lifecycle.label}
             </span>
           </div>
         </div>
@@ -4519,9 +4555,9 @@ function ValidateNodePanel({ node, graph, onClear }) {
   );
 }
 
-function ValidateTab({ data, canEdit = true, onNavigateDetail }) {
+function ValidateTab({ data, canEdit = true, onNavigateDetail, onInitiativeUpdated }) {
   // The Validate tab is now a pure Hypotheses view — correlations are embedded
   // within each hypothesis detail. The old 3-subtab layout (Graph / Correlations /
   // Hypotheses) is replaced by a flat list → detail navigation.
-  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} onNavigateDetail={onNavigateDetail} />;
+  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} onNavigateDetail={onNavigateDetail} onInitiativeUpdated={onInitiativeUpdated} />;
 }
