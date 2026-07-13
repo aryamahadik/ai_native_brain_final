@@ -58,6 +58,10 @@ def iam_me(ctx=Depends(deps.require_user)):
     perms = sorted(authz.effective_for_ctx(ctx))
     # never cache a permission set — a stale copy would keep showing a just-disabled section
     return JSONResponse({
+        # Bind this response to its principal and tenant.  The client must reject an otherwise valid
+        # response if an in-flight request belongs to a user/workspace that was just switched away.
+        "user_id": ctx["user_id"],
+        "workspace_id": wid,
         "seat": authz.norm_seat(seat),
         "permissions": perms,
         "is_owner": is_owner,

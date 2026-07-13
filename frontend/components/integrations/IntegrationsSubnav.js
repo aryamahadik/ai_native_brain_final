@@ -40,7 +40,7 @@ export default function IntegrationsSubnav({
 }) {
   if (mode === 'detail') {
     return (
-      <SubnavShell sub="SETUP" title={detailName}>
+      <SubnavShell className="integrations-subnav" sub="SETUP" title={detailName}>
         <SubnavGroup>Connection</SubnavGroup>
         {(detailTabs || []).map((t) => (
           <SubItem key={t} icon={TAB_ICON[t] || 'file'} label={t} active={tab === t} onClick={() => onTab(t)} />
@@ -51,14 +51,14 @@ export default function IntegrationsSubnav({
 
   if (mode === 'brain') {
     return (
-      <SubnavShell sub="SETUP" title="Integrations">
+      <SubnavShell className="integrations-subnav" sub="SETUP" title="Integrations">
         <PipelineGroup section="brain" onConnect={onConnect} onBrain={onBrain} />
       </SubnavShell>
     );
   }
 
   return (
-    <SubnavShell sub="SETUP" title="Integrations">
+    <SubnavShell className="integrations-subnav" sub="SETUP" title="Integrations">
       <PipelineGroup section="connect" onConnect={onConnect} onBrain={onBrain} />
       <SubnavGroup>Categories</SubnavGroup>
       {(cats || []).map((c) => (

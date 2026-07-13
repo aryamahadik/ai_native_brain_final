@@ -160,6 +160,25 @@ def _owns_or_brand_new(user_id):
         return True
 
 
+def check_can_join_workspace(user_id):
+    """Return whether an account may create a *new* workspace membership.
+
+    A personal/free-mail account is its own billing principal, so it must hold a plan before it
+    can consume a workspace seat—whether that seat came from a secret invite code or a signed email
+    invitation.  A verified company member remains an exception: their seat is funded and managed
+    by the company's owner, never by a separate employee subscription.  Existing memberships are
+    deliberately handled by callers as re-entry, not a new join.
+    """
+    if not billing_enabled():
+        return True, None
+    state = company_state_for(user_id)
+    if state.get("kind") != "individual":
+        return True, None
+    if plan_for(user_id) is None:
+        return False, "Choose a plan before joining a workspace."
+    return True, None
+
+
 
 
 _GB = 1024 ** 3

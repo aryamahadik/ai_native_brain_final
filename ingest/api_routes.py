@@ -219,9 +219,13 @@ def register(app, q, cmd):
             return None
 
     def _connection_for(slug):
-        """The connection row for `slug`, SCOPED to the active workspace (SEC-008). Rows whose
-        `workspace_id` is NULL/absent are treated as LEGACY-GLOBAL so pre-isolation connections
-        keep resolving. We prefer a workspace-owned row, then fall back to a legacy-global one."""
+        """The connection row for ``slug``, strictly scoped to the active workspace.
+
+        Legacy NULL-owned rows are intentionally invisible in a scoped request.
+        The one-workspace migration may bind them when ownership is unambiguous;
+        otherwise only an explicit admin migration may do so. Never treat an
+        unowned connection as a cross-tenant fallback.
+        """
         wid = _active_wsid()
         rows = q("SELECT FROM connections WHERE integration_slug = :s", {"s": slug})
         if not rows:
@@ -231,8 +235,7 @@ def register(app, q, cmd):
         owned = [r for r in rows if r.get("workspace_id") == wid]
         if owned:
             return owned[0]
-        legacy = [r for r in rows if not r.get("workspace_id")]
-        return legacy[0] if legacy else None
+        return None
 
     def _require_manage_integrations(request):
         """RBAC gate for the mutating lifecycle ops (SEC-008b): require a signed-in user with the
@@ -276,13 +279,18 @@ def register(app, q, cmd):
         # instead of the shared-seed counts. Fail-soft to {} (a fresh workspace KG may lack the type).
         try:
             raw = {r["integration"]: r["c"] for r in db.kg_q(
-                f"SELECT integration, count(*) as c FROM {RAW_TABLE} GROUP BY integration")}
+                f"SELECT integration, count(*) as c FROM {RAW_TABLE} "
+                "WHERE record_status IS NULL OR record_status <> 'superseded' GROUP BY integration")}
         except Exception as _e:
             print("catalog raw_count (workspace KG) failed:", _e)
             raw = {}
-        conns = {r["integration_slug"]: r for r in q(
-            "SELECT integration_slug, status, auth_config, last_sync_at, last_sync_status, total_records "
-            "FROM connections")}
+        _wid = _active_wsid()
+        _connection_rows = q(
+            "SELECT integration_slug, workspace_id, status, auth_config, last_sync_at, last_sync_status, "
+            "total_records FROM connections")
+        if _wid:
+            _connection_rows = [r for r in _connection_rows if r.get("workspace_id") == _wid]
+        conns = {r["integration_slug"]: r for r in _connection_rows}
         strm = {}
         for r in q("SELECT integration_slug, count(*) as c FROM integration_streams GROUP BY integration_slug"):
             strm[r["integration_slug"]] = r["c"]
@@ -455,8 +463,10 @@ def register(app, q, cmd):
         conn = _connection_for(slug)
         if not conn:
             return {"error": "no connection configured", "slug": slug}
-        # Delegate to the real engine (single source of truth: projection + envelope +
-        # run tracking + cursor advance). Falls back to the inline summary on any error.
+        # The engine is the only source of truth for projection, immutable revisions,
+        # cursor advancement, and the incremental-pipeline handoff. Never fall back to
+        # an older inline path: that would bypass its per-connection write lock and
+        # could create a second concurrent raw-data writer.
         try:
             from . import engine as _engine
             r = _engine.sync_connection(slug, dry_run=dry_run,
@@ -472,66 +482,23 @@ def register(app, q, cmd):
                          target_type="integration", target_id=slug, target_label=_slug_label(slug),
                          meta={"records": _n, "source": r.get("source")})
                     _meter_signals(_n)   # roll synced records into the account's daily signal usage
-                    # AUTO-PIPELINE fast path: fire the incremental KG build for THIS workspace so the
-                    # freshly-synced rows join the graph immediately (flag-gated BRAIN_AUTO_ENABLED; a
-                    # no-op when disabled / nothing pending / a run is already in flight). Best-effort.
-                    try:
-                        from brain import auto_pipeline as _auto
-                        from auth import context as _actx
-                        _auto.trigger(_actx.active_kg_db())
-                    except Exception as _te:
-                        print("auto-pipeline trigger (sync hook) failed:", _te)
+                    # AUTO-PIPELINE fast path: only genuinely new/changed source records can
+                    # create pending KG work.  Replayed overlap is intentionally a zero-write
+                    # sync and must never wake the model worker.  The worker itself waits for
+                    # the first completed full Brain build before it drains deltas.
+                    if int(r.get("records_added") or 0) + int(r.get("records_changed") or 0) > 0:
+                        try:
+                            from brain import auto_pipeline as _auto
+                            from auth import context as _actx
+                            r["incremental_queued"] = bool(_auto.trigger(_actx.active_kg_db()))
+                        except Exception as _te:
+                            print("auto-pipeline trigger (sync hook) failed:", _te)
                 return r
+            return r
         except Exception as _e:
-            print("engine sync failed, using inline summary:", _e)
-        cid = conn["id"]
-        streams = q("SELECT stream, enabled, field_map FROM connection_streams "
-                    "WHERE connection_id = :c", {"c": cid})
-        enabled = [s for s in streams if s.get("enabled", True)]
-        run_id = str(uuid.uuid4())
-        per_stream = []
-        total = 0
-        # stream cursor/pk for always-keep during projection
-        meta = {r["stream"]: r for r in q(
-            "SELECT stream, primary_key, cursor_field FROM integration_streams WHERE integration_slug = :s",
-            {"s": slug})}
-        from . import projection as _pj
-        for s in enabled:
-            st = s["stream"]
-            fm = _jload(s.get("field_map"), {}) or {}
-            selected = fm.get("selected")
-            n = q("SELECT count(*) as c FROM integration_raw WHERE integration = :i AND stream = :s",
-                  {"i": slug, "s": st})[0]["c"]
-            total += n
-            entry = {"stream": st, "records": n,
-                     "selected_fields": (len(selected) if selected else "all")}
-            # apply the projection to ONE real record so the user sees exactly what gets stored
-            if selected is not None:
-                m = meta.get(st, {})
-                keep = tuple(p for p in (m.get("primary_key"), m.get("cursor_field")) if p)
-                sample = q("SELECT payload FROM integration_raw WHERE integration = :i AND stream = :s LIMIT 1",
-                           {"i": slug, "s": st})
-                if sample:
-                    pl = _jload(sample[0].get("payload"), {})
-                    proj = _pj.project(pl, selected, keep_always=keep)
-                    entry["projected_keys"] = sorted(proj.keys())[:20]
-                    entry["dropped_keys"] = max(0, len(pl) - len(proj)) if isinstance(pl, dict) else 0
-            per_stream.append(entry)
-        cmd("INSERT INTO sync_runs CONTENT " + json.dumps({
-            "id": run_id, "connection_id": cid, "integration_slug": slug,
-            "status": "dry_run" if dry_run else "completed",
-            "records_total": total, "started_at": _now(), "finished_at": _now(),
-            "dry_run": dry_run}))
-        if not dry_run:
-            _act("integration.synced", title=f"Synced {_slug_label(slug)}", category="integration",
-                 detail=f"{total:,} records · {len(enabled)} stream{'s' if len(enabled) != 1 else ''}",
-                 target_type="integration", target_id=slug, target_label=_slug_label(slug),
-                 meta={"records": total, "streams": len(enabled)})
-        return {"ok": True, "run_id": run_id, "dry_run": dry_run,
-                "streams_synced": len(enabled), "records_total": total,
-                "per_stream": per_stream,
-                "note": ("Dry-run: validated selection against stored data. Live API sync is "
-                         "user-triggered." if dry_run else "Re-projected stored records.")}
+            print("engine sync failed:", _e)
+            return {"ok": False, "slug": slug,
+                    "error": "Sync could not start. Please retry; no fallback writer was used."}
 
     @app.get("/api/integrations/{slug}/sync/status")
     def sync_status(slug: str):
@@ -702,7 +669,7 @@ def register(app, q, cmd):
         _require_view(request)
         page = max(1, int(page or 1)); page_size = max(1, min(int(page_size or 40), 100))
         off = (page - 1) * page_size
-        where, params = ["integration = :s"], {"s": slug}
+        where, params = ["integration = :s", "(record_status IS NULL OR record_status <> 'superseded')"], {"s": slug}
         if stream:
             where.append("stream = :st"); params["st"] = stream
         if (search or "").strip():
@@ -720,6 +687,7 @@ def register(app, q, cmd):
                                "pipeline_status": r.get("pipeline_status"),
                                "payload": _jload(r.get("payload"), r.get("payload"))})
             for s in db.kg_q(f"SELECT stream, count(*) as c FROM {RAW_TABLE} WHERE integration = :s "
+                             "AND (record_status IS NULL OR record_status <> 'superseded') "
                              "GROUP BY stream ORDER BY c DESC", {"s": slug}):
                 if s.get("stream"):
                     streams.append({"stream": s["stream"], "count": s["c"]})

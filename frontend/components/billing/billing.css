@@ -1,5 +1,11 @@
 /* Billing / plan-selection — horizontal plan cards (side by side). Scoped under .bill-plans. */
 
+.plan-selection{ position:relative; isolation:isolate; overflow:hidden; }
+.plan-selection::before{ content:''; position:absolute; z-index:-1; inset:-24% -8% auto; height:430px; pointer-events:none; background:radial-gradient(ellipse at 20% 30%,color-mix(in oklab,var(--accent) 11%,transparent),transparent 42%),radial-gradient(ellipse at 80% 12%,color-mix(in oklab,#8c7cff 9%,transparent),transparent 38%); }
+.plan-selection__top{ position:relative; z-index:1; }
+.plan-selection__hero h1{ font-size:clamp(30px,3.2vw,42px); letter-spacing:-.045em; line-height:1.04; }
+.plan-selection__hero p{ max-width:540px; line-height:1.55; }
+
 .bill-plans {
   display: flex;
   flex-direction: column;
@@ -35,20 +41,22 @@
   position: relative;
   min-width: 0;
   border: 1px solid var(--border);
-  background: var(--over);
-  border-radius: var(--r-lg);              /* boxy — matches the Atmosphor square radius system */
-  box-shadow: var(--shadow-sm);            /* lift the white card off the white modal → reads as a box */
-  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+  background: color-mix(in oklab, var(--over) 96%, var(--accent) 4%);
+  border-radius: 16px;
+  box-shadow: 0 1px 0 color-mix(in oklab, #fff 34%, transparent) inset, var(--shadow-sm);
+  transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease, background .18s ease;
 }
 .bill-plans__card:hover {
   border-color: color-mix(in oklab, var(--accent), transparent 55%);
-  box-shadow: 0 4px 16px color-mix(in oklab, var(--frame), transparent 55%);
+  box-shadow: 0 1px 0 color-mix(in oklab, #fff 34%, transparent) inset,0 16px 38px -24px color-mix(in oklab, var(--text) 52%, transparent);
+  transform:translateY(-3px);
 }
 
 /* Most-popular = the hero card (crisp accent frame, gently lifted). */
 .bill-plans__card.is-popular {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 8px 24px color-mix(in oklab, var(--accent), transparent 86%);
+  background:color-mix(in oklab,var(--over) 89%,var(--accent) 11%);
+  box-shadow:0 0 0 1px var(--accent),0 18px 42px -26px color-mix(in oklab,var(--accent) 80%,transparent);
 }
 /* Current plan = a calm accent-tinted surface. */
 .bill-plans__card.is-current {
@@ -67,8 +75,10 @@
 }
 
 /* head — name + price, divided from the specs so every card's spec block starts at the same y */
-.bill-plans__head { padding-bottom: 16px; margin-bottom: 2px; border-bottom: 1px solid var(--hairline); }
-.bill-plans__name { font-size: var(--t-body); font-weight: 600; color: var(--text); letter-spacing: -.01em; }
+.bill-plans__head { padding-bottom: 18px; margin-bottom: 2px; border-bottom: 1px solid var(--hairline); }
+.bill-plans__name { display:flex; align-items:center; justify-content:space-between; font-size: var(--t-body); font-weight: 650; color: var(--text); letter-spacing: -.015em; }
+.bill-plans__orbit{ width:9px; height:9px; border:2px solid var(--text-3); border-radius:50%; opacity:.65; }
+.bill-plans__card--growth .bill-plans__orbit{ border-color:var(--accent); box-shadow:0 0 0 4px var(--accent-weak); opacity:1; }
 .bill-plans__price { display: flex; align-items: baseline; gap: 6px; margin-top: 11px; }
 .bill-plans__price-num {
   font-size: 34px; font-weight: 600; line-height: 1; letter-spacing: -.025em;
@@ -106,3 +116,10 @@
   font-family: var(--mono);
   margin: 0;
 }
+
+/* Dark surfaces keep depth through neutral layers and restrained tinted edges—never the muddy pastel
+   fills that made the four tiers feel unrelated to the rest of the product. */
+[data-theme="dark"] .plan-selection::before{ background:radial-gradient(ellipse at 20% 30%,color-mix(in oklab,var(--accent) 22%,transparent),transparent 42%),radial-gradient(ellipse at 80% 12%,rgba(112,92,220,.14),transparent 38%); }
+[data-theme="dark"] .bill-plans__card{ background:color-mix(in oklab,var(--over) 91%,var(--accent) 9%); border-color:color-mix(in oklab,var(--hairline) 78%,var(--accent) 22%); box-shadow:0 1px 0 rgba(255,255,255,.045) inset,0 18px 40px -32px rgba(0,0,0,.92); }
+[data-theme="dark"] .bill-plans__card:hover{ background:color-mix(in oklab,var(--over) 84%,var(--accent) 16%); border-color:var(--accent-line); }
+[data-theme="dark"] .bill-plans__card.is-popular{ background:color-mix(in oklab,var(--over) 75%,var(--accent) 25%); box-shadow:0 0 0 1px var(--accent),0 20px 50px -28px color-mix(in oklab,var(--accent) 55%,transparent); }

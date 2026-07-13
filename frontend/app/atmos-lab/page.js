@@ -213,7 +213,7 @@ function LabBody() {
             
             items={[
               { label: 'Signals today', value: '1.2M', accent: true, sub: <Delta dir="up">▲ 18.4%</Delta> },
-              { label: 'Active runs', value: '06', sub: <span  ><span  />live</span> },
+              { label: 'Connected integrations', value: '15 / 18', sub: <span>3 available to connect</span> },
               { label: 'Entities', value: '658' },
               { label: 'Topics', value: '33', sub: <Delta dir="down">▼ 2</Delta> },
             ]}

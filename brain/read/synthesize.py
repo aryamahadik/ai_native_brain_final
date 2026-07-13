@@ -70,16 +70,84 @@ def _nli_gate_chain(chain, pack, kg):
     return out, checked, entailed, pass_rate
 
 
-def _narrative_quality_ok(text, pack, query):
-    """Reject ONLY output that is too short or essentially un-grounded — then we fall back to the
-    deterministic narrative. The investigator prompt is ADAPTIVE (Part 1/13): we do NOT require any
-    fixed section header (e.g. '## What happened'), nor a minimum E-cite count (a sparse-telemetry
-    incident legitimately cites no E#), nor half the anchors (it buckets unrelated records as
-    background). We only require it to be substantive and grounded by a few citations."""
-    if not text or len(text) < config.SYNTH_NARRATIVE_MIN_CHARS:
-        return False
-    cites = len(re.findall(r"\((?:F|E)\d+\)", text))
-    return cites >= 3   # ≥3 grounded citations → trust the model's raw prose; else fall back
+def _narrative_contract(pack):
+    """Evidence-proportional final-answer contract.
+
+    We validate reasoning capabilities rather than a fixed report template. Sparse investigations
+    can remain concise; a rich causal pack must have enough room to explain a conclusion, chronology,
+    impact, alternatives, and uncertainty. This prevents a model from accepting an attractive but
+    unhelpful one-paragraph summary merely because it contains three citations.
+    """
+    facts = pack.get("facts") or []
+    event_facts = pack.get("event_facts") or []
+    rich = (len(facts) >= config.SYNTH_RICH_MIN_FACTS or
+            len(event_facts) >= config.SYNTH_RICH_MIN_EVENT_FACTS)
+    return {
+        "rich": rich,
+        "min_chars": (max(config.SYNTH_NARRATIVE_MIN_CHARS, config.SYNTH_RICH_MIN_CHARS)
+                      if rich else config.SYNTH_NARRATIVE_MIN_CHARS),
+        "min_cites": config.SYNTH_RICH_MIN_CITES if rich else 3,
+        "requires_event_cite": bool(event_facts),
+        "requires_fact_cite": bool(facts),
+    }
+
+
+def _narrative_quality(text, pack):
+    """Return `(ok, reasons, contract)` without constraining the report's natural shape."""
+    contract = _narrative_contract(pack)
+    if not text:
+        return False, ["empty narrative"], contract
+    reasons = []
+    if len(text) < contract["min_chars"]:
+        reasons.append(f"too short ({len(text)} chars; need {contract['min_chars']})")
+    cite_kinds = re.findall(r"\((F|E)\d+\)", text)
+    if len(cite_kinds) < contract["min_cites"]:
+        reasons.append(f"too few citations ({len(cite_kinds)}; need {contract['min_cites']})")
+    if contract["requires_fact_cite"] and "F" not in cite_kinds:
+        reasons.append("no grounded-record citation")
+    if contract["requires_event_cite"] and "E" not in cite_kinds:
+        reasons.append("no telemetry citation")
+    if contract["rich"]:
+        normalized = re.sub(r"\s+", " ", text.lower())
+        # These are semantic capabilities, not mandatory headers. They hold for any causal domain.
+        required = {
+            "confidence": r"\b(?:high|medium|low) confidence\b|\bconfidence\s*[:—-]",
+            "causal account": r"\b(?:cause|causal|because|driver|mechanism|trigger|led to|resulted in)\b",
+            "time/order": r"\b(?:before|after|timeline|earlier|later|within|on \w+ \d{1,2}|\d{4}-\d{2}-\d{2})\b",
+            "falsifier or limitation": r"\b(?:could break|falsif|limitation|uncertain|missing|would change|cannot|not confirm)\b",
+        }
+        for label, pattern in required.items():
+            if not re.search(pattern, normalized, re.I):
+                reasons.append(f"missing {label}")
+    return not reasons, reasons, contract
+
+
+def _primary_evidence_chain(primary, pack):
+    """Rebuild the winning hypothesis's exact cited path for NLI validation.
+
+    The previous gate scored a writer-oriented selection of mixed survivor beats. With a large KG,
+    those beats included unrelated-but-relevant context and could reject a well-supported causal path.
+    R8 already records the source refs that support the winning hypothesis; checking that ledger is
+    precise, auditable, and still conservative.
+    """
+    primary = primary or {}
+    valid = set(pack.get("ref_to_id") or {}) | set(pack.get("event_premise") or {})
+    refs = []
+    for ref in primary.get("evidence_for") or []:
+        if ref in valid and ref not in refs:
+            refs.append(ref)
+    facts = {f.get("ref"): f for f in (pack.get("facts") or [])}
+    event_premise = pack.get("event_premise") or {}
+    chain = []
+    for ref in refs:
+        if ref in event_premise:
+            claim = str(event_premise[ref]).strip()
+        else:
+            fact = facts.get(ref) or {}
+            claim = str(fact.get("quote") or fact.get("label") or "").strip()
+        if claim:
+            chain.append({"claim": claim[:900], "cite": ref})
+    return chain
 
 
 # Phase 1 (One Brain): the old _ruled_out_llm — a separate evidence-free LLM call that
@@ -122,7 +190,45 @@ def _structural_confidence(pack):
     return None
 
 
-def _causal_evidence_gate(pack, pass_rate, root_cause_grounded, structural_confidence):
+def _causal_confidence_cap(pack, root_cause):
+    """Return (maximum_label, reasons) for *causal mechanism* confidence.
+
+    Strong telemetry can prove that an outcome is concentrated in a cohort/version. It cannot by
+    itself prove which mechanism caused every failure. This separates those two questions and is
+    intentionally domain-agnostic: it inspects dated change/symptom beats and only compares an
+    error's coverage when that error is actually named by the proposed cause.
+    """
+    reasons = []
+    facts = list((pack or {}).get("facts") or [])
+    changes = [f for f in facts if detective_mod._beat_kind(f) == "deploy" and f.get("time")]
+    symptoms = [f for f in facts
+                if detective_mod._beat_kind(f) in ("error", "metric", "incident", "confirm")
+                and f.get("time")]
+    if changes and symptoms:
+        first_change = min(str(f["time"]) for f in changes)
+        first_symptom = min(str(f["time"]) for f in symptoms)
+        if first_symptom < first_change:
+            reasons.append("a relevant symptom predates the first dated candidate change")
+
+    scan = (pack or {}).get("event_scan") or {}
+    versions = [v for v in (scan.get("version_breakdown") or []) if isinstance(v, dict)]
+    errors = [e for e in (scan.get("top_errors") or []) if isinstance(e, dict)]
+    root = str(root_cause or "").lower()
+    if versions and errors and root:
+        cohort = max(versions, key=lambda v: int(v.get("failure") or 0))
+        failures = int(cohort.get("failure") or 0)
+        matching = [e for e in errors if str(e.get("message") or "").lower() in root]
+        if failures > 0 and matching:
+            count = max(int(e.get("count") or 0) for e in matching)
+            if 0 <= count <= failures:
+                coverage = count / failures
+                if coverage < config.CAUSAL_HIGH_MIN_MECHANISM_COVERAGE:
+                    reasons.append(
+                        f"the named mechanism directly covers only {coverage:.1%} of the highest-failure cohort")
+    return ("medium" if reasons else "high"), reasons
+
+
+def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence, path_chain=None):
     """Decide whether the evidence can support a causal *verdict*.
 
     Narrative records are valuable for surfacing a mechanism, but a claim that one
@@ -138,7 +244,16 @@ def _causal_evidence_gate(pack, pass_rate, root_cause_grounded, structural_confi
     # (for example, an incident report explicitly identifying its defect) even when a
     # workspace has no analytics connector. Otherwise a business/outcome investigation
     # needs aligned product/transaction telemetry; generic tickets alone are hypotheses.
-    qualitative_causal_proof = chain_grounded and root_cause_grounded
+    # A causal path is grounded when its R8 hypothesis-ledger records clear NLI. This is stronger
+    # than NLI-testing an arbitrary assortment of prose beats, yet never treats a model-written
+    # conclusion itself as a source document.
+    # `None` preserves the narrow DB-free contract test / external callers that pass an already
+    # validated qualitative path but do not materialize its rows. Real investigations always supply
+    # `path_chain`, where a concrete F-record is required.
+    has_mechanism_record = (bool(path_grounded) if path_chain is None else
+                            any(str(row.get("cite") or "").startswith("F")
+                                for row in path_chain))
+    qualitative_causal_proof = chain_grounded and path_grounded and has_mechanism_record
     if not contract.get("eligible_for_business_metrics") and not qualitative_causal_proof:
         reasons.append("no product-aligned behavioral or transaction telemetry passed the evidence contract")
     if not chain_grounded:
@@ -147,13 +262,36 @@ def _causal_evidence_gate(pack, pass_rate, root_cause_grounded, structural_confi
     # Strong telemetry structure can corroborate an outcome pattern, but it cannot
     # rescue an ungrounded mechanism.  It therefore never bypasses an absent outcome
     # lane or poor whole-chain grounding.
-    if not root_cause_grounded and structural_confidence != "high":
-        reasons.append("the proposed root-cause sentence is not directly entailed by the cited evidence")
+    if not path_grounded and structural_confidence != "high":
+        reasons.append("the hypothesis-ledger causal path is not directly entailed by its cited evidence")
     return {
         "verdict_allowed": not reasons,
         "status": "verified" if not reasons else "hypothesis_only",
         "reasons": reasons,
     }
+
+
+def _repair_prompt(base_prompt, quality_reasons, contract):
+    """One bounded rewrite request when a final writer returned an under-specified answer."""
+    return (
+        base_prompt
+        + "\n\nQUALITY REVIEW — your prior draft was not displayable because it was "
+        + "; ".join(quality_reasons)
+        + ". Rewrite the COMPLETE investigation now. Do not mention this review or summarize the "
+          "draft. Preserve all grounding, but provide the causal account, chronology, competing "
+          "explanations, and what would change the conclusion. Use at least "
+        + str(contract["min_chars"])
+        + " visible characters and at least "
+        + str(contract["min_cites"])
+        + " inline F#/E# citations. Keep the required casefile trailer."
+    )
+
+
+def _align_narrative_confidence(narrative, confidence):
+    """Keep the reader-facing opening label aligned with the computed case-file confidence."""
+    label = f"{str(confidence or 'low').title()} confidence"
+    return re.sub(r"\b(?:high|medium|low) confidence\b", label, str(narrative or ""),
+                  count=1, flags=re.I)
 
 
 def _hypothesis_only_narrative(query, pack, reasons):
@@ -206,11 +344,15 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     r8_statement = str(primary.get("statement", "")).strip() or "Inconclusive."
     root_cause = r8_statement
     verdict_source = "hypothesis"
-    fallback_narrative = detective_mod.build_expanded_narrative(pack, query, root_cause)
+    fallback_narrative = detective_mod.build_expanded_narrative(
+        pack, query, root_cause, hypotheses=r8.get("hypotheses"), debate_out=debate_out)
     fallback_chain = detective_mod.build_evidence_chain_from_pack(pack, query=query)
+    hypothesis_chain = _primary_evidence_chain(primary, pack)
 
     narrative = fallback_narrative
-    raw_chain = fallback_chain
+    # Validate the source path selected by R8 whenever it is available; the broad, diverse chain
+    # remains the transparent fallback for a degraded reasoner run.
+    raw_chain = hypothesis_chain or fallback_chain
     trailer = None
     ruled_out = casefile.derive_ruled_out(r8["hypotheses"], r8.get("primary"))
     synth_reasoning = ""        # gpt-oss live reasoning (the REAL chain-of-thought) — captured below
@@ -230,14 +372,11 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                                   r8.get("hypotheses"), pack.get("event_scan"))
         menu_text = ("\n".join(f"  [[CHART:{m['ref']}]] — {m['desc']}" for m in menu)
                      if menu else "  (no charts available for this question)")
-        # Deterministic confidence TARGET from the (stable) evidence structure: a strong
-        # single-version failure concentration → 'high' if a named mechanism (error/stack trace)
-        # corroborates it, else 'medium'. Injected so the model STATES it — the badge is extracted
-        # from the prose, so this makes confidence both consistent (badge==prose) AND stable
-        # run-to-run, instead of the model hedging to a different level each run.
+        # Strong cohort telemetry establishes outcome association. It must clear the independent
+        # mechanism/time cap before it can become *causal* high confidence.
         _sc_pre = _structural_confidence(pack)
-        _tgt = (("high" if (pack.get("event_scan") or {}).get("top_errors") else "medium")
-                if _sc_pre == "high" else None)
+        _causal_cap_pre, _cap_reasons_pre = _causal_confidence_cap(pack, root_cause)
+        _tgt = _causal_cap_pre if _sc_pre == "high" else None
         user = (
             f"USER QUESTION: {query}\n\n"
             f"GROUNDED RECORDS (cite the relevant ones by their (F#) ref; bucket unrelated "
@@ -250,19 +389,18 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                 + str((pack.get('measure_window') or {}).get('source', '')) + "):\n"
                 + "\n".join(pack.get('measured') or []) + "\n\n")
                if pack.get('measured') else "")
-            + ("NUMBERS DISCIPLINE: when stating how many FAILED, LEAD with the version "
-               "concentration (e.g. 'v2.2.1V: X of Y checkout events failed — Z%') as the primary "
-               "signal; if you ALSO cite a cross-tool total, LABEL exactly what it counts (e.g. "
-               "'N failure-classified telemetry records across the tools') — never present two "
-               "different failure totals as if they were one number. Use the EXACT version/build "
-               "and identifier strings as they appear in the evidence (write 'v2.2.1V', never "
-               "'v2.2.1'); do not abbreviate, re-case, or reformat them.\n\n")
-            + ((f"CONFIDENCE: the evidence structure (a near-total failure concentration on ONE "
-                f"build vs a clean comparison build across multiple independent tools"
-                + (", corroborated by a named error/stack-trace mechanism" if _tgt == "high" else "")
-                + f") supports **{_tgt}** confidence in the causal attribution — STATE '{_tgt}' as "
-                f"your confidence level. You MAY add precision caveats (inferred deploy timestamp, "
-                f"missing diff), but do NOT rate lower because a secondary detail is inferred.\n\n")
+            + ("NUMBERS DISCIPLINE: when version, cohort, or time-window telemetry is available, "
+               "lead with the relevant concentration as 'X of Y = Z%'; if you ALSO cite a cross-tool "
+               "total, label exactly what it counts. Never present two different totals as if they "
+               "were one number. Copy identifiers, build names, and dates exactly as evidenced; do "
+               "not re-case, abbreviate, or normalize them.\n\n")
+            + ((f"CONFIDENCE: outcome telemetry shows a strong cohort/version association. "
+                + (f"Causal confidence may be **high** because the mechanism and temporal checks also pass. "
+                   if _tgt == "high" else
+                   f"Causal confidence MUST be **medium**, not high, because "
+                   f"{'; '.join(_cap_reasons_pre) or 'the causal mechanism remains incomplete'}. ")
+                + f"STATE '{_tgt}' as your confidence level and explain the distinction between outcome "
+                f"association and causal attribution.\n\n")
                if _tgt else
                ("CONFIDENCE CALIBRATION: rate confidence in the CAUSAL ATTRIBUTION honestly; note "
                 "any inferred secondary details as precision caveats, not as the headline.\n\n"))
@@ -319,26 +457,31 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         # FINAL cited answer — Kimi K2.6 with max reasoning (thinking:true, set provider-side in
         # llm._body). Same verbatim system prompt, same evidence payload, same temp — model swap only.
         # reasoning_effort stays for the env-override path back to gpt-oss (kimi ignores it).
-        out = llm.complete_stream(user, model=config.FINAL_MODEL, system=_SYSTEM,
-                                  json_mode=False, max_tokens=config.SYNTH_MAX_TOKENS,
-                                  temperature=config.SYNTH_TEMP, reasoning_effort="high",
-                                  on_reasoning=_capture, default=None)
-        synth_reasoning = "".join(_rbuf).strip()
-        raw_out = out.strip() if isinstance(out, str) else ""
-        # Phase 1: split the machine trailer off the prose BEFORE the quality gate — the
-        # reader never sees it; the contract consumes it.
-        cand, trailer = casefile.parse_trailer(raw_out)
-        if cand and _narrative_quality_ok(cand, pack, query):
-            narrative = cand
-            synth_status = "ok"
-        else:
-            trailer = None              # never trust a trailer from rejected prose
-            import re as _re2
-            synth_status = ("empty" if not cand else
-                            f"gate_failed:len={len(cand)},"
-                            f"cites={len(_re2.findall(r'[(](?:F|E)[0-9]+[)]', cand))}")
+        attempt_prompt = user
+        quality_reasons = []
+        contract = _narrative_contract(pack)
+        for attempt in range(max(0, config.SYNTH_REPAIR_ATTEMPTS) + 1):
+            out = llm.complete_stream(attempt_prompt, model=config.FINAL_MODEL, system=_SYSTEM,
+                                      json_mode=False, max_tokens=config.SYNTH_MAX_TOKENS,
+                                      temperature=config.SYNTH_TEMP, reasoning_effort="high",
+                                      on_reasoning=_capture, default=None)
+            raw_out = out.strip() if isinstance(out, str) else ""
+            # Phase 1: split the machine trailer off the prose BEFORE the quality check — the
+            # reader never sees it; the contract consumes it.
+            cand, candidate_trailer = casefile.parse_trailer(raw_out)
+            ok, quality_reasons, contract = _narrative_quality(cand, pack)
+            if ok:
+                narrative, trailer = cand, candidate_trailer
+                synth_status = "ok" if attempt == 0 else "repaired"
+                break
+            if attempt < max(0, config.SYNTH_REPAIR_ATTEMPTS):
+                attempt_prompt = _repair_prompt(user, quality_reasons, contract)
+                continue
+            trailer = None              # never trust packaging from a rejected narrative
+            synth_status = "gate_failed:" + "; ".join(quality_reasons)
             print(f"[synth] model narrative REJECTED → deterministic fallback "
-                  f"({synth_status}; reasoning_chars={len(synth_reasoning)})", flush=True)
+                  f"({synth_status})", flush=True)
+        synth_reasoning = "".join(_rbuf).strip()
 
     narrative = detective_mod.polish_narrative_cites(narrative, pack)
 
@@ -387,11 +530,16 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         rc_score = max(rc_scores, default=0.0)
 
     rc_grounded = rc_score >= config.ANSWER_NLI_ENTAIL_MIN
-    # STRUCTURAL confidence (Stage 3): strong, high-volume version concentration corroborated
-    # across ≥N tools IS verification — independent of DeBERTa-MNLI (which scores correct prose
-    # near 0). Used as a FLOOR + caveat-suppressor, never to over-state a weak case.
+    # The causal firewall keys its decision on the NLI-checked path the hypothesis actually used.
+    # `rc_grounded` remains an informative prose-statement diagnostic, never the sole source of
+    # truth for a causal conclusion.
+    path_grounded = bool(raw_chain) and pass_rate is not None and \
+        pass_rate >= config.ANSWER_CAUSAL_MIN_GROUNDING
+    # Structural evidence proves the outcome association. A separate cap controls whether the
+    # named causal mechanism can inherit that high confidence.
     struct_conf = _structural_confidence(pack)
-    strong = (struct_conf == "high")
+    causal_cap, causal_cap_reasons = _causal_confidence_cap(pack, root_cause)
+    strong = (struct_conf == "high" and causal_cap == "high")
     caveat = None
     # ── deterministic arithmetic post-check on the answer ("X of Y ... Z%") ────────
     arith_issues = casefile.check_arithmetic(narrative)
@@ -405,6 +553,10 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     if pass_rate is not None and pass_rate < config.ANSWER_GROUNDING_DOWNGRADE and not strong:
         caveat = ((caveat + " ") if caveat else "") + \
             "Grounding is weak — several claims could not be verified against their sources."
+    if confidence == "high" and causal_cap != "high":
+        confidence = causal_cap
+        caveat = ((caveat + " ") if caveat else "") + \
+            "Causal confidence capped at medium: " + "; ".join(causal_cap_reasons) + "."
     # The root-cause NLI cap (high→medium) also yields to strong structural evidence.
     if root_cause and not rc_grounded and confidence == "high" and not strong:
         confidence = "medium"
@@ -422,7 +574,8 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     # still shipped a medium-confidence root cause.  This gate changes that outcome:
     # facts remain visible, but the causal claim is explicitly withheld until the
     # necessary outcome telemetry and grounding exist.
-    causal_gate = _causal_evidence_gate(pack, pass_rate, rc_grounded, struct_conf)
+    causal_gate = _causal_evidence_gate(
+        pack, pass_rate, path_grounded, "high" if strong else None, raw_chain)
     if not causal_gate["verdict_allowed"]:
         root_cause = ("Unverified hypothesis — the connected records describe possible friction, "
                       "but do not establish a causal explanation for the outcome.")
@@ -434,6 +587,10 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         # Do not retain unsupported causal chain cards alongside an explicit no-verdict.
         chain = [row for row in chain if row.get("entailed")]
         ruled_out = []
+
+    # A deterministic post-check can lower the model's label; repair the visible prose as well so
+    # users never see “High confidence” next to a medium/low case-file badge.
+    narrative = _align_narrative_confidence(narrative, confidence)
 
     # ── the One-Brain contract — every widget/memory consumer reads THIS ───────────
     case_file = casefile.build(narrative, trailer, r8, valid_refs, confidence, verdict_source)
@@ -456,6 +613,8 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                       "narrative_checked": nar_checked, "narrative_entailed": nar_entailed,
                       "narrative_pass_rate": nar_pass,
                       "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3),
+                      "path_grounded": path_grounded,
+                      "path_refs": [row.get("cite") for row in raw_chain],
                       "causal_status": causal_gate["status"],
                       "causal_gate_reasons": causal_gate["reasons"]},
         "reasoning": synth_reasoning,

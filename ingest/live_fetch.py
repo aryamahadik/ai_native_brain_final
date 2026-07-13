@@ -17,11 +17,13 @@ produces data:
   • test_connection(...)     — one real authenticated request, so the Test button reports
     whether the credentials are actually live.
 
-The Transform (field projection) + Load (upsert into integration_raw) happen in engine.py;
+The Transform (field projection) + immutable delta/revision load happen in engine.py;
 this module only yields raw records.
 """
 import json
 import os
+import re
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import httpx
@@ -35,6 +37,63 @@ LIVE_MAX_RECORDS = int(os.environ.get("INGEST_LIVE_MAX_RECORDS", "2000"))
 LIVE_PAGE_SIZE = int(os.environ.get("INGEST_LIVE_PAGE_SIZE", "100"))
 
 
+def _path(obj, dotted):
+    """Read a catalog cursor path without importing the write engine (no cycle)."""
+    if not dotted or not isinstance(obj, dict):
+        return None
+    cur = obj
+    for part in str(dotted).split("."):
+        if isinstance(cur, list):
+            cur = cur[0] if cur else None
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
+def _cursor_rank(value):
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return (3, float(value))
+    text = str(value).strip()
+    try:
+        return (3, float(text))
+    except (TypeError, ValueError):
+        pass
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (2, dt.timestamp())
+    except (TypeError, ValueError):
+        return (1, text)
+
+
+def _at_or_after_watermark(record, cursor_field, watermark):
+    """Conservative local delta gate.
+
+    We deliberately retain records equal to the cursor as an overlap window —
+    timestamp precision and late-arriving updates vary by provider.  The engine
+    content hash makes that overlap a zero-write no-op.  We never reject an
+    opaque/missing/incomparable cursor, because correctness beats an optimistic
+    API-specific assumption.
+    """
+    if watermark in (None, "") or not cursor_field:
+        return True
+    candidate = _path(record, cursor_field)
+    a, b = _cursor_rank(candidate), _cursor_rank(watermark)
+    if a is None or b is None or a[0] != b[0]:
+        return True
+    return a[1] >= b[1]
+
+
+def _delta_records(records, cursor_field, watermark):
+    for record in records:
+        if isinstance(record, dict) and _at_or_after_watermark(record, cursor_field, watermark):
+            yield record
+
+
 def _host_of(url):
     try:
         return (urlsplit((url or "").strip()).hostname or "").lower().rstrip(".")
@@ -43,13 +102,30 @@ def _host_of(url):
 
 
 def _vetted_host(host, catalog_base):
-    """True if `host` is the integration's catalog host or a subdomain of it. When the catalog
-    declares no host (nothing to vet against) we cannot prove the target is the integration, so
-    return False (caller then withholds auth)."""
+    """True if ``host`` satisfies the integration's catalog-host policy.
+
+    Most connectors have an exact API host.  A few multi-tenant providers (Jira,
+    Zendesk) intentionally declare a label template such as
+    ``https://{subdomain}.atlassian.net``.  Treating the braces literally made
+    every valid tenant host fail before a request was attempted.  We accept only
+    the exact label shape of that template — one DNS-safe label in each placeholder
+    position and all literal suffix labels unchanged — never an arbitrary
+    subdomain or user supplied host.
+    """
     cat_host = _host_of(catalog_base)
     if not cat_host or not host:
         return False
-    return host == cat_host or host.endswith("." + cat_host)
+    if host == cat_host or host.endswith("." + cat_host):
+        return True
+    labels = cat_host.split(".")
+    if not any(re.fullmatch(r"\{[A-Za-z0-9_]+\}", label or "") for label in labels):
+        return False
+    pattern = "\\.".join(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?" if re.fullmatch(r"\{[A-Za-z0-9_]+\}", label or "")
+        else re.escape(label)
+        for label in labels
+    )
+    return re.fullmatch(pattern, host, flags=re.IGNORECASE) is not None
 
 
 def assert_request_url_safe(url, catalog_base, *, require_vetted_host=True):
@@ -432,16 +508,29 @@ def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
         raise RuntimeError(f"live fetch {slug}/{stream}: unsafe base URL ({e})")
     headers, auth = _headers_for(slug, imeta, integ, creds)
 
+    # A connector may opt into local cursor filtering only when its catalog has
+    # explicitly documented that the cursor is a monotonic *update* watermark.
+    # Many APIs expose ``created`` while allowing a record to mutate later; using
+    # that as a generic filter would silently miss a changed charge/ticket.  The
+    # safe default is therefore to replay the provider page and let engine.py's
+    # content-hash gate make unchanged records zero-write/no-KG-work.  Adapters
+    # can set safe_incremental_cursor=True as their native delta contract lands.
+    safe_cursor = bool(spec.get("safe_incremental_cursor"))
+
     # analytics export APIs (non-JSON: ZIP/gzip/JSONL) have dedicated handlers
     fmt = spec.get("format")
+    cursor_field = meta.get("cursor_field") or spec.get("cursor")
     if fmt == "amplitude_export":
-        yield from _amplitude_export(base, creds)
+        source = _amplitude_export(base, creds)
+        yield from (_delta_records(source, cursor_field, since_cursor) if safe_cursor else source)
         return
     if fmt == "mixpanel_export":
-        yield from _mixpanel_export(creds)
+        source = _mixpanel_export(creds)
+        yield from (_delta_records(source, cursor_field, since_cursor) if safe_cursor else source)
         return
     if fmt == "mixpanel_engage":
-        yield from _mixpanel_engage(creds)
+        source = _mixpanel_engage(creds)
+        yield from (_delta_records(source, cursor_field, since_cursor) if safe_cursor else source)
         return
 
     req = spec.get("requires")
@@ -505,8 +594,14 @@ def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
                 raise RuntimeError(f"live fetch {slug}/{stream}: non-JSON response")
             if not recs:
                 break
+            # Keep pagination driven by the raw page, not only the new records;
+            # a page that is wholly older than the local watermark may still be
+            # followed by a provider whose ordering is not guaranteed.  This is
+            # intentionally conservative: the write engine's content hash turns
+            # replayed overlap into a no-op while avoiding data loss.
             for rec in recs:
-                yield rec
+                if not safe_cursor or _at_or_after_watermark(rec, cursor_field, since_cursor):
+                    yield rec
                 emitted += 1
                 next_cursor = rec.get("id") or next_cursor
                 if emitted >= LIVE_MAX_RECORDS:
@@ -526,7 +621,7 @@ def fetch_stream(slug, stream, meta, integ, creds, since_cursor=None):
                 next_url = None                           # single page (cursor styles we don't deep-paginate yet)
 
 
-def fetch_from_snapshot(slug, stream, since_cursor=None):
+def fetch_from_snapshot(slug, stream, since_cursor=None, cursor_field=None, safe_cursor=False):
     """Yield payloads from the immutable integration_source snapshot (the demo/fallback
     'source API')."""
     rows = db.q("SELECT payload FROM integration_source WHERE integration = :i AND stream = :s",
@@ -538,5 +633,5 @@ def fetch_from_snapshot(slug, stream, since_cursor=None):
                 pl = json.loads(pl)
             except Exception:
                 continue
-        if isinstance(pl, dict):
+        if isinstance(pl, dict) and (not safe_cursor or _at_or_after_watermark(pl, cursor_field, since_cursor)):
             yield pl

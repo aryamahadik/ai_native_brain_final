@@ -168,6 +168,16 @@
 .auth-card { width: 100%; max-width: 384px; }
 @media (max-width: 900px) { .auth-brand { display: none; } }
 
+/* First-time profile setup is part of the same onboarding journey as workspace create/join.  It
+   previously used a flat ink column, which made it feel disconnected and left the requested visual
+   panel blank.  Reuse the project-owned onboarding art with a dark editorial scrim for legibility. */
+.profile-setup__rail{ position:relative; flex:0 0 42%; min-width:380px; overflow:hidden; color:var(--on-panel); background:linear-gradient(154deg,rgba(11,13,22,.72),rgba(7,9,15,.86)),url(/auth-onboard.jpg) center / cover no-repeat; }
+.profile-setup__rail::after{ content:''; position:absolute; inset:0; background:linear-gradient(180deg,rgba(5,7,12,.06),rgba(5,7,12,.32)),radial-gradient(circle at 82% 18%,rgba(116,153,255,.22),transparent 42%); pointer-events:none; }
+.profile-setup__rail-inner{ position:relative; z-index:1; height:100%; padding:48px; }
+.profile-setup__main{ flex:1; min-width:0; padding:40px 24px; background:var(--bg); }
+.profile-setup__form{ width:min(420px,100%); }
+@media (max-width:900px){ .profile-setup__rail{ display:none; } .profile-setup__main{ padding:32px 20px; } }
+
 /* ── the "OR" divider ── */
 .auth-or { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
 .auth-or::before, .auth-or::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }

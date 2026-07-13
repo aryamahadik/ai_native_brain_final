@@ -952,7 +952,7 @@
 .dkpi--danger:hover{ border-color:color-mix(in srgb,var(--danger) 44%,var(--border)); }
 .dkpi--danger .dkpi__ico{ background:var(--danger-weak); color:var(--danger); }
 .dkpi--danger .dkpi__v{ color:var(--danger); }
-/* live pulse (Active runs) */
+/* live pulse (available to legacy dashboard surfaces) */
 .dkpi__live{ display:inline-flex; align-items:center; gap:5px; color:var(--success); }
 .dkpi__pulse{ width:6px; height:6px; border-radius:50%; background:var(--success); flex:none; animation:dkpi-pulse 1.9s var(--ease) infinite; }
 @keyframes dkpi-pulse{ 0%{ box-shadow:0 0 0 0 var(--success-weak); } 65%{ box-shadow:0 0 0 6px transparent; } 100%{ box-shadow:0 0 0 0 transparent; } }
@@ -1256,6 +1256,20 @@
 .modal--seats{ width:min(560px,calc(100vw - 48px)); display:flex; flex-direction:column; max-height:calc(100vh - 40px); }
 .modal--seats .modal__head, .modal--seats .modal__foot{ flex:none; }
 .modal--seats .modal__body{ overflow:auto; min-height:0; }
+
+/* Add-integration catalog — the full list stays inside the true viewport at every browser
+   zoom.  Header and search are fixed; only the result list scrolls, preventing the dialog from
+   extending below the screen or shifting its close affordance out of reach. */
+.modal--add-integration{ width:min(560px,calc(100vw - 32px)); min-height:0; max-height:calc(100dvh - 32px); }
+.modal--add-integration .modal__head{ flex:none; }
+.modal--add-integration .modal__body{ display:flex; min-height:0; overflow:hidden; }
+.ig-add-picker{ display:flex; flex:1 1 auto; flex-direction:column; min-height:0; }
+.ig-add-picker__intro{ margin:0 0 12px; font-size:var(--t-sm); }
+.ig-add-picker__search{ flex:none; margin-bottom:12px; }
+.ig-add-picker__results{ min-height:0; overflow-y:auto; overscroll-behavior:contain; padding-right:4px; scrollbar-gutter:stable; }
+.ig-add-picker__group{ margin:0; }
+.ig-add-picker__group + .ig-add-picker__group{ margin-top:14px; }
+.ig-add-picker__group-label{ margin:0 0 6px; }
 .seat-cap{ margin:2px 0 16px; }
 .seat-cap__head{ display:flex; align-items:baseline; justify-content:space-between; margin-bottom:8px; }
 .seat-cap__l{ font-size:var(--t-sm); color:var(--text-strong); font-weight:500; }
@@ -1315,6 +1329,12 @@
 /* the connect/detail workspace = subnav rail + scrolling content, bounded to the shell.
    Mirrors the reference .subnav model: the rail's head pins + its .subnav__body scrolls,
    and the content column (the .grow child) scrolls independently — never the whole page. */
+.integrations-layout,.integrations-layout__stage,.integrations-layout__pane{
+  display:flex; flex:1 1 auto; flex-direction:column; min-height:0;
+}
+.integrations-layout{ height:100%; }
+.integrations-layout__pane{ flex-direction:row; }
+.integration-connect-layout{ display:flex; flex:1 1 auto; min-height:0; overflow:visible; }
 .ig-work{ flex:1; min-height:0; align-items:stretch; overflow:hidden; }
 .ig-work > .grow{ min-width:0; min-height:0; overflow-y:auto; }
 /* Fixed 3-up grid so every category row fills edge-to-edge (categories top out at 3
@@ -1956,33 +1976,22 @@
 @media (max-width: 980px){ .chat__hero-cards{ grid-template-columns:repeat(2, 1fr); } }
 @media (max-width: 520px){ .chat__hero-cards{ grid-template-columns:1fr; } }
 
-.chat__hero-card{ padding:16px 16px 18px; border-radius:16px; text-align:left; border:1px solid transparent; cursor:pointer; display:flex; flex-direction:column; align-items:flex-start; gap:9px; min-height:132px; transition:transform var(--d1), box-shadow var(--d1); }
-.chat__hero-card:hover{ transform:translateY(-2px); box-shadow:0 12px 24px -12px rgba(20,15,8,.15); }
+.chat__hero-card{ --starter:#6f8f62; padding:17px 16px; border-radius:13px; text-align:left; border:1px solid var(--hairline); background:var(--over); color:var(--text); cursor:pointer; display:flex; flex-direction:column; align-items:flex-start; gap:9px; min-height:126px; box-shadow:0 1px 0 rgba(255,255,255,.34) inset; transition:transform var(--d1), box-shadow var(--d1), border-color var(--d1), background var(--d1); }
+.chat__hero-card:hover{ transform:translateY(-2px); border-color:color-mix(in oklab,var(--starter) 52%,var(--hairline)); background:var(--over); box-shadow:0 14px 28px -24px color-mix(in oklab,var(--text) 60%,transparent); }
 .chat__hero-card:focus-visible{ outline:none; box-shadow:0 0 0 3px var(--accent-weak); }
 
-.chat__hero-card-ico{ width:30px; height:30px; border-radius:9px; display:grid; place-items:center; background:rgba(0,0,0,.06); color:inherit; }
-.chat__hero-card-title{ font-family:var(--sans); font-size:13.5px; font-weight:700; letter-spacing:-.01em; color:inherit; }
-.chat__hero-card-desc{ font-family:var(--sans); font-size:12px; line-height:1.45; color:inherit; opacity:.72; }
+.chat__hero-card-ico{ width:30px; height:30px; border-radius:9px; display:grid; place-items:center; background:color-mix(in oklab,var(--starter) 14%,transparent); color:var(--starter); }
+.chat__hero-card-title{ font-family:var(--sans); font-size:13.5px; font-weight:700; letter-spacing:-.01em; color:var(--text-strong); }
+.chat__hero-card-desc{ font-family:var(--sans); font-size:12px; line-height:1.45; color:var(--text-2); }
 
-/* pastel tones — light theme */
-.chat__hero-card--sage  { background:#dfe9d5; color:#2c3820; }
-.chat__hero-card--mint  { background:#e2ebe0; color:#233326; }
-.chat__hero-card--cream { background:#f2ead0; color:#3c2f15; }
-.chat__hero-card--blush { background:#f2d9d9; color:#3a1f1f; }
-.chat__hero-card--sage  .chat__hero-card-ico{ background:rgba(44,56,32,.12); }
-.chat__hero-card--mint  .chat__hero-card-ico{ background:rgba(35,51,38,.12); }
-.chat__hero-card--cream .chat__hero-card-ico{ background:rgba(60,47,21,.12); }
-.chat__hero-card--blush .chat__hero-card-ico{ background:rgba(58,31,31,.12); }
-
-/* pastel tones — dark theme (deeper, more saturated, still readable) */
-[data-theme="dark"] .chat__hero-card--sage  { background:#2a3626; color:#d6e3c9; }
-[data-theme="dark"] .chat__hero-card--mint  { background:#25332a; color:#cee0d0; }
-[data-theme="dark"] .chat__hero-card--cream { background:#382d1a; color:#ecd9ab; }
-[data-theme="dark"] .chat__hero-card--blush { background:#3a2222; color:#efc8c8; }
-[data-theme="dark"] .chat__hero-card--sage  .chat__hero-card-ico,
-[data-theme="dark"] .chat__hero-card--mint  .chat__hero-card-ico,
-[data-theme="dark"] .chat__hero-card--cream .chat__hero-card-ico,
-[data-theme="dark"] .chat__hero-card--blush .chat__hero-card-ico{ background:rgba(255,255,255,.10); }
+/* One shared surface with restrained semantic accents—coherent in light and dark themes. */
+.chat__hero-card--sage  { --starter:#6e9367; }
+.chat__hero-card--mint  { --starter:#4f9d91; }
+.chat__hero-card--cream { --starter:#b48943; }
+.chat__hero-card--blush { --starter:#bf6970; }
+[data-theme="dark"] .chat__hero-card{ background:var(--over); border-color:var(--hairline); box-shadow:0 1px 0 rgba(255,255,255,.035) inset,0 16px 28px -26px rgba(0,0,0,.78); }
+[data-theme="dark"] .chat__hero-card:hover{ background:var(--over); border-color:color-mix(in oklab,var(--starter) 58%,var(--hairline)); }
+[data-theme="dark"] .chat__hero-card-ico{ background:color-mix(in oklab,var(--starter) 22%,transparent); color:color-mix(in oklab,var(--starter) 72%,#fff); }
 
 
 /* ═════════════════════════════════════════════════════════════════════════════
@@ -2123,4 +2132,3 @@
 }
 .stage-row--top .stage-row__rank{ color:var(--accent); }
 .stage-row--top .stage-row__label{ color:var(--text-strong); font-weight:500; }
-

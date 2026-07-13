@@ -181,7 +181,8 @@ def stream_summaries(slug):
         # integration_raw is PER-WORKSPACE → the active workspace's KG DB (db.kg_q), NOT the
         # global atmos_kg, so a tenant's stream counts come from ITS own synced volume.
         for row in db.kg_q(
-                "SELECT stream, count(*) as c FROM integration_raw WHERE integration = :i GROUP BY stream",
+                "SELECT stream, count(*) as c FROM integration_raw WHERE integration = :i "
+                "AND (record_status IS NULL OR record_status <> 'superseded') GROUP BY stream",
                 {"i": slug}):
             counts[row.get("stream")] = row.get("c") or 0
     except Exception:

@@ -33,6 +33,20 @@ export default function BuildWizard({ iid, solution, onCreated }) {
   const create = async () => {
     const clean = (rows || []).filter((r) => (r.title || '').trim());
     if (!clean.length) { toast('Add at least one task.'); return; }
+    const hasTech = clean.some((r) => r.flow === 'tech');
+    if (hasTech) {
+      try {
+        const ready = await api.codebaseReadiness();
+        if (!ready?.repo) {
+          toast('Choose the GitHub repository in Settings → Codebase before creating technical tasks.', { type: 'error' });
+          window.dispatchEvent(new CustomEvent('atmos-open-settings', { detail: { category: 'codebase' } }));
+          return;
+        }
+      } catch (e) {
+        toast(e.message || 'You do not have access to the workspace codebase.', { type: 'error' });
+        return;
+      }
+    }
     setBusy(true);
     try { const r = await api.createTasks(iid, clean); onCreated(r.tasks || []); }
     catch (e) { toast(e.message); } finally { setBusy(false); }
@@ -97,7 +111,7 @@ export default function BuildWizard({ iid, solution, onCreated }) {
       <div className="row between" style={{ alignItems: 'center' }}>
         <Button variant="ghost" size="sm" icon="plus" onClick={add}>Add task</Button>
         <div className="row gap3" style={{ alignItems: 'center' }}>
-          {techN > 0 && <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{techN} technical task{techN === 1 ? '' : 's'} will analyse the codebase</span>}
+          {techN > 0 && <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{techN} technical task{techN === 1 ? '' : 's'} will analyse the approved workspace codebase</span>}
           <Button variant="accent" pill iconRight="arrowR" disabled={busy} onClick={create}>{busy ? 'Creating…' : `Create ${n} task${n === 1 ? '' : 's'}`}</Button>
         </div>
       </div>

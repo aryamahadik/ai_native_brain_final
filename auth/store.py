@@ -6,6 +6,7 @@ keyed by the SHA-256 of the secret, never the secret itself.
 """
 import time
 import uuid
+import re
 from datetime import datetime, timezone
 
 from . import db
@@ -145,11 +146,19 @@ def mark_onboarded(uid):
 
 
 def delete_user(uid):
-    """Hard-delete a user and everything keyed to them (sessions, memberships, tokens). Owned
-    workspaces are handled by the caller BEFORE this (their DBs must be dropped)."""
+    """Hard-delete an identity and every account-scoped record keyed to it.
+
+    The caller must remove owned workspaces first because that operation drops the tenant database
+    pair.  The optional billing/admin tables are cleaned best-effort so the core auth package still
+    works in installations where those schemas have not yet been provisioned.
+    """
     db.ac("DELETE FROM sessions WHERE user_id = :id", {"id": uid})
     db.ac("DELETE FROM workspace_members WHERE user_id = :id", {"id": uid})
     db.ac("DELETE FROM password_reset_tokens WHERE user_id = :id", {"id": uid})
+    # Work-email verification is an account credential just like a password-reset or email-change
+    # token.  Delete it with the identity so a deleted account can never leave a reusable proof
+    # record behind (for example during a privacy erasure or a full test-environment reset).
+    db.ac("DELETE FROM email_verification_tokens WHERE user_id = :id", {"id": uid})
     db.ac("DELETE FROM email_change_tokens WHERE user_id = :id", {"id": uid})
     try:
         db.ac("DELETE FROM user_presence WHERE user_id = :id", {"id": uid})
@@ -162,6 +171,20 @@ def delete_user(uid):
         db.ac("DELETE FROM companies WHERE owner_id = :id", {"id": uid})
     except Exception:
         pass
+    # These records are account data, not platform configuration.  Removing them here makes
+    # self-service deletion as complete as an admin deletion and prevents a later user-id reuse
+    # from inheriting an old plan, meter, credit, note, or personally identifying audit receipt.
+    for statement in (
+        "DELETE FROM subscriptions WHERE user_id = :id",
+        "DELETE FROM usage_events WHERE account_id = :id",
+        "DELETE FROM admin_notes WHERE user_id = :id",
+        "DELETE FROM credit_ledger WHERE account_id = :id",
+        "DELETE FROM admin_audit WHERE actor_id = :id OR target_id = :id",
+    ):
+        try:
+            db.ac(statement, {"id": uid})
+        except Exception:
+            pass
     db.ac("DELETE FROM users WHERE id = :id", {"id": uid})
 
 
@@ -500,6 +523,9 @@ def clear_workspace_from_sessions(workspace_id):
 
 # ── password-reset tokens ────────────────────────────────────────────────────
 def create_reset_token(user_id):
+    # Keep exactly one outstanding recovery credential for an account.  This makes a later request
+    # intentionally supersede an earlier email/tab and shrinks the usable-token window.
+    db.ac("DELETE FROM password_reset_tokens WHERE user_id=:uid", {"uid": user_id})
     token = sec.mint_token()
     db.ac(
         "INSERT INTO password_reset_tokens SET token_hash=:th, user_id=:uid, created_at=:ts, "
@@ -704,6 +730,61 @@ def update_workspace_meta(workspace_id, name=None, description=None, logo=None):
     db.ac(f"UPDATE workspaces SET {', '.join(sets)} WHERE id = :wid", params)
 
 
+def get_workspace_codebase(workspace_id):
+    """Return the workspace's approved Act codebase configuration, or ``None``.
+
+    This intentionally lives on the workspace row rather than in a process/global environment variable:
+    repository choice is tenant-owned configuration and must never bleed between workspaces.  The value
+    is a small JSON object, currently ``{full_name, default_branch, private}``; invalid/legacy data is
+    treated as absent (fail closed).
+    """
+    import json
+    ws = get_workspace_by_id(workspace_id) or {}
+    raw = ws.get("codebase_repo")
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:
+        return None
+    if not isinstance(value, dict):
+        return None
+    full_name = str(value.get("full_name") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name):
+        return None
+    return {
+        "full_name": full_name,
+        "default_branch": str(value.get("default_branch") or "main").strip()[:200] or "main",
+        "private": bool(value.get("private")),
+        "updated_at": str(value.get("updated_at") or ""),
+    }
+
+
+def set_workspace_codebase(workspace_id, config):
+    """Persist (or clear) the one GitHub repository Act is allowed to analyze for this workspace.
+
+    Callers validate both authorization and that the repository came from the active workspace's GitHub
+    connection before reaching this function.  Keeping the narrow validation here protects direct/internal
+    callers too and prevents arbitrary URLs or local paths entering the trusted configuration.
+    """
+    import json
+    if not config:
+        db.ac("UPDATE workspaces SET codebase_repo = null WHERE id = :wid", {"wid": workspace_id})
+        return None
+    full_name = str(config.get("full_name") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name):
+        raise ValueError("invalid GitHub repository")
+    value = {
+        "full_name": full_name,
+        "default_branch": str(config.get("default_branch") or "main").strip()[:200] or "main",
+        "private": bool(config.get("private")),
+        "updated_at": now_iso(),
+    }
+    db.ac("UPDATE workspaces SET codebase_repo = :repo WHERE id = :wid",
+          {"repo": json.dumps(value, separators=(",", ":")), "wid": workspace_id})
+    return value
+
+
 
 def set_join_defaults(workspace_id, role, seat_type):
     """Set BOTH the default role + seat that new members get when they join via the invite CODE."""
@@ -727,12 +808,30 @@ def regenerate_invite(workspace_id):
 
 
 # ── memberships ──────────────────────────────────────────────────────────────
-def add_member(user_id, workspace_id, role, tag):
+def add_member(user_id, workspace_id, role, tag, permissions=None):
+    """Create a membership with an explicit, least-privilege permission snapshot.
+
+    A missing ``permissions`` value used to mean "calculate the current default on read".  That
+    was correct for server authorization, but it left a newly joined seat without a durable policy
+    at the exact point a session was created.  Persisting the default at membership creation makes
+    the join transaction deterministic, auditable, and independent of later catalog changes.  The
+    workspace creator remains permission-complete through the owner rule and needs no member copy.
+    """
+    import json
+
+    if permissions is None and tag != "created":
+        # Local import avoids an import cycle at module load; failure must abort the join rather than
+        # create a member with an ambiguous/fail-open policy.
+        from iam import authz
+        permissions = sorted(authz.sanitize(authz.DEFAULT_MEMBER_PERMS))
+    encoded = (json.dumps({"perms": sorted(set(permissions or []))})
+               if permissions is not None else None)
     mid = _uuid()
     db.ac(
         "INSERT INTO workspace_members SET member_id=:mid, user_id=:uid, workspace_id=:wid, "
-        "role=:role, tag=:tag, joined_at=:ts",
-        {"mid": mid, "uid": user_id, "wid": workspace_id, "role": role, "tag": tag, "ts": now_iso()},
+        "role=:role, tag=:tag, permissions=:perms, joined_at=:ts",
+        {"mid": mid, "uid": user_id, "wid": workspace_id, "role": role, "tag": tag,
+         "perms": encoded, "ts": now_iso()},
     )
 
 
@@ -755,8 +854,8 @@ def set_member_role(user_id, workspace_id, role):
 
 def get_member_permissions(user_id, workspace_id):
     """The member's stored permission record: {perms:[...]} — the EXPLICIT permission set the workspace
-    owner assigned this person (no roles). {} when never configured (→ the member gets the basic
-    defaults). Schemaless membership column."""
+    owner assigned this person (no roles). {} is reserved for legacy memberships created before the
+    join-time default snapshot (→ `iam.authz` applies the compatible default). Schemaless column."""
     import json
     m = get_membership(user_id, workspace_id) or {}
     raw = m.get("permissions")

@@ -371,6 +371,10 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
     if trace is None:
         trace = []
     _max_turns = int(max_turns) if max_turns else MAX_TURNS
+    # Tool schemas are an authorization boundary, not just model UX.  A provider/model can emit an arbitrary
+    # structured or leaked function name; never let a name registered elsewhere in-process become executable
+    # merely because it exists in ``registry``.  This is especially important for the tenant-scoped code tools.
+    allowed_names = set(tool_names) if tool_names is not None else set(registry.names())
 
     def _stop():
         try:
@@ -516,6 +520,11 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 _sid = f"{_turn}_{_ci}"                 # stable per-CALL id → its start+complete steps pair,
                 #                                          and DISTINCT calls never collapse onto one timeline row
                 _args = _parse_args(c["arguments"])
+                if c.get("name") not in allowed_names:
+                    yield {"type": "step", "step": {"kind": "tool", "title": "Blocked unavailable tool",
+                                                        "detail": "not authorized for this turn", "sid": _sid}}
+                    results.append("This tool is not available for this turn. Use only the tools you were given.")
+                    continue
                 # STUCK-DETECTOR (reliability): if the model has already made this EXACT call STUCK_LIMIT
                 # times, don't run it again (the result won't change). But ALWAYS emit a visible step so the
                 # attempt isn't INVISIBLE in the UI (the old silent `continue` is why later repeated searches
@@ -617,6 +626,9 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
             sc = _salvage_leaked(leaked)
             if sc:
                 for c in sc:
+                    if c.get("name") not in allowed_names:
+                        record([c], ["This tool is not available for this turn. Use only the tools you were given."])
+                        continue
                     # Route synthesis-round salvaged calls through the SAME stuck/cycle guard as the main
                     # path (F109) — a model that leaks the same call each synthesis round must NOT re-run
                     # the tool unbounded; no execution path may skip the loop guard.

@@ -6,10 +6,10 @@ import authApi from '@/lib/authApi';
 import { Button, Field, Label, Input, Icon, useToast } from '@/components/atmos-ui';
 import './auth.css';
 
-// Single-card auth surface: login · signup · forgot · reset. A `?reset_token=…` in the URL opens
+// Single-card auth surface: login · signup · forgot · reset. A `#reset_token=…` fragment opens
 // directly in reset mode. On a successful login/signup it calls onAuthed(sessionPayload) so the
 // app root can route to onboarding or the shell.
-export default function AuthFlow({ onAuthed }) {
+export default function AuthFlow({ onAuthed, initialResetToken = '', onResetConsumed }) {
   const [mode, setMode] = useState('login');     // login | signup | forgot | reset
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
@@ -29,14 +29,18 @@ export default function AuthFlow({ onAuthed }) {
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      const t = params.get('reset_token');
+      // Reset tokens deliberately live in the URL fragment, never in a query string (fragments do
+      // not reach the server in Referer/access logs). The old query-only read made every valid
+      // emailed/dev link appear to do nothing.
+      const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+      const t = initialResetToken || hashParams.get('reset_token');
       if (t) {
         setResetToken(t);
         setMode('reset');
         // Strip the reset token from the URL immediately (it's now held in state) so the
         // single-use secret doesn't linger in the address bar / browser history / access
         // logs while the user picks a new password — not only after the reset succeeds.
-        try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+        try { window.history.replaceState({}, '', window.location.pathname + window.location.search); } catch { /* ignore */ }
       }
       const ae = params.get('auth_error');
       if (ae) {
@@ -52,7 +56,7 @@ export default function AuthFlow({ onAuthed }) {
       }
     } catch { /* ignore */ }
     authApi.providers().then((p) => setGoogleEnabled(!!(p && p.google))).catch(() => {});
-  }, []);
+  }, [initialResetToken]);
 
   const startGoogle = () => {
     setGoogleBusy(true);
@@ -86,6 +90,7 @@ export default function AuthFlow({ onAuthed }) {
         if (password !== confirm) throw new Error('Passwords do not match.');
         await authApi.reset(resetToken, password);
         cleanUrl();
+        onResetConsumed?.();
         setInfo('Password updated. Please sign in.');
         setMode('login');
         setPassword(''); setConfirm('');

@@ -685,6 +685,11 @@ STRUCT_CONF_MIN_FAILURES      = int(os.environ.get("READ_STRUCT_CONF_MIN_FAILURE
 STRUCT_CONF_MIN_TOOLS         = int(os.environ.get("READ_STRUCT_CONF_MIN_TOOLS", "3"))
 STRUCT_CONF_FAIL_PCT          = float(os.environ.get("READ_STRUCT_CONF_FAIL_PCT", "85.0"))
 STRUCT_CONF_HEALTHY_PCT       = float(os.environ.get("READ_STRUCT_CONF_HEALTHY_PCT", "15.0"))
+# A strong version/cohort failure concentration proves an outcome association, not automatically
+# the named mechanism. A high causal-confidence label requires broad enough direct mechanism
+# coverage as well as no unresolved temporal conflict in the selected evidence.
+CAUSAL_HIGH_MIN_MECHANISM_COVERAGE = float(
+    os.environ.get("READ_CAUSAL_HIGH_MIN_MECHANISM_COVERAGE", "0.80"))
 
 # ── R5.5 EVENT SCAN — telemetry quantification (the "how many users / success vs ──
 # failure" evidence). Structured behavioral/payment telemetry (Amplitude/Mixpanel/
@@ -772,6 +777,17 @@ SYNTH_MAX_TOKENS = int(os.environ.get("READ_SYNTH_MAX_TOKENS", "16000"))  # gpt-
 SYNTH_NARRATIVE_MAX_BEATS = int(os.environ.get("READ_SYNTH_NARRATIVE_MAX_BEATS", "10"))
 SYNTH_NARRATIVE_MIN_CHARS = int(os.environ.get("READ_SYNTH_NARRATIVE_MIN_CHARS", "900"))
 SYNTH_DOSSIER_MAX_CHARS = int(os.environ.get("READ_SYNTH_DOSSIER_MAX_CHARS", "90000"))
+# A deep investigation with rich, multi-source evidence must not silently collapse into a
+# one-paragraph answer that happens to have three citations. These are output-quality controls,
+# not a fixed template: sparse cases remain proportional; rich cases get one bounded rewrite.
+SYNTH_RICH_MIN_FACTS = int(os.environ.get("READ_SYNTH_RICH_MIN_FACTS", "8"))
+SYNTH_RICH_MIN_EVENT_FACTS = int(os.environ.get("READ_SYNTH_RICH_MIN_EVENT_FACTS", "3"))
+SYNTH_RICH_MIN_CHARS = int(os.environ.get("READ_SYNTH_RICH_MIN_CHARS", "2200"))
+SYNTH_RICH_MIN_CITES = int(os.environ.get("READ_SYNTH_RICH_MIN_CITES", "7"))
+SYNTH_REPAIR_ATTEMPTS = int(os.environ.get("READ_SYNTH_REPAIR_ATTEMPTS", "1"))
+# The final writer receives a diverse core plus every hypothesis-ledger reference, rather than
+# spending context on cross-tool echoes of the same incident.
+SYNTH_DOSSIER_MAX_FACTS = int(os.environ.get("READ_SYNTH_DOSSIER_MAX_FACTS", "18"))
 DETECTIVE_PATH_PAIRS = int(os.environ.get("READ_DETECTIVE_PATH_PAIRS", "3"))
 DETECTIVE_SAMPLE_EVENTS = int(os.environ.get("READ_DETECTIVE_SAMPLE_EVENTS", "15"))
 VIZ_MAX_PANELS = int(os.environ.get("READ_VIZ_MAX_PANELS", "5"))

@@ -94,6 +94,29 @@ def _full_rebuild_running():
         return False
 
 
+def _incremental_run_running():
+    """True iff another incremental writer owns this KG's auto-status lease.
+
+    Most calls arrive through ``auto_pipeline.trigger`` which already checks the
+    marker, but scrape ingestion can invoke this runner directly.  Keeping the
+    guard at the write-path boundary prevents those two legitimate entry points
+    from concurrently mutating dedup/KG tables.
+    """
+    try:
+        r = arcade.query(f"SELECT state FROM {STATUS_DOC} WHERE id='current'")
+        if not r:
+            return False
+        st = json.loads(r[0].get("state") or "{}")
+        if not st.get("running"):
+            return False
+        pid = st.get("pid")
+        # A live marker from this process is impossible for normal calls, but
+        # treating it as in-flight is still the safe non-reentrant behavior.
+        return not pid or _pid_alive(pid)
+    except Exception:
+        return False
+
+
 def has_pending():
     """Cheap check: is there any un-drained work? Conservative (over-count → a harmless no-op
     run; never under-count). Covers dedup entry, direct signal_clean inserts (scrape, Phase 1),
@@ -122,7 +145,8 @@ def _counts():
         except Exception:
             return None
     return {
-        "raw": c("SELECT count(*) as c FROM integration_raw"),
+        "raw": c("SELECT count(*) as c FROM integration_raw WHERE record_status IS NULL "
+                 "OR record_status <> 'superseded'"),
         "signal_clean": c("SELECT count(*) as c FROM signal_clean"),
         "triples": c("SELECT count(*) as c FROM candidate_triples"),
         "entities": c("SELECT count(*) as c FROM kg_nodes WHERE node_type='entity'"),
@@ -175,6 +199,11 @@ def run_incremental(force=False, on_progress=None):
 
     if not force and _full_rebuild_running():
         state = {"skipped": "full_rebuild_running"}
+        emit(state)
+        return state
+
+    if _incremental_run_running():
+        state = {"skipped": "incremental_run_running"}
         emit(state)
         return state
 

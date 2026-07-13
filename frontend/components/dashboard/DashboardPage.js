@@ -82,14 +82,16 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
   const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
 
   const k = data?.kpis || {};
-  const pipelines = data?.pipelines_live ?? 0;
+  const integrations = data?.integrations || k.connected_integrations || { value: 0, total: 0 };
+  const connectedIntegrations = integrations.connected ?? integrations.value ?? 0;
+  const totalIntegrations = integrations.total ?? 0;
 
   return (
     <div className="view__pad view__pad--wide">
       {/* ── Header ── */}
       <div className="phead">
         <div className="phead__title">
-          <div className="eyebrow">{dateLabel} · {pipelines} {pipelines === 1 ? 'pipeline' : 'pipelines'} live</div>
+          <div className="eyebrow">{dateLabel} · {connectedIntegrations} of {totalIntegrations || '—'} sources connected</div>
           <h1>Good {greeting}, {firstName}</h1>
         </div>
         <div className="row gap2">
@@ -137,11 +139,11 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
               onClick={() => nav('data')}
             />
             <StatCard
-              icon="bolt" label="Active runs" loading={loading}
-              value={pad2(k.active_runs?.value)}
-              foot={(k.active_runs?.value ?? 0) > 0
-                ? <span className="dkpi__live"><span className="dkpi__pulse" />pipelines syncing now</span>
-                : 'no pipelines running'}
+              icon="plug" label="Connected integrations" loading={loading}
+              value={totalIntegrations ? `${connectedIntegrations}/${totalIntegrations}` : String(connectedIntegrations)}
+              foot={totalIntegrations
+                ? `${totalIntegrations - connectedIntegrations} available to connect`
+                : 'connection catalog unavailable'}
               onClick={() => nav('integrations')}
             />
             <StatCard

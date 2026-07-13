@@ -77,10 +77,12 @@ def _counts():
         except Exception:
             return None
     return {
-        "raw": c("SELECT count(*) as c FROM integration_raw"),
+        "raw": c("SELECT count(*) as c FROM integration_raw WHERE record_status IS NULL "
+                 "OR record_status <> 'superseded'"),
         "dedup_index": c("SELECT count(*) as c FROM signal_dedup_index"),
         "signal_clean": c("SELECT count(*) as c FROM signal_clean"),
-        "duplicates": c("SELECT count(*) as c FROM integration_raw WHERE pipeline_status = 'duplicate'"),
+        "duplicates": c("SELECT count(*) as c FROM integration_raw WHERE pipeline_status = 'duplicate' "
+                        "AND (record_status IS NULL OR record_status <> 'superseded')"),
         "triples": c("SELECT count(*) as c FROM candidate_triples"),
         "entities": c("SELECT count(*) as c FROM kg_nodes WHERE node_type = 'entity'"),
         "kg_nodes": c("SELECT count(*) as c FROM kg_nodes"),
@@ -112,7 +114,8 @@ def _flush(state):
 def run_all():
     _ensure_type()
     state = {
-        "running": True, "pid": os.getpid(), "started_at": now_iso(), "finished_at": None,
+        "running": True, "mode": "full", "initialized": False, "pid": os.getpid(),
+        "started_at": now_iso(), "finished_at": None,
         "current": None, "error": None,
         "stages": [{"id": sid, "label": lbl, "status": "pending", "stats": None} for sid, lbl, _ in PIPELINE],
         "counts": _counts(),
@@ -149,6 +152,10 @@ def run_all():
 
     state["current"] = None
     state["running"] = False
+    # This durable receipt is the bootstrap boundary used by the automatic path:
+    # the very first imported snapshot waits for an explicit full Brain run;
+    # subsequent sync deltas may safely drain incrementally.
+    state["initialized"] = True
     state["finished_at"] = now_iso()
     state["counts"] = _counts()
     _flush(state)

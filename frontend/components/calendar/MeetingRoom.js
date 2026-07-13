@@ -80,6 +80,18 @@ function ChatPanel({ messages, draft, setDraft, onSend, onClose }) {
   );
 }
 
+// Every call control carries a short visible label.  Icon-only circles made the existing room hard
+// to scan and caused camera/microphone/screen actions to look interchangeable.
+function MeetingControl({ label, title, active = false, off = false, recording = false, badge, disabled, onClick, children }) {
+  return (
+    <button type="button" className={`mtg-control${active ? ' mtg-control--active' : ''}${off ? ' mtg-control--off' : ''}${recording ? ' mtg-control--recording' : ''}`}
+      onClick={onClick} disabled={disabled} title={title || label} aria-label={title || label} aria-pressed={active}>
+      <span className="mtg-control__icon">{children}{badge ? <span className="mtg-badge">{badge}</span> : null}</span>
+      <span className="mtg-control__label">{label}</span>
+    </button>
+  );
+}
+
 export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClose }) {
   const roomRef = useRef(null);
   const [status, setStatus] = useState('connecting');     // connecting | connected | error | ended
@@ -88,8 +100,11 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
   const [sharing, setSharing] = useState(false);
+  const [screenRecording, setScreenRecording] = useState(false);
   const [speakers, setSpeakers] = useState(() => new Set());
   const audioRef = useRef(null);
+  const screenRecorderRef = useRef(null);
+  const screenCaptureChunksRef = useRef([]);
 
   // live layer (over the data channel)
   const [messages, setMessages] = useState([]);
@@ -157,6 +172,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     setTiles(list);
     setMicOn(room.localParticipant.isMicrophoneEnabled);
     setCamOn(room.localParticipant.isCameraEnabled);
+    setSharing(!!room.localParticipant.isScreenShareEnabled);
   }, []);
 
   // ── connect ────────────────────────────────────────────────────────────────
@@ -244,7 +260,72 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   // ── controls ─────────────────────────────────────────────────────────────────
   const toggleMic = async () => { const r = roomRef.current; if (!r) return; const v = !micOn; setMicOn(v); try { await r.localParticipant.setMicrophoneEnabled(v); } catch { setMicOn(!v); } };
   const toggleCam = async () => { const r = roomRef.current; if (!r) return; const v = !camOn; setCamOn(v); try { await r.localParticipant.setCameraEnabled(v); } catch { setCamOn(!v); } };
-  const toggleShare = async () => { const r = roomRef.current; if (!r) return; const v = !sharing; setSharing(v); try { await r.localParticipant.setScreenShareEnabled(v); } catch { setSharing(!v); } };
+  const toggleShare = async () => {
+    const r = roomRef.current; if (!r) return;
+    const v = !sharing;
+    try {
+      await r.localParticipant.setScreenShareEnabled(v);
+      setSharing(v);
+    } catch (e) {
+      // The browser owns display-capture permission; do not leave the UI claiming the share started.
+      setSharing(!!r.localParticipant.isScreenShareEnabled);
+      toast(e?.message || 'Screen sharing was not granted by your browser.', { type: 'error' });
+    }
+  };
+
+  // This captures the sender's actual LiveKit screen-share MediaStream. It intentionally remains a
+  // local download: server/cloud recording needs LiveKit Egress plus a configured storage destination;
+  // silently uploading screen pixels would be a privacy regression. The UI makes this scope explicit.
+  const stopScreenCapture = useCallback(() => {
+    const recorder = screenRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    else setScreenRecording(false);
+  }, []);
+  const toggleScreenCapture = () => {
+    if (screenRecording) { stopScreenCapture(); return; }
+    if (typeof MediaRecorder === 'undefined') {
+      toast('Screen recording is not supported by this browser.', { type: 'error' }); return;
+    }
+    const r = roomRef.current;
+    let screenTrack = null;
+    r?.localParticipant?.trackPublications?.forEach((publication) => {
+      if (publication.source === Track.Source.ScreenShare && publication.track) {
+        screenTrack = publication.track.mediaStreamTrack || null;
+      }
+    });
+    if (!screenTrack) {
+      toast('Start screen sharing before recording your screen.', { type: 'info' }); return;
+    }
+    try {
+      const stream = new MediaStream([screenTrack]);
+      const mime = MediaRecorder.isTypeSupported?.('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : '';
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      screenCaptureChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data?.size) screenCaptureChunksRef.current.push(event.data); };
+      recorder.onstop = () => {
+        const chunks = screenCaptureChunksRef.current;
+        screenCaptureChunksRef.current = [];
+        screenRecorderRef.current = null;
+        setScreenRecording(false);
+        if (!chunks.length) return;
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `atmos-screen-${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
+        document.body.appendChild(anchor); anchor.click(); anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast('Screen capture saved locally.', { type: 'success' });
+      };
+      screenRecorderRef.current = recorder;
+      recorder.start(1000);
+      setScreenRecording(true);
+    } catch (e) {
+      toast(e?.message || 'Could not start screen recording.', { type: 'error' });
+    }
+  };
+  useEffect(() => { if (!sharing && screenRecording) stopScreenCapture(); }, [sharing, screenRecording, stopScreenCapture]);
+  useEffect(() => () => stopScreenCapture(), [stopScreenCapture]);
 
   const sendChat = () => {
     const text = draft.trim();
@@ -283,8 +364,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       if (recordedEverRef.current && lastOut) finalizeMeeting(eid, { beacon });
     } catch { /* ignore */ }
   };
-  const leave = () => { maybeFinalize(false); try { roomRef.current?.disconnect(); } catch { /* ignore */ } onClose && onClose(); };
+  const leave = () => { stopScreenCapture(); maybeFinalize(false); try { roomRef.current?.disconnect(); } catch { /* ignore */ } onClose && onClose(); };
   const endAll = async () => {
+    stopScreenCapture();
     try { await (onEndForAll && onEndForAll()); } catch { /* ignore */ }   // server /end also routes the transcript
     try { roomRef.current?.disconnect(); } catch { /* ignore */ }
     onClose && onClose();
@@ -304,7 +386,8 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       <div className="mtg-room">
         <header className="mtg-hd">
           <span className="mtg-hd-title">{join.title || 'Meeting'}</span>
-          {recording && <span className="mtg-rec-pill" title="This meeting is being transcribed"><span className="dot dot--danger" /> Recording</span>}
+          {recording && <span className="mtg-rec-pill" title="This meeting is being transcribed"><span className="dot dot--danger" /> Transcript recording</span>}
+          {sharing && <span className="mtg-share-pill"><Icon name="screen" size={13} /> Screen sharing</span>}
           <span className="muted faint mtg-hd-count">{status === 'connected' ? `${tiles.length} in call` : ''}</span>
           <span className="grow" />
           <IconButton variant="ghost" size="sm" icon="x" onClick={leave} aria-label="Leave" />
@@ -364,46 +447,32 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         </div>
 
         <footer className="mtg-ctlbar">
-          <button type="button" className={`mtg-ctl${micOn ? '' : ' mtg-ctl--off'}`} onClick={toggleMic} disabled={status !== 'connected'} title={micOn ? 'Mute' : 'Unmute'}>
-            <Icon name={micOn ? 'video' : 'x'} size={17} />
-          </button>
-          <button type="button" className={`mtg-ctl${camOn ? '' : ' mtg-ctl--off'}`} onClick={toggleCam} disabled={status !== 'connected'} title={camOn ? 'Turn camera off' : 'Turn camera on'}>
-            <Icon name={camOn ? 'video' : 'x'} size={17} />
-          </button>
-          <button type="button" className={`mtg-ctl${sharing ? ' mtg-ctl--accent' : ''}`} onClick={toggleShare} disabled={status !== 'connected'} title={sharing ? 'Stop sharing' : 'Share screen'}>
-            <Icon name="upload" size={17} />
-          </button>
+          <div className="mtg-ctlgroup" aria-label="Audio and screen controls">
+            <MeetingControl label={micOn ? 'Mute' : 'Unmute'} off={!micOn} onClick={toggleMic} disabled={status !== 'connected'}><Icon name="mic" size={17} /></MeetingControl>
+            <MeetingControl label={camOn ? 'Camera' : 'Camera off'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}><Icon name="video" size={17} /></MeetingControl>
+            <MeetingControl label={sharing ? 'Stop sharing' : 'Share screen'} active={sharing} onClick={toggleShare} disabled={status !== 'connected'}><Icon name="screen" size={17} /></MeetingControl>
+            <MeetingControl label={screenRecording ? 'Stop capture' : 'Record screen'} recording={screenRecording} onClick={toggleScreenCapture} disabled={status !== 'connected' || (!sharing && !screenRecording)} title="Records your shared screen locally as a WebM file"><Icon name="screen" size={17} /></MeetingControl>
+          </div>
 
-          <span className="mtg-ctlbar-sep" />
-
-          <div className="mtg-react-wrap">
-            <button type="button" className="mtg-ctl" onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'} title="Reactions">
-              <Icon name="star" size={17} />
-            </button>
+          <div className="mtg-ctlgroup" aria-label="Meeting tools">
+            <div className="mtg-react-wrap">
+              <MeetingControl label="React" active={reactOpen} onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'}><Icon name="star" size={17} /></MeetingControl>
             {reactOpen && (
               <div className="cal-pop mtg-react-pop">
                 {REACTION_EMOJI.map((e) => <button type="button" key={e} className="mtg-react-opt" onClick={() => react(e)}>{e}</button>)}
               </div>
             )}
+            </div>
+            <MeetingControl label={handUp ? 'Lower hand' : 'Raise hand'} active={handUp} badge={handsCount || null} onClick={toggleHand} disabled={status !== 'connected'}><Icon name="hand" size={17} /></MeetingControl>
+            <MeetingControl label={showCaptions ? 'Captions on' : 'Captions off'} active={showCaptions} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'}><Icon name="captions" size={17} /></MeetingControl>
+            {canRecord && <MeetingControl label={recording ? 'Stop transcript' : 'Record transcript'} recording={recording} onClick={toggleRecording} disabled={status !== 'connected'}><span className="mtg-rec-dot" /></MeetingControl>}
+            <MeetingControl label="Chat" badge={unread > 0 ? (unread > 9 ? '9+' : unread) : null} active={chatOpen} onClick={toggleChat} disabled={status !== 'connected'}><Icon name="mail" size={16} /></MeetingControl>
           </div>
-          <button type="button" className={`mtg-ctl${handUp ? ' mtg-ctl--accent' : ''}`} onClick={toggleHand} disabled={status !== 'connected'} title={handUp ? 'Lower hand' : 'Raise hand'}>
-            ✋{handsCount > 0 && <span className="mtg-badge">{handsCount}</span>}
-          </button>
-          <button type="button" className={`mtg-ctl${showCaptions ? ' mtg-ctl--accent' : ''}`} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'} title={showCaptions ? 'Hide captions' : 'Show captions'}>
-            <Icon name="edit" size={16} />
-          </button>
-          {canRecord && (
-            <button type="button" className={`mtg-ctl${recording ? ' mtg-ctl--rec' : ''}`} onClick={toggleRecording} disabled={status !== 'connected'} title={recording ? 'Stop recording the transcript' : 'Record the transcript'}>
-              <span className="mtg-rec-dot" />
-            </button>
-          )}
-          <button type="button" className="mtg-ctl" onClick={toggleChat} disabled={status !== 'connected'} title="Chat">
-            <Icon name="mail" size={16} />{unread > 0 && <span className="mtg-badge">{unread > 9 ? '9+' : unread}</span>}
-          </button>
 
-          <span className="mtg-ctlbar-sep" />
-          {isOrganizer && status === 'connected' && <button type="button" className="btn btn--danger btn--sm" onClick={endAll} title="End for everyone">End for all</button>}
-          <button type="button" className="btn btn--danger btn--sm mtg-leave" onClick={leave}><Icon name="x" size={15} /> Leave</button>
+          <div className="mtg-ctlactions">
+            {isOrganizer && status === 'connected' && <button type="button" className="btn btn--danger btn--sm" onClick={endAll} title="End for everyone">End everyone</button>}
+            <button type="button" className="btn btn--danger btn--sm mtg-leave" onClick={leave}><Icon name="x" size={15} /> Leave</button>
+          </div>
         </footer>
       </div>
       {/* hidden sink so remote audio is heard even with no video tile focused */}

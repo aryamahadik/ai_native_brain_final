@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import '@/lib/apiFetch';   // patch fetch to send the session cookie to the API (side-effect import)
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
@@ -45,6 +45,20 @@ import { clearShellNav } from '@/lib/shellNav';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
+// A permission response is usable only for the exact signed-in person and active workspace that
+// requested it.  This prevents an in-flight owner response from ever being applied after a logout /
+// login or workspace switch has put a different principal on screen.
+function isBoundIam(iam, userId, workspaceId) {
+  return !!iam && !!userId && !!workspaceId && Array.isArray(iam.permissions)
+    && String(iam.user_id || '') === String(userId)
+    && String(iam.workspace_id || '') === String(workspaceId);
+}
+
+function iamFromSession(payload) {
+  const snapshot = payload?.iam;
+  return isBoundIam(snapshot, payload?.user?.id, payload?.active_workspace_id) ? snapshot : null;
+}
+
 // App root. Gates the whole product behind auth + onboarding:
 //   not signed in            → <AuthFlow>
 //   signed in, no workspace  → <Onboarding> (create or join)
@@ -73,6 +87,10 @@ export default function App() {
   // ── Auth / session ──
   const [authLoading, setAuthLoading] = useState(true);
   const [session, setSession] = useState(null);     // {user, workspaces, active_workspace_id} | null
+  // Always keep this scoped to the exact session principal + tenant.  Do not use an unbound response
+  // as a temporary UI policy: that was the account-switch isolation leak.
+  const [iam, setIam] = useState(null);
+  const iamRequestRef = useRef(0);
   const [showAddWorkspace, setShowAddWorkspace] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
   const [transition, setTransition] = useState(null);   // {name,logo,slug,kind,phase} while a workspace transition plays
@@ -80,19 +98,30 @@ export default function App() {
   const [entered, setEntered] = useState(false);         // has the user entered a workspace (→ show the shell)?
   const [creating, setCreating] = useState(false);       // on the picker: is the create/join form open?
   const [pendingInvite, setPendingInvite] = useState(null);  // an ?invite_token= to accept once signed in
-  const [skipPlanForJoin, setSkipPlanForJoin] = useState(false);  // chose "join a team" → skip the plan picker
+  const [pendingPasswordReset, setPendingPasswordReset] = useState(''); // a #reset_token= always takes precedence over an active session
 
   // Bootstrap: consume one-time email proofs first, capture an invite token, then load the session.
   useEffect(() => {
     (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
+        const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+        const reset = hashParams.get('reset_token');
+        // A recovery link can be opened while the person is still signed in with Google.  Route it
+        // to the password-reset form before resolving the cookie session, otherwise the app shell
+        // would swallow the single-use fragment and make the link look broken.
+        if (reset) {
+          setPendingPasswordReset(reset);
+          try { window.history.replaceState({}, '', window.location.pathname + window.location.search); } catch { /* ignore */ }
+          setSession(null);
+          setIam(null);
+          return;
+        }
         const ect = params.get('email_change_token');
         if (ect) {
           try { await authApi.confirmEmailChange(ect); } catch { /* show via toast later */ }
           try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
         }
-        const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
         const vet = hashParams.get('verify_email_token');
         if (vet) {
           try { await authApi.verifyEmail(vet); } catch { /* an expired token is handled by the resend screen */ }
@@ -107,10 +136,12 @@ export default function App() {
       try {
         const payload = await authApi.me();
         setSession(payload);   // null when not signed in
+        setIam(iamFromSession(payload));
         // Always land on the workspace PICKER after sign-in / app-open — do NOT auto-enter the last
         // workspace; the user explicitly chooses which workspace to open (WorkspaceSelect).
       } catch {
         setSession(null);
+        setIam(null);
       } finally {
         setAuthLoading(false);
       }
@@ -120,12 +151,18 @@ export default function App() {
   // Accept a pending email invitation once the user is signed in (→ joins that workspace + enters it).
   useEffect(() => {
     if (!pendingInvite || !session?.user) return;
+    // Personal accounts are independent billing principals.  Keep an invite pending until they
+    // have selected their own plan; otherwise this effect could accept it before the plan gate
+    // renders. Company members remain company-funded and do not have this gate.
+    if (session?.billing?.enabled && session?.billing?.needs_plan &&
+        session?.billing?.company?.kind === 'individual') return;
     let live = true;
     (async () => {
       try {
         const payload = await workspaceApi.acceptInvite(pendingInvite);
         if (!live) return;
         setSession(payload);
+        setIam(iamFromSession(payload));
         if (payload?.active_workspace_id) setEntered(true);
       } catch (e) {
         if (live) setOnbError(e.message || 'That invitation could not be accepted.');
@@ -134,15 +171,22 @@ export default function App() {
       }
     })();
     return () => { live = false; };
-  }, [pendingInvite, session?.user]);
+  }, [pendingInvite, session?.user, session?.billing?.needs_plan, session?.billing?.company?.kind]);
 
   const applyPayload = useCallback((payload) => {
+    // These updates are intentionally batched: a newly received session must never render once with
+    // the previous account's permission set.  A missing/invalid snapshot is represented by null and
+    // the workspace gate below blocks until the no-store IAM endpoint verifies it.
+    iamRequestRef.current += 1;
     setSession(payload);
+    setIam(iamFromSession(payload));
     setShowAddWorkspace(false);
   }, []);
 
   const onLogout = useCallback(async () => {
     setTransition({ kind: 'signout', phase: 'in' });     // cover the app with the Vernais splash while we sign out
+    iamRequestRef.current += 1;                           // invalidate any owner/member response in flight
+    setIam(null);                                         // remove privileged UI before the network round-trip
     try { await authApi.logout(); } catch { /* ignore */ }
     setSession(null);
     setShowAddWorkspace(false);
@@ -293,20 +337,39 @@ export default function App() {
   // A 'power' seat ($10, no AI chat) can't use the AI Chat section — hide it from the nav + block
   // the content. can_use_chat already accounts for billing-off / owner / bypass (defaults true).
   const canChat = session?.can_use_chat !== false;
-  // IAM: the caller's EFFECTIVE permissions for the active workspace (fetched once per workspace).
-  // Hides admin-only nav sections + in-page controls. Null while loading = hide nothing (fail-open,
-  // no flicker); the backend is the real gate.
-  const [iam, setIam] = useState(null);
+  // IAM: the caller's EFFECTIVE permissions for the active workspace.  The authenticated session
+  // carries an identity-bound snapshot so join/login/switch is safe immediately; this no-store fetch
+  // then refreshes it for changes made from another tab.  Null is deliberately FAIL-CLOSED.
   const refetchIam = useCallback(() => {
-    if (!session?.user || !activeWorkspaceId) { setIam(null); return; }
-    iamApi.me().then((d) => setIam(d)).catch(() => {});
+    const userId = session?.user?.id;
+    const workspaceId = activeWorkspaceId;
+    if (!userId || !workspaceId) { iamRequestRef.current += 1; setIam(null); return; }
+    const request = ++iamRequestRef.current;
+    iamApi.me().then((d) => {
+      if (request !== iamRequestRef.current) return;
+      setIam(isBoundIam(d, userId, workspaceId) ? d : null);
+    }).catch(() => {
+      if (request === iamRequestRef.current) setIam(null);
+    });
   }, [session?.user?.id, activeWorkspaceId]);
   useEffect(() => {
-    if (!session?.user || !activeWorkspaceId) { setIam(null); return; }
-    let live = true;
-    iamApi.me().then((d) => { if (live) setIam(d); }).catch(() => { if (live) setIam(null); });
-    return () => { live = false; };
-  }, [session?.user?.id, activeWorkspaceId]);
+    const userId = session?.user?.id;
+    const workspaceId = activeWorkspaceId;
+    if (!userId || !workspaceId) { iamRequestRef.current += 1; setIam(null); return undefined; }
+    // Re-seed from the current session before fetching.  This is important for a member who joins
+    // while an earlier owner's /api/iam/me request is still resolving.
+    setIam(iamFromSession(session));
+    const request = ++iamRequestRef.current;
+    iamApi.me().then((d) => {
+      if (request !== iamRequestRef.current) return;
+      setIam(isBoundIam(d, userId, workspaceId) ? d : null);
+    }).catch(() => {
+      if (request === iamRequestRef.current) setIam(null);
+    });
+    return () => {
+      if (request === iamRequestRef.current) iamRequestRef.current += 1;
+    };
+  }, [session?.user?.id, activeWorkspaceId, session?.iam?.user_id, session?.iam?.workspace_id]);
   // Live-refresh the caller's OWN permission gate when their permissions change: same-tab via the
   // 'atmos:iam-changed' event (the owner just edited it), and cross-tab/cross-user on window FOCUS —
   // so when the owner changes a member's permissions in another session, that member's nav + controls
@@ -317,8 +380,9 @@ export default function App() {
     window.addEventListener('focus', h);
     return () => { window.removeEventListener('atmos:iam-changed', h); window.removeEventListener('focus', h); };
   }, [refetchIam]);
-  const perms = new Set(iam?.permissions || []);
-  const can = (p) => !iam || perms.has(p);   // ONE gate threaded into every section; fail-open while iam loads
+  const iamReady = isBoundIam(iam, session?.user?.id, activeWorkspaceId);
+  const perms = new Set(iamReady ? iam.permissions : []);
+  const can = (p) => iamReady && perms.has(p);  // ONE gate threaded into every section; never fail open
   // Every nav section is gated by the ONE view/use permission below. Disabling that permission for a
   // member HIDES the section from their nav AND blocks its route. Baseline-gated sections show by
   // default (baseline is granted to every member); elevated-gated sections (integrations) are owner/
@@ -331,9 +395,9 @@ export default function App() {
     team: 'team.view_members', activity: 'activity.view', integrations: 'integrations.manage',
     storage: 'storage.view_own', billing: 'billing.view_own', settings: 'settings.personal', help: 'help.view',
   };
-  // A section is blocked when the caller lacks its gate perm (only once iam has loaded — fail-open while
-  // loading so there is no flicker) OR, for chat, when the seat can't use AI.
-  const sectionBlocked = (id) => (!!iam && !!SECTION_PERM[id] && !perms.has(SECTION_PERM[id])) || (id === 'chat' && !canChat);
+  // A section is blocked when the verified caller lacks its gate permission, or their seat cannot use
+  // AI. While verification is in progress the full workspace is replaced by the access gate below.
+  const sectionBlocked = (id) => (iamReady && !!SECTION_PERM[id] && !perms.has(SECTION_PERM[id])) || (id === 'chat' && !canChat);
   const hiddenSections = Object.keys(SECTION_PERM).filter(sectionBlocked);
   // Creating a workspace requires the account's OWN plan (billing off / bypass / a chosen plan).
   // A member with no plan can JOIN but never CREATE — so the create card is hidden for them.
@@ -349,7 +413,7 @@ export default function App() {
     const fallback = !sectionBlocked('dashboard') ? 'dashboard' : (order.find((s) => !sectionBlocked(s)) || 'settings');
     if (fallback !== activeSection) setActiveSection(fallback);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [iam, canChat, activeSection]);
+  }, [iamReady, iam, canChat, activeSection]);
 
   // Opening a calendar invite from the Inbox jumps to the Calendar section AND remembers which event to
   // open — CalendarPage may not be mounted yet, so we capture the id here and pass it down.
@@ -652,22 +716,18 @@ export default function App() {
   let gate;
   if (authLoading) {
     gate = <VernaisLoader kind="boot" />;
+  } else if (pendingPasswordReset) {
+    gate = <AuthFlow onAuthed={onAuthed} initialResetToken={pendingPasswordReset}
+      onResetConsumed={() => setPendingPasswordReset('')} />;
   } else if (!session || !session.user) {
     gate = <AuthFlow onAuthed={onAuthed} />;
   } else if (session.billing?.company?.requires_email_verification && !pendingInvite) {
     gate = <DomainVerification user={session.user} onVerified={applyPayload} onLogout={onLogout} />;
-  } else if (session.billing?.enabled && session.billing?.needs_plan && !pendingInvite) {
-    // No plan yet → EITHER pick a plan (to create a workspace) OR join an existing one with a code.
-    // The join path is invite-code ONLY (canCreate=false) — you can NEVER create a workspace without
-    // a plan, so there's no "create without paying" escape.
-    gate = skipPlanForJoin ? (
-      <Onboarding user={session.user} canCreate={false} onSubmit={onWorkspaceSubmit}
-                  submitError={onbError} company={session?.billing?.company}
-                  onBackToPlans={() => setSkipPlanForJoin(false)} onLogout={onLogout} />
-    ) : (
-      <PlanSelection user={session.user} onSelected={applyPayload} onLogout={onLogout}
-                     onJoinInstead={() => setSkipPlanForJoin(true)} />
-    );
+  } else if (session.billing?.enabled && session.billing?.needs_plan) {
+    // A personal account has no shared company billing principal, so selecting its own plan is a
+    // hard prerequisite for BOTH creating and joining a workspace.  A pending invite waits above
+    // and is accepted only after this transition. Company members never reach this picker.
+    gate = <PlanSelection user={session.user} onSelected={applyPayload} onLogout={onLogout} />;
   } else if (!session.user?.onboarded && !pendingInvite) {
     // Account-level profile setup (name · avatar · role · bio), once, after the plan is chosen and
     // before any workspace. Marks the account onboarded; the refreshed payload advances the gate.
@@ -700,6 +760,11 @@ export default function App() {
         company={session?.billing?.company}
       />
     );
+  } else if (activeWorkspaceId && !iamReady) {
+    // Security boundary: never render a workspace while its active principal/tenant policy is
+    // unknown.  Normally this is instantaneous because _session_payload includes the snapshot;
+    // it also safely covers an API hiccup or an old server during a rolling deploy.
+    gate = <VernaisLoader kind="switch" />;
   } else {
     gate = shell(content);
   }

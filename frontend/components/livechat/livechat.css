@@ -164,18 +164,18 @@
    workspace eyebrow + "Your Inbox" title, tab bar (All / Channels / Direct),
    search field, one unified activity-sorted list of contact-card rows.
    ═════════════════════════════════════════════════════════════════════════════ */
-.subnav--lc.lc-inbox { width: 296px; background: var(--bg); padding: 0; }
-.lc-inbox__head { padding: 14px 16px 8px; border-bottom: 1px solid var(--hairline); background: var(--bg); }
+.subnav--lc.lc-inbox { width: 296px; background: var(--bg); padding: 0; box-shadow: 1px 0 0 var(--hairline); }
+.lc-inbox__head { padding: 16px 14px 12px; border-bottom: 1px solid var(--hairline); background: var(--bg); }
 .lc-inbox__title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 .lc-inbox__title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lc-inbox__eyebrow { font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3); }
 .lc-inbox__t { font-size: 15px; font-weight: 600; color: var(--text-strong); letter-spacing: -.01em; }
-.lc-inbox__tabs { display: flex; gap: 4px; margin-bottom: 10px; }
-.lc-inbox__tab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; background: transparent; border: 1px solid transparent; font-size: var(--t-xs); font-weight: 500; color: var(--text-2); cursor: pointer; transition: background var(--d1), color var(--d1), border-color var(--d1); }
-.lc-inbox__tab:hover { background: var(--fill); color: var(--text); }
-.lc-inbox__tab--on { background: var(--accent-weak); border-color: var(--accent-line); color: var(--accent); font-weight: 600; }
+.lc-inbox__tabs { display: flex; gap: 3px; margin-bottom: 12px; padding: 3px; border: 1px solid var(--hairline); border-radius: 11px; background: var(--fill); }
+.lc-inbox__tab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; background: transparent; border: 1px solid transparent; font-size: var(--t-xs); font-weight: 600; color: var(--text-2); cursor: pointer; transition: background var(--d1), color var(--d1), border-color var(--d1), box-shadow var(--d1); }
+.lc-inbox__tab:hover { background: var(--over); color: var(--text); }
+.lc-inbox__tab--on { background: var(--over); border-color: var(--accent-line); color: var(--accent); box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 8%, transparent); }
 .lc-inbox__tabcount { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 9px; font-weight: 700; }
-.lc-inbox__search { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--fill); border: 1px solid transparent; transition: border-color var(--d1), background var(--d1); }
+.lc-inbox__search { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 10px; background: var(--fill); border: 1px solid var(--hairline); transition: border-color var(--d1), background var(--d1), box-shadow var(--d1); }
 .lc-inbox__search:focus-within { border-color: var(--accent-line); background: var(--bg); }
 .lc-inbox__search svg { color: var(--text-3); flex: none; }
 .lc-inbox__search input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; font-size: var(--t-sm); color: var(--text); }

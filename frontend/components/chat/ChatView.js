@@ -703,10 +703,13 @@ function Trace({ steps = [], live, liveLabel = 'Thinking…', ms, tag = '', keep
         {!live && tag ? <span className="chip chip--mono" style={{ marginLeft: 6 }}>{tag}</span> : null}
         <Icon name="chevDown" size={14} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform var(--d1)' }} />
       </button>
-      {open && hasBody ? (
-        // when embedding `children` (investigation's RjrTimeline) they ALREADY bring their own
-        // .trace__body wrapper, so this outer wrapper stays class-less to avoid a double-nested body.
-        <div ref={bodyRef} className={children ? '' : 'trace__body'} data-tracebody>
+      {hasBody ? (
+        // Keep the body MOUNTED while collapsed.  An investigation's timeline owns live reveal and
+        // typewriter state; conditionally unmounting it on close restarted every already-received
+        // stage when the user reopened the thinking disclosure.
+        // When embedding `children` (RjrTimeline) they already bring their own `.trace__body`, so
+        // this outer wrapper stays class-less to avoid a double-nested body.
+        <div ref={bodyRef} className={children ? '' : 'trace__body'} data-tracebody hidden={!open} aria-hidden={!open}>
           {route ? (
             <div className="trace__route">
               <Icon name="share" size={13} />

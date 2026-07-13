@@ -192,7 +192,8 @@ def run(dry_run=False, do_reset=False, limit=None):
     cap = int(limit or config.SAMPLE_CAP)
     rows = arcade.query(
         "SELECT raw_id, integration, stream, external_id, payload, pipeline_status "
-        f"FROM integration_raw ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}"
+        "FROM integration_raw WHERE record_status IS NULL OR record_status <> 'superseded' "
+        f"ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}"
     )
 
     stats = {

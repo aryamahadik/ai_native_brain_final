@@ -21,6 +21,15 @@ import numpy as np
 from .. import config
 
 
+# Every caller renders this receipt, including the legitimate no-candidate/no-data path.  A
+# Counter omits keys never incremented, which previously made an empty jury crash the whole
+# investigation while formatting the timeline instead of returning the intended no-evidence result.
+_STATS_KEYS = (
+    "judged", "vote_errors", "all_votes_failed", "passed_ml", "passed_consensus",
+    "passed_span", "rescued_subfloor", "survivors_pre_dedup", "survivors",
+)
+
+
 def _dedup(survivors, kg, thr=None):
     """Greedy dedup by node-embedding cosine (vectors are L2-normalized → dot = cosine).
     Highest ml_score wins the representative slot; near-dups attach to it."""
@@ -124,11 +133,17 @@ def reduce(jury_results, ml_scores, kg, hypotheses, trace=None, ml_floor_exempt=
     hints = []
     for s in survivors:
         hints.extend(s.get("suggest_next", []))
+    # Materialize a stable, zero-valued receipt.  Empty recall is normal for a fresh workspace
+    # or a query outside its data—not an exceptional investigation failure.
+    stats_out = dict(stats)
+    for key in _STATS_KEYS:
+        stats_out.setdefault(key, 0)
+
     return {
         "survivors": sorted(survivors, key=lambda r: -r.get("ml_score", 0.0)),
         "hyp_tally": hyp_tally,
         "suggest_next": list(dict.fromkeys(hints))[:12],
-        "stats": dict(stats),
+        "stats": stats_out,
     }
 
 

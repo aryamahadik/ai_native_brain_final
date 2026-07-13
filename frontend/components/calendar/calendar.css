@@ -549,3 +549,47 @@
 .mtg-chat-input{ flex:1; min-width:0; border:1px solid rgba(255,255,255,.14); background:#0f0f11;
   color:#fff; border-radius:var(--r-pill); padding:8px 14px; font-size:var(--t-sm); }
 .mtg-chat-input:focus{ outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-weak); }
+
+/* ── Meeting room polish: one legible, grouped control surface rather than a row of indistinguishable
+   circles.  Media controls stay explicit, while actual screen-share and local screen capture have
+   separate labels so the meeting never promises a recording that it did not start. ── */
+.mtg-overlay{ padding:22px; background:color-mix(in srgb, #05070c 82%, transparent); backdrop-filter:blur(12px); }
+.mtg-room{ width:min(1180px,96vw); height:min(760px,94vh); border:1px solid rgba(255,255,255,.11); border-radius:18px; background:#101218; box-shadow:0 28px 90px rgba(0,0,0,.52); }
+.mtg-hd{ min-height:62px; padding:0 18px 0 20px; gap:10px; background:linear-gradient(90deg,rgba(255,255,255,.035),transparent 56%); }
+.mtg-hd-title{ font-size:15px; letter-spacing:-.01em; }
+.mtg-hd-count{ font-family:var(--mono); font-size:10px; letter-spacing:.04em; }
+.mtg-share-pill{ display:inline-flex; align-items:center; gap:6px; padding:5px 8px; border:1px solid rgba(106,167,255,.28); border-radius:999px; background:rgba(55,126,237,.15); color:#bed5ff; font-size:11px; }
+.mtg-stage{ padding:16px; background:radial-gradient(circle at 50% 0, rgba(65,88,145,.12), transparent 38%), #0b0d12; }
+.mtg-grid{ gap:12px; }
+.mtg-tile{ min-height:140px; border:1px solid rgba(255,255,255,.08); border-radius:14px; background:#171a23; box-shadow:inset 0 1px rgba(255,255,255,.035); }
+.mtg-tile--speaking{ border-color:color-mix(in srgb, var(--accent) 75%, #fff) !important; box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent),0 0 28px color-mix(in srgb, var(--accent) 18%, transparent); }
+.mtg-tile-fallback{ background:radial-gradient(circle at 35% 24%, #4d5679, #212532 64%); font-size:36px; }
+.mtg-tile-bar{ padding:9px 11px; background:linear-gradient(transparent,rgba(5,6,10,.84)); }
+.mtg-ctlbar{ justify-content:space-between; gap:12px; min-height:78px; padding:10px 16px; background:#12151d; }
+.mtg-ctlgroup,.mtg-ctlactions{ display:flex; align-items:center; gap:6px; min-width:0; }
+.mtg-ctlactions{ margin-left:auto; }
+.mtg-control{ position:relative; display:inline-flex; align-items:center; gap:7px; height:38px; padding:0 10px 0 7px; border:1px solid rgba(255,255,255,.12); border-radius:10px; background:#20242e; color:#e8ebf3; font:inherit; font-size:11px; font-weight:600; cursor:pointer; transition:background var(--d1),border-color var(--d1),transform var(--d1); white-space:nowrap; }
+.mtg-control:hover:not(:disabled){ background:#2b303d; border-color:rgba(255,255,255,.22); transform:translateY(-1px); }
+.mtg-control:disabled{ opacity:.42; cursor:not-allowed; }
+.mtg-control__icon{ position:relative; display:grid; place-items:center; width:24px; height:24px; border-radius:7px; background:rgba(255,255,255,.08); color:#f5f7ff; }
+.mtg-control__label{ overflow:hidden; text-overflow:ellipsis; }
+.mtg-control--active{ border-color:rgba(86,142,255,.56); background:rgba(46,105,220,.22); color:#dce9ff; }
+.mtg-control--active .mtg-control__icon{ background:rgba(91,148,255,.24); color:#dce9ff; }
+.mtg-control--off,.mtg-control--recording{ border-color:rgba(255,104,104,.46); background:rgba(196,53,53,.18); color:#ffd8d8; }
+.mtg-control--off .mtg-control__icon,.mtg-control--recording .mtg-control__icon{ background:rgba(255,92,92,.18); color:#ffcccc; }
+.mtg-control .mtg-rec-dot{ width:9px; height:9px; background:#ff6464; box-shadow:0 0 0 3px rgba(255,100,100,.12); }
+.mtg-control--recording .mtg-rec-dot{ animation:cal-blink 1.1s ease-in-out infinite; }
+.mtg-control .mtg-badge{ top:-6px; right:-6px; background:var(--accent); border:2px solid #20242e; }
+.mtg-react-wrap{ position:relative; }
+.mtg-react-pop{ border-radius:12px; box-shadow:0 14px 36px rgba(0,0,0,.42); }
+.mtg-leave{ background:#b93333 !important; border-color:#c64545 !important; }
+.mtg-ctlactions .btn{ min-height:36px; border-radius:9px; }
+@media (max-width:900px){
+  .mtg-overlay{ padding:8px; }
+  .mtg-room{ width:100%; height:calc(100vh - 16px); border-radius:14px; }
+  .mtg-ctlbar{ justify-content:center; overflow-y:auto; }
+  .mtg-ctlgroup{ flex-wrap:wrap; justify-content:center; }
+  .mtg-ctlactions{ margin-left:0; }
+  .mtg-control__label{ display:none; }
+  .mtg-control{ width:38px; padding:0; justify-content:center; }
+}

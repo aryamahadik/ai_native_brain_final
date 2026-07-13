@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
+import codebaseApi from '@/lib/codebaseApi';
 import billingApi from '@/lib/billingApi';
 import PlanSelection from '@/components/billing/PlanSelection';
 import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
@@ -54,6 +55,7 @@ const NAV = [
     { id: 'workspace',     label: 'General',           icon: 'grid' },
     { id: 'permissions',   label: 'Members & permissions', icon: 'users' },
     { id: 'workflows',     label: 'Workflows',         icon: 'layers' },
+    { id: 'codebase',      label: 'Codebase',          icon: 'layers' },
     { id: 'invitations',   label: 'Invitations',       icon: 'link' },
     { id: 'billing',       label: 'Plan & usage',      icon: 'card' },
   ] },
@@ -130,7 +132,7 @@ export default function SettingsPage({
   // never sees it. (settings.personal panes — Profile/Login/Notifications — are always available.)
   const PANE_PERM = {
     workspace: 'workspace.settings', permissions: 'team.manage',
-    workflows: 'workspace.settings', invitations: 'team.manage',
+    workflows: 'workspace.settings', invitations: 'team.manage', codebase: 'codebase.manage',
     chat: 'chat.use',
   };
   const visibleNav = NAV
@@ -204,7 +206,7 @@ export default function SettingsPage({
           {cat === 'profile' && (
               <ProfilePane user={user} activeWorkspace={activeWorkspace} applyPayload={applyPayload} notify={notify} onLogout={onLogout} />
             )}
-            {cat === 'security' && <SecurityPane notify={notify} onLogout={onLogout} />}
+            {cat === 'security' && <SecurityPane user={user} notify={notify} onLogout={onLogout} />}
             {cat === 'notifications' && <NotificationsPane notify={notify} />}
             {cat === 'workspace' && (
               <WorkspacePane session={session} applyPayload={applyPayload} notify={notify}
@@ -222,6 +224,9 @@ export default function SettingsPage({
             )}
             {cat === 'workflows' && (
               <WorkflowsSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} />
+            )}
+            {cat === 'codebase' && (
+              <CodebaseSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} notify={notify} />
             )}
             {cat === 'invitations' && (
               <InvitationsPane activeWorkspaceId={activeWorkspaceId} notify={notify} onNavigate={onNavigate} />
@@ -303,6 +308,90 @@ function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate }) {
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/* ── Codebase — the ONE approved GitHub repo Act may inspect ───────────────── */
+function CodebaseSettingsPane({ activeWorkspaceId, onNavigate, notify }) {
+  const [status, setStatus] = useState(null);
+  const [repos, setRepos] = useState(null);
+  const [selected, setSelected] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setStatus(null); setRepos(null); setError('');
+    try {
+      const s = await codebaseApi.status();
+      setStatus(s);
+      setSelected(s?.repo?.full_name || '');
+      if (s?.connected) {
+        try {
+          const r = await codebaseApi.githubRepositories();
+          setRepos(r.repos || []);
+        } catch (e) { setRepos([]); setError(e.message || 'Could not load GitHub repositories.'); }
+      } else setRepos([]);
+    } catch (e) { setStatus({ ok: false }); setRepos([]); setError(e.message || 'Could not load codebase settings.'); }
+  }, []);
+  useEffect(() => { load(); }, [load, activeWorkspaceId]);
+
+  const save = async () => {
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      const r = await codebaseApi.select(selected);
+      setStatus((s) => ({ ...(s || {}), repo: r.repo, connected: true }));
+      notify(`Act will analyze ${r.repo?.full_name || selected}.`);
+    } catch (e) { setError(e.message || 'Could not save the codebase.'); }
+    finally { setBusy(false); }
+  };
+  const clear = async () => {
+    if (!(await confirmDialog('Technical tasks will be blocked until a repository is selected again.', { title: 'Clear approved codebase?', confirmLabel: 'Clear', danger: true }))) return;
+    setBusy(true); setError('');
+    try {
+      await codebaseApi.clear();
+      setStatus((s) => ({ ...(s || {}), repo: null })); setSelected('');
+      notify('Approved codebase cleared.');
+    } catch (e) { setError(e.message || 'Could not clear the codebase.'); }
+    finally { setBusy(false); }
+  };
+
+  const active = status?.repo;
+  return (
+    <div className="col gap4">
+      <PaneHeader eyebrow="Workspace security" title="Codebase"
+        desc="Choose the single GitHub repository Act may inspect when it grounds a technical task. Only members with this permission can change it." />
+      <Section title="Approved repository"
+        desc="Technical tasks are never grounded against Atmosphor’s own server source. If no repository is selected, Act stops before creating a technical task.">
+        {status === null ? <Skeleton height={54} /> : !status?.connected ? (
+          <EmptyState icon="layers" title="Connect GitHub first">
+            Connect the workspace GitHub integration, then return here to choose a repository.
+            <div style={{ marginTop: 12 }}><Button onClick={() => onNavigate?.('integrations')}>Open Integrations</Button></div>
+          </EmptyState>
+        ) : (
+          <div className="col gap3">
+            <Row label="GitHub repository" help="Only repositories available to the connected workspace GitHub account are shown." stack>
+              <Select value={selected} onChange={setSelected} placeholder={repos === null ? 'Loading repositories…' : 'Select a repository'}
+                width="100%" options={(repos || []).map((r) => ({ value: r.full_name, label: `${r.full_name}${r.private ? ' · private' : ''}`, sub: `default: ${r.default_branch || 'main'}` }))} />
+            </Row>
+            {active && <div className="set-row" style={{ alignItems: 'flex-start' }}>
+              <div className="col gap1"><span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Currently approved</span><span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{active.full_name} · {active.default_branch || 'main'}</span></div>
+              <span className="chip">Act only</span>
+            </div>}
+            {error && <div className="faint" style={{ color: 'var(--danger)', fontSize: 'var(--t-xs)' }}>{error}</div>}
+            <div className="row gap2" style={{ flexWrap: 'wrap' }}>
+              <Button variant="primary" disabled={busy || !selected || selected === active?.full_name} onClick={save}>{busy ? 'Saving…' : 'Save repository'}</Button>
+              {active && <Button variant="ghost" disabled={busy} onClick={clear}>Clear</Button>}
+            </div>
+          </div>
+        )}
+      </Section>
+      <Section title="Temporary analysis storage" desc="When Chat or Act analyzes code, it creates a read-only temporary checkout isolated to the requesting workspace and user. It is removed automatically after one hour; to analyze it again, clone it again.">
+        <div className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.55 }}>
+          Repository files are treated as untrusted data. The AI cannot switch to a local server checkout, another workspace’s checkout, or a repository that was not explicitly approved for Act.
+        </div>
+      </Section>
     </div>
   );
 }
@@ -491,13 +580,14 @@ function DeleteAccountModal({ user, onClose, onDeleted, notify }) {
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const ready = pw && confirm.trim().toUpperCase() === 'DELETE';
+  const googleOnly = !user?.has_password && String(user?.auth_provider || '').split(',').includes('google');
+  const ready = (googleOnly || pw) && confirm.trim().toUpperCase() === 'DELETE';
 
   async function go() {
     if (!ready) return;
     setBusy(true); setErr('');
     try {
-      await authApi.deleteAccount(pw);
+      await authApi.deleteAccount({ password: googleOnly ? undefined : pw, confirmation: confirm });
       notify('Account deleted.');
       onClose();
       onDeleted?.();
@@ -518,10 +608,19 @@ function DeleteAccountModal({ user, onClose, onDeleted, notify }) {
         data — are removed for everyone in them. This cannot be undone.
       </p>
       <div className="col gap3" style={{ marginTop: 14 }}>
-        <Field label="Confirm your password">
-          <input type="password" className="input" value={pw} onChange={(e) => setPw(e.target.value)}
-            autoComplete="current-password" autoFocus />
-        </Field>
+        {googleOnly ? (
+          <div className="set-row" style={{ alignItems: 'flex-start' }}>
+            <div className="col gap1">
+              <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Google sign-in confirmed</span>
+              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Your active Google-authenticated session authorizes this deletion. You do not need to create a password first.</span>
+            </div>
+          </div>
+        ) : (
+          <Field label="Confirm your password">
+            <input type="password" className="input" value={pw} onChange={(e) => setPw(e.target.value)}
+              autoComplete="current-password" autoFocus />
+          </Field>
+        )}
         <Field label="Type DELETE to confirm">
           <input className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="DELETE" />
         </Field>
@@ -532,11 +631,14 @@ function DeleteAccountModal({ user, onClose, onDeleted, notify }) {
 }
 
 /* ── Security ──────────────────────────────────────────────────────────────── */
-function SecurityPane({ notify, onLogout }) {
+function SecurityPane({ user, notify, onLogout }) {
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confPw, setConfPw] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [setupMessage, setSetupMessage] = useState('');
+  const [setupLink, setSetupLink] = useState('');
 
   const [sessions, setSessions] = useState(null);
   const [sessLoading, setSessLoading] = useState(true);
@@ -562,6 +664,15 @@ function SecurityPane({ notify, onLogout }) {
     } catch (err) { notify(err.message || 'Could not change the password.', 'err'); }
     finally { setPwBusy(false); }
   }
+  async function requestPasswordSetup() {
+    setSetupBusy(true); setSetupMessage(''); setSetupLink('');
+    try {
+      const result = await authApi.requestPasswordSetup();
+      setSetupMessage(result.message || 'A secure password setup link has been sent.');
+      if (result.dev_reset_link) setSetupLink(result.dev_reset_link);
+    } catch (err) { notify(err.message || 'Could not create a password setup link.', 'err'); }
+    finally { setSetupBusy(false); }
+  }
   async function revoke(s) {
     setBusyId(s.id);
     try {
@@ -577,11 +688,23 @@ function SecurityPane({ notify, onLogout }) {
   }
 
   const others = (sessions || []).filter((s) => !s.current).length;
+  const googleOnly = !user?.has_password && String(user?.auth_provider || '').split(',').includes('google');
 
   return (
     <div className="col gap4">
       <PaneHeader eyebrow="Account" title="Login & security" desc="Manage your password and the devices signed in to your account." />
 
+      {googleOnly ? (
+        <Section title="Add a password" desc="You currently sign in with Google. Adding a password is optional and does not disconnect Google sign-in.">
+          <div className="row gap2" style={{ flexWrap: 'wrap' }}>
+            <Button variant="primary" onClick={requestPasswordSetup} disabled={setupBusy}>
+              {setupBusy ? 'Preparing…' : 'Send password setup link'}
+            </Button>
+            {setupMessage && <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{setupMessage}</span>}
+          </div>
+          {setupLink && <div className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginTop: 10 }}>Development delivery: <a href={setupLink}>open secure password setup link</a></div>}
+        </Section>
+      ) : (
       <Section title="Change password" desc="Changing your password signs out every other device.">
         <form className="col gap3" onSubmit={changePw}>
           <Field label="Current password">
@@ -603,6 +726,7 @@ function SecurityPane({ notify, onLogout }) {
           </div>
         </form>
       </Section>
+      )}
 
       <Section title="Active sessions"
         desc="Devices currently signed in to your account."

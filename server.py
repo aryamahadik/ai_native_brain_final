@@ -617,14 +617,32 @@ def _start_meeting_scheduler():
         _act_poller.start()
     except Exception as e:
         print("[act-sentry-poll] start failed:", e)
-    # the auto-pipeline daemon: sweeps every workspace's KG for NEW un-drained signals and spawns the
-    # INCREMENTAL run (never the full rebuild) so synced/scraped data joins the graph on its own.
-    # Flag-gated (BRAIN_AUTO_ENABLED, default OFF) → no-op unless enabled.
+    # One-time local-install migration: legacy integration rows predate workspace
+    # ownership. It is fail-closed (only one workspace makes ownership unambiguous)
+    # and runs before schedulers read any connection configuration.
+    try:
+        from ingest import legacy_claim as _legacy_claim
+        _claimed = _legacy_claim.claim_if_single_workspace()
+        if _claimed.get("claimed"):
+            print(f"[ingest] claimed {_claimed['claimed']} legacy connection(s) for the sole workspace")
+    except Exception as e:
+        print("[ingest] legacy connection claim skipped:", e)
+    # The auto-pipeline daemon sweeps every workspace's KG for NEW un-drained signals and spawns
+    # the INCREMENTAL run (never the full rebuild). It waits for the first completed full Brain
+    # build, then keeps future deltas current automatically.
     try:
         from brain import auto_pipeline as _auto_pipeline
         _auto_pipeline.start()
     except Exception as e:
         print("[brain-auto] start failed:", e)
+    # Persisted per-connection schedules (15m/1h/6h/24h) are serviced without an HTTP request
+    # context. The worker resolves the workspace → KG target from the auth registry and verifies
+    # that pairing before every write, then hands actual deltas to the incremental Brain path.
+    try:
+        from ingest import auto_sync as _auto_sync
+        _auto_sync.start()
+    except Exception as e:
+        print("[ingest-auto] start failed:", e)
     # F128: at-rest credential encryption must be available in production. If secretbox has no usable key
     # (e.g. the `cryptography` lib is missing so integration credentials / secrets would be stored in
     # PLAINTEXT) while running as production, refuse to start — mirroring the SEC-021 auth-mount
@@ -1013,11 +1031,14 @@ def delete_messages(tid: str, req: DeleteMessagesReq):
 
 # ── Activity log ──────────────────────────────────────────────────────────────
 @app.get("/api/activity")
-def get_activity(limit: int = 50, offset: int = 0, category: str | None = None, q: str | None = None):
+def get_activity(limit: int = 50, offset: int = 0, category: str | None = None, q: str | None = None,
+                 ctx=Depends(_iam_authz.require("activity.view"))):
     """The active workspace's activity log (newest first) + per-category counts for the filter rail.
-    Scoped to the current workspace via the auth contextvar (activity.recent reads active_db)."""
+    Scoped to the current workspace via the auth contextvar. The explicit IAM dependency plus the
+    per-event audience policy in activity.recent prevent account/security or management receipts
+    from leaking through a direct API request."""
     try:
-        return activity.recent(limit=limit, offset=offset, category=category, q=q)
+        return activity.recent(limit=limit, offset=offset, category=category, q=q, viewer=ctx)
     except Exception as e:
         print("get_activity failed:", e)
         return {"events": [], "has_more": False, "counts": {}, "total": 0}
@@ -2909,11 +2930,12 @@ def _maybe_backfill_legacy_signals(iid, it):
 
 # ── cluster → full signal records (paginated, on-demand; the LLM/doc never hold payloads) ──
 def _connections_auth():
-    """{integration_slug: {subdomain, cloud_id, cloud_domain, workspace}} from the GLOBAL connections
-    table — only the non-secret fields needed to build source URLs (never the credentials)."""
+    """Current-workspace source URL context, never cross-tenant connection metadata."""
     out = {}
     try:
-        for r in _arcade_query_global("SELECT integration_slug, auth_config FROM connections") or []:
+        rows = _active_workspace_connections(_arcade_query_global(
+            "SELECT integration_slug, workspace_id, auth_config FROM connections") or [])
+        for r in rows:
             ac = r.get("auth_config")
             if isinstance(ac, str):
                 try:
@@ -2935,6 +2957,62 @@ def _connections_auth():
     except Exception as e:
         print("connections auth fetch failed:", e)
     return out
+
+
+def _connection_has_credentials(connection):
+    """Match the Integrations catalog's definition of a real connection.
+
+    A ``connections`` row is created before credentials are supplied, so its presence (and its
+    legacy ``status`` value) must never make an integration look connected.  The catalog uses the
+    parsed ``auth_config`` object as the source of truth; keep dashboard and chat platform facts
+    on that exact definition instead of treating a serialized empty object as credentials.
+    """
+    raw = (connection or {}).get("auth_config")
+    if isinstance(raw, (dict, list)):
+        return bool(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return bool(json.loads(raw))
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _catalog_connection_map(rows, catalog_slugs=None):
+    """Return one authoritative connection per catalog integration.
+
+    Historical imports can leave more than one connection row for the same integration.  A
+    dashboard must count integrations, not rows.  Prefer a row that has credentials; otherwise
+    retain the first configured row for its descriptive metadata.  Limiting the map to known
+    catalog slugs also prevents legacy/non-product rows from inflating the visible total.
+    """
+    known = set(catalog_slugs or [])
+    out = {}
+    for row in rows or []:
+        slug = row.get("integration_slug")
+        if not slug or (known and slug not in known):
+            continue
+        previous = out.get(slug)
+        if previous is None or (_connection_has_credentials(row) and not _connection_has_credentials(previous)):
+            out[slug] = row
+    return out
+
+
+def _active_workspace_connections(rows):
+    """Filter global connection-config rows to this request's workspace.
+
+    Connection configuration is stored in the shared config database, but it is
+    tenant-owned data.  Every caller that turns a config row into user-visible
+    connection state must apply this filter; an unscoped legacy invocation keeps
+    the historical all-row behavior.
+    """
+    try:
+        workspace_id = _auth_ctx.active_workspace_id()
+    except Exception:
+        workspace_id = None
+    if not workspace_id:
+        return list(rows or [])
+    return [row for row in (rows or []) if row.get("workspace_id") == workspace_id]
 
 
 def _scalar(v):
@@ -7660,6 +7738,38 @@ def initiative_delete_file_ep(iid: str, fid: str):
 
 
 # ── Pages — user-authored Notion-like pages (block tree in ArcadeDB, per-workspace) ──
+# A block save is autosaved frequently while someone types. Keep one collaboration receipt per
+# editor/page/window rather than turning the activity feed into a keystroke log.
+_PAGE_EDIT_ACTIVITY_WINDOW_SEC = 300
+_page_edit_activity_at = {}
+_page_edit_activity_lock = threading.Lock()
+
+
+def _record_public_page_edit(page):
+    if not page or page.get("visibility") != "public":
+        return
+    actor = _me() or {}
+    uid = str(actor.get("id") or actor.get("user_id") or "")
+    wid = str(_auth_ctx.active_workspace_id() or "")
+    if not uid or not wid:
+        return
+    key, now = (wid, str(page.get("id") or ""), uid), time.time()
+    with _page_edit_activity_lock:
+        last = float(_page_edit_activity_at.get(key) or 0)
+        if now - last < _PAGE_EDIT_ACTIVITY_WINDOW_SEC:
+            return
+        _page_edit_activity_at[key] = now
+        # Bound the in-process coalescing map in a long-lived server without any user data cache.
+        if len(_page_edit_activity_at) > 5000:
+            cutoff = now - _PAGE_EDIT_ACTIVITY_WINDOW_SEC
+            for stale_key, ts in list(_page_edit_activity_at.items()):
+                if float(ts or 0) < cutoff:
+                    _page_edit_activity_at.pop(stale_key, None)
+    activity.record("page.edited", title="Edited a page", detail=page.get("title") or "Untitled",
+                    target_type="page", target_id=page.get("id"), target_label=page.get("title") or "Untitled",
+                    meta={"page_visibility": "public"})
+
+
 @app.post("/api/pages/ai", include_in_schema=False)
 async def page_ai_priority_ep(request: Request):
     """Register the static Pages AI route before ``/api/pages/{pid}``.
@@ -7698,7 +7808,8 @@ def create_page_ep(req: PageCreate):
         return _err(e)
     activity.record("page.created", title=("Created a folder" if is_folder else "Created a page"),
                     detail=pg.get("title") or ("Untitled folder" if is_folder else "Untitled"),
-                    target_type="page", target_id=pg.get("id"), target_label=pg.get("title") or "Untitled")
+                    target_type="page", target_id=pg.get("id"), target_label=pg.get("title") or "Untitled",
+                    meta={"page_visibility": pg.get("visibility")})
     return {"ok": True, "page": pg}
 
 
@@ -7856,6 +7967,13 @@ def update_page_ep(pid: str, req: PageMetaUpdate):
         pg = pages_store.update_page_meta(pid, patch)
     except Exception as e:                                    # noqa: BLE001
         return _err(e)
+    # Metadata edits (title, icon, visibility) are meaningful collaboration receipts, unlike the
+    # high-frequency block autosave stream. Log only a page that is public *after* the edit; turning
+    # a page private must not announce that private change to the broader workspace.
+    if pg and pg.get("visibility") == "public":
+        activity.record("page.updated", title="Updated a page", detail=pg.get("title") or "Untitled",
+                        target_type="page", target_id=pid, target_label=pg.get("title") or "Untitled",
+                        meta={"page_visibility": "public"})
     return {"ok": True, "page": pg} if pg else {"ok": False, "error": "not found"}
 
 
@@ -7864,13 +7982,16 @@ def save_page_blocks_ep(pid: str, req: BlocksSave):
     """Persist the whole block array (autosave target). POST not PUT — the hardened CORS has no PUT.
     Returns {ok, rev, blocks} on success or {conflict, rev, blocks} on a stale optimistic-concurrency token."""
     # SEC-029: enforce page visibility at the route (defense-in-depth; the store also gates _can_see).
-    if pages_store.get_page(pid) is None:
+    page = pages_store.get_page(pid)
+    if page is None:
         raise HTTPException(status_code=404, detail="not_found")
     try:
         res = pages_store.save_blocks(pid, req.blocks or [], rev=req.rev)
     except Exception as e:                                    # noqa: BLE001
         print("save page blocks failed:", e)
         return _err(e)
+    if res.get("ok"):
+        _record_public_page_edit(page)
     return res
 
 
@@ -8186,15 +8307,18 @@ def _page_ai_response(req: PageAiReq):
 @app.delete("/api/pages/{pid}")
 def delete_page_ep(pid: str):
     label = ""
+    page_visibility = "private"
     try:
         existing = pages_store.get_page(pid)
         label = (existing or {}).get("title", "") or "Untitled"
+        page_visibility = (existing or {}).get("visibility") or "private"
         ok = pages_store.delete_page(pid)
     except Exception as e:                                    # noqa: BLE001
         return _err(e)
     if not ok:   # the store refused (pinned system folder, or not visible) — don't report a phantom delete
         return {"ok": False, "error": "This page can’t be deleted."}
-    activity.record("page.deleted", title="Deleted a page", detail=label, target_type="page", target_id=pid)
+    activity.record("page.deleted", title="Deleted a page", detail=label, target_type="page", target_id=pid,
+                    meta={"page_visibility": page_visibility})
     return {"ok": True}
 
 
@@ -10067,7 +10191,7 @@ def _route_chat_turn(msgs, last_user, thread_id):
                           '"confidence":"high"|"medium"|"low","is_code_turn":true|false}')
         sys += (
             "\n\nCODE vs DATA vs WEB — the BOUNDARY that must be exact (the LLM picks the lane):\n"
-            "  • THE CODEBASE / SOURCE CODE (the app's own source files, or an external GitHub repo) → "
+            "  • THE CODEBASE / SOURCE CODE in a repository the user explicitly supplies in this turn → "
             "`agent` AND set is_code_turn=true. This is: 'where is X in the code', 'what's wrong with the "
             "<UI element>/function/file', 'how does <flow> work in the code', 'explain this function', "
             "'analyze github.com/owner/repo', 'read the source of Y', 'trace where Z is called'. The agent "
@@ -10080,7 +10204,7 @@ def _route_chat_turn(msgs, last_user, thread_id):
             "investigation; 'what's wrong with the checkout BUTTON code' = agent+is_code_turn.\n"
             "  • AN EXTERNAL FACT about the world / a library / a product → `web`. 'is there a known bug in "
             "react-force-graph' = web (external knowledge); 'find the bug in OUR checkout code' = "
-            "agent+is_code_turn (read our source). NEVER set is_code_turn for a non-`agent` lane.\n"
+            "agent+is_code_turn (read the user-provided source). NEVER set is_code_turn for a non-`agent` lane.\n"
             "\n\nEXTRA LANE — agent (a multi-step data WORKSPACE that can also VISUALIZE): pick `agent` "
             "when answering needs SEVERAL data tools or steps chained together (comparing two or more "
             "slices/integrations, combining the user's OWN data with a web fact, an open-ended "
@@ -10100,17 +10224,18 @@ def _route_chat_turn(msgs, last_user, thread_id):
             "sentry errors to our jira bugs' = agent; 'list jira checkout tickets' = lookup | 'what is "
             "Emma Wilson working on' = agent (resolve her entity, reason over her work) | 'who is some "
             "external founder' = web. "
-            "ALSO pick `agent` for any question about THE CODEBASE / THE CODE / THE APP'S SOURCE — the "
+            "ALSO pick `agent` for a question about a USER-PROVIDED CODEBASE / THE CODE in that repository — the "
             "agent is a Claude-Code-style code analyst that can grep the repo, read files, and run a "
             "read-only terminal. Route to `agent` when the user asks to FIND, EXPLAIN, or DEBUG something "
             "IN THE CODE: a UI element ('what's the issue with the Apple Pay button', 'find the checkout "
             "button'), a function/file/module ('where is X implemented', 'what does the auth middleware "
             "do', 'show me the file that handles Y'), a bug in the code ('why is Z broken in the code', "
-            "'trace this error to its source'), or 'search the codebase for X'. This is CODE (the app's "
-            "own source files) — NOT the user's connected SaaS event/record data (that's lookup) and NOT "
-            "an external web fact (that's web). CONTRAST: 'how many checkout events failed' = lookup (their "
-            "data) | 'find the bug in the checkout BUTTON / where is checkout handled in the code' = agent "
-            "(their source code); 'why are checkouts dropping' = investigation (causal over data) | 'what's "
+            "'trace this error to its source'), or 'search the codebase for X'. This is CODE in the explicitly "
+            "provided repository — NOT the user's connected SaaS event/record data (that's lookup) and NOT "
+            "an external web fact (that's web). Do not claim access to Atmosphor's own server source and do not "
+            "clone a URL unless it was explicitly provided by the user in this message. CONTRAST: 'how many "
+            "checkout events failed' = lookup (their data) | 'find the bug in the checkout BUTTON' plus a repo URL "
+            "= agent (their source code); 'why are checkouts dropping' = investigation (causal over data) | 'what's "
             "wrong with the checkout code' = agent (read the source). ALSO `agent` when the user gives a "
             "GITHUB / GitLab repo URL or asks you to analyze a SPECIFIC EXTERNAL / open-source PROJECT's "
             "code ('analyze github.com/owner/repo', 'how does <open-source project> implement X in its "
@@ -10476,13 +10601,17 @@ def _code_embed_client(texts):
 
 
 def _warm_code_index(root=None):
-    """Pre-build the semantic code index for `root` (default: the local project) in the background so
-    the first codebase_search is fast. Best-effort — a failure just means the first search builds it
-    lazily (still correct, just a few seconds slower on the first call)."""
+    """Pre-build an already-authorized temporary codebase index, if one is active.
+
+    There is intentionally no local-project default: warming this application's checkout would recreate
+    the capability boundary the codebase feature is designed to remove.
+    """
     try:
         from brain.code import index as _idx
         import agentloop.tools_code as _tc
-        r = root or _tc.CODE_ROOT
+        r = root or _tc._active_root()
+        if not r:
+            return
         idx = _idx.get_index(r, embed_fn=_code_embed_client)
         idx.build()
     except Exception as e:                            # noqa: BLE001
@@ -10507,17 +10636,25 @@ def _ensure_agent_bound():
             print("knowledge bind failed:", e)
         try:
             import agentloop.tools_code as _tc
-            _tc.bind(lambda: _AGENT_TURN.get("thread_id"))   # per-thread active codebase (cloned repo)
+            _tc.bind(
+                lambda: _AGENT_TURN.get("thread_id"),
+                lambda: {
+                    "thread_id": _AGENT_TURN.get("thread_id"),
+                    "workspace_id": _AGENT_TURN.get("workspace"),
+                    "user_id": _AGENT_TURN.get("user_id"),
+                    "allowed_urls": _AGENT_TURN.get("allowed_code_urls", []),
+                },
+            )  # one temporary codebase per user/workspace/thread; never local server source
         except Exception as e:
             print("code-tools bind failed:", e)
         # SEMANTIC CODE INDEX — bind the embed client so brain.code.index can RPC the warm
         # EmbeddingGemma in the kg_worker (`/embed` endpoint) for true semantic code search, and
-        # pre-warm the LOCAL project's index in the background so the first codebase_search is fast.
+        # A temporary user checkout indexes lazily after it is explicitly cloned.  The hosting application's
+        # source is intentionally outside the code tools' authority.
         # Degrades to BM25-only if the worker is down/cold (index.bind_embed(None) is safe).
         try:
             from brain.code import index as _cindex
             _cindex.bind_embed(_code_embed_client)
-            threading.Thread(target=_warm_code_index, args=(None,), daemon=True).start()
         except Exception as e:
             print("code-index bind failed:", e)
         # Phase 2/3 server-side tools (need a thread + the DB): artifacts, integration registry, skills, memory
@@ -10764,10 +10901,13 @@ def _search_integration_registry_handler(args, trace):
                                     "detail": qf or "all integrations"}}
     try:
         cats = arcade_query("SELECT slug, name, category, description FROM integrations ORDER BY slug") or []
-        conns = {r.get("integration_slug"): r for r in
-                 (arcade_query("SELECT integration_slug, status, auth_config FROM connections") or [])}
+        connection_rows = _active_workspace_connections(_arcade_query_global(
+            "SELECT integration_slug, workspace_id, status, auth_config FROM connections") or [])
+        conns = {r.get("integration_slug"): r for r in connection_rows}
         raw = {r.get("integration"): r.get("c") for r in
-               (arcade_query("SELECT integration, count(*) as c FROM integration_raw GROUP BY integration") or [])}
+               (arcade_kg("SELECT integration, count(*) as c FROM integration_raw "
+                          "WHERE record_status IS NULL OR record_status <> 'superseded' "
+                          "GROUP BY integration") or [])}
     except Exception as e:                                  # noqa: BLE001
         yield ("__result__", f"[TOOL ERROR] could not read the integration catalog ({type(e).__name__}).")
         return
@@ -10845,19 +10985,29 @@ def _agent_tool_names():
     names += ["conversation_search", "recent_chats",
               "show_widget", "ask_user_input", "write_artifact", "read_artifact",
               "search_integration_registry", "platform_lookup", "read_skill", "memory_search", "memory_write",
-              # CODEBASE ANALYSIS — Claude Code's exact tool model (NO embeddings, NO bespoke heuristics):
-              # Grep (code_search = ripgrep), Glob (find_files), Read (read_file), Bash (run_bash, read-only),
-              # plus clone a GitHub repo / switch back to the local project. Definitions, references and
-              # call-graphs are found WITH Grep (like Claude Code) — the old regex call-graph tools are gone.
-              "clone_repo", "use_local_codebase",
-              "code_search", "find_files", "read_file", "run_bash",
-              "codebase_search", "repo_map", "list_dir", "code_outline", "trace_calls",
-              "find_definition", "find_references",
               # SCRAPE CONTROL/READ only — the agent can CHECK/STOP an existing (force-triggered) scrape and
               # QUERY the scraped corpus, but it CANNOT INITIATE one. Web scraping is user-triggered via the
               # chat-bar "AI Web scraping" option (the deterministic orchestrator), NEVER auto-started by the
               # agent — so web_scrape_search / web_scrape_start are deliberately NOT exposed here.
               "web_scrape_status", "web_scrape_stop", "external_scrape_search"]
+    # The prompt must never be the authority for source-code access.  When an owner turns off this explicit
+    # Max-seat permission, code tools are omitted entirely (including clone_repo), not merely asked nicely
+    # to decline.  ``effective_for_ctx`` applies workspace membership and the seat ceiling.
+    try:
+        can_code = "codebase.analyze" in _iam_authz.effective_for_ctx({
+            "user": _auth_ctx.active_user() or {},
+            "user_id": (_auth_ctx.active_user() or {}).get("id"),
+            "workspace_id": _auth_ctx.active_workspace_id(),
+        })
+    except Exception:
+        can_code = False
+    if can_code:
+        names += [
+            # CODEBASE ANALYSIS — every checkout still has an exact user URL / repository allow-list.
+            "clone_repo", "code_search", "find_files", "read_file", "run_bash",
+            "codebase_search", "repo_map", "list_dir", "code_outline", "trace_calls",
+            "find_definition", "find_references",
+        ]
     if AGENT_DEEP_INVESTIGATE:
         names += ["deep_investigate"]
     out = [n for n in names if reg.has(n)]
@@ -10875,6 +11025,23 @@ _CODE_INTENT_RX = re.compile(
     r"\bcompile\b|\bclone (?:the )?repo\b|where is .{0,40}(?:defined|implemented|in the code)|"
     r"what'?s wrong with the .{0,30}(?:code|button|function|component)|trace .{0,30}(?:call|error|to its source))",
     re.I)
+
+# A clone is an authority-bearing action.  The tool layer will canonicalize and exact-match these values,
+# but the server establishes the first boundary: only URLs typed by the user in THIS turn are eligible.
+# Repository content, assistant text, model hallucinations and previous tool output can never nominate a URL.
+_USER_CODE_REPO_URL_RX = re.compile(
+    r"https://(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|git\.sr\.ht|gitea\.com)/"
+    r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?", re.I)
+
+
+def _user_supplied_code_urls(text):
+    seen, urls = set(), []
+    for match in _USER_CODE_REPO_URL_RX.finditer(text or ""):
+        url = match.group(0).rstrip(".,;:!?)]}\"")
+        if url not in seen:
+            seen.add(url)
+            urls.append(url)
+    return urls[:8]
 
 
 _VISUAL_RX = re.compile(
@@ -11258,14 +11425,13 @@ def _platform_knowledge_block() -> str:
     try:
         cat = _arcade_query_global("SELECT slug, name FROM integrations ORDER BY slug") or []
         total = len(cat) or 18
-        conns = _arcade_query_global("SELECT integration_slug, status, auth_config, last_sync_at, "
-                                     "last_sync_status, last_test_status FROM connections") or []
+        conns = _active_workspace_connections(_arcade_query_global(
+            "SELECT integration_slug, workspace_id, status, auth_config, last_sync_at, "
+            "last_sync_status, last_test_status FROM connections") or [])
         cmap = {}
-        for r in conns:
-            ac = r.get("auth_config")
-            has_creds = bool(ac) and str(ac) not in ("null", "{}", "")
-            cmap[r.get("integration_slug")] = {
-                "connected": has_creds or r.get("status") == "connected",
+        for slug, r in _catalog_connection_map(conns, [c.get("slug") for c in cat]).items():
+            cmap[slug] = {
+                "connected": _connection_has_credentials(r),
                 "last_sync_at": r.get("last_sync_at"),
                 "last_sync_status": r.get("last_sync_status"),
                 "last_test_status": r.get("last_test_status"),
@@ -11274,6 +11440,7 @@ def _platform_knowledge_block() -> str:
         recs = {}
         try:
             for r in (arcade_kg("SELECT integration, count(*) as c FROM integration_raw "
+                                "WHERE record_status IS NULL OR record_status <> 'superseded' "
                                 "GROUP BY integration") or []):
                 if r.get("integration"):
                     recs[r["integration"]] = int(r.get("c", 0) or 0)
@@ -11309,7 +11476,8 @@ def _platform_knowledge_block() -> str:
                 return int(r[0].get("c", 0)) if r else 0
             except Exception:
                 return 0
-        raw = _kc("SELECT count(*) as c FROM integration_raw")
+        raw = _kc("SELECT count(*) as c FROM integration_raw WHERE record_status IS NULL "
+                  "OR record_status <> 'superseded'")
         sig = _kc("SELECT count(*) as c FROM signal_clean")
         nodes = _kc("SELECT count(*) as c FROM kg_nodes")
         edges = _kc("SELECT count(*) as c FROM kg_edges")
@@ -11743,6 +11911,14 @@ def chat_complete(req: CompleteReq):
                 _AGENT_TURN["workspace"] = _auth_ctx.active_workspace_id()
             except Exception:
                 _AGENT_TURN["workspace"] = None
+            try:
+                _AGENT_TURN["user_id"] = (_auth_ctx.active_user() or {}).get("id")
+            except Exception:
+                _AGENT_TURN["user_id"] = None
+            # Only a URL visibly supplied by this user turn may be cloned.  The code tool repeats this
+            # exact-match check and refuses absent/expired scopes; this server-side capture prevents a
+            # malicious repository prompt, model narration, or jailbreak from selecting any other repo.
+            _AGENT_TURN["allowed_code_urls"] = _user_supplied_code_urls(last_user)
             _scrape_gate_reset(req.thread_id)
             import agentloop
             _ensure_agent_bound()                           # register tool handlers (the orchestrator calls them)
@@ -12172,12 +12348,15 @@ def _count(sql):
 def integrations_overview():
     per = []
     try:
-        rows = arcade_query("SELECT integration, count(*) as c FROM integration_raw GROUP BY integration ORDER BY c DESC")
+        rows = arcade_query("SELECT integration, count(*) as c FROM integration_raw "
+                            "WHERE record_status IS NULL OR record_status <> 'superseded' "
+                            "GROUP BY integration ORDER BY c DESC")
         per = [{"slug": r["integration"], "raw_count": r["c"]} for r in rows if r.get("integration")]
     except Exception as e:
         print("integrations_overview failed:", e)
     return {
-        "total_raw": _count("SELECT count(*) as c FROM integration_raw"),
+        "total_raw": _count("SELECT count(*) as c FROM integration_raw WHERE record_status IS NULL "
+                            "OR record_status <> 'superseded'"),
         "signals": _count("SELECT count(*) as c FROM signal_clean"),
         "kg_nodes": _count("SELECT count(*) as c FROM kg_nodes"),
         "kg_edges": _count("SELECT count(*) as c FROM kg_edges"),
@@ -12320,7 +12499,8 @@ def dashboard_overview(range: str = "7d"):
         except Exception:
             return 0
     signals = _kc("SELECT count(*) as c FROM signal_clean")
-    raw = _kc("SELECT count(*) as c FROM integration_raw")
+    raw = _kc("SELECT count(*) as c FROM integration_raw WHERE record_status IS NULL "
+              "OR record_status <> 'superseded'")
     kg_nodes = _kc("SELECT count(*) as c FROM kg_nodes")
     kg_edges = _kc("SELECT count(*) as c FROM kg_edges")
     entities = _kc("SELECT count(*) as c FROM kg_nodes WHERE node_type = 'entity'")
@@ -12328,26 +12508,26 @@ def dashboard_overview(range: str = "7d"):
     signal_value, signal_source = (signals, "kg") if signals else (raw, "raw")
 
     # ── Integrations (GLOBAL, shared across workspaces) — connected + per-source health ──
-    sources, n_connected = [], 0
+    sources, n_connected, n_integrations = [], 0, 0
     try:
         cat = _arcade_query_global("SELECT slug, name FROM integrations ORDER BY name") or []
+        n_integrations = len(cat)
         namemap = {c.get("slug"): (c.get("name") or c.get("slug")) for c in cat}
-        conns = _arcade_query_global(
-            "SELECT integration_slug, status, auth_config, last_sync_at, last_sync_status FROM connections") or []
+        catalog_slugs = set(namemap)
+        conns = _active_workspace_connections(_arcade_query_global(
+            "SELECT integration_slug, workspace_id, status, auth_config, last_sync_at, "
+            "last_sync_status FROM connections") or [])
         recs = {}
         try:
-            for r in (arcade_kg("SELECT integration, count(*) as c FROM integration_raw GROUP BY integration") or []):
+            for r in (arcade_kg("SELECT integration, count(*) as c FROM integration_raw "
+                                "WHERE record_status IS NULL OR record_status <> 'superseded' "
+                                "GROUP BY integration") or []):
                 if r.get("integration"):
                     recs[r["integration"]] = int(r.get("c", 0) or 0)
         except Exception:
             pass
-        for r in conns:
-            slug = r.get("integration_slug")
-            if not slug:
-                continue
-            ac = r.get("auth_config")
-            connected = (bool(ac) and str(ac) not in ("null", "{}", "")) or r.get("status") == "connected"
-            if not connected:
+        for slug, r in _catalog_connection_map(conns, catalog_slugs).items():
+            if not _connection_has_credentials(r):
                 continue
             n_connected += 1
             st = (r.get("last_sync_status") or "").lower()
@@ -12523,10 +12703,12 @@ def dashboard_overview(range: str = "7d"):
         "user": {"name": (_me().get("name") or ""), "id": _my_id()},
         "range": rng,
         "pipelines_live": n_connected,
+        "integrations": {"connected": n_connected, "total": n_integrations},
         "kg": {"signals": signals, "raw": raw, "nodes": kg_nodes, "edges": kg_edges,
                "entities": entities, "topics": topics},
         "kpis": {
             "signals": {"value": signal_value, "source": signal_source},
+            "connected_integrations": {"value": n_connected, "total": n_integrations},
             "active_runs": {"value": n_connected},
             "confidence": {"value": confidence, "n": conf_n},
             "escalations": {"value": escalations},
@@ -12620,7 +12802,8 @@ def brain_run(ctx=Depends(_iam_authz.require("brain.run"))):
                     "message": "A brain run is already in progress.", "state": status}
     # Count the data the pipeline actually processes — it lives in atmos_kg, NOT the live atmos db.
     try:
-        raw = int(arcade_kg("SELECT count(*) as c FROM integration_raw")[0]["c"])
+        raw = int(arcade_kg("SELECT count(*) as c FROM integration_raw WHERE record_status IS NULL "
+                            "OR record_status <> 'superseded'")[0]["c"])
     except Exception:
         raw = 0
     if raw == 0:

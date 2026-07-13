@@ -10,6 +10,9 @@ async function call(path, { method = 'GET', body } = {}) {
     res = await fetch(`${API_BASE}${path}`, {
       method,
       credentials: 'include',
+      // A session response can contain the active workspace + its authorization snapshot. Never
+      // reuse a prior account's /auth/me response after cookie identity changes.
+      cache: 'no-store',
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -59,6 +62,11 @@ export const authApi = {
   forgot(email) {
     return call('/api/auth/forgot', { method: 'POST', body: { email } });
   },
+  // Authenticated recovery/setup path. Google-only accounts use this to add a password without
+  // being forced through a password confirmation they do not have.
+  requestPasswordSetup() {
+    return call('/api/auth/password-setup-link', { method: 'POST' });
+  },
   reset(token, password) {
     return call('/api/auth/reset', { method: 'POST', body: { token, password } });
   },
@@ -102,9 +110,10 @@ export const authApi = {
   revokeOtherSessions() {
     return call('/api/auth/sessions/revoke-others', { method: 'POST' });
   },
-  // Permanently delete the account (password-confirmed). Clears the session cookie server-side.
-  deleteAccount(password) {
-    return call('/api/auth/account', { method: 'DELETE', body: { password } });
+  // Permanently delete the account. Password identities supply their password; Google-only
+  // identities use their live Google-authenticated session plus the explicit DELETE confirmation.
+  deleteAccount({ password, confirmation }) {
+    return call('/api/auth/account', { method: 'DELETE', body: { password: password || undefined, confirmation } });
   },
 };
 

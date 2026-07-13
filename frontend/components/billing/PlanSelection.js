@@ -10,7 +10,7 @@ import './billing.css';
 // Stripe yet: selecting a plan just assigns it and returns the refreshed session payload, which the
 // app root applies to move on to workspace onboarding.
 
-export default function PlanSelection({ user, onSelected, onLogout, currentPlan, title, subtitle, onClose, onJoinInstead }) {
+export default function PlanSelection({ user, onSelected, onLogout, currentPlan, title, subtitle, onClose }) {
   const [plans, setPlans] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -35,12 +35,12 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
 
   return (
     <div
-      className="col"
+      className="col plan-selection"
       style={onClose
         ? { gap: 24 }
         : { minHeight: '100vh', background: 'var(--bg)', padding: '40px 24px 64px' }}
     >
-      <div className="row between" style={{ maxWidth: onClose ? 'none' : 1040, width: '100%', margin: '0 auto' }}>
+      <div className="row between plan-selection__top" style={{ maxWidth: onClose ? 'none' : 1120, width: '100%', margin: '0 auto' }}>
         {onClose ? <span /> : <AtmosphorLogo height={26} />}
         {onClose ? (
           <Button variant="ghost" size="sm" pill onClick={onClose}>Cancel</Button>
@@ -49,25 +49,12 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
         ) : null}
       </div>
 
-      <header className="col center" style={{ textAlign: 'center', maxWidth: 640, margin: '28px auto 0', gap: 8 }}>
+      <header className="col center plan-selection__hero" style={{ textAlign: 'center', maxWidth: 680, margin: '28px auto 0', gap: 8 }}>
         <span className="eyebrow eyebrow--accent">Choose a plan</span>
         <h1 className="h1">{title || `Pick the plan that fits${user?.name ? `, ${user.name}` : ''}`}</h1>
         <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>
           {subtitle || 'You can change or upgrade anytime in Settings → Plan & usage. No card required while testing.'}
         </p>
-        {onJoinInstead && (
-          <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 2 }}>
-            Joining a teammate’s workspace?{' '}
-            <button
-              type="button"
-              className="bracket"
-              style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', font: 'inherit' }}
-              onClick={onJoinInstead}
-            >
-              Use an invite instead
-            </button>
-          </p>
-        )}
       </header>
 
       {error && (
@@ -95,13 +82,13 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
               return (
                 <div
                   key={p.key}
-                  className={`bill-plans__card${p.highlight ? ' is-popular' : ''}${isCurrent ? ' is-current' : ''}`}
+                  className={`bill-plans__card bill-plans__card--${p.key}${p.highlight ? ' is-popular' : ''}${isCurrent ? ' is-current' : ''}`}
                 >
                   {p.highlight && <span className="bill-plans__badge">Most popular</span>}
                   {isCurrent && !p.highlight && <span className="bill-plans__badge bill-plans__badge--current">Current plan</span>}
 
                   <div className="bill-plans__head">
-                    <div className="bill-plans__name">{p.name}</div>
+                    <div className="bill-plans__name"><span>{p.name}</span><span className="bill-plans__orbit" aria-hidden="true" /></div>
                     <div className="bill-plans__price">
                       <span className="bill-plans__price-num">${(p.platform_fee || 0).toLocaleString()}</span>
                       <span className="bill-plans__price-unit">/ mo</span>

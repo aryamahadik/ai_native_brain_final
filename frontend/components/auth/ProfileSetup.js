@@ -42,13 +42,10 @@ export default function ProfileSetup({ user, onCompleted, onLogout }) {
   }
 
   return (
-    <div className="auth-wrap">
-      {/* ── LEFT: dark brand rail with the boxy stepper ───────────────────── */}
-      <aside
-        aria-hidden="true"
-        className="col between"
-        style={{ flex: '0 0 42%', minWidth: 380, background: 'var(--ink-panel)', color: 'var(--on-panel)', padding: '48px 48px' }}
-      >
+    <div className="auth-wrap profile-setup">
+      {/* ── LEFT: same editorial artwork treatment as create/join onboarding ─ */}
+      <aside aria-hidden="true" className="profile-setup__rail">
+        <div className="profile-setup__rail-inner col between">
         <div className="row gap2">
           <span
             className="atmosphor-mark atmosphor-mark--solo"
@@ -103,11 +100,12 @@ export default function ProfileSetup({ user, onCompleted, onLogout }) {
           <span>Seen by teammates</span><span className="dot" style={{ background: 'rgba(255,255,255,.3)' }} />
           <span>Change anytime</span>
         </div>
+        </div>
       </aside>
 
       {/* ── RIGHT: the profile form column ─────────────────────────────────── */}
-      <main className="row center" style={{ flex: 1, background: 'var(--bg)', padding: '40px 24px' }}>
-        <div style={{ width: 420 }}>
+      <main className="profile-setup__main row center">
+        <div className="profile-setup__form">
           <div style={{ marginBottom: 28 }}><AtmosphorLogo height={24} /></div>
 
           <header style={{ marginBottom: 22 }}>

@@ -264,6 +264,7 @@ def run(dry_run=False, only=None):
     Returns a summary dict; writes pipeline_alerts unless dry_run."""
     pairs = arcade.query(
         "SELECT integration, stream, count(*) as c FROM integration_raw "
+        "WHERE record_status IS NULL OR record_status <> 'superseded' "
         "GROUP BY integration, stream"
     )
     baselines = load_baselines()
@@ -292,7 +293,9 @@ def run(dry_run=False, only=None):
 
         rows = arcade.query(
             "SELECT raw_id, integration, stream, external_id, content_hash, payload "
-            f"FROM integration_raw WHERE integration = :i AND stream = :s LIMIT {cap}",
+            "FROM integration_raw WHERE integration = :i AND stream = :s "
+            "AND (record_status IS NULL OR record_status <> 'superseded') "
+            f"LIMIT {cap}",
             {"i": integ, "s": stream},
         )
         sampled = len(rows) < total

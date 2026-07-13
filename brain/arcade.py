@@ -134,6 +134,11 @@ def command_on(db, sql, params=None):
     return _post("command", sql, params, db=db)
 
 
+def script_on(db, sql, params=None):
+    """Run an atomic multi-statement SQL script against a SPECIFIC database."""
+    return _post("command", sql, params, language="sqlscript", db=db)
+
+
 
 
 def count(sql, params=None):

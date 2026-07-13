@@ -287,10 +287,12 @@
 .app[data-route="products"]    .topbar,
 .app[data-route="initiatives"] .topbar,
 .app[data-route="launches"]    .topbar,
-.app[data-route="livechat"]    .topbar,
 .app[data-route="data"]        .topbar,
 .app[data-route="chat"]        .topbar,
 .app[data-route="help"]        .topbar { padding-left:256px; }
+/* Live chat has a 296px inbox rail, rather than the standard 236px contextual rail.
+   Keep the global breadcrumb after the ACTUAL rail so it never renders below it. */
+.app[data-route="livechat"] .topbar { padding-left:316px; }
 .app[data-route="pages"]       .topbar,
 .app[data-route="storage"]     .topbar { padding-left:268px; } /* pages/storage rail is 248px */
 /* inbox rises TWO left panels (the .subnav rail 236 + the .inbox-list-col 368) → clear both */
@@ -341,6 +343,18 @@
   position:relative;
   z-index:calc(var(--z-sticky, 200) + 1);    /* paint above the sticky bar */
 }
+
+/* The rail is deliberately full-height and rises through the TopBar.  These two workspaces need
+   their inner pane—not `.main`—to own the scrollport, otherwise a browser can clip Integrations at
+   the bar or leave Live chat's rail one bar-height too tall. */
+@media (min-width:901px){
+  .app[data-route="integrations"] .main,
+  .app[data-route="livechat"] .main{ overflow:hidden; }
+  .app[data-route="integrations"] .integrations-layout,
+  .app[data-route="livechat"] .view{ flex:1; min-height:0; overflow:visible; }
+  .app[data-route="livechat"] .view{ display:flex; flex-direction:column; }
+  .app[data-route="livechat"] .lc{ flex:1; height:auto; min-height:0; }
+}
 .app[data-route="calendar"] .cal-body > .cal-side {
   margin-top:-52px;
   height:var(--vh100);
@@ -388,6 +402,25 @@
     margin-top:0; height:auto !important; min-height:0;
   }
   .app[data-route="storage"] .stg-rail{ margin-top:0; height:auto; }
+}
+
+/* Integrations is still a desktop split workspace at a high-DPI/tablet logical viewport (the
+   exact layout in the user screenshot). The generic <=900px fallback was resetting its rail below
+   the TopBar while the rest of the shell remained fully desktop. Keep the Integration rail as the
+   intentional cut-through panel from 600px upward; actual narrow phones retain the stacked rule. */
+@media (min-width:600px){
+  .app[data-route="integrations"] .topbar{ padding-left:256px !important; }
+  .app[data-route="integrations"] .main{ overflow:hidden; }
+  .app[data-route="integrations"] .integrations-layout,
+  .app[data-route="integrations"] .integrations-layout__stage,
+  .app[data-route="integrations"] .integrations-layout__pane{ overflow:visible; }
+  .app[data-route="integrations"] .integrations-subnav{
+    margin-top:-52px !important;
+    height:var(--vh100) !important;
+    min-height:0;
+    position:relative;
+    z-index:calc(var(--z-sticky, 200) + 1);
+  }
 }
 
 /* page header */

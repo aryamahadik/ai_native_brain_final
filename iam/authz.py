@@ -12,7 +12,7 @@ tiers describe what a permission IS, not who gets it:
                 storage-all, workspace settings, billing, edit-any-initiative, …). OFF by default; the
                 owner turns them on per person.
 
-    effective(member) = the owner-assigned permission set (default = BASELINE if never configured),
+    effective(member) = the owner-assigned permission set (legacy default = DEFAULT_MEMBER_PERMS),
                         then AI is stripped unless the member is on a Max seat.
 
 The OWNER (workspace creator) always holds every permission and can never be locked out. A platform
@@ -63,6 +63,13 @@ _CATALOG = [
     ("activity.view",            "Activity",     "baseline", "See public workspace activity"),
     ("integrations.manage",      "Integrations", "elevated", "Connect / sync / disconnect / purge"),
     ("brain.run",                "Integrations", "elevated", "Run the AI Brain manually"),
+    # Codebase access is deliberately separate from the GitHub integration permission.  A connected
+    # GitHub token is powerful: a member may be allowed to use an already-approved repository for a
+    # technical task, without being allowed to choose a different repository for the whole workspace.
+    # The latter is an elevated workspace decision; the former is an AI action and therefore obeys the
+    # Max-seat ceiling just like Chat and Investigations.
+    ("codebase.analyze",          "Codebase",     "ai",       "Analyze approved or user-provided codebases"),
+    ("codebase.manage",           "Codebase",     "elevated", "Choose the GitHub repo for technical task analysis"),
     ("storage.view_all",         "Storage",      "elevated", "See all members' files + who uploaded"),
     ("storage.view_own",         "Storage",      "baseline", "See your own upload usage"),
     ("billing.view_own",         "Billing",      "baseline", "See your own seat"),
@@ -149,8 +156,8 @@ def _member_perm_record(user_id, workspace_id):
 
 def member_permission_set(user_id, workspace_id):
     """The explicit permission set the OWNER assigned this member. Owner = everything. A member the owner
-    has never configured defaults to the basic (baseline) rights; the owner toggles from there (including
-    turning basic rights OFF to hide a section for that person)."""
+    has never configured only applies to a legacy row with no stored snapshot; it receives the compatible
+    default rights. The owner toggles from there (including turning basic rights OFF per person)."""
     if is_workspace_owner(user_id, workspace_id):
         return set(PERMISSION_KEYS)
     rec = _member_perm_record(user_id, workspace_id)

@@ -71,3 +71,19 @@ def kg_q(sql, params=None):
 def kg_cmd(sql, params=None):
     """Mutate the ACTIVE WORKSPACE's brain DB (synced raw landing + the KG)."""
     return arcade.command_on(_kg_db(), sql, params)
+
+
+def kg_q_on(kg_db, sql, params=None):
+    """Read an EXPLICIT workspace KG database.
+
+    Request handlers should normally use :func:`kg_q`, which derives the target
+    from the authenticated workspace context.  Background workers do not have a
+    request context, however, so they must pass the database resolved from the
+    trusted workspace row rather than silently falling back to the global KG.
+    """
+    return arcade.query_on(kg_db or _kg_db(), sql, params)
+
+
+def kg_cmd_on(kg_db, sql, params=None):
+    """Mutate an EXPLICIT workspace KG database; see :func:`kg_q_on`."""
+    return arcade.command_on(kg_db or _kg_db(), sql, params)

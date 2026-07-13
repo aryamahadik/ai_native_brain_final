@@ -1,7 +1,7 @@
 """brain.auto_pipeline — the auto-trigger for the incremental write path.
 
-Makes the KG build AUTOMATIC. Two mechanisms, both flag-gated (BRAIN_AUTO_ENABLED, default OFF →
-today's manual-only behavior is byte-identical):
+Makes the KG build AUTOMATIC after the workspace has completed its first deliberate full Brain
+run. Two mechanisms are available (BRAIN_AUTO_ENABLED, default ON; set it to 0 for maintenance):
 
   • DAEMON (safety net): every BRAIN_AUTO_POLL_SEC, sweep every workspace's KG DB; for any workspace
     with NEW un-drained signals and no run in flight, spawn `brain.run_incremental` (BRAIN_DB=ws.kg_db)
@@ -42,13 +42,13 @@ BRAIN_LOG = os.environ.get("BRAIN_LOG",
 _AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
 _KG_DEFAULT = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")
 
-ENABLED = os.environ.get("BRAIN_AUTO_ENABLED", "0") not in ("0", "false", "False", "")
+ENABLED = os.environ.get("BRAIN_AUTO_ENABLED", "1") not in ("0", "false", "False", "")
 POLL_SEC = int(os.environ.get("BRAIN_AUTO_POLL_SEC", "120"))
 MIN_RESCAN_SEC = int(os.environ.get("BRAIN_AUTO_MIN_RESCAN_SEC", "90"))
 MAX_WORKSPACES = int(os.environ.get("BRAIN_AUTO_MAX_WORKSPACES", "500"))
 # How many workspace incremental runs may be in flight AT ONCE (the cross-workspace parallel worker
 # pool). Each run is a subprocess that loads the models (~1GB), so keep it modest; raise on a bigger box.
-MAX_CONCURRENT = int(os.environ.get("BRAIN_AUTO_MAX_CONCURRENT", "2"))
+MAX_CONCURRENT = int(os.environ.get("BRAIN_AUTO_MAX_CONCURRENT", "1"))
 
 _started = False
 _start_lock = threading.Lock()
@@ -120,6 +120,32 @@ def _run_in_flight(kg_db):
     return _marker_running(kg_db, "brain_auto_status") or _marker_running(kg_db, "brain_status")
 
 
+def _bootstrap_complete(kg_db):
+    """Whether this workspace has a trustworthy full-graph baseline.
+
+    Initial onboarding intentionally remains: Sync snapshot → user reviews scope →
+    Run AI Brain (full build).  Automatically running an append-only worker before
+    that would leave the topic hierarchy in its online-only state.  Older completed
+    full-run receipts are recognized from their final topic stage, so enabling the
+    automation does not require users to rebuild an existing workspace.
+    """
+    rows = _q(kg_db, "SELECT state FROM brain_status WHERE id='current'")
+    if not rows:
+        return False
+    try:
+        state = json.loads(rows[0].get("state") or "{}")
+    except Exception:
+        return False
+    if state.get("running") or state.get("error"):
+        return False
+    if state.get("mode") == "full" and state.get("initialized") is True:
+        return True
+    # Backward-compatible completed full-run receipt from before the explicit
+    # initialized flag was introduced.
+    stages = {s.get("id"): s.get("status") for s in (state.get("stages") or []) if isinstance(s, dict)}
+    return stages.get("reset") == "done" and stages.get("4_topics") == "done"
+
+
 def _open_log():
     """Append-open BRAIN_LOG with restrictive perms (0600) and refusing to follow a symlink
     (O_NOFOLLOW) — defeats the classic shared-/tmp symlink-redirect + log-harvest attack. Ensures
@@ -154,6 +180,8 @@ def trigger(kg_db, force=False):
         return False
     if not kg_db:
         kg_db = _KG_DEFAULT
+    if not force and not _bootstrap_complete(kg_db):
+        return False
     now = _now_epoch()
     with _spawn_lock:
         last = _last_spawn.get(kg_db, 0)

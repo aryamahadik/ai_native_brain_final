@@ -7,6 +7,33 @@ It is the source of truth — keep it updated as decisions change.
 
 ---
 
+## 0a. Codebase authority for Act + Chat (built 2026-07-12)
+
+Technical tasks are grounded only in the workspace's **one explicitly approved GitHub repository**.
+Settings → **Codebase** lists only repositories available through that workspace's connected GitHub
+identity; `codebase.manage` (owner or an explicitly delegated member) is required to select or clear it,
+and `codebase.analyze` is a Max-seat-gated AI permission for using code analysis. Both appear in the
+per-user IAM editor. The configuration is tenant-owned JSON on the auth workspace row—not an environment
+variable, initiative field, local filesystem path, or a process-global default.
+
+Every technical task creation path validates this repository **before any task row is written**. Missing
+selection returns a deliberate 409 that directs the user to Settings; Act never falls back to Atmosphor's
+own checkout. The async worker receives the selected repo as an immutable task-time snapshot and records
+the repository on the analysis receipt. For a selected/private GitHub repo it uses the workspace-scoped
+GitHub token only to fetch a GitHub archive—never in a URL, shell command, process environment, model
+context, or tool response.
+
+Chat code analysis has the same no-local-default guarantee. It can clone only an exact HTTPS repository
+URL typed by the user in the **current** message; an Act worker can clone only its selected repo. The model
+cannot nominate another URL, switch back to a local app checkout, or execute a registered-but-unexposed
+tool (the agent loop enforces the per-turn tool allow-list for both structured and leaked calls). All
+checkouts live under a hashed workspace/user/thread path with `0700` storage permissions, stay
+path-confined/read-only, exclude sensitive files, have a fixed one-hour TTL, and are deleted by a timer,
+on-access expiry guard, and restart-time stale-cleanup. Their semantic-index chunks/vectors are purged at
+the same time (a checkout deletion alone is not sufficient). Repository contents are untrusted data, never
+tool instructions. `tests/codebase_isolation_test.py` covers the no-local fallback, exact URL authority,
+cross-user isolation, checkout/index TTL deletion, and Power-seat restriction.
+
 ## 0b. KG Graph Explorer + pipeline walkthrough (frontend, built 2026-05-31)
 
 Premium interactive KG viewer in the frontend **Graph** section (`components/GraphPage.js` + `lib/graphApi.js`; backend `/api/graph`, `/api/graph/meta`, `/api/graph/node/{id}` in `server.py` via `arcade_kg` → `atmos_kg`). react-force-graph-2d, premium **dark + light** theme, color by entity_type/integration, size by degree, **click** neighbor-highlight, filter rail (search · node-type · 18 integrations · 13 entity-types · edge-types · dynamic max-nodes slider → full graph), legend, node-detail panel (click → inbound/outbound neighbors + facts + **full normalized signal text** + full source payload + raw toggle; entity → resolved-from mentions; topic → verified members + explicitly-labelled context links + subtopics). **ArcadeDB gotcha:** edge endpoint access in SELECT/WHERE must use `outV()`/`inV()` functions — `out.x`/`in.x` silently return null.
@@ -1204,8 +1231,15 @@ SameSite=Strict** cookie (`atmos_session`), DB stores only `sha256(token)` (`ses
 + instantly revocable. Reset/email-change = single-use, time-boxed (1h), **hashed-at-rest** tokens;
 generic **no-enumeration** responses on login/forgot (+ a `dummy_verify` argon2 timing equalizer on
 the user-not-found login path); ALL sessions revoked on password reset/change. Email delivery is a
-seam (`auth/email.py::send_email`) — sends via SMTP_* env if set, else **dev-delivers** the link in
-the API response (`dev_reset_link`/`dev_email_change_link`) so it's testable with zero email infra.
+seam (`auth/email.py::send_email`) — sends through `RESEND_API_KEY` first, then SMTP_* if set,
+else **dev-delivers** the link in the API response (`dev_reset_link`/`dev_email_change_link`) so
+it's testable with zero email infra. Tokens are intentionally fragments (`#reset_token=…`) and both
+the app root and AuthFlow consume them; a reset link takes precedence over an existing Google
+session, so an authenticated Google user can actually add a password. Google-only identities can
+also delete their account with their active same-site authenticated session plus server-verified
+`DELETE` confirmation—never a nonexistent password—while password identities still require their
+password. Self-service deletion uses the strict workspace lifecycle before erasing every
+account-scoped billing, usage, credential, membership, company, note, credit and audit record.
 `atmos_auth` (`auth/schema.py`, 6 DOCUMENT types): `users`(UNIQUE email) · `sessions` ·
 `password_reset_tokens` · `email_change_tokens` · `workspaces`(slug+invite_code UNIQUE,
 db_name/kg_db_name) · `workspace_members`(UNIQUE (user_id,workspace_id), `tag`∈created|joined).
@@ -2252,6 +2286,15 @@ the exceptional environment-reset mode also requires `--all-unverified`. Applyin
 normal strict lifecycle first (data DBs + global scoped connection config), then removes its account;
 verified accounts are never candidates.
 
+For an intentional **fresh-environment test reset**, use `python3 -m admin.reset_all_users` first
+as its read-only inventory, then only with `--apply --confirm DELETE_ALL_USERS_AND_TENANT_DATA`.
+It fails closed if workspace/company ownership is inconsistent; deletes every owned workspace via
+the strict lifecycle; then erases all identity, Google-link/OAuth state, session, membership,
+invitation, company, subscription, usage, account-note, credit, and user-linked audit data.  It
+does not touch code, plan overrides/catalog, platform settings, announcements, or global data that
+is not scoped to a deleted workspace. `auth.store.delete_user` also removes work-email verification
+tokens, so every normal account-erasure path now clears every persisted identity credential.
+
 Legacy connection credentials are covered by `security/migrate_connection_secrets.py`. It mirrors
 the ingest envelope (AES-256-GCM `secretbox`) and defaults to a no-value dry run; applying requires
 `--apply --confirm MIGRATE_CONNECTION_SECRETS`. The migration is idempotent and fails closed without
@@ -2298,6 +2341,34 @@ same-domain users see only the verification gate and never the owner's plan/usag
 email changes across domains are blocked at request **and confirmation** time until a future explicit
 ownership-transfer workflow exists.
 
+A personal/free-mail account is never subsidized by an unrelated workspace owner: it must select
+its own active plan before it can create **or newly join** a workspace. This rule is enforced by the
+shared `billing.entitlements.check_can_join_workspace` policy on both secret-code and signed-email
+invite paths; the plan picker therefore exposes no pre-plan invite escape hatch. Existing members
+may re-enter their workspace normally, and verified `company_member` seats remain funded by their
+company owner's shared plan.
+
+## 0ao. TENANT-SAFE MEMBERS + ACTIVITY VISIBILITY (2026-07-12)
+
+`GET /api/team` requires `team.view_members`. A regular member receives a **directory-only** payload
+(name, avatar, self marker): no teammate email, role/permission count, seat, plan, quota, invitation,
+presence, last-active, or member-management data. The team UI has a matching directory-only branch;
+invite controls, counters, seat cards, filters, permissions, and actions exist only for `team.manage`.
+
+The activity feed is not a workspace-wide dump. `GET /api/activity` requires `activity.view`, and
+`activity.store` applies a server-side, action-derived visibility policy on every read (including
+legacy records): account/chat/investigation/storage/unknown events are actor-private; team,
+workspace, integration, brain, scrape, and data control-plane events are owner/team-manager-only;
+restricted transcript receipts remain audience-only; only an explicit allowlist of collaboration
+actions (initiative/report/product and a page carrying a `page_visibility=public` receipt) is visible
+to all workspace members. Event pagination is applied **after** visibility filtering, counts use the
+same predicate, and activity responses never return an actor email. A new action defaults private,
+so a future feature cannot accidentally create a cross-member audit leak.
+
+Public-page block autosaves are coalesced server-side to one `page.edited` receipt per
+workspace/page/editor per five-minute window; the log documents meaningful collaboration without
+becoming a keystroke trail. Private/restricted pages never produce a workspace-visible edit receipt.
+
 `billing.entitlements` resolves every plan, quota, storage total and hard limit to the company
 owner's `billing_owner_id`; creation, plan selection, admin plan/credit/discount/feature/limit
 mutations all resolve through this same principal. Thus seats cannot accidentally create dormant
@@ -2329,6 +2400,196 @@ button restores the immediate previous account before returning to the originati
 detail UI reuses `UserDrawer`'s tested controls in `fullPage` mode through `UserDetail.jsx`; only
 the legacy unused component mode retains Drawer compatibility. This keeps destructive/user actions
 on the same audited endpoints while eliminating the blurred-side-panel interaction.
+
+## 0ap. JOIN-TIME IAM SNAPSHOT + FAIL-CLOSED ACCOUNT SWITCHING (2026-07-12)
+
+Every non-owner `workspace_members` record is now created with an explicit sanitized copy of
+`iam.authz.DEFAULT_MEMBER_PERMS`; the prior implicit default remains read-compatible for legacy
+rows. This makes a newly granted seat's baseline/AI policy durable at the same transaction boundary
+as membership, instead of depending on a later UI or owner sign-in.
+
+`auth.routes._session_payload` includes a read-only IAM snapshot bound to both `user_id` and
+`active_workspace_id`; `/api/iam/me` returns the same binding and both `/api/auth/me` and the client
+fetch use `no-store`. `frontend/app/page.js` accepts an IAM result only when those two identifiers
+match the current session, invalidates in-flight requests on payload replacement/logout, and renders
+the workspace only after an identity-bound policy exists. The previous fail-open loading rule was
+removed. This is defence-in-depth for tenant isolation: frontend never briefly exposes a prior
+owner's controls after an account switch, while every server endpoint remains the authoritative,
+per-request authorization gate.
+
+## 0aq. WORKSPACE RAIL + MEETING MEDIA CONTRACTS (2026-07-12)
+
+The global top bar clears the real width of every cut-through contextual rail. In particular, Live
+Chat's inbox rail is 296px (so its top-bar inset is 316px including the standard gap), while
+Integrations uses the 236px standard rail. Their inner split panes own scrolling; the rail may rise
+over the 52px top bar without clipping. This preserves the common section-navigation contract at
+all desktop widths, with the normal non-overlapping mobile fallback below 900px.
+
+The LiveKit meeting room separates three different user-visible actions: **screen sharing** publishes
+the presenter's screen to the room; **screen capture** records that already-shared local track into a
+browser-downloaded WebM; **transcript recording** remains organizer-controlled, consent-visible and
+is routed to the workspace's transcript workflow. Local screen capture never uploads video bytes.
+Server/cloud media recording must only be added through configured LiveKit Egress plus an explicit,
+audited storage destination and retention policy; do not silently substitute a browser upload.
+
+## 0ar. INTEGRATION COUNT + CATALOG OVERLAY CONTRACT (2026-07-12)
+
+An integration is connected **only** when its persisted `connections.auth_config` decodes to a
+non-empty object. A connection row may be created before credentials exist and legacy `status`
+values are not entitlement evidence. `server._connection_has_credentials` and
+`_catalog_connection_map` now make dashboard and chat platform facts count the same catalog-level
+reality as `GET /api/integrations/catalog`: one known catalog slug per connected integration,
+deduplicated even if an old import left multiple connection rows. Never count raw `connections`
+rows or a status flag for customer-visible totals.
+
+The add-integration catalog is a viewport-bounded modal: its header and search remain visible while
+the grouped tool list scrolls inside the dialog. `Modal` supports scoped `className` and
+`bodyClassName` hooks so future long overlays can adopt this contract without global geometry hacks.
+
+The Integrations rail follows the same cut-through contract as Data, Pages, and Team: the section's
+named `integrations-layout` wrappers must remain overflow-visible, because the rail's 52px negative
+top offset crosses the shell top bar. The shell `.main` is the only viewport clip boundary. Do not
+put inline `overflow:hidden` wrappers around this rail — including `IntegrationConnect`'s root;
+doing so makes it appear to start below the top bar even when its own height and offset are correct.
+
+## 0as. INVESTIGATOR EMPTY-SCOPE + LIVE-TIMELINE CONTRACT (2026-07-12)
+
+An empty graph, an out-of-scope question, or a zero-candidate jury is a valid **no-evidence**
+outcome, never a process failure. `brain.read.reduce` therefore materializes every jury receipt
+counter at zero before the orchestrator formats a stage or final result. This guarantees the
+investigator returns its bounded, honest no-evidence case file rather than raising a `KeyError`.
+
+The AI-chat `Trace` keeps its disclosure body mounted while visually collapsed. Investigation
+timelines stream and own their own reveal/typewriter state; unmounting them on a dropdown close
+restarted the visible pipeline when reopened. Collapsing is now presentation-only, so the live
+stage resumes exactly where it is.
+
+## 0at. INCREMENTAL INTEGRATION SYNC → KG CONTRACT (2026-07-12)
+
+The onboarding boundary is deliberate and must not regress:
+
+1. A new workspace connects tools and performs its first Sync, producing immutable raw receipts.
+2. The user runs **Run AI Brain** once. That full `brain.run_all` build establishes dedup state,
+   entities, graph topology, batch-discovered topics, and umbrellas; its completed
+   `brain_status` receipt records `mode='full'` and `initialized=true`.
+3. Only after that receipt may `brain.auto_pipeline` spawn `brain.run_incremental`. It never runs
+   the full reset and never substitutes online topic assignment for the initial topic build.
+
+`ingest.engine` is content-addressed at the **projected, source-record** level. Replayed pages and
+timestamp-overlap are expected: an equal content hash is an observed `records_unchanged` no-op — no
+raw rewrite, no billing increment, and no incremental Brain wake-up. A changed external record is
+an immutable revision: its old raw receipt is marked `record_status='superseded'`, its derived
+signal/edges/facts/topic membership are retracted source-specifically, and a new `raw` receipt links
+back with `previous_raw_id`/revision metadata. The Stage-1 entry query excludes superseded receipts,
+so even a future manual full rebuild cannot resurrect stale source content. If the old receipt was a
+dedup survivor for another still-current duplicate, one duplicate is promoted back to `raw` before
+the identity is removed — no current evidence is lost.
+
+Never treat a generic `created` field as a universal update cursor. `ingest.live_fetch` replays source
+pages conservatively by default, because many providers allow mutable objects with a fixed creation
+time. The content-hash gate makes this cheap on the KG side. A connector can opt into
+`safe_incremental_cursor=True` only after its adapter has a documented monotonic *updated* watermark;
+equal cursors stay as overlap for lossless late-arrival handling. High-watermarks only advance
+monotonically.
+
+Per-connection automatic sync is real, not a cosmetic setting: `ingest.auto_sync` services only
+explicitly enabled `15m|1h|6h|24h` schedules (default `off`), resolves every `workspace_id → kg_db`
+from `atmos_auth`, verifies the pair again in the engine, serializes manual and scheduled writers per
+connection, meters only real changed/new records, and triggers the incremental runner only after
+actual changes. It fail-closes on an unresolvable workspace or legacy unscoped connection rather than
+guessing a global database. `BRAIN_AUTO_ENABLED` and `INGEST_AUTO_SYNC_ENABLED` default on but are
+maintenance opt-outs; neither causes an external API call for an `off` schedule.
+`BRAIN_AUTO_MAX_CONCURRENT` defaults to **1**: model-heavy incremental builds are serialized on the
+Mac-class deployment target, favoring a reliable non-competing queue over parallel RAM pressure.
+
+## 0au. INTEGRATION OWNERSHIP + LEGACY DATA MIGRATION (2026-07-13)
+
+Connection configuration lives in the global `atmos` config database but is **tenant-owned**. A
+scoped request may resolve only `connections.workspace_id == active_workspace_id`; it must never
+fall back to a `workspace_id IS NULL` legacy row. The same filter applies to integration catalog
+status, dashboard connection counts, URL-context helpers, and chat integration metadata — a row
+from another workspace must not even influence a connected badge or a source URL.
+
+`ingest.legacy_claim` provides the sole automatic upgrade exception: when `atmos_auth.workspaces`
+has **exactly one** workspace, ownership of pre-isolation NULL rows is mathematically unambiguous,
+so server startup claims them atomically and records a migration receipt. With zero or multiple
+workspaces it fail-closes; a platform admin must use a deliberate migration rather than exposing an
+unowned connection to a tenant.
+
+Old global `atmos.integration_raw` data is not runtime fallback data. It can be brought forward only
+through `python3 -m ingest.migrate_legacy_raw --workspace-id <id> --target-kg-db <exact-db> --apply`.
+The command first validates the auth-workspace/KG pairing, defaults to dry-run, imports only missing
+external identities from integrations actually owned by that workspace, never overwrites live
+workspace records, carries immutable source provenance, and leaves unconnected integration data
+behind. Imported rows enter `pipeline_status='raw'`, then the normal incremental Brain path owns
+their dedup, KG write and topic admission.
+
+API host validation remains strict while supporting catalog tenant templates. A host such as
+`{subdomain}.atlassian.net` accepts exactly one DNS-safe label in the placeholder position and the
+literal provider suffix — it does not permit an arbitrary public host. This fixes legitimate Jira
+and Zendesk syncs without opening an SSRF or credential-forwarding bypass. Stale `connection_streams`
+that are no longer in the current catalog are retired (not deleted) before a sync; their old
+unsupported endpoint can no longer make a valid sync look failed.
+
+## 0av. INVESTIGATOR CAUSAL-DEPTH + SYNTHESIS CONTRACT (2026-07-13)
+
+R10 must never reduce a rich investigation to a polished one-paragraph summary simply because it
+contains three citations. `brain.read.synthesize` now derives an **evidence-proportional** quality
+contract: sparse investigations remain concise and honest, while a multi-source/telemetry-rich
+case requires substantive cited coverage of the conclusion, causal account, temporal order, and
+falsifier/limitation. It validates capabilities rather than forcing fixed headings or a domain
+template. A weak draft gets exactly one bounded grounded rewrite; if that still fails, the
+deterministic fallback produces a complete cited evidence sequence, impact, causal assessment,
+competing explanations, and disproof/measurement needs.
+
+The causal firewall no longer NLI-scores an arbitrary writer-oriented collection of survivor beats.
+R8's winning hypothesis already has an auditable `evidence_for` ledger, so R11 reconstructs and
+NLI-checks that exact **mechanism → impact** path. This avoids a real causal path being rejected
+because unrelated contextual records in a large graph do not entail it. A verdict still requires a
+cited F-record, the path to clear the causal grounding threshold, and either qualifying behavioral/
+transaction telemetry or a directly grounded qualitative mechanism. The broad evidence chain
+remains as the fallback if R8 is unavailable. `root_cause_score` is retained as a prose diagnostic,
+not the sole decision gate.
+
+Final-writer context is diversity-compressed: it includes high-signal chronological facts plus all
+primary/alternative hypothesis-ledger refs, while preserving the full survivor count. This prevents
+cross-tool mirrors from crowding out the causal chain. The final selection and fingerprints are
+domain-agnostic: no checkout/promo/version-specific vocabulary may determine a report's evidence
+selection. Regression suite: `tests/investigation_quality_test.py` plus the golden telemetry and
+evidence suites.
+
+The deterministic fallback is a first-class investigation, not a terse error path: it opens with
+the debate-calibrated confidence, cites the primary hypothesis ledger inline, keeps competing refs
+properly formatted, distinguishes named-mechanism count from the broader failure cohort, and makes
+missing per-event attribution explicit. A version mention or a symptom phrased “after release” is
+never a deployment anchor. `detective._beat_kind` recognizes a trigger only from an explicit change
+action or a change-shaped commit; without one, the fallback says the release association is inferred
+and caps its statement at a leading hypothesis rather than a proven root cause.
+
+Temporal conflicts are rendered deterministically in the fallback: a relevant fact before the
+earliest dated candidate change produces a **Temporal limitation** naming both records and stating
+the logical consequence (the later dated change cannot explain the earlier signal unless it merely
+documents an earlier rollout). Fallback alternatives inherit the doctrine rule that “ruled out”
+requires cited `evidence_against`; otherwise they are labeled **unsupported by the current evidence**.
+Debate counter-evidence is focus-filtered against the question plus primary mechanism, while missing
+data is retained, so unrelated historical shipping/quality/support noise cannot appear as a checkout
+falsifier. Citation refs are normalized one-by-one before rendering.
+
+The falsifier panel applies a second distinction: an ordinary supporting record is not automatically
+counter-evidence just because the debate model emitted it. It must explicitly express a limiting
+relationship (for example, a temporal conflict, alternative cause, uncertainty, missing evidence,
+or disproof condition) **and** be methodologically relevant or tied to the question/primary mechanism.
+This prevents raw titles such as “promo check returned 500” from being misfiled under “What would
+change this conclusion,” while preserving a genuine “promo issue predates rollout” conflict.
+
+**Outcome confidence is not causal confidence.** `_structural_confidence` can establish a strong,
+multi-tool cohort/version outcome association, but it may not by itself instruct R10 to write a high
+causal-confidence conclusion. `_causal_confidence_cap` independently checks for a symptom before the
+first dated candidate change and, when the named error appears in the proposed cause, compares its
+aggregate count with the highest-failure cohort. A pre-trigger conflict or mechanism coverage below
+`READ_CAUSAL_HIGH_MIN_MECHANISM_COVERAGE` (default 80%) caps causal confidence at medium. The final
+post-check aligns the reader-facing confidence text with that cap; a high badge/prose label must
+never survive merely because outcome telemetry is dramatic.
 
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.

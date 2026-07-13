@@ -49,6 +49,12 @@ export async function draftTasks(iid) {
   return call(`/api/act/${encodeURIComponent(iid)}/draft-tasks`, { method: 'POST' });
 }
 
+// Whether a technical task can be created safely. The server enforces this again on create; the wizard
+// calls it first so it can direct the user to Settings instead of creating a task that cannot be grounded.
+export async function codebaseReadiness() {
+  return call('/api/codebases/act');
+}
+
 export async function listTasks(iid) {
   return call(`/api/act/${encodeURIComponent(iid)}/tasks`);
 }
@@ -206,7 +212,7 @@ export async function mirrorEvent(tid) {
 }
 
 export default {
-  getCockpit, startAct, setActMeta, launchAct, draftTasks, listTasks, createTasks, updateTask, deleteTask,
+  getCockpit, startAct, setActMeta, launchAct, draftTasks, codebaseReadiness, listTasks, createTasks, updateTask, deleteTask,
   setBlockedBy, transitionTask, verifyTask, sentryCheck, fileBug, listComments, addComment, rankPeople, earliestStart,
   listRepos, createBranch, refreshGithub, linkBranch, mergeBranch,
   schedule, getGantt, getTriage, getMyTasks, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,

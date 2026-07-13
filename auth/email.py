@@ -1,17 +1,21 @@
 """Outbound email seam — the one function to swap when wiring a real sender.
 
-There is no SMTP/ESP configured in this project. `send_email()` therefore:
+`send_email()` supports three delivery modes:
+  • sends for real with Resend when RESEND_API_KEY is set, else
   • sends for real if SMTP_* env is set (stdlib smtplib — no new deps), else
   • dev-delivers: logs the message and returns delivered=False so the API can surface the
     link directly (clearly marked dev-only). This keeps the production-grade reset flow
     (single-use, hashed, time-boxed tokens; generic responses) fully testable with zero infra.
 
-To go live: set SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / AUTH_EMAIL_FROM (or drop a
-Resend/SendGrid call in `_send_smtp`).
+To go live: set RESEND_API_KEY + a verified AUTH_EMAIL_FROM, or SMTP_HOST / SMTP_PORT /
+SMTP_USER / SMTP_PASSWORD / AUTH_EMAIL_FROM.  The sender is intentionally pluggable so a later
+Firebase/ESP migration only replaces this one seam.
 """
 import os
 import smtplib
 from email.message import EmailMessage
+
+import httpx
 
 FROM_ADDR = os.environ.get("AUTH_EMAIL_FROM", "no-reply@atmos.local")
 APP_URL = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
@@ -19,6 +23,24 @@ APP_URL = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
 
 def _smtp_configured():
     return bool(os.environ.get("SMTP_HOST"))
+
+
+def _resend_configured():
+    return bool(os.environ.get("RESEND_API_KEY"))
+
+
+def email_delivery_configured():
+    """True only when this process has a real outbound delivery transport."""
+    return _resend_configured() or _smtp_configured()
+
+
+def delivery_mode():
+    """The active transport, exposed only to authenticated/local UX—not public forgot responses."""
+    if _resend_configured():
+        return "resend"
+    if _smtp_configured():
+        return "smtp"
+    return "development"
 
 
 def _is_production():
@@ -32,13 +54,15 @@ def _is_production():
 
 def dev_links_enabled():
     """Whether the raw reset/confirm link may be surfaced in the API response. Allowed ONLY in
-    non-production with no mailer configured — so a prod build can never hand an attacker a token."""
+    non-production — so a prod build can never hand an attacker a token.  In development this is
+    also the safe fallback when configured SMTP/Resend delivery fails, instead of trapping a local
+    tester behind an inbox they cannot receive from."""
     if _is_production():
-        if not _smtp_configured():
-            print("[auth.email] WARNING: production but no SMTP configured — reset/confirm "
-                  "emails cannot be delivered and dev links are DISABLED. Configure SMTP_*.")
+        if not email_delivery_configured():
+            print("[auth.email] WARNING: production but no mail transport configured — reset/confirm "
+                  "emails cannot be delivered and dev links are DISABLED. Configure RESEND_API_KEY or SMTP_*.")
         return False
-    return not _smtp_configured()
+    return True
 
 
 def _send_smtp(to_addr, subject, body):
@@ -58,26 +82,48 @@ def _send_smtp(to_addr, subject, body):
         s.send_message(msg)
 
 
+def _send_resend(to_addr, subject, body):
+    """Send a plaintext transactional email through Resend's HTTPS API.
+
+    We deliberately use a tiny direct request rather than binding account recovery to a provider SDK.
+    The API key stays only in the server environment; response bodies are never logged because a
+    provider may reflect delivery metadata that is not useful to a client.
+    """
+    response = httpx.post(
+        "https://api.resend.com/emails",
+        headers={"Authorization": f"Bearer {os.environ['RESEND_API_KEY']}", "Content-Type": "application/json"},
+        json={"from": FROM_ADDR, "to": [to_addr], "subject": subject, "text": body},
+        timeout=20,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"Resend returned HTTP {response.status_code}")
+
+
 def send_email(to_addr, subject, body):
     """Return (delivered, dev_body). delivered=False → caller may surface dev_body."""
-    if _smtp_configured():
+    if _resend_configured() or _smtp_configured():
         try:
-            _send_smtp(to_addr, subject, body)
+            if _resend_configured():
+                _send_resend(to_addr, subject, body)
+            else:
+                _send_smtp(to_addr, subject, body)
             return True, None
         except Exception as e:
-            print(f"[auth.email] SMTP send failed: {e}")
+            # A delivery exception must not disclose recipient/token/message content in logs.
+            print(f"[auth.email] {delivery_mode()} send failed: {type(e).__name__}")
             return False, body
     # dev fallback — no mailer configured. NEVER log the body: it carries a single-use
     # account-takeover token (reset/invite/email-change link). The token-bearing dev_body is
     # returned to the caller and surfaced ONLY via dev_links_enabled() in non-production.
     if _is_production():
-        # Production with no SMTP: the email cannot be delivered. Log a token-free, PII-free
+        # Production with no mail transport: the email cannot be delivered. Log a token-free, PII-free
         # marker only — never the recipient, the link, or the body.
-        print(f"[auth.email] no SMTP configured — email NOT delivered (subject={subject!r}).")
+        print(f"[auth.email] no mail transport configured — email NOT delivered (subject={subject!r}).")
     else:
-        # Dev: token-free line only (no body/link); the link is available via the API response.
-        print(f"[auth.email] (dev, no SMTP) to={to_addr} subject={subject!r} "
-              "(body withheld; dev link via API response)")
+        # Dev: token-free, recipient-free line only (no body/link); the authenticated/local UI
+        # receives the single-use link directly.
+        print(f"[auth.email] development delivery unavailable (subject={subject!r}; "
+              "body withheld; dev link via API response)")
     return False, body
 
 

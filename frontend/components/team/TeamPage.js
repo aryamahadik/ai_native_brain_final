@@ -181,6 +181,40 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   if (!data) return null;
 
   const members = data.members || [];
+  const directoryOnly = !!data.directory_only;
+  if (directoryOnly) {
+    const directory = (
+      <div className="block">
+        <div className="block__head"><span className="eyebrow">Members</span></div>
+        {members.length === 0 ? (
+          <div className="tm-empty">No members found.</div>
+        ) : (
+          <MergedList>
+            {members.map((m) => (
+              <div className="row gap3" key={m.user_id} style={{ padding: '12px 14px', alignItems: 'center' }}>
+                <UserAvatar user={{ id: m.user_id, name: m.name, avatar: m.avatar }} size={34} rounded={false} avatarStyle={{ borderRadius: '50%' }} />
+                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{m.name || 'Member'}</span>
+                {m.is_me && <Chip mono accent>You</Chip>}
+              </div>
+            ))}
+          </MergedList>
+        )}
+      </div>
+    );
+    return embedded ? (
+      <div className={pageCls}>{error ? <div className="card card--danger card--pad" style={{ marginBottom: 16, fontSize: 'var(--t-sm)' }}>{error}</div> : null}{directory}</div>
+    ) : (
+      <div className={pageCls}>
+        <div className="view__pad view__pad--wide">
+          <div className="tm-head">
+            <div><div className="tm-head__eyebrow">WORKSPACE</div><h1 className="tm-head__title">Members</h1></div>
+          </div>
+          {error ? <div className="card card--danger card--pad" style={{ marginBottom: 16, fontSize: 'var(--t-sm)' }}>{error}</div> : null}
+          {directory}
+        </div>
+      </div>
+    );
+  }
   const memberCount = members.length;
   const pendingInvites = (data.invitations || []);
   const pendingCount = pendingInvites.length;
@@ -687,4 +721,3 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
     </div>
   );
 }
-

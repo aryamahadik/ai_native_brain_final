@@ -138,10 +138,10 @@ def format_telemetry_samples(event_scan, limit=None):
         actor = r.get("actor") or "?"
         ver = r.get("version") or "?"
         err = r.get("error") or r.get("name") or "event"
-        promo = f" promo={r['promo']}" if r.get("promo") else ""
+        marker = f" marker={r['promo']}" if r.get("promo") else ""
         lines.append(
             f"  @{t} [{r.get('integration')}/{r.get('stream')}] actor={actor} "
-            f"version={ver}{promo} — {err[:100]}"
+            f"version={ver}{marker} — {err[:100]}"
         )
     return lines
 
@@ -180,6 +180,26 @@ def build_dossier(kg, query, pack, bound, r8, debate_out, agent_out=None, stage_
     """One comprehensive, chronologically ordered case file for R10 synthesis."""
     from . import digest as digest_mod
 
+    # The jury may retain many legitimate cross-tool echoes of one incident. Giving all of them to
+    # the writer makes it attend to repetition rather than the causal path. Preserve the full count
+    # in the dossier, but select a diverse core and every hypothesis-ledger reference so the writer
+    # always sees both the strongest chain and its falsifiers.
+    facts_by_ref = {f.get("ref"): f for f in (pack.get("facts") or []) if f.get("ref")}
+    selected_refs = []
+    for f in _pick_key_beats(_ordered_fact_beats(pack), query,
+                             max_beats=config.SYNTH_DOSSIER_MAX_FACTS):
+        if f.get("ref"):
+            selected_refs.append(f["ref"])
+    for hypothesis in (r8.get("hypotheses") or []):
+        selected_refs.extend(hypothesis.get("evidence_for") or [])
+        selected_refs.extend(hypothesis.get("evidence_against") or [])
+    selected, seen = [], set()
+    for ref in selected_refs:
+        if ref in facts_by_ref and ref not in seen:
+            selected.append(facts_by_ref[ref])
+            seen.add(ref)
+    selected.sort(key=lambda f: (f.get("time") or "9999", f.get("ref") or ""))
+
     parts = [
         f"QUESTION: {query}",
         "",
@@ -192,8 +212,9 @@ def build_dossier(kg, query, pack, bound, r8, debate_out, agent_out=None, stage_
         "═══ BOUND SUBGRAPH EDGES (grounded links inside the evidence tree) ═══",
         "\n".join(pack.get("bound_edge_lines") or []) or "  (none)",
         "",
-        "═══ ALL GROUNDED FACTS (F# — every survivor the jury kept) ═══",
-        "\n".join(_fmt_fact(f) for f in pack.get("facts") or []),
+        ("═══ SELECTED GROUNDED FACTS (F# — diverse evidence core; "
+         f"{len(pack.get('facts') or [])} retained survivors, echoes collapsed for writing) ═══"),
+        "\n".join(_fmt_fact(f) for f in selected) or "  (no selected fact rows)",
         "",
         "═══ TELEMETRY AGGREGATES (E# — cite for counts / version splits) ═══",
         "\n".join(f"{e['ref']}: {e['line']}" for e in (pack.get("event_facts") or []))
@@ -268,21 +289,30 @@ def _fact_body(f):
 def _beat_kind(f):
     src = (f.get("source") or "").lower()
     lbl = (f.get("label") or "").lower()
-    # Commits whose title is a customer symptom — not a deploy artifact.
-    if "/commits" in src and any(x in lbl for x in (
-        "customers report", "button unresponsive", "cannot complete", "discount code",
-        "promovalidation", "success rate", "abandoning cart",
-    )):
+    # A commit-shaped source can still be a copied user symptom rather than a change artifact.
+    # This stays domain-agnostic: it works for a product, warehouse, security, or billing query.
+    if "/commits" in src and re.search(
+            r"\b(?:customers?|users?|clients?)\s+(?:report|say|cannot|can.t)|"
+            r"\b(?:unresponsive|abandon(?:ed|ing)?|not working|fails? to)\b", lbl):
         return "confirm"
     if "pull_request" in src or "merge_request" in src:
         return "pr"
-    if "commit" in src or "deploy" in lbl or "release" in lbl or "v2." in lbl:
+    # A version mention or an "after release" symptom is NOT a release artifact. Treat a record as
+    # a trigger only when it records an actual change action, or a change-shaped commit. This keeps
+    # the first observed symptom from being silently promoted into a causal deployment timestamp.
+    explicit_change = re.search(
+        r"\b(?:deployed|deploying|released|releasing|rolled out|rollout|shipped|reverted|"
+        r"refactored|introduced|migrated|enabled|disabled|changed|updated|patched)\b", lbl)
+    commit_change = ("/commit" in src and re.search(
+        r"\b(?:fix|refactor|add|remove|revert|bump|upgrade|change|update|patch)\b", lbl))
+    if explicit_change or commit_change:
         return "deploy"
     if "slack" in src or "teams" in src or "incident" in lbl or "multiple customers" in lbl:
         return "incident"
-    if "sentry" in src or "error" in lbl or "promovalidation" in lbl or "500" in lbl:
+    if "sentry" in src or re.search(r"\b(?:error|exception|failed|failure|timeout|5\d\d)\b", lbl):
         return "error"
-    if "success rate" in lbl or "conversion" in lbl or "fell from" in lbl or "dropped" in lbl:
+    if re.search(r"\b(?:success|conversion|completion|failure)\s+rate\b|"
+                 r"\b(?:fell|dropped|spiked)\b", lbl):
         return "metric"
     if "cart total" in lbl or "postmortem" in lbl or "wrong when" in lbl:
         return "confirm"
@@ -314,10 +344,13 @@ def _ordered_fact_beats(pack):
 
 
 _METRIC_BOILER = re.compile(
-    r"checkout success rate fell from \d+% to \d%[^.]*\.?\s*", re.I)
+    r"\b(?:[a-z][\w-]*\s+)?(?:success|conversion|completion|failure)\s+rate\s+"
+    r"(?:fell|dropped|rose|increased|decreased)\s+from\s+\d+(?:\.\d+)?%\s+to\s+"
+    r"\d+(?:\.\d+)?%[^.]*\.?\s*", re.I)
 _SHARED_BOILER = (
     re.compile(r"multiple customers report[^.]*\.?\s*", re.I),
-    re.compile(r"after the v2\.2\.1v deploy[^.]*\.?\s*", re.I),
+    re.compile(r"after (?:the )?(?:[a-z]+)?\s*(?:v?\d[\w.\-]*)?\s*"
+               r"(?:deploy|release|rollout)[^.]*\.?\s*", re.I),
     re.compile(r"the common factor is[^.]*\.?\s*", re.I),
 )
 
@@ -336,10 +369,11 @@ def _metric_key(f):
     """One metric beat per success-rate drop — not 30 copies across tools."""
     blob = f"{_fact_body(f)} {f.get('label', '')}"
     m = re.search(r"(\d+%).*?(\d+%)", blob)
-    if m and "success rate" in blob.lower():
+    if m and re.search(r"\b(?:success|conversion|completion|failure)\s+rate\b", blob, re.I):
         return f"metric:{m.group(1)}->{m.group(2)}"
-    if "conversion dropped" in blob.lower() or "success rate fell" in blob.lower():
-        return "metric:conversion_drop"
+    if re.search(r"\b(?:conversion|completion|success)\s+(?:dropped|fell)|"
+                 r"\b(?:failure|error)\s+rate\s+(?:rose|increased|spiked)", blob, re.I):
+        return "metric:rate_change"
     return None
 
 
@@ -365,6 +399,45 @@ def _query_tokens(query):
     return {t for t in re.findall(r"[a-z0-9]{4,}", (query or "").lower()) if t not in stop}
 
 
+def _citation_refs(refs):
+    """Normalize a model-provided F#/E# list into individually renderable citations."""
+    out = []
+    for raw in refs or []:
+        m = re.fullmatch(r"\s*\(?\s*([FE]\d+)\s*\)?\s*", str(raw or ""), re.I)
+        if m:
+            ref = m.group(1).upper()
+            if ref not in out:
+                out.append(ref)
+    return out
+
+
+def _relevant_counter_evidence(lines, query, root_cause):
+    """Keep falsifiers that bear on this case; never pad a causal report with background noise."""
+    focus = _query_tokens(f"{query or ''} {root_cause or ''}")
+    methodology = re.compile(
+        r"\b(?:missing|no\s+(?:dated\s+)?(?:deploy|release|log|trace)|telemetry|baseline|"
+        r"timestamp|time(?:line)?|feature[ -]?flag|config(?:uration)?|rollout|cohort|attribution)\b", re.I)
+    # A raw record title is not a falsifier. The debate must express a limiting relationship:
+    # temporal conflict, alternative explanation, uncertainty, missing evidence, or a condition
+    # that could overturn the causal claim. This keeps ordinary support records out of the
+    # “What would change this conclusion” section.
+    counter_signal = re.compile(
+        r"\b(?:but|however|although|unless|could|may|might|uncertain|cannot|can.t|not\s+"
+        r"(?:confirm|establish|explain|attribute|rule out)|predat(?:e|es|ed|ing)|before|"
+        r"separate|alternative|confound|unrelated|different\s+(?:cause|mechanism))\b", re.I)
+    kept = []
+    for line in lines or []:
+        text = str(line or "").strip()
+        if not text:
+            continue
+        tokens = set(re.findall(r"[a-z0-9]{4,}", text.lower()))
+        if counter_signal.search(text) and (methodology.search(text) or
+                                            (focus and len(tokens & focus) >= 1)):
+            if text not in kept:
+                kept.append(text)
+    return kept
+
+
 def _relevance_score(f, query_tokens):
     blob = f"{_fact_body(f)} {f.get('label', '')}".lower()
     score = sum(1 for t in query_tokens if t in blob)
@@ -374,15 +447,10 @@ def _relevance_score(f, query_tokens):
     src = (f.get("source") or "").lower()
     if "/commits" in src and kind in ("confirm", "default", "incident"):
         score -= 6
-    # drop unrelated fulfilment/stock noise on checkout-style questions
-    checkout_q = query_tokens & {"checkout", "promo", "conversion", "cart", "drop", "dropping"}
-    checkout_blob = any(t in blob for t in ("checkout", "promo", "promovalidation", "cart", "conversion"))
-    if checkout_q and not checkout_blob:
-        if any(w in blob for w in (
-            "stock", "fulfilled", "shipped", "carrier", "package", "fulfilment",
-            "shipment", "tracking", "missing from profile",
-        )):
-            score -= 12
+    # Semantic recall already determined candidacy. This final writing-stage tie-breaker is generic:
+    # a graph neighbor with no lexical query overlap must not crowd out direct evidence.
+    if query_tokens and not any(t in blob for t in query_tokens):
+        score -= min(6, max(2, len(query_tokens)))
     # prefer facts with hard numbers (success rate, %, counts)
     if any(x in blob for x in ("92%", "61%", "95.7%", "success rate", "conversion dropped")):
         score += 3
@@ -536,7 +604,7 @@ def _telemetry_prose(pack):
     parts = []
     if scan.get("failure_actor_count") and refs["actor"]:
         parts.append(
-            f"**{scan['failure_actor_count']} distinct users** hit a failed checkout event ({refs['actor']})"
+            f"**{scan['failure_actor_count']} distinct actors** had a failure-classified event ({refs['actor']})"
         )
     for v, ref in zip((scan.get("version_breakdown") or [])[:4], refs["versions"]):
         cls = v.get("classified_total", v["failure"] + v["success"])
@@ -549,27 +617,42 @@ def _telemetry_prose(pack):
         parts.append(f"**{err['message']}** appeared {err['count']} times ({ref})")
     if not parts:
         return ""
-    return ("Telemetry confirms the scope: " + "; ".join(parts[:4]) + ". "
-            "The failure is concentrated on the bad release, not the prior version.")
+    return ("Telemetry describes the measured scope: " + "; ".join(parts[:4]) + ". "
+            "Interpret cohort or version comparisons only within the exact recorded window and denominator.")
 
 
-def _opening_for_query(query, root_cause):
+def _opening_for_query(query, root_cause, confidence=None):
     q = (query or "this issue").strip().rstrip("?")
     rc = (root_cause or "").strip().rstrip(".")
     if rc.lower().startswith("the "):
         rc = rc[4:]
+    confidence = str(confidence or "medium").strip().lower()
+    if confidence not in ("high", "medium", "low"):
+        confidence = "medium"
     return (
-        f"**{q}?** The evidence points to one main story: {rc}. "
+        f"**{confidence.title()} confidence.** For **{q}**, the leading explanation is: {rc}. "
         f"Below is the chronological case file from your connected tools — each claim "
         f"is tied to a grounded record (F#) or measured telemetry (E#)."
     )
 
 
-def build_expanded_narrative(pack, query, root_cause):
-    """Rich prose narrative — used as LLM fallback; structured but not bullet-sparse."""
+def build_expanded_narrative(pack, query, root_cause, hypotheses=None, debate_out=None):
+    """Rich cited narrative — deterministic fallback if the final writer is unavailable/weak.
+
+    This is deliberately evidence-proportional and does not assume a software incident. It is a
+    complete reader-facing investigation rather than a one-paragraph degradation path.
+    """
     beats = _pick_key_beats(_ordered_fact_beats(pack), query)
     if not beats:
         return root_cause or "Insufficient grounded evidence."
+
+    primary = next((h for h in (hypotheses or [])
+                    if str(h.get("statement") or "").strip() == str(root_cause or "").strip()),
+                   next((h for h in (hypotheses or [])
+                         if str(h.get("assessment") or "").lower() == "likely"), None))
+    primary_refs = _citation_refs((primary or {}).get("evidence_for") or [])
+    primary_cites = " " + " ".join(f"({ref})" for ref in primary_refs[:5]) if primary_refs else ""
+    confidence = (debate_out or {}).get("confidence") or "medium"
 
     phases = {"early": [], "change": [], "break": [], "impact": []}
     for f in beats:
@@ -594,7 +677,7 @@ def build_expanded_narrative(pack, query, root_cause):
                 sents.append(f"{body} ({ref}).")
         return " ".join(sents)
 
-    parts = [_opening_for_query(query, root_cause), "", "## What happened", ""]
+    parts = [_opening_for_query(query, root_cause, confidence), "", "## Evidence sequence", ""]
     body_parts = []
     if phases["early"]:
         body_parts.append(
@@ -602,27 +685,111 @@ def build_expanded_narrative(pack, query, root_cause):
         )
     if phases["change"]:
         body_parts.append(
-            "The turning point aligns with a code change in the v2.2.1v window — "
+            "The turning point aligns with a change or trigger recorded in the evidence — "
             + prose(phases["change"], 3)
+        )
+    else:
+        body_parts.append(
+            "The selected records do not contain a direct dated change or deployment artifact. "
+            "Any build or release association below is therefore an inference from symptom and error records, "
+            "not a read timestamp for the trigger."
         )
     if phases["break"]:
         body_parts.append(
-            "Once that change was live, customer reports and error telemetry converged: "
+            "Subsequent reports and error signals converged: "
             + prose(phases["break"], 3)
         )
     if phases["impact"]:
         body_parts.append("Measured product impact followed quickly: " + prose(phases["impact"], 2))
 
-    parts.append("\n\n".join(body_parts))
+    parts.append("\n\n".join(body_parts) or
+                 "The connected records identify a relevant issue, but they do not provide a "
+                 "single timestamped sequence that can be safely joined.")
+
+    # Temporal integrity is a logical constraint: an observed symptom before the dated candidate
+    # trigger must be visible and cannot be quietly absorbed into the later causal story.
+    if phases["change"]:
+        change_times = [f.get("time") for f in phases["change"] if f.get("time")]
+        first_change = min(change_times) if change_times else None
+        pre_trigger = [f for f in beats
+                       if f.get("time") and first_change and f["time"] < first_change
+                       and f not in phases["change"]]
+        if pre_trigger:
+            first_prior = pre_trigger[0]
+            prior_time = format_readable_time(first_prior.get("time")) or first_prior.get("time")
+            change_fact = min((f for f in phases["change"] if f.get("time")),
+                              key=lambda f: f["time"], default=None)
+            change_time = format_readable_time(change_fact.get("time")) if change_fact else None
+            parts += ["", "## Temporal limitation", "",
+                      f"{prior_time} ({first_prior['ref']}) precedes the dated candidate trigger "
+                      f"{change_time or 'in the evidence'} ({change_fact['ref'] if change_fact else 'source'}). "
+                      "If that change timestamp is the actual rollout time, it cannot explain the earlier "
+                      "signal; the record may document an earlier rollout, or the prior signal may reflect "
+                      "a separate contributor."]
 
     tel = _telemetry_prose(pack)
     if tel:
         parts += ["", "## Measured impact", "", tel]
 
+    # Specific-attribution discipline: a failure cohort and a named error are different receipts.
+    # State their relationship without assuming every failure has the named mechanism.
+    scan = pack.get("event_scan") or {}
+    versions = [v for v in (scan.get("version_breakdown") or []) if isinstance(v, dict)]
+    errors = [e for e in (scan.get("top_errors") or []) if isinstance(e, dict)]
+    if versions and errors:
+        cohort = max(versions, key=lambda v: int(v.get("failure") or 0))
+        error = errors[0]
+        count, failures = int(error.get("count") or 0), int(cohort.get("failure") or 0)
+        if failures > 0:
+            refs = _telemetry_refs(scan)
+            e_ref = refs["errors"][0] if refs.get("errors") else None
+            v_ref = next((ref for v, ref in zip(versions, refs.get("versions") or []) if v is cohort), None)
+            coverage = round(100.0 * count / failures, 1) if count <= failures else None
+            if coverage is not None:
+                parts += ["", "## Mechanism coverage", "",
+                          f"The named error **{error.get('message') or 'error'}** appears {count} times, "
+                          f"versus {failures} failure-classified events in cohort **{cohort.get('version')}** "
+                          f"— at most {coverage}% direct mechanism coverage in these aggregate receipts "
+                          f"({e_ref or 'telemetry'}, {v_ref or 'telemetry'}). The remaining failures require "
+                          "per-event attribution; they must not be silently assigned to the same mechanism."]
+
     rc = (root_cause or "").strip().rstrip(".")
     if rc.lower().startswith("the "):
         rc = rc[4:]
-    parts += ["", "## Verdict", "", f"{rc}."]
+    causal_qualification = ("The selected evidence contains a dated change artifact that can serve as a "
+                            "candidate trigger." if phases["change"] else
+                            "Because no selected record is a direct dated change artifact, this remains a "
+                            "leading hypothesis rather than a proven release-level root cause.")
+    parts += ["", "## Causal assessment", "",
+              f"The leading explanation is: {rc}{primary_cites}. {causal_qualification} "
+              "It is not a claim that every related signal has the same cause."]
+
+    alternatives = [h for h in (hypotheses or [])
+                    if str(h.get("statement") or "").strip() and
+                    str(h.get("statement") or "").strip() != str(root_cause or "").strip()]
+    if alternatives:
+        parts += ["", "## Competing explanations", ""]
+        for h in alternatives[:3]:
+            refs = _citation_refs((h.get("evidence_for") or []) +
+                                  (h.get("evidence_against") or []))
+            cite = " " + " ".join(f"({ref})" for ref in refs[:4]) if refs else ""
+            raw_assessment = str(h.get("assessment") or "possible").lower()
+            # “Ruled out” requires a cited contradiction, never merely an absence of support.
+            assessment = ("unsupported by the current evidence"
+                          if raw_assessment == "ruled_out" and not h.get("evidence_against")
+                          else raw_assessment.replace("_", " "))
+            parts.append(f"- **{assessment.title()}:** {str(h.get('statement')).strip()}{cite}")
+
+    limits = []
+    if debate_out:
+        limits.extend(_relevant_counter_evidence(debate_out.get("counter_evidence") or [],
+                                                 query, root_cause))
+        missing = str(debate_out.get("missing_data") or "").strip()
+        if missing:
+            limits.append(missing)
+    if limits:
+        parts += ["", "## What would change this conclusion", ""]
+        parts.extend(f"- {line}" for line in list(dict.fromkeys(limits))[:4])
     return "\n".join(parts)
 
 

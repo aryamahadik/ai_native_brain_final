@@ -7,26 +7,35 @@ Every tool follows the EXACT `webtool/agent.py::_exec_tool` generator contract (
 events, end with `("__result__", text)`), so the existing frontend timeline renders each code step —
 "Searched code for X", "Read file Y", "Ran: <command>" — with zero per-tool frontend changes.
 
-SCOPE: the agent analyzes the codebase rooted at CODE_AGENT_ROOT (default: this project). read_file /
-list_dir / find_files are path-confined to that root (no traversal out of the tree). run_bash runs
-INSIDE the root with a timeout + output cap + a destructive-command guard (read/analysis/git is
-allowed; rm -rf / mkfs / shutdown / sudo / pipe-to-shell etc. are refused) — power for analysis, never
-a way to wreck the machine. Nothing here writes to the codebase.
+SCOPE: there is deliberately NO local-project fallback.  A user must explicitly provide a repository
+for chat analysis, or Act must supply the workspace's approved GitHub repository.  Every checkout is
+stored beneath a hashed workspace/user/thread directory, expires after one hour, and is deleted on expiry.
+This makes the code tools incapable of being prompt-injected into reading Atmosphor's own server checkout
+or another tenant's checkout.  Reads remain path-confined to that one temporary root; nothing writes to a
+codebase after it has been obtained.
 """
+import contextlib
+import contextvars
 import hashlib
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import threading
+import time
+import tempfile
+import zipfile
+from urllib.parse import urlparse
+
+import httpx
 
 from . import registry
 
 # ── configuration / knobs ───────────────────────────────────────────────────────────────────────
-# The DEFAULT codebase the agent analyzes (this project). A conversation can SWITCH to a cloned GitHub
-# repo via clone_repo — then that thread's tools operate on the clone (see _active_root below).
-_DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CODE_ROOT = os.path.abspath(os.environ.get("CODE_AGENT_ROOT", _DEFAULT_ROOT))
+# There is no default code root.  In particular, NEVER default to this application checkout: an LLM tool
+# prompt can be manipulated, but it must not gain a capability to inspect the hosting product's source.
+CODE_ROOT = ""
 BASH_ENABLED = os.environ.get("CODE_AGENT_BASH", "0") == "1"            # run_bash OFF by default (SEC: raw shell is unsafe multi-tenant; set 1 to enable)
 BASH_TIMEOUT = int(os.environ.get("CODE_AGENT_BASH_TIMEOUT", "30"))      # seconds per run_bash
 OUTPUT_CAP = int(os.environ.get("CODE_AGENT_OUTPUT_CAP", "16000"))       # chars per tool result
@@ -35,42 +44,160 @@ SEARCH_DEFAULT = int(os.environ.get("CODE_AGENT_SEARCH_DEFAULT", "60"))  # defau
 PER_FILE_MAX = int(os.environ.get("CODE_AGENT_PER_FILE_MAX", "12"))      # matches shown per file (was 5 — too few)
 READ_MAX_LINES = int(os.environ.get("CODE_AGENT_READ_MAX_LINES", "600")) # max lines per read_file
 # GitHub / git repo loading (Stage 1) — clone external codebases here, sandboxed + bounded.
-REPOS_DIR = os.path.expanduser(os.environ.get("CODE_AGENT_REPOS_DIR", "~/.cache/atmos_kg/repos"))
+REPOS_DIR = os.path.expanduser(os.environ.get("CODE_AGENT_REPOS_DIR", "~/.cache/atmos_kg/user_codebases"))
 CLONE_TIMEOUT = int(os.environ.get("CODE_AGENT_CLONE_TIMEOUT", "180"))   # seconds for a git clone
 CLONE_MAX_MB = int(os.environ.get("CODE_AGENT_CLONE_MAX_MB", "400"))     # refuse a checkout bigger than this
 CLONE_DEPTH_MAX = int(os.environ.get("CODE_AGENT_CLONE_DEPTH_MAX", "500"))  # cap on a model-requested depth
 CLONE_ENABLED = os.environ.get("CODE_AGENT_CLONE", "1") == "1"
+CLONE_TTL_SEC = max(60, int(os.environ.get("CODE_AGENT_CLONE_TTL_SEC", "3600")))
 # only these hosts may be cloned (https only) — no arbitrary URLs, no file://, no ssh, no localhost
 _GIT_HOST_RX = re.compile(r"^https://(www\.)?(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|"
                           r"git\.sr\.ht|gitea\.com)/[\w.\-]+/[\w.\-]+/?", re.I)
+_GITHUB_REPO_RX = re.compile(r"^https://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.I)
 
-# ── ACTIVE CODEBASE per conversation ──────────────────────────────────────────────────────────────
-# A thread can point the code tools at a cloned repo. _ACTIVE_REPOS maps thread_id -> abs repo root;
-# unset → the local project (CODE_ROOT). The thread id comes from a bound resolver (server injects it),
-# mirroring tools_kg/tools_knowledge.
-_ACTIVE_REPOS = {}                                                       # thread_id -> abs root
-_thread_id_fn = lambda: None                                            # noqa: E731 — set by bind()
+# ── ACTIVE CODEBASE per isolated analysis scope ───────────────────────────────────────────────────
+# The old implementation mapped only ``thread_id -> root`` and fell back to the local product checkout.
+# That was not a tenant boundary: an Act worker has no chat thread (key None) and concurrent users can use
+# the same thread id.  The scope below includes workspace + user + invocation, and NO scope means NO root.
+_ACTIVE_REPOS = {}  # scope_key -> {root, expires_at, owner, url}; never a plain shared path
+_thread_id_fn = lambda: None
+_scope_fn = lambda: {}
+_scope_override = contextvars.ContextVar("codebase_analysis_scope", default=None)
+_repo_lock = threading.RLock()
 
 
-def bind(thread_id_fn):
-    """Inject the current-thread resolver so clone_repo can scope the active codebase per conversation."""
-    global _thread_id_fn
+def bind(thread_id_fn, scope_fn=None):
+    """Inject request-local identity from the server.
+
+    ``scope_fn`` returns only metadata (workspace_id, user_id, thread_id, allowed_urls); it never accepts
+    a filesystem path.  This keeps agent prompt text from changing the codebase authority.
+    """
+    global _thread_id_fn, _scope_fn
     if callable(thread_id_fn):
         _thread_id_fn = thread_id_fn
+    if callable(scope_fn):
+        _scope_fn = scope_fn
 
 
 def _tid():
+    override = _scope_override.get()
+    if isinstance(override, dict) and override.get("thread_id"):
+        return str(override["thread_id"])
     try:
         return _thread_id_fn()
     except Exception:                                                   # noqa: BLE001
         return None
 
 
+def _scope():
+    override = _scope_override.get()
+    if isinstance(override, dict):
+        return dict(override)
+    try:
+        value = _scope_fn()
+        return dict(value) if isinstance(value, dict) else {}
+    except Exception:                                                   # noqa: BLE001
+        return {}
+
+
+def _scope_key(scope=None):
+    scope = scope or _scope()
+    wid = str(scope.get("workspace_id") or "")
+    uid = str(scope.get("user_id") or "")
+    tid = str(scope.get("thread_id") or _tid() or "")
+    # Fail closed: lack of an authenticated scope never becomes a shared "None" checkout.
+    if not wid or not uid or not tid:
+        return ""
+    return hashlib.sha256((wid + "\x00" + uid + "\x00" + tid).encode()).hexdigest()
+
+
+def _cleanup_record(key, record=None):
+    with _repo_lock:
+        rec = record or _ACTIVE_REPOS.pop(key, None)
+        if record is not None:
+            _ACTIVE_REPOS.pop(key, None)
+    root = (rec or {}).get("root") if isinstance(rec, dict) else ""
+    if root:
+        _purge_code_index(root)
+        _remove_checkout(root)
+
+
+def _remove_checkout(path):
+    """Delete only a checkout object itself; never follow a planted symlink during cleanup."""
+    try:
+        if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+            os.unlink(path)
+        else:
+            shutil.rmtree(path, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _purge_code_index(root):
+    """The semantic index stores source chunks/vectors separately from the checkout.  It is part of the
+    same customer-code retention boundary and must disappear with an expired temporary repository."""
+    try:
+        from brain.code import index as _index
+        _index.forget_index(root, purge_disk=True)
+    except Exception:  # noqa: BLE001 — never leave checkout deletion blocked by a cache hiccup
+        pass
+
+
+def _expire_scope(key):
+    with _repo_lock:
+        rec = _ACTIVE_REPOS.get(key)
+    if rec and float(rec.get("expires_at") or 0) <= time.time():
+        _cleanup_record(key, rec)
+
+
+def _active_record():
+    key = _scope_key()
+    if not key:
+        return None
+    _expire_scope(key)
+    with _repo_lock:
+        rec = _ACTIVE_REPOS.get(key)
+    if not isinstance(rec, dict) or not os.path.isdir(rec.get("root") or ""):
+        return None
+    root = rec.get("root") or ""
+    scope_root = os.path.realpath(os.path.join(REPOS_DIR, key))
+    real = os.path.realpath(root)
+    # A checkout root is trusted only when it is a real (non-symlink) child of its exact hashed scope.
+    # This closes a local/artifact symlink from turning an otherwise-confined code read into host-file access.
+    if os.path.islink(root) or not real.startswith(scope_root + os.sep):
+        _cleanup_record(key, rec)
+        return None
+    return rec
+
+
 def _active_root():
-    """The codebase the current thread's tools operate on — a cloned repo if one is active, else the
-    local project."""
-    r = _ACTIVE_REPOS.get(_tid())
-    return r if (r and os.path.isdir(r)) else CODE_ROOT
+    rec = _active_record()
+    return rec.get("root") if rec else None
+
+
+def _codebase_required_message():
+    return ("No approved codebase is active. For chat analysis, include an https repository URL in your message; "
+            "for a technical Act task, choose the workspace's GitHub repository in Settings → Codebase. "
+            "Atmosphor's own server source is never available to this tool.")
+
+
+@contextlib.contextmanager
+def analysis_scope(*, workspace_id, user_id, thread_id, allowed_urls=None, github_repo=""):
+    """Temporarily bind a non-chat analysis worker to exactly one tenant/user invocation.
+
+    Act calls this around its background code agent.  The caller supplies an approved GitHub ``owner/repo``;
+    the agent still has to use ``clone_repo`` and cannot switch to a local path or another URL.
+    """
+    scope = {
+        "workspace_id": str(workspace_id or ""), "user_id": str(user_id or ""),
+        "thread_id": str(thread_id or ""), "allowed_urls": list(allowed_urls or []),
+        "github_repo": str(github_repo or ""),
+    }
+    token = _scope_override.set(scope)
+    try:
+        yield
+    finally:
+        _scope_override.reset(token)
 
 # Directories that are noise for code analysis — never searched/walked. Includes data/secret dirs
 # (.chat_backup, .cache) so the code agent can't read tenant chat backups or local caches.
@@ -367,6 +494,8 @@ def _bash_allowed(cmd):
     except ValueError:
         return False                                                   # unbalanced quotes / malformed → refuse
     root = _active_root()
+    if not root:
+        return False
     real_root = os.path.realpath(root)
     sub = []
     for tok in tokens + [";"]:                                         # sentinel flushes the final sub-command
@@ -386,6 +515,8 @@ def _resolve(rel, root=None):
     to /etc/passwd or another workspace) is resolved to its real target and then rejected — abspath would
     pass the boundary check on the symlink's own in-root path and then open() would follow it out."""
     root = root or _active_root()
+    if not root or not os.path.isdir(root):
+        return None
     real_root = os.path.realpath(root)
     rel = (rel or "").strip().lstrip("/")
     p = os.path.realpath(os.path.join(root, rel)) if rel else real_root
@@ -402,9 +533,10 @@ def _resolve(rel, root=None):
 
 def _rel(p, root=None):
     try:
-        return os.path.relpath(p, root or _active_root())
+        base = root or _active_root()
+        return os.path.relpath(p, base) if base else ""
     except Exception:                                            # noqa: BLE001
-        return p
+        return p or ""
 
 
 def _cap(text):
@@ -436,6 +568,9 @@ def _code_search(args, trace):
                                     "query": query, "path": _rel(root)}}
     if not query:
         yield ("__result__", "code_search needs a non-empty `query`.")
+        return
+    if not root:
+        yield ("__result__", _codebase_required_message())
         return
     matches = []
     rg = _rg_path()
@@ -644,6 +779,9 @@ def _find_files(args, trace):
         yield ("__result__", "Glob needs a `pattern` — a glob like `**/*.ts`, `src/**/*.js`, `*.py`, or "
                              "`Checkout*` (a bare word matches that substring anywhere).")
         return
+    if not root:
+        yield ("__result__", _codebase_required_message())
+        return
     import glob as _glob
     # SEC (F049): strip absolute + '..'/'.' path components so a glob like `../../../etc/*` can't escape the
     # active root (the result loop below ALSO realpath-confines every match, defeating ../ AND symlinks).
@@ -737,6 +875,9 @@ def _run_bash(args, trace):
     if not cmd:
         yield ("__result__", "run_bash needs a `command`.")
         return
+    if not _active_root():
+        yield ("__result__", _codebase_required_message())
+        return
     if not BASH_ENABLED:
         yield ("__result__", "The shell tool is disabled in this deployment. Use code_search / read_file / "
                              "find_files / trace_calls to inspect the code instead.")
@@ -811,6 +952,9 @@ def _trace_calls(args, trace):
         yield {"type": "step", "step": {"kind": "code_trace", "title": "Traced calls", "symbol": sym}}
         yield ("__result__", "trace_calls needs a `symbol` (a function/class/component name).")
         return
+    if not _active_root():
+        yield ("__result__", _codebase_required_message())
+        return
     from brain.code import navigate as _nav
     g = _nav.trace_calls(sym, root=_active_root())
     # RICH step (Phase 1): "1 def · 7 callers · 4 callees"
@@ -840,6 +984,9 @@ def _find_definition(args, trace):
     if not sym:
         yield ("__result__", "find_definition needs a `symbol`.")
         return
+    if not _active_root():
+        yield ("__result__", _codebase_required_message())
+        return
     from brain.code import navigate as _nav
     defs = _nav.find_definition(sym, root=_active_root())
     trace.append(("code_def", f"{sym}->{len(defs)}"))
@@ -856,6 +1003,9 @@ def _find_references(args, trace):
     if not sym:
         yield ("__result__", "find_references needs a `symbol`.")
         return
+    if not _active_root():
+        yield ("__result__", _codebase_required_message())
+        return
     from brain.code import navigate as _nav
     refs = _nav.find_references(sym, root=_active_root())
     trace.append(("code_ref", f"{sym}->{len(refs)}"))
@@ -866,7 +1016,7 @@ def _find_references(args, trace):
     yield ("__result__", _cap("\n".join(out)))
 
 
-# ── clone_repo — load a GitHub (or GitLab/…) repo and make it the active codebase (Stage 1) ────────
+# ── clone_repo — explicit user/approved repo only; into one-hour tenant storage ───────────────────
 _LANG_BY_EXT = {".py": "Python", ".js": "JavaScript", ".jsx": "JavaScript", ".ts": "TypeScript",
                 ".tsx": "TypeScript", ".go": "Go", ".rb": "Ruby", ".java": "Java", ".rs": "Rust",
                 ".c": "C", ".h": "C", ".cpp": "C++", ".cc": "C++", ".cs": "C#", ".php": "PHP",
@@ -892,6 +1042,207 @@ def _repo_meta(path):
     return n, size / (1024 * 1024), top
 
 
+def _canonical_repo_url(url):
+    """Normalize only a plain https repo URL; never turn arbitrary text into an authority."""
+    raw = (url or "").strip().rstrip("/")
+    if raw.endswith(".git"):
+        raw = raw[:-4]
+    if not _GIT_HOST_RX.match(raw + "/"):
+        return ""
+    parts = urlparse(raw)
+    if parts.scheme.lower() != "https" or parts.username or parts.password or parts.query or parts.fragment:
+        return ""
+    return f"https://{parts.hostname.lower()}{parts.path.rstrip('/')}"
+
+
+def _scope_allows_url(url):
+    """A model cannot invent a repository authority: it must exactly match a URL supplied by the user
+    this turn, or the single repository selected by the workspace for an Act worker."""
+    clean = _canonical_repo_url(url)
+    scope = _scope()
+    allowed = {_canonical_repo_url(x) for x in (scope.get("allowed_urls") or [])}
+    allowed.discard("")
+    return clean if clean and clean in allowed else ""
+
+
+def _scoped_dest(clean):
+    key = _scope_key()
+    if not key:
+        return "", ""
+    # Names never contain raw workspace/user/thread/repo identifiers.  Permissions 0700 make the temporary
+    # directory unreadable by sibling OS users even before application-level scope checks run.
+    root = os.path.join(REPOS_DIR, key)
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(root, 0o700)
+    except OSError:
+        pass
+    return key, os.path.join(root, hashlib.sha256(clean.encode()).hexdigest()[:32])
+
+
+def _disk_expiry(dest):
+    """Expiry for a checkout restored after a process restart.  Directory mtime is set only when the
+    checkout is created, never on a read, so reopening it cannot stretch the one-hour retention period."""
+    try:
+        return float(os.stat(dest).st_mtime) + CLONE_TTL_SEC
+    except OSError:
+        return 0.0
+
+
+def _set_active_checkout(key, dest, clean, expires_at=None):
+    with _repo_lock:
+        old = _ACTIVE_REPOS.get(key)
+        # Reusing the same checkout must not reset retention.  The original expiry survives until deletion.
+        prior_expiry = (old or {}).get("expires_at") if (old or {}).get("root") == dest else None
+        expires = float(expires_at or prior_expiry or _disk_expiry(dest) or (time.time() + CLONE_TTL_SEC))
+        if expires <= time.time():
+            old = None
+            _ACTIVE_REPOS.pop(key, None)
+        else:
+            _ACTIVE_REPOS[key] = {"root": dest, "expires_at": expires, "url": clean}
+    if expires <= time.time():
+        _purge_code_index(dest)
+        _remove_checkout(dest)
+        return False
+    if old and old.get("root") != dest:
+        _purge_code_index(old.get("root") or "")
+        _remove_checkout(old.get("root") or "")
+
+    # Timers are deliberately best-effort; _active_record also enforces expiry synchronously before every
+    # read.  Thus a timer delay/restart can never expose an expired checkout, and an idle checkout is still
+    # physically removed at the one-hour point in a running server.
+    timer = threading.Timer(max(1, expires - time.time() + 1), _expire_scope, args=(key,))
+    timer.daemon = True
+    timer.start()
+    return True
+
+
+def _cleanup_expired_disk_checkouts():
+    """Best-effort crash/restart cleanup.  Active records are in memory, so only stale disk directories
+    need scanning; every path is under the dedicated hashed storage root, never a repo path from a user."""
+    try:
+        if not os.path.isdir(REPOS_DIR):
+            return
+        now = time.time()
+        for scope in os.scandir(REPOS_DIR):
+            if not scope.is_dir(follow_symlinks=False):
+                continue
+            for checkout in os.scandir(scope.path):
+                if checkout.is_dir(follow_symlinks=False) and checkout.stat(follow_symlinks=False).st_mtime + CLONE_TTL_SEC <= now:
+                    _purge_code_index(checkout.path)
+                    _remove_checkout(checkout.path)
+            try:
+                if not os.listdir(scope.path):
+                    os.rmdir(scope.path)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+# Process restart must not turn an in-memory expiry timer into indefinite retention.
+_cleanup_expired_disk_checkouts()
+
+
+def _safe_extract_github_zip(archive, dest):
+    """Extract a GitHub archive without Zip Slip/symlink hazards and under the ordinary checkout cap."""
+    try:
+        zf = zipfile.ZipFile(archive)
+    except Exception as e:
+        raise RuntimeError(f"GitHub returned an invalid repository archive ({type(e).__name__})")
+    infos = [i for i in zf.infolist() if not i.is_dir()]
+    if not infos:
+        raise RuntimeError("The selected repository archive is empty")
+    # GitHub zipballs wrap all files in one generated top-level directory; remove it so every code tool sees
+    # ordinary repo-relative paths.  A malformed archive with multiple roots remains safe but preserves paths.
+    roots = {i.filename.split("/", 1)[0] for i in infos if "/" in i.filename}
+    strip = next(iter(roots)) if len(roots) == 1 else ""
+    total = 0
+    os.makedirs(dest, mode=0o700, exist_ok=True)
+    for info in infos:
+        # Reject symlinks, absolute paths and traversal before touching the filesystem.
+        mode = (info.external_attr >> 16) & 0o170000
+        if mode == 0o120000:
+            raise RuntimeError("The repository archive contains a symbolic link and was refused")
+        name = info.filename.replace("\\", "/").lstrip("/")
+        if strip and name.startswith(strip + "/"):
+            name = name[len(strip) + 1:]
+        if not name or any(piece in ("", ".", "..") for piece in name.split("/")):
+            raise RuntimeError("The repository archive contains an unsafe path and was refused")
+        total += int(info.file_size or 0)
+        if total > CLONE_MAX_MB * 1024 * 1024:
+            raise RuntimeError(f"The repository is larger than the {CLONE_MAX_MB} MB analysis cap")
+        target = os.path.realpath(os.path.join(dest, name))
+        real_dest = os.path.realpath(dest)
+        if not target.startswith(real_dest + os.sep):
+            raise RuntimeError("The repository archive contains an unsafe path and was refused")
+        os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+        with zf.open(info, "r") as src, open(target, "wb") as out:
+            shutil.copyfileobj(src, out, length=1024 * 1024)
+    return total / (1024 * 1024)
+
+
+def _github_archive_checkout(clean, dest, scope):
+    """Use the already-connected, workspace-scoped GitHub token for the approved Act repository.
+
+    The token never enters a URL, subprocess environment, command line, tool result, or checkout.  GitHub's
+    API delivers an archive; extraction is local/read-only and intentionally does not retain git credentials.
+    """
+    m = _GITHUB_REPO_RX.match(clean)
+    approved = str((scope or {}).get("github_repo") or "").strip().lower()
+    if not m or approved != f"{m.group(1)}/{m.group(2)}".lower():
+        return False
+    try:
+        from act import github_dev
+        token = github_dev._token()
+    except Exception:
+        token = ""
+    if not token:
+        raise RuntimeError("The selected repository needs the workspace GitHub connection, but no token is available")
+    api = f"https://api.github.com/repos/{m.group(1)}/{m.group(2)}/zipball"
+    headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    try:
+        # github_dev's transport pins api.github.com after net_guard validation; redirects are handled manually
+        # and accepted only for GitHub's fixed codeload host (no user-controlled egress).
+        with github_dev._pinned_client() as c:
+            first = c.get(api, headers=headers)
+        if first.status_code not in (301, 302, 303, 307, 308):
+            raise RuntimeError(f"GitHub archive request failed (HTTP {first.status_code})")
+        location = first.headers.get("location") or ""
+        parsed = urlparse(location)
+        if parsed.scheme != "https" or parsed.hostname != "codeload.github.com":
+            raise RuntimeError("GitHub returned an unexpected archive host")
+        archive_path = None
+        fd, archive_path = tempfile.mkstemp(prefix=".archive-", suffix=".zip", dir=os.path.dirname(dest))
+        try:
+            os.chmod(archive_path, 0o600)
+            with os.fdopen(fd, "wb") as archive, httpx.Client(timeout=CLONE_TIMEOUT, follow_redirects=False, trust_env=False) as c:
+                with c.stream("GET", location) as response:
+                    if response.status_code != 200:
+                        raise RuntimeError(f"GitHub archive download failed (HTTP {response.status_code})")
+                    declared = int(response.headers.get("content-length") or 0)
+                    if declared and declared > CLONE_MAX_MB * 1024 * 1024:
+                        raise RuntimeError(f"The repository is larger than the {CLONE_MAX_MB} MB analysis cap")
+                    size = 0
+                    for chunk in response.iter_bytes():
+                        size += len(chunk)
+                        if size > CLONE_MAX_MB * 1024 * 1024:
+                            raise RuntimeError(f"The repository is larger than the {CLONE_MAX_MB} MB analysis cap")
+                        archive.write(chunk)
+            _safe_extract_github_zip(archive_path, dest)
+        finally:
+            try:
+                if archive_path:
+                    os.unlink(archive_path)
+            except OSError:
+                pass
+        return True
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+
 def _clone_repo(args, trace):
     url = (args.get("url") or "").strip()
     # DEPTH (model-controlled): default shallow (1 commit, fast — enough for code analysis). The model can
@@ -913,35 +1264,48 @@ def _clone_repo(args, trace):
     if not CLONE_ENABLED:
         yield ("__result__", "Cloning external repos is disabled in this deployment.")
         return
-    if re.search(r"[^\w.\-/:]", url):                          # any shell/weird metachar → reject (defense in depth;
-        yield ("__result__", f"Refused to clone {url!r}: the URL contains unexpected characters. Give a "  # clone is list-form
-                             "plain repo URL like https://github.com/owner/name.")              # Popen, but stay strict
+    clean = _scope_allows_url(url)
+    if not clean:
+        yield ("__result__", "Refused to clone that repository. A clone must exactly match an https repository URL "
+                             "the user supplied in this message, or the workspace-approved Act repository. "
+                             "No local/server codebase can be selected.")
         return
-    if not _GIT_HOST_RX.match(url):
-        yield ("__result__", f"Refused to clone {url!r}: only https repo URLs on github.com / gitlab.com / "
-                             "bitbucket.org / codeberg.org / git.sr.ht / gitea.com are allowed (no ssh, no "
-                             "file://, no arbitrary hosts). Give a public repo URL like "
-                             "https://github.com/owner/name.")
+    key, dest = _scoped_dest(clean)
+    if not key or not dest:
+        yield ("__result__", "No authenticated workspace/user analysis scope is available, so the repository was not cloned.")
         return
-    clean = url.rstrip("/")
     clean_git = clean if clean.endswith(".git") else clean + ".git"
     name = clean.split("/")[-1].replace(".git", "")
-    dest = os.path.join(REPOS_DIR, f"{name}_{hashlib.sha1(clean.encode()).hexdigest()[:16]}")
-    tid = _tid()
-    if os.path.isdir(os.path.join(dest, ".git")):              # reuse a recent clone (same URL)
-        _ACTIVE_REPOS[tid] = dest
+    if os.path.islink(dest):
+        _remove_checkout(dest)
+    if os.path.isdir(dest) and _set_active_checkout(key, dest, clean):  # reuse only inside THIS user/workspace/thread scope
         n, mb, langs = _repo_meta(dest)
         trace.append(("code_clone", f"reuse {name}", {"root": dest}))
         yield {"type": "step", "step": {"kind": "code_clone", "title": f"Loaded {name}",
                                         "detail": f"{n} files · {langs}", "url": url}}
         yield ("__result__", f"Loaded the already-cloned **{name}** ({n} files · {langs}). This "
-                             "conversation's code tools now analyze THIS repo — use code_search / read_file / "
-                             "trace_calls / list_dir. (Say 'analyze my own app' "
-                             "to switch back to the local project.)")
+                             "conversation's code tools now analyze THIS repo for up to one hour — use code_search / "
+                             "read_file / trace_calls / list_dir. The temporary checkout is isolated to your workspace "
+                             "and user, then deleted automatically.")
         return
-    os.makedirs(REPOS_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
     if os.path.exists(dest):
-        shutil.rmtree(dest, ignore_errors=True)
+        _remove_checkout(dest)
+    # An approved GitHub repository (normally private) is fetched as an authenticated archive.  Other explicit
+    # user URLs stay public, unauthenticated git clones.  Neither route ever receives a token from the model.
+    try:
+        if _github_archive_checkout(clean, dest, _scope()):
+            _set_active_checkout(key, dest, clean)
+            n, mb, langs = _repo_meta(dest)
+            trace.append(("code_clone", f"github-archive {name}", {"root": dest}))
+            yield {"type": "step", "step": {"kind": "code_clone", "title": f"Loaded {name}",
+                                            "detail": f"{n} files · {mb:.0f} MB · {langs}", "url": clean}}
+            yield ("__result__", f"Loaded the approved GitHub repository **{name}** ({n} files · {langs}). "
+                                 f"It is isolated to this workspace/user and deleted automatically in one hour.")
+            return
+    except Exception as e:
+        yield ("__result__", f"Could not load the approved GitHub repository: {str(e)[:220]}")
+        return
     try:
         out = subprocess.run(
             # -c core.hooksPath=/dev/null → a cloned repo can NEVER run a hook; scrubbed env (SEC-034).
@@ -969,21 +1333,20 @@ def _clone_repo(args, trace):
         yield ("__result__", f"The repo is too large ({mb:.0f} MB > {CLONE_MAX_MB} MB cap). Pick a smaller "
                              "repo, or raise CODE_AGENT_CLONE_MAX_MB.")
         return
-    _ACTIVE_REPOS[tid] = dest
+    _set_active_checkout(key, dest, clean)
     trace.append(("code_clone", f"{name}->{n}f", {"root": dest}))
     yield {"type": "step", "step": {"kind": "code_clone", "title": f"Cloned {name}",
                                     "detail": f"{n} files · {mb:.0f} MB · {langs}", "url": url}}
     yield ("__result__", f"Cloned **{name}** from {clean} ({n} files · {mb:.0f} MB · {langs}). This "
-                         "conversation's code tools now analyze THIS repo. Start with "
-                         "list_dir or code_search to get oriented, then read_file / code_search "
-                         "/ trace_calls. (Say 'analyze my own app' to switch back to the local project.)")
+                         "conversation's code tools now analyze THIS repo for up to one hour. It is isolated to "
+                         "your workspace/user and then deleted automatically. Start with list_dir or code_search.")
 
 
 def _use_local_codebase(args, trace):
-    _ACTIVE_REPOS.pop(_tid(), None)
-    yield {"type": "step", "step": {"kind": "code_clone", "title": "Switched to the local project",
-                                    "detail": os.path.basename(CODE_ROOT)}}
-    yield ("__result__", "Now analyzing the LOCAL project codebase again (this app's own source).")
+    yield {"type": "step", "step": {"kind": "code_clone", "title": "Local codebase unavailable",
+                                    "detail": "server source is protected"}}
+    yield ("__result__", "Atmosphor's local server codebase is intentionally unavailable to AI analysis. "
+                         "Provide a repository URL to analyze a temporary, isolated checkout instead.")
 
 
 # ── codebase_search — SEMANTIC search (Cursor's codebase_search): hybrid BM25 + EmbeddingGemma ──
@@ -1003,6 +1366,9 @@ def _codebase_search(args, trace):
         yield ("__result__", "codebase_search needs a non-empty `query` (a natural-language phrase or a "
                              "symbol/term). It returns the most RELEVANT code chunks even when the exact "
                              "word isn't in the code — use it for 'where is X handled / how does Y work'.")
+        return
+    if not root:
+        yield ("__result__", _codebase_required_message())
         return
     hits = _idx.search_code(query, root, k=k, path_filter=(sub or None))
     if not hits:
@@ -1052,6 +1418,9 @@ def _repo_map(args, trace):
     root = _resolve(sub) or _active_root()
     yield {"type": "step", "step": {"kind": "code_outline", "title": f"Mapped {_rel(root)}",
                                     "detail": "file tree", "path": _rel(root)}}
+    if not root:
+        yield ("__result__", _codebase_required_message())
+        return
     tree = _idx.repo_map(root)
     trace.append(("code_map", f"{_rel(root)}->tree"))
     yield ("__result__", tree)
@@ -1062,25 +1431,17 @@ def register_all():
     if CLONE_ENABLED:
         registry.register(
             "clone_repo",
-            description=("Load an EXTERNAL code repository (a public GitHub / GitLab / Bitbucket repo) by "
-                         "URL so you can analyze IT like Claude Code analyzes a checked-out repo. Call this "
-                         "FIRST when the user gives a repo URL or asks about a specific external/open-source "
-                         "project. After it succeeds, ALL the other code tools (code_search, read_file, "
-                         "list_dir, trace_calls, run_bash) operate on the cloned repo for the rest of the "
-                         "conversation. Only PUBLIC repos (no auth). By default it does a fast shallow clone "
-                         "(latest commit) — enough to analyze the current code. Pass `depth` only if you need "
-                         "git HISTORY (git log/blame over time): an integer (e.g. 50) or 'full'."),
+            description=("Load an EXTERNAL code repository by its exact https URL, but ONLY when that URL was "
+                         "explicitly supplied by the user in the current message or is the one workspace-approved "
+                         "Act repository. The temporary checkout is isolated to the requesting workspace/user and "
+                         "deleted after one hour. Never use this to select a local/server path. After it succeeds, "
+                         "the code tools operate only on that checkout. Public URLs use a shallow clone; an approved "
+                         "GitHub repo can use the workspace connection without exposing its token."),
             parameters={"type": "object", "properties": {
                 "url": {"type": "string", "description": "The https repo URL, e.g. https://github.com/owner/name."},
                 "depth": {"type": "string", "description": "Optional. History depth: omit for fast shallow (current code only); a number like '50' for that many commits; 'full' for the entire history (needed only for git log/blame analysis — slower/bigger)."}},
                 "required": ["url"]},
             handler=_clone_repo)
-        registry.register(
-            "use_local_codebase",
-            description=("Switch the code tools back to analyzing the LOCAL project (this app's own source) "
-                         "after you've been working on a cloned external repo."),
-            parameters={"type": "object", "properties": {}, "required": []},
-            handler=_use_local_codebase)
     registry.register(
         "code_search",
         description=("Search the CODEBASE with a REGEX, exactly like Claude Code's grep (ripgrep). Use this "

@@ -13,7 +13,8 @@ import Icon from '../Icon';
 import IconButton from '../primitives/IconButton';
 import { useAtmos } from '../AtmosProvider';
 
-function ModalContent({ eyebrow = 'ATMOS', title, footer, onClose, children, width, zoom = 1 }) {
+function ModalContent({ eyebrow = 'ATMOS', title, footer, onClose, children, width, zoom = 1,
+  className = '', bodyClassName = '' }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose && onClose(); };
     document.addEventListener('keydown', onKey);
@@ -23,7 +24,7 @@ function ModalContent({ eyebrow = 'ATMOS', title, footer, onClose, children, wid
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <div className="modal" role="dialog" aria-modal="true" style={{ zoom, ...(width ? { width } : null) }}>
+      <div className={`modal${className ? ` ${className}` : ''}`} role="dialog" aria-modal="true" style={{ zoom, ...(width ? { width } : null) }}>
         <div className="modal__head">
           <div>
             {eyebrow && <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>{eyebrow}</div>}
@@ -31,7 +32,7 @@ function ModalContent({ eyebrow = 'ATMOS', title, footer, onClose, children, wid
           </div>
           <IconButton icon="x" variant="ghost" onClick={onClose} aria-label="Close" />
         </div>
-        <div className="modal__body">{children}</div>
+        <div className={`modal__body${bodyClassName ? ` ${bodyClassName}` : ''}`}>{children}</div>
         {footer && <div className="modal__foot">{footer}</div>}
       </div>
     </>
@@ -55,6 +56,8 @@ export function useModal() {
         title={opts.title}
         footer={opts.foot}
         width={opts.width}
+        className={opts.className}
+        bodyClassName={opts.bodyClassName}
         zoom={density}
         onClose={() => { close(); opts.onClose && opts.onClose(); }}
       >

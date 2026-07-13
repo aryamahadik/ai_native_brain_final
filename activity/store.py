@@ -32,6 +32,9 @@ except Exception:  # pragma: no cover — activity is best-effort
 ACTIVITY_ENABLED = os.environ.get("ACTIVITY_LOG_ENABLED", "1") != "0"
 _TYPE = "activity_events"
 _READ_CAP = int(os.environ.get("ACTIVITY_READ_CAP", "500"))   # max events returned in one page
+# Visibility is evaluated in Python so it can enforce per-viewer/private audiences without relying
+# on a fragile database array query. This cap bounds the scan for a workspace's human audit feed.
+_VISIBILITY_SCAN_CAP = max(100, min(int(os.environ.get("ACTIVITY_VISIBILITY_SCAN_CAP", "20000")), 200000))
 
 # action prefix → category (so callers can pass just an action and get a sane category for free).
 CATEGORY_OF = {
@@ -45,6 +48,99 @@ CATEGORY_OF = {
     "account": "account",
     "act": "initiative",
 }
+
+# Only these are safe to treat as shared collaboration records. Every unlisted action defaults to
+# private-to-actor; adding a new feature can therefore never accidentally make account, data, chat,
+# automation, file, or configuration details visible to every workspace member.
+_PUBLIC_ACTIONS = frozenset({
+    "product.created", "product.deleted",
+    "initiative.created", "initiative.deleted", "initiative.signal_deleted",
+    "initiative.owner_reassigned", "initiative.reporter_reassigned",
+    "initiative.metric_locked", "initiative.metric_status",
+    "initiative.hypothesis_anchored", "initiative.hypothesis_unanchored",
+    "initiative.hypothesis_removed", "initiative.solution_removed",
+    "initiative.solution_attachment_removed", "initiative.solution_signal_moved",
+    "initiative.solution_selected", "initiative.solution_deselected",
+    "initiative.evidence_marked", "initiative.evidence_unmarked",
+    "initiative.solution_cluster_marked", "initiative.solution_cluster_unmarked",
+    "initiative.file_attached", "initiative.file_removed",
+    "report.generated", "report.regenerated",
+})
+
+# Configuration/control-plane changes stay available to the owner and team-management delegates,
+# but never to ordinary members. Account events are intentionally NOT here: a manager must not see
+# another person's login, password, email, session, or profile activity.
+_MANAGEMENT_PREFIXES = ("workspace.", "team.", "integration.", "brain.", "scrape.", "data.", "codebase.")
+
+
+def _id_list(value):
+    """Return normalized audience ids from an Arcade list or legacy serialized JSON."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except Exception:
+            value = []
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _policy_visibility(action, meta=None):
+    """Least-privilege baseline for an action, independent of caller-supplied visibility.
+
+    ``page.*`` is public only when the event contains an explicit public page receipt. This prevents
+    a private/restricted page title from leaking through the workspace-wide activity feed. Unknown
+    future actions default to private, which is the safe direction for a multi-tenant product.
+    """
+    action = str(action or "")
+    meta = meta if isinstance(meta, dict) else {}
+    if action in _PUBLIC_ACTIONS:
+        return "workspace"
+    if action.startswith("page."):
+        return "workspace" if meta.get("page_visibility") == "public" else "private"
+    if action.startswith(_MANAGEMENT_PREFIXES):
+        return "management"
+    return "private"
+
+
+def _stored_meta(row):
+    meta = (row or {}).get("meta")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:
+            meta = {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _effective_visibility(row):
+    """Resolve a row's visibility while retroactively hardening legacy workspace-wide records.
+
+    Before this policy, account and control-plane actions were stored as ``workspace``. We never
+    trust that legacy default: an action's safe policy wins unless it was explicitly recorded as
+    restricted/private/management. This fixes old login/logout leaks without rewriting the audit DB.
+    """
+    requested = str((row or {}).get("visibility") or "workspace").lower()
+    if requested in ("restricted", "private", "management"):
+        return requested
+    return _policy_visibility((row or {}).get("action"), _stored_meta(row))
+
+
+def _viewer(viewer=None):
+    """Resolve the caller and whether they may read management-only workspace activity."""
+    ctx = viewer if isinstance(viewer, dict) else {}
+    user = ctx.get("user") if isinstance(ctx.get("user"), dict) else (_active_user() or {})
+    uid = str(ctx.get("user_id") or user.get("id") or user.get("user_id") or "")
+    wid = str(ctx.get("workspace_id") or (_ws_context.active_workspace_id() if _ws_context else "") or "")
+    management = False
+    if uid and wid:
+        try:
+            from iam import authz
+            from iam import core
+            management = bool(core.is_platform_admin(user) or authz.is_workspace_owner(uid, wid) or
+                              authz.can_member(uid, wid, "team.manage"))
+        except Exception:
+            # Never turn an authorization lookup hiccup into a sensitive-event disclosure.
+            management = False
+    return {"id": uid, "management": management}
 
 
 def _active_db():
@@ -136,12 +232,27 @@ def record(action, *, title=None, detail=None, category=None, actor=None,
     request context (so contextvars are read while set), then inserts on a daemon thread. Never
     raises into the request path.
 
-    visibility ∈ {workspace (default, everyone in the workspace), restricted (only the `audience`
-    user-ids — e.g. a meeting-transcript event, visible only to the meeting's attendees)}."""
+    visibility is constrained by the action's least-privilege policy: public collaboration events
+    may be ``workspace``; ``restricted`` is audience-only; ``private`` is actor-only; and
+    ``management`` is owner/team-manager-only. A caller cannot widen a sensitive action to the
+    workspace feed simply by passing ``visibility='workspace'``."""
     if not ACTIVITY_ENABLED:
         return
     try:
         target = db or _active_db() or ARCADE_DB
+        actor_fields = _actor_fields(actor)
+        safe_default = _policy_visibility(action, meta)
+        requested = str(visibility or "").lower()
+        if requested == "restricted":
+            resolved_visibility = "restricted"
+        elif requested in ("private", "management"):
+            resolved_visibility = requested
+        else:
+            # ``workspace`` is honored only when the action itself is classified public.
+            resolved_visibility = safe_default
+        resolved_audience = _id_list(audience)
+        if resolved_visibility == "private" and not resolved_audience and actor_fields.get("actor_id"):
+            resolved_audience = [str(actor_fields["actor_id"])]
         row = {
             "id": str(uuid.uuid4()),
             "ts": _now(),
@@ -155,10 +266,10 @@ def record(action, *, title=None, detail=None, category=None, actor=None,
             "target_label": (target_label or "")[:200],
             "meta": json.dumps(meta or {}),
             "workspace_id": workspace_id or (_ws_context.active_workspace_id() if _ws_context else "") or "",
-            "visibility": visibility if visibility in ("workspace", "restricted") else "workspace",
-            "audience": [str(x) for x in audience][:300] if isinstance(audience, list) else [],
+            "visibility": resolved_visibility,
+            "audience": resolved_audience[:300],
         }
-        row.update(_actor_fields(actor))
+        row.update(actor_fields)
         threading.Thread(target=_insert, args=(target, row), daemon=True).start()
     except Exception as e:
         print("[activity] record failed:", e)
@@ -172,27 +283,29 @@ def record_for(db, action, **kw):
 
 
 # ── read (for GET /api/activity) ──────────────────────────────────────────────
-def recent(*, limit=50, offset=0, category=None, q=None, target=None):
+def recent(*, limit=50, offset=0, category=None, q=None, target=None, viewer=None):
     """Return the active workspace's recent events (newest first) + the per-category counts for the
     filter rail. Best-effort: any DB hiccup → empty result, never an exception."""
     target = ensure_schema(target)
     limit = max(1, min(int(limit or 50), _READ_CAP))
     offset = max(0, int(offset or 0))
 
-    # who is asking → restricted events (meeting transcripts) are visible ONLY to their audience
-    try:
-        u = _active_user() or {}
-        uid = str(u.get("id") or u.get("user_id") or "")
-    except Exception:
-        uid = ""
+    viewer_info = _viewer(viewer)
+    uid = viewer_info["id"]
 
     def _can_see(r):
-        if (r.get("visibility") or "workspace") != "restricted":
-            return True
-        if not uid:                                  # can't identify the caller → FAIL CLOSED: a restricted
-            return False                             # event (meeting transcript) must not leak to an
-                                                     # unresolved/unauthenticated reader.
-        return uid in [str(x) for x in (r.get("audience") or [])]
+        visibility = _effective_visibility(r)
+        audience = _id_list((r or {}).get("audience"))
+        actor_id = str((r or {}).get("actor_id") or "")
+        if visibility == "workspace":
+            return bool(uid)                         # endpoint permission/membership is checked by the route
+        if visibility == "restricted":
+            return bool(uid) and uid in audience
+        if visibility == "private":
+            return bool(uid) and (uid == actor_id or uid in audience)
+        if visibility == "management":
+            return bool(uid) and bool(viewer_info["management"])
+        return False                                  # unknown visibility fails closed
 
     where, params = [], {}
     if category and category != "all":
@@ -206,15 +319,16 @@ def recent(*, limit=50, offset=0, category=None, q=None, target=None):
 
     events, counts = [], {}
     try:
-        # fetch a wider window then filter restricted-not-visible in Python (restricted events are rare —
-        # only meeting transcripts — and the per-workspace log is small + capped); +1 signals another page
-        fetch = min(_READ_CAP, (limit + 1) * 2 + 10)
+        # Filter first, then page the *visible* list. Applying SQL SKIP before private/management
+        # filtering causes skipped hidden rows to distort pagination and can reveal their existence
+        # through ``has_more``. The bounded scan is a deliberate safety/performance trade-off.
         rows = _arcade(
-            f"SELECT FROM {_TYPE}{clause} ORDER BY seq DESC SKIP :skip LIMIT :lim",
-            {**params, "skip": offset, "lim": fetch}, target)
+            f"SELECT FROM {_TYPE}{clause} ORDER BY seq DESC LIMIT :lim",
+            {**params, "lim": _VISIBILITY_SCAN_CAP}, target)
         vis = [r for r in rows if _can_see(r)]
-        has_more = len(rows) >= fetch or len(vis) > limit
-        events = [_shape(r) for r in vis[:limit]]
+        window = vis[offset:offset + limit + 1]
+        has_more = len(window) > limit
+        events = [_shape(r) for r in window[:limit]]
     except Exception as e:
         print("[activity] recent failed:", e)
         has_more = False
@@ -243,7 +357,9 @@ def _shape(r):
     return {
         "id": r.get("id"),
         "ts": r.get("ts"),
-        "actor": {"id": r.get("actor_id"), "name": r.get("actor_name"), "email": r.get("actor_email"), "avatar": r.get("actor_avatar") or ""},
+        # A display name/avatar is sufficient for a public collaboration receipt. Do not return a
+        # teammate's sign-in email through the activity API (even when the event itself is public).
+        "actor": {"id": r.get("actor_id"), "name": r.get("actor_name"), "email": "", "avatar": r.get("actor_avatar") or ""},
         "category": r.get("category") or "other",
         "action": r.get("action"),
         "title": r.get("title"),

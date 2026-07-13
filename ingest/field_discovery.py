@@ -166,7 +166,8 @@ def discover(integration, stream, sample=None, cursor_field=None, primary_key=No
     total_records = 0
     try:
         total_records = db.kg_q(
-            "SELECT count(*) as c FROM integration_raw WHERE integration = :i AND stream = :s",
+            "SELECT count(*) as c FROM integration_raw WHERE integration = :i AND stream = :s "
+            "AND (record_status IS NULL OR record_status <> 'superseded')",
             {"i": integration, "s": stream})[0]["c"]
     except Exception:
         total_records = 0
@@ -176,6 +177,7 @@ def discover(integration, stream, sample=None, cursor_field=None, primary_key=No
 
     rows = db.kg_q(
         "SELECT payload FROM integration_raw WHERE integration = :i AND stream = :s "
+        "AND (record_status IS NULL OR record_status <> 'superseded') "
         f"LIMIT {sample}", {"i": integration, "s": stream})
     root = _Node("", "")
     n = 0
@@ -194,5 +196,4 @@ def discover(integration, stream, sample=None, cursor_field=None, primary_key=No
     fields.sort(key=lambda f: (not f["is_id"], not f["is_cursor"], -f["fill_rate"], f["name"]))
     return {"integration": integration, "stream": stream, "records_sampled": n,
             "total_records": total_records, "fields": fields}
-
 

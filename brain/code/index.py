@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 import time
 
@@ -528,6 +529,23 @@ def get_index(root, embed_fn=None):
             idx = CodeIndex(root, embed_fn=embed_fn or _embed_fn)
             _INDEXES[root] = idx
         return idx
+
+
+def forget_index(root, *, purge_disk=False):
+    """Drop an index and, when requested, its persisted chunks/vectors.
+
+    Temporary customer codebases have a short retention contract.  Their semantic index contains source
+    text and embeddings, so deleting only the checkout would leave a second copy behind in this cache.
+    ``tools_code`` calls this before removing an expired user checkout.
+    """
+    real = os.path.realpath(root or "")
+    if not real:
+        return
+    with _INDEXES_LOCK:
+        _INDEXES.pop(real, None)
+    if purge_disk:
+        sig = hashlib.sha1(real.encode()).hexdigest()[:16]
+        shutil.rmtree(os.path.join(CACHE_DIR, sig), ignore_errors=True)
 
 
 def search_code(query, root, k=DEFAULT_K, path_filter=None, embed_fn=None):

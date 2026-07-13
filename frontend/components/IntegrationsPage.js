@@ -287,17 +287,17 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
   }, [tab]);
 
   return (
-    // Keep the section bounded below the global TopBar. Visible overflow let the
-    // integration rail paint into that bar and made the full-height layout look offset.
-    <div className="view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', overflow: 'hidden' }}>
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    // The contextual rail deliberately rises through the global TopBar.  Its wrappers must not
+    // clip that 52px escape; the shell's main column remains the viewport clip boundary instead.
+    <div className="view integrations-layout">
+      <div className="integrations-layout__stage">
         {tab === 'connect' && (
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+          <div className="integrations-layout__pane">
             <IntegrationConnect onRunBrain={() => setTab('brain')} />
           </div>
         )}
         {tab === 'brain' && (
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+          <div className="integrations-layout__pane">
             <div className="row ig-work" style={{ flex: 1, minHeight: 0 }}>
               <IntegrationsSubnav mode="brain" onConnect={() => setTab('connect')} onBrain={() => {}} />
               <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>

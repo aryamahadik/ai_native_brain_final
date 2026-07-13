@@ -21,9 +21,12 @@ def _fact_fingerprint(kg, nid):
     """Stable dedup key — strips repeated metric boilerplate shared across integrations."""
     lbl = (kg.label(nid) or "").lower()
     lbl = re.sub(
-        r"checkout success rate fell from \d+% to \d%[^.]*\.?\s*", "", lbl, flags=re.I)
+        r"\b(?:[a-z][\w-]*\s+)?(?:success|conversion|completion|failure)\s+rate\s+"
+        r"(?:fell|dropped|rose|increased|decreased)\s+from\s+\d+(?:\.\d+)?%\s+to\s+"
+        r"\d+(?:\.\d+)?%[^.]*\.?\s*", "", lbl, flags=re.I)
     lbl = re.sub(r"multiple customers report[^.]*\.?\s*", "", lbl, flags=re.I)
-    lbl = re.sub(r"after the v2\.2\.1v deploy[^.]*\.?\s*", "", lbl, flags=re.I)
+    lbl = re.sub(r"after (?:the )?(?:[a-z]+)?\s*(?:v?\d[\w.\-]*)?\s*"
+                 r"(?:deploy|release|rollout)[^.]*\.?\s*", "", lbl, flags=re.I)
     t = re.sub(r"[^a-z0-9]+", " ", lbl).strip()
     return " ".join(t.split()[:14]) or str(nid)
 

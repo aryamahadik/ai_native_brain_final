@@ -189,32 +189,37 @@ function AddPicker({ items, onPick, onClose }) {
     (a, b) => (isConnected(a) - isConnected(b)) || a.name.localeCompare(b.name));
 
   return (
-    <Modal open onClose={onClose} eyebrow="CATALOG" title="Add an integration" width={560}>
-      <p className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>Pick a tool to connect and sync into the company brain.</p>
-      <Search value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${items.length} integrations…`} autoFocus style={{ marginBottom: 12 }} />
-      {groups.length === 0 ? (
-        <p className="faint" style={{ padding: '14px 2px' }}>No integrations match "{query}".</p>
-      ) : groups.map(([cat, rows]) => (
-        <div key={cat}>
-          <div className="eyebrow" style={{ margin: '14px 0 6px' }}>{cat}</div>
-          {rows.map((it) => {
-            const conn = isConnected(it);
-            return (
-              <div key={it.slug} className="ig-prow" role="button" tabIndex={0}
-                   onClick={() => onPick(it.slug)} onKeyDown={onKey(() => onPick(it.slug))}>
-                <Logo slug={it.slug} name={it.name} />
-                <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
-                  <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{it.name}</span>
-                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{it.description || `${it.stream_count} streams`}</span>
-                </div>
-                {conn
-                  ? <span className="status" style={{ fontSize: 'var(--t-xs)' }}><Icon name="check" size={12} /> Connected</span>
-                  : <span className="ig-cta">Connect <Icon name="arrowR" size={12} /></span>}
-              </div>
-            );
-          })}
+    <Modal open onClose={onClose} eyebrow="CATALOG" title="Add an integration" width={560}
+      className="modal--add-integration">
+      <div className="ig-add-picker">
+        <p className="faint ig-add-picker__intro">Pick a tool to connect and sync into the company brain.</p>
+        <Search value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${items.length} integrations…`} autoFocus className="ig-add-picker__search" />
+        <div className="ig-add-picker__results">
+          {groups.length === 0 ? (
+            <p className="faint" style={{ padding: '14px 2px' }}>No integrations match "{query}".</p>
+          ) : groups.map(([cat, rows]) => (
+            <section key={cat} className="ig-add-picker__group">
+              <div className="eyebrow ig-add-picker__group-label">{cat}</div>
+              {rows.map((it) => {
+                const conn = isConnected(it);
+                return (
+                  <div key={it.slug} className="ig-prow" role="button" tabIndex={0}
+                       onClick={() => onPick(it.slug)} onKeyDown={onKey(() => onPick(it.slug))}>
+                    <Logo slug={it.slug} name={it.name} />
+                    <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
+                      <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{it.name}</span>
+                      <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{it.description || `${it.stream_count} streams`}</span>
+                    </div>
+                    {conn
+                      ? <span className="status" style={{ fontSize: 'var(--t-xs)' }}><Icon name="check" size={12} /> Connected</span>
+                      : <span className="ig-cta">Connect <Icon name="arrowR" size={12} /></span>}
+                  </div>
+                );
+              })}
+            </section>
+          ))}
         </div>
-      ))}
+      </div>
     </Modal>
   );
 }
@@ -898,7 +903,7 @@ export default function IntegrationConnect({ onRunBrain }) {
 
   return (
     // Bound the rail and detail pane to the space below the global shell bar.
-    <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+    <div className="integration-connect-layout">
       {!catalog ? (
         <div className="view__pad view__pad--wide" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
           <Skeleton height={96} style={{ marginBottom: 20 }} />

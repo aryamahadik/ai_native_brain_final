@@ -241,7 +241,11 @@ class OnboardReq(BaseModel):
 
 
 class DeleteAccountReq(BaseModel):
-    password: str
+    # Password accounts prove possession of the password.  Google-only accounts have no password
+    # by definition, so their valid, same-site session plus this explicit destructive confirmation
+    # is the supported proof.  Requiring a made-up password would make deletion impossible.
+    password: str | None = None
+    confirmation: str
 
 
 class WsUpdateReq(BaseModel):
@@ -266,7 +270,29 @@ def _session_payload(user_id, active_workspace_id):
     mems = store.list_memberships(user_id)
     workspaces = [ws.serialize(w, m, active_workspace_id, include_invite=True) for m, w in mems]
     user = deps._public_user(store.get_user_by_id(user_id))
-    payload = {"user": user, "workspaces": workspaces, "active_workspace_id": active_workspace_id}
+    payload = {"user": user, "workspaces": workspaces, "active_workspace_id": active_workspace_id,
+               # The browser uses this identity-bound authorization snapshot immediately after a
+               # login/join/switch.  It is an advisory UI gate only; every API still evaluates
+               # authorization server-side on the current request.
+               "iam": None}
+    if active_workspace_id:
+        try:
+            from iam import authz as _authz
+            effective = sorted(_authz.effective_for_ctx({
+                "user_id": user_id, "workspace_id": active_workspace_id, "user": user,
+            }))
+            payload["iam"] = {
+                "user_id": user_id,
+                "workspace_id": active_workspace_id,
+                "seat": _authz.norm_seat(_authz.member_seat(user_id, active_workspace_id)),
+                "permissions": effective,
+                "is_owner": _authz.is_workspace_owner(user_id, active_workspace_id),
+                "can_use_ai": "chat.use" in effective,
+            }
+        except Exception as _e:
+            # Do not fabricate a policy.  The frontend treats no snapshot as unverified and blocks
+            # the workspace until it can fetch /api/iam/me successfully (fail closed).
+            print(f"[auth] IAM snapshot unavailable: {type(_e).__name__}")
     # Plan + entitlements (drives the plan picker, usage UI, and limit prompts). Best-effort: a
     # billing hiccup must never break auth/session resolution.
     try:
@@ -385,7 +411,11 @@ def logout(request: Request, ctx=Depends(deps.optional_user)):
 
 @router.get("/api/auth/me")
 def me(ctx=Depends(deps.require_user)):
-    return _session_payload(ctx["user_id"], ctx.get("workspace_id"))
+    # The payload carries the active tenant + an authorization snapshot.  Browser/proxy caches must
+    # never replay it after the session cookie changes to another account.
+    return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")), headers={
+        "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache",
+    })
 
 
 # ── Google Sign-In (OAuth 2.0 Authorization Code + PKCE) ──────────────────────
@@ -528,6 +558,33 @@ def forgot(req: ForgotReq, request: Request):
     out = {"ok": True, "message": "If that email is registered, a reset link has been sent."}
     if dev_link:
         out["dev_reset_link"] = dev_link
+    return JSONResponse(out)
+
+
+@router.post("/api/auth/password-setup-link")
+def password_setup_link(request: Request, ctx=Depends(deps.require_user)):
+    """Issue a reset/setup link for the currently authenticated identity.
+
+    This is primarily the bridge for a Google-only account that wants to add a password.  It is
+    authenticated (unlike ``/forgot``), so local development may safely surface the one-time link
+    directly when no mail transport exists.  In production without a sender, fail clearly instead
+    of pretending an email was delivered.
+    """
+    user = store.get_user_by_id(ctx["user_id"])
+    if not user:
+        return _err(404, "Account not found.")
+    _auth_rl(request, "password-setup", user.get("email") or "")
+    if not mailer.email_delivery_configured() and not mailer.dev_links_enabled():
+        return _err(503, "Password email delivery is not configured. Configure Resend or SMTP first.")
+    token = store.create_reset_token(user["id"])
+    delivered, _ = mailer.send_password_reset(user.get("email"), token)
+    out = {
+        "ok": True,
+        "message": "A secure password setup link has been sent.",
+        "delivery": "email" if delivered else "development",
+    }
+    if not delivered and mailer.dev_links_enabled():
+        out["dev_reset_link"] = f"{mailer.APP_URL}/#reset_token={token}"
     return JSONResponse(out)
 
 
@@ -863,28 +920,42 @@ def revoke_other_sessions(ctx=Depends(deps.require_user)):
 @router.delete("/api/auth/account")
 def delete_account(req: DeleteAccountReq, request: Request, ctx=Depends(deps.require_user)):
     """Permanently delete the signed-in user. Workspaces they OWN are deleted (data + DBs);
-    membership in workspaces owned by others is removed. Password-confirmed."""
-    # SEC-030-auth (F084): throttle the per-call Argon2 verify (ip-keyed), like the other auth endpoints.
+    membership in workspaces owned by others is removed. Password or Google-session confirmed."""
+    # SEC-030-auth (F084): throttle the per-call confirmation/Argon2 verify (ip-keyed).
     _auth_rl(request, "delete-account")
     user = store.get_user_by_id(ctx["user_id"])
     if not user:
         return _err(404, "Account not found.")
-    if not user.get("password_hash"):
-        return _err(400, "Your account uses Google Sign-In. Use “Forgot password” to set a password first, "
-                         "then you can delete your account.")
-    ok, _ = sec.verify_password(user.get("password_hash"), req.password)
-    if not ok:
-        return _err(401, "Password is incorrect.")
+    if (req.confirmation or "").strip().upper() != "DELETE":
+        return _err(400, "Type DELETE to confirm account deletion.")
+    if user.get("password_hash"):
+        if not req.password:
+            return _err(400, "Enter your password to delete this account.")
+        ok, _ = sec.verify_password(user.get("password_hash"), req.password)
+        if not ok:
+            return _err(401, "Password is incorrect.")
+    elif not user.get("google_sub"):
+        # A passwordless non-Google account has no trustworthy credential to re-confirm with.
+        # Fail closed rather than weakening deletion for an unexpected legacy identity shape.
+        return _err(400, "This account needs a password before it can be deleted.")
     uid = user["id"]
-    for m, w in store.list_memberships(uid):
+    memberships = store.list_memberships(uid)
+    # Delete tenant DBs before removing any identity data.  If a DROP fails, stop immediately:
+    # the user stays intact and can retry, rather than leaving a live database with no owner row.
+    for _, w in memberships:
+        if w.get("owner_id") != uid:
+            continue
         try:
-            if w.get("owner_id") == uid:
-                ws.delete_workspace(uid, w["id"])      # drops both DBs + the rows
-                deps.invalidate_workspace(w["id"])
-            else:
-                store.remove_member(uid, w["id"])
+            ws.delete_workspace(uid, w["id"])
+            deps.invalidate_workspace(w["id"])
         except Exception as e:
-            print(f"[account] cleanup for workspace {w.get('id')} failed: {e}")
+            print(f"[account] delete stopped: workspace cleanup failed ({type(e).__name__})")
+            return _err(503, "Couldn't fully delete every owned workspace. Your account was kept so you can retry.")
+    # Leave any workspace owned by somebody else only after all personally owned tenant data is
+    # safely gone.  The membership rows are scoped to this account and cannot affect other users.
+    for _, w in memberships:
+        if w.get("owner_id") != uid:
+            store.remove_member(uid, w["id"])
     store.delete_user(uid)
     resp = JSONResponse({"ok": True, "message": "Account deleted."})
     sec.clear_session_cookie(resp, request=request)
@@ -966,6 +1037,17 @@ def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
     # teammates (Growth+), and (2) the joiner's email must be on the workspace's ORG DOMAIN — the
     # open code is domain-locked; a free-provider workspace admits people by email invite only.
     if target is not None and owner and store.get_membership(ctx["user_id"], target["id"]) is None:
+        # Personal/free-mail users are independent billing principals.  They may join only after
+        # selecting their own plan; verified company members instead consume their company owner's
+        # shared seat and are intentionally exempt.  This is server-enforced, not merely hidden UI.
+        try:
+            from billing import entitlements as _bent
+            join_allowed, join_reason = _bent.check_can_join_workspace(ctx["user_id"])
+        except Exception as _e:
+            print(f"[billing] join-account entitlement check failed: {type(_e).__name__}")
+            return _err(503, "Could not verify your plan. Please try again.")
+        if not join_allowed:
+            return _err(402, join_reason)
         # SEC (F092): a NEW membership MUST present the workspace's SECRET invite code. A name-derived
         # slug is enumerable and returned in serialize(), so a matching org domain alone is
         # necessary-but-not-sufficient — otherwise any same-domain user could self-join a private
@@ -1229,10 +1311,20 @@ def _team_payload(ctx):
     is_owner = _is_ws_owner(ctx, ws_row)
     from iam import authz as _authz
     _total_perms = len(_authz.PERMISSION_KEYS)
-    # PER-USER model: no roles. Each member carries their assigned-permission count; the owner has all.
+    # PER-USER model: no roles. A plain member receives a deliberately minimal directory—no email,
+    # seat, plan, invitation, presence, permission, or last-active telemetry for other people.
+    # Only team managers receive the detailed administrative roster below.
+    _eff = _authz.effective_for_ctx(ctx)
+    can_manage = "team.manage" in _eff
     members = []
     for mu in store.list_members_with_users(wid):
         m, u = mu["member"], mu["user"]
+        if not can_manage:
+            members.append({
+                "user_id": u["id"], "name": u.get("name") or "Member", "avatar": u.get("avatar") or "",
+                "is_me": u["id"] == ctx["user_id"],
+            })
+            continue
         m_owner = bool(ws_row and u["id"] == ws_row.get("owner_id"))
         pcount = _total_perms if m_owner else len(_authz.member_permission_set(u["id"], wid))
         members.append({
@@ -1243,9 +1335,15 @@ def _team_payload(ctx):
             "is_owner": m_owner, "is_me": u["id"] == ctx["user_id"],
             "perm_count": pcount, "total_perms": _total_perms,
         })
-    _eff = _authz.effective_for_ctx(ctx)
-    can_manage = "team.manage" in _eff          # members-only shape for a non-admin (plan/seats hidden below)
     can_manage_billing = "billing.manage" in _eff
+
+    if not can_manage:
+        return {
+            "workspace": ({"id": ws_row.get("id"), "name": ws_row.get("name")} if ws_row else None),
+            "members": members,
+            "directory_only": True,
+            "can_manage_members": False,
+        }
 
     # Plan + seat budget (account-level, on the workspace OWNER) — every member sees which plan is
     # selected and the seat limit; only managers can configure. Best-effort (billing may be off).
@@ -1294,6 +1392,9 @@ def _team_payload(ctx):
 
 @router.get("/api/team")
 def get_team(ctx=Depends(deps.require_user)):
+    from iam import authz as _authz
+    if "team.view_members" not in _authz.effective_for_ctx(ctx):
+        return _err(403, "You don't have permission to view workspace members.")
     return JSONResponse(_team_payload(ctx))
 
 
@@ -1498,6 +1599,16 @@ def accept_invite(req: AcceptInviteReq, ctx=Depends(deps.require_user)):
         store.set_session_workspace(ctx["token"], wid)
         store.mark_onboarded(ctx["user_id"])
         return JSONResponse(_session_payload(ctx["user_id"], wid))
+    # A personal account must select its own plan before a new email invitation can consume a
+    # workspace seat.  Company seats remain company-funded, as determined centrally by billing.
+    try:
+        from billing import entitlements as _bent
+        join_allowed, join_reason = _bent.check_can_join_workspace(ctx["user_id"])
+    except Exception as _e:
+        print(f"[billing] invite-account entitlement check failed: {type(_e).__name__}")
+        return _err(503, "Could not verify your plan. Please try again.")
+    if not join_allowed:
+        return _err(402, join_reason)
     owner = ws_row.get("owner_id")
     okp, whyp = _plan_allows_members(owner)
     if not okp:
