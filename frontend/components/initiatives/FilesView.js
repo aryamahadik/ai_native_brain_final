@@ -193,7 +193,7 @@ function UpdateNotice({ applied, fileName, onDismiss }) {
   );
 }
 
-export default function FilesView({ iid, onInitiativeUpdated, onNavigateDetail }) {
+export default function FilesView({ iid, onInitiativeUpdated, onReload, onNavigateDetail }) {
   const [files, setFiles] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [open, setOpen] = useState(null);     // a file → its Notion page
@@ -233,6 +233,11 @@ export default function FilesView({ iid, onInitiativeUpdated, onNavigateDetail }
         setFiles((prev) => [r.file, ...(prev || [])]);
         setNotice({ applied: r.applied, fileName: r.file?.name || file.name });
         if (r.applied?.updated && r.initiative) onInitiativeUpdated?.(r.initiative);
+        // An uploaded file is ALSO a captured signal (correlated + classified + mapped to a hypothesis/solution
+        // at ingest). Re-fetch the initiative so it shows in Identify's captured signals immediately — the old
+        // code only refreshed when a confidence auto-update happened (off by default), so the signal appeared to
+        // "not land" until the next background poll.
+        onReload?.();
       } catch (e) {
         setErr(e.message || `Could not attach "${file.name}"`);
       } finally {

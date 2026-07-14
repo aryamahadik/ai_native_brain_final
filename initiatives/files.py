@@ -371,6 +371,24 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
         _anchor = sm.get("dupe_of")
         if _anchor and _anchor in _src_by_id and _src_by_id.get(_anchor) == source:
             continue   # genuine SAME-source duplicate with a live anchor → fold (count carried on the original)
+        # SELF-HEAL an INVALID cross-source/orphan dupe. Dedup is source-SCOPED: a signal may only fold into a
+        # duplicate of its OWN source. If it reached here still carrying a `dupe_of`, its anchor is a DIFFERENT
+        # source (e.g. an uploaded FILE wrongly marked dupe_of a PAGE) or was deleted — an invalid fold that must
+        # NOT hide the signal or strip its label (the bug where a tagged file/transcript vanished from the cluster
+        # after a few minutes and lost its hypothesis/solution mapping). Surface it on its OWN merits, taking the
+        # solution/statement kind from its real correlation verdict instead of the borrowed "dupe" label.
+        _bad_dupe = bool(sm.get("dupe_of"))
+        if _bad_dupe:
+            _ck = str(cor.get("kind") or "").lower()
+            is_sol_eff = (_ck == "solution")
+            kind_eff = "solution" if is_sol_eff else ("yapping" if (_ck == "noise" or cor.get("noise")) else "statement")
+            stmt_eff = (cor.get("target_label") or "")[:600] if is_sol_eff else ""
+            done_eff = True
+        else:
+            is_sol_eff = bool(sm.get("is_solution"))
+            kind_eff = (sm.get("kind") or "") if sm.get("applied") else ""
+            stmt_eff = (sm.get("statement") or "")[:600] if sm.get("applied") else ""
+            done_eff = bool(sm.get("applied"))
         # SINGLE SOURCE OF TRUTH: a PM mark-as-evidence (marked_evidence) forces RELATED *while marked*; else the
         # stored DETERMINISTIC cosine verdict (correlation.correlated) decides — same text always gives the same
         # bucket. Freshness no longer decides the bucket (it only nudges initiative confidence). An un-scored
@@ -410,14 +428,14 @@ def signal_clusters(initiative_id, viewer_id=None, target=None):
             "marked_by": (marked or {}).get("by") if isinstance((marked or {}).get("by"), dict) else None,
             # Decide intake classification (for the records-table "Solution?" column). solution_done=False →
             # not yet classified (shows "scoring…"); else is_solution + the kind (solution/statement/yapping/dupe).
-            "is_solution": bool(sm.get("is_solution")),
-            "solution_kind": (sm.get("kind") or "") if sm.get("applied") else "",
+            "is_solution": is_sol_eff,
+            "solution_kind": kind_eff,
             # The normalized intervention is deliberately separate from the chat
             # title.  Decide uses it to match a later proposal against an existing
             # investigation-born solution; thread/reply wording must never choose
             # that target.
-            "solution_statement": (sm.get("statement") or "")[:600] if sm.get("applied") else "",
-            "solution_done": bool(sm.get("applied")),
+            "solution_statement": stmt_eff,
+            "solution_done": done_eff,
             # An accepted post-creation proposal keeps an explicit review receipt on
             # the originating signal.  This lets Decide show "task created" after a
             # reload instead of presenting the same proposal as perpetually pending.

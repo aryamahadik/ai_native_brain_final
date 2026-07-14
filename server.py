@@ -5913,7 +5913,9 @@ def _attach_solution_hyp_fit(cards, it):
         # Tier 2 — cosine (for hyp_fit display on every card + fallback alignment where tier 1 found nothing)
         texts = [c.get("statement") or "" for c in cards] + [h.get("statement") or "" for h in hyps]
         vecs = _dec_embed(texts)
-        if not vecs:
+        # NOTE: _dec_embed returns a numpy 2-D array — `if not vecs:` raises "truth value of an array is
+        # ambiguous" (the bug that silently killed the Decide Alignment cosine display). Guard by identity/len.
+        if vecs is None or len(vecs) != len(texts):
             return   # embedder cold → grounded links still stand; no cosine scores to show
         sol_vecs, hyp_vecs = vecs[:len(cards)], vecs[len(cards):]
         for c, sv in zip(cards, sol_vecs):
@@ -6588,11 +6590,46 @@ def _rededup_solution_signals(iid, it=None, db=None):
     anchor was deleted (orphaned dupes). This re-dedups at read time: it folds every near-identical applied SOLUTION
     signal (raw-text cosine ≥ DUPE) into the EARLIEST one — persisting `dupe_of` + bumping the anchor's count — so
     the SAME comment shows ONCE with a rising count, never as separate rows. Idempotent (folded rows are skipped
-    next time) and cheap (only the live non-dupe solution signals). Returns the number folded. Never raises."""
+    next time) and cheap (only the live non-dupe solution signals). Returns the number folded. Never raises.
+
+    SOURCE-AWARE (2026-07-13): folds only signals of the SAME source (file↔file, page↔page, chat↔chat,
+    transcript↔transcript), exactly like the ingest dedup. Cross-source folding was the ROOT CAUSE of the
+    "an uploaded file shows in the cluster then disappears a few minutes later and loses its hypothesis/solution
+    mapping" bug — this pass runs on view (via _decide_label_async), saw a same-meaning file + page solution, and
+    folded the LATER file into the EARLIER page (dupe_of a page), which the cluster then hides. A file and a page
+    describing the same fix are DISTINCT captured signals from distinct sources and must each stay visible +
+    mapped; only true same-source repeats are collapsed."""
     try:
         files = initiatives.files.list_files(iid, target=db)
     except Exception:                                                # noqa: BLE001
         return 0
+    # SELF-HEAL legacy CROSS-SOURCE dupes (created by the pre-2026-07-13 non-source-aware fold, or an orphaned
+    # anchor): a signal folded into a DIFFERENT-source (or deleted) anchor is UN-folded back to its own solution/
+    # statement — restored from its correlation verdict — so it re-appears in the cluster and keeps its hypothesis/
+    # solution mapping. Idempotent: a genuine SAME-source dupe is left folded. This repairs stored data on view
+    # (no LLM/embedder) so old "disappeared" files come back without a manual migration.
+    try:
+        _src = {f.get("id"): initiatives.files._signal_source(f) for f in files}
+        for f in files:
+            _sm = f.get("solution_meta") if isinstance(f.get("solution_meta"), dict) else {}
+            _anc = _sm.get("dupe_of")
+            if not _anc or (_anc in _src and _src.get(_anc) == _src.get(f.get("id"))):
+                continue   # not a dupe, or a correct same-source dupe → leave as-is
+            _cor = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+            _ck = str(_cor.get("kind") or "").lower()
+            _is_sol = (_ck == "solution")
+            _restored = {"applied": True, "is_solution": _is_sol,
+                         "kind": "solution" if _is_sol else ("yapping" if _ck == "noise" else "statement"),
+                         "statement": (_cor.get("target_label") or "")[:600] if _is_sol else "",
+                         "count": max(1, int(_sm.get("count") or 1)),
+                         "hash": _sm.get("hash") or _decide_hash(_sig_rawtext(f)), "cls_v": _DECIDE_CLASSIFY_V}
+            try:
+                initiatives.files.set_solution_meta(iid, f.get("id"), _restored, target=db)
+                f["solution_meta"] = _restored   # reflect for the sols build + fold pass below
+            except Exception as _e:                                  # noqa: BLE001
+                print("cross-source dupe un-fold failed:", _e)
+    except Exception as e:                                            # noqa: BLE001
+        print("cross-source dupe self-heal scan failed:", e)
     sols = [f for f in files if isinstance(f.get("solution_meta"), dict)
             and f["solution_meta"].get("applied") and f["solution_meta"].get("is_solution")
             and not f["solution_meta"].get("dupe_of") and _sig_rawtext(f)]
@@ -6609,6 +6646,7 @@ def _rededup_solution_signals(iid, it=None, db=None):
     if vecs is None or len(vecs) != len(sols):
         return 0
     used = [False] * len(sols)
+    src = [initiatives.files._signal_source(f) for f in sols]   # fold only within the SAME source (never cross-source)
     folded = 0
     for i in range(len(sols)):
         if used[i]:
@@ -6617,6 +6655,8 @@ def _rededup_solution_signals(iid, it=None, db=None):
         for j in range(i + 1, len(sols)):
             if used[j]:
                 continue
+            if src[j] != src[i]:
+                continue   # a file never folds into a page/chat (etc.) — cross-source signals stay distinct + mapped
             if _decide_same_solution(_stmt(sols[i]), _stmt(sols[j]), _dec_cos(vecs[i], vecs[j])):
                 jm = sols[j]["solution_meta"]
                 try:
@@ -7466,9 +7506,13 @@ def _assess_initiative_file(it, filename, text):
 # EmbeddingGemma cosine GROUNDS the relation score (fail-open: skipped + warmed if the embedder is cold).
 # A new signal (file / chat tag / meeting transcript) NO LONGER mutates the initiative directly (the old
 # auto confidence-delta + problem-refine + insight). Signals now flow ONLY into correlation / Decide /
-# hypotheses — the initiative's core fields are left as-is. Flip INITIATIVE_AUTO_UPDATE=1 to restore the
-# old direct-update behavior. (User decision: don't update the initiative directly on every new signal.)
-INITIATIVE_AUTO_UPDATE = os.environ.get("INITIATIVE_AUTO_UPDATE", "0") == "1"
+# hypotheses. CONTINUOUS TRACKING (user decision 2026-07-13): auto-update is ON by default so a FRESH +
+# RELEVANT signal (file / chat tag / meeting transcript / page) continuously updates the initiative —
+# _assess_initiative_file is conservative (confidence_delta=0 unless the signal genuinely adds NEW evidence,
+# bounded ±25 and clamped 0-100), so most signals don't move the number and only real evidence does. Set
+# INITIATIVE_AUTO_UPDATE=0 to revert to evidence-ledger-only (signals still populate Related/Unrelated +
+# Decide + hypotheses, but never touch the confidence number directly).
+INITIATIVE_AUTO_UPDATE = os.environ.get("INITIATIVE_AUTO_UPDATE", "1") == "1"
 # FAST per-signal model: GLM-5.1 is a reasoning model and SLOW (signals sat in "scoring…" ~10s+). We use
 # gpt-oss-120b at reasoning_effort=low → ~0.9s and reliable structured output. (step-3.7-flash is a pure-
 # reasoning model whose `content` comes back empty — unusable for JSON; mistral-small isn't on the NVIDIA

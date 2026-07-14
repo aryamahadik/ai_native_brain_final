@@ -2202,6 +2202,13 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     onInitiativeUpdated?.(next);
   }, [onInitiativeUpdated]);
 
+  // Re-fetch the whole initiative (recomputes signal_clusters, header counts, confidence). Used after an
+  // action that adds/changes a captured signal — e.g. a file upload — so the new signal shows in Identify
+  // immediately instead of only on the next background poll.
+  const reload = useCallback(() => getInitiative(id)
+    .then((it) => { if (it) { setData(it); onInitiativeUpdated?.(it); } })
+    .catch(() => {}), [id, onInitiativeUpdated]);
+
   useEffect(() => {
     const detailTrail = nestedNav?.trail || (openCluster ? [{ label: "Identify" }, { label: "Cluster records" }] : []);
     const detailBack = nestedNav?.back || (openCluster
@@ -2323,7 +2330,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   <DiscussionTab iid={id} initiative={data} />
                 )}
                 {tab === "Files" && (
-                  <FilesView iid={id} onInitiativeUpdated={publishInitiative} onNavigateDetail={setNestedNav} />
+                  <FilesView iid={id} onInitiativeUpdated={publishInitiative} onReload={reload} onNavigateDetail={setNestedNav} />
                 )}
                 {tab === "Activity" && (
                   <ActivityTab iid={id} initiative={data} />

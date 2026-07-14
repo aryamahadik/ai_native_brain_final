@@ -281,8 +281,6 @@ function chainMath(sol, hyps = []) {
 }
 
 function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId, canEdit = true }) {
-  const atts = sol.attachments || [];
-  const verdict = deriveVerdict(sol);
   const effort = deriveEffort(sol);
   // Direct attachments are already accepted evidence.  The review control is
   // intentionally reserved for post-creation solution/task proposals; statements
@@ -291,7 +289,6 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
   const openReviews = reviewItems.filter((a) => a.review_status !== 'accepted');
   const completedReviews = reviewItems.filter((a) => a.review_status === 'accepted');
   const totalReview = reviewItems.length;
-  const math = chainMath(sol, hyps);
   return (
     <div className="hyprow-wrap">
       <div className="hyprow">
@@ -303,47 +300,21 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
           style={{ cursor: 'pointer' }}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
           <div className="hyprow__t">{sol.statement}</div>
+          {/* Minimal, readable meta: the ID, which HYPOTHESIS this solution addresses (the mapping), effort,
+              and the one actionable count. The full confidence math (Hypothesis %, Fit %, evidence, chain) lives
+              in the solution detail + the Alignment panel — it made this row an unreadable wall of badges. */}
           <div className="hyprow__m">
             <span className="ent-code">{sol.human_id || sol.id}</span>
             {sol.is_current && <Chip mono accent>CURRENT</Chip>}
             <AlignChip sol={sol} hyps={hyps} />
-            {math.hypothesisPct != null && (
-              <>
-                <span>·</span>
-                <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
-                  Hypothesis {math.hypothesisPct}%
-                </span>
-              </>
-            )}
             <span>·</span>
-            <span title={math.linkage === 'ledger_link' ? 'Explicit solution-to-hypothesis ledger link' : 'Best semantic hypothesis match'}>{math.linkageLabel}</span>
-            {math.alignmentPct != null && <><span>·</span><span>Fit {math.alignmentPct}%</span></>}
-            <span>·</span>
-            <span>{math.evidenceReady ? `Solution evidence ${math.directEvidencePct}%` : 'Solution evidence awaiting'}</span>
-            <span>·</span>
-            <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
-              <span className="dot" style={{ background: math.evidenceReady ? (BAND_COLOR[sol.band] || 'var(--text-3)') : 'var(--text-3)' }} />
-              {math.evidenceReady ? `Chain ${math.chainPct}%` : 'Chain unscored'}
-            </span>
             <span>Effort {effort}</span>
-            <span>·</span>
-            <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
-              <span className="dot" style={{ background: WORTH[sol.worth]?.color || 'var(--text-3)' }} />
-              {verdict.label}
-            </span>
-            {atts.length > 0 && (
-              <>
-                <span>·</span>
-                <span>{atts.length} attached</span>
-              </>
-            )}
             {openReviews.length > 0 && (
               <>
                 <span>·</span>
                 <span style={{ color: 'var(--accent)' }}>{openReviews.length} to review</span>
               </>
             )}
-            {completedReviews.length > 0 && <><span>·</span><span style={{ color: 'var(--success)' }}>{completedReviews.length} completed</span></>}
           </div>
         </div>
         {totalReview > 0 && (
