@@ -10463,6 +10463,140 @@ def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reas
         raise last_err or _provider_error(provider, 0, "no response")
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+# CENTRALIZED AI FALLBACK SYSTEM — for ALL non-chat AI usage across the codebase
+# Fallback chain: Nemotron 3 Ultra → Nemotron 3 Super → Gemma 4 31B → GPT-OSS 120B (OpenRouter) → GPT-OSS 120B (NVIDIA)
+# This ensures perfect accuracy throughout the product by having robust fallbacks.
+# AI Chat section is EXCLUDED — it has its own model selection and chat-specific fallbacks.
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Fallback model chain (in order of preference)
+_FALLBACK_CHAIN = [
+    # OpenRouter models (primary chain)
+    {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free", "max_tokens": 32768, "extra": {}},
+    {"provider": "openrouter", "id": "nvidia/nemotron-3-super-120b-a12b:free", "max_tokens": 32768, "extra": {}},
+    {"provider": "openrouter", "id": "google/gemma-4-31b-it:free", "max_tokens": 8192, "extra": {}},
+    {"provider": "openrouter", "id": "openai/gpt-oss-120b", "max_tokens": 131072, "extra": {"reasoning_effort": "medium"}},
+    # NVIDIA NIM fallback (last resort)
+    {"provider": "nvidia", "id": "openai/gpt-oss-120b", "max_tokens": 131072, "extra": {"reasoning_effort": "medium"}},
+]
+
+def _ai_complete_with_fallback(messages, max_tokens=300, reasoning_effort="low", seed=None, timeout=None, json_mode=False):
+    """
+    Centralized AI completion with robust fallback chain for ALL non-chat AI usage.
+    
+    Fallback order:
+    1. Nemotron 3 Ultra (OpenRouter) - most capable
+    2. Nemotron 3 Super (OpenRouter) - strong reasoning
+    3. Gemma 4 31B (OpenRouter) - efficient
+    4. GPT-OSS 120B (OpenRouter) - reliable
+    5. GPT-OSS 120B (NVIDIA NIM) - last resort
+    
+    This is used for: initiative creation, summarization, page tagging, transcript processing,
+    cloned time suggestions, and all other non-chat AI tasks throughout the codebase.
+    
+    Returns: (content, model_used) or ("", "") on total failure
+    """
+    import httpx
+    import time
+    
+    for i, model_spec in enumerate(_FALLBACK_CHAIN):
+        provider = model_spec["provider"]
+        model_id = model_spec["id"]
+        model_max_tokens = model_spec["max_tokens"]
+        extra = model_spec.get("extra", {})
+        
+        # Use the smaller of requested max_tokens and model's max
+        effective_max_tokens = min(max_tokens, model_max_tokens)
+        
+        # Build request body
+        body = {
+            "model": model_id,
+            "messages": messages,
+            "temperature": 0,
+            "top_p": 1.0,
+            "max_tokens": effective_max_tokens,
+            "stream": False,
+        }
+        
+        # Add reasoning effort for thinking models
+        if reasoning_effort is not None:
+            if provider == "openrouter":
+                body["reasoning"] = {"effort": reasoning_effort}
+            else:
+                body["reasoning_effort"] = reasoning_effort
+        
+        if isinstance(extra, dict):
+            body.update(extra)
+        if seed is not None:
+            body["seed"] = int(seed)
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        
+        # Select endpoint and headers
+        if provider == "openrouter":
+            url = OPENROUTER_CHAT_URL
+            headers = {
+                "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://atmosphor.local",
+                "X-Title": "Atmosphor AI"
+            }
+            # OpenRouter free tiers throttle - retry on 429/5xx
+            attempts = 3
+        else:  # nvidia
+            url = NVIDIA_CHAT_URL
+            headers = {
+                "Authorization": f"Bearer {NVIDIA_API_KEY}",
+                "Content-Type": "application/json"
+            }
+            attempts = 1
+        
+        _read = float(timeout) if timeout else 90.0
+        last_err = None
+        
+        with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=_read, write=10.0, pool=10.0)) as c:
+            for attempt in range(attempts):
+                try:
+                    r = c.post(url, headers=headers, json=body)
+                except httpx.TimeoutException as e:
+                    last_err = e
+                    if attempt + 1 < attempts:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    break  # Try next model in chain
+                except Exception as e:
+                    last_err = e
+                    break  # Try next model in chain
+                
+                if r.status_code == 200:
+                    d = r.json()
+                    content = (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                    if content:
+                        return content, model_id
+                    # Empty content - try next model
+                    break
+                
+                # Retryable errors for OpenRouter
+                if provider == "openrouter" and r.status_code in (429, 500, 502, 503, 504) and attempt + 1 < attempts:
+                    last_err = _provider_error(provider, r.status_code, r.text)
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                
+                # Non-retryable or exhausted - try next model
+                last_err = _provider_error(provider, r.status_code, r.text)
+                break
+            
+            # If we got here without returning, try next model in chain
+            if last_err:
+                print(f"[ai_fallback] Model {model_id} failed: {last_err}")
+                continue
+    
+    # All models failed
+    print("[ai_fallback] ALL fallback models exhausted")
+    return "", ""
+
+
 # A follow-up that LEANS ON the conversation: a referent ("those", "of those", "which one are which"),
 # a continuation ("do the same for X", "what about X", "break it down"), or a bare integration name.
 _REFERENT_RX = re.compile(
