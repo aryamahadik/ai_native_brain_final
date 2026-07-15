@@ -438,8 +438,11 @@ def _make_app():
         if not _auth_ok(request):
             return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
         # `db` lets the server verify this worker is bound to the workspace KG it expects.
+        # `pid` lets the server SIGTERM this worker even when its pidfile was cleaned up (a failed
+        # respawn's atexit unlinks the pidfile the parent just wrote → the OLD live worker becomes
+        # un-killable via the pidfile path; the server now uses this pid as the fallback kill target).
         return {"ok": KG is not None, "sig": SIG, "embed_ready": EMBED_READY, "db": _DB_NAME,
-                "code_sig": CODE_SIG}                 # server compares → respawns a stale worker on mismatch
+                "code_sig": CODE_SIG, "pid": os.getpid()}   # server compares → respawns a stale/mismatched worker
 
     # SYNC endpoint (not async): FastAPI runs it in a threadpool, so the blocking KG/arcade work +
     # the threading.Lock here serialize tool calls WITHOUT blocking the event loop (an async def

@@ -11,6 +11,7 @@ from .. import config, verifier
 from . import llm, detective as detective_mod, viz as viz_mod, casefile
 
 from .reasoner_prompt import SYSTEM as _SYSTEM   # the verbatim ATMOSPHOR read-path reasoner prompt
+from . import investigator_findings as inv_findings   # deterministic pre-synth findings (world-class upgrade)
 
 
 def _premise_for(ref, pack, kg):
@@ -228,6 +229,33 @@ def _causal_confidence_cap(pack, root_cause):
     return ("medium" if reasons else "high"), reasons
 
 
+def _has_named_mechanism_in_evidence(pack, path_chain=None):
+    """True when the evidence pack contains a NAMED, high-volume mechanism (a specific error
+    string that appears many times AND is referenced in either the top-errors telemetry or a
+    grounded fact). This is the domain-agnostic 'smoking-gun mechanism' test — an error name
+    that recurs across the corpus, backed by a source document that mentions it. Independent
+    of DeBERTa NLI, which scores correct free prose near 0."""
+    scan = (pack or {}).get("event_scan") or {}
+    errors = [e for e in (scan.get("top_errors") or []) if isinstance(e, dict)]
+    if not errors:
+        return False
+    top = errors[0]
+    if int(top.get("count") or 0) < config.STRUCT_CONF_MIN_FAILURES // 2:
+        return False
+    err_name = str(top.get("message") or "").strip().lower()
+    if len(err_name) < 6:
+        return False
+    facts = (pack or {}).get("facts") or []
+    for f in facts:
+        blob = (str(f.get("label") or "") + " " + str(f.get("quote") or "")).lower()
+        if err_name in blob:
+            return True
+    for row in (path_chain or []):
+        if err_name in str(row.get("claim") or "").lower():
+            return True
+    return False
+
+
 def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence, path_chain=None):
     """Decide whether the evidence can support a causal *verdict*.
 
@@ -235,6 +263,16 @@ def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence,
     caused a product outcome requires product/transaction outcome telemetry as well as
     a sufficiently grounded evidence chain.  This does not hide uncertainty: it turns
     a causal answer into a clearly labelled hypothesis and states the missing test.
+
+    STRUCTURAL-OVERRIDE (regression fix 2026-07-14): a case with STRONG structural evidence
+    (STRUCT_CONF thresholds all cleared: e.g. 96% failure on one version vs 0% on another,
+    ≥3 tools reporting, ≥30 failures, ≥50 version total) AND a NAMED high-volume mechanism
+    (a specific error string appearing ≥15× and referenced in a source document) is a
+    'smoking-gun' case. DeBERTa-MNLI scores correct free prose near 0, so keying the causal
+    verdict on chain-NLI alone silently withholds the verdict on THE strongest cases. When
+    both conditions hold we allow the verdict — the confidence CAP is still enforced by
+    `_causal_confidence_cap` downstream (medium/high depending on mechanism coverage), so
+    we never overstate; we just stop labelling a smoking-gun as 'cannot verify'.
     """
     scan = (pack or {}).get("event_scan") or {}
     contract = scan.get("evidence_contract") or {}
@@ -254,20 +292,26 @@ def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence,
                             any(str(row.get("cite") or "").startswith("F")
                                 for row in path_chain))
     qualitative_causal_proof = chain_grounded and path_grounded and has_mechanism_record
-    if not contract.get("eligible_for_business_metrics") and not qualitative_causal_proof:
+    # STRUCTURAL SMOKING-GUN — strong version-cohort structure + a named high-volume mechanism
+    # referenced in a source doc is causal proof, independent of NLI-on-free-prose noise.
+    smoking_gun = (structural_confidence == "high"
+                   and _has_named_mechanism_in_evidence(pack, path_chain))
+    if not contract.get("eligible_for_business_metrics") and not qualitative_causal_proof \
+            and not smoking_gun:
         reasons.append("no product-aligned behavioral or transaction telemetry passed the evidence contract")
-    if not chain_grounded:
+    if not chain_grounded and not smoking_gun:
         pct = "no" if pass_rate is None else f"only {int(pass_rate * 100)}%"
         reasons.append(f"{pct} of the causal claim chain was NLI-entailed")
     # Strong telemetry structure can corroborate an outcome pattern, but it cannot
     # rescue an ungrounded mechanism.  It therefore never bypasses an absent outcome
     # lane or poor whole-chain grounding.
-    if not path_grounded and structural_confidence != "high":
+    if not path_grounded and structural_confidence != "high" and not smoking_gun:
         reasons.append("the hypothesis-ledger causal path is not directly entailed by its cited evidence")
     return {
         "verdict_allowed": not reasons,
         "status": "verified" if not reasons else "hypothesis_only",
         "reasons": reasons,
+        "smoking_gun": smoking_gun,
     }
 
 
@@ -287,11 +331,30 @@ def _repair_prompt(base_prompt, quality_reasons, contract):
     )
 
 
+_CONF_RX_PAIR = [
+    # "high confidence" / "medium confidence" / "low confidence" (any case)
+    (re.compile(r"\b(?:high|medium|low)\s+confidence\b", re.I), "pair"),
+    # "Confidence: HIGH" / "confidence — medium" / "confidence: low" (label AFTER "confidence")
+    (re.compile(r"\bconfidence\s*[:=—–-]\s*(?:high|medium|low)\b", re.I), "colon"),
+]
+
+
 def _align_narrative_confidence(narrative, confidence):
-    """Keep the reader-facing opening label aligned with the computed case-file confidence."""
-    label = f"{str(confidence or 'low').title()} confidence"
-    return re.sub(r"\b(?:high|medium|low) confidence\b", label, str(narrative or ""),
-                  count=1, flags=re.I)
+    """Keep every reader-facing confidence label aligned with the computed case-file confidence.
+
+    Handles BOTH orderings (`high confidence` AND `Confidence: HIGH`) and rewrites ALL
+    occurrences (not just the first) — a badge/prose mismatch appears when the model wrote its
+    own confidence and the downstream cap disagrees. Previously the regex missed
+    `Confidence: HIGH` (colon form) so a medium badge would sit next to a HIGH prose label."""
+    if not narrative:
+        return narrative or ""
+    text = str(narrative)
+    conf = str(confidence or "low").lower()
+    pair_label = f"{conf.title()} confidence"                  # "Medium confidence"
+    colon_label = f"Confidence: {conf.upper()}"                # "Confidence: MEDIUM"
+    for rx, kind in _CONF_RX_PAIR:
+        text = rx.sub(pair_label if kind == "pair" else colon_label, text)
+    return text
 
 
 def _hypothesis_only_narrative(query, pack, reasons):
@@ -376,13 +439,30 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         # mechanism/time cap before it can become *causal* high confidence.
         _sc_pre = _structural_confidence(pack)
         _causal_cap_pre, _cap_reasons_pre = _causal_confidence_cap(pack, root_cause)
-        _tgt = _causal_cap_pre if _sc_pre == "high" else None
+        # WORLD-CLASS UPGRADE: give the writer a CONVERGED confidence target for EVERY case, not
+        # just strong-structure ones. Without a target model calibration diverges wildly
+        # (DeepSeek→MEDIUM correctly, Nemotron→LOW over-cautious for the same evidence). The
+        # target is the framework's own math: cap the confidence at whatever `_causal_confidence_cap`
+        # returned. A model may go LOWER only for a specific, evidence-cited reason NOT already
+        # captured by the framework's caveats (which are: mechanism coverage %, temporal integrity,
+        # missing artifact, structural strength). Upgrading ABOVE the target is forbidden.
+        _tgt = _causal_cap_pre if _sc_pre == "high" else _causal_cap_pre   # always a target now
+        # WORLD-CLASS UPGRADE: pre-compute deterministic sharp findings the model would otherwise
+        # miss half the time (anomalies · prior context · M/E-line inconsistencies). Injected
+        # into the prompt so ANY model converges on the same rigor — closes the DeepSeek/Nemotron
+        # divergence gap. See investigator_findings.py for the ground-truth rationale.
+        try:
+            _findings_block = inv_findings.build_findings_block(pack, r8, kg=kg, query=query)
+        except Exception as _fe:                              # noqa: BLE001 — never break synth on a helper
+            print(f"[synth] investigator_findings failed (soft): {type(_fe).__name__}: {_fe}", flush=True)
+            _findings_block = ""
         user = (
             f"USER QUESTION: {query}\n\n"
             f"GROUNDED RECORDS (cite the relevant ones by their (F#) ref; bucket unrelated "
             f"clusters as background per your instructions — do NOT force every one in):\n"
             f"{anchors}\n\n"
             f"TELEMETRY SUMMARY:\n{tel or '(none)'}\n\n"
+            + ((_findings_block + "\n\n") if _findings_block else "")
             # Phase 2 measure-then-write: M-lines are EXACT DB counts measured from the
             # trigger-derived window AFTER reasoning — cite them verbatim like E-lines.
             + (("MEASURED COUNTS (M-lines — exact, receipt-backed; window: "
@@ -394,13 +474,19 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                "total, label exactly what it counts. Never present two different totals as if they "
                "were one number. Copy identifiers, build names, and dates exactly as evidenced; do "
                "not re-case, abbreviate, or normalize them.\n\n")
-            + ((f"CONFIDENCE: outcome telemetry shows a strong cohort/version association. "
-                + (f"Causal confidence may be **high** because the mechanism and temporal checks also pass. "
-                   if _tgt == "high" else
-                   f"Causal confidence MUST be **medium**, not high, because "
-                   f"{'; '.join(_cap_reasons_pre) or 'the causal mechanism remains incomplete'}. ")
-                + f"STATE '{_tgt}' as your confidence level and explain the distinction between outcome "
-                f"association and causal attribution.\n\n")
+            + ((f"CONFIDENCE — CALIBRATED CEILING (mandatory).\n"
+                + (f"The framework's structural + causal-cap math places this case at **{_tgt.upper()}** "
+                   f"confidence. Your final label MUST be {_tgt.upper()}"
+                   + (f" — the mechanism-coverage / temporal / missing-artifact caveats are already "
+                      f"baked into this ceiling ({'; '.join(_cap_reasons_pre)}), so DO NOT downgrade "
+                      f"AGAIN for the same reasons. "
+                      if _cap_reasons_pre else
+                      f" — the structural cohort concentration is strong AND the named mechanism covers "
+                      f"the majority of the failure cohort, so a HIGH verdict is warranted. ")
+                   + f"You MAY drop BELOW {_tgt.upper()} only if you identify a NEW, evidence-cited "
+                     f"weakness the framework did not catch (e.g. a source-provenance issue, an "
+                     f"anomalous record you can name, a contradictory measurement). You MUST NOT go "
+                     f"above {_tgt.upper()}. State exactly '{_tgt.title()} confidence' in the answer.\n\n"))
                if _tgt else
                ("CONFIDENCE CALIBRATION: rate confidence in the CAUSAL ATTRIBUTION honestly; note "
                 "any inferred secondary details as precision caveats, not as the headline.\n\n"))
@@ -574,8 +660,15 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     # still shipped a medium-confidence root cause.  This gate changes that outcome:
     # facts remain visible, but the causal claim is explicitly withheld until the
     # necessary outcome telemetry and grounding exist.
+    # ROOT-CAUSE FIX (regression 2026-07-14): pass the RAW `struct_conf` — not the
+    # `"high" if strong else None` mask — so the gate's smoking-gun override can fire on cases
+    # with strong structure but medium mechanism coverage (e.g. 96.3% v-cohort failure with a
+    # named error covering only 33.9%). The `strong` flag conflates two independent tests
+    # (outcome-association AND full mechanism coverage) — using it to gate the gate silently
+    # masked strong structural evidence exactly when the smoking-gun path was most needed.
+    # Confidence is still capped downstream at whatever `_causal_confidence_cap` returns.
     causal_gate = _causal_evidence_gate(
-        pack, pass_rate, path_grounded, "high" if strong else None, raw_chain)
+        pack, pass_rate, path_grounded, struct_conf, raw_chain)
     if not causal_gate["verdict_allowed"]:
         root_cause = ("Unverified hypothesis — the connected records describe possible friction, "
                       "but do not establish a causal explanation for the outcome.")

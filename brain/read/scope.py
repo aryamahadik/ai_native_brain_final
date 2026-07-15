@@ -390,12 +390,44 @@ def prelim_hypotheses(query, sub_questions, topic_labels, anchor_labels, on_reas
 
     texts = _hyp_texts_dedup(all_texts)[:max(1, config.HYP_MAX)]
     hyps = [{"id": f"H{i + 1}", "text": t} for i, t in enumerate(texts)]
-    if not hyps:   # deterministic fallback frame
+    if not hyps:   # deterministic fallback — LLM chain returned nothing usable
+        # ROOT-CAUSE FIX (regression 2026-07-14): the OLD fallback shipped generic H1/H2/H3 that
+        # IGNORED the scope's topics + anchors — the jury voted on hollow stance targets, and R8
+        # frequently picked the null H3 ("pre-existing or unrelated issue is being mistaken"),
+        # which sent the whole investigation into a "cannot verify" verdict for a case the
+        # evidence CLEARLY supported. The specific fallback below composes concrete H1/H2/H3
+        # from what R2/R3 already discovered — real topic + real entity anchors — so even a
+        # cold LLM day yields USABLE stance targets. Order matters: the SPECIFIC internal-cause
+        # H1 leads (it wins the tally when true), external H2 next, null H3 LAST + narrowly
+        # phrased so it doesn't out-score a strong specific.
         q = query.rstrip("?")
+        primary_topic = (topic_labels[:1] or [""])[0]
+        # dedupe (case-insensitive) so "Checkout Error, checkout, checkout, checkout" doesn't leak
+        # — the anchor list often contains near-duplicates from the scope's entity extractor.
+        _seen, _ta = set(), []
+        for a in (anchor_labels or []):
+            if not a or not str(a).strip():
+                continue
+            k = str(a).strip().lower()
+            if k in _seen:
+                continue
+            _seen.add(k)
+            _ta.append(str(a).strip())
+            if len(_ta) >= 4:
+                break
+        anchor_str = ", ".join(_ta) if _ta else ""
+        topic_note = f" in the {primary_topic!r} area" if primary_topic else ""
+        anchor_note = f" (touching {anchor_str})" if anchor_str else ""
         hyps = [
-            {"id": "H1", "text": f"A recent internal change (deploy/config/release) caused {q}."},
-            {"id": "H2", "text": f"An external or third-party factor (provider/integration) caused {q}."},
-            {"id": "H3", "text": f"A pre-existing or unrelated issue is being mistaken for {q}."},
+            {"id": "H1",
+             "text": f"A recent internal change{topic_note}{anchor_note} — a deploy, "
+                     f"config change, or release — caused {q}."},
+            {"id": "H2",
+             "text": f"An external / third-party factor (a provider outage, integration "
+                     f"failure, or upstream dependency){topic_note} caused {q}."},
+            {"id": "H3",
+             "text": (f"A pre-existing issue{anchor_note} predating the window "
+                      f"is being surfaced now (not caused by a recent change) for {q}.")},
         ]
     if _ck and getattr(config, "HYP_CACHE", True) and hyps:
         _hyp_cache_put(_ck, hyps)        # persist so the SAME query+KG reuses these next run

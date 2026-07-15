@@ -317,44 +317,29 @@ def _is_openrouter_model(model):
 
 
 def _llm(messages, max_tokens=800, model=None, retries=4, reasoning=None):
-    """One non-streaming chat call for the AI TASK PLAN (classify/decompose). DEFAULT model = Nemotron 3 Super
-    via OpenRouter (fast, 1M ctx); an NVIDIA-hosted slug still routes to integrate.api.nvidia.com. Replicated
-    here so act/ never imports server → no circular import. Retries a FEW times on a 429 / transient 5xx so a
-    momentary rate-limit doesn't blow up a sync call; a SUSTAINED limit still raises."""
-    model = model or _ACT_PLAN_MODEL
-    is_or = _is_openrouter_model(model)
-    url = _OPENROUTER_URL if is_or else _NVIDIA_URL
-    key = _OPENROUTER_KEY if is_or else _NVIDIA_KEY
-    eff = (reasoning if reasoning is not None else (_ACT_PLAN_REASONING if is_or else "medium")) or ""
-    body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1.0,
-            "max_tokens": max_tokens, "stream": False}
-    if is_or:
-        if eff.lower() not in ("", "off", "none"):
-            body["reasoning"] = {"effort": eff}          # OpenRouter reasoning format — low = fast
-    else:
-        body["reasoning_effort"] = eff or "medium"       # NVIDIA gpt-oss format
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    last = None
-    for attempt in range(max(1, retries)):
-        try:
-            with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=10.0)) as c:
-                r = c.post(url, headers=headers, json=body)
-                if r.status_code == 429 or 500 <= r.status_code < 600:
-                    last = RuntimeError(f"HTTP {r.status_code}: {r.text[:160]}")
-                    if attempt < retries - 1:
-                        time.sleep(min(8.0, 0.5 * (2 ** attempt)) + random.uniform(0, 1.0))
-                        continue
-                    raise last
-                r.raise_for_status()
-                d = r.json()
-                return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-        except (httpx.TransportError, httpx.TimeoutException) as e:
-            last = e
-            if attempt < retries - 1:
-                time.sleep(min(8.0, 0.5 * (2 ** attempt)) + random.uniform(0, 1.0))
-                continue
-            raise
-    raise last or RuntimeError("llm call failed")
+    """One non-streaming chat call for the AI TASK PLAN (classify/decompose). Funnels through the
+    product fallback chain (`brain.llm_core.call_llm_with_fallback`: deepseek-v4-flash →
+    nemotron-3-ultra:free → nemotron-3-super:free) — the legacy `model=` argument is IGNORED so
+    the whole platform uses one consistent chain. Raises on total chain failure."""
+    try:
+        from brain import llm_core
+    except Exception as e:
+        raise RuntimeError(f"llm_core unavailable: {e}") from e
+    eff = reasoning if reasoning is not None else _ACT_PLAN_REASONING
+    if isinstance(eff, str) and eff.lower() in ("", "off", "none"):
+        eff = None
+    try:
+        return llm_core.call_llm_with_fallback(
+            messages,
+            max_tokens=max_tokens,
+            reasoning_effort=eff,
+            json_mode=False,
+            temperature=0.0,
+            top_p=1.0,
+            timeout=90.0,
+        )
+    except llm_core.LLMCoreError as e:
+        raise RuntimeError(str(e)) from e
 
 
 def _classify_flow(statement, solution):

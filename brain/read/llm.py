@@ -275,15 +275,52 @@ def _content(resp_json):
         raise LLMError(f"Unexpected response shape: {str(resp_json)[:200]}") from e
 
 
+# ── Mistral-jury check (kept isolated from the product chain) ───────────────────
+def _is_mistral_jury(model):
+    """True when the model is a Mistral La Plateforme model (no slash in slug) — the JURY tier
+    still routes through Mistral's own key pool + AIMD scheduler below. Every OTHER read-path
+    model (routing / decompose / hypothesize / synth / metric) now funnels through the product
+    fallback chain in `brain.llm_core`."""
+    return bool(model) and "/" not in str(model)
+
+
 # ── blocking single call (low-volume stages) ────────────────────────────────────
 def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=None,
              temperature=None, top_p=None, reasoning_effort=None, timeout=None):
-    """One blocking chat completion (Mistral or gpt-oss, routed by model name).
+    """One blocking chat completion. NON-JURY models funnel through the product fallback chain
+    (`brain.llm_core.call_llm_with_fallback` — deepseek-v4-flash → nemotron-3-ultra:free →
+    nemotron-3-super:free). Mistral JURY models (ministral-3b-…) keep their dedicated
+    Mistral-key-pool path unchanged (specialized 3B swarm).
 
     Returns parsed dict/list when json_mode=True, else the raw text string.
-    Retries on 429 (rotates the Mistral key) / 5xx / timeout / unparseable-JSON.
     Raises LLMError only after all retries are exhausted."""
     messages = _messages(user, system)
+    # NON-JURY → the product fallback chain. Preserves the caller's JSON/timeout/effort/max_tokens.
+    if not _is_mistral_jury(model):
+        try:
+            from .. import llm_core
+        except Exception as e:
+            raise LLMError(f"llm_core unavailable: {e}") from e
+        try:
+            text = llm_core.call_llm_with_fallback(
+                messages,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+                seed=config.LLM_SEED,
+                json_mode=bool(json_mode),
+                temperature=(config.LLM_TEMPERATURE if temperature is None else float(temperature)),
+                top_p=(1.0 if top_p is None else float(top_p)),
+                timeout=timeout,
+            )
+        except llm_core.LLMCoreError as e:
+            raise LLMError(str(e)) from e
+        if json_mode:
+            parsed = parse_json(text)
+            if parsed is None:
+                raise LLMError(f"unparseable JSON: {str(text)[:160]}")
+            return parsed
+        return text
+    # JURY MISTRAL PATH — unchanged (dedicated key pool + 3B swarm)
     use_json = json_mode
     last_err = None
     for attempt in range(config.LLM_MAX_RETRIES):
@@ -302,8 +339,7 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
         if r.status_code == 429:
             last_err = LLMError("429 rate-limited")
             time.sleep(_retry_after(r, attempt))
-            if not _is_nvidia(model) and not _is_openrouter(model):
-                key = None  # rotate Mistral key (NVIDIA + OpenRouter each have a single key)
+            key = None  # rotate Mistral key
             continue
         if r.status_code == 400 and use_json:
             # some models reject response_format — drop it and lean on parse_json
@@ -349,12 +385,46 @@ def complete_safe(user, *, model, system=None, json_mode=False, max_tokens=None,
 def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=None,
                     temperature=None, top_p=None, reasoning_effort=None,
                     on_reasoning=None, on_content=None, default=None):
-    """Streaming chat completion. Calls on_reasoning(delta) for the model's live
-    thinking (gpt-oss reasoning_content) and on_content(delta) for answer tokens as
-    they arrive; returns the final answer text (parsed if json_mode). On any stream
-    failure it falls back to the blocking complete() so a flaky stream never loses
-    the answer — only the live reasoning won't have streamed."""
+    """Streaming chat completion. NON-JURY models stream through the product fallback chain
+    (`brain.llm_core.stream_llm_with_fallback`); Mistral jury models keep their dedicated path.
+    Calls on_reasoning(delta) / on_content(delta) as tokens arrive; returns the final answer
+    text (parsed if json_mode). On any stream failure the wrapper falls back to the next model
+    in the chain BEFORE any content byte is emitted, and to the blocking complete() only when
+    the whole chain streams empty."""
     messages = _messages(user, system)
+    if not _is_mistral_jury(model):
+        try:
+            from .. import llm_core
+        except Exception as e:
+            print(f"[llm] llm_core unavailable in stream: {e}", flush=True)
+            return default
+        try:
+            text = llm_core.stream_llm_with_fallback(
+                messages,
+                on_reasoning=on_reasoning,
+                on_content=on_content,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+                seed=config.LLM_SEED,
+                json_mode=bool(json_mode),
+                temperature=(config.LLM_TEMPERATURE if temperature is None else float(temperature)),
+                top_p=(1.0 if top_p is None else float(top_p)),
+            )
+        except llm_core.LLMCoreError:
+            text = ""
+        if text.strip():
+            if json_mode:
+                p = parse_json(text)
+                return p if p is not None else default
+            return text
+        # nothing streamed → one blocking attempt via the chain
+        try:
+            return complete(user, model=model, system=system, json_mode=json_mode,
+                            max_tokens=max_tokens, temperature=temperature, top_p=top_p,
+                            reasoning_effort=reasoning_effort)
+        except LLMError:
+            return default
+    # JURY MISTRAL PATH — unchanged
     for attempt in range(config.LLM_MAX_RETRIES):
         _check_deadline()   # halt the whole run if it already blew its budget (don't start a new call)
         try:

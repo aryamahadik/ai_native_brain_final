@@ -1135,10 +1135,14 @@ def _investigate(query, context, em):
     g = case["grounding"]
     _grounded = (f"NLI-checked: {g['entailed']}/{g['checked']} claims entailed"
                  + (f" ({int(g['pass_rate']*100)}% grounded)" if g['pass_rate'] is not None else ""))
-    _reason = case.get("reasoning") or ""
-    _cot = (_reason[:6000] + "…") if len(_reason) > 6000 else (_reason or _grounded)  # cap UI; full in synth_reasoning
+    # ROOT-CAUSE FIX (regression 2026-07-14): the FINAL stage card MUST show the clean grounding
+    # summary — the model's raw chain-of-thought (which some models like Nemotron 3 Ultra emit as
+    # a huge "Let me analyze this investigation request carefully…" dump) is preserved in
+    # `synth_reasoning` for anyone who wants it, but it is NOT the timeline card's summary. The
+    # old code showed the raw reasoning when it was short — different models produced wildly
+    # different stage cards for the same run.
     em.stage("synthesize", "Writing the cited answer", "file-pen",
-            cot=_cot,   # gpt-oss's REAL reasoning is the CoT (full text in result.synth_reasoning)
+             cot=_grounded,   # clean, consistent summary — the full CoT is in result.synth_reasoning
              detail={"grounding": g, "confidence": case["confidence"],
                      "causal_status": case.get("causal_status", "verified"),
                      "grounded_note": _grounded})

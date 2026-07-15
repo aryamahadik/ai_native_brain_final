@@ -23,14 +23,16 @@ HTTP_TIMEOUT = 30.0
 HTTP_RETRIES = 3          # connection-level retries (not SQL errors)
 HTTP_BACKOFF = 0.5        # seconds, doubled each retry
 
-# ── Models: NVIDIA Nemotron 3 Super (via OpenRouter) is THE read-path reasoning model ──
-# Every read-path reasoning LLM call (R0-R3 router/decompose/scope, R8 hypothesize, R8.5
-# agent, R9 debate, the metric sidecar, topic naming) runs on NVIDIA Nemotron 3 Super served
-# through OpenRouter (OpenAI-compatible). The Node-Jury stays on Mistral ministral-3b
-# (JURY_MODEL) and the R10 final cited answer stays on Kimi (FINAL_MODEL) — unchanged. The
-# constant name GPTOSS_MODEL is kept for minimal blast radius; its VALUE is now the Nemotron
-# OpenRouter slug. read/llm.py routes an org/model slug that is NOT gpt-oss/kimi to OpenRouter.
-GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+# ── Models: DeepSeek V4 Flash is THE read-path PRIMARY (with a silent fallback chain) ──
+# Every non-jury read-path LLM call (R0-R3 router/decompose/scope, R8 hypothesize, R8.5 agent,
+# R9 debate, R10 cited synth, the metric sidecar, topic naming) funnels through
+# `brain.llm_core.call_llm_with_fallback` — the product chain:
+#   deepseek/deepseek-v4-flash → nvidia/nemotron-3-ultra-550b-a55b:free → nvidia/nemotron-3-super-120b-a12b:free
+# The Node-Jury stays on Mistral ministral-3b (JURY_MODEL) — its dedicated 3B swarm is untouched.
+# The constant name GPTOSS_MODEL is kept for minimal blast radius (~10 downstream READ_* pins
+# default to it); its VALUE names the CHAIN PRIMARY, but the actual dispatch in read/llm.py
+# ignores the specific slug for non-jury models and walks the chain.
+GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL", "deepseek/deepseek-v4-flash")
 NVIDIA_API_URL = os.environ.get("NVIDIA_API_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")  # set in .env — never hardcode
 # OpenRouter — OpenAI-compatible gateway that serves Nemotron 3 Super (the read-path reasoning model).
@@ -470,11 +472,11 @@ MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL",
 READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", GPTOSS_MODEL)          # R0 router + R1 decompose
 JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   "ministral-3b-2512")   # R5 node swarm — the ONLY Mistral model
 SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  GPTOSS_MODEL)          # R8/R9 + chat (depth); R10 narrative now uses FINAL_MODEL below
-# R10 FINAL cited answer ONLY — swapped to Kimi K2.6 (same NVIDIA endpoint/key) per user 2026-06-09.
-# Max reasoning = chat_template_kwargs {"thinking": true} (probed: kimi's only switch — thinking is
-# off by default, on = full reasoning streamed as delta.reasoning_content like gpt-oss). Everything
-# else (verbatim system prompt, SYNTH_TEMP, evidence payload, R8/R9 on gpt-oss) is unchanged.
-FINAL_MODEL       = os.environ.get("READ_FINAL_MODEL", "moonshotai/kimi-k2.6")
+# R10 FINAL cited answer — now uses the SAME product fallback chain (deepseek → nemotron-ultra:free
+# → nemotron-super:free) via `brain.llm_core.call_llm_with_fallback`. The legacy Kimi pin is
+# retained here as a name label; the actual dispatch in `read/llm.py` ignores it (non-jury models
+# all route through the chain). Overridable via READ_FINAL_MODEL if needed.
+FINAL_MODEL       = os.environ.get("READ_FINAL_MODEL", GPTOSS_MODEL)
 KIMI_MAX_TOKENS   = int(os.environ.get("READ_KIMI_MAX_TOKENS", "32768"))        # kimi completion cap (probed: NVIDIA accepts 32k+; 16k starved the answer — thinking ate ~all of it → truncated prose → fallback)
 
 # ── LLM determinism (the consistency lock the user demanded) ───────────────────

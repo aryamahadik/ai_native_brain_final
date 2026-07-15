@@ -101,44 +101,29 @@ _SYS = (
 
 
 def _openrouter_complete(messages, max_tokens=900, timeout=90.0):
-    """Blocking OpenRouter chat completion for the narrative model. Returns '' on any miss."""
-    model = _cfg.GPTOSS_MODEL
-    key = _cfg.OPENROUTER_API_KEY
-    url = _cfg.OPENROUTER_API_URL
-    if not key:
+    """Executive-summary generation — funnels through the product fallback chain
+    (`brain.llm_core.call_llm_with_fallback`: deepseek-v4-flash → nemotron-3-ultra:free →
+    nemotron-3-super:free). Reasoning is disabled for this straight writing task so the trace
+    doesn't leak into `content` and the full token budget goes to the answer. Returns '' on miss."""
+    try:
+        from brain import llm_core
+    except Exception as e:
+        print(f"[reports.narrative] llm_core unavailable: {e}")
         return ""
-    # Nemotron-3-Super is a reasoning model; disable reasoning for this straight writing task so the
-    # trace never leaks into `content` (it otherwise merges when the reasoning exhausts the token
-    # budget) and the full budget goes to the answer. `content` is then the clean executive summary.
-    body = {
-        "model": model, "messages": messages, "temperature": 0.2, "top_p": 1.0,
-        "max_tokens": max_tokens, "stream": False, "reasoning": {"enabled": False},
-    }
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-               "HTTP-Referer": "https://atmosphor.local", "X-Title": "Atmosphor Reports"}
-    last = None
-    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=timeout, write=10.0, pool=10.0)) as c:
-        for i in range(3):
-            try:
-                r = c.post(url, headers=headers, json=body)
-            except httpx.TimeoutException as e:
-                last = e
-                if i < 2:
-                    time.sleep(1.5 * (i + 1))
-                    continue
-                return ""
-            if r.status_code == 200:
-                d = r.json()
-                return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-            if r.status_code in (429, 500, 502, 503, 504) and i < 2:
-                last = r.status_code
-                time.sleep(1.5 * (i + 1))
-                continue
-            print(f"[reports.narrative] OpenRouter {r.status_code}: {r.text[:200]}")
-            return ""
-    if last:
-        print("[reports.narrative] gave up after retries:", last)
-    return ""
+    try:
+        return llm_core.call_llm_with_fallback(
+            messages,
+            max_tokens=max_tokens,
+            reasoning_effort=None,               # writing task — skip thinking
+            json_mode=False,
+            temperature=0.2,
+            top_p=1.0,
+            timeout=timeout,
+            extra={"reasoning": {"enabled": False}},   # explicit off on OpenRouter
+        )
+    except llm_core.LLMCoreError as e:
+        print(f"[reports.narrative] chain exhausted: {e}")
+        return ""
 
 
 def executive_summary(initiative, spec):

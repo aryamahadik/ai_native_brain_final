@@ -388,7 +388,14 @@ def _cosine(a, b) -> float:
 
 
 def generate_content_with_intelligent_fallback(model: str, contents: str, json_mode: bool = False):
-    """Generate content using Mistral AI with retry on failure (sync, runs in thread)."""
+    """Generate content using Mistral AI with retry on failure (sync, runs in thread).
+
+    UNCHANGED — the scraper deliberately keeps Mistral Codestral (`codestral-2508`) as its
+    extractive model; it is NOT swapped onto the product fallback chain. Codestral's structured
+    extraction quality on scraped-page HTML has been tuned around this model, and the caller
+    already tolerates its 'Prompt-too-large' error class (the extract loop shrinks + retries).
+    Every OTHER non-chat AI caller (initiatives / reports / act / memory / read-path) does route
+    through `brain.llm_core.call_llm_with_fallback`; this one is the intentional exception."""
     client = Mistral(api_key=MISTRAL_API_KEY)
     retries = 0
 

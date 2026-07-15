@@ -61,10 +61,18 @@ def _safe(fn):
 def _make_handler(name):
     """Build the _exec_tool-shaped generator for one worker tool (identical body, differs by name)."""
     def handler(args, trace):
+        # LIVENESS PING: emit an immediate step BEFORE we call _WORKER_URL_FN (which can block up to
+        # AGENT_KG_WORKER_BOOT_SEC ≈ 40-90s spawning the worker). Without it the UI shows a long silent
+        # freeze between "reasoning done" and "tool started". Rendered as a small "Opening data workspace…"
+        # row; it's replaced by the real step when the tool actually runs.
+        _prep_sid = f"prep_{name}_{id(args)}"
+        yield {"type": "step", "step": {"kind": "graph", "title": name,
+                                        "detail": "opening data workspace…", "sid": _prep_sid}}
         url = _safe(_WORKER_URL_FN)
         if not url:
             # visible step so the attempt isn't INVISIBLE in the timeline (loop philosophy §0k)
-            yield {"type": "step", "step": {"kind": "graph", "title": name, "detail": "data worker unavailable"}}
+            yield {"type": "step", "step": {"kind": "graph", "title": name,
+                                            "detail": "data worker unavailable", "sid": _prep_sid}}
             yield ("__result__", f"[TOOL ERROR] `{name}` is unavailable (the KG data worker isn't "
                                  f"running). This is a system failure, NOT data — tell the user the "
                                  f"lookup failed; do not cite it as a number or guess one.")

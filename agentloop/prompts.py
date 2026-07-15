@@ -112,7 +112,44 @@ DATA_DISCIPLINE = (
     "make ONE kg_count call scoped to it — do not enumerate sub-streams and add them up, which risks "
     "missing some. Cite only numbers a tool actually returned. Outcome words "
     "like 'successful'/'failed' are rarely literal field values — use kg_classify to discover where the "
-    "outcome lives (event name, a status field, a boolean) before counting.")
+    "outcome lives (event name, a status field, a boolean) before counting.\n"
+    "PICK THE RIGHT DATA TOOL — this matters for speed AND correctness:\n"
+    "• ONE integration, simple 'top N latest / oldest' → kg_search_records (integrations=['jira'], "
+    "sort='latest', limit=5). Use for 'latest 5 jira tickets', 'oldest 3 zendesk tickets'.\n"
+    "• MULTIPLE integrations, SAME slice per tool ('errors across jira + sentry + datadog') → "
+    "kg_multi_search (one shared filter, per_integration limit).\n"
+    "• MULTIPLE integrations, DIFFERENT filter/limit/sort/keywords PER tool — the killer case:\n"
+    "  ‘top 5 jira on DTF transfer AND oldest 2 zendesk on checkouts’, ‘10 latest slack messages from "
+    "#eng + 5 newest notion pages about pricing’, ‘3 open bugs from jira on billing + 2 recent stripe "
+    "failed charges’ → data_lookup with a SPEC PER SOURCE, each carrying its own integration, keywords, "
+    "sort, limit, since/until, field_filters, stream. This is a SINGLE tool call — never fire multiple "
+    "kg_search_records for a multi-source query, and never drop the per-source specificity down to one "
+    "shared filter (that mixes their tickets up). Example spec array:\n"
+    "  [{integration:'jira', keywords:['DTF','transfer'], sort:'latest', limit:5},\n"
+    "   {integration:'zendesk', keywords:['checkout'], sort:'oldest', limit:2}]\n"
+    "You can nest as many specs as the user asked for (2 sources, 5 sources, one per integration) — "
+    "data_lookup returns per-source counts, the returned records grouped by source, AND a grand total.\n"
+    "• A PERSON / TEAMMATE → kg_who_is (entity-scoped, NOT kg_search_records on their name).\n"
+    "COMPLEX / NESTED queries. A single user message can combine several data asks ('list 5 jira on X, 3 "
+    "zendesk on Y, then tell me how many failed'). Break it into the MINIMUM tool calls: one data_lookup "
+    "for the multi-source list, then a kg_count / kg_classify for the follow-on count. Chain them in one "
+    "turn — do NOT ask the user to break it down.")
+
+INVESTIGATION_MEMORY = (
+    "PRIOR INVESTIGATION IN THIS THREAD. When the system prompt says '[PRIOR INVESTIGATION IN THIS "
+    "THREAD]', an investigation already ran here and you are looking at ITS grounded results. The "
+    "compact HEADER is always in your context (question, hypothesis, confidence, anchor totals, "
+    "scope). Additional sections are pulled by RELEVANCE to the current follow-up.\n"
+    "  · If the header + injected sections have what the user asked for, ANSWER — do not re-tool.\n"
+    "  · If the follow-up needs a section that ISN'T in your context (a specific error line, a "
+    "specific version's count, the evidence chain, counter-evidence, a step's detail, the full "
+    "timeline, the full conclusion), CALL `investigation_read` with the section name — do NOT run "
+    "a fresh kg_* lookup or deep_investigate to re-derive it, and do NOT say 'I don't have that'.\n"
+    "  · Sections: telemetry · errors · versions · integrations · timeline · steps · conclusion · "
+    "hypotheses · evidence · counter · header · all. Prefer the SPECIFIC section over 'all'.\n"
+    "  · GROUNDING RULE: cite ONLY numbers/names/facts that appear verbatim in the header, an "
+    "injected section, or an `investigation_read` result. Never invent a per-tool count, error line, "
+    "or version. If a section is empty, say so — do not fill the gap.")
 
 STYLE = (
     "STYLE. Answer directly first, then support it. Use plain prose; use a short list or small table "
@@ -327,6 +364,7 @@ _BLOCKS = {
     "data_discipline": DATA_DISCIPLINE, "style": STYLE, "web": WEB, "security": SECURITY,
     "visualize": VISUALIZE, "elicit": ELICIT, "skills": SKILLS, "web_scrape": WEB_SCRAPE,
     "code_analysis": CODE_ANALYSIS, "code_pointer": CODE_POINTER,
+    "investigation_memory": INVESTIGATION_MEMORY,
 }
 
 
@@ -336,15 +374,16 @@ def agentic_blocks(is_code=False):
     bloat + contradict the terse style on every plain lookup/chat turn."""
     if is_code:
         return ["identity", "security", "decide", "tool_use", "grounding", "data_discipline",
-                "code_analysis", "visualize", "elicit", "skills", "web", "style"]
+                "investigation_memory", "code_analysis", "visualize", "elicit", "skills", "web", "style"]
     return ["identity", "security", "decide", "tool_use", "grounding", "data_discipline",
-            "code_pointer", "visualize", "elicit", "skills", "web", "style"]
+            "investigation_memory", "code_pointer", "visualize", "elicit", "skills", "web", "style"]
 
 LANES = {
-    "agentic": ["identity", "security", "decide", "tool_use", "grounding", "data_discipline", "code_analysis",
-                "visualize", "elicit", "skills", "web", "style"],
+    "agentic": ["identity", "security", "decide", "tool_use", "grounding", "data_discipline",
+                "investigation_memory", "code_analysis", "visualize", "elicit", "skills", "web", "style"],
     "web": ["identity", "security", "tool_use", "grounding", "web", "style"],
-    "data": ["identity", "security", "tool_use", "grounding", "data_discipline", "style"],
+    "data": ["identity", "security", "tool_use", "grounding", "data_discipline",
+             "investigation_memory", "style"],
     "code": ["identity", "security", "tool_use", "grounding", "code_analysis", "style"],
 }
 

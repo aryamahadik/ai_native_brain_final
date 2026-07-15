@@ -25,8 +25,11 @@ MAX_TURNS = int(os.environ.get("AGENTLOOP_MAX_TURNS", "14"))     # max tool-call
 BURST_SLEEP = float(os.environ.get("AGENTLOOP_BURST_SLEEP", "0"))  # gap between back-to-back tool calls
 MAX_SEC = float(os.environ.get("AGENTLOOP_MAX_SEC", "300"))      # wall-clock budget for the whole loop
 STUCK_LIMIT = int(os.environ.get("AGENTLOOP_STUCK_LIMIT", "3"))  # identical tool-call repeats before a loop-guard
-CONTEXT_BUDGET = int(os.environ.get("AGENTLOOP_CONTEXT_CHARS", "90000"))  # compress old tool results past this
-KEEP_RECENT_TOOLS = int(os.environ.get("AGENTLOOP_KEEP_RECENT_TOOLS", "5"))
+# Compaction threshold — compress OLDER tool results only after we cross this. All 3 chat models are
+# 1M-context (DeepSeek V4 Flash / Nemotron 3 Ultra & Super), so ~2.4M chars (≈600K tokens) is a
+# healthy operating band that still keeps a big margin under the model cap for the actual reply.
+CONTEXT_BUDGET = int(os.environ.get("AGENTLOOP_CONTEXT_CHARS", "2400000"))  # compress old tool results past this
+KEEP_RECENT_TOOLS = int(os.environ.get("AGENTLOOP_KEEP_RECENT_TOOLS", "8"))
 
 
 def _ctx_chars(messages):

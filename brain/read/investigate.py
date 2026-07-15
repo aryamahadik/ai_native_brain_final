@@ -141,6 +141,63 @@ def _fmt_tally(tally):
     return "; ".join(f"{h}:{v['score']:+d}" for h, v in rows)
 
 
+# Phrases that signal a "null / pre-existing / unrelated" hypothesis — one that should NEVER
+# out-rank a specific H that ties a concrete change to concrete failures. When the R8 LLM picks a
+# null H even though evidence anchors a specific one, promote the specific one (regression fix).
+_NULL_HYP_RX = re.compile(
+    r"\b(pre[-\s]?existing|unrelated|not\s+caused\s+by|no\s+recent\s+change|"
+    r"being\s+mistaken|misattributed|coincidence|is\s+being\s+surfaced\s+now)\b",
+    re.I,
+)
+
+
+def _is_null_hyp(hyp):
+    return bool(hyp) and bool(_NULL_HYP_RX.search(str((hyp or {}).get("statement") or (hyp or {}).get("text") or "")))
+
+
+def _has_specific_evidence(pack, event_scan):
+    """True when the pack carries CONCRETE mechanism evidence (a version-tagged failure spike,
+    a named error string with meaningful volume, or a deploy record in the graph chains). Used
+    to guard R8 primary selection: if THIS is true, we do NOT let a null hypothesis win."""
+    ev = event_scan or {}
+    vb = ev.get("version_breakdown") or []
+    if vb:
+        for v in vb:
+            if isinstance(v, dict) and (v.get("failed") or 0) > 5 and (v.get("fail_pct") or 0) >= 15:
+                return True
+    te = ev.get("top_errors") or []
+    if te:
+        top = te[0] if isinstance(te[0], (dict, tuple, list)) else None
+        if top:
+            cnt = top.get("count") if isinstance(top, dict) else (top[1] if len(top) > 1 else 0)
+            if int(cnt or 0) >= 5:
+                return True
+    for f in (pack.get("facts") or []):
+        lab = str(f.get("label") or "").lower()
+        if "deploy" in lab or "release" in lab or "commit" in lab or "rollout" in lab:
+            return True
+    for ch in (pack.get("graph_chains") or []):
+        if isinstance(ch, dict) and (ch.get("nodes") or ch.get("edges")):
+            return True
+    return False
+
+
+def _pick_primary_safely(candidate, hyps, pack, event_scan):
+    """Return the R8 primary hypothesis id, but never let a null-hypothesis win when concrete
+    evidence exists. Falls back to the first non-null H (or the first H if all are null)."""
+    by_id = {h.get("id"): h for h in (hyps or []) if isinstance(h, dict) and h.get("id")}
+    cand = by_id.get(candidate)
+    if cand and not _is_null_hyp(cand):
+        return candidate                                             # LLM's pick is fine
+    # Candidate is a null H OR wasn't in the list. Only override when we have specific evidence.
+    if not _has_specific_evidence(pack, event_scan):
+        return candidate if candidate in by_id else (hyps[0]["id"] if hyps else "H1")
+    for h in hyps:
+        if not _is_null_hyp(h):
+            return h.get("id") or candidate
+    return candidate if candidate in by_id else (hyps[0]["id"] if hyps else "H1")
+
+
 def investigate(kg, query, sub_questions, reduced, bound, event_scan=None, on_reasoning=None):
     """R8. Returns {reasoning, primary, hypotheses, evidence_pack}."""
     pack = build_evidence_pack(kg, reduced, bound, event_scan=event_scan)
@@ -159,12 +216,23 @@ def investigate(kg, query, sub_questions, reduced, bound, event_scan=None, on_re
     out = llm.complete_stream(user, model=config.SYNTH_MODEL, system=_SYSTEM,
                             json_mode=True, max_tokens=900, on_reasoning=on_reasoning, default=None)
     if not isinstance(out, dict) or not out.get("hypotheses"):
-        # degrade: surface the strongest prior hypothesis from the tally
+        # Degrade: use the PRELIM hypotheses (already carried by the tally) as the hypothesis set,
+        # but pick the primary the same way R8 does — first specific (non-null) H, guarded by the
+        # "specific evidence exists" heuristic. This stops a hollow tally from crowning a null H.
         rows = sorted(pack["tally"].items(), key=lambda x: -x[1]["score"])
-        prim = rows[0][0] if rows else "H1"
         hyps = [{"id": h, "statement": v["text"], "evidence_for": [], "evidence_against": [],
                  "assessment": "possible", "rationale": "LLM unavailable; tally-derived"}
-                for h, v in rows[:3]]
+                for h, v in rows[:4]]
+        tally_top = rows[0][0] if rows else "H1"
+        prim = _pick_primary_safely(tally_top, hyps, pack, event_scan)
+        # UX polish: display order = PRIMARY FIRST so the timeline's "Theories tested" panel
+        # leads with the winning hypothesis (previously it was tally-score order → null H first).
+        # Also mark the primary as "likely" so it reads as the leading candidate, not a coin-flip.
+        prim_idx = next((i for i, h in enumerate(hyps) if h.get("id") == prim), 0)
+        if prim_idx > 0:
+            hyps.insert(0, hyps.pop(prim_idx))
+        if hyps:
+            hyps[0]["assessment"] = "likely"
         return {"reasoning": "Reasoner unavailable — surfaced the strongest prior.",
                 "primary": prim, "hypotheses": hyps, "evidence_pack": pack}
     # validate hypothesis fact refs exist (F-survivors AND E-telemetry refs)
@@ -174,9 +242,21 @@ def investigate(kg, query, sub_questions, reduced, bound, event_scan=None, on_re
         h["evidence_against"] = [r for r in (h.get("evidence_against") or []) if r in valid_refs]
         if str(h.get("assessment", "")).lower() not in ("likely", "possible", "ruled_out"):
             h["assessment"] = "possible"
+    # ROOT-CAUSE FIX (regression 2026-07-14): when the R8 LLM picks a "null / pre-existing / unrelated"
+    # hypothesis DESPITE concrete evidence (a version-tagged failure spike, a named error with volume,
+    # a deploy/commit in the graph chain), promote the first SPECIFIC hypothesis. The old behavior sent
+    # the whole run to a "cannot verify" verdict for cases the evidence strongly supported.
+    picked = out.get("primary") or out["hypotheses"][0]["id"]
+    picked = _pick_primary_safely(picked, out["hypotheses"], pack, event_scan)
+    # UX polish: ensure the primary is FIRST in the hypothesis list so the "Theories tested" panel
+    # reads primary → others (a rehomed primary shouldn't appear below its own ruled-out siblings).
+    hyps_ordered = list(out["hypotheses"])
+    prim_idx = next((i for i, h in enumerate(hyps_ordered) if h.get("id") == picked), 0)
+    if prim_idx > 0:
+        hyps_ordered.insert(0, hyps_ordered.pop(prim_idx))
     return {"reasoning": str(out.get("reasoning", ""))[:600],
-            "primary": out.get("primary") or out["hypotheses"][0]["id"],
-            "hypotheses": out["hypotheses"], "evidence_pack": pack}
+            "primary": picked,
+            "hypotheses": hyps_ordered, "evidence_pack": pack}
 
 
 if __name__ == "__main__":

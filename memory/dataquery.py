@@ -90,12 +90,13 @@ def _vocab(recs):
 
 # ── PLAN: LLM translates the question → structured plan (cached; heuristic fallback) ───────────
 def _plan_llm(query, recs, vocab):
-    key = os.environ.get("NVIDIA_API_KEY", "")
-    if not key:
-        return None
+    # Route through the product fallback chain (deepseek → nemotron-ultra → nemotron-super) so
+    # a rate-limited primary transparently drops to the next model. Returns None on total failure.
     try:
-        import httpx
+        from brain import llm_core
     except Exception:
+        return None
+    if not llm_core._api_key():
         return None
     sample = next((r for r in recs if r.get("time")), recs[0]) if recs else {}
     sys = (
@@ -179,17 +180,19 @@ def _plan_llm(query, recs, vocab):
             f"EVENT→OUTCOME: {json.dumps(name_out)}\n\n"
             f"Sample record: {json.dumps(sample, default=str)}\n\n"
             f"Question: {query}\n\nJSON plan:")
-    body = {"model": _PLAN_MODEL, "temperature": 0, "top_p": 1.0, "max_tokens": 700,
-            "stream": False, "reasoning_effort": "low",
-            "messages": [{"role": "system", "content": sys}, {"role": "user", "content": user}]}
     try:
-        with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=45.0, write=10.0, pool=10.0)) as c:
-            r = c.post(_NVIDIA_URL, headers={"Authorization": f"Bearer {key}",
-                                             "Content-Type": "application/json"}, json=body)
-        if r.status_code != 200:
-            return None
-        content = (((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+        content = llm_core.call_llm_with_fallback(
+            [{"role": "system", "content": sys}, {"role": "user", "content": user}],
+            max_tokens=700,
+            reasoning_effort="low",
+            json_mode=False,
+            temperature=0.0,
+            top_p=1.0,
+            timeout=45.0,
+        )
     except Exception:
+        return None
+    if not content:
         return None
     m = re.search(r"\{.*\}", content, re.S)
     if not m:

@@ -56,9 +56,24 @@ def tokenizer_name():
 
 # ── per-model context window + output reserve (the meter's denominator) ───────────────────────
 # context = the model's full input+output window; reserve = tokens we keep free for the reply, so
-# usable input ≈ context - reserve. Env-overridable (READ_CHAT_CTX_<id>) — nothing baked in.
+# usable input ≈ context - reserve. Env-overridable (CHAT_CTX_<id>) — nothing baked in.
+# Sweet spot: reserve is the model's ACTUAL max_completion_tokens (from brain/llm_core.py, cross-
+# checked against OpenRouter /api/v1/models). That way the meter says "usable input = 983K" for
+# DeepSeek — matching what the API actually accepts — and users can push huge context in without
+# the meter falsely reading full at 131K.
 _DEFAULT_RESERVE = int(os.environ.get("CHAT_CTX_RESERVE", "16384"))
 MODEL_CONTEXT = {
+    # === LIVE chat picker (3 models) — 1M-context, verified against OpenRouter caps ===
+    # SWEET SPOT: reserve = 16K (comfortable for the largest realistic chat answer + a full dashboard
+    # + tool JSON in the reply pipeline). A typical chat reply is 300-4K tokens, so 16K is plenty; the
+    # remaining ~1M is USABLE INPUT — the whole conversation, memory, injected investigation, files.
+    # The model's HARD output cap (65K/65K/262K) is still enforced by the API request `max_tokens`; the
+    # meter's reserve is UX-side "how much room to leave", not a technical ceiling. Override per model
+    # with CHAT_DEEPSEEK_RESERVE / CHAT_ULTRA_RESERVE / CHAT_NEMOTRON_RESERVE if you need huge output.
+    "deepseek-v4-flash":     {"context": 1_048_576, "reserve": int(os.environ.get("CHAT_DEEPSEEK_RESERVE", "16384"))},   # 1M ctx · usable input ≈ 1,032K
+    "nemotron-3-ultra":      {"context": 1_000_000, "reserve": int(os.environ.get("CHAT_ULTRA_RESERVE", "16384"))},      # 1M ctx · usable input ≈ 984K
+    "nemotron-3-super":      {"context": 1_000_000, "reserve": int(os.environ.get("CHAT_NEMOTRON_RESERVE", "16384"))},   # 1M ctx · usable input ≈ 984K
+    # === Legacy / retired picker options, kept so a stored thread with an old model still meter-renders ===
     "gpt-oss-120b":          {"context": 131072,  "reserve": _DEFAULT_RESERVE},
     "kimi-k2.6":             {"context": 262144,  "reserve": _DEFAULT_RESERVE},
     "glm-5.1":               {"context": 200000,  "reserve": _DEFAULT_RESERVE},
@@ -66,7 +81,6 @@ MODEL_CONTEXT = {
     "minimax-m3":            {"context": 1000000, "reserve": _DEFAULT_RESERVE},
     "step-3.7-flash":        {"context": 262144,  "reserve": _DEFAULT_RESERVE},   # 256K total (input+output summed, verified)
     "gemma-4-31b":           {"context": 262144,  "reserve": int(os.environ.get("CHAT_GEMMA_RESERVE", "8192"))},   # 256K ctx · 8192 max output
-    "nemotron-3-super":      {"context": 1000000, "reserve": int(os.environ.get("CHAT_NEMOTRON_RESERVE", "32768"))}, # 1M ctx · free-tier output cap 32768
     "laguna-xs2":            {"context": 262144,  "reserve": int(os.environ.get("CHAT_LAGUNA_RESERVE", "32768"))}, # 256K ctx · 32768 max output
 }
 

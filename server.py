@@ -9704,57 +9704,38 @@ AGENT_DEEP_INVESTIGATE_MAX_SEC = float(os.environ.get("AGENT_DEEP_INVESTIGATE_MA
 AGENT_KG_WORKER_PORT = int(os.environ.get("AGENT_KG_WORKER_PORT", "8011"))
 AGENT_KG_WORKER_BOOT_SEC = float(os.environ.get("AGENT_KG_WORKER_BOOT_SEC", "90"))
 
-# UI id → provider + model id + max OUTPUT tokens (sized to each model's full output window
-# so long answers/thinking aren't truncated) + per-model extras.
-#   gpt-oss-120b          → NVIDIA, thinking via reasoning_effort.       128k ctx / 131k out
-#   kimi-k2.6             → NVIDIA, answers directly.                    256k ctx / 256k out
-#   glm-5.1              → NVIDIA, MAX thinking via chat_template_kwargs  200k ctx / 131k out
-#                           enable_thinking (binary — on IS highest); streams reasoning_content.
-#   gemini-3.1-flash-lite → Google native, MAX thinking (level "high").   1M ctx /  64k out
-#   minimax-m3            → NVIDIA, MAX thinking via chat_template_kwargs   128k out (probed cap;
-#                           thinking_mode "enabled"; streams reasoning_content). Long-reasoning.
+# AI CHAT model catalog — reduced to the 3 OpenRouter models the product supports. The response-
+# generation dispatcher (`_chat_stream_with_fallback`) tries the user's selected model first and
+# transparently falls back to the other two (in the fixed CHAT_FALLBACK_CHAIN order) if the selected
+# one errors BEFORE emitting any content — the fallback never runs mid-stream (splicing two answers).
+#   deepseek-v4-flash → paid; primary. 1M ctx, graded reasoning via OpenRouter `reasoning:{effort}`.
+#   nemotron-3-ultra  → free; heavy-reasoning fallback. 1M ctx, graded reasoning.
+#   nemotron-3-super  → free; lighter fallback. 1M ctx, graded reasoning.
+#   output caps — set to each model's REAL max_completion_tokens from OpenRouter's /api/v1/models
+#   (verified live 2026-07-14). Requesting higher will 400. Overridable via CHAT_*_MAX env vars.
+#     deepseek-v4-flash → 1,048,576 ctx /  65,536 max out (paid)
+#     nemotron-3-ultra  → 1,000,000 ctx /  65,536 max out (:free)
+#     nemotron-3-super  → 1,000,000 ctx / 262,144 max out (:free — the largest of the three)
+#   extras — every model ships with `reasoning:{effort:"high"}` so the model reasons at MAX by default
+#   even when the client sends no thinking hint. _apply_thinking overrides this per-turn if the user picks
+#   a lower effort in the chat bar. All three expose OpenRouter's unified `reasoning` param + reasoning_effort.
+_MAX_REASONING = {"reasoning": {"effort": "high"}}
 CHAT_MODELS = {
-    "gpt-oss-120b":          {"provider": "nvidia", "id": "openai/gpt-oss-120b",   "max_tokens": 131072, "extra": {"reasoning_effort": "medium"}},
-    "kimi-k2.6":             {"provider": "nvidia", "id": "moonshotai/kimi-k2.6",  "max_tokens": 262144, "extra": {}},
-    "glm-5.1":               {"provider": "nvidia", "id": "z-ai/glm-5.1",          "max_tokens": 131072, "extra": {"chat_template_kwargs": {"enable_thinking": True}}},
-    "gemini-3.1-flash-lite": {"provider": "gemini", "id": "gemini-3.1-flash-lite", "max_tokens": 65536,  "extra": {}},
-    "minimax-m3":            {"provider": "nvidia", "id": "minimaxai/minimax-m3",  "max_tokens": 131072, "extra": {"chat_template_kwargs": {"thinking_mode": "enabled"}}},
-    # StepFun Step 3.7 Flash → NVIDIA (works on the shared NVIDIA_API_KEY — no separate key needed). A
-    # reasoning model: emits reasoning_content then content, streams over SSE (no special params needed).
-    # REAL window (verified vs the gateway, 2026-06-16): 262,144 total tokens — here NVIDIA SUMS input+output
-    # (err: "input + output ≤ 262144"), so max_tokens must leave room for the prompt (can't be the full 262k).
-    # 32k output is generous for chat + reasoning and stays safe for any realistic input (env CHAT_STEP_MAX).
-    "step-3.7-flash":        {"provider": "nvidia", "id": "stepfun-ai/step-3.7-flash",
-                              "max_tokens": int(os.environ.get("CHAT_STEP_MAX", "32768")), "extra": {}},
-    # OpenRouter — Google Gemma 4 31B IT (free). OpenAI-compatible streaming; thinking/effort mapped to
-    # OpenRouter's unified `reasoning` param (see _apply_thinking mech="openrouter"). REAL caps (from the
-    # OpenRouter model API): 256K context · 8192 max OUTPUT tokens — requesting more than 8192 is rejected.
-    "gemma-4-31b":           {"provider": "openrouter", "id": "google/gemma-4-31b-it:free",
-                              "max_tokens": int(os.environ.get("CHAT_GEMMA_MAX", "8192")), "extra": {}},
-    # OpenRouter — NVIDIA Nemotron 3 Super 120B (free). 1M context; the model's stated 262144 output cap is
-    # NOT usable on the FREE tier (it stalls → read-timeout), so we cap output at a value that streams fast
-    # (≤65536 verified, first token ~1.5s). Supports reasoning (thinking/effort via the openrouter mech).
-    "nemotron-3-super":      {"provider": "openrouter", "id": "nvidia/nemotron-3-super-120b-a12b:free",
-                              "max_tokens": int(os.environ.get("CHAT_NEMOTRON_MAX", "32768")), "extra": {}},
-    # Code-analysis primary: larger reasoning model for repository traversal. The specialized Act pipeline
-    # below has the same model and an explicit Laguna fallback chain.
-    "nemotron-3-ultra":      {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
-                              "max_tokens": int(os.environ.get("CHAT_NEMOTRON_ULTRA_MAX", "32768")), "extra": {}},
-    # OpenRouter — Poolside Laguna XS.2 (free). REAL caps: 256K context · 32768 max OUTPUT · supports reasoning.
-    "laguna-xs2":            {"provider": "openrouter", "id": "poolside/laguna-xs-2.1:free",
-                              "max_tokens": int(os.environ.get("CHAT_LAGUNA_MAX", "32768")), "extra": {}},
-    "laguna-m1":             {"provider": "openrouter", "id": "poolside/laguna-m.1:free",
-                              "max_tokens": int(os.environ.get("CHAT_LAGUNA_M1_MAX", "32768")), "extra": {}},
+    "deepseek-v4-flash":  {"provider": "openrouter", "id": "deepseek/deepseek-v4-flash",
+                           "max_tokens": int(os.environ.get("CHAT_DEEPSEEK_MAX", "65536")),
+                           "extra": dict(_MAX_REASONING)},
+    "nemotron-3-ultra":   {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+                           "max_tokens": int(os.environ.get("CHAT_NEMOTRON_ULTRA_MAX", "65536")),
+                           "extra": dict(_MAX_REASONING)},
+    "nemotron-3-super":   {"provider": "openrouter", "id": "nvidia/nemotron-3-super-120b-a12b:free",
+                           "max_tokens": int(os.environ.get("CHAT_NEMOTRON_MAX", "262144")),
+                           "extra": dict(_MAX_REASONING)},
 }
-DEFAULT_CHAT_MODEL = "nemotron-3-super"
-# NVIDIA's free `integrate.api.nvidia.com` endpoint is currently unreliable — it read-times-out on EVERY
-# call (verified 2026-07-05). That silently broke the CHAT lane: the intent ROUTER (which used NVIDIA
-# gpt-oss) hung → fell back to plain `chat`, so dynamic routing died and lanes only worked when the user
-# FORCED them; and the plain-chat answer (default gpt-oss) stalled. OpenRouter (Nemotron 3 Super) works
-# (verified ~2-4s, correct routing). So while NVIDIA is down we transparently remap any nvidia-provider
-# CHAT model onto a working OpenRouter model. Flip CHAT_NVIDIA_ENABLED=1 to restore NVIDIA once it recovers.
-CHAT_NVIDIA_ENABLED = os.environ.get("CHAT_NVIDIA_ENABLED", "0") == "1"
-CHAT_OPENROUTER_FALLBACK = os.environ.get("CHAT_OPENROUTER_FALLBACK", "nemotron-3-super")
+DEFAULT_CHAT_MODEL = "deepseek-v4-flash"
+# Fixed fallback order — used by `_chat_stream_with_fallback` to try the selected model, then walk this
+# chain (skipping the already-tried selected one). Order = capability descending: paid deepseek → free
+# ultra → free super. Every entry MUST be a key in CHAT_MODELS.
+CHAT_FALLBACK_CHAIN = ["deepseek-v4-flash", "nemotron-3-ultra", "nemotron-3-super"]
 # THE ROUTER model — the pre-turn intent classifier ran on NVIDIA gpt-oss (now dead → every turn fell back
 # to plain chat). Point it at the working OpenRouter Nemotron; the ':free' slug auto-routes through
 # _nvidia_complete's OpenRouter branch. Verified: correct lanes (hi→chat, weather→web, counts→lookup,
@@ -9763,19 +9744,11 @@ CHAT_ROUTER_MODEL = os.environ.get("CHAT_ROUTER_MODEL", "nvidia/nemotron-3-super
 
 
 def _resolve_chat_model(name):
-    """Map a chat-model key → (working_key, spec). While NVIDIA is disabled (CHAT_NVIDIA_ENABLED=0), an
-    nvidia-provider model transparently falls back to a working OpenRouter model, so the chat NEVER hits the
-    dead endpoint — regardless of the user's saved model pick. Non-NVIDIA picks (gemini / openrouter) pass
-    through unchanged. Unknown key → the default model."""
-    spec = CHAT_MODELS.get(name) or CHAT_MODELS[DEFAULT_CHAT_MODEL]
+    """Map a chat-model key → (key, spec). Unknown / legacy key → the default model. All three supported
+    models are OpenRouter, so there is no provider remapping — the returned spec is always used as-is."""
     if name not in CHAT_MODELS:
         name = DEFAULT_CHAT_MODEL
-    if not CHAT_NVIDIA_ENABLED and spec.get("provider") == "nvidia":
-        fb = CHAT_OPENROUTER_FALLBACK
-        fspec = CHAT_MODELS.get(fb)
-        if fspec and fspec.get("provider") != "nvidia":
-            return fb, fspec
-    return name, spec
+    return name, CHAT_MODELS[name]
 # CODE-LANE MODEL STABILIZER — the user's complaint "models behaving differently, pulling anything, not
 # stable" is largely the agent lane running on whatever model they picked, and each model's tool-calling
 # quirks produce a different flailing flow. These models do NATIVE function-calling cleanly and reliably
@@ -9790,8 +9763,8 @@ CODE_AGENT_FORCE = os.environ.get("CODE_AGENT_FORCE", "1") == "1"              #
 # for code turns so the agent can chain Semantic→Grep→Read→Trace across several files without hitting the
 # forced-synthesis fallback mid-investigation. Knob; 0 = use the agentloop default.
 CODE_AGENT_MAX_TURNS = int(os.environ.get("CODE_AGENT_MAX_TURNS", "22"))
-_STRONG_CODE_MODELS = {"gpt-oss-120b", "kimi-k2.6", "nemotron-3-super", "nemotron-3-ultra", "glm-5.1", "laguna-xs2", "laguna-m1"}
-_WEAK_CODE_MODELS = {"minimax-m3", "step-3.7-flash", "gemini-3.1-flash-lite", "gemma-4-31b"}
+_STRONG_CODE_MODELS = {"deepseek-v4-flash", "nemotron-3-ultra", "nemotron-3-super"}
+_WEAK_CODE_MODELS: set[str] = set()
 
 
 def _code_lane_spec(route, user_model, spec):
@@ -9817,19 +9790,12 @@ _CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
 #   gpt-oss → reasoning_effort low/med/high (can't hard-off: low ≈ minimal) · kimi/glm/minimax → a
 #   chat_template_kwargs flag (clean on/off, no levels) · gemini → thinkingLevel low/high + budget 0
 #   to disable · step → always reasons (no control).
+# All 3 chat models default to HIGH reasoning — the deepest thinking each supports out of the box (user
+# can still dial down via the chat-bar effort control; None from the client = keep this default).
 THINKING_CAPS = {
-    "gpt-oss-120b":          {"off": False, "levels": ["low", "medium", "high"], "mech": "effort",                 "default_on": True,  "default_level": "medium"},
-    "kimi-k2.6":             {"off": True,  "levels": [],                         "mech": "ctk:thinking:bool",       "default_on": False, "default_level": None},
-    "glm-5.1":               {"off": True,  "levels": [],                         "mech": "ctk:enable_thinking:bool","default_on": True,  "default_level": None},
-    "gemini-3.1-flash-lite": {"off": True,  "levels": ["low", "high"],            "mech": "gemini",                  "default_on": True,  "default_level": "high"},
-    "minimax-m3":            {"off": True,  "levels": [],                         "mech": "ctk:thinking_mode:mode",  "default_on": True,  "default_level": None},
-    "step-3.7-flash":        {"off": False, "levels": [],                         "mech": "none",                    "default_on": True,  "default_level": None},
-    # OpenRouter Gemma — full on/off + graded effort via OpenRouter's unified `reasoning` param.
-    "gemma-4-31b":           {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "medium"},
-    "nemotron-3-super":      {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "medium"},
-    "nemotron-3-ultra":      {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "high"},
-    "laguna-xs2":            {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "high"},
-    "laguna-m1":             {"off": True,  "levels": ["low", "medium", "high"], "mech": "openrouter",              "default_on": True,  "default_level": "high"},
+    "deepseek-v4-flash": {"off": True, "levels": ["low", "medium", "high"], "mech": "openrouter", "default_on": True, "default_level": "high"},
+    "nemotron-3-ultra":  {"off": True, "levels": ["low", "medium", "high"], "mech": "openrouter", "default_on": True, "default_level": "high"},
+    "nemotron-3-super":  {"off": True, "levels": ["low", "medium", "high"], "mech": "openrouter", "default_on": True, "default_level": "high"},
 }
 
 
@@ -9919,14 +9885,8 @@ def chat_models():
     the picker can show 'switch to MiniMax M3 (1M)' and the meter can re-scale on model change."""
     import chat_meta
     base = [
-        {"id": "gpt-oss-120b", "label": "GPT-OSS 120B", "thinks": True},
-        {"id": "kimi-k2.6", "label": "Kimi K2.6", "thinks": False},
-        {"id": "glm-5.1", "label": "GLM 5.1", "thinks": True},
-        {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash Lite", "thinks": True},
-        {"id": "minimax-m3", "label": "MiniMax M3", "thinks": True},
-        {"id": "step-3.7-flash", "label": "Step 3.7 Flash", "thinks": True},
-        {"id": "gemma-4-31b", "label": "Gemma 4 31B (free)", "thinks": True},
-        {"id": "nemotron-3-super", "label": "Nemotron 3 Super 120B (free)", "thinks": True},
+        {"id": "deepseek-v4-flash", "label": "DeepSeek V4 Flash", "thinks": True},
+        {"id": "nemotron-3-ultra", "label": "Nemotron 3 Ultra 550B (free)", "thinks": True},
         {"id": "nemotron-3-super", "label": "Nemotron 3 Super 120B (free)", "thinks": True},
     ]
     for m in base:
@@ -9961,10 +9921,15 @@ def chat_tokens(req: TokensReq):
     Recomputed after each turn + on model change. Uses the Mistral tokenizer."""
     import chat_meta
     msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")} for m in (req.messages or [])]
+    # last user turn drives the query-aware investigation-context selector (same signal the chat lane uses).
+    _last_user = ""
+    for _m in reversed(msgs):
+        if _m.get("role") == "user" and _m.get("content"):
+            _last_user = _m["content"]; break
     mem = ""
     if req.thread_id:
         try:
-            mem = (_thread_investigation_context(req.thread_id) or "")
+            mem = (_thread_investigation_context(req.thread_id, query=_last_user) or "")
         except Exception:
             mem = ""
     # "System prompt" in the meter = the WHOLE chat system-prompt stack (every prompt the chat uses:
@@ -10111,6 +10076,83 @@ def _stream_openrouter(spec, msgs):
         raise _provider_error("OpenRouter", status, raw)
 
 
+# ── Per-model chat streamers + fallback chain ────────────────────────────────
+# ONE thin function per supported chat model. Each one takes the caller's (possibly thinking-adjusted)
+# `spec` for its model and yields ('reasoning'|'content', text) over OpenRouter. They exist so the
+# dispatcher can name a specific model to try — never rediscover a slug — and so future callers can
+# reuse them directly.
+def _chat_call_deepseek_v4_flash(spec, msgs):
+    """Stream the DeepSeek V4 Flash (paid) OpenRouter model."""
+    yield from _stream_openrouter(spec, msgs)
+
+
+def _chat_call_nemotron_3_ultra(spec, msgs):
+    """Stream the Nemotron 3 Ultra 550B (:free) OpenRouter model."""
+    yield from _stream_openrouter(spec, msgs)
+
+
+def _chat_call_nemotron_3_super(spec, msgs):
+    """Stream the Nemotron 3 Super 120B (:free) OpenRouter model."""
+    yield from _stream_openrouter(spec, msgs)
+
+
+CHAT_MODEL_STREAMERS = {
+    "deepseek-v4-flash": _chat_call_deepseek_v4_flash,
+    "nemotron-3-ultra":  _chat_call_nemotron_3_ultra,
+    "nemotron-3-super":  _chat_call_nemotron_3_super,
+}
+
+
+def _chat_stream_with_fallback(selected_key, selected_spec, msgs, thinking=None, effort=None):
+    """Stream the selected chat model; if it errors BEFORE emitting any content, transparently fall
+    through to the remaining models in CHAT_FALLBACK_CHAIN (in order, skipping the already-tried one).
+    Yields ('reasoning'|'content'|'model_used', ...). NEVER falls back mid-stream — once any content byte
+    has been emitted, an error from that model propagates (splicing two answers together produces
+    incoherent output). Raises the LAST error (as _ChatError) only if every model in the chain failed.
+
+    A `('model_used', key)` marker is yielded exactly ONCE, on the FIRST content byte of the model that
+    actually answered — so the caller can surface an attribution note ("generated by fallback model X
+    because the primary was unavailable") when key != selected_key."""
+    tried: set[str] = set()
+    order = [selected_key] + [k for k in CHAT_FALLBACK_CHAIN if k != selected_key]
+    last_err: Exception | None = None
+    for i, key in enumerate(order):
+        if key in tried or key not in CHAT_MODELS:
+            continue
+        tried.add(key)
+        streamer = CHAT_MODEL_STREAMERS.get(key)
+        if not streamer:
+            continue
+        # for the SELECTED model, honor the caller's already-prepared spec (thinking already applied); for
+        # a FALLBACK model, build its spec fresh and re-apply the same thinking/effort choice so behavior
+        # stays consistent across the chain.
+        spec = selected_spec if key == selected_key else _apply_thinking(key, CHAT_MODELS[key], thinking, effort)
+        emitted_content = False
+        try:
+            for kind, delta in streamer(spec, msgs):
+                if kind == "content":
+                    if not emitted_content:
+                        # ONE-TIME marker: the model that will answer this turn is committed once its
+                        # first content byte lands (post-here no fallback is possible anyway).
+                        yield ("model_used", key)
+                    emitted_content = True
+                yield (kind, delta)
+            return
+        except Exception as e:
+            last_err = e
+            if emitted_content:
+                # partial answer already delivered to the client — cannot safely splice a fallback answer
+                # on top of it (would produce two different voices/answers glued together).
+                raise
+            print(f"[chat-fallback] model={key} failed before content ({type(e).__name__}: {str(e)[:180]})"
+                  f" — {'trying next' if i + 1 < len(order) else 'chain exhausted'}", flush=True)
+            continue
+    # every model in the chain failed before emitting content
+    if isinstance(last_err, _ChatError):
+        raise last_err
+    raise _ChatError("Every available chat model failed for this turn. Please try again in a moment.")
+
+
 def _stream_nvidia(spec, msgs):
     """Yield ('reasoning'|'content', text) from NVIDIA's OpenAI-compatible stream."""
     body = {"model": spec["id"], "messages": msgs, "temperature": CHAT_TEMPERATURE,
@@ -10212,70 +10254,214 @@ def _stream_gemini(spec, msgs):
                     yield ("reasoning" if part.get("thought") else "content", text)
 
 
-def _thread_investigation_context(thread_id, max_chars=None):
-    """Build the FULL prior-investigation context for a chat follow-up: the cited answer +
-    EVERY step the investigator ran (each step's reasoning + data) + the measured numbers.
-    Sourced from the persisted investigation in chat_messages (authoritative — always present
-    once an investigation ran in the thread, independent of the case-file memory tier). This is
-    what lets a plain chat follow-up answer about the investigation with specifics instead of
-    generic advice. '' if the thread has no investigation."""
+def _thread_investigation_payload(thread_id):
+    """Load the persisted last-investigation payload for `thread_id` (or None). Broken out from
+    `_thread_investigation_context` so the `investigation_read` tool can share the same source."""
     if not thread_id:
-        return ""
-    max_chars = max_chars or int(os.environ.get("CHAT_INV_CONTEXT_MAX", "32000"))
+        return None
     try:
         rows = arcade_query(
             "SELECT investigation FROM chat_messages WHERE conversation_id=:c "
             "AND investigation IS NOT NULL ORDER BY created_at DESC, seq DESC LIMIT 1",
             {"c": thread_id})
     except Exception as e:
-        print("inv context query failed:", e)
-        return ""
+        print("inv payload query failed:", e)
+        return None
     if not rows:
-        return ""
+        return None
     inv = rows[0].get("investigation")
     if isinstance(inv, str):
         try:
             inv = json.loads(inv)
         except Exception:
-            return ""
-    res = (inv or {}).get("result") or {}
-    stages = (inv or {}).get("stages") or []
-    if not res and not stages:
-        return ""
-    parts = ["[PRIOR INVESTIGATION IN THIS THREAD — the user's follow-ups refer to THIS "
-             "investigation. Answer from its specifics (versions, errors, numbers, steps). Do NOT "
-             "give generic advice, and do NOT say you don't have a number — EVERY measured count "
-             "(including per-integration totals) is in MEASURED TELEMETRY below.]"]
-    if res.get("query"):
-        parts.append("Question investigated: " + str(res["query"]))
+            return None
+    return inv or None
+
+
+# Intent buckets → which section keys they need. Reads the CURRENT user turn to pick only the
+# relevant slices of the investigation into context (Claude-Code style: the AI holds a compact
+# HEADER always, and the sections that ACTUALLY answer the follow-up — not the whole 32K dump).
+_INV_SECTION_KEYWORDS = {
+    "telemetry": ("count", "counts", "total", "totals", "how many", "how much", "number",
+                  "numbers", "per integration", "per source", "per tool", "breakdown", "distribution",
+                  "share", "percent", "percentage", "success", "successful", "fail", "failed",
+                  "failure", "error rate", "outcome", "outcomes", "conversion", "funnel"),
+    "errors": ("error", "errors", "exception", "exceptions", "bug", "bugs", "crash", "stacktrace",
+               "stack trace", "traceback", "log", "logs", "issue", "top error"),
+    "versions": ("version", "versions", "release", "releases", "deploy", "deployment", "rollout",
+                 "regressed", "regression"),
+    "integrations": ("stripe", "jira", "sentry", "amplitude", "mixpanel", "posthog", "datadog",
+                     "zendesk", "slack", "notion", "github", "gitlab", "figma", "gdrive",
+                     "salesforce", "hubspot", "linear", "confluence", "which tool", "which integration"),
+    "timeline": ("when", "timeline", "sequence", "chronology", "before", "after", "started",
+                 "spiked", "began", "over time", "trend"),
+    "steps": ("step", "steps", "how did you", "how you found", "what did you", "reasoning",
+              "why do you think", "walk me through", "explain the investigation", "show your work"),
+    "conclusion": ("summary", "summarize", "tl;dr", "tldr", "in short", "explain that", "recap",
+                   "conclusion", "answer", "what happened", "so what", "verdict"),
+    "hypotheses": ("hypothesis", "hypotheses", "theory", "why", "root cause", "cause", "reason",
+                   "likely", "possible"),
+    "evidence": ("evidence", "proof", "cite", "citation", "source", "provenance", "where did you",
+                 "what tells you", "signal", "signals"),
+    "counter": ("counter", "against", "disprove", "ruled out", "alternative", "what if", "besides"),
+}
+
+
+def _inv_intents(q):
+    """Which section buckets does the current user turn ask about? Returns an ORDERED set (most
+    specific first: an explicit 'top errors' beats a generic 'summarize')."""
+    ql = (q or "").lower()
+    hits = []
+    if not ql.strip():
+        return ["conclusion", "telemetry"]                       # blank turn: sensible default
+    # order matters — count / errors / versions / integrations / timeline first (specific), then
+    # conclusion / hypotheses / evidence (broad) so a "how many errors" pulls telemetry+errors
+    # not just the fuzzy 'errors→top' bucket.
+    for bucket in ("telemetry", "errors", "versions", "integrations", "timeline", "steps",
+                   "counter", "evidence", "hypotheses", "conclusion"):
+        kws = _INV_SECTION_KEYWORDS[bucket]
+        if any(k in ql for k in kws):
+            hits.append(bucket)
+    if not hits:                                                  # nothing matched → broad follow-up
+        hits = ["conclusion", "telemetry"]
+    return hits
+
+
+def _inv_header_block(res):
+    """Compact ~500-char header. Always injected — so even if we drop the heavy sections the model
+    KNOWS there's an investigation, its topic, and the anchor stats (grounded)."""
+    parts = ["Question investigated: " + str(res.get("query") or "").strip()]
     if res.get("confidence"):
         parts.append("Confidence: " + str(res["confidence"]) +
                      (" — " + str(res["caveat"]) if res.get("caveat") else ""))
-    # FULL measured telemetry FIRST so it can never be truncated — the EXACT, COMPLETE counts
-    # behind every chart, so a follow-up can answer ANY count question per integration / source /
-    # event type / version / outcome (the prior bug: per-integration counts were dropped).
+    if res.get("root_cause"):
+        parts.append("Working hypothesis (NOT stored fact): " + str(res["root_cause"])[:280])
     ev = res.get("events") or {}
-    if ev:
-        parts.append(
-            "MEASURED TELEMETRY — the EXACT, COMPLETE counts behind every chart in this "
-            "investigation. Answer ANY count question DIRECTLY and EXACTLY from this:\n"
-            "  • events per integration (amplitude/mixpanel/stripe/…) → `by_integration_outcome` "
-            "(each has success/failure/neutral/total)\n"
-            "  • events per source → `by_source` · per event type → `by_event_name` · per version "
-            "→ `version_breakdown` · per outcome → `by_outcome` · errors → `top_errors`\n"
-            + json.dumps(ev, default=str))
-    if res.get("answer"):
-        parts.append("Conclusion (the full cited answer):\n" + str(res["answer"]))
-    if stages:
+    if ev.get("total_events") is not None:
+        parts.append(f"Anchor totals: {ev.get('total_events')} events "
+                     f"({ev.get('failure_events', '?')} failed / {ev.get('success_events', '?')} ok, "
+                     f"{ev.get('distinct_actors', '?')} distinct actors).")
+    fr = res.get("evidence_frame") or {}
+    if fr.get("integrations"):
+        ints = fr["integrations"]
+        parts.append("Scope: " + (", ".join(ints) if isinstance(ints, list) else str(ints)))
+    return "\n".join(parts)
+
+
+def _inv_section_text(bucket, res, stages, cap):
+    """Render ONE section (bucket) of the investigation as text, capped at `cap` chars. Returns
+    '' if the section has no data — the caller then skips it (never emits a hollow heading)."""
+    ev = res.get("events") or {}
+    if bucket == "telemetry" and ev:
+        keep = {k: ev.get(k) for k in ("total_events", "failure_events", "success_events",
+                                       "distinct_actors", "by_integration_outcome", "by_outcome",
+                                       "by_event_name", "by_source") if ev.get(k) is not None}
+        return "MEASURED TELEMETRY — grounded counts. Cite these EXACTLY:\n" + json.dumps(keep, default=str)[:cap]
+    if bucket == "errors" and ev.get("top_errors"):
+        return "TOP ERRORS observed in the investigated window:\n" + json.dumps(ev["top_errors"], default=str)[:cap]
+    if bucket == "versions" and ev.get("version_breakdown"):
+        return "VERSION BREAKDOWN — events per version/release:\n" + json.dumps(ev["version_breakdown"], default=str)[:cap]
+    if bucket == "integrations" and (ev.get("by_integration_outcome") or ev.get("by_source")):
+        blob = {"by_integration_outcome": ev.get("by_integration_outcome"),
+                "by_source": ev.get("by_source")}
+        return "PER-INTEGRATION TOTALS — pick your named tool from this:\n" + json.dumps(blob, default=str)[:cap]
+    if bucket == "timeline":
+        tl = res.get("timeline") or []
+        if tl:
+            return "TIMELINE (chronological events):\n" + json.dumps(tl[:40], default=str)[:cap]
+        return ""
+    if bucket == "steps" and stages:
         lines = []
-        for s in stages:
+        for s in stages[:40]:
             title = s.get("title") or s.get("stage") or ""
             cot = s.get("cot") or s.get("summary") or ""
             det = s.get("detail")
             extra = (" · data: " + json.dumps(det, default=str)[:220]) if isinstance(det, dict) and det else ""
-            lines.append(f"• {title}: {str(cot)[:320]}{extra}")
-        parts.append("Steps the investigator ran (each step + what it found):\n" + "\n".join(lines))
-    return "\n\n".join(parts)[:max_chars]
+            lines.append(f"• {title}: {str(cot)[:280]}{extra}")
+        return ("STEPS the investigator ran (each stage's reasoning + finding):\n" +
+                "\n".join(lines))[:cap]
+    if bucket == "conclusion" and res.get("answer"):
+        return "CONCLUSION (the full cited answer):\n" + str(res["answer"])[:cap]
+    if bucket == "hypotheses":
+        hyps = res.get("hypotheses") or []
+        if hyps:
+            return "HYPOTHESES considered:\n" + json.dumps(hyps, default=str)[:cap]
+        if res.get("root_cause"):
+            return "Working hypothesis (NOT stored fact): " + str(res["root_cause"])[:cap]
+        return ""
+    if bucket == "evidence":
+        ec = res.get("evidence_chain") or []
+        if ec:
+            return "EVIDENCE CHAIN (grounded claims + node ids):\n" + json.dumps(ec[:20], default=str)[:cap]
+        ep = res.get("evidence_payload")
+        if ep:
+            return "EVIDENCE (verbatim spans):\n" + str(ep)[:cap]
+        return ""
+    if bucket == "counter":
+        blob = {"ruled_out": res.get("ruled_out"), "counter_evidence": res.get("counter_evidence")}
+        blob = {k: v for k, v in blob.items() if v}
+        if blob:
+            return "COUNTER-EVIDENCE / RULED-OUT:\n" + json.dumps(blob, default=str)[:cap]
+        return ""
+    return ""
+
+
+def _thread_investigation_context(thread_id, query="", max_chars=None):
+    """QUERY-AWARE investigation context (Claude-Code style: hold a compact header always; pull
+    only the sections the CURRENT follow-up actually needs into context, up to a budget). The AI
+    still has full access — if the follow-up needs a section we DIDN'T include, it can call the
+    `investigation_read` tool on demand.
+
+    Sourced from the persisted investigation in chat_messages (authoritative — always present
+    once an investigation ran in the thread, independent of the case-file memory tier). '' if
+    the thread has no investigation."""
+    if not thread_id:
+        return ""
+    # 1M-context models can absorb a much bigger investigation slice — set generously so a "deep
+    # dive" follow-up gets the whole cited answer + full telemetry + steps and STILL leaves a
+    # ~950K-token headroom for reply + everything else in the prompt. Env-overridable.
+    max_chars = max_chars or int(os.environ.get("CHAT_INV_CONTEXT_MAX", "200000"))
+    inv = _thread_investigation_payload(thread_id)
+    if inv is None:
+        return ""
+    res = (inv or {}).get("result") or {}
+    stages = (inv or {}).get("stages") or []
+    if not res and not stages:
+        return ""
+    intents = _inv_intents(query)
+    # per-section cap = the remaining budget divided by however many sections we're including.
+    # The header always ships; give telemetry a bigger slice when it's the intent (numbers must
+    # never be truncated). If nothing else fires we still include CONCLUSION so the summary path
+    # 'in short / explain that' can lean on it.
+    header_txt = _inv_header_block(res)
+    header = ("[PRIOR INVESTIGATION IN THIS THREAD — the user's follow-ups refer to THIS "
+              "investigation. Answer from its GROUNDED specifics — never generic advice. If the "
+              "follow-up needs a section not in-context here (evidence spans, more steps, "
+              "counter-evidence, timeline), CALL the `investigation_read` tool with the section "
+              "name to fetch it. Available section names: telemetry, errors, versions, "
+              "integrations, timeline, steps, conclusion, hypotheses, evidence, counter.]\n"
+              + header_txt)
+    section_budget = max(1200, max_chars - len(header) - 400)
+    per = section_budget // max(1, len(intents))
+    # bump telemetry when it's asked for — full counts must never be truncated
+    if "telemetry" in intents:
+        per = min(per, 8000)
+    sections = []
+    for bucket in intents:
+        txt = _inv_section_text(bucket, res, stages, per)
+        if txt:
+            sections.append(txt)
+    if not sections:                                             # nothing rendered → at least conclusion
+        c = _inv_section_text("conclusion", res, stages, section_budget)
+        if c:
+            sections.append(c)
+    tail = ""
+    if intents != ["conclusion"] and "conclusion" not in intents and res.get("answer"):
+        # a lookup-style follow-up ('how many stripe errors from the investigation') still benefits
+        # from the one-line conclusion as an anchor — keep it small.
+        tail = "One-line conclusion for anchoring: " + str(res["answer"])[:400]
+    parts = [header] + sections + ([tail] if tail else [])
+    return "\n\n".join(p for p in parts if p)[:max_chars]
 
 
 _INIT_STOP = {"the", "any", "are", "there", "for", "about", "regarding", "initiative", "initiatives",
@@ -10402,199 +10588,48 @@ def _chat_fresh_lookup_stream(query, thread_id):
 
 
 def _nvidia_complete(messages, max_tokens=300, model="openai/gpt-oss-120b", reasoning_effort="low", seed=None, extra=None, timeout=None):
-    """One non-streaming completion — NVIDIA by default, OR OpenRouter when `model` is an OpenRouter-only slug.
-    An OpenRouter slug is marked either by the explicit 'openrouter/' prefix, a ':free' tier suffix, or the
-    Nemotron 3 Super family (including its paid slug, which has no ':free' suffix). Nemotron is OpenRouter-only —
-    the NVIDIA endpoint 404s it. NVIDIA-native catalog ids (openai/gpt-oss-120b, …) carry neither marker, so every existing
-    NVIDIA caller is unaffected. temp=0; reasoning_effort tunable ('low' for a fast rewrite, 'high' for the
-    router's max-thinking decision) — pass None to OMIT it (models like GLM-5.1 don't take reasoning_effort and
-    instead reason via `extra={'chat_template_kwargs':{'enable_thinking':True}}`). `extra` merges raw body params.
-    Optional fixed `seed` (best-effort determinism). Returns content ('' miss). OpenRouter :free tiers 429
-    intermittently, so the OpenRouter branch retries with backoff on 429/5xx/timeout (NVIDIA is unchanged)."""
-    _m = str(model or "")
-    is_openrouter = _m.startswith("openrouter/") or _m.endswith(":free") or _m.startswith("nvidia/nemotron-3-super-")
-    body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1.0,
-            "max_tokens": max_tokens, "stream": False}
-    if reasoning_effort is not None:
-        if is_openrouter:
-            body["reasoning"] = {"effort": reasoning_effort}   # OpenRouter's unified reasoning param
-        else:
-            body["reasoning_effort"] = reasoning_effort         # NVIDIA's flat field
-    if isinstance(extra, dict):
-        body.update(extra)
-    if seed is not None:
-        body["seed"] = int(seed)
-    if is_openrouter:
-        url = OPENROUTER_CHAT_URL
-        headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json",
-                   "HTTP-Referer": "https://atmosphor.local", "X-Title": "Atmosphor"}
-        provider = "OpenRouter"
-    else:
-        url = NVIDIA_CHAT_URL
-        headers = {"Authorization": f"Bearer {NVIDIA_API_KEY}", "Content-Type": "application/json"}
-        provider = "NVIDIA"
-    # OpenRouter :free tiers throttle (429) / hiccup (5xx) under bursts — retry a couple of times with backoff
-    # so an initiative's burst of calls (title + problem + solutions + …) doesn't lose one to a transient error.
-    # NVIDIA keeps its original single-shot behavior (attempts=1) so no NVIDIA hot path changes.
-    attempts = 3 if is_openrouter else 1
-    last_err = None
-    # LATENCY: a caller can pass a tighter read timeout so a slow/hung endpoint FAST-FAILS instead of
-    # stalling the whole turn (the router uses this — it blocks time-to-first-token and already
-    # safe-defaults to 'chat' on failure). Default keeps the original 90s for every existing caller.
-    _read = float(timeout) if timeout else 90.0
-    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=_read, write=10.0, pool=10.0)) as c:
-        for _i in range(attempts):
-            try:
-                r = c.post(url, headers=headers, json=body)
-            except httpx.TimeoutException as e:
-                last_err = e
-                if _i + 1 < attempts:
-                    time.sleep(1.5 * (_i + 1))
-                    continue
-                raise
-            if r.status_code == 200:
-                d = r.json()
-                return (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-            if is_openrouter and r.status_code in (429, 500, 502, 503, 504) and _i + 1 < attempts:
-                last_err = _provider_error(provider, r.status_code, r.text)
-                time.sleep(1.5 * (_i + 1))
-                continue
-            raise _provider_error(provider, r.status_code, r.text)
-        raise last_err or _provider_error(provider, 0, "no response")
+    """SIGNATURE PRESERVED — 21 callers across server.py inherit this chokepoint unchanged. Body funnels through
+    `brain.llm_core.call_llm_with_fallback` (deepseek-v4-flash → nemotron-3-ultra:free → nemotron-3-super:free).
+    The legacy per-call `model=` argument is IGNORED — every non-chat call uses the product chain; the caller's
+    JSON-mode / seed / reasoning-effort / raw extras all flow through. Returns content string ('' on empty).
+    Raises `_ChatError` when the ENTIRE chain fails (preserves the raise-contract so existing try/except paths
+    still trip). AI chat's own generation path is UNCHANGED — it uses `_chat_stream_with_fallback` above."""
+    try:
+        import brain.llm_core as llm_core
+    except Exception as e:
+        raise _ChatError(f"llm_core unavailable: {e}") from e
+    # Preserve caller intent: json_mode is opt-in via extra.response_format={"type":"json_object"} — llm_core
+    # detects & converts. Reasoning_effort=None means "don't reason"; pass through.
+    _extra = dict(extra) if isinstance(extra, dict) else None
+    _json_mode = bool(_extra and _extra.get("response_format", {}).get("type") == "json_object")
+    if _extra and "response_format" in _extra and _json_mode:
+        # llm_core sets response_format itself when json_mode=True; drop the duplicate to avoid override churn
+        _extra = {k: v for k, v in _extra.items() if k != "response_format"}
+    try:
+        return llm_core.call_llm_with_fallback(
+            messages,
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
+            seed=seed,
+            json_mode=_json_mode,
+            temperature=0.0,
+            top_p=1.0,
+            timeout=timeout,
+            extra=_extra or None,
+        )
+    except llm_core.LLMCoreError as e:
+        # preserve the historical raise-contract — callers do their own try/except with meaningful defaults
+        raise _ChatError(str(e)) from e
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# CENTRALIZED AI FALLBACK SYSTEM — for ALL non-chat AI usage across the codebase
-# Fallback chain: Nemotron 3 Ultra → Nemotron 3 Super → Gemma 4 31B → GPT-OSS 120B (OpenRouter) → GPT-OSS 120B (NVIDIA)
-# This ensures perfect accuracy throughout the product by having robust fallbacks.
-# AI Chat section is EXCLUDED — it has its own model selection and chat-specific fallbacks.
+# NON-CHAT AI FALLBACK — the chokepoint _nvidia_complete above funnels every non-chat
+# call (initiatives, reports, pages, act, investigation, memory, metric, scraper, …)
+# through `brain.llm_core.call_llm_with_fallback` — a fixed chain of
+# deepseek/deepseek-v4-flash → nvidia/nemotron-3-ultra-550b-a55b:free →
+# nvidia/nemotron-3-super-120b-a12b:free. AI CHAT is EXCLUDED — it has its own
+# per-user selection + fallback in `_chat_stream_with_fallback` / agent-lane loop above.
 # ══════════════════════════════════════════════════════════════════════════════
-
-# Fallback model chain (in order of preference)
-_FALLBACK_CHAIN = [
-    # OpenRouter models (primary chain)
-    {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free", "max_tokens": 32768, "extra": {}},
-    {"provider": "openrouter", "id": "nvidia/nemotron-3-super-120b-a12b:free", "max_tokens": 32768, "extra": {}},
-    {"provider": "openrouter", "id": "google/gemma-4-31b-it:free", "max_tokens": 8192, "extra": {}},
-    {"provider": "openrouter", "id": "openai/gpt-oss-120b", "max_tokens": 131072, "extra": {"reasoning_effort": "medium"}},
-    # NVIDIA NIM fallback (last resort)
-    {"provider": "nvidia", "id": "openai/gpt-oss-120b", "max_tokens": 131072, "extra": {"reasoning_effort": "medium"}},
-]
-
-def _ai_complete_with_fallback(messages, max_tokens=300, reasoning_effort="low", seed=None, timeout=None, json_mode=False):
-    """
-    Centralized AI completion with robust fallback chain for ALL non-chat AI usage.
-    
-    Fallback order:
-    1. Nemotron 3 Ultra (OpenRouter) - most capable
-    2. Nemotron 3 Super (OpenRouter) - strong reasoning
-    3. Gemma 4 31B (OpenRouter) - efficient
-    4. GPT-OSS 120B (OpenRouter) - reliable
-    5. GPT-OSS 120B (NVIDIA NIM) - last resort
-    
-    This is used for: initiative creation, summarization, page tagging, transcript processing,
-    cloned time suggestions, and all other non-chat AI tasks throughout the codebase.
-    
-    Returns: (content, model_used) or ("", "") on total failure
-    """
-    import httpx
-    import time
-    
-    for i, model_spec in enumerate(_FALLBACK_CHAIN):
-        provider = model_spec["provider"]
-        model_id = model_spec["id"]
-        model_max_tokens = model_spec["max_tokens"]
-        extra = model_spec.get("extra", {})
-        
-        # Use the smaller of requested max_tokens and model's max
-        effective_max_tokens = min(max_tokens, model_max_tokens)
-        
-        # Build request body
-        body = {
-            "model": model_id,
-            "messages": messages,
-            "temperature": 0,
-            "top_p": 1.0,
-            "max_tokens": effective_max_tokens,
-            "stream": False,
-        }
-        
-        # Add reasoning effort for thinking models
-        if reasoning_effort is not None:
-            if provider == "openrouter":
-                body["reasoning"] = {"effort": reasoning_effort}
-            else:
-                body["reasoning_effort"] = reasoning_effort
-        
-        if isinstance(extra, dict):
-            body.update(extra)
-        if seed is not None:
-            body["seed"] = int(seed)
-        if json_mode:
-            body["response_format"] = {"type": "json_object"}
-        
-        # Select endpoint and headers
-        if provider == "openrouter":
-            url = OPENROUTER_CHAT_URL
-            headers = {
-                "Authorization": f"Bearer {OPENROUTER_API_KEY}",
-                "Content-Type": "application/json",
-                "HTTP-Referer": "https://atmosphor.local",
-                "X-Title": "Atmosphor AI"
-            }
-            # OpenRouter free tiers throttle - retry on 429/5xx
-            attempts = 3
-        else:  # nvidia
-            url = NVIDIA_CHAT_URL
-            headers = {
-                "Authorization": f"Bearer {NVIDIA_API_KEY}",
-                "Content-Type": "application/json"
-            }
-            attempts = 1
-        
-        _read = float(timeout) if timeout else 90.0
-        last_err = None
-        
-        with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=_read, write=10.0, pool=10.0)) as c:
-            for attempt in range(attempts):
-                try:
-                    r = c.post(url, headers=headers, json=body)
-                except httpx.TimeoutException as e:
-                    last_err = e
-                    if attempt + 1 < attempts:
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
-                    break  # Try next model in chain
-                except Exception as e:
-                    last_err = e
-                    break  # Try next model in chain
-                
-                if r.status_code == 200:
-                    d = r.json()
-                    content = (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                    if content:
-                        return content, model_id
-                    # Empty content - try next model
-                    break
-                
-                # Retryable errors for OpenRouter
-                if provider == "openrouter" and r.status_code in (429, 500, 502, 503, 504) and attempt + 1 < attempts:
-                    last_err = _provider_error(provider, r.status_code, r.text)
-                    time.sleep(1.5 * (attempt + 1))
-                    continue
-                
-                # Non-retryable or exhausted - try next model
-                last_err = _provider_error(provider, r.status_code, r.text)
-                break
-            
-            # If we got here without returning, try next model in chain
-            if last_err:
-                print(f"[ai_fallback] Model {model_id} failed: {last_err}")
-                continue
-    
-    # All models failed
-    print("[ai_fallback] ALL fallback models exhausted")
-    return "", ""
 
 
 # A follow-up that LEANS ON the conversation: a referent ("those", "of those", "which one are which"),
@@ -11236,9 +11271,12 @@ def _worker_code_ok(health):
 
 
 def _kill_kg_worker():
-    """Stop the worker — this process's handle (SIGKILL) AND any reload-survived one via the pidfile.
-    The pidfile PID is SIGTERM'd ONLY when a worker is actually healthy on the port, so a stale pidfile
-    (whose PID the OS may have recycled to an unrelated process) is just removed, never killed."""
+    """Stop the worker — this process's handle (SIGKILL) AND any reload-survived one via the pidfile
+    OR via the /health-reported pid (fallback when the pidfile is gone). The pidfile can be silently
+    UNLINKED by a FAILED respawn: the parent writes the child's pid to the pidfile, the child crashes
+    fast (port already in use), its atexit fires and removes the pidfile — leaving the OLD live worker
+    on port 8011 un-killable via the pidfile path. The /health probe (auth-gated + shape-verified) is
+    the reliable fallback: only a REAL kg_worker answers it, so its reported `pid` is safe to SIGTERM."""
     p = _KG_WORKER.get("proc")
     if p is not None:
         try:
@@ -11247,15 +11285,66 @@ def _kill_kg_worker():
             pass
     try:
         url = f"http://127.0.0.1:{AGENT_KG_WORKER_PORT}"
+        # PATH 1 — pidfile present + a real worker on the port → SIGTERM that pid.
+        killed_pids = set()
         if _KG_WORKER_PIDFILE.exists():
-            pid = int(_KG_WORKER_PIDFILE.read_text().strip() or "0")
+            try:
+                pid = int(_KG_WORKER_PIDFILE.read_text().strip() or "0")
+            except Exception:
+                pid = 0
             if pid > 0 and _kg_worker_health(url):
                 try:
                     os.kill(pid, 15)           # SIGTERM — the worker cleans its pidfile then exits
+                    killed_pids.add(pid)
                 except Exception:
                     pass
             else:
-                _KG_WORKER_PIDFILE.unlink()     # stale: no live worker on the port → remove, kill nothing
+                try: _KG_WORKER_PIDFILE.unlink()     # stale: no live worker → remove, kill nothing
+                except Exception: pass
+        # PATH 2 (fallback for the failed-respawn atexit bug) — no pidfile, but a REAL kg_worker still
+        # answers /health on the port → use its reported pid. Only fires when /health returns a full
+        # fingerprint (which requires auth + the sig/embed_ready shape), so we can never SIGTERM a
+        # recycled unrelated PID here.
+        if not killed_pids:
+            probe = _kg_worker_probe(url)
+            if probe is not None:
+                rpid = probe.get("pid")
+                try: rpid = int(rpid) if rpid else 0
+                except Exception: rpid = 0
+                if rpid > 0 and rpid != os.getpid():   # never SIGTERM ourselves
+                    try:
+                        os.kill(rpid, 15)
+                        killed_pids.add(rpid)
+                    except Exception:
+                        pass
+        # PATH 3 (transitional / defence-in-depth): a REAL kg_worker still holds the port but /health
+        # didn't advertise its pid (a worker built before that field was added). Use lsof to find the
+        # process listening on our port and SIGTERM it — narrowly scoped by port + verified by the
+        # /health probe just above, so we still only ever kill our own kg_worker.
+        if not killed_pids and _kg_worker_probe(url) is not None:
+            try:
+                out = subprocess.check_output(["lsof", "-ti", f"tcp:{AGENT_KG_WORKER_PORT}"],
+                                              stderr=subprocess.DEVNULL, timeout=3).decode().strip()
+                for _line in out.splitlines():
+                    try:
+                        rpid = int(_line.strip())
+                    except Exception:
+                        continue
+                    if rpid > 0 and rpid != os.getpid():
+                        try:
+                            os.kill(rpid, 15)
+                            killed_pids.add(rpid)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        # Give the worker a moment to unbind the port before the caller's spawn attempt (avoids the
+        # respawn race that put us here in the first place). Poll for up to ~3s.
+        if killed_pids:
+            for _ in range(30):
+                time.sleep(0.1)
+                if _kg_worker_probe(url) is None:
+                    break
     except Exception:
         pass
     _KG_WORKER["proc"] = None
@@ -11271,20 +11360,70 @@ def _kg_worker_url():
     want = _active_kg_db_name()   # the ACTIVE workspace's KG — never serve workspace A from B's worker
 
     def _spawn_for(want_db):
-        """Kill any resident worker and spawn a fresh one for `want_db`. Caller MUST hold the lock."""
-        _kill_kg_worker()
-        _KG_WORKER["kg_db"] = want_db
+        """Kill any resident worker and spawn a fresh one for `want_db`. Caller MUST hold the lock.
+
+        Retries with progressive teardown when the child dies within ~2s (the port-already-in-use
+        symptom): if the fresh child exits fast AND /health still shows the OLD worker, escalate the
+        kill (SIGTERM again → SIGKILL via the /health-pid), then respawn. Without this, a stuck-port
+        respawn loop churns until AGENT_KG_WORKER_BOOT_SEC (90s) and the chat freezes."""
         env = {**os.environ, "BRAIN_DB": want_db, "READ_SERVER_SPAWN": "1",
                "PYTHONUNBUFFERED": "1", "AGENT_KG_WORKER_PORT": str(AGENT_KG_WORKER_PORT)}
-        p = subprocess.Popen([BRAIN_PYTHON, "-m", "brain.read.kg_worker"],
-                             cwd=str(PROJECT_ROOT), env=env, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
-        _KG_WORKER["proc"] = p
-        try:
-            _KG_WORKER_PIDFILE.parent.mkdir(parents=True, exist_ok=True)
-            _KG_WORKER_PIDFILE.write_text(str(p.pid))
-        except Exception:
-            pass
+        for _try in range(3):
+            _kill_kg_worker()
+            _KG_WORKER["kg_db"] = want_db
+            p = subprocess.Popen([BRAIN_PYTHON, "-m", "brain.read.kg_worker"],
+                                 cwd=str(PROJECT_ROOT), env=env, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            _KG_WORKER["proc"] = p
+            try:
+                _KG_WORKER_PIDFILE.parent.mkdir(parents=True, exist_ok=True)
+                _KG_WORKER_PIDFILE.write_text(str(p.pid))
+            except Exception:
+                pass
+            # Fast-crash detection: if the child exits within 2s, it's almost certainly a bind failure
+            # (port held by a stale worker whose pidfile is gone). Force-kill via /health-pid and retry.
+            _crashed = False
+            for _ in range(20):
+                time.sleep(0.1)
+                if p.poll() is not None:
+                    _crashed = True
+                    break
+            if not _crashed:
+                return                            # spawn is up (or still booting), let the caller poll
+            probe = _kg_worker_probe(f"http://127.0.0.1:{AGENT_KG_WORKER_PORT}")
+            if probe is None:
+                # child crashed but nothing else on the port either → real failure, don't loop forever
+                print(f"kg_worker spawn crashed (code {p.returncode}) with no worker on the port",
+                      flush=True)
+                return
+            rpid = probe.get("pid") or 0
+            try: rpid = int(rpid)
+            except Exception: rpid = 0
+            # Transitional fallback: a worker built before the /health `pid` field still holds the port
+            # → ask lsof for the process listening on it. Narrowly scoped (port + /health-verified as a
+            # real kg_worker) so we still only ever kill our own worker.
+            if rpid <= 0:
+                try:
+                    out = subprocess.check_output(
+                        ["lsof", "-ti", f"tcp:{AGENT_KG_WORKER_PORT}"],
+                        stderr=subprocess.DEVNULL, timeout=3).decode().strip()
+                    if out:
+                        try: rpid = int(out.splitlines()[0].strip())
+                        except Exception: rpid = 0
+                except Exception:
+                    rpid = 0
+            if rpid > 0 and rpid != os.getpid():
+                try:
+                    os.kill(rpid, 9)              # SIGKILL: SIGTERM already tried in _kill_kg_worker
+                    print(f"kg_worker force-killed stale pid={rpid} on port {AGENT_KG_WORKER_PORT}",
+                          flush=True)
+                except Exception:
+                    pass
+                for _ in range(30):
+                    time.sleep(0.1)
+                    if _kg_worker_probe(f"http://127.0.0.1:{AGENT_KG_WORKER_PORT}") is None:
+                        break
+            # loop and retry the spawn
 
     with _KG_WORKER_LOCK:
         # A resident worker is reusable ONLY if it loaded the SAME workspace KG we need now. On a
@@ -11407,6 +11546,19 @@ def _ensure_agent_bound():
             _tkn.bind(lambda: _AGENT_TURN.get("thread_id"))  # memory_write provenance
         except Exception as e:
             print("knowledge bind failed:", e)
+        # `investigation_read` — Claude-Code-style on-demand access to prior-investigation sections.
+        # Bound to the SAME payload loader + section renderer the server's context injector uses, so
+        # the model's tool call returns the identical, grounded slice. Never fabricates a section.
+        try:
+            import agentloop.tools_investigation as _tinv
+            _tinv.bind(
+                loader_fn=_thread_investigation_payload,
+                thread_id_fn=lambda: _AGENT_TURN.get("thread_id"),
+                renderer_fn=_inv_section_text,
+                header_fn=_inv_header_block,
+            )
+        except Exception as e:
+            print("investigation-tools bind failed:", e)
         try:
             import agentloop.tools_code as _tc
             _tc.bind(
@@ -11538,10 +11690,13 @@ def _deep_investigate_handler(args, trace):
     env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(tid or ""),
            "READ_SERVER_SPAWN": "1", "READ_FORCE_ROUTE": "investigation"}
     for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
-               "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
-        env[_k] = "nvidia/nemotron-3-super-120b-a12b:free"   # read-path reasoning → Nemotron 3 Super (OpenRouter)
-    env["READ_JURY_MODEL"] = "ministral-3b-2512"
-    env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
+               "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
+               "READ_FINAL_MODEL"):
+        # PRIMARY of the product fallback chain — the subprocess's read/llm.py routes non-jury
+        # slugs through `brain.llm_core.call_llm_with_fallback` (deepseek → nemotron-ultra:free →
+        # nemotron-super:free), so setting the primary here is enough; the chain is automatic.
+        env[_k] = "deepseek/deepseek-v4-flash"
+    env["READ_JURY_MODEL"] = "ministral-3b-2512"          # the ONLY Mistral pin — jury path is preserved
     env.pop("READ_ROUTER_V2", None)
     proc, result, seen = None, None, set()
     try:
@@ -11757,7 +11912,8 @@ def _agent_tool_names():
         names += ["web_search", "read_page"]
     names += ["conversation_search", "recent_chats",
               "show_widget", "ask_user_input", "write_artifact", "read_artifact",
-              "search_integration_registry", "platform_lookup", "read_skill", "memory_search", "memory_write",
+              "search_integration_registry", "platform_lookup", "investigation_read",
+              "read_skill", "memory_search", "memory_write",
               # SCRAPE CONTROL/READ only — the agent can CHECK/STOP an existing (force-triggered) scrape and
               # QUERY the scraped corpus, but it CANNOT INITIATE one. Web scraping is user-triggered via the
               # chat-bar "AI Web scraping" option (the deterministic orchestrator), NEVER auto-started by the
@@ -11966,7 +12122,7 @@ def _build_agent_msgs(msgs, last_user, thread_id, forced_pref=None):
             extra_parts.append(sk_dir)
     except Exception as e:
         print("skills directory failed:", e)
-    inv_ctx = _thread_investigation_context(thread_id)
+    inv_ctx = _thread_investigation_context(thread_id, query=last_user)   # query-aware section select
     if inv_ctx:
         extra_parts.append(inv_ctx)
     scrape_ctx = _scrape_state_context(thread_id)   # the "confirm to start" hint is scoped to the one turn
@@ -12592,8 +12748,10 @@ def chat_complete(req: CompleteReq):
     if data_answer is None and is_dl:
         need_fresh = True
     if data_answer is None and not need_fresh:
-        # general follow-up: the FULL prior investigation (answer + steps + measured numbers) + memory
-        inv_ctx = _thread_investigation_context(req.thread_id)
+        # general follow-up: pull ONLY the investigation sections relevant to THIS turn (Claude-Code
+        # style — compact header always, chosen sections on demand). The `investigation_read` tool
+        # gives the model on-the-fly access to any section we didn't include.
+        inv_ctx = _thread_investigation_context(req.thread_id, query=last_user)
         try:
             mem = memory.recall_context(req.thread_id, last_user)
         except Exception as e:
@@ -12840,61 +12998,99 @@ def chat_complete(req: CompleteReq):
             last_data = None                               # last structured tool table (for the dashboard fallback)
             stopped = False                                # the USER pressed STOP — distinct from the finally's
             # belt-and-suspenders cancel() (which SETS cancel_ev, so the post-loop checks can't use is_set()).
+            # ── AGENT LANE WITH PER-MODEL FALLBACK ─────────────────────────────────────
+            # The AGENT lane (CHAT_ALWAYS_AGENTIC=1 sends EVERY chat turn through this) walks the same
+            # fallback chain as _chat_stream_with_fallback: try the user's selected model first; if
+            # agentloop.run fails BEFORE any visible output (no content/widget/elicit), transparently
+            # retry with the next model in CHAT_FALLBACK_CHAIN order (selected first, then the rest —
+            # e.g. deepseek → [deepseek, ultra, super]; ultra → [ultra, deepseek, super]). Once ANY
+            # visible byte lands we stop fallback (splicing two attempts produces incoherent output).
+            # The cancel_ev cleanup is moved to a WRAPPING finally so a per-attempt cleanup never
+            # prematurely cancels the next attempt.
+            _fb_order = [req.model] + [k for k in CHAT_FALLBACK_CHAIN if k != req.model]
+            _fb_order = [k for k in _fb_order if k in CHAT_MODELS]
             try:
                 import agentloop
-                a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id, forced_pref=route.get("forced_pref"))
-                _code_spec = _code_lane_spec(route, req.model, spec)   # stabilize code turns on a strong model
-                if _code_spec is not spec and _code_spec.get("id") != spec.get("id"):
-                    print(f"[agent] code turn: model {req.model} -> {CODE_AGENT_MODEL} (stable code lane)", flush=True)
-                # A code turn gets a DEEPER step budget (trace/explain needs more than a lookup). Under
-                # ALWAYS-AGENTIC every turn is a potential multi-tool chain (data → web → investigate → code),
-                # so give the loop that deeper budget by default — it stops the moment it has an answer, so a
-                # higher cap never slows a simple turn, it only gives a complex one room. 0/None = loop default.
-                _code_budget = (CODE_AGENT_MAX_TURNS
-                                if (CHAT_ALWAYS_AGENTIC or bool(route.get("is_code_turn"))) and CODE_AGENT_MAX_TURNS
-                                else None)
-                agent_gen = agentloop.run(_code_spec, a_msgs, tool_names=_agent_tool_names(),
-                                          trace=a_trace, cancel_fn=cancel_ev.is_set,
-                                          max_turns=_code_budget)
-                for ev in agent_gen:
-                    if cancel_ev.is_set():
-                        stopped = True
-                        agent_gen.close()                  # stop the model stream now (triggers cleanup)
+                for _fb_i, _fb_key in enumerate(_fb_order):
+                    # spec for this attempt: preserve the user's thinking-applied spec on the first try;
+                    # for a fallback model, build its spec fresh and re-apply the same thinking/effort.
+                    if _fb_key == req.model:
+                        _try_spec = spec
+                    else:
+                        _t_thinking = req.thinking if req.thinking is not None else True
+                        _t_effort = req.effort or _agentic_effort
+                        _try_spec = _apply_thinking(_fb_key, CHAT_MODELS[_fb_key], _t_thinking, _t_effort)
+                    _code_spec = _code_lane_spec(route, _fb_key, _try_spec)
+                    if _fb_i == 0 and _code_spec is not spec and _code_spec.get("id") != spec.get("id"):
+                        print(f"[agent] code turn: model {req.model} -> {CODE_AGENT_MODEL} (stable code lane)", flush=True)
+                    # A code turn gets a DEEPER step budget (trace/explain needs more than a lookup). Under
+                    # ALWAYS-AGENTIC every turn is a potential multi-tool chain (data → web → investigate → code),
+                    # so give the loop that deeper budget by default — it stops the moment it has an answer, so a
+                    # higher cap never slows a simple turn, it only gives a complex one room. 0/None = loop default.
+                    _code_budget = (CODE_AGENT_MAX_TURNS
+                                    if (CHAT_ALWAYS_AGENTIC or bool(route.get("is_code_turn"))) and CODE_AGENT_MAX_TURNS
+                                    else None)
+                    errored, err_msg, a_trace = False, "", []      # reset per-attempt state (fresh trace + no leftover err)
+                    a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id, forced_pref=route.get("forced_pref"))
+                    try:
+                        agent_gen = agentloop.run(_code_spec, a_msgs, tool_names=_agent_tool_names(),
+                                                  trace=a_trace, cancel_fn=cancel_ev.is_set,
+                                                  max_turns=_code_budget)
+                        for ev in agent_gen:
+                            if cancel_ev.is_set():
+                                stopped = True
+                                agent_gen.close()                  # stop the model stream now (triggers cleanup)
+                                break
+                            et = ev.get("type")
+                            if et == "widget":
+                                widget_seen = True
+                            if et == "elicit":
+                                elicit_seen = True
+                            # accumulate web sources (in order, deduped by url) so we can emit a `citations` array
+                            # → the model's plain [n] markers render as clean clickable source chips (rank 1).
+                            if et == "step" and isinstance(ev.get("step"), dict) and ev["step"].get("kind") == "web_sources":
+                                for _s in (ev["step"].get("sources") or []):
+                                    _u = (_s or {}).get("url")
+                                    if _u and _u not in _cite_seen:
+                                        _cite_seen.add(_u)
+                                        _cites.append({"n": len(_cites) + 1, "url": _u,
+                                                       "title": _s.get("title") or _u,
+                                                       "domain": _s.get("domain") or "",
+                                                       "favicon": _s.get("favicon") or ""})
+                            if et == "agent_data":                 # structured records from a search tool — capture,
+                                if isinstance(ev.get("data"), dict) and ev["data"].get("rows"):
+                                    last_data = ev["data"]          # don't relay (internal); used by the fallback
+                                continue
+                            if et == "done":
+                                continue                          # the dispatcher owns the canonical done
+                            if et == "content" and ev.get("delta"):
+                                # transparent attribution — emit ONCE, on the first content byte of the
+                                # actually-answering model, and ONLY when it differs from the user's pick.
+                                if not got and str(_fb_key) != str(req.model):
+                                    yield sse({"type": "model_used", "selected": req.model,
+                                               "used": _fb_key,
+                                               "reason": "primary model unavailable — used fallback"})
+                                got = True
+                                a_acc.append(ev["delta"])
+                            yield sse(ev)
+                    except Exception as e:
+                        print(f"agent lane failed on {_fb_key}: {type(e).__name__}: {e}", flush=True)
+                        errored = True
+                        err_msg = str(e)
+                    # STOP fallback: user stopped, OR any visible progress landed (content/widget/elicit).
+                    if got or stopped or elicit_seen or widget_seen:
                         break
-                    et = ev.get("type")
-                    if et == "widget":
-                        widget_seen = True
-                    if et == "elicit":
-                        elicit_seen = True
-                    # accumulate web sources (in order, deduped by url) so we can emit a `citations` array
-                    # → the model's plain [n] markers render as clean clickable source chips (rank 1).
-                    if et == "step" and isinstance(ev.get("step"), dict) and ev["step"].get("kind") == "web_sources":
-                        for _s in (ev["step"].get("sources") or []):
-                            _u = (_s or {}).get("url")
-                            if _u and _u not in _cite_seen:
-                                _cite_seen.add(_u)
-                                _cites.append({"n": len(_cites) + 1, "url": _u,
-                                               "title": _s.get("title") or _u,
-                                               "domain": _s.get("domain") or "",
-                                               "favicon": _s.get("favicon") or ""})
-                    if et == "agent_data":                 # structured records from a search tool — capture,
-                        if isinstance(ev.get("data"), dict) and ev["data"].get("rows"):
-                            last_data = ev["data"]          # don't relay (internal); used by the fallback
-                        continue
-                    if et == "done":
-                        continue                          # the dispatcher owns the canonical done
-                    if et == "content" and ev.get("delta"):
-                        got = True
-                        a_acc.append(ev["delta"])
-                    yield sse(ev)
+                    # try the next fallback model — SILENTLY (no visible step, no raw upstream error).
+                    # Logged server-side only so we can still diagnose if needed; the user just sees the
+                    # eventual answer streaming from whichever model succeeded.
+                    if _fb_i + 1 < len(_fb_order):
+                        _next = _fb_order[_fb_i + 1]
+                        print(f"[chat-fallback:agent] {_fb_key} produced no content — falling back to {_next}", flush=True)
+                    # else: chain exhausted; the existing post-loop error-message path will fire.
             except GeneratorExit:
                 stopped = True
                 webtool.cancel.cancel(req.thread_id, scope=_cs)      # client STOP/disconnect → stop the loop
                 raise
-            except Exception as e:
-                print("agent lane failed:", e)
-                errored = True
-                err_msg = str(e)
             finally:
                 webtool.cancel.cancel(req.thread_id, scope=_cs)
                 webtool.cancel.clear(req.thread_id, scope=_cs)
@@ -13052,14 +13248,22 @@ def chat_complete(req: CompleteReq):
                 # model produced nothing usable → fall through to the plain streamer (safe fallback)
             except Exception as e:
                 print("web chat failed, falling back to plain stream:", e)
-        streamer = (_stream_gemini if provider == "gemini"
-                    else _stream_openrouter if provider == "openrouter"
-                    else _stream_nvidia)
-        _chatdbg(f"DISPATCH req.model={req.model!r} -> spec.id={spec.get('id')!r} provider={provider!r}")
+        _chatdbg(f"DISPATCH req.model={req.model!r} -> spec.id={spec.get('id')!r} provider={provider!r} "
+                 f"(fallback chain: {CHAT_FALLBACK_CHAIN})")
         try:
-            for kind, delta in streamer(spec, msgs):
+            # PLAIN CHAT GENERATION — try the user's selected model; on a pre-content error, walk the fixed
+            # fallback chain (deepseek → nemotron ultra → nemotron super). Once any content has streamed
+            # this call CANNOT fall back (splicing two answers is worse than propagating the error).
+            for kind, delta in _chat_stream_with_fallback(req.model, spec, msgs,
+                                                         thinking=req.thinking, effort=req.effort):
                 if kind == "reasoning":
                     yield sse({"type": "reasoning", "delta": delta})
+                elif kind == "model_used":
+                    # transparent attribution — surface only when the answering model differs from what
+                    # the user picked (so a normal turn shows no chrome). `selected` is what they chose.
+                    if str(delta) != str(req.model):
+                        yield sse({"type": "model_used", "selected": req.model, "used": delta,
+                                   "reason": "primary model unavailable — used fallback"})
                 else:
                     got_content = True
                     acc.append(delta)
@@ -14793,10 +14997,13 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             if (req.product_id or "").strip():
                 _inv_env["READ_PRODUCT_ID"] = req.product_id.strip()
             for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
-                       "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL"):
-                _inv_env[_k] = "nvidia/nemotron-3-super-120b-a12b:free"   # read-path reasoning → Nemotron 3 Super (OpenRouter)
-            _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"
-            _inv_env["READ_FINAL_MODEL"] = "moonshotai/kimi-k2.6"
+                       "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
+                       "READ_FINAL_MODEL"):
+                # PRIMARY of the product fallback chain — read/llm.py routes non-jury slugs through
+                # `brain.llm_core.call_llm_with_fallback` (deepseek → nemotron-ultra:free →
+                # nemotron-super:free); pinning the primary here is enough, the chain is automatic.
+                _inv_env[_k] = "deepseek/deepseek-v4-flash"
+            _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"    # the ONLY Mistral pin — jury path preserved
             # R12 report composer ON → result['report'] = the composed ReportSpec, which the
             # initiative carries as the FROZEN investigation half of its premium report.
             _inv_env["READ_SHIP_REPORT"] = "1"

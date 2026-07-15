@@ -1,29 +1,35 @@
 """
 memory.llm — the small LLM helper shared by extraction / reconcile / compaction / profile.
 
-One non-streaming JSON call against the NVIDIA free endpoint (the same key the chat uses).
-Cheap + background — never on the streaming hot path.
+Cheap + background — never on the streaming hot path. Every call now funnels through the
+product fallback chain (`brain.llm_core.call_llm_with_fallback`: deepseek-v4-flash →
+nemotron-3-ultra:free → nemotron-3-super:free) so a rate-limited primary transparently
+falls to the next model.
 """
 
 import re
 import json
 
-import httpx
-
-from .store import NVIDIA_CHAT_URL, NVIDIA_API_KEY, EXTRACT_MODEL
-
 
 def complete(messages, max_tokens=700, model=None, temperature=0.2):
     """Return the assistant message content (string) for a non-streaming completion."""
-    mdl = model or EXTRACT_MODEL
-    body = {"model": mdl, "messages": messages, "temperature": temperature,
-            "top_p": 1.0, "max_tokens": max_tokens, "stream": False}
-    if mdl.startswith("openai/gpt-oss"):
-        body["reasoning_effort"] = "low"  # fast; these are background calls
-    headers = {"Authorization": f"Bearer {NVIDIA_API_KEY}", "Content-Type": "application/json"}
-    r = httpx.post(NVIDIA_CHAT_URL, headers=headers, json=body, timeout=60)
-    r.raise_for_status()
-    return ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    try:
+        from brain import llm_core
+    except Exception as e:
+        print(f"[memory.llm] llm_core unavailable: {e}")
+        return ""
+    try:
+        return llm_core.call_llm_with_fallback(
+            messages,
+            max_tokens=max_tokens,
+            reasoning_effort="low",           # background use — cheap/fast
+            json_mode=False,
+            temperature=temperature,
+            top_p=1.0,
+        )
+    except llm_core.LLMCoreError as e:
+        print(f"[memory.llm] chain exhausted: {e}")
+        return ""
 
 
 def complete_json(messages, max_tokens=700, model=None):
