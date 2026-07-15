@@ -12660,11 +12660,22 @@ def chat_complete(req: CompleteReq):
         # ITSELF (chit-chat / look up data / web-search / analyze code). BUT a causal root-cause "why" must
         # still escalate to the RICH investigation — the live RJR timeline + cited case file + InvestigationViz
         # graphs + a grounded north-star metric — NOT the loop's in-tool deep_investigate summary (terse, no
-        # timeline/graphs). So on a question-shaped/causal turn we run the pure-LLM router ONLY to DETECT a true
+        # timeline/graphs). So on a CAUSAL turn we run the pure-LLM router ONLY to DETECT a true
         # 'investigation' verdict (the router still owns the decision; the regex is just a perf gate that skips
         # the router call on obvious non-questions). Every other verdict collapses into the agentic loop.
+        #
+        # PERF (measured): the router is a BLOCKING ~4s LLM call that runs BEFORE the StreamingResponse is even
+        # returned, so the browser receives NOTHING until it finishes ("what can you do?" → first byte at 5.0s
+        # vs 0.9s without it). The old gate also fired on a bare "?" — i.e. EVERY question paid those 4s only
+        # for the verdict to be discarded as non-investigation. _INV_HINT_RX is itself the causal detector
+        # (why / root cause / what's driving / diagnose / caused / run investigation), so gating on IT alone
+        # keeps every real escalation while making ordinary questions instant. A causal question phrased with
+        # no causal word degrades gracefully — the agent loop still owns deep_investigate.
+        # Knob CHAT_INV_GATE=loose restores the old "any ?" behaviour.
         _lastq = last or ""
-        _r = _route_chat_turn(msgs, _lastq, req.thread_id) if (("?" in _lastq) or _INV_HINT_RX.search(_lastq)) else None
+        _inv_gate = (_INV_HINT_RX.search(_lastq)
+                     or (os.environ.get("CHAT_INV_GATE", "strict") == "loose" and "?" in _lastq))
+        _r = _route_chat_turn(msgs, _lastq, req.thread_id) if _inv_gate else None
         if isinstance(_r, dict) and _r.get("intent") == "investigation":
             route = _r   # -> route_investigation True -> emits {type:'route', to:'investigation'} → rich UI
         else:
@@ -12747,7 +12758,13 @@ def chat_complete(req: CompleteReq):
             print("data_lookup error:", e)
     if data_answer is None and is_dl:
         need_fresh = True
-    if data_answer is None and not need_fresh:
+    # PERF: this whole block enriches msgs[0] (the SYSTEM message) for the legacy chat lane. The AGENT lane
+    # does NOT consume it — `_build_agent_msgs` drops every system message from `msgs` and composes its own
+    # prompt, re-deriving the SAME investigation context + memory recall itself. So on an agent turn (which,
+    # under CHAT_ALWAYS_AGENTIC, is EVERY turn) this ran the DB/recall work twice and threw the first copy
+    # away — pure pre-stream latency. Skip it when the agent lane owns the turn; every other lane is
+    # byte-identical.
+    if data_answer is None and not need_fresh and not route_agent:
         # general follow-up: pull ONLY the investigation sections relevant to THIS turn (Claude-Code
         # style — compact header always, chosen sections on demand). The `investigation_read` tool
         # gives the model on-the-fly access to any section we didn't include.

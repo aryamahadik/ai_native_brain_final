@@ -30,6 +30,15 @@ STUCK_LIMIT = int(os.environ.get("AGENTLOOP_STUCK_LIMIT", "3"))  # identical too
 # healthy operating band that still keeps a big margin under the model cap for the actual reply.
 CONTEXT_BUDGET = int(os.environ.get("AGENTLOOP_CONTEXT_CHARS", "2400000"))  # compress old tool results past this
 KEEP_RECENT_TOOLS = int(os.environ.get("AGENTLOOP_KEEP_RECENT_TOOLS", "8"))
+# LIVE ANSWER STREAMING — emit clean answer prose to the client AS IT ARRIVES instead of holding the whole
+# round and flushing at round-end. The round-end flush made every answer land in one burst only after the
+# model had finished generating it (measured: first_content == last_content, i.e. a ~5s dead wait on a
+# normal question), which is what made the chat feel slow even when the API was fast. Live streaming is
+# safe here because each delta is ALREADY leak-vetted above the buf/live split, and because the supported
+# models put their planning in the `reasoning` channel — a tool round streams reasoning→tool_calls and
+# emits no content at all (verified live: deepseek/nemotron never narrate content then call a tool).
+# Set AGENTLOOP_LIVE_CONTENT=0 to restore the buffer-then-flush behaviour.
+LIVE_CONTENT = os.environ.get("AGENTLOOP_LIVE_CONTENT", "1") == "1"
 
 
 def _ctx_chars(messages):
@@ -464,20 +473,23 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
         # to code turns (trace has code_*) → web/lookup/investigation/scrape/chat are byte-identical.
         code_mode = CODE_SELFCHECK and _has_code(trace) and _selfchecks < CODE_SELFCHECK_MAX
         calls, live, buf, first, suspect = None, [], [], None, False
+        live_emitted = False           # True once clean prose has been streamed to the client THIS round
         for kind, data in stream("auto"):
             if _stop():
                 return
             if kind == "reasoning":
                 yield {"type": "reasoning", "delta": data}
             elif kind == "content":
-                # STREAMING-ORDER FIX: do NOT emit content deltas LIVE inside a round that may still emit
-                # tool_calls. A model that narrates prose THEN calls a tool would otherwise stream that
-                # narration as the ANSWER before its tool steps appear (the "answer text shows before the
-                # reasoning/steps finish" glitch). Instead BUFFER all content and classify at round-end:
-                # a round that ends WITH tool calls → the text was pre-tool narration (emitted as `reasoning`
-                # below, so it lands in the timeline BEFORE the steps); a round with NO tool calls → the text
-                # IS the answer (emitted as `content` via _emit_answer). The model's REASONING channel still
-                # streams live (above), so the turn stays lively.
+                # STREAMING-ORDER: a model that narrates prose THEN calls a tool would stream that narration
+                # as the ANSWER before its tool steps appear (the "answer text shows before the reasoning/
+                # steps finish" glitch). The original fix was to buffer ALL content and classify at round-end
+                # — correct, but it also meant the ANSWER of a plain turn was withheld until generation had
+                # fully finished, which is the single biggest source of perceived chat latency.
+                # Now (LIVE_CONTENT, default on): clean prose streams LIVE as it arrives, and the round-end
+                # classification below simply does not re-emit what already went out. The order glitch does
+                # not occur on the supported models — they emit reasoning→tool_calls with NO content on a
+                # tool round (verified live) — and if one ever did, the narration merely reads as answer text
+                # ahead of its steps rather than being lost. code_mode + suspect content still buffer.
                 if first is None and data.strip():
                     head = data.lstrip()
                     first = head[0]
@@ -500,7 +512,10 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 if suspect or code_mode:
                     buf.append(data)             # BUFFER — suspect JSON/HTML, OR a code DRAFT pending self-check
                 else:
-                    live.append(data)            # BUFFER (not streamed live) — classified at round-end
+                    live.append(data)
+                    if LIVE_CONTENT:             # leak-vetted clean prose → straight to the client
+                        live_emitted = True
+                        yield {"type": "content", "delta": data}
             elif kind == "tool_calls":
                 calls = data
         buffered, streamed = "".join(buf).strip(), "".join(live).strip()
@@ -511,9 +526,13 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
         if calls:
             # Any CLEAN prose the model emitted BEFORE deciding to call tools is pre-tool narration/thinking
             # — surface it as REASONING (it lands in the timeline BEFORE the tool steps), NEVER as answer
-            # content. This is the other half of the streaming-order fix.
-            if streamed:
+            # content. Skipped when it already went out live: it cannot be un-sent, and re-emitting it as
+            # reasoning would duplicate it on screen.
+            if streamed and not live_emitted:
                 yield {"type": "reasoning", "delta": streamed}
+            elif streamed:
+                print("[agentloop] note: model narrated content then called a tool "
+                      f"({len(streamed)} chars already streamed live)", flush=True)
             results = []
             for _ci, c in enumerate(calls):
                 # STOP between tool executions (F110): a cancel must halt the in-flight batch BEFORE the
@@ -583,6 +602,12 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 seen_calls.clear()                     # don't pre-poison the verification pass's re-searches
                 continue
             if suspect:                          # buffered content was never streamed → emit now
+                if live_emitted:
+                    # A leak latched PART-WAY through the round: the clean prose before it already streamed
+                    # live, and the only thing still held back is the leaked tool markup — which must never
+                    # reach the user. So there is nothing left to emit (re-emitting `final` here would
+                    # duplicate the prose the client already rendered).
+                    return
                 if _looks_like_html(final):      # the model wrote a dashboard as text → render it
                     yield _html_widget_event(final)
                     yield from _emit_answer("Here's the dashboard above — built from the data I pulled.")
@@ -594,8 +619,11 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                     break
                 yield from _emit_answer(cleaned)
                 return
-            # non-suspect terminal round (no tool calls): the buffered content IS the answer. It was NOT
-            # streamed live (streaming-order fix), so emit it now — it renders AFTER the timeline, in order.
+            # Non-suspect terminal round (no tool calls): this content IS the answer. Under LIVE_CONTENT it
+            # already went out delta-by-delta as the model wrote it, so there is nothing left to send. With
+            # LIVE_CONTENT=0 it was buffered and is emitted here, rendering after the timeline as before.
+            if live_emitted:
+                return
             yield from _emit_answer(final)
             return
         break                                    # empty / leaked-JSON → guaranteed synthesis below
