@@ -2071,6 +2071,69 @@ via `arcade.command_on(that_kg_db, …)`. (3) authed endpoints reuse `_require_m
 `eyeOff` are NOT in the atmos-ui set (Icon falls back to `dots`) → used `bolt`/`x`/`eye`. Knobs
 `INGEST_WEBHOOK_MAX_BODY`/`INGEST_WEBHOOK_MAX_EVENTS`, `WEBHOOK_PUBLIC_BASE` (receiver URL base).
 
+## 0al. AI CHAT — TRUE SINGLE-LLM ARCHITECTURE: the router is DELETED, one loop owns everything (2026-07-15)
+
+User: "change the whole architecture of that ai chat — we will use a single llm as a whole like claude code or
+gpt does, it will router too and it will do all tool calling … the openrouter apis should be hit as soon as user
+puts a mssg". Diagnosis first (measured, not guessed): the loop was ALREADY single-LLM + NATIVE function calling
+(`registry.nvidia_tools` → `body["tools"]`/`tool_choice`; ReAct rounds, compaction, stuck+ABABAB guards, leak
+salvage). The thing that was NOT single-LLM — and the thing making chat feel slow — was the **pre-turn router**.
+**OpenHands SDK was evaluated and REJECTED** (a coding-agent framework: sandboxed bash/editor/git, brings litellm
+which fights the OpenRouter chain, and contradicts the standing "PM data product, not a coding agent" directive
+in §0v; we'd re-register 37 tools to gain machinery we already have).
+
+**MEASURED (live endpoint, real session — the whole point):** raw OpenRouter "hi" = **2.1s**, but the endpoint took
+**5.9s**, and a QUESTION took **11.7s with 5.03s before the HTTP headers even arrived**. So it was never OpenRouter.
+Four root causes, all fixed:
+- **The ROUTER blocked the entire response.** `_route_chat_turn` ran in the ENDPOINT BODY (~L12667) — *before*
+  `gen()` was defined (~L12791) and before `StreamingResponse` was returned → the browser got NOTHING for ~4-5s.
+  Its gate fired on any message containing "?", and on nearly all of those the verdict was DISCARDED as
+  non-investigation: 4s bought nothing. Worse, when it DID say 'investigation' the client THREW AWAY the chat
+  stream and issued a **SECOND** request to `/api/investigate` (ChatWorkspace ~L528) — two models, two
+  round-trips, one question. **DELETED** under CHAT_ALWAYS_AGENTIC (+ the `_INV_HINT_RX` gate). Routing by asking
+  a second LLM is what native tool-calling already does, better: the model choosing a tool sees the full
+  conversation + the schemas, where the router only had a lossy restatement. `_route_chat_turn` survives ONLY for
+  the CHAT_ALWAYS_AGENTIC=0 legacy 6-lane rollback path. **ZERO pre-turn LLM calls now → start @ 0.15-0.19s.**
+- **The ANSWER was buffered, never streamed** (`agentloop/loop.py` `live.append(data)  # BUFFER (not streamed
+  live)`). The whole reply was withheld until generation FINISHED, then dumped at once — proven by
+  `first_content == last_content` to the centisecond. Now clean prose streams LIVE delta-by-delta (knob
+  `AGENTLOOP_LIVE_CONTENT=0` restores buffering). **SAFE because** each delta is already leak-vetted above the
+  buf/live split, AND — verified live with real tool schemas — the supported models emit `reasoning→tool_calls`
+  with NO content on a tool round and `reasoning→content` on a chat round: content and tool_calls are MUTUALLY
+  EXCLUSIVE per round, so the old narrate-then-call ordering glitch does not occur (it's logged if it ever does).
+  `live_emitted` gates every round-end path so nothing is emitted twice.
+- **Pre-work ran TWICE, half discarded.** The `if data_answer is None and not need_fresh:` block computed
+  `_thread_investigation_context` + `memory.recall_context` + `_initiatives_chat_context` into `msgs[0]` — but
+  `_build_agent_msgs` **drops every system message** (`[m for m in msgs if m["role"] != "system"]`) and re-derives
+  the same context itself. Now skipped when `route_agent` owns the turn; other lanes byte-identical.
+- **Retry storms**: `_stream_openrouter` retries **5×** with a **6s** cap (~30s of sleeping) on a rate-limited
+  model — noted, not changed (chat-lane-only; the agent lane uses `providers._open_with_backoff`, MAX_RETRIES=4).
+
+**deep_investigate now OWNS the rich investigation, INLINE, in ONE request.** The model calls the tool itself
+(like Claude Code picking a tool); `_deep_investigate_handler` relays the investigator's RAW events as
+`{"type":"inv_event","event":ev}` for `stage|progress|answer_ready|final|metric_derived` (+ a synthetic `begin`).
+The loop passes unknown tool-yielded dicts through verbatim (`yield ev`, loop.py ~L584 — the same path
+`metric_derived` always used) → chat SSE → `chatComplete.js onInvEvent` → `ChatWorkspace` flips the turn to
+`kind:'investigation'` on `begin` and rebuilds stages via the EXISTING `applyEvent` + `result` from `final`, so
+`ChatView`'s existing RjrTimeline/RjrDetails renders the IDENTICAL rich view — no router, no second round-trip,
+nothing lost. On done it persists the `{stages, result}` payload (the shape the restore path at ChatWorkspace
+~L184 re-renders) — needed because the old escalation path relied on `/api/investigate` persisting its own turns.
+The FORCED-lane investigation BUTTON deliberately still uses the old `route`→second-request path (untouched).
+
+**VERIFIED LIVE E2E** (minted session, real endpoint): "why are checkouts dropping?" → start 0.19s → the model
+CHOSE deep_investigate @4.96s → begin → live RJR stages (jury/frontier/topics) → answer_ready (8,708-char cited
+answer, route=investigation) → metric_derived → final(+tracking_metric) → it even emitted a dashboard widget —
+ALL in one request. Regression: "how many stripe charges" → kg_sample→kg_count → **200** (matches ground truth);
+"hi" → no tools, plain reply. Frontend recompiles clean; server + loop compile clean.
+
+**REMAINING (honest, model-side not plumbing):** every turn still prefills **~11,200 tokens** (27,667 chars of 37
+tool schemas ≈ 6.9k tok + a 17,161-char system prompt ≈ 4.3k tok). `prompts.assemble` already appends the DYNAMIC
+`extra` LAST so the stable base is a cacheable prefix. Do NOT "fix" this by disabling reasoning — §0ag/providers
+already learned that (`reasoning:{max_tokens:2500}` cap; disabling made the model fast but DUMB). Latency now
+varies with OpenRouter itself (saw "hi" at 2.9s / 3.2s / 13.2s with no retries or errors in our logs). Knobs:
+`AGENTLOOP_LIVE_CONTENT`, `CHAT_ALWAYS_AGENTIC=0` (full rollback). **Lesson: measure the LIVE endpoint — the raw
+API and the loop in isolation were BOTH fast (2.1s / 2.3s); all 3.6s+ of the gap lived in our own pre-stream code.**
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

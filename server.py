@@ -9674,21 +9674,11 @@ CHAT_AGENT_LANE = os.environ.get("CHAT_AGENT_LANE", "1") == "1"
 CHAT_ALWAYS_AGENTIC = os.environ.get("CHAT_ALWAYS_AGENTIC", "1") == "1"   # DEFAULT ON — the single agentic loop IS the chat
 if CHAT_ALWAYS_AGENTIC:
     CHAT_AGENT_LANE = True
-# Under ALWAYS-AGENTIC the pre-turn router is skipped for speed — BUT a causal root-cause "why" question
-# must still reach the RICH investigation (RJR timeline + cited case file + graphs + north-star metric),
-# not the agent loop's terse deep_investigate summary. This is a PERMISSIVE PERF GATE (whether to spend a
-# router call), NOT the routing decision — the pure-LLM router still owns the verdict. It fires on
-# question-shaped / causal turns so obvious statements ("hi", "thanks") skip the router and enter the loop.
-_INV_HINT_RX = re.compile(
-    r"\bwhy\b|\broot[\s-]*cause|\bwhat'?s\s+(driving|causing|behind|going\s+(on|wrong))"
-    r"|\breasons?\s+(for|behind|why)|\bcause[ds]?\s+(of|by|for|the)\b|\bdiagnos"
-    r"|what\s+caused|what\s+is\s+(driving|causing|behind)"
-    r"|\bwhy\s+(is|are|did|do|does|has|have|isn|aren|won|can'?t)"
-    # An explicit user command. This is only the ALWAYS-AGENTIC performance
-    # gate; the LLM router still makes the lane decision.
-    r"|\b(?:run|do|start|perform)\s+(?:a\s+)?(?:deep|full)?\s*investigat\w*"
-    r"|\b(?:deep|full)\s+investigat\w*",
-    re.I)
+# NOTE: the ALWAYS-AGENTIC causal-hint regex (_INV_HINT_RX) that used to gate a pre-turn router call is
+# GONE, along with the router itself. There is no keyword gate and no second model deciding lanes: the one
+# agentic model reads the conversation and calls `deep_investigate` when a turn is genuinely causal — the
+# same way it picks any other tool. `_route_chat_turn` below survives only for the CHAT_ALWAYS_AGENTIC=0
+# legacy 6-lane path (instant rollback), not for normal operation.
 # CODE GROUNDING GATE (Phase 5/6): after a CODE turn, verify every cited path:line against what the tools
 # actually read (agentloop/code_verify). SERVER-LEVEL + code-turn-only (the trace must contain code_*
 # tools) → loop.py is untouched, so web/lookup/investigation/scrape/chat are byte-identical. Default ON in
@@ -11684,6 +11674,14 @@ def _deep_investigate_handler(args, trace):
         return
     tid = _AGENT_TURN.get("thread_id")
     yield {"type": "step", "step": {"kind": "graph", "title": "Deep investigation", "detail": q[:140], "sid": "inv_intro"}}
+    # SINGLE-LLM ARCHITECTURE: this tool now drives the RICH investigation UI directly, in THIS request.
+    # Previously a causal turn cost TWO requests + TWO models' worth of latency: a pre-turn ROUTER call
+    # decided 'investigation', the chat stream was ABANDONED, and the frontend fired a SECOND request to
+    # /api/investigate to get the RJR timeline + case file. Now the one agentic model simply CALLS this
+    # tool (like Claude Code picking a tool), and we relay the investigator's OWN events inline so the
+    # frontend renders the identical rich view — no router, no second round-trip. `inv_event` carries the
+    # raw investigator event; the loop passes unknown dicts through verbatim (same path as metric_derived).
+    yield {"type": "inv_event", "event": {"type": "begin", "query": q}}
     # The tool name is an explicit promise of a full investigation. Without this
     # pin, the useful R0 router can classify a descriptive request as a lightweight
     # lookup and skip R1→R11 (jury, debate, cited synthesis, and the NLI gate).
@@ -11717,6 +11715,12 @@ def _deep_investigate_handler(args, trace):
             if not isinstance(ev, dict):
                 continue
             etype = ev.get("type")
+            # Relay the investigator's RAW event so the client can rebuild the SAME rich RJR view it used
+            # to get from the separate /api/investigate request (applyEvent → stages, final → case file).
+            # Verbatim + additive: the chat timeline steps below are unchanged, and a client that ignores
+            # `inv_event` simply keeps the plain timeline.
+            if etype in ("stage", "progress", "answer_ready", "final", "metric_derived"):
+                yield {"type": "inv_event", "event": ev}
             if etype == "stage":
                 key = ev.get("stage")
                 if key:
@@ -12656,31 +12660,23 @@ def chat_complete(req: CompleteReq):
                  "thought": f"(You selected the {_forced} button — the router is bypassed and this turn "
                             f"is forced to the {_forced} lane.)"}
     elif CHAT_ALWAYS_AGENTIC:
-        # ALWAYS-AGENTIC: the turn normally enters the single tool-calling loop, which reasons and decides FOR
-        # ITSELF (chit-chat / look up data / web-search / analyze code). BUT a causal root-cause "why" must
-        # still escalate to the RICH investigation — the live RJR timeline + cited case file + InvestigationViz
-        # graphs + a grounded north-star metric — NOT the loop's in-tool deep_investigate summary (terse, no
-        # timeline/graphs). So on a CAUSAL turn we run the pure-LLM router ONLY to DETECT a true
-        # 'investigation' verdict (the router still owns the decision; the regex is just a perf gate that skips
-        # the router call on obvious non-questions). Every other verdict collapses into the agentic loop.
+        # ── SINGLE-LLM ARCHITECTURE (Claude Code / GPT style) ────────────────────────────────────────
+        # There is NO pre-turn router. ONE model, in ONE loop, with the full tool belt, decides everything
+        # for itself: answer from context, look up data, search the web, analyse the codebase, or run a
+        # deep root-cause investigation (it calls the `deep_investigate` tool — which now streams the rich
+        # RJR timeline + case file inline, so escalation costs nothing extra and loses nothing).
         #
-        # PERF (measured): the router is a BLOCKING ~4s LLM call that runs BEFORE the StreamingResponse is even
-        # returned, so the browser receives NOTHING until it finishes ("what can you do?" → first byte at 5.0s
-        # vs 0.9s without it). The old gate also fired on a bare "?" — i.e. EVERY question paid those 4s only
-        # for the verdict to be discarded as non-investigation. _INV_HINT_RX is itself the causal detector
-        # (why / root cause / what's driving / diagnose / caused / run investigation), so gating on IT alone
-        # keeps every real escalation while making ordinary questions instant. A causal question phrased with
-        # no causal word degrades gracefully — the agent loop still owns deep_investigate.
-        # Knob CHAT_INV_GATE=loose restores the old "any ?" behaviour.
-        _lastq = last or ""
-        _inv_gate = (_INV_HINT_RX.search(_lastq)
-                     or (os.environ.get("CHAT_INV_GATE", "strict") == "loose" and "?" in _lastq))
-        _r = _route_chat_turn(msgs, _lastq, req.thread_id) if _inv_gate else None
-        if isinstance(_r, dict) and _r.get("intent") == "investigation":
-            route = _r   # -> route_investigation True -> emits {type:'route', to:'investigation'} → rich UI
-        else:
-            route = {"intent": "agent", "query": last, "scope": "fresh", "reason": False,
-                     "confidence": "high", "thought": ""}
+        # WHY the router is gone (measured, not assumed): it was a BLOCKING ~4s LLM call made BEFORE the
+        # StreamingResponse was even returned, so the browser received nothing at all until it finished
+        # ("what can you do?" → first byte at 5.0s). It fired on any message containing "?", and on almost
+        # every one of those its verdict was then DISCARDED as non-investigation — 4s bought nothing. Worse,
+        # when it DID say 'investigation' the client threw the chat stream away and issued a SECOND request
+        # to /api/investigate: two models, two round-trips, for one question. Routing by asking a second LLM
+        # is exactly what tool-calling already does natively, and better — the model choosing a tool has the
+        # full conversation and the tool schemas, where the router had a lossy restatement.
+        # Result: ZERO pre-turn LLM calls. The generation API is hit as soon as the message arrives.
+        route = {"intent": "agent", "query": last, "scope": "fresh", "reason": False,
+                 "confidence": "high", "thought": ""}
     else:
         route = _route_chat_turn(msgs, last, req.thread_id)
     # HARD OVERRIDE: an explicit VISUAL request ("build/show me a dashboard/chart/graph", incl. a

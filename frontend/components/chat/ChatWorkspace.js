@@ -419,6 +419,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
     let thinkMs = 0;
     let genStart = 0;          // first ANSWER token → generation-speed clock (tokens/sec)
     let routedTo = null;       // set if the router escalated (e.g. → investigation)
+    let invMode = false;        // the agent called deep_investigate → this turn renders as a rich investigation
     let accWidgets = [];       // model-authored dashboards (upsert by id) — persisted on done
     let accElicit = null;      // the elicitation payload (full replace; single-use)
     let accCitations = null;   // ordered web citation set ([n] → lean source chips) — persisted on done
@@ -450,6 +451,23 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         if (ev && ev.is_code) patchMsg(tid, aMsg.id, (m) => ({ ...m, isCodeTurn: true }));
       },
       onRoute: (r) => { routedTo = r; },
+      // SINGLE-LLM: the agent decided ITSELF to investigate and called deep_investigate, which streams the
+      // investigator's own RJR events through THIS request. Rebuild the identical rich view inline — the
+      // same applyEvent/stages/result the old second /api/investigate request produced, minus the router
+      // and minus the extra round-trip. `begin` flips the turn to the investigation renderer immediately.
+      onInvEvent: (evt) => {
+        if (!evt) return;
+        if (evt.type === 'begin') {
+          invMode = true;
+          patchMsg(tid, aMsg.id, (m) => ({ ...m, kind: 'investigation', stages: m.stages || [], result: m.result || null }));
+        } else if (evt.type === 'stage' || evt.type === 'progress') {
+          patchMsg(tid, aMsg.id, (m) => ({ ...m, stages: applyEvent(m.stages || [], evt) }));
+        } else if (evt.type === 'answer_ready' || evt.type === 'final') {
+          if (evt.result) patchMsg(tid, aMsg.id, (m) => ({ ...m, result: evt.result }));
+        } else if (evt.type === 'metric_derived') {
+          patchMsg(tid, aMsg.id, (m) => ({ ...m, result: { ...(m.result || {}), tracking_metric: evt.metric } }));
+        }
+      },
       onRouteThought: (d) => {   // router's routing decision — its own block, BEFORE the timeline
         if (!thinkStart) thinkStart = Date.now();
         accRouteThought += d;
@@ -569,7 +587,17 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       // pull the modelUsed patch we may have set live (via onModelUsed) so it survives thread reload.
       const _lastMsg = (threads.find((x) => x.id === tid)?.messages || []).find((m) => m.id === aMsg.id) || {};
       const _mu = _lastMsg.modelUsed || null;
-      if (acc.trim() || accReasoning || accRouteThought || accSteps.length || accFlow.length || accWidgets.length || accElicit || accCitations || accMetric || _mu || aMsg.isCodeTurn) {
+      if (invMode && _lastMsg.result) {
+        // The agent decided ITSELF to investigate (deep_investigate) and the rich view was rebuilt inline
+        // from the relayed RJR events. Persist it in the SAME {stages, result} shape the restore path at the
+        // top of this file re-renders, so a reload shows the full timeline + case file. (The old escalation
+        // path didn't need this — the separate /api/investigate request persisted its own turns.)
+        const ares = await addMessage(tid, 'assistant', acc || '', {
+          stages: _lastMsg.stages || [], result: _lastMsg.result,
+          reasoning: accReasoning || undefined, thinkMs,
+          modelUsed: _mu || undefined });
+        if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));
+      } else if (acc.trim() || accReasoning || accRouteThought || accSteps.length || accFlow.length || accWidgets.length || accElicit || accCitations || accMetric || _mu || aMsg.isCodeTurn) {
         const render = (accReasoning || accRouteThought || accSteps.length || accWidgets.length || accElicit || accCitations || accMetric || _mu || aMsg.isCodeTurn)
           ? { reasoning: accReasoning || undefined, routeThought: accRouteThought || undefined,
               lookupSteps: accSteps.length ? accSteps : undefined, thinkMs,
