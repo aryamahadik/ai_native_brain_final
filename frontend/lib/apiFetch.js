@@ -49,6 +49,36 @@ function targetsApiOrigin(url) {
   return false;
 }
 
+// ── IN-FLIGHT GET DEDUPE ──────────────────────────────────────────────────────────────────────
+// The app fires the SAME GET several times on a single page load. Two causes, both real:
+//   1. `reactStrictMode: true` (next.config.mjs) double-mounts every component in DEV, so every
+//      useEffect fetch runs TWICE.
+//   2. There is no shared data cache (no SWR / react-query), so each component fetches for itself —
+//      8+ components independently request /api/initiatives, ProductsPage + others request
+//      /api/products, and so on.
+// Observed on one page load: /api/initiatives ×4, /api/products ×3, /api/chat/threads ×3,
+// /api/presence ×4 — ~2.7x more requests than the UI actually needs. Every duplicate costs a full
+// server round-trip (auth resolve + queries), so they crowd out the requests that matter.
+//
+// This is the standard fix (it is what SWR's `dedupingInterval` does): identical concurrent GETs
+// share ONE network request. Second and later callers get a `.clone()` of the same Response, so each
+// still reads its own body exactly once. Deliberately narrow:
+//   • GET only — never dedupe a POST/PUT/DELETE (they are not idempotent).
+//   • API origin only, and only requests with no custom init (no signal/headers/body) — an SSE
+//     stream, an AbortController turn, or an auth'd one-off must never be shared.
+//   • The entry is dropped the moment the request settles: this collapses a BURST, it is not a
+//     cache — a later fetch of the same URL still hits the server and sees fresh data.
+const _inflight = new Map();
+
+function _dedupeKey(input, init) {
+  if (init && (init.signal || init.body || init.headers || init.cache)) return null;
+  const method = ((init && init.method) || 'GET').toUpperCase();
+  if (method !== 'GET') return null;
+  if (input instanceof Request) return null;           // opaque; don't touch
+  const url = urlOf(input);
+  return targetsApiOrigin(url) ? url : null;
+}
+
 if (typeof window !== 'undefined' && !window.__atmosFetchPatched) {
   window.__atmosFetchPatched = true;
   const orig = window.fetch.bind(window);
@@ -58,6 +88,13 @@ if (typeof window !== 'undefined' && !window.__atmosFetchPatched) {
     if (targetsApi && (!init || init.credentials === undefined)) {
       init = { ...(init || {}), credentials: 'include' };
     }
-    return orig(input, init);
+    const key = _dedupeKey(input, init);
+    if (!key) return orig(input, init);
+    const hit = _inflight.get(key);
+    if (hit) return hit.then((r) => r.clone());        // share the in-flight request
+    const p = orig(input, init).finally(() => _inflight.delete(key));
+    _inflight.set(key, p);
+    return p.then((r) => r.clone());                   // the first caller gets a clone too, so the
+                                                       // cached promise's body stays unread/reusable
   };
 }

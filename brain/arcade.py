@@ -12,6 +12,7 @@ per-row write loops into ArcadeDB `sqlscript` batches (one HTTP round-trip per
 KG-build speedup. Parameters stay `:name`-bound (escape-safe) even inside a batch.
 """
 import atexit
+import os
 import json
 import re
 import time
@@ -38,12 +39,23 @@ _CLIENT = None
 
 
 def _client():
-    """One reused keep-alive client for the whole process (no per-call reconnect)."""
+    """One reused keep-alive client for the whole process (no per-call reconnect).
+
+    Pool sizing: this client started life serving only the BATCH pipeline (a couple of worker threads
+    doing big sqlscript writes), where 16 connections was plenty. It is now the shared client for EVERY
+    API request too — auth resolution plus pages / initiatives / calendar / act / meetings / products /
+    storage / activity, which each used to carry their own per-call `httpx.post`. A page load fires ~20
+    parallel requests × several queries each, so a 16-connection ceiling turns into request queuing —
+    trading the old per-call handshake cost for pool contention. Sized from measurement (32 concurrent
+    threads on the real DB): the DB itself is comfortable at this concurrency, so let the pool match the
+    server's own thread budget (anyio's default threadpool is 40) instead of throttling below it.
+    Knob: ARCADE_MAX_CONNECTIONS."""
     global _CLIENT
     if _CLIENT is None:
+        _max = int(os.environ.get("ARCADE_MAX_CONNECTIONS", "64"))
         _CLIENT = httpx.Client(
             auth=config.ARCADE_AUTH, timeout=config.HTTP_TIMEOUT,
-            limits=httpx.Limits(max_keepalive_connections=8, max_connections=16),
+            limits=httpx.Limits(max_keepalive_connections=max(8, _max // 2), max_connections=_max),
         )
     return _CLIENT
 

@@ -188,6 +188,9 @@ export default function KgLogoGraph({
           width={dims.w}
           height={canvasH}
           backgroundColor={t.canvas}
+          /* Drag OFF — dragging reheats the whole physics sim every frame (see DataGraphView). Read-only
+             explorer: pan/zoom/click still work. */
+          enableNodeDrag={false}
           nodeRelSize={3}
           nodeVal={(n) => 0.35 + Math.sqrt(Math.min(n.degree || n.source_count || 1, 48)) * 0.12}
           nodeLabel={() => ''}
@@ -207,13 +210,17 @@ export default function KgLogoGraph({
             }
             return (l.edge_type && l.edge_type.startsWith('REL_')) ? 0.65 : 0.4;
           }}
-          linkCurvature={0.14}
+          linkCurvature={layout.linkCurvature}
           linkDirectionalParticles={0}
           onNodeHover={(n) => {
             if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default';
           }}
           onNodeClick={(n) => onNodeClick?.(n)}
           onBackgroundClick={() => onBackgroundClick?.()}
+          /* kgGraphLayout splits its tick budget into headless `warmupTicks` + a painted cooldown tail on
+             a heavy graph. Both must be passed or the graph renders under-settled (the cooldown alone is
+             only the tail). See lib/kgGraphLayout.js. */
+          warmupTicks={layout.warmupTicks}
           cooldownTicks={layout.cooldownTicks}
           d3AlphaDecay={layout.alphaDecay}
           d3VelocityDecay={0.35}

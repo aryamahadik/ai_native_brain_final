@@ -12,6 +12,8 @@ until then all all_day OOO events count as festivals for all people.
 """
 import os
 import httpx
+
+from brain import arcade   # pooled, keep-alive ArcadeDB client
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -42,9 +44,9 @@ def _http_query(sql, target=None):
     """Raw SELECT against the active (or given) workspace DB → list of rows. Fail-open → []."""
     target = target or _active_db()
     try:
-        return httpx.post(f"{ARCADE_URL}/api/v1/query/{target}",
-                          json={"command": sql, "language": "sql"},
-                          auth=ARCADE_AUTH, timeout=15).json().get("result", [])
+        # Pooled keep-alive client — a bare httpx.post reconnects (TCP + auth handshake) on EVERY call;
+        # measured 69x slower under concurrency. Same return shape, still fail-open. See calevents/store.
+        return arcade.query_on(target, sql)
     except Exception:
         return []
 
@@ -67,12 +69,12 @@ def build_people_busy(person_ids=None, target=None):
     wanted = set(person_ids or [])
     out = {}
     try:
-        rows = httpx.post(
-            f"{ARCADE_URL}/api/v1/query/{target}",
-            json={"command": f"SELECT starts_at,ends_at,all_day,out_of_office,organizer,guests,is_holiday "
-                             f"FROM {_CAL} WHERE out_of_office=true LIMIT {_CAP}", "language": "sql"},
-            auth=ARCADE_AUTH, timeout=15,
-        ).json().get("result", [])
+        # Pooled client (see _http_query) — not a per-call httpx.post, which reconnects every time.
+        rows = arcade.query_on(
+            target,
+            f"SELECT starts_at,ends_at,all_day,out_of_office,organizer,guests,is_holiday "
+            f"FROM {_CAL} WHERE out_of_office=true LIMIT {_CAP}",
+        )
     except Exception:
         return {}
     festivals = []

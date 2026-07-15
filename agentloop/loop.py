@@ -186,13 +186,28 @@ _FUNC_RX = re.compile(r'<function\s*=\s*["\']?([\w.\-]+)["\']?\s*>(.*?)</functio
 _FUNC_DOT_RX = re.compile(r'functions\.([\w.\-]+):\d+\s*(\{[\s\S]*?\})')   # Kimi leak: functions.tool:0 {json}
 
 
+# Model tokenizers emit UNICODE LOOKALIKES of the ASCII tool-call syntax. DeepSeek — the DEFAULT chat model
+# and head of CHAT_FALLBACK_CHAIN — writes its calls as:
+#     <｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>kg_count
+# using FULLWIDTH VERTICAL LINE (U+FF5C '｜'), not ASCII '|'. Every leak pattern below is ASCII (`<\|tool`,
+# `<\|[^|>]{0,40}\|>`), so NONE of them matched and DeepSeek's own tool syntax reached the user verbatim
+# mid-answer (the head-of-content case is caught by _LeakGuard's '{'/'<' latch; PROSE-then-call was not).
+# The sentencepiece '▁' half was already handled below — only the pipe half was missed.
+# Normalizing is index-SAFE: both mappings are single-char → single-char, so a match offset on the
+# normalized string is valid on the original. We therefore MATCH on the normalized text and still EMIT
+# the original bytes untouched.
+def _norm_special(s):
+    """Fold model-specific unicode lookalikes to ASCII so the leak patterns match. Length-preserving."""
+    return (s or "").replace("｜", "|").replace("▁", "_")
+
+
 def _strip_special(text):
     """Remove leaked special-token / separator artifacts some models emit between tags."""
     if not text:
         return text or ""
+    text = _norm_special(text)                             # ｜→| and ▁→_ so the patterns below can match
     text = re.sub(r"\]<\]\w+\[>\[", "", text)              # ]<]minimax[>[  (MiniMax separator)
-    text = re.sub(r"<\|[^|>]{0,40}\|>", "", text)          # <|...|>  special tokens
-    text = text.replace("▁", "_")                     # ▁ (sentencepiece underscore) in tool▁call
+    text = re.sub(r"<\|[^|>]{0,40}\|>", "", text)          # <|...|>  special tokens (incl. DeepSeek's <｜…｜>)
     return text
 
 
@@ -273,21 +288,42 @@ class _LeakGuard:
     """Per-turn content guard for leaked TEXT tool calls (any model's format: MiniMax `]<]minimax[>[<invoke…`,
     `<tool_call>`, `<function=…>`). Feed each streamed content delta → returns the prefix that is SAFE to show
     live NOW; once a leak marker appears it LATCHES and captures everything after it into `.buf` instead of
-    streaming. Used on EVERY content-emit path so no model can leak markup to the user."""
-    __slots__ = ("tail", "leaked", "buf")
+    streaming. Used on EVERY content-emit path so no model can leak markup to the user.
+
+    BARE-JSON LEAK (the hole that let `{"tool": "kg_search_records", "args": {…}}` reach a user): a leaked call
+    written as plain JSON carries NONE of the marker syntax the regexes above look for, so `feed()` happily
+    streamed it out — and in the synthesis round that made the JSON itself the "answer" (`if streamed: answered`).
+    The main round never had this bug: it classifies on the FIRST content char (`first in "{<"`). So the guard now
+    applies that SAME rule — if the content STARTS with '{' (bare-JSON call) or '<' (leaked tool XML / dashboard
+    HTML), latch immediately and stream nothing. `_salvage_leaked` then turns it into a REAL tool call and the
+    round composes a proper answer; `_looks_like_html` renders a leaked dashboard as a widget. Only the opening
+    char is judged — prose that merely CONTAINS JSON/`<` later is untouched (a mid-text `<invoke>` can legitimately
+    be a code answer explaining tool syntax, which is why _LEAK_MID_RX stays narrow). '[' is deliberately NOT a
+    trigger: a real answer can open with a citation marker like "[1] …"."""
+    __slots__ = ("tail", "leaked", "buf", "started")
 
     def __init__(self):
-        self.tail, self.leaked, self.buf = "", False, []
+        self.tail, self.leaked, self.buf, self.started = "", False, [], False
 
     def feed(self, data):
         if self.leaked:
             self.buf.append(data)
             return ""
-        if not (_LEAK_MID_RX.search(data) or _LEAK_HEAD_RX.search(self.tail[-16:] + data)):
+        if not self.started and (data or "").strip():
+            self.started = True
+            if data.lstrip()[0] in "{<":        # bare-JSON tool call / leaked markup → never show it
+                self.leaked = True
+                self.buf.append(data)
+                return ""
+        # Match on the NORMALIZED text (｜→|, ▁→_) so a model's unicode tool syntax — DeepSeek's
+        # `<｜tool▁calls▁begin｜>` — is caught by the same ASCII patterns. _norm_special is
+        # length-preserving, so `mm.start()` indexes the ORIGINAL correctly and we emit raw bytes.
+        nd = _norm_special(data)
+        if not (_LEAK_MID_RX.search(nd) or _LEAK_HEAD_RX.search(_norm_special(self.tail[-16:]) + nd)):
             self.tail = (self.tail + data)[-32:]
             return data
         self.leaked = True
-        mm = _LEAK_MID_RX.search(data) or _LEAK_HEAD_RX.search(data)
+        mm = _LEAK_MID_RX.search(nd) or _LEAK_HEAD_RX.search(nd)
         cut = mm.start() if mm else 0
         self.buf.append(data[cut:])
         return data[:cut]
@@ -494,18 +530,25 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                     head = data.lstrip()
                     first = head[0]
                     # leaked tool call '{', leaked dashboard HTML '<', OR a leaked TEXT tool call
-                    suspect = (first in "{<") or bool(_LEAK_HEAD_RX.search(head[:48]))
+                    suspect = (first in "{<") or bool(_LEAK_HEAD_RX.search(_norm_special(head[:48])))
                 # MID-STREAM leak salvage (unchanged intent): split clean prose from a leaked tool call so the
                 # leak goes to `buf` (salvaged into a real call below) and the clean prose to `live`.
+                # Matched on the NORMALIZED delta (｜→|, ▁→_) so DeepSeek's `<｜tool▁calls▁begin｜>` — which is
+                # the DEFAULT model's own syntax and matched no ASCII pattern — is caught here instead of being
+                # streamed at the user. _norm_special is length-preserving → `_mm.start()` indexes `data`.
                 if not suspect and not code_mode:
-                    _mm = _LEAK_MID_RX.search(data)
+                    _nd = _norm_special(data)
+                    _mm = _LEAK_MID_RX.search(_nd)
                     if _mm:                                  # leak starts inside THIS delta
                         if _mm.start() > 0:
                             live.append(data[:_mm.start()])
+                            if LIVE_CONTENT:                 # the clean prefix is real answer text → show it
+                                live_emitted = True
+                                yield {"type": "content", "delta": data[:_mm.start()]}
                         buf.append(data[_mm.start():])
                         suspect = True
                         continue
-                    if _LEAK_MID_RX.search(("".join(live))[-16:] + data):   # leak split across the boundary
+                    if _LEAK_MID_RX.search(_norm_special(("".join(live))[-16:]) + _nd):   # split across boundary
                         buf.append(data)
                         suspect = True
                         continue
@@ -699,8 +742,15 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 break
         nudge("Write the answer now in plain prose — be direct and use the data you already gathered. No JSON.")
     if not answered:
-        # Don't imply the tool results were good — they may have errored/been empty. Stay honest so a
-        # widget/number the model may have shown isn't endorsed as grounded.
-        yield from _emit_answer("I ran the tools but couldn't compose a clean summary this time. Please "
-                                "check the steps above — if any tool reported an error or no data, treat "
-                                "those results as incomplete rather than final.")
+        # EXHAUSTED — this model produced no usable answer. Signal that on its OWN channel; do NOT emit it
+        # as `content`. Emitting prose here meant the caller's `got` flag flipped True ("a model answered"),
+        # its `if got: break` fired, and the 3-model FALLBACK CHAIN was skipped entirely — the user read
+        # "I couldn't compose a clean summary" while two healthy models sat unused, with nothing logged
+        # (`errored` stays False on this path, so it wasn't even a visible failure). Giving up and answering
+        # must not look identical to the caller.
+        # The caller (server.py agent lane) treats `exhausted` as "try the next model", and owns the
+        # user-facing give-up text once the whole chain is spent — it already owns the other give-up
+        # strings, so this adds no new user-visible surface. A caller that ignores this event simply gets a
+        # silent turn instead of a misleading one.
+        yield {"type": "exhausted",
+               "detail": "no usable answer composed (tools may have errored or returned no data)"}

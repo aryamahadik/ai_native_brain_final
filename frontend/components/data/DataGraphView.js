@@ -215,6 +215,18 @@ export default function DataGraphView({
 
   const focusId = selectedId || selected?.id || null;
   const layout = useMemo(() => kgGraphLayout(data.nodes, data.links), [data.nodes, data.links]);
+  // VIEWPORT CULLING (the other half of the smoothness fix). force-graph does NOT cull: its
+  // `visibleNodes` is only the `nodeVisibility` PROP filter, so every node and link is painted every
+  // frame regardless of the camera — zoom in on this graph and it still draws ~4.8k nodes + ~17k links
+  // to show you ~50. We recompute the camera's graph-space rect once per frame (cheap) in
+  // onRenderFramePre — which force-graph calls BEFORE the link/node passes, so the rect is always
+  // current — and let nodeVisibility/linkVisibility do an O(1) bounds test per item.
+  const viewRef = useRef(null);
+  const inView = useCallback((x, y) => {
+    const v = viewRef.current;
+    if (!v || x == null || y == null) return true;   // pre-first-frame → draw (never hide by accident)
+    return x >= v.x0 && x <= v.x1 && y >= v.y0 && y <= v.y1;
+  }, []);
   // The stage deliberately excludes the floating graph toolbar. Previously the
   // force canvas measured the entire wrapper, so fit could place nodes behind the
   // toolbar and a later resize retained stale pan/zoom coordinates.
@@ -226,6 +238,10 @@ export default function DataGraphView({
     const pad = Math.max(48, Math.min(88, Math.round(Math.min(dims.w, canvasHeight) * 0.065)));
     fg.zoomToFit(duration, pad);
   }, [data.nodes.length, dims.w, canvasHeight]);
+  // Held in a ref so the pre-layout effect can fit AFTER solving without taking fitGraph as a dependency
+  // — fitGraph changes on every resize, and depending on it would restart the whole layout solve.
+  const fitGraphRef = useRef(fitGraph);
+  fitGraphRef.current = fitGraph;
 
   // measure canvas
   useEffect(() => {
@@ -302,27 +318,98 @@ export default function DataGraphView({
     setDetail(d);
   }, [onNodeSelect]);
 
-  // anti-overlap forces — reheat only when the graph payload size actually changes
+  // ── PRE-COMPUTED LAYOUT: solve it OURSELVES, then render it ONCE, fully settled ────────────────
+  // The graph used to settle ON SCREEN — react-force-graph ticked its own simulation and painted every
+  // step, so you watched thousands of nodes wobble into place while the laptop struggled. The obvious
+  // alternative, ForceGraph's own `warmupTicks`, is NOT usable here: it is a SYNCHRONOUS blocking loop
+  // (`for (i < warmupTicks) forceLayout.tick()`), so it freezes the whole tab — React can't even paint a
+  // loader during it — which is worse lag than the animation it removes.
+  //
+  // So we run the simulation here, in CHUNKS that yield to the event loop between them. That buys the
+  // two things ForceGraph can't give at once: the main thread stays responsive (the loader below paints
+  // and shows real progress), and the layout is FINISHED before the canvas ever draws. We then PIN every
+  // node (fx/fy) and hand ForceGraph `warmupTicks=0 / cooldownTicks=0`, so its engine stops immediately
+  // and never moves anything: the graph simply APPEARS, done. Zero settle animation, by construction.
+  // Combined with enableNodeDrag={false}, physics now runs exactly ONCE per data change and never again —
+  // every later frame is pure paint (which viewport culling + LOD already made cheap).
+  // Progress is written STRAIGHT TO THE DOM, not through React state. This matters more than it looks:
+  // a setState per tick re-renders DataGraphView, and this component hands ForceGraph inline lambdas
+  // (nodeCanvasObject, linkColor, linkWidth…) that are NEW references every render — react-kapsule diffs
+  // props by identity, so it re-applies them and REPAINTS THE CANVAS. A 60-tick solve with a progress
+  // setState therefore triggered ~60 full repaints of ~4.8k nodes + ~17k links *while solving*, which is
+  // what made "loading" take far longer than the ~2s of actual physics. (visibility:hidden does NOT save
+  // you — the canvas draw calls still execute; only compositing is skipped.) Now the solve causes ZERO
+  // re-renders: one at the start (show loader) and one at the end (reveal graph).
+  const progressRef = useRef(null);
+  const [layoutReady, setLayoutReady] = useState(true);
   useEffect(() => {
-    const fg = fgRef.current;
-    if (!fg || !data.nodes.length) return;
-    const prev = graphCountsRef.current;
-    const needsReheat = prev.nodes !== data.nodes.length || prev.links !== data.links.length;
-    const charge = fg.d3Force && fg.d3Force('charge');
-    if (charge) charge.strength(layout.chargeStrength).distanceMax(layout.chargeDistance);
-    const link = fg.d3Force && fg.d3Force('link');
-    if (link) link.distance(layout.linkDistance).strength(layout.linkStrength);
-    import('d3-force-3d').then(({ forceCollide }) => {
-      if (!fgRef.current) return;
-      fgRef.current.d3Force('collide',
-        forceCollide((n) => kgNodeRadius(n) + layout.collisionPadding).iterations(layout.collisionIterations));
-      if (needsReheat) fgRef.current.d3ReheatSimulation?.();
+    if (!data.nodes.length) { setLayoutReady(true); return undefined; }
+    let cancelled = false;
+    setLayoutReady(false);
+    fittedRef.current = false;
+    (async () => {
+      let d3;
+      try { d3 = await import('d3-force-3d'); } catch { setLayoutReady(true); return; }   // degrade: show it
+      if (cancelled) return;
+      // Solve on lightweight COPIES so we never mutate `data`'s own link objects — d3's forceLink
+      // rewrites source/target from id → node reference, and ForceGraph re-ingests the same array.
+      const simNodes = data.nodes.map((n) => ({ id: n.id, degree: n.degree, source_count: n.source_count }));
+      const simLinks = data.links.map((l) => ({
+        source: typeof l.source === 'object' ? l.source.id : l.source,
+        target: typeof l.target === 'object' ? l.target.id : l.target,
+        edge_type: l.edge_type,
+      }));
+      const sim = d3.forceSimulation(simNodes, 2).numDimensions(2).stop();
+      sim.force('link', d3.forceLink(simLinks).id((d) => d.id)
+        .distance(layout.linkDistance).strength(layout.linkStrength));
+      sim.force('charge', d3.forceManyBody().strength(layout.chargeStrength).distanceMax(layout.chargeDistance));
+      sim.force('center', d3.forceCenter());
+      sim.force('collide', d3.forceCollide((n) => kgNodeRadius(n) + layout.collisionPadding)
+        .iterations(layout.collisionIterations));
+      sim.alphaDecay(layout.alphaDecay);
+      const total = Math.max(1, layout.layoutTicks);
+      // ONE tick per turn of the event loop: a tick is the atom (d3 has no partial tick), so the longest
+      // the UI can ever block = one tick. Yield via MessageChannel, NOT setTimeout(0) — browsers clamp
+      // nested setTimeout to a 4ms floor, which would add ~4ms × every tick of dead time for nothing.
+      // MessageChannel posts a macrotask on the next loop turn with no clamp, so the browser still gets
+      // to paint/handle input between ticks but we don't pay the timer tax.
+      const yieldToBrowser = () => new Promise((res) => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = () => { ch.port1.close(); res(); };
+        ch.port2.postMessage(0);
+      });
+      for (let i = 0; i < total; i++) {
+        if (cancelled) return;
+        sim.tick();
+        // straight to the DOM — no setState, no re-render, no canvas repaint (see progressRef above)
+        if (progressRef.current) {
+          progressRef.current.style.width = `${Math.max(4, Math.round(((i + 1) / total) * 100))}%`;
+        }
+        await yieldToBrowser();
+      }
+      if (cancelled) return;
+      const byId = new Map(simNodes.map((n) => [n.id, n]));
+      data.nodes.forEach((n) => {
+        const s = byId.get(n.id);
+        if (!s) return;
+        n.x = s.x; n.y = s.y;
+        n.fx = s.x; n.fy = s.y;              // PIN: ForceGraph's own sim can never move it
+      });
       graphCountsRef.current = { nodes: data.nodes.length, links: data.links.length };
-    }).catch(() => {
-      if (needsReheat) fg.d3ReheatSimulation?.();
-      graphCountsRef.current = { nodes: data.nodes.length, links: data.links.length };
-    });
-  }, [data.nodes, data.links, layout]);
+      setLayoutReady(true);
+      // FIT AFTER SOLVING — not on engine-stop. With cooldownTicks=0 ForceGraph's engine stops on the
+      // first ingest frame, i.e. BEFORE this solve finishes, so its onEngineStop would zoom-to-fit the
+      // nodes' initial (unpositioned) coordinates and leave the real graph off-screen. We own the fit
+      // now: one frame after the positions land and the canvas is revealed. Instant (0ms) so even the
+      // camera doesn't animate.
+      requestAnimationFrame(() => {
+        if (cancelled) return;
+        fitGraphRef.current?.(0);
+        fittedRef.current = true;
+      });
+    })();
+    return () => { cancelled = true; };
+  }, [data, layout]);
 
   // A force graph stores its camera transform internally. ResizeObserver updates
   // the canvas dimensions, but without a refit its old transform can leave nodes
@@ -426,8 +513,13 @@ export default function DataGraphView({
             </button>
           </div>
         </div>}
+        {/* HIDDEN, NOT UNMOUNTED, until the layout is solved. The canvas must stay mounted so ForceGraph
+            ingests the data and the pre-layout can pin it — but showing it mid-solve is exactly the
+            "watch it wobble" the user is done with. visibility:hidden keeps it out of sight while the
+            loader below reports real progress; the first thing that ever becomes visible is the
+            finished graph. */}
         {dims.w > 0 && (
-          <div className="graph-stage">
+          <div className="graph-stage" style={{ visibility: layoutReady ? 'visible' : 'hidden' }}>
           <div className="graph-zoomfix" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zoom: 1 / zoom, transformOrigin: '0 0' }}>
           <ForceGraph2D
             ref={fgRef}
@@ -435,6 +527,13 @@ export default function DataGraphView({
             width={dims.w * zoom}
             height={canvasHeight * zoom}
             backgroundColor={t.canvas}
+            /* NODE DRAG OFF (the remaining interaction lag). react-force-graph enables drag by default,
+               and dragging a node calls d3ReheatSimulation — which re-runs the ENTIRE physics (charge +
+               collision + ~17k link springs) every frame for the whole drag AND its settle. On a graph
+               this size that is the worst per-frame cost there is. This is a read-only EXPLORER (click =
+               open the node); nobody needs to reposition nodes, so dragging is pure cost. Pan+zoom+click
+               all still work (they don't touch physics). */
+            enableNodeDrag={false}
             nodeRelSize={3}
             nodeVal={(n) => 0.35 + Math.sqrt(Math.min(n.degree || 1, 48)) * 0.12}
             nodeLabel={(n) => `${displayLabel(n.label, 40)}  ·  ${n.node_type === 'entity' ? n.entity_type : n.integration || 'signal'}`}
@@ -457,7 +556,10 @@ export default function DataGraphView({
               if (l.edge_type === 'TOPIC_AFFINITY') return 0.24;
               return (l.edge_type && l.edge_type.startsWith('REL_')) ? 0.65 : 0.4;
             }}
-            linkCurvature={0.14}
+            /* Straight links on a heavy graph (kgGraphLayout decides): a curve is a per-link bezier
+               recomputed EVERY frame — including every pan/zoom — and with ~17k links that is a big
+               share of the paint. Invisible at thousands of nodes anyway. */
+            linkCurvature={layout.linkCurvature}
             linkDirectionalParticles={0}
             onNodeHover={(n) => {
               if (wrapRef.current) wrapRef.current.style.cursor = n ? 'pointer' : 'default';
@@ -474,7 +576,12 @@ export default function DataGraphView({
               ctx.arc(node.x, node.y, kgNodeRadius(node) + 1, 0, 2 * Math.PI);
               ctx.fill();
             }}
-            cooldownTicks={layout.cooldownTicks}
+            /* ZERO ANIMATION. The layout is already solved and every node is PINNED (fx/fy) by the
+               pre-layout effect above, so ForceGraph has nothing to compute: 0 warmup ticks (its warmup
+               is a blocking loop — never use it), 0 cooldown ticks → the engine stops on the first frame
+               and onEngineStop fits the view. The graph just appears, finished. */
+            warmupTicks={0}
+            cooldownTicks={0}
             d3AlphaDecay={layout.alphaDecay}
             d3VelocityDecay={0.35}
             onEngineStop={() => {
@@ -483,7 +590,28 @@ export default function DataGraphView({
                 fittedRef.current = true;
               }
             }}
-            onRenderFramePre={() => resetLabelFrame()}
+            /* Recompute the camera rect ONCE per frame, then cull per node/link below. Margin = one
+               node-ish of slack in graph units so items don't pop at the edge while panning. */
+            onRenderFramePre={(ctx, globalScale) => {
+              resetLabelFrame();
+              const fg = fgRef.current;
+              if (!fg?.screen2GraphCoords) { viewRef.current = null; return; }
+              try {
+                const a = fg.screen2GraphCoords(0, 0);
+                const b = fg.screen2GraphCoords(dims.w * zoom, canvasHeight * zoom);
+                const m = 60 / Math.max(globalScale || 1, 0.05);
+                viewRef.current = { x0: Math.min(a.x, b.x) - m, x1: Math.max(a.x, b.x) + m,
+                                    y0: Math.min(a.y, b.y) - m, y1: Math.max(a.y, b.y) + m };
+              } catch { viewRef.current = null; }
+            }}
+            nodeVisibility={(n) => inView(n.x, n.y)}
+            /* A link is drawn only if EITHER endpoint is on screen — an edge crossing the viewport with
+               both ends outside is invisible at these lengths and not worth the per-frame cost. */
+            linkVisibility={(l) => {
+              const s = l.source, t = l.target;
+              if (typeof s !== 'object' || typeof t !== 'object') return true;   // not yet resolved
+              return inView(s.x, s.y) || inView(t.x, t.y);
+            }}
             nodeCanvasObjectMode={() => 'replace'}
             nodeCanvasObject={(n, ctx, scale) => {
               const labels = shouldDrawKgLabel(n, scale, neighbors, focusId);
@@ -491,6 +619,19 @@ export default function DataGraphView({
             }}
           />
           </div>
+          </div>
+        )}
+        {/* LAYING OUT — real progress, not a spinner-forever. The solve yields between chunks, so this
+            actually paints and advances instead of the tab locking up. */}
+        {!loading && data.nodes.length > 0 && !layoutReady && (
+          <div className="data-graph-empty" aria-live="polite">
+            <div className="data-graph-empty-title">Laying out the graph…</div>
+            <p>{data.nodes.length.toLocaleString()} nodes · {data.links.length.toLocaleString()} connections</p>
+            {/* the bar's width is driven imperatively by the solve loop (progressRef) so advancing it
+                costs no React render — see the pre-layout effect. */}
+            <div className="data-graph-progress">
+              <span ref={progressRef} style={{ width: '4%' }} />
+            </div>
           </div>
         )}
         {!loading && data.nodes.length === 0 && (

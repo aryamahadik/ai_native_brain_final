@@ -23,6 +23,15 @@ function _labelFits(box) {
 }
 
 /** Premium node glyph — soft fill, thin ring, integration logo or letter; collision-gated label. */
+// Below this many SCREEN pixels of node radius, the logo/glyph is sub-pixel mush and the 3px drop shadow
+// is invisible — so drawing them is pure cost. Measured context: at zoom-to-fit on the real 4.8k-node KG
+// the scale is ~0.17, i.e. a 4.1px node renders at ~0.7 SCREEN px — every one of those 4,851 shadow+image
+// draws was landing under a single pixel. See LOD_PX below.
+const LOD_PX = 4;
+
+/**
+ * @param {object} opts.labels  draw the text label (already de-cluttered by the caller)
+ */
 export function drawKgNode(n, ctx, globalScale, theme, neighbors, { labels = false } = {}) {
   const dim = neighbors && !neighbors.has(n.id);
   ctx.globalAlpha = dim ? 0.22 : 1;
@@ -30,6 +39,23 @@ export function drawKgNode(n, ctx, globalScale, theme, neighbors, { labels = fal
   const r = kgNodeRadius(n);
   const ring = nodeRingColor(n);
   const scale = Math.max(globalScale, 0.35);
+
+  // ── LEVEL OF DETAIL — the zoomed-out fast path (the smoothness fix) ──────────────────────────
+  // The full node below costs ~15 canvas ops: save/restore, a shadowBlur (one of the most expensive
+  // things in canvas2d), two arcs, a stroke, an image blit, sometimes a re-stroke. Times ~4,851 nodes,
+  // EVERY frame, on every pan and zoom. At overview zoom none of that detail is even resolvable, so
+  // draw ONE filled dot in the node's own type/brand colour instead. It is both far cheaper AND more
+  // readable: the overview reads as coloured clusters, and the logos fade in as you zoom in — the
+  // Google-Maps LOD contract. `r * globalScale` is the node's real on-screen radius, so this keys on
+  // what the user can actually SEE, independent of graph size.
+  if (r * globalScale < LOD_PX) {
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = ring;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    return;
+  }
   // Prefer the originating website for scraped signals. `source_url` is retained as
   // a compatibility fallback for older records that predate `source_domain`.
   const brandKey = n.source_domain || n.source_url || n.integration;

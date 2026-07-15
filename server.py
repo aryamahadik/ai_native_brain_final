@@ -888,9 +888,61 @@ def sse(obj: dict) -> str:
     return f"data: {json.dumps(obj)}\n\n"
 
 
+# ── KG worker pre-warm ───────────────────────────────────────────────────────
+_KG_PREWARM_AT: dict = {}                    # {kg_db: last_prewarm_ts} — per-workspace throttle
+_KG_PREWARM_LOCK = threading.Lock()
+_KG_PREWARM_EVERY = float(os.environ.get("AGENT_KG_PREWARM_EVERY", "120"))   # 0 disables
+
+
+def _kg_prewarm_async():
+    """Boot this workspace's KG worker in the BACKGROUND so a later chat turn never waits on it.
+
+    `_kg_worker_url()` is already idempotent (it reuses a healthy, right-workspace, current-code worker
+    and only spawns otherwise), so calling it early is free when the worker is up and a pure head start
+    when it isn't. Throttled per kg_db so a chatty UI can't hammer the spawn path, and the contextvars
+    are COPIED into the thread — a fresh thread inherits nothing, and without that the pre-warm would
+    resolve `_active_kg_db_name()` to the GLOBAL default and boot the WRONG workspace's KG (which the
+    in-turn path would then kill + respawn — slower than not pre-warming at all).
+    Fully best-effort: any failure is swallowed; the in-turn poll remains the real guarantee."""
+    if _KG_PREWARM_EVERY <= 0 or not CHAT_AGENT_LANE:
+        return
+    try:
+        want = _active_kg_db_name()
+    except Exception:
+        return
+    if not want:
+        return
+    now = time.time()
+    with _KG_PREWARM_LOCK:
+        if now - _KG_PREWARM_AT.get(want, 0.0) < _KG_PREWARM_EVERY:
+            return
+        _KG_PREWARM_AT[want] = now
+    ctx = contextvars.copy_context()
+
+    def _run():
+        try:
+            ctx.run(_kg_worker_url)
+        except Exception as e:                                   # noqa: BLE001
+            print(f"[kg_worker] pre-warm failed: {type(e).__name__}: {e}", flush=True)
+
+    threading.Thread(target=_run, daemon=True, name="kg-prewarm").start()
+
+
 # ── Thread endpoints ─────────────────────────────────────────────────────────
 @app.get("/api/chat/threads")
 def list_threads():
+    # PRE-WARM THE KG WORKER HERE — the moment the chat UI opens, not when the user hits send.
+    # THE FREEZE THIS FIXES: the worker is a separate process that loads the KG + EmbeddingGemma
+    # (~15s on a small workspace, ~40s on a full one). It respawns whenever it's cold, its code
+    # changed, or the workspace KG differs. The existing pre-warm fires INSIDE the turn, so the
+    # worker only got the model's ~3s of reasoning as a head start and the first kg_* call then
+    # blocked on the rest — measured: 14.8s of TOTAL SILENCE mid-turn, which reads as "the thinking
+    # froze". Booting it when the user OPENS the chat buys the whole compose-and-type window, so by
+    # send time the worker is usually already healthy and the turn never stalls.
+    # Best-effort + throttled + context-copied (so it targets THIS workspace's KG, like the in-turn
+    # pre-warm). Never raises into the response; if it isn't ready in time the in-turn path still
+    # polls exactly as before, so this is a pure head start.
+    _kg_prewarm_async()
     # Threads are DURABLE: even if the chat_conversations type is wiped out-of-band, every thread is
     # rebuilt from its surviving chat_messages (a separate INSERT-only type), so a thread is preserved
     # until the user deletes it — never lost to a section switch / reload.
@@ -9746,8 +9798,18 @@ def _resolve_chat_model(name):
 # budget. When the user is on a WEAK-for-code model, a code turn silently swaps to a STRONG one (default
 # gpt-oss-120b) so the code-analysis FLOW is stable regardless of the chat model. Respect the user's pick
 # for strong models; override only for the weak ones. Both are knobs.
-CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "nemotron-3-ultra")      # stable high-capacity code-lane model
-CODE_AGENT_FORCE = os.environ.get("CODE_AGENT_FORCE", "1") == "1"              # code analysis must use its dedicated model
+CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "nemotron-3-ultra")      # stable code-lane model (weak picks only)
+# THE USER'S SELECTED MODEL IS THE MODEL — for EVERY chat turn, code turns included; the other models are
+# only its FALLBACKS (`_fb_order = [req.model] + rest`). So this force-override now defaults OFF.
+# It was added when the dropdown still offered models that were genuinely weak at code tool-calling
+# (minimax-m3 / step-3.7-flash / gemini-flash-lite / gemma-4-31b — see §0ag). Those are ALL GONE: the
+# catalog is now exactly the 3 OpenRouter models, and `_STRONG_CODE_MODELS` already lists all three while
+# `_WEAK_CODE_MODELS` is EMPTY. So the stabilizer had nothing left to stabilize, yet FORCE=1 kept silently
+# swapping the user's pick to CODE_AGENT_MODEL on every code turn — overriding a choice it no longer had
+# any reason to distrust. With FORCE=0 the `user_model in _STRONG_CODE_MODELS` check returns the user's
+# spec untouched. The knob survives: re-add a weak model to `_WEAK_CODE_MODELS` (or set CODE_AGENT_FORCE=1)
+# and the stabilizer works exactly as before.
+CODE_AGENT_FORCE = os.environ.get("CODE_AGENT_FORCE", "0") == "1"              # 1 = override even a strong pick
 # A code-analysis turn (trace a flow, find a bug, explain a system) legitimately needs MORE tool steps
 # than a quick lookup — the agentloop default MAX_TURNS=14 is "sparse" for a deep trace. Bump the budget
 # for code turns so the agent can chain Semantic→Grep→Read→Trace across several files without hitting the
@@ -10030,6 +10092,20 @@ def _stream_openrouter(spec, msgs):
                             d = json.loads(data)
                         except Exception:
                             continue
+                        # PROVIDER ERROR INSIDE A 200 STREAM (same silent-failure bug fixed in
+                        # webtool/providers._parse_openai_stream — this lane had its own copy of the parser).
+                        # HTTP 200 passes the status check above, then the body streams
+                        # {"error":{"message":"Upstream error from Nvidia: ResourceExhausted…","code":502}}
+                        # with NO `choices` → delta {} → the generator just ENDS → the caller sees an empty
+                        # answer and `_chat_stream_with_fallback` never learns the model failed, so it never
+                        # tries the next one. Raise _ChatError so the existing fallback/retry path handles it.
+                        if isinstance(d, dict) and d.get("error"):
+                            _e = d["error"]
+                            _m = (_e.get("message") if isinstance(_e, dict) else str(_e)) or "provider error"
+                            print(f"[openrouter] in-stream error frame from {spec['id']}: {str(_m)[:180]}",
+                                  flush=True)
+                            raise _ChatError(f"The model provider returned an error mid-response "
+                                             f"({str(_m)[:120]}). Retrying with another model.")
                         delta = (d.get("choices") or [{}])[0].get("delta") or {}
                         rc = delta.get("reasoning") or delta.get("reasoning_content")
                         if rc:
@@ -13044,6 +13120,11 @@ def chat_complete(req: CompleteReq):
                                     if (CHAT_ALWAYS_AGENTIC or bool(route.get("is_code_turn"))) and CODE_AGENT_MAX_TURNS
                                     else None)
                     errored, err_msg, a_trace = False, "", []      # reset per-attempt state (fresh trace + no leftover err)
+                    # …and the CITATIONS, for the same reason. These were initialised ONCE outside this loop,
+                    # so a model that web-searched and THEN failed left its sources behind: the next model's
+                    # answer says [1] and the chip resolves to the DEAD model's source — right prose, wrong
+                    # attribution (a citation that lies is worse than no citation). Each attempt owns its own.
+                    _cites, _cite_seen = [], set()
                     a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id, forced_pref=route.get("forced_pref"))
                     try:
                         agent_gen = agentloop.run(_code_spec, a_msgs, tool_names=_agent_tool_names(),
@@ -13055,6 +13136,15 @@ def chat_complete(req: CompleteReq):
                                 agent_gen.close()                  # stop the model stream now (triggers cleanup)
                                 break
                             et = ev.get("type")
+                            if et == "exhausted":
+                                # This model finished with NO usable answer. It is NOT content — do not relay
+                                # it and do not set `got`, so the `if got … break` below lets the chain try
+                                # the NEXT model. (The loop used to emit its give-up as prose, which set
+                                # `got=True` and silently skipped both fallbacks.) If every model exhausts,
+                                # the post-loop `elif not got` path owns the user-facing message.
+                                print(f"[chat-fallback:agent] {_fb_key} exhausted: "
+                                      f"{ev.get('detail') or 'no answer'}", flush=True)
+                                continue
                             if et == "widget":
                                 widget_seen = True
                             if et == "elicit":
@@ -13121,6 +13211,15 @@ def chat_complete(req: CompleteReq):
                         ("\n\n" if got else "") + "⚠️ The model API is rate-limited right now (NVIDIA "
                         "free tier — too many requests in a short window). Please wait ~30 seconds and "
                         "send it again; it'll go through.")})
+                elif errored and got:
+                    # TRUNCATION, NOT COMPLETION. The provider died AFTER some answer had streamed (a dropped
+                    # connection / an in-stream error frame). `got` is True so the fallback correctly refuses
+                    # to splice a second model's answer onto a half-finished one — but until now NOTHING was
+                    # said, so a reply that stopped mid-sentence ("The Q3 revenue was $412,") looked complete:
+                    # normal `done`, no error, no hint. Say it plainly instead of shipping a lie.
+                    yield sse({"type": "content", "delta": (
+                        "\n\n⚠️ That reply was cut off — the model provider dropped the connection "
+                        "mid-answer. Ask me to continue and I'll pick up from here.")})
                 elif not got:
                     yield sse({"type": "content", "delta": (
                         "The tools hit an error and I couldn't complete that — please try again."
@@ -13173,7 +13272,12 @@ def chat_complete(req: CompleteReq):
                 except Exception as _ve:                       # noqa: BLE001 — never let verify break a turn
                     print("code-verify skipped:", _ve)
             yield sse({"type": "done"})
-            if req.thread_id and "".join(a_acc).strip():
+            # NEVER learn from a BROKEN turn. `remember_turn` distils durable facts about the user from the
+            # exchange — feeding it a truncated half-sentence (provider died mid-answer) or a give-up message
+            # writes that fragment into long-term memory, where it is recalled into LATER turns' prompts and
+            # quietly contaminates them. A cut-off turn is exactly the one whose "facts" are least trustworthy.
+            # `stopped` (user STOP) is excluded for the same reason: a half-generated answer isn't a fact.
+            if req.thread_id and "".join(a_acc).strip() and not errored and not stopped:
                 _spawn_remember_turn(req.thread_id, last_user, "".join(a_acc))
             return
         started = False

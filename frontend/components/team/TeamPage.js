@@ -46,7 +46,10 @@ function SeatMeter({ used, limit }) {
   );
 }
 
-export default function TeamPage({ embedded = false, onUpgrade, can = () => true }) {
+// `can` FAILS CLOSED (mirrors app/page.js: "ONE gate threaded into every section; never fail open").
+// It decides read-only vs manage, so a call site that forgets to pass it must degrade to the safe
+// read-only roster, never to management controls. The owner is unaffected — `isOwner` is server-derived.
+export default function TeamPage({ embedded = false, onUpgrade, can = () => false }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -87,6 +90,10 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
 
   const isOwner = !!data?.is_owner;
   const canManageTeam = isOwner || can('team.manage');   // owner OR a member granted team.manage
+  // A plain VIEWER holds `team.view_members` and nothing else: they read the same roster in the same
+  // table, but act on nothing — and see only the roster. Every management surface (stat tiles, plan +
+  // seat budget, invites, the per-row seat / permissions / remove controls) is hidden, not disabled.
+  const readOnly = !canManageTeam;
 
   function focusInvite() {
     setTab('members');
@@ -181,40 +188,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   if (!data) return null;
 
   const members = data.members || [];
-  const directoryOnly = !!data.directory_only;
-  if (directoryOnly) {
-    const directory = (
-      <div className="block">
-        <div className="block__head"><span className="eyebrow">Members</span></div>
-        {members.length === 0 ? (
-          <div className="tm-empty">No members found.</div>
-        ) : (
-          <MergedList>
-            {members.map((m) => (
-              <div className="row gap3" key={m.user_id} style={{ padding: '12px 14px', alignItems: 'center' }}>
-                <UserAvatar user={{ id: m.user_id, name: m.name, avatar: m.avatar }} size={34} rounded={false} avatarStyle={{ borderRadius: '50%' }} />
-                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{m.name || 'Member'}</span>
-                {m.is_me && <Chip mono accent>You</Chip>}
-              </div>
-            ))}
-          </MergedList>
-        )}
-      </div>
-    );
-    return embedded ? (
-      <div className={pageCls}>{error ? <div className="card card--danger card--pad" style={{ marginBottom: 16, fontSize: 'var(--t-sm)' }}>{error}</div> : null}{directory}</div>
-    ) : (
-      <div className={pageCls}>
-        <div className="view__pad view__pad--wide">
-          <div className="tm-head">
-            <div><div className="tm-head__eyebrow">WORKSPACE</div><h1 className="tm-head__title">Members</h1></div>
-          </div>
-          {error ? <div className="card card--danger card--pad" style={{ marginBottom: 16, fontSize: 'var(--t-sm)' }}>{error}</div> : null}
-          {directory}
-        </div>
-      </div>
-    );
-  }
   const memberCount = members.length;
   const pendingInvites = (data.invitations || []);
   const pendingCount = pendingInvites.length;
@@ -280,9 +253,13 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
     <div className="tm-head">
       <div>
         <div className="tm-head__eyebrow">WORKSPACE</div>
+        {/* The title stays "Team" for everyone — it must agree with the nav item, the breadcrumb and
+            the subnav rail head. Only the strapline adapts: a viewer manages nothing. */}
         <h1 className="tm-head__title">Team</h1>
         <div className="tm-head__sub">
-          Manage who has access to <b>{wsName}</b> — roles, permissions, and what each person can do.
+          {readOnly
+            ? <>Everyone with access to <b>{wsName}</b>.</>
+            : <>Manage who has access to <b>{wsName}</b> — roles, permissions, and what each person can do.</>}
         </div>
       </div>
       {canInvite && !membersLocked && (
@@ -312,25 +289,27 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
   // ── Members tab body (tiles · plan · pending · roster) — shared by standalone + embedded ──
   const membersBody = (
     <>
-      {/* STAT TILES */}
-      <div className="tm-tiles">
-        <div className="tm-tile">
-          <div className="tm-tile__label">{memberCount === 1 ? 'Member' : 'Members'}</div>
-          <div className="tm-tile__value">{memberCount}</div>
+      {/* STAT TILES — seat/invite counts are management info; a viewer gets the roster only. */}
+      {!readOnly && (
+        <div className="tm-tiles">
+          <div className="tm-tile">
+            <div className="tm-tile__label">{memberCount === 1 ? 'Member' : 'Members'}</div>
+            <div className="tm-tile__value">{memberCount}</div>
+          </div>
+          <div className="tm-tile tm-tile--accent">
+            <div className="tm-tile__label">Max seats</div>
+            <div className="tm-tile__value">{maxCount}</div>
+          </div>
+          <div className="tm-tile">
+            <div className="tm-tile__label">Pending invites</div>
+            <div className="tm-tile__value">{pendingCount}</div>
+          </div>
+          <div className="tm-tile">
+            <div className="tm-tile__label">Seats used</div>
+            <div className="tm-tile__value">{seatStat}</div>
+          </div>
         </div>
-        <div className="tm-tile tm-tile--accent">
-          <div className="tm-tile__label">Max seats</div>
-          <div className="tm-tile__value">{maxCount}</div>
-        </div>
-        <div className="tm-tile">
-          <div className="tm-tile__label">Pending invites</div>
-          <div className="tm-tile__value">{pendingCount}</div>
-        </div>
-        <div className="tm-tile">
-          <div className="tm-tile__label">Seats used</div>
-          <div className="tm-tile__value">{seatStat}</div>
-        </div>
-      </div>
+      )}
 
       {/* PLAN card with segmented seat-usage bar */}
       {(data.plan || data.seats) && (
@@ -445,7 +424,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
               : 'No members in this group yet.'}
           </div>
         ) : (
-          <div className="tm-table">
+          <div className={`tm-table${readOnly ? ' tm-table--ro' : ''}`}>
             {/* head */}
             <div className="tm-thead">
               <div className="tm-trow">
@@ -454,7 +433,8 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                 <div className="tm-th tm-col--perm">Permissions</div>
                 <div className="tm-th">Status</div>
                 <div className="tm-th tm-col--last">Last active</div>
-                <div className="tm-th" aria-hidden="true" />
+                {/* the trailing action column doesn't exist for a viewer — no column of dead buttons */}
+                {!readOnly && <div className="tm-th" aria-hidden="true" />}
               </div>
             </div>
             {/* body */}
@@ -494,7 +474,10 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                   </div>
                   {/* STATUS */}
                   <div className="tm-status">
-                    <StatusDot userId={m.user_id} size={9} />
+                    {/* `inline` is REQUIRED here: a bare StatusDot is position:absolute (it's built to
+                        pin to an avatar's corner), and .tm-status isn't positioned — so it escaped to
+                        a distant ancestor and every row's dot stacked in the page's bottom-right. */}
+                    <StatusDot userId={m.user_id} size={9} inline />
                     <span className="tm-status__label">{m.is_owner ? 'Owner' : (m.tag === 'created' ? 'Creator' : 'Active')}</span>
                   </div>
                   {/* LAST ACTIVE — no per-member last-active field in the data; fall back to join date */}
@@ -503,14 +486,16 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => true
                     <span className="tm-last__sub">{fmtDate(m.joined_at) || '—'}</span>
                   </div>
                   {/* trailing action / ⋯ */}
-                  <div className="tm-actions">
-                    {canManageTeam && !m.is_owner ? (
-                      <IconButton variant="danger" size="sm" icon="trash" title="Remove from workspace"
-                              disabled={busyUser === m.user_id} onClick={() => removeMember(m.user_id, m.name || m.email)} />
-                    ) : (
-                      <IconButton variant="ghost" size="sm" icon="dots" title="Member options" disabled />
-                    )}
-                  </div>
+                  {!readOnly && (
+                    <div className="tm-actions">
+                      {canManageTeam && !m.is_owner ? (
+                        <IconButton variant="danger" size="sm" icon="trash" title="Remove from workspace"
+                                disabled={busyUser === m.user_id} onClick={() => removeMember(m.user_id, m.name || m.email)} />
+                      ) : (
+                        <IconButton variant="ghost" size="sm" icon="dots" title="Member options" disabled />
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

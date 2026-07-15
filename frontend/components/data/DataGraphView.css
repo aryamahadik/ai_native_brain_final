@@ -181,6 +181,17 @@
 .data-graph--loading .data-graph-empty { gap: 12px; }
 .data-graph-empty p { margin: 0; font-size: var(--t-sm); line-height: 1.6; color: var(--ink-3); }
 
+/* layout-solve progress — the graph is computed off-canvas and revealed finished, so this bar is the
+   only thing the user sees while thousands of nodes are being positioned. */
+.data-graph-progress {
+  height: 3px; border-radius: 2px; overflow: hidden; margin-top: 2px;
+  background: color-mix(in oklab, var(--canvas), var(--ink) 12%);
+}
+.data-graph-progress > span {
+  display: block; height: 100%; border-radius: 2px; background: var(--accent);
+  transition: width 120ms linear;
+}
+
 /* ── legend — calm glass panel, mono head + sections separated by space not boxes ── */
 .graph-legend {
   position: absolute;

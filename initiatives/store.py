@@ -18,6 +18,8 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 import httpx
+
+from brain import arcade   # pooled, keep-alive, retrying ArcadeDB client (see _arcade)
 from dotenv import load_dotenv
 
 from security.db_creds import get_arcade_auth
@@ -168,13 +170,20 @@ def _require_perm():
 
 
 def _arcade(sql, params, target, kind="query"):
-    body = {"command": sql, "language": "sql"}
-    if params:
-        body["params"] = params
-    verb = "command" if kind == "command" else "query"
-    r = httpx.post(f"{ARCADE_URL}/api/v1/{verb}/{target}", json=body, auth=ARCADE_AUTH, timeout=20)
-    r.raise_for_status()
-    return r.json().get("result", [])
+    """One DB round-trip, through brain.arcade's POOLED keep-alive client.
+
+    This used to be a bare `httpx.post(...)`, which opens a NEW TCP connection + HTTP Basic auth
+    handshake for EVERY query and throws it away. brain/arcade.py's own header already documents that
+    trap ("the old per-call httpx.post opened and tore down a TCP connection on EVERY call (~50ms
+    wasted/call)") — that module was fixed long ago; these per-package copies never were. MEASURED, same
+    query/same DB, bare vs pooled: 1 thread 48ms -> 2ms, 8 threads 869ms -> 34ms, 32 threads 4036ms ->
+    59ms (69x). The handshakes pile up under concurrency, which is why a page-load burst of API calls
+    crawled while each endpoint was fast on its own.
+    Drop-in: `_post` returns `j.get("result", [])` — byte-identical to the old `r.json().get(...)` — and
+    every caller here catches bare Exception, so ArcadeError vs HTTPStatusError changes nothing. Also
+    inherits the transient-conflict retry for free."""
+    return (arcade.command_on(target, sql, params) if kind == "command"
+            else arcade.query_on(target, sql, params))
 
 
 _ready = set()

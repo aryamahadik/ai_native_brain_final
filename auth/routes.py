@@ -1311,20 +1311,15 @@ def _team_payload(ctx):
     is_owner = _is_ws_owner(ctx, ws_row)
     from iam import authz as _authz
     _total_perms = len(_authz.PERMISSION_KEYS)
-    # PER-USER model: no roles. A plain member receives a deliberately minimal directory—no email,
-    # seat, plan, invitation, presence, permission, or last-active telemetry for other people.
-    # Only team managers receive the detailed administrative roster below.
+    # PER-USER model: no roles. `team.view_members` is baseline and means literally "see the member
+    # list", so every viewer receives the SAME roster rows and reads them in the same table — the
+    # difference is that a viewer can't act on them (the UI renders it read-only). Only the
+    # MANAGEMENT payload below (plan, seat budget, invitations, invite code) is gated on team.manage.
     _eff = _authz.effective_for_ctx(ctx)
     can_manage = "team.manage" in _eff
     members = []
     for mu in store.list_members_with_users(wid):
         m, u = mu["member"], mu["user"]
-        if not can_manage:
-            members.append({
-                "user_id": u["id"], "name": u.get("name") or "Member", "avatar": u.get("avatar") or "",
-                "is_me": u["id"] == ctx["user_id"],
-            })
-            continue
         m_owner = bool(ws_row and u["id"] == ws_row.get("owner_id"))
         pcount = _total_perms if m_owner else len(_authz.member_permission_set(u["id"], wid))
         members.append({
@@ -1337,30 +1332,24 @@ def _team_payload(ctx):
         })
     can_manage_billing = "billing.manage" in _eff
 
-    if not can_manage:
-        return {
-            "workspace": ({"id": ws_row.get("id"), "name": ws_row.get("name")} if ws_row else None),
-            "members": members,
-            "directory_only": True,
-            "can_manage_members": False,
-        }
-
-    # Plan + seat budget (account-level, on the workspace OWNER) — every member sees which plan is
-    # selected and the seat limit; only managers can configure. Best-effort (billing may be off).
+    # Plan + seat budget (account-level, on the workspace OWNER) — MANAGEMENT info: it is only read,
+    # and only shipped, for a team manager (a viewer's payload carries no billing telemetry at all,
+    # and the two billing lookups are skipped for them). Best-effort (billing may be off).
     plan_info, seats = None, {"used": len(members), "limit": None}
-    try:
-        from billing import entitlements as _bent
-        if _bent.billing_enabled() and ws_row:
-            _plan = _bent.plan_for(ws_row.get("owner_id"))
-            if _plan:
-                plan_info = {"key": _plan.key, "name": _plan.name,
-                             "max_seats": _plan.max_seats, "signals_per_day": _plan.signals_per_day,
-                             "chat_seat_mo": _plan.chat_seat_mo, "power_seat_mo": _plan.power_seat_mo}
-                seats["limit"] = _plan.max_seats
-            from billing import store as _bstore
-            seats["used"] = _bstore.count_account_seats(ws_row.get("owner_id"))
-    except Exception as _e:
-        print(f"[billing] team plan info skipped: {_e}")
+    if can_manage:
+        try:
+            from billing import entitlements as _bent
+            if _bent.billing_enabled() and ws_row:
+                _plan = _bent.plan_for(ws_row.get("owner_id"))
+                if _plan:
+                    plan_info = {"key": _plan.key, "name": _plan.name,
+                                 "max_seats": _plan.max_seats, "signals_per_day": _plan.signals_per_day,
+                                 "chat_seat_mo": _plan.chat_seat_mo, "power_seat_mo": _plan.power_seat_mo}
+                    seats["limit"] = _plan.max_seats
+                from billing import store as _bstore
+                seats["used"] = _bstore.count_account_seats(ws_row.get("owner_id"))
+        except Exception as _e:
+            print(f"[billing] team plan info skipped: {_e}")
 
     invites = []
     if can_manage and wid:
@@ -1386,7 +1375,9 @@ def _team_payload(ctx):
         "default_seat": ((ws_row.get("default_seat") or "chat") if ws_row else "chat"),  # seat for code-joiners
         "org_domain": (_org_domain(ws_row.get("owner_id")) if ws_row else None),  # None = code is email-invite-only
         "open_invite": (bool(ws_row.get("open_invite")) if ws_row else False),     # super invite: any email may join
-        "plan_allows_members": (_plan_allows_members(ws_row.get("owner_id"))[0] if ws_row else False),
+        # Also management info (it only ever gates the invite affordances, which a viewer never sees).
+        "plan_allows_members": (_plan_allows_members(ws_row.get("owner_id"))[0]
+                                if (can_manage and ws_row) else False),
     }
 
 

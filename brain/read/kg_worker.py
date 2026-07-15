@@ -186,11 +186,27 @@ def _h_sample(args):
     rows = r.get("rows", [])
     lines = [f"{len(rows)} sample record(s) [{_recipe_note(r.get('recipe'))}] — use their REAL field keys:"]
     for rec in rows:
-        fkeys = ", ".join(list((rec.get("fields") or {}).keys())[:10])
+        # KEYS + VALUES. `sample`'s job is teaching the model the REAL field keys (the NUMBER PROTOCOL:
+        # sample to learn keys, then count) — but keys ALONE, capped at 10, meant a "who's the assignee"
+        # question could sample the exact record and still learn nothing (the 10 keys shown rarely included
+        # the one asked about). Showing `key=value` answers the question outright AND still teaches the key
+        # for a follow-up filter. `_flat_fields` is the raw flattened structured_fields, so this is fully
+        # data-driven across all 18 integrations. Budget-capped so a 120-field jira issue can't flood.
+        fdict = rec.get("fields") or {}
         txt = (rec.get("text") or "").replace("\n", " ")[:140]
         lines.append(f"  • [{rec.get('integration')}/{rec.get('stream')}] {txt}")
-        if fkeys:
-            lines.append(f"      fields: {fkeys}")
+        if fdict:
+            shown, used = [], 0
+            for k, v in fdict.items():
+                piece = f"{k}={str(v)[:60]}"
+                if used + len(piece) > _SAMPLE_FIELD_CHARS:
+                    break
+                shown.append(piece)
+                used += len(piece)
+            lines.append(f"      fields: {' · '.join(shown)}")
+            if len(shown) < len(fdict):
+                lines.append(f"      (+{len(fdict) - len(shown)} more field keys: "
+                             f"{', '.join(list(fdict.keys())[len(shown):len(shown) + 12])})")
     if r.get("capped"):
         lines.append(f"  ⚠ scan capped at {r.get('rows_scanned')} rows — this is a SAMPLE, not the full "
                      f"matching set; use kg_count for an exact total.")
@@ -264,10 +280,37 @@ def _h_distinct(args):
     return "\n".join(lines), steps, None
 
 
+_REC_FIELD_CHARS = int(os.environ.get("KG_REC_FIELD_CHARS", "320"))      # per-record field budget (search)
+_SAMPLE_FIELD_CHARS = int(os.environ.get("KG_SAMPLE_FIELD_CHARS", "900"))  # per-record field budget (sample)
+
+
 def _rec_line(rec):
+    """One record, rendered FOR THE MODEL — including its resolved fields.
+
+    THE BUG THIS FIXES: this line used to emit only `[integration/stream] text (date)` and THREW AWAY
+    `rec["fields"]` — the record's own resolved values that `lookup_tools._filterable_fields` had already
+    computed (assignee='Arya Mahadik', priority='Medium', status='To Do', …). So a user asking "who's the
+    assignee / what's the priority of this ticket" got a model that could SEE the ticket but never its
+    fields; it then burned a dozen rounds bouncing between kg_sample / distinct_field_values / field_index /
+    data_lookup — none of which return per-record VALUES either — and gave up. The data was in the KG and
+    the lookup layer returned it correctly; only this renderer dropped it.
+
+    The fields are per-integration and data-driven (config.LOOKUP_FIELD_PATHS + s_mapper typed triples), so
+    this works for ALL 18 integrations with no per-tool special-casing: jira → assignee/priority/status,
+    zendesk → status/priority/tags, sentry → severity/status, github → author/state, etc. `title` is skipped
+    (it duplicates the text) and the whole block is budget-capped (KG_REC_FIELD_CHARS) so a wide record can't
+    blow up the prompt."""
     txt = (rec.get("text") or rec.get("label") or "").replace("\n", " ")[:140]
     ts = (rec.get("timestamp") or "")[:10]
-    return f"  • [{rec.get('integration')}/{rec.get('stream')}] {txt} {('(' + ts + ')') if ts else ''}"
+    head = f"  • [{rec.get('integration')}/{rec.get('stream')}] {txt} {('(' + ts + ')') if ts else ''}"
+    f = rec.get("fields") or {}
+    if not isinstance(f, dict) or not f:
+        return head
+    parts = [f"{k}={v}" for k, v in f.items()
+             if k != "title" and str(v or "").strip()]
+    if not parts:
+        return head
+    return head + "\n      " + " · ".join(parts)[:_REC_FIELD_CHARS]
 
 
 def _records_table(recs, limit=20):

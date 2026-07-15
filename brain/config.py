@@ -849,17 +849,28 @@ LOOKUP_FIELD_PATHS = {
                  "title": ["ticket_attributes._default_title_", "title"]},
     "sentry": {"status": ["status"], "severity": ["level"], "title": ["title"],
                "type": ["metadata.type"]},
-    "datadog": {"status": ["attributes.state", "overall_state"],
+    # datadog: `attributes.state`/`overall_state`/`attributes.severity` are the MONITORS shape; the
+    # events/logs streams use `attributes.status` (info|warn|error) + `attributes.priority` +
+    # `attributes.tags`. Both are listed — `_filterable_fields` takes the FIRST path that resolves, so a
+    # monitor still reads its own field and a log/event falls through to its real one.
+    "datadog": {"status": ["attributes.state", "overall_state", "attributes.status"],
                 "severity": ["attributes.severity"],
-                "title": ["attributes.title", "name"], "tags": ["tags"]},
+                "priority": ["attributes.priority"],
+                "title": ["attributes.title", "name"], "tags": ["tags", "attributes.tags"]},
     "notion": {"status": ["properties.Status.select.name"],
                "title": ["properties.title.title.plain_text"]},
     "confluence": {"status": ["status"], "title": ["title"], "space": ["spaceId"]},
     "stripe": {"status": ["status"], "title": ["description"]},
     "slack": {"channel": ["channel"], "author": ["user"], "title": ["text"]},
     "teams": {"author": ["from.user.displayName"], "title": ["body.content", "subject"]},
-    "figma": {"role": ["role"], "title": ["name"]},
+    "figma": {"role": ["role"], "title": ["name", "label"], "author": ["user.handle"]},
     "gdrive": {"owner": ["owners.displayName"], "title": ["name"], "type": ["mimeType"]},
+    # The 3 product-analytics tools had NO entry at all, so their records carried no logical fields —
+    # every one rendered as bare text+date. Their payloads are flat: the event NAME is the record's
+    # identity, and mixpanel carries the actor on `$properties.$user_id`.
+    "mixpanel": {"title": ["event"], "user": ["$properties.$user_id"]},
+    "posthog": {"title": ["event"], "user": ["distinct_id"]},
+    "amplitude": {"title": ["name", "event_type"]},
 }
 
 # ══════════════════════════════════════════════════════════════════════════════

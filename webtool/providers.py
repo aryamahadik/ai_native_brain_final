@@ -116,6 +116,26 @@ def _parse_openai_stream(r):
             d = json.loads(data)
         except Exception:
             continue
+        # PROVIDER ERROR DELIVERED *INSIDE* A 200 STREAM — the silent-failure bug.
+        # OpenRouter can return HTTP 200 and then stream an error frame instead of choices; measured live:
+        #   {"error":{"message":"Upstream error from Nvidia: ResourceExhausted: Worker local total request
+        #             limit reached (38/32)","code":502}}
+        # HTTP 200 sails past `_open_with_backoff` (it only inspects the status), and this frame carries NO
+        # `choices`, so the delta lookup below silently produced {} → the round ended as a bare ('stop', None)
+        # → the loop saw an EMPTY round → NO exception → the agent lane's `errored` stayed False → THE
+        # PER-MODEL FALLBACK NEVER FIRED. The user got "I ran the tools but couldn't compose a clean summary"
+        # (or a truncated reply presented as complete, when the error arrived after some content) while two
+        # healthy fallback models sat unused. This is the shape of the "intermittent, can't-reproduce"
+        # failures: it only fires when a provider is momentarily exhausted.
+        # RAISING converts it into the failure the stack already knows how to handle: agentloop propagates →
+        # the agent lane catches → errored=True → it retries the next model in the chain. If content already
+        # streamed, `got` is True so the lane correctly refuses to splice — but the error is now LOGGED
+        # instead of masquerading as a complete answer.
+        if isinstance(d, dict) and d.get("error"):
+            _e = d["error"]
+            _msg = (_e.get("message") if isinstance(_e, dict) else str(_e)) or "unknown provider error"
+            _code = _e.get("code") if isinstance(_e, dict) else None
+            raise RuntimeError(f"provider error{f' {_code}' if _code else ''}: {str(_msg)[:200]}")
         delta = ((d.get("choices") or [{}])[0]).get("delta") or {}
         if delta.get("reasoning_content") or delta.get("reasoning"):   # NVIDIA/Mistral use reasoning_content; OpenRouter uses reasoning
             yield ("reasoning", delta.get("reasoning_content") or delta.get("reasoning"))

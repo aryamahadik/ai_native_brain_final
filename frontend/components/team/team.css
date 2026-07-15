@@ -241,8 +241,13 @@
   color: var(--text-3);
 }
 .tm-page .tm-tbody .tm-trow:hover { background: var(--fill); }
+/* Read-only roster (a viewer): no trailing action column, so the grid drops its 44px track. */
+.tm-page .tm-table--ro .tm-trow {
+  grid-template-columns: minmax(0, 2.2fr) 120px minmax(0, 1.3fr) 130px 130px;
+}
 @media (max-width: 820px) {
   .tm-page .tm-trow { grid-template-columns: minmax(0, 2fr) 110px 100px 44px; }
+  .tm-page .tm-table--ro .tm-trow { grid-template-columns: minmax(0, 2fr) 110px 100px; }
   .tm-page .tm-col--perm,
   .tm-page .tm-col--last { display: none; }
 }

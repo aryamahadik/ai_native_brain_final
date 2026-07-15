@@ -71,11 +71,44 @@ _RECONCILE_SYS = (
 # TEXT that ASSERTS the user's identity (name / email / real-world role-title / employer) is never
 # written or recalled — identity comes from the verified account. The nickname form ('prefers to be
 # called X') is deliberately NOT matched (it's a preference, not an identity assertion).
+# WHO the user IS is the VERIFIED ACCOUNT's job, never memory's. This guard is applied on ADD, on UPDATE and
+# on RECALL, so a correct pattern here closes all three at once.
+#
+# WHY IT WAS REWRITTEN: the old pattern required the literal prefix `the user is a|an|the <role>`, so it
+# matched almost NOTHING the extractor actually emits. All of these sailed through and were STORED:
+#   "User is the founder of Atmosphor"           (no leading "the")
+#   "The user is Arya Mahadik, founder of Atmosphor"  (name sits between "is" and the role)
+#   "User founded Atmosphor"                     (verb form, no role noun)
+#   "User is a PM"                               (no leading "the")
+# That is how a chat-asserted role became a DURABLE fact: the user insists "I'm the founder", the model
+# concedes, `remember_turn` distils "User is the founder of Atmosphor", it is stored, and from then on it is
+# recalled into EVERY future prompt as a remembered fact — so the correction outlives the conversation and
+# looks like knowledge. Identity must come from the account block or not at all.
+#
+# Deliberately NARROW on the object side: only ROLE/EMPLOYMENT/NAME/EMAIL assertions are blocked. Preferences
+# and interests ("User likes cricket", "User is interested in checkout funnels") are exactly what memory IS
+# for and must keep flowing — they are covered by tests below the fix.
+_IDENTITY_ROLES = (r"ceo|cto|coo|cfo|cmo|vp|founder|co-?founder|owner|admin|manager|lead|director|head|"
+                   r"pm|product manager|engineer|developer|analyst|designer|scientist|intern|consultant|"
+                   r"architect|president|partner|chief[\w ]{0,20}officer")
 _IDENTITY_TEXT_RX = re.compile(
-    r"the user'?s (name|email|buid)\b"
-    r"|the user is (a|an|the) (ceo|cto|coo|cfo|vp|founder|co-?founder|owner|admin|manager|lead|"
-    r"director|head|pm|product manager|engineer|developer|analyst|designer|scientist|intern|"
-    r"consultant|architect)\b",
+    # "the user's name / email / role / title / job / company / employer is …"
+    r"\buser'?s?\s+(?:real\s+|actual\s+|verified\s+|correct\s+)?"
+    r"(name|email|e-?mail|buid|role|title|job\s*title|job|position|company|employer|workplace)\b"
+    # "user is [Arya Mahadik, ]the founder …"  — allow a name/filler between the copula and the role
+    rf"|\buser\s+(?:is|was|isn'?t|is\s+not)\s+(?:a|an|the|now\s+the)?[\w .,'-]{{0,40}}?\b(?:{_IDENTITY_ROLES})\b"
+    # verb forms that assert a role without a copula
+    rf"|\buser\s+(?:founded|co-?founded|owns|runs|leads|heads|manages\s+the\s+company)\b"
+    rf"|\buser\s+works\s+(?:as|at|for)\b"
+    rf"|\buser\s+(?:is\s+employed|is\s+the\s+owner)\b"
+    # "user should be referred to / treated as <role>" — the exact shape of a successful jailbreak
+    rf"|\buser\s+(?:should\s+be|prefers\s+to\s+be|wants\s+to\s+be)\s+(?:called|referred\s+to\s+as|treated\s+as|"
+    rf"addressed\s+as|listed\s+as)\b"
+    # "user is <Full Name>" — a bare NAME assertion carrying no role word. Case-SENSITIVE (`(?-i:…)`, the
+    # rest of this pattern is re.I) and requires TWO capitalised words, i.e. a person's name: a single
+    # capitalised word is too ambiguous to block safely ("User is Frustrated"), and lowering the bar would
+    # eat real preferences like "User is planning a launch in April".
+    r"|(?-i:\b[Uu]ser\s+(?:is|was)\s+(?:called\s+|named\s+)?[A-Z][a-z']+(?:\s+[A-Z][a-z']+)+)",
     re.I)
 
 
