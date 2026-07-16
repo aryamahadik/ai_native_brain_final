@@ -517,7 +517,10 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         if (fi >= 0) accFlow[fi] = { kind: 'step', step: { ...accFlow[fi].step, ...step } };
         else accFlow.push({ kind: 'step', step: { ...step } });
         const snapshot = accSteps.map((s) => ({ ...s }));
-        patchMsg(tid, aMsg.id, (m) => ({ ...m, lookupSteps: snapshot, flow: accFlow.map((x) => ({ ...x })) }));
+        // STICKY tool-turn latch: once ANY tool step arrives, this turn "runs tools" for the rest of the
+        // stream — so the timeline stays LIVE ("Analyzing…") until the whole turn ends, even after the
+        // model starts streaming prose between tool rounds (the "Reasoned across N while running" bug).
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, lookupSteps: snapshot, flow: accFlow.map((x) => ({ ...x })), ranTools: true }));
       },
       // model-authored dashboard — full payload, upsert by id (NOT a thinking event → don't touch thinkMs)
       onWidget: (w) => {
@@ -622,7 +625,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
               citations: accCitations || undefined,                  // lean inline source chips
               trackingMetric: accMetric || undefined,                // in-loop deep_investigate north-star metric
               modelUsed: _mu || undefined,                           // fallback-model attribution note
-              isCodeTurn: aMsg.isCodeTurn || undefined }             // persist the code-turn label flag
+              isCodeTurn: aMsg.isCodeTurn || undefined,              // persist the code-turn label flag
+              ranTools: (accSteps.length || accFlow.some((x) => x.kind === 'step')) || undefined }  // sticky tool-turn flag
           : null;
         const ares = await addMessage(tid, 'assistant', acc, render);
         if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));

@@ -317,7 +317,8 @@
 /* keep every chat turn WITHIN the column — wide code blocks / tables scroll inside their own box and
    never push the message wider than the composer bar. (min-width:0 lets the flex chain shrink.) */
 .chat__col{ min-width:0; }
-.msg, .msg__answer, .cw-md, .trace, .trace__body, .tstep, .tstep__body, .tstep__out, .ro{ min-width:0; max-width:100%; }
+.msg, .msg__answer, .cw-md, .trace, .trace__body, .tstep, .tstep__body, .tstep__out, .ro,
+.twidget, .tkpis, .tkpi, .ro-result{ min-width:0; max-width:100%; }
 .cw-code, .cw-code-plain, .ro-code, .ro-code__b{ max-width:100%; }
 .trace__body, .msg__answer{ overflow-x:clip; }
 /* user turns hug the RIGHT (Claude/ChatGPT); assistant turns run full-width on the left */
@@ -368,25 +369,35 @@
 
 /* the AGENTIC REASONING TIMELINE — boxless, narrow, premium neutral icons */
 .trace{ margin:2px 0 16px; }
-.trace__head{ display:flex; align-items:center; gap:8px; padding:4px 0 8px; cursor:pointer; user-select:none; color:var(--text-2); }
+.trace__head{ display:flex; align-items:center; gap:8px; padding:4px 0 8px; cursor:pointer; user-select:none; color:var(--text-2); background:none; border:0; width:100%; text-align:left; }
 .trace__head > svg:first-child{ width:14px; height:14px; color:var(--text-3); }
 .trace__head .thinking{ margin-left:2px; }
 .trace__title{ font-size:var(--t-xs); font-weight:500; color:var(--text-2); }
-.trace__meta{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); margin-left:auto; }
-.trace__head > svg:last-child{ width:13px; height:13px; color:var(--text-3); }
-.trace__body{ padding:2px 0 0 1px; }
+/* the count is a thing users actually read — legible, not 9px/text-3; accent while live */
+.trace__meta{ font-family:var(--mono); font-size:var(--t-2xs); text-transform:uppercase; letter-spacing:.1em; color:var(--text-2); margin-left:auto; white-space:nowrap; }
+.trace--live .trace__meta{ color:var(--accent); }
+.trace__chev{ width:13px; height:13px; color:var(--text-3); flex:none; transition:transform var(--d1); }
+/* header hover feedback (it's a button; give it a state) */
+.trace__head:hover .trace__title{ color:var(--text-strong); }
+.trace__head:hover .trace__chev{ color:var(--text-2); }
+.trace__body{ padding:2px 0 0 0; }
 /* Keep the timeline a BOUNDED box, not an ever-growing wall down the page ("goes on and on"): while LIVE
    it's a short auto-scrolling window (the JS pins it to the newest step, Claude-Code style); expanded-after-
    done it scrolls within a taller cap. Collapsed (default when settled) it shows nothing until toggled. */
+/* smooth collapse/expand via grid-rows 0fr↔1fr (no measured height; works with unknown content) */
+.trace__bodywrap{ display:grid; grid-template-rows:0fr; transition:grid-template-rows 220ms cubic-bezier(.4,0,.2,1); }
+.trace__bodywrap[data-open='true']{ grid-template-rows:1fr; }
+.trace__bodywrap > .trace__body{ min-height:0; }
 .trace--live .trace__body{ max-height:264px; overflow-y:auto; }
 .trace:not(.trace--live) .trace__body{ max-height:440px; overflow-y:auto; }
+@media (prefers-reduced-motion:reduce){ .trace__bodywrap{ transition:none; } }
 .tstep{ display:flex; gap:11px; }
 .tstep__rail{ display:flex; flex-direction:column; align-items:center; flex:none; width:20px; }
 .tstep__dot{ width:20px; height:20px; border-radius:50%; background:transparent; border:0; display:flex; align-items:center; justify-content:center; color:var(--text-3); flex:none; transition:color var(--d2); }
 .tstep__dot svg{ width:14px; height:14px; }
 .tstep--done .tstep__dot{ color:var(--text-strong); }
 .tstep--run .tstep__dot{ color:var(--text-strong); }
-.tstep__line{ width:1.5px; flex:1; min-height:9px; background:var(--hairline); margin:2px 0; }
+.tstep__line{ width:1.5px; flex:1; min-height:8px; background:var(--hairline); margin:1px 0 0; }
 .tstep--done .tstep__line{ background:var(--hairline-strong,var(--border)); }
 .tstep__body{ flex:1; min-width:0; padding-bottom:13px; }
 .tstep__top{ display:flex; align-items:baseline; gap:8px; }
@@ -413,9 +424,20 @@
 /* smooth single entrance — only on freshly-inserted steps (.tstep--enter), so
    settling a step in place never re-triggers it (no flicker / no stagger jank). */
 @keyframes tstepIn{ from{ opacity:0; transform:translateY(7px); } to{ opacity:1; transform:translateY(0); } }
+@keyframes dotIn{ from{ opacity:0; } to{ opacity:1; } }
+/* live-title shimmer — a band of --accent sweeping through the label (Codex's "alive" signal, 2s) */
+@keyframes traceShimmer{ 0%{ background-position:200% 0; } 100%{ background-position:-200% 0; } }
 @keyframes tspin{ to{ transform:rotate(360deg); } }
-.tstep--enter, .trace__route{ animation:tstepIn .44s cubic-bezier(.16,.84,.44,1) both; }
-@media (prefers-reduced-motion:reduce){ .tstep--enter, .trace__route{ animation:none; } }
+.tstep--enter, .trace__route, .tgroup{ animation:tstepIn .22s cubic-bezier(.16,.84,.44,1) both; }
+/* fade the kind-icon in when the spinner is swapped out (no hard pop on running→done) */
+.tstep:not(.tstep--run) .tstep__dot svg{ animation:dotIn .15s ease-out both; }
+/* shimmering live label — the one moving thing in the header. Reduced-motion → static accent. */
+.trace--live .trace__title{ background:linear-gradient(100deg,var(--text-2) 0%,var(--text-2) 40%,var(--accent) 50%,var(--text-2) 60%,var(--text-2) 100%); background-size:200% 100%; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; color:transparent; animation:traceShimmer 2s linear infinite; }
+@media (prefers-reduced-motion:reduce){
+  .tstep--enter, .trace__route, .tgroup{ animation:none; }
+  .tstep:not(.tstep--run) .tstep__dot svg{ animation:none; }
+  .trace--live .trace__title{ animation:none; background:none; -webkit-text-fill-color:var(--accent); color:var(--accent); }
+}
 
 /* reasoning header logo — static (the ONLY moving thing is the spinner on the live step) */
 .trace__logo{ display:inline-flex; width:15px; height:15px; color:var(--text-3); }
@@ -423,11 +445,28 @@
 .trace--live .trace__logo{ color:var(--accent); }
 
 /* router decision — distinct from reasoning, sits above the rail */
-.trace__route{ display:flex; gap:8px; align-items:flex-start; padding:2px 0 9px; font-size:var(--t-xs); font-style:italic; color:var(--text-3); line-height:1.5; }
-.trace__route > svg{ width:13px; height:13px; color:var(--accent-2,var(--accent)); flex:none; margin-top:2px; }
+/* route glyph in a 20px box so its center sits on the dot column and its text on the name column —
+   one shared left spine for header · route · steps */
+.trace__route{ display:flex; gap:11px; align-items:flex-start; padding:2px 0 9px; font-size:var(--t-xs); font-style:italic; color:var(--text-3); line-height:1.5; }
+.trace__route-ic{ width:20px; flex:none; display:flex; justify-content:center; margin-top:1px; }
+.trace__route-ic svg{ width:13px; height:13px; color:var(--accent-2,var(--accent)); }
+
+/* ── code "Explored" group (collapsed run of read-only ops) ── */
+.tgroup__head{ display:flex; align-items:baseline; gap:8px; width:100%; background:none; border:0; padding:0; cursor:pointer; text-align:left; }
+.tgroup__head:hover .tstep__name{ color:var(--text-strong); }
+.tgroup__sum{ font-size:var(--t-xs); color:var(--text-3); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tgroup__chev{ margin-left:auto; color:var(--text-3); flex:none; transition:transform var(--d1); }
+.tgroup__wrap{ display:grid; grid-template-rows:0fr; transition:grid-template-rows 220ms cubic-bezier(.4,0,.2,1); }
+.tgroup__wrap[data-open='true']{ grid-template-rows:1fr; }
+/* one shared group rail: hide the per-row rails, draw a single hairline spine */
+.tgroup__body{ min-height:0; overflow:hidden; margin:6px 0 0 2px; padding-left:11px; border-left:1px solid var(--hairline); }
+.tgroup__body .tstep__rail{ display:none; }
+.tgroup__body .tstep__tool{ display:none; }
+.tgroup__body .tstep__body{ padding-bottom:8px; }
+@media (prefers-reduced-motion:reduce){ .tgroup__wrap{ transition:none; } }
 
 /* round buffer — the ONLY moving element while a step runs */
-.tspin{ width:14px; height:14px; border:2px solid var(--accent-weak); border-top-color:var(--accent); border-radius:50%; display:inline-block; animation:tspin .68s linear infinite; }
+.tspin{ width:14px; height:14px; border:2px solid var(--accent-weak); border-top-color:var(--accent); border-radius:50%; display:inline-block; animation:tspin .8s linear infinite; }
 .trace__route-d{ display:block; font-style:normal; color:var(--text-2); margin-top:1px; }
 
 /* node colour by state + active-row emphasis while running */
@@ -470,16 +509,16 @@
 .tchoice--sel{ color:var(--accent); border-color:var(--accent-line); background:var(--accent-weak); font-weight:600; }
 
 /* inline widget / dashboard preview (show_widget) */
-.twidget{ margin-top:9px; border:1px solid var(--hairline); border-radius:var(--r-sm); background:var(--over); padding:11px 12px; }
+.twidget{ margin-top:9px; border:1px solid var(--hairline); border-radius:var(--r-sm); background:var(--over); padding:11px 12px; min-width:0; max-width:100%; overflow:hidden; }
 .twidget__h{ display:flex; align-items:center; gap:6px; font-family:var(--mono); font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--text-3); margin-bottom:9px; }
 .twidget__h svg{ width:12px; height:12px; }
-.tkpis{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
-.tkpi{ background:var(--bg-elev); border:1px solid var(--hairline); border-radius:var(--r-xs,6px); padding:8px 9px; }
-.tkpi b{ display:block; font-size:18px; font-weight:700; line-height:1.1; color:var(--text-strong); }
-.tkpi span{ font-size:9px; text-transform:uppercase; letter-spacing:.03em; color:var(--text-3); }
+.tkpis{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.tkpi{ background:var(--bg-elev); border:1px solid var(--hairline); border-radius:var(--r-xs,6px); padding:8px 9px; min-width:0; }
+.tkpi b{ display:block; font-size:18px; font-weight:700; line-height:1.1; color:var(--text-strong); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tkpi span{ display:block; font-size:9px; text-transform:uppercase; letter-spacing:.03em; color:var(--text-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tbars{ display:flex; flex-direction:column; gap:6px; margin-top:9px; }
 .tbar{ display:flex; align-items:center; gap:9px; font-size:var(--t-2xs); color:var(--text-2); }
-.tbar > span{ flex:0 0 70px; color:var(--text-3); text-align:right; }
+.tbar > span{ flex:0 0 70px; color:var(--text-3); text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tbar i{ height:7px; border-radius:3px; background:linear-gradient(90deg,var(--accent),var(--accent-2,#ff7d29)); display:block; }
 .tbar b{ font-family:var(--mono); font-size:10px; font-weight:600; color:var(--text-2); }
 
@@ -497,12 +536,12 @@
 
 /* web search results — the box of every site found */
 .ro-results{ }
-.ro-result{ display:flex; align-items:center; gap:9px; padding:8px 11px; font-size:var(--t-xs); }
+.ro-result{ display:flex; align-items:center; gap:9px; min-width:0; padding:8px 11px; font-size:var(--t-xs); }
 .ro-result + .ro-result{ border-top:1px solid var(--hairline); }
 .ro-result:hover{ background:var(--hover); }
 .ro-fav{ width:15px; height:15px; border-radius:3px; flex:none; }
-.ro-result__t{ color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.ro-result__u{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); margin-left:auto; flex:none; }
+.ro-result__t{ flex:1; min-width:0; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ro-result__u{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); margin-left:auto; flex:none; max-width:42%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* CLEAN clickable source card (web_sources) — Claude-web-search style: one bordered box, each source a
    clickable row (favicon · page title · domain), + a "+N more" footer. */
 .ro-srcs{ margin-top:6px; border:1px solid var(--hairline); border-radius:var(--r-sm); background:var(--over); overflow:hidden; }
@@ -531,9 +570,9 @@
 .ro-filter b{ color:var(--text-3); font-weight:600; margin-right:5px; }
 
 /* count — a single grounded stat */
-.ro-count{ display:flex; align-items:baseline; gap:9px; padding:11px 13px; }
+.ro-count{ display:flex; align-items:baseline; gap:9px; padding:11px; min-width:0; }
 .ro-count b{ font-size:26px; font-weight:700; line-height:1; color:var(--accent); }
-.ro-count span{ font-size:var(--t-xs); color:var(--text-2); }
+.ro-count span{ font-size:var(--t-xs); color:var(--text-2); min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .ro-count em{ font-style:normal; font-size:var(--t-2xs); color:var(--text-3); margin-left:auto; }
 
 /* memory recall — prior message snippets */
@@ -549,35 +588,35 @@
 .ro-match{ padding:7px 11px; font-size:var(--t-xs); }
 .ro-match + .ro-match{ border-top:1px solid var(--hairline); }
 .ro-match__f{ display:flex; align-items:center; gap:6px; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text); }
-.ro-match__c{ display:block; margin-top:3px; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-2); white-space:pre; overflow:hidden; text-overflow:ellipsis; }
+.ro-match__c{ display:block; margin-top:3px; font-family:var(--mono); font-size:11px; line-height:1.65; color:var(--text-2); white-space:pre; overflow-x:auto; }
 
 /* read region — code block with line numbers */
 .ro-code{ }
 .ro-code__h{ display:flex; align-items:center; gap:6px; padding:7px 11px; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text); border-bottom:1px solid var(--hairline); background:var(--fill); }
-.ro-code__b{ margin:0; padding:9px 0; font-family:var(--mono); font-size:11px; line-height:1.65; color:var(--text); background:var(--code-bg); overflow-x:auto; }
-.ro-code__ln{ display:inline-block; width:30px; padding-right:12px; text-align:right; color:var(--text-3); user-select:none; }
+.ro-code__b{ margin:0; padding:9px 11px; font-family:var(--mono); font-size:11px; line-height:1.65; color:var(--text); background:var(--code-bg); overflow-x:auto; }
+.ro-code__ln{ display:inline-block; min-width:38px; padding-right:12px; text-align:right; color:var(--text-3); user-select:none; }
 
 /* run_bash — a terminal block */
 .ro-bash{ background:var(--code-bg); font-family:var(--mono); }
-.ro-bash__cmd{ display:flex; gap:7px; padding:8px 11px; font-size:11px; color:var(--text); }
+.ro-bash__cmd{ display:flex; gap:7px; padding:8px 11px; font-size:11px; color:var(--text); white-space:pre; overflow-x:auto; }
 .ro-bash__p{ color:var(--success); font-weight:700; }
-.ro-bash__out{ padding:0 11px 8px 27px; font-size:11px; color:var(--text-2); line-height:1.6; }
+.ro-bash__out{ padding:0 11px 8px 27px; font-size:11px; color:var(--text-2); line-height:1.6; white-space:pre; overflow-x:auto; }
 .ro-bash__exit{ padding:5px 11px; font-size:9px; text-transform:uppercase; letter-spacing:.06em; color:var(--text-3); border-top:1px solid var(--hairline); }
 
 /* clone_repo — a repo card */
-.ro-repo{ display:flex; align-items:center; gap:9px; padding:9px 12px; }
+.ro-repo{ display:flex; align-items:center; gap:9px; padding:9px 11px; min-width:0; }
 .ro-repo svg{ color:var(--text-3); flex:none; }
-.ro-repo__n{ font-family:var(--mono); font-size:var(--t-xs); color:var(--text); }
+.ro-repo__n{ font-family:var(--mono); font-size:var(--t-xs); color:var(--text); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ro-repo__m{ font-family:var(--mono); font-size:9px; color:var(--text-3); margin-left:auto; }
 
 /* trace — callers/callees */
 .ro-tree{ padding:5px 0; }
-.ro-tree__row{ display:flex; align-items:center; gap:7px; padding:4px 12px; font-size:var(--t-xs); }
+.ro-tree__row{ display:flex; align-items:center; gap:7px; padding:4px 11px; font-size:var(--t-xs); min-width:0; }
 .ro-tree__row svg{ color:var(--text-3); flex:none; }
-.ro-tree__row code{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-2); }
+.ro-tree__row code{ flex:1; min-width:0; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 /* deep plan — numbered sub-questions */
-.ro-plan{ margin:0; padding:9px 12px 9px 14px; list-style:none; counter-reset:rp; }
+.ro-plan{ margin:0; padding:9px 11px; list-style:none; counter-reset:rp; }
 .ro-plan li{ position:relative; padding:4px 0 4px 26px; font-size:var(--t-xs); color:var(--text-2); counter-increment:rp; }
 .ro-plan li::before{ content:counter(rp); position:absolute; left:0; top:3px; width:17px; height:17px; border-radius:50%; background:var(--fill); border:1px solid var(--hairline); font-family:var(--mono); font-size:9px; font-weight:700; color:var(--text-3); display:flex; align-items:center; justify-content:center; }
 
@@ -602,7 +641,7 @@
 .ro-bar b{ font-family:var(--mono); font-size:10px; font-weight:600; color:var(--text-2); }
 
 /* funnel — node reduction (e.g. 200 → 18) */
-.ro-funnel{ display:flex; align-items:center; gap:10px; padding:11px 13px; }
+.ro-funnel{ display:flex; align-items:center; gap:10px; padding:11px; }
 .ro-funnel__a{ font-family:var(--mono); font-size:14px; color:var(--text-3); text-decoration:line-through; }
 .ro-funnel svg{ color:var(--text-3); }
 .ro-funnel__b{ font-family:var(--mono); font-size:18px; font-weight:700; color:var(--accent); }
