@@ -28,6 +28,7 @@ import { openDataFilter, dataLinkProps, hasDataFilter, allSignalIds, clusterNode
 import {
   Button,
   IconButton,
+  BrandLogo,
   Chip,
   Switch,
   Select as AtmosSelect,
@@ -172,64 +173,14 @@ const EDGE_KIND_LABEL = {
   live_signal: "Live signal",
 };
 
-// ── real brand logos (Iconify `logos:` set — the verified map the rest of the app uses) ──
-const BRAND_ICON = {
-  amplitude: "amplitude-icon",
-  stripe: "stripe",
-  github: "github-icon",
-  gitlab: "gitlab",
-  notion: "notion-icon",
-  linear: "linear-icon",
-  sentry: "sentry-icon",
-  jira: "jira",
-  confluence: "confluence",
-  zendesk: "zendesk-icon",
-  posthog: "posthog-icon",
-  mixpanel: "mixpanel",
-  datadog: "datadog",
-  slack: "slack-icon",
-  figma: "figma",
-  intercom: "intercom-icon",
-  gdrive: "google-drive",
-  teams: "microsoft-teams",
-  pagerduty: "pagerduty",
-  twilio: "twilio",
-  salesforce: "salesforce",
-  google: "google-icon",
-};
-// web-source logos — used if a signal ever carries a scraped `domain` (none in investigations today)
-const WEB_ICON = {
-  "reddit.com": "reddit-icon",
-  "trustpilot.com": "trustpilot",
-  "twitter.com": "twitter",
-  "x.com": "twitter",
-};
 const INT_LABEL = (s) =>
   (s || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
+// Thin wrapper over the shared BrandLogo, kept so the slug/name/size call sites
+// below read unchanged. It deliberately drops the old `iv-logo` class: that rule
+// plates the mark on a white tile, and marks are backgroundless now.
 function Logo({ slug, name, size = 20 }) {
-  const [bad, setBad] = useState(false);
-  const icon = BRAND_ICON[slug];
-  if (!icon || bad) {
-    return (
-      <span
-        className="iv-logo iv-logo--init"
-        style={{ width: size, height: size }}
-      >
-        {(name || slug || "?")[0]?.toUpperCase()}
-      </span>
-    );
-  }
-  return (
-    <span className="iv-logo" style={{ width: size, height: size }}>
-      <img
-        src={`https://api.iconify.design/logos:${icon}.svg`}
-        alt=""
-        loading="lazy"
-        onError={() => setBad(true)}
-      />
-    </span>
-  );
+  return <BrandLogo slug={slug} name={name} size={size} />;
 }
 
 /*

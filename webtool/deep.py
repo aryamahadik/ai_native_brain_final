@@ -212,6 +212,8 @@ def _synthesize_stream(spec, query, results, sources, cancel):
         gen = providers.stream_turn_gemini(spec, contents, system, tools=None, mode="NONE")
     elif prov == "mistral":
         gen = providers.stream_turn_mistral(spec, messages, tools=None, tool_choice="none")
+    elif prov == "fireworks":   # the DEFAULT chat model (deepseek) — else it hits NVIDIA → 404 → no report
+        gen = providers.stream_turn_fireworks(spec, messages, tools=None, tool_choice="none", light=True)
     else:
         gen = providers.stream_turn_nvidia(spec, messages, tools=None, tool_choice="none")
     for kind, data in gen:

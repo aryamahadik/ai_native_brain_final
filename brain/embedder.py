@@ -13,7 +13,24 @@ import numpy as np
 from . import config
 
 _model = None
-_lock = threading.Lock()
+
+# PROCESS-WIDE torch MODEL-LOAD LOCK — every torch model load in this process must hold it.
+#
+# THE BUG IT FIXES: `[memory] embedder load failed … Cannot copy out of meta tensor` (and the same error
+# killing webtool's reranker), preceded by `UserWarning: for linear.weight: copying from a non-meta
+# parameter in the checkpoint to a meta parameter … which is a no-op`. transformers loads with
+# `low_cpu_mem_usage`, which uses accelerate's `init_empty_weights()` — and that context sets the meta
+# device **GLOBALLY, NOT per-thread**. PROVEN: build a module in thread B while thread A is inside
+# `init_empty_weights()` and B's weights come out on `meta`. Its `load_state_dict` then silently no-ops
+# (hence the warning) and the later `.to(mps)` raises "Cannot copy out of meta tensor".
+# The loaders each had their OWN lock (brain/embedder + webtool/rerank), so they never excluded each
+# other: the server warms EmbeddingGemma and the CrossEncoder concurrently at startup (their log lines
+# land in the SAME second) → whichever lost the race got meta tensors and failed. This is why it was
+# INTERMITTENT and why the model loads perfectly in a fresh process.
+# One shared lock = model loads are serialized = the meta context can never span another loader.
+# RLock so a nested/re-entrant load (a loader that pulls in another model) can't self-deadlock.
+MODEL_LOAD_LOCK = threading.RLock()
+_lock = MODEL_LOAD_LOCK          # back-compat alias for this module's existing uses
 
 
 def _resolve_device(dev):

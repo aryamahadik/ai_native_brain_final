@@ -2,39 +2,20 @@
 
 import { useState, useEffect, useRef } from 'react';
 // atmos-ui — re-skin (Path A: logic UNCHANGED, presentation onto the design system).
-import { Icon } from '@/components/atmos-ui';
+import { Icon, useMenu } from '@/components/atmos-ui';
 
 export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, onSelect, onDelete, onRename, onToggle }) {
   const [q, setQ] = useState('');
-  const [menu, setMenu] = useState(null);        // { id, top, left } — the open ⋯ dropdown
   const [editingId, setEditingId] = useState(null);
   const [editValue, setEditValue] = useState('');
-  const menuRef = useRef(null);
   const editRef = useRef(null);
   const skipBlur = useRef(false);                // guards the unmount-blur after commit/cancel
+  const openThreadMenu = useMenu();              // ⋯ dropdown (portaled, zoom-correct, Esc/scrim close)
 
   const query = q.trim().toLowerCase();
   const filtered = query
     ? threads.filter((t) => (t.title || '').toLowerCase().includes(query))
     : threads;
-
-  // Close the ⋯ menu on outside-click / Escape / scroll / resize (it's fixed-positioned).
-  useEffect(() => {
-    if (!menu) return undefined;
-    const close = () => setMenu(null);
-    const onDoc = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) setMenu(null); };
-    const onKey = (e) => { if (e.key === 'Escape') setMenu(null); };
-    document.addEventListener('mousedown', onDoc);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('resize', close);
-    return () => {
-      document.removeEventListener('mousedown', onDoc);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('resize', close);
-    };
-  }, [menu]);
 
   // Focus + select the inline rename field when it appears.
   useEffect(() => {
@@ -43,12 +24,13 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
 
   const openMenu = (e, t) => {
     e.stopPropagation();
-    const r = e.currentTarget.getBoundingClientRect();
-    const W = 170;
-    setMenu({ id: t.id, top: Math.round(r.bottom + 4), left: Math.round(Math.min(r.right, window.innerWidth - 8) - W) });
+    openThreadMenu(e.currentTarget, [
+      { label: 'Rename', icon: 'edit', onClick: () => startRename(t) },
+      { label: 'Delete', icon: 'trash', danger: true, onClick: () => onDelete(t.id) },
+    ]);
   };
 
-  const startRename = (t) => { setMenu(null); setEditValue(t.title || ''); setEditingId(t.id); };
+  const startRename = (t) => { setEditValue(t.title || ''); setEditingId(t.id); };
   const commitRename = () => {
     if (skipBlur.current) { skipBlur.current = false; return; }
     const v = editValue.trim();
@@ -167,21 +149,6 @@ export default function ChatThreadPanel({ threads, activeId, collapsed, onNew, o
         .ct-rowfix:focus-within .ct-rowfix__opts { opacity: 1; pointer-events: auto; }
       `}</style>
 
-      {/* ⋯ dropdown — fixed-positioned so the scrolling thread list can't clip it (Claude-style). */}
-      {menu && (
-        <div className="menu" role="menu" ref={menuRef} style={{ position: 'fixed', top: menu.top, left: menu.left, width: 170, zIndex: 60 }}>
-          <button type="button" className="menu__item" role="menuitem"
-            onClick={() => { const t = threads.find((x) => x.id === menu.id); if (t) startRename(t); }}>
-            <Icon name="edit" size={16} />
-            <span>Rename</span>
-          </button>
-          <button type="button" className="menu__item menu__item--danger" role="menuitem"
-            onClick={() => { const id = menu.id; setMenu(null); onDelete(id); }}>
-            <Icon name="trash" size={16} />
-            <span>Delete</span>
-          </button>
-        </div>
-      )}
     </aside>
   );
 }

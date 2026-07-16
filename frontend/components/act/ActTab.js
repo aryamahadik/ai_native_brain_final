@@ -9,7 +9,7 @@ import BoardView from './BoardView';
 import TaskDrawer from './TaskDrawer';
 import CreateTaskModal from './CreateTaskModal';
 import { FLOW_META, PRIORITY_META, priToTag, wfById, taskWorkflow, phaseOfTask, isTaskClosed } from './util';
-import { Button, Icon, Menu, EmptyState, Skeleton } from '@/components/atmos-ui';
+import { Button, Icon, useMenu, EmptyState, Skeleton } from '@/components/atmos-ui';
 
 // Ported to the atmos-react reference Act board (Board · List · Table) — pixel-perfect against
 // app/styles/act.css (.actx / .actx-head / .actx-kpis / .kb / .lst / .atbl). Wired to the live Act
@@ -39,7 +39,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const [localF, setLocalF] = useState({ type: '', pri: '', metric: '' });
   const [open, setOpen] = useState(null);
   const [create, setCreate] = useState(null);    // null | 'task' | 'bug' — the CreateTaskModal
-  const [menu, setMenu] = useState(null);        // { rect, items } — the head filter dropdowns
+  const openMenu = useMenu();                    // the head filter dropdowns (portaled, zoom-correct)
   const mounted = useRef(true);
   const openedTaskRef = useRef(null);            // deep-link: open a specific task's drawer once (My tasks → Act)
 
@@ -189,9 +189,6 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
   const canShip = c.bugs === 0 && c.done === c.total && c.total > 0;
 
-  const openMenu = (el, items) => setMenu({ rect: el.getBoundingClientRect(), items });
-  const closeMenu = () => setMenu(null);
-
   // board mode → pick the WORKFLOW whose states become the columns (the product's editable workflows).
   const wfColor = (w) => (FLOW_META[w.type] || FLOW_META.tech).color;
   const boardMenu = (el) => openMenu(el, workflows.map((w) => ({
@@ -316,7 +313,6 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
               : <BoardView tasks={visible} allTasks={tasks} workflow={selectedWf} wfBy={wfBy} workflows={workflows} canEdit={canEdit} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
       </div>
 
-      {menu && <Menu anchorRect={menu.rect} items={menu.items} close={closeMenu} />}
     </div>
   );
 }

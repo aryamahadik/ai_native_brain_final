@@ -7,12 +7,60 @@ hot path never blocks: callers check `ready()` and skip gracefully if the model 
 Vectors are L2-normalized, so cosine == dot product.
 """
 
+import os
 import threading
+from collections import OrderedDict
 
 import numpy as np
 
 _model_loaded = threading.Event()
 _warming = threading.Event()
+
+# ── per-text vector memo (the chat hot path embeds the SAME query 2-3x per turn) ──────────
+# A chat turn's `memory.recall_context` embeds the user's query INDEPENDENTLY in
+# facts.recall_facts, episodic.recall and (on a case-file thread) grounding — the identical
+# string, 2-3 full EmbeddingGemma forward passes, synchronously, BEFORE the model API is even
+# called. One forward pass is ~27-62ms on an idle machine and was MEASURED at ~1.6s under load,
+# so the duplicates were pure added latency on every single turn.
+# This memo is keyed on the EXACT text, so a repeat within a turn is a dict hit and the vector is
+# computed exactly once. It is NOT a semantic cache: a different string always recomputes.
+# Bounded LRU (EMBED_CACHE_MAX) — the write path (remember_turn) embeds many distinct fact texts,
+# so an unbounded dict would grow forever. Guarded by a lock (daemon threads write here too).
+EMBED_CACHE_MAX = int(os.environ.get("MEMORY_EMBED_CACHE", "512"))
+_vec_cache: "OrderedDict[str, np.ndarray]" = OrderedDict()
+_vec_lock = threading.Lock()
+
+
+def _cache_get(text):
+    if EMBED_CACHE_MAX <= 0:
+        return None
+    with _vec_lock:
+        v = _vec_cache.get(text)
+        if v is not None:
+            _vec_cache.move_to_end(text)
+        return v
+
+
+def _cache_put(text, vec):
+    if EMBED_CACHE_MAX <= 0:
+        return
+    # Freeze it: callers share ONE array object, so a mutation would silently corrupt every
+    # later hit. Nothing in memory/ writes to a query vector (cosine only reads), and this
+    # turns any future attempt into a loud error instead of a heisenbug.
+    try:
+        vec.flags.writeable = False
+    except Exception:
+        pass
+    with _vec_lock:
+        _vec_cache[text] = vec
+        _vec_cache.move_to_end(text)
+        while len(_vec_cache) > EMBED_CACHE_MAX:
+            _vec_cache.popitem(last=False)
+
+
+def clear_cache():
+    with _vec_lock:
+        _vec_cache.clear()
 
 
 def _embedder():
@@ -54,8 +102,17 @@ def ready():
 
 
 def embed(text):
-    """L2-normalized float32 vector for one string (model must be loaded)."""
-    return _embedder().embed([text])[0]
+    """L2-normalized float32 vector for one string (model must be loaded).
+
+    Memoised per exact text (see EMBED_CACHE_MAX) — a chat turn asks for the SAME query vector
+    from 2-3 independent recall tiers, and each miss is a full forward pass on the request thread.
+    The returned array is shared and READ-ONLY; copy it before mutating."""
+    v = _cache_get(text)
+    if v is not None:
+        return v
+    v = _embedder().embed([text])[0]
+    _cache_put(text, v)
+    return v
 
 
 def embed_many(texts):

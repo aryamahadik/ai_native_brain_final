@@ -469,6 +469,8 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
             _turn_fn = providers.stream_turn_mistral
         elif provider == "openrouter":
             _turn_fn = providers.stream_turn_openrouter
+        elif provider == "fireworks":
+            _turn_fn = providers.stream_turn_fireworks
         else:
             _turn_fn = providers.stream_turn_nvidia
 

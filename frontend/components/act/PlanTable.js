@@ -4,7 +4,7 @@
 //   • view="plan"  → the original build-plan editor (set hours / blocked-by / assignee, then Compute)
 // List/Table rows click through to the existing TaskDrawer via onOpen(id). The plan editor keeps its
 // live wiring (updateTask / setBlockedBy / schedule) unchanged.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { toast } from '@/lib/notify';
 import { Table, Select, Chip, TaskChip, Button, Icon } from '@/components/atmos-ui';
 import api from '@/lib/actApi';
@@ -170,6 +170,17 @@ function PlanEditor({ iid, tasks, members, onChanged, onComputed }) {
   const [busy, setBusy] = useState(false);
   const top = tasks.filter((t) => !t.parent_id);
 
+  // The assignee popover is an in-flow `.card`, not a Menu, so it has no scrim to click away on —
+  // without this it could only be dismissed by re-clicking its own trigger or picking someone.
+  useEffect(() => {
+    if (!pickFor) return undefined;
+    const onDown = (e) => { if (!e.target.closest('.act-assign-pop, .act-assign-btn')) setPickFor(null); };
+    const onKey = (e) => { if (e.key === 'Escape') setPickFor(null); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [pickFor]);
+
   const setHours = async (tid, h) => { try { await api.updateTask(tid, { dev_hours: Number(h) || 0 }); onChanged(); } catch (e) { toast(e.message); } };
   const setAssignee = async (tid, m) => { try { await api.updateTask(tid, { assignee: m ? { id: m.id, name: m.name, email: m.email, avatar: m.avatar } : {} }); onChanged(); } catch (e) { toast(e.message); } };
   const setBlocked = async (tid, list) => { try { await api.setBlockedBy(tid, list); onChanged(); } catch (e) { toast(e.message); } };
@@ -226,13 +237,13 @@ function PlanEditor({ iid, tasks, members, onChanged, onComputed }) {
                   </div>
                 </td>
                 <td style={{ position: 'relative' }}>
-                  <button type="button" className="row gap1" style={{ alignItems: 'center', background: 'none', border: 0, font: 'inherit', fontSize: 'var(--t-sm)', cursor: 'pointer', padding: 0 }}
+                  <button type="button" className="row gap1 act-assign-btn" style={{ alignItems: 'center', background: 'none', border: 0, font: 'inherit', fontSize: 'var(--t-sm)', cursor: 'pointer', padding: 0 }}
                     onClick={() => setPickFor(pickFor === t.id ? null : t.id)}>
                     {t.assignee?.id ? <><ActAvatar person={t.assignee} size={20} /> <span>{t.assignee.name}</span></> : <span className="faint">Assign…</span>}
                     <Icon name="chevDown" size={13} />
                   </button>
                   {pickFor === t.id && (
-                    <div className="card" style={{ position: 'absolute', right: 0, top: '100%', marginTop: 6, zIndex: 20, width: 260, padding: 10 }}>
+                    <div className="card act-assign-pop" style={{ position: 'absolute', right: 0, top: '100%', marginTop: 6, zIndex: 20, width: 260, padding: 10 }}>
                       <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id}
                         onPick={(cnd) => { setAssignee(t.id, cnd); setPickFor(null); }} />
                       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>

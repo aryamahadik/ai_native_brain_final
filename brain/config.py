@@ -27,17 +27,28 @@ HTTP_BACKOFF = 0.5        # seconds, doubled each retry
 # Every non-jury read-path LLM call (R0-R3 router/decompose/scope, R8 hypothesize, R8.5 agent,
 # R9 debate, R10 cited synth, the metric sidecar, topic naming) funnels through
 # `brain.llm_core.call_llm_with_fallback` — the product chain:
-#   deepseek/deepseek-v4-flash → nvidia/nemotron-3-ultra-550b-a55b:free → nvidia/nemotron-3-super-120b-a12b:free
+#   accounts/fireworks/models/deepseek-v4-flash (Fireworks)
+#     → nvidia/nemotron-3-ultra-550b-a55b:free → nvidia/nemotron-3-super-120b-a12b:free (OpenRouter)
 # The Node-Jury stays on Mistral ministral-3b (JURY_MODEL) — its dedicated 3B swarm is untouched.
 # The constant name GPTOSS_MODEL is kept for minimal blast radius (~10 downstream READ_* pins
 # default to it); its VALUE names the CHAIN PRIMARY, but the actual dispatch in read/llm.py
 # ignores the specific slug for non-jury models and walks the chain.
-GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL", "deepseek/deepseek-v4-flash")
+# MUST contain a slash: read/llm.py treats a slash-less slug as a Mistral JURY model and would
+# route it OFF the chain onto the Mistral key pool.
+GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL",
+                                os.environ.get("FIREWORKS_DEEPSEEK_MODEL",
+                                               "accounts/fireworks/models/deepseek-v4-flash"))
 NVIDIA_API_URL = os.environ.get("NVIDIA_API_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")  # set in .env — never hardcode
-# OpenRouter — OpenAI-compatible gateway that serves Nemotron 3 Super (the read-path reasoning model).
+# OpenRouter — OpenAI-compatible gateway that serves the FALLBACK models (Nemotron 3 Ultra/Super :free).
 OPENROUTER_API_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")  # set in .env — required for the Nemotron stages
+# Fireworks AI — OpenAI-compatible gateway that serves the PRIMARY model (DeepSeek V4 Flash) for AI chat
+# AND every product AI call (llm_core.PRODUCT_CHAIN head). Compatible with OpenRouter's body EXCEPT the
+# reasoning control: Fireworks takes a TOP-LEVEL `reasoning_effort` STRING; OpenRouter's `reasoning:{...}`
+# object is rejected outright (400 "Extra inputs are not permitted, field: 'reasoning'"). See FIREWORKS_EFFORTS.
+FIREWORKS_API_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1/chat/completions")
+FIREWORKS_API_KEY = os.environ.get("FIREWORKS_API_KEY", "")  # set in .env — required for the DeepSeek primary
 
 # ── Stage 0 · drift ──────────────────────────────────────────────────────────
 # Soda-Core-equivalent assertion thresholds (spec: missing < 5% AND invalid < 1%

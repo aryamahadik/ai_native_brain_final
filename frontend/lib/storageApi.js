@@ -11,6 +11,19 @@ async function j(url, opts) {
   } catch { return null; }
 }
 
+// Status-preserving variant for MUTATIONS. `j` collapses every non-2xx into null, which makes a
+// 403 (no storage.view_all — the folder endpoints require it) indistinguishable from a write that
+// simply didn't take, so the UI silently reverted with no message. Merges the body so callers keep
+// reading r.id / r.error, and adds r.status so the caller can say WHY it failed.
+async function jx(url, opts) {
+  try {
+    const r = await fetch(url, opts);
+    let body = null;
+    try { body = await r.json(); } catch { body = null; }
+    return { ...(body || {}), ok: r.ok && (body ? body.ok !== false : true), status: r.status };
+  } catch { return { ok: false, status: 0 }; }
+}
+
 // One page of files. {rows,total,page,page_size,total_pages,has_more}.
 export async function listStorage({
   folderId = '', source = '', fileKind = '', starred = false, q = '',
@@ -61,31 +74,32 @@ export function storageDownloadUrl(id, inline = false) {
   return `${API_BASE}/api/storage/item/${encodeURIComponent(id)}/download${inline ? '?inline=1' : ''}`;
 }
 
+// Folder + item mutations go through `jx` — they must be able to report a 403/500 to the user.
 export async function createFolder(name, parentId = '') {
-  return j(`${API_BASE}/api/storage/folders`, {
+  return jx(`${API_BASE}/api/storage/folders`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, parent_id: parentId }),
   });
 }
 
 export async function renameFolder(folderId, name) {
-  return j(`${API_BASE}/api/storage/folders/${encodeURIComponent(folderId)}/rename`, {
+  return jx(`${API_BASE}/api/storage/folders/${encodeURIComponent(folderId)}/rename`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name }),
   });
 }
 
 export async function deleteFolder(folderId) {
-  return j(`${API_BASE}/api/storage/folders/${encodeURIComponent(folderId)}`, { method: 'DELETE' });
+  return jx(`${API_BASE}/api/storage/folders/${encodeURIComponent(folderId)}`, { method: 'DELETE' });
 }
 
 export async function updateItem(id, patch) {
-  return j(`${API_BASE}/api/storage/item/${encodeURIComponent(id)}`, {
+  return jx(`${API_BASE}/api/storage/item/${encodeURIComponent(id)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
 }
 
 export async function deleteItem(id) {
-  return j(`${API_BASE}/api/storage/item/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return jx(`${API_BASE}/api/storage/item/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

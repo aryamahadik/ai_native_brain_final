@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import '@/lib/apiFetch';   // patch fetch to send the session cookie to the API (side-effect import)
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
@@ -25,7 +26,9 @@ import InboxPage from '@/components/inbox/InboxPage';
 import DataPage from '@/components/data/DataPage';
 import LaunchesPage from '@/components/launches/LaunchesPage';
 import ReportsPage from '@/components/reports/ReportsPage';
-import HelpPage from '@/components/help/HelpPage';
+// Help & docs carries the whole docs corpus (~135KB gzipped of static content), and
+// most sessions never open it — so it is code-split out of the main bundle.
+const HelpPage = dynamic(() => import('@/components/help/HelpPage'), { ssr: false });
 import StoragePage from '@/components/storage/StoragePage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';

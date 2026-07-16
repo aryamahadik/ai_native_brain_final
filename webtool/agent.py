@@ -302,6 +302,8 @@ def _synth_stream(spec, messages):
     if prov == "openrouter":   # nemotron/gemma/laguna — else an openrouter id hits NVIDIA → 404 → no-data fallback
         # light=True → low reasoning so a heavy reasoner (nemotron) WRITES fast instead of thinking ~90s first
         return providers.stream_turn_openrouter(spec, messages, tools=None, tool_choice="none", light=True)
+    if prov == "fireworks":    # deepseek (the PRIMARY) — same rationale as the openrouter branch above
+        return providers.stream_turn_fireworks(spec, messages, tools=None, tool_choice="none", light=True)
     return providers.stream_turn_nvidia(spec, messages, tools=None, tool_choice="none")
 
 

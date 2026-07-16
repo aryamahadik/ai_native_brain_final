@@ -18,7 +18,7 @@ import { toast } from '@/lib/notify';
 import { avatarSvgString } from '@/lib/avatars';
 import { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
-import { Icon, Button, IconButton, Chip } from '@/components/atmos-ui';
+import { Icon, Button, IconButton, Chip, Select } from '@/components/atmos-ui';
 
 // avatar as a background-image (no text node — the inline SVG carries license metadata text we don't want in the cell)
 const avatarBg = (id, seed) => `url("data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(id, seed))}")`;
@@ -591,9 +591,11 @@ function FilterBar({ filters, props, onAdd, onUpd, onDel }) {
         return (
           <div className="row gap2" key={f.id} style={{ marginBottom: 6 }}>
             <span className="chip" style={{ flex: 'none' }}>{p.name}</span>
-            <select className="input" style={{ height: 28, fontSize: 'var(--t-xs)' }} value={f.op} onChange={(e) => onUpd(f.id, { op: e.target.value })}>{ops.map((o) => <option key={o} value={o}>{OP_LABEL[o]}</option>)}</select>
+            <Select sm value={f.op} onChange={(v) => onUpd(f.id, { op: v })}
+              options={ops.map((o) => ({ value: o, label: OP_LABEL[o] }))} />
             {needsVal ? (OPTION_TYPES.includes(p.type)
-              ? <select className="input" style={{ height: 28, fontSize: 'var(--t-xs)' }} value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })}><option value="">…</option>{(p.options || []).map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}</select>
+              ? <Select sm value={f.value || ''} placeholder="…" onChange={(v) => onUpd(f.id, { value: v })}
+                  options={(p.options || []).map((o) => ({ value: o.name, label: o.name }))} />
               : <input className="input" style={{ height: 28, fontSize: 'var(--t-xs)' }} type={p.type === 'number' ? 'number' : p.type === 'date' ? 'date' : 'text'} value={f.value || ''} onChange={(e) => onUpd(f.id, { value: e.target.value })} placeholder="value" />) : null}
             <button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer' }} onClick={() => onDel(f.id)}>×</button>
           </div>

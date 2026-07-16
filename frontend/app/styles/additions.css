@@ -101,5 +101,6 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
    mirroring .chat__col (views.css). */
 /* The report is an editorial canvas, not a narrow inspector.  Keep the reader
    wide enough for its native charts while the document itself owns a sensible
-   internal max-width at every viewport. */
-.rpt-detail{ width:min(100%, 1280px); margin-left:auto; margin-right:auto; }
+   internal max-width at every viewport. Match .document's max-width so the
+   toolbar (Update report / Download PDF) stays flush with the document edge. */
+.rpt-detail{ width:min(100%, 1040px); margin-left:auto; margin-right:auto; }

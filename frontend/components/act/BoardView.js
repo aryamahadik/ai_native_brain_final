@@ -9,7 +9,7 @@ import {
   FLOW_META, PRIORITY_META, PHASE_META, PHASE_ORDER, priToTag, isClosed, childrenOf,
   wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, taskWorkflow,
 } from './util';
-import { Icon, Menu } from '@/components/atmos-ui';
+import { Icon, useMenu } from '@/components/atmos-ui';
 
 // ---- Act atoms (reference ActTypeChip / ActPrioTag) — the exact act.css classes -----------------
 function ActTypeChip({ flow, bug }) {
@@ -56,7 +56,7 @@ const PHASE_ICON = { todo: 'clock', progress: 'spark', review: 'search', done: '
 export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, onOpen, onTransition }) {
   const [drag, setDrag] = useState(null);
   const [overCol, setOverCol] = useState(null);    // column being drag-hovered → drop affordance
-  const [moveMenu, setMoveMenu] = useState(null);   // { rect, id }
+  const openMenu = useMenu();                       // card "move to…" menu (portaled, zoom-correct)
   const tree = allTasks || tasks;
   const wf = workflow || null;
   const cols = useMemo(() => wfColumns(wf), [wf]);         // ordered state ids = the columns
@@ -105,6 +105,14 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
   };
   const endDrag = () => { setDrag(null); setOverCol(null); };
   const drop = (to) => { const t = drag; endDrag(); if (!t) return; move(t.id, to); };
+
+  // the card's "move to…" menu — the legal onward states of THIS task on the current workflow.
+  const openMoveMenu = (el, t) => {
+    const targets = wfNext(wf, t.status).filter((to) => !auto.has(to));
+    openMenu(el, targets.length
+      ? targets.map((to) => ({ label: wfLabel(wf, to), dot: PHASE_META[wfPhaseOf(wf, to)].color, onClick: () => move(t.id, to) }))
+      : [{ label: 'No available moves', sub: 'This state has no outgoing arrow' }]);
+  };
 
   if (!tasks.length) return <ActEmpty />;
   if (!wf || !cols.length) {
@@ -159,7 +167,7 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
                       dragging={!!drag && drag.id === t.id}
                       onDragStart={() => setDrag(t)}
                       onDragEnd={endDrag}
-                      onMoveMenu={(el) => setMoveMenu({ rect: el.getBoundingClientRect(), id: t.id })} />
+                      onMoveMenu={(el) => openMoveMenu(el, t)} />
                   ))
                   : <div className="act-kcol__empty faint">None</div>}
               </div>
@@ -167,14 +175,6 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
           );
         })}
       </div>
-      {moveMenu && (() => {
-        const t = tree.find((x) => x.id === moveMenu.id);
-        const targets = t ? wfNext(wf, t.status).filter((to) => !auto.has(to)) : [];
-        const items = targets.length
-          ? targets.map((to) => ({ label: wfLabel(wf, to), dot: PHASE_META[wfPhaseOf(wf, to)].color, onClick: () => move(moveMenu.id, to) }))
-          : [{ label: 'No available moves', sub: 'This state has no outgoing arrow' }];
-        return <Menu anchorRect={moveMenu.rect} close={() => setMoveMenu(null)} items={items} />;
-      })()}
     </>
   );
 }

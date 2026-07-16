@@ -1,23 +1,44 @@
 """
-brain.llm_core — the ONE reusable OpenRouter client + fallback chain for every non-chat AI
+brain.llm_core — the ONE reusable multi-provider client + fallback chain for every non-chat AI
 call across the platform (initiatives, reports, pages, investigation, act, scraper, memory,
 metric derivation, everything).
 
-The chain:
-    deepseek/deepseek-v4-flash  →  nvidia/nemotron-3-ultra-550b-a55b:free  →  nvidia/nemotron-3-super-120b-a12b:free
+The chain (PRIMARY on Fireworks, FALLBACKS on OpenRouter):
+    accounts/fireworks/models/deepseek-v4-flash   (Fireworks)
+      →  nvidia/nemotron-3-ultra-550b-a55b:free   (OpenRouter)
+      →  nvidia/nemotron-3-super-120b-a12b:free   (OpenRouter)
 
 Silent fallback: if a model errors BEFORE emitting content (429 key-limit, 5xx, timeout, or
 bad response), the next model in the chain is tried transparently. Only the LAST model's
 error propagates when the whole chain is down.
 
+TWO PROVIDERS, ONE OpenAI-compatible shape — they differ in exactly THREE ways (all probed live,
+2026-07-15; do not infer these from docs — Fireworks' own 400 message lists a WIDER union than the
+model actually accepts):
+  1. endpoint + key (FIREWORKS_API_KEY vs OPENROUTER_API_KEY)
+  2. REASONING CONTROL — Fireworks takes a TOP-LEVEL `reasoning_effort` STRING and REJECTS
+     OpenRouter's `reasoning:{...}` object (400 "Extra inputs are not permitted, field: 'reasoning'").
+     OpenRouter is the mirror image. So the body is built per-provider, never shared.
+  3. Fireworks' effort enum has NO 'minimal' (400s) and its 'adaptive' is MiniMax-only (400s).
+     int/bool forms are rejected at the gateway ("expected 'string'") → there is NO token-budget
+     form on Fireworks, unlike OpenRouter's `reasoning:{max_tokens:N}`.
+Everything else llm_core sends is identical and VERIFIED on both: json_mode (response_format),
+seed, top_p, temperature, max_tokens, streaming (Fireworks streams `delta.reasoning_content`,
+OpenRouter `delta.reasoning` — the stream parser already reads either).
+
+REASONING LEVEL OUTSIDE AI CHAT: pinned to MAX (`FIREWORKS_PRODUCT_EFFORT`) — the product surfaces
+want the best reasoning, per an explicit product decision. A caller that deliberately turns thinking
+OFF ('none'/'off') is still honored; every other caller-supplied level is RAISED to the pin. Knob:
+LLMCORE_FIREWORKS_EFFORT. AI CHAT is excluded (below) — there the USER picks the level.
+
 Excluded from this chain (intentionally):
-  • AI CHAT — has its own selection UI + its own chain in server.py (`CHAT_FALLBACK_CHAIN`).
+  • AI CHAT — has its own selection UI + its own chain in server.py (`CHAT_FALLBACK_CHAIN`),
+    where the user's chosen thinking level wins.
   • Mistral JURY (brain/read/llm.judge_batch) — a specialized 3B swarm with its own key pool
     and cannot be swapped for a general-purpose model.
 
-Key handling: the OpenRouter API key is read LAZILY (never at import time) — several callers
-import this module BEFORE `.env` is loaded, so snapshotting the key at import would leave it
-empty. Read once per call from the env.
+Key handling: API keys are read LAZILY (never at import time) — several callers import this module
+BEFORE `.env` is loaded, so snapshotting a key at import would leave it empty. Read per call.
 """
 from __future__ import annotations
 
@@ -31,22 +52,34 @@ import httpx
 
 
 # ── The chain (order = capability descending) ───────────────────────────────────
+# HEAD = DeepSeek V4 Flash on FIREWORKS (primary). TAIL = the unchanged OpenRouter :free fallbacks.
+DEEPSEEK_MODEL = os.environ.get("FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash")
 PRODUCT_CHAIN: list[str] = [
-    "deepseek/deepseek-v4-flash",
+    DEEPSEEK_MODEL,
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3-super-120b-a12b:free",
 ]
 
-# Per-model REAL API caps (verified live vs OpenRouter /api/v1/models 2026-07-14).
-# max_out = the model's ACTUAL max_completion_tokens — requesting higher will 400.
+# Per-model REAL API caps (OpenRouter entries verified vs /api/v1/models 2026-07-14; the Fireworks
+# entry verified live 2026-07-15 — max_tokens 131072 accepted). max_out = the model's ACTUAL
+# max_completion_tokens; requesting higher will 400.
 _MODEL_META: dict[str, dict[str, int]] = {
-    "deepseek/deepseek-v4-flash":                 {"context": 1_048_576, "max_out":  65_536},
+    DEEPSEEK_MODEL:                              {"context": 1_048_576, "max_out": 131_072},
     "nvidia/nemotron-3-ultra-550b-a55b:free":     {"context": 1_000_000, "max_out":  65_536},
     "nvidia/nemotron-3-super-120b-a12b:free":     {"context": 1_000_000, "max_out": 262_144},
 }
 _DEFAULT_MAX_OUT = 32_768   # fallback for a model absent from the meta table
 
 OPENROUTER_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
+FIREWORKS_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1/chat/completions")
+
+# Fireworks `reasoning_effort` — the REAL accepted enum for deepseek-v4-flash, PROBED value-by-value
+# (2026-07-15). NOT what the 400 message advertises: it lists a pydantic UNION ('…or adaptive', plus int
+# and bool) that this model rejects at a second layer. Ground truth, one call each:
+#   none 0 chars · low 1450 · medium 1388 · high 1222 · xhigh 1649 · max 2009   ('minimal' → 400)
+FIREWORKS_EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
+# Reasoning level for every NON-CHAT product call (see module docstring). Pinned MAX by product decision.
+FIREWORKS_PRODUCT_EFFORT = os.environ.get("LLMCORE_FIREWORKS_EFFORT", "max")
 DEFAULT_TIMEOUT = float(os.environ.get("LLMCORE_TIMEOUT", "90"))
 DEFAULT_RETRIES_PER_MODEL = int(os.environ.get("LLMCORE_RETRIES_PER_MODEL", "2"))   # 429/5xx before falling to next
 RETRY_BASE_SEC = float(os.environ.get("LLMCORE_RETRY_BASE", "1.5"))
@@ -56,24 +89,45 @@ class LLMCoreError(RuntimeError):
     """Raised only when the ENTIRE chain (every model × every retry) failed."""
 
 
+# ── provider routing ────────────────────────────────────────────────────────────
+def is_fireworks(model: str) -> bool:
+    """Fireworks models are addressed as `accounts/<org>/models/<name>` — an unambiguous prefix
+    (OpenRouter slugs are `org/model`, Mistral's have no slash)."""
+    return str(model or "").startswith("accounts/")
+
+
 # ── key + endpoint ──────────────────────────────────────────────────────────────
-def _api_key() -> str:
-    """Read OPENROUTER_API_KEY LAZILY — never at module import (would snapshot pre-dotenv)."""
+def _api_key(model: str = "") -> str:
+    """Read the provider key for `model` LAZILY — never at module import (would snapshot pre-dotenv)."""
+    if is_fireworks(model):
+        return os.environ.get("FIREWORKS_API_KEY", "") or ""
     return os.environ.get("OPENROUTER_API_KEY", "") or ""
 
 
+def _key_name(model: str = "") -> str:
+    return "FIREWORKS_API_KEY" if is_fireworks(model) else "OPENROUTER_API_KEY"
+
+
+def _endpoint(model: str) -> str:
+    return FIREWORKS_URL if is_fireworks(model) else OPENROUTER_URL
+
+
 def __getattr__(name: str):
-    """Some legacy imports do `llm_core.API_KEY` — return the LIVE value."""
+    """Some legacy imports do `llm_core.API_KEY` — return the LIVE value (OpenRouter's, the
+    historical meaning of that name)."""
     if name == "API_KEY":
         return _api_key()
     raise AttributeError(name)
 
 
-def _headers() -> dict:
-    return {"Authorization": f"Bearer {_api_key()}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://atmosphor.local",
-            "X-Title": "Atmosphor"}
+def _headers(model: str = "") -> dict:
+    h = {"Authorization": f"Bearer {_api_key(model)}",
+         "Content-Type": "application/json"}
+    if not is_fireworks(model):
+        # OpenRouter-only attribution headers (Fireworks ignores them; kept scoped to avoid noise).
+        h["HTTP-Referer"] = "https://atmosphor.local"
+        h["X-Title"] = "Atmosphor"
+    return h
 
 
 def _cap_max_tokens(model: str, requested: int | None) -> int:
@@ -83,6 +137,20 @@ def _cap_max_tokens(model: str, requested: int | None) -> int:
     if requested is None or requested <= 0:
         return cap
     return min(int(requested), cap)
+
+
+def _fireworks_effort(reasoning_effort: str | None) -> str:
+    """The `reasoning_effort` string to send to Fireworks for a NON-CHAT product call.
+
+    Product decision: everything outside AI chat reasons at MAX (`FIREWORKS_PRODUCT_EFFORT`). An
+    explicit OFF from the caller is still honored — 'thinking at max' must not switch thinking ON
+    where a caller deliberately disabled it (e.g. a pure writing/formatting pass). Any other
+    caller level is RAISED to the pin. This also makes an unsupported level ('minimal', which
+    Fireworks 400s) unreachable from the product path."""
+    if str(reasoning_effort or "").lower() in ("off", "none"):
+        return "none"
+    eff = str(FIREWORKS_PRODUCT_EFFORT or "max").lower()
+    return eff if eff in FIREWORKS_EFFORTS else "max"
 
 
 def _build_body(model: str, messages: list, *, max_tokens: int | None,
@@ -97,7 +165,11 @@ def _build_body(model: str, messages: list, *, max_tokens: int | None,
         "max_tokens": _cap_max_tokens(model, max_tokens),
         "stream": bool(stream),
     }
-    if reasoning_effort not in (None, "", "off", "none"):
+    # REASONING — the one genuinely provider-specific field (see module docstring). Sending the
+    # wrong shape is a hard 400 on both sides, so it is never built generically.
+    if is_fireworks(model):
+        body["reasoning_effort"] = _fireworks_effort(reasoning_effort)
+    elif reasoning_effort not in (None, "", "off", "none"):
         body["reasoning"] = {"effort": reasoning_effort}
     if seed is not None:
         body["seed"] = int(seed)
@@ -127,8 +199,8 @@ def call_llm(model: str, messages: list, *,
     if content is empty). Raises `LLMCoreError` on any HTTP/transport/parse failure that
     survives DEFAULT_RETRIES_PER_MODEL retries — the caller (`call_llm_with_fallback`) then
     moves to the next model in the chain."""
-    if not _api_key():
-        raise LLMCoreError("OPENROUTER_API_KEY not set in environment")
+    if not _api_key(model):
+        raise LLMCoreError(f"{_key_name(model)} not set in environment")
     body = _build_body(model, messages, max_tokens=max_tokens,
                        reasoning_effort=reasoning_effort, seed=seed,
                        json_mode=json_mode, temperature=temperature,
@@ -139,7 +211,7 @@ def call_llm(model: str, messages: list, *,
     with httpx.Client(timeout=_timeout) as c:
         for attempt in range(max(1, DEFAULT_RETRIES_PER_MODEL + 1)):
             try:
-                r = c.post(OPENROUTER_URL, headers=_headers(), json=body)
+                r = c.post(_endpoint(model), headers=_headers(model), json=body)
             except (httpx.TimeoutException, httpx.TransportError) as e:
                 last_err = f"{type(e).__name__}: {e}"
                 if attempt < DEFAULT_RETRIES_PER_MODEL:
@@ -220,8 +292,8 @@ def stream_llm(model: str, messages: list, *,
     """Stream one model. Calls `on_reasoning(delta)` for `reasoning`/`reasoning_content` and
     `on_content(delta)` for `content` deltas. Returns the assembled content string. Raises
     `LLMCoreError` on failure — caller may retry with the next model via the fallback wrapper."""
-    if not _api_key():
-        raise LLMCoreError("OPENROUTER_API_KEY not set in environment")
+    if not _api_key(model):
+        raise LLMCoreError(f"{_key_name(model)} not set in environment")
     body = _build_body(model, messages, max_tokens=max_tokens,
                        reasoning_effort=reasoning_effort, seed=seed,
                        json_mode=json_mode, temperature=temperature,
@@ -231,7 +303,7 @@ def stream_llm(model: str, messages: list, *,
     buf: list[str] = []
     try:
         with httpx.Client(timeout=_timeout) as c:
-            with c.stream("POST", OPENROUTER_URL, headers=_headers(), json=body) as r:
+            with c.stream("POST", _endpoint(model), headers=_headers(model), json=body) as r:
                 if r.status_code != 200:
                     r.read()
                     raise LLMCoreError(f"{model} HTTP {r.status_code}")

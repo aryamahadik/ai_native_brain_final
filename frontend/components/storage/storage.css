@@ -8,6 +8,23 @@
 
 /* ── shell: file-tree rail · main browser · inspector drawer ─────────────── */
 .stg{
+  /* THE folder colour — ONE source of truth for every folder glyph + tile ground.
+     Bound to --accent DELIBERATELY: Settings → Appearance lets the user pick any of 34
+     accents (components/settings/accent.js) and applyAccent() rewrites --accent on <html>
+     at runtime, so folders follow the palette the user chose (pick "Blue" → blue folders).
+     NEVER hardcode a hex here — that would freeze folders while the rest of the app retints. */
+  --stg-folder:var(--accent);
+  --stg-folder-back:color-mix(in oklab, var(--stg-folder), black 18%);   /* the back tab */
+  /* Tile ground: mixed toward the CANVAS (--bg), not `transparent`. A colour mixed with
+     transparent is a saturated film floating over the canvas — on the near-black dark bg that
+     reads as mud. Mixing toward --bg yields a real, barely-tinted SURFACE in both themes, so the
+     solid folder stays the only saturated thing on the card (as in the reference). */
+  --stg-folder-bg:color-mix(in oklab, var(--stg-folder) 7%, var(--bg));
+  --stg-folder-edge:color-mix(in oklab, var(--stg-folder) 34%, var(--bg));
+  /* --r-lg (4px) matches the .ptile file cards sitting right beside the folder tiles; the house
+     is deliberately boxy ("sharp boxes, no capsules") and two radii side by side reads as drift. */
+  --stg-tile-r:var(--r-lg);
+
   display:grid;
   grid-template-columns:248px minmax(0,1fr);
   align-items:stretch;
@@ -19,6 +36,57 @@
   position:relative;
 }
 .stg:has(.stg-inspector){ grid-template-columns:248px minmax(0,1fr) 320px; }
+
+/* The ONE legitimate theme rule in this file: a folder's back tab reads as "behind" by being
+   DARKER on a light canvas, but on the near-black dark canvas darker = invisible, so it steps
+   LIGHTER instead. Everything else derives from --stg-folder and needs no theme branch. */
+[data-theme="dark"] .stg{
+  --stg-folder-back:color-mix(in oklab, var(--stg-folder), white 16%);
+  --stg-folder-bg:color-mix(in oklab, var(--stg-folder) 10%, var(--bg-elev));  /* lift off near-black */
+}
+
+/* ── FOLDER TILE — square, tinted ground, big centred SOLID glyph ─────────── */
+.stg-fgrid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
+  gap:14px;
+}
+.stg-ftile{
+  position:relative;
+  aspect-ratio:1;                       /* the square the reference is built on */
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:9px; padding:18px 14px;
+  background:var(--stg-folder-bg);
+  border:1px solid transparent;
+  border-radius:var(--stg-tile-r);
+  cursor:pointer;
+  transition:border-color var(--d2), box-shadow var(--d2), transform var(--d2), background var(--d2);
+}
+.stg-ftile:hover{                       /* the house signature lift (app.css .ptile) */
+  border-color:var(--stg-folder-edge);
+  box-shadow:0 6px 22px rgba(28,23,15,.09);
+  transform:translateY(-2px);
+}
+/* focus-within too: the actions are opacity:0 until hover, so a keyboard user tabbing to the
+   rename/delete button could focus a button they cannot see. */
+.stg-ftile:hover .stg-ptile__acts,
+.stg-ftile:focus-within .stg-ptile__acts{ opacity:1; }
+.stg-ftile:focus-visible{ outline:2px solid var(--stg-folder); outline-offset:2px; }
+.stg-ftile--active{
+  border-color:var(--stg-folder);
+  box-shadow:0 0 0 1px var(--stg-folder);
+}
+.stg-ftile__glyph{ display:flex; align-items:center; justify-content:center; }
+.stg-ftile__name{
+  max-width:100%; text-align:center;
+  font-size:var(--t-sm); font-weight:500; color:var(--text-strong); letter-spacing:-.01em;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.35;
+}
+.stg-ftile__sub{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); }
+.stg-ftile__input{
+  width:calc(100% - 6px); height:26px; padding:2px 6px;
+  font-size:var(--t-sm); text-align:center;
+}
 
 /* ── LEFT RAIL (subnav-style) ────────────────────────────────────────────── */
 .stg-rail{
@@ -63,7 +131,8 @@
   transition:background var(--d1), color var(--d1);
 }
 .stg-tree__row:hover{ background:var(--hover-2); color:var(--text); }
-.stg-tree__row:hover .stg-tree__act{ opacity:1; }
+.stg-tree__row:hover .stg-tree__act,
+.stg-tree__row:focus-within .stg-tree__act{ opacity:1; }
 .stg-tree__row--active{ background:var(--accent-weak); color:var(--accent); font-weight:500; }
 .stg-tree__row--active :where(svg,.i){ color:var(--accent); }
 .stg-tree__caret{
@@ -117,31 +186,11 @@
   padding:9px 28px; position:sticky; top:0; z-index:2;
   background:var(--bg); border-bottom:1px solid var(--hairline);
 }
-.stg-head__top{ display:flex; align-items:center; justify-content:space-between; gap:16px; }
 /* one compact row — breadcrumb · count · search · sort · layout · Folder */
 .stg-head__bar{ display:flex; align-items:center; gap:10px; margin-top:0; }
 .stg-search{ flex:none; width:min(240px,30%); }
 .stg-search .input{ height:30px; }
 
-/* breadcrumbs */
-.stg-crumbs{ display:flex; align-items:center; gap:2px; min-width:0; flex:1 1 auto; font-size:var(--t-body); }
-.stg-crumbs__home{
-  flex:none; width:28px; height:28px; border-radius:var(--r-sm);
-  display:inline-flex; align-items:center; justify-content:center;
-  color:var(--text-2); transition:background var(--d1), color var(--d1);
-}
-.stg-crumbs__home:hover{ background:var(--hover-2); color:var(--text); }
-.stg-crumbs__i{ display:inline-flex; align-items:center; gap:2px; min-width:0; }
-.stg-crumbs__i button{
-  padding:3px 6px; border-radius:var(--r-sm);
-  color:var(--text-2); max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  transition:background var(--d1), color var(--d1);
-}
-.stg-crumbs__i button:hover{ background:var(--hover-2); color:var(--text); }
-.stg-crumbs__cur{
-  padding:3px 6px; font-weight:500; color:var(--text-strong);
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-}
 
 /* body */
 .stg-body{ padding:20px 28px 64px; max-width:none; flex:1 1 auto; }
@@ -172,9 +221,13 @@
   align-items:stretch;
 }
 .stg-ptile--active{ border-color:var(--accent-line); box-shadow:0 0 0 1px var(--accent-line); }
+/* focus-within so keyboard users can see the controls they tab onto (they are opacity:0 at rest) */
 .stg-ptile:hover .stg-ptile__hover,
-.stg-ptile:hover .stg-ptile__acts{ opacity:1; }
-.stg-ptile:hover .stg-ptile__star{ opacity:1; }
+.stg-ptile:focus-within .stg-ptile__hover,
+.stg-ptile:hover .stg-ptile__acts,
+.stg-ptile:focus-within .stg-ptile__acts{ opacity:1; }
+.stg-ptile:hover .stg-ptile__star,
+.stg-ptile:focus-within .stg-ptile__star{ opacity:1; }
 
 .stg-ptile__top{ display:flex; align-items:flex-start; gap:8px; position:relative; }
 .stg-ptile__top .chip{ align-self:flex-start; }
@@ -213,27 +266,11 @@
 .stg-ptile__acts button:hover{ color:var(--text); border-color:var(--frame); }
 .stg-ptile__acts button:last-child:hover{ color:var(--danger); border-color:color-mix(in oklab,var(--danger),transparent 55%); }
 
-.stg-ptile__glyph{
-  display:flex; align-items:center; justify-content:center;
-  padding:14px 0 6px;
-}
 .stg-ptile__name{
   font-size:var(--t-sm); font-weight:500; color:var(--text-strong); letter-spacing:-.01em;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.35;
 }
-.stg-ptile__input{ height:26px; padding:2px 6px; font-size:var(--t-sm); }
 
-/* ── FILE-TYPE GLYPH (dog-eared sheet, tinted per kind) ──────────────────── */
-.stg-glyph{
-  position:relative; flex:none;
-  display:inline-flex; align-items:center; justify-content:center;
-  border-radius:var(--r);
-}
-.stg-glyph__ext{
-  position:absolute; bottom:-1px;
-  font-family:var(--mono); font-size:8px; font-weight:600; letter-spacing:.03em;
-  line-height:1;
-}
 
 /* ── LIST (div-based table; one box + hairline dividers) ─────────────────── */
 .stg-tbl{
@@ -260,7 +297,8 @@
 }
 .stg-tbl__row:last-child{ border-bottom:0; }
 .stg-tbl__row:hover{ background:var(--hover-2); }
-.stg-tbl__row:hover .stg-tbl__acts{ opacity:1; }
+.stg-tbl__row:hover .stg-tbl__acts,
+.stg-tbl__row:focus-within .stg-tbl__acts{ opacity:1; }
 .stg-tbl__row--active{ background:var(--accent-weak); }
 .stg-tbl__row .td-right{ text-align:right; }
 
@@ -345,7 +383,7 @@
   display:flex; flex-direction:column; align-items:center; text-align:center;
   padding:44px 56px; border-radius:0;
   border:2px dashed var(--accent-line); background:var(--over);
-  box-shadow:var(--shadow-2, 0 12px 40px rgba(28,23,15,.14));
+  box-shadow:var(--shadow-modal);   /* --shadow-2 does not exist; this card IS a full-window overlay */
 }
 .stg-drop__card .strong{ color:var(--text-strong); }
 
@@ -422,6 +460,8 @@
 
 /* uploader identity on file cards/rows — who uploaded the file + where (source chip already shows where) */
 .stg-ptile__meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+/* --surface is not defined anywhere in the design system (it silently fell through to the
+   --canvas legacy alias). --bg is the real token for this surface, and it retints in dark. */
 .stg-by { display: inline-flex; flex: none; border-radius: 50%; overflow: hidden;
-  box-shadow: 0 0 0 1.5px var(--surface, var(--canvas, #fff)); }
+  box-shadow: 0 0 0 1.5px var(--bg); }
 .stg-tbl__name .stg-by { margin-right: 2px; }

@@ -12,6 +12,7 @@
 //
 // Use imperatively via useMenu(): const open = useMenu(); open(anchorEl, items, opts).
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Icon from '../Icon';
 import Avatar from '../primitives/Avatar';
 import { Avatar as RealAvatar } from '@/lib/avatars';
@@ -57,10 +58,14 @@ function MenuItem({ it, onPick }) {
 export function Menu({ anchor, anchorRect, items = [], search = false, placeholder = 'Search…', close, zoom }) {
   const ref = useRef(null);
   const searchRef = useRef(null);
-  const { density: providerDensity } = useAtmos();
+  const { density: providerDensity, host } = useAtmos();
   const resolvedZoom = zoom || providerDensity || 1;
   const [q, setQ] = useState('');
   const scored = items.some((it) => it && it.score != null);
+  // useMenu builds a fresh `close` arrow on every provider render — via a ref it stays out of the
+  // effect deps, so the listeners aren't torn down and re-added on unrelated re-renders.
+  const closeRef = useRef(close);
+  closeRef.current = close;
 
   useLayoutEffect(() => {
     const node = ref.current;
@@ -84,6 +89,15 @@ export function Menu({ anchor, anchorRect, items = [], search = false, placehold
     window.addEventListener('scroll', schedule, true);
     window.visualViewport?.addEventListener('resize', schedule);
     window.visualViewport?.addEventListener('scroll', schedule);
+    // Esc closes the menu, and ONLY the menu: capture-phase so this runs before the bubble-phase Escape
+    // of an enclosing Modal (both listen on document, so stopPropagation only wins from the earlier phase)
+    // — otherwise Esc on a menu inside a modal would close the modal and leave the menu orphaned.
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      closeRef.current && closeRef.current();
+    };
+    document.addEventListener('keydown', onKey, true);
     if (search && searchRef.current) setTimeout(() => searchRef.current && searchRef.current.focus(), 20);
     return () => {
       if (frame) cancelAnimationFrame(frame);
@@ -91,8 +105,11 @@ export function Menu({ anchor, anchorRect, items = [], search = false, placehold
       window.removeEventListener('scroll', schedule, true);
       window.visualViewport?.removeEventListener('resize', schedule);
       window.visualViewport?.removeEventListener('scroll', schedule);
+      document.removeEventListener('keydown', onKey, true);
     };
-  }, [anchor, anchorRect, search, resolvedZoom]);
+    // `q` is a REAL dependency: filtering changes the menu's height, and a menu that was flipped up sits
+    // bottom-pinned to that height — without re-positioning it detaches from its trigger as you type.
+  }, [anchor, anchorRect, search, resolvedZoom, q]);
 
   const pick = (it) => { close && close(); it.onClick && it.onClick(); };
   const ql = q.toLowerCase();
@@ -103,9 +120,12 @@ export function Menu({ anchor, anchorRect, items = [], search = false, placehold
   });
 
   const cls = ['menu', search && 'menu--search', scored && 'menu--scored'].filter(Boolean).join(' ');
-  const body = rows.filter((r) => r.show).map((r) => <MenuItem key={r.i} it={r.it} onPick={pick} />);
+  const shown = rows.filter((r) => r.show);
+  const body = shown.length
+    ? shown.map((r) => <MenuItem key={r.i} it={r.it} onPick={pick} />)
+    : <div className="menu__empty">{q ? `No matches for “${q}”` : 'Nothing to choose'}</div>;
 
-  return (
+  const tree = (
     <>
       <div style={{ position: 'fixed', inset: 0, zIndex: 'calc(var(--z-modal) + 1)' }} onClick={close} />
       <div ref={ref} className={cls} style={{ zoom: resolvedZoom, zIndex: 'calc(var(--z-modal) + 2)', maxHeight: `calc((100vh - 16px) / ${resolvedZoom})` }}>
@@ -123,6 +143,16 @@ export function Menu({ anchor, anchorRect, items = [], search = false, placehold
       </div>
     </>
   );
+
+  // ALWAYS portal to the unzoomed body host — never render in place. A menu is `position:fixed` and
+  // self-zooms to density; rendered inside the app shell (`.app{zoom:var(--zoom)}`) its effective zoom
+  // would be density², so positionAnchored's divide-by-density lands it at density× too far right (at
+  // density 1.19 a right-hand trigger threw its menu off-screen — the Act toolbar/board bug). Portaling
+  // here makes the component correct wherever it is rendered, instead of relying on every call site
+  // remembering to go through useMenu(). Measured in Chrome 145: fixed+zoom inside a zoomed ancestor is
+  // double-zoomed; in the body host it is not. useMenu already renders inside `host`, so re-portaling
+  // there is a no-op re-parent.
+  return host ? createPortal(tree, host) : tree;
 }
 
 // imperative opener with ui.js parity (one menu at a time)
@@ -135,9 +165,15 @@ export function useMenu() {
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     const search = opts.search != null ? opts.search : items.filter((i) => !i.sep).length >= 6;
+    // `self` is filled in below, before any close can fire — the guard drops the global on close so it
+    // never closes an already-closed handle (a no-op that also pinned a stale provider closure forever).
+    const self = {};
     const handle = pushOverlay(({ close }) => (
-      <Menu anchor={el} anchorRect={rect} items={items} search={search} placeholder={opts.placeholder} close={close} zoom={density} />
+      <Menu anchor={el} anchorRect={rect} items={items} search={search} placeholder={opts.placeholder}
+        close={() => { if (_openMenuHandle === self.handle) _openMenuHandle = null; close(); }}
+        zoom={density} />
     ));
+    self.handle = handle;
     _openMenuHandle = handle;
     return handle;
   };

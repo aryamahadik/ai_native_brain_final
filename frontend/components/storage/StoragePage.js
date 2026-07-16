@@ -45,7 +45,12 @@ function fmtBytes(n) {
 }
 function fmtWhen(iso) {
   if (!iso) return '';
-  const d = new Date(String(iso).includes('T') ? iso : String(iso).replace(' ', 'T'));
+  // The backend stores '%Y-%m-%dT%H:%M:%S' in UTC with NO timezone suffix (storage/store.py).
+  // Per spec a date-time with no offset parses as LOCAL, so every timestamp was silently shifted
+  // by the viewer's offset (+5:30 in IST — enough to flip Today/Yesterday). Force UTC when the
+  // string carries no offset of its own.
+  const s = String(iso).replace(' ', 'T');
+  const d = new Date(/(?:Z|[+-]\d\d:?\d\d)$/.test(s) ? s : `${s}Z`);
   if (isNaN(d)) return '';
   const days = (Date.now() - d.getTime()) / 86400000;
   if (days < 1) return 'Today';
@@ -115,6 +120,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
   const [usage, setUsage] = useState(null);
   const [view, setView] = useState('home');        // 'home' | 'all' | 'recent' | 'starred' | <folderId>
   const [rows, setRows] = useState([]);
+  const [latest, setLatest] = useState([]);        // Home-only "Latest files" strip (its own fetch)
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -124,11 +130,22 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
   const [layout, setLayout] = useState('grid');     // 'grid' | 'list'
   const [selected, setSelected] = useState(null);   // open item (inspector)
   const [viewing, setViewing] = useState(null);     // item shown in the Quick Look viewer
-  const [renamingId, setRenamingId] = useState(null);  // folder id being inline-renamed
+  // {id, surface:'tree'|'tile'} — SURFACE-AWARE on purpose. A bare id was the rename bug: a root
+  // folder renders in BOTH the tree rail and the tile grid at Home, so one id mounted TWO autoFocus
+  // inputs in a single commit. React focuses them in tree order, the tile stole focus from the tree
+  // input, the tree input's onBlur fired -> commitRename -> state cleared -> both unmounted before
+  // a keystroke landed. Scoping by surface guarantees exactly ONE input exists.
+  const [renaming, setRenaming] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set());
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
   const debRef = useRef(null);
+
+  // Folders are workspace-SHARED structure, so the server requires `storage.view_all` to
+  // create/rename/delete one (storage/api_routes.py::_forbidden_folder). That permission is
+  // `elevated` — every default viewer/engineer was 403'd while the UI cheerfully rendered the
+  // buttons. `can` was already threaded in from page.js and never called; call it.
+  const canManageFolders = can('storage.view_all');
 
   const folderById = useMemo(() => Object.fromEntries(folders.map((f) => [f.id, f])), [folders]);
   const childFolders = useCallback((pid) => folders.filter((f) => (f.parent_id || '') === (pid || '')), [folders]);
@@ -205,6 +222,16 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
 
   useEffect(() => { loadFolders(); loadUsage(); }, [loadFolders, loadUsage]);
   useEffect(() => { loadRows(1, false); /* eslint-disable-next-line */ }, [view, sort]);
+  // "Latest files" is a dashboard affordance, NOT a filter surface — it must stay newest-first
+  // regardless of the table's sort/search, so it fetches independently instead of slicing `rows`.
+  // Guard matches the RENDER gate (isHome && !q) so we never fetch for a hidden strip — typing in
+  // the Home search changes `total`, which would otherwise fire a round-trip nobody can see.
+  useEffect(() => {
+    if (!isHome || q) { setLatest((l) => (l.length ? [] : l)); return; }
+    let alive = true;
+    listStorage({ sort: 'recent', pageSize: 6 }).then((r) => { if (alive) setLatest((r && r.rows) || []); });
+    return () => { alive = false; };
+  }, [isHome, q, total]);
   // deep-link: open a specific file's viewer when navigated here from a Page attachment
   useEffect(() => {
     if (!openFileId) return;
@@ -222,9 +249,18 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
   }, [q]);
 
   const subFolders = isHome ? childFolders('') : isFolderView ? childFolders(view) : [];
+  const countLabel = (() => {
+    const n = subFolders.length;
+    const files = `${total} file${total === 1 ? '' : 's'}`;
+    return n ? `${n} folder${n === 1 ? '' : 's'} · ${files}` : files;
+  })();
 
   // ── actions ──
   const onOpenFolder = (fid) => { setView(fid); setSelected(null); setQ(''); };
+  // Single-click SELECTS a folder (shows its info, like the reference's Information panel);
+  // double-click OPENS it — the desktop convention. Before, a single click did nothing at all.
+  // Tagged __folder so the inspector can branch; it is NOT an item id (getStorageItem would 404).
+  const onSelectFolder = (f) => setSelected({ __folder: true, ...f });
   const openItem = async (it) => {
     setSelected(it);
     const full = await getStorageItem(it.id);
@@ -237,18 +273,38 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
   };
   const onStar = async (it, e) => {
     e && e.stopPropagation();
-    await updateItem(it.id, { starred: !it.starred });
-    setRows((rs) => rs.map((r) => (r.id === it.id ? { ...r, starred: !it.starred } : r)));
-    if (selected && selected.id === it.id) setSelected({ ...selected, starred: !it.starred });
+    const next = !it.starred;
+    const paint = (v) => {
+      setRows((rs) => rs.map((r) => (r.id === it.id ? { ...r, starred: v } : r)));
+      setLatest((ls) => ls.map((r) => (r.id === it.id ? { ...r, starred: v } : r)));
+      setSelected((s) => (s && s.id === it.id ? { ...s, starred: v } : s));
+    };
+    paint(next);                                   // optimistic
+    const r = await updateItem(it.id, { starred: next });
+    if (!r.ok) { paint(!next); toast('Could not update that file'); }   // roll back, don't lie
   };
   const onDelete = async (it) => {
     const ok = await confirmDialog(
       `“${it.name}” will be removed from your storage index. The original stays where it was created.`,
       { title: 'Remove from storage?', confirmLabel: 'Remove', danger: true });
     if (!ok) return;
-    await deleteItem(it.id);
-    setRows((rs) => rs.filter((r) => r.id !== it.id));
-    setTotal((t) => Math.max(0, t - 1));
+    // Check the result before claiming success: this used to drop the row and toast "Removed"
+    // even on a 403/500, so the file silently reappeared on the next refresh.
+    const r = await deleteItem(it.id);
+    if (!r.ok) {
+      // Deliberately generic: the ITEM routes answer 200 {ok:false, error:'not_found'} — never 403 —
+      // for a file you may not touch, precisely so the reply can't confirm the file exists
+      // (storage/api_routes.py::_forbidden_item). A permission-specific message would leak that.
+      toast('Could not remove that file');
+      return;
+    }
+    // Only decrement when the file was actually part of THIS location's count. The Latest-files
+    // strip is unfiltered, so it can surface a file that lives inside a folder — deleting that
+    // from Home must not decrement Home's root-only total.
+    const counted = rows.some((x) => x.id === it.id);
+    setRows((rs) => rs.filter((x) => x.id !== it.id));
+    setLatest((ls) => ls.filter((x) => x.id !== it.id));
+    if (counted) setTotal((t) => Math.max(0, t - 1));
     if (selected && selected.id === it.id) setSelected(null);
     loadUsage();
     toast('Removed from storage');
@@ -257,28 +313,48 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
     // Create a fresh folder under the current location, then drop straight into inline-rename
     // (no native prompt — §0 notify rule). You can make as many as you like.
     const r = await createFolder('New folder', isFolderView ? view : '');
-    if (r && r.ok) {
-      // Folder tiles only render in Home or inside a folder — the flat 'all'/'recent'/'starred'
-      // views list files only, so a folder created there would be invisible and its rename input
-      // unreachable. Land on Home so the new (root) folder shows and can be renamed right away.
-      if (!isFolderView && !isHome) setView('home');
-      await loadFolders();
-      setRenamingId(r.id);
+    if (!r.ok || !r.id) {
+      // Was a total silent no-op on a rejected create — the button read as dead.
+      toast(r.status === 403 ? 'You don’t have permission to create folders'
+                             : 'Could not create that folder');
+      return;
     }
-  };
-  const commitRename = async (fid, name) => {
-    setRenamingId(null);
-    const n = (name || '').trim();
-    if (!n) return;
-    await renameFolder(fid, n);
+    // Folder tiles only render in Home or inside a folder — the flat 'all'/'recent'/'starred'
+    // views list files only, so a folder created there would be invisible and its rename input
+    // unreachable. Land on Home so the new (root) folder shows and can be renamed right away.
+    if (!isFolderView && !isHome) setView('home');
     await loadFolders();
+    setRenaming({ id: r.id, surface: 'tile' });   // it lands as a tile (we just forced Home)
+  };
+  const cancelRename = () => setRenaming(null);
+  const commitRename = async (fid, name) => {
+    const prev = folderById[fid];
+    const n = (name || '').trim();
+    setRenaming(null);
+    if (!n || n === prev?.name) return false;  // no-op / Escape → zero writes (was POSTing the old name)
+    // Optimistic: paint the new name the instant the input unmounts, roll back if the server says no.
+    setFolders((fs) => fs.map((f) => (f.id === fid ? { ...f, name: n } : f)));
+    const r = await renameFolder(fid, n);
+    if (!r.ok) {
+      setFolders((fs) => fs.map((f) => (f.id === fid ? { ...f, name: prev?.name ?? f.name } : f)));
+      toast(r.status === 403 ? 'You don’t have permission to rename folders'
+                             : 'Could not rename that folder');
+      return false;
+    }
+    loadFolders();   // reconcile with the server
+    return true;     // callers (the folder inspector) need to know before repainting their copy
   };
   const onDeleteFolder = async (f) => {
     const ok = await confirmDialog(
       `“${f.name}” will be removed. The files inside aren’t deleted — they move to “All files”.`,
       { title: 'Delete folder?', confirmLabel: 'Delete', danger: true });
     if (!ok) return;
-    await deleteFolder(f.id);
+    const r = await deleteFolder(f.id);
+    if (!r.ok) {
+      toast(r.status === 403 ? 'You don’t have permission to delete folders'
+                             : 'Could not delete that folder');
+      return;
+    }
     if (view === f.id) setView('home');
     await Promise.all([loadFolders(), loadRows(1, false)]);
     toast('Folder deleted');
@@ -328,13 +404,15 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
 
         <div className="stg-rail__sub">
           <span>Folders</span>
-          <IconButton variant="ghost" size="sm" icon="plus" title="New folder" onClick={onNewFolder} />
+          {canManageFolders && <IconButton variant="ghost" size="sm" icon="plus" title="New folder" onClick={onNewFolder} />}
         </div>
         <div className="stg-tree">
           <FolderTree nodes={childFolders('')} folders={folders} childFolders={childFolders}
                       expanded={expanded} setExpanded={setExpanded} active={view}
                       onOpen={onOpenFolder} onDelete={onDeleteFolder} rows={rows}
-                      renamingId={renamingId} onStartRename={setRenamingId} onRename={commitRename} />
+                      renamingId={renaming?.surface === 'tree' ? renaming.id : null}
+                      onStartRename={(id) => setRenaming({ id, surface: 'tree' })}
+                      onRename={commitRename} onCancelRename={cancelRename} canManage={canManageFolders} />
           {!folders.length && <div className="faint" style={{ fontSize: 'var(--t-2xs)', padding: '4px 10px' }}>Folders appear as files arrive.</div>}
         </div>
 
@@ -371,15 +449,17 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
           {/* single compact row: breadcrumb · count · search · sort · layout · Folder */}
           <div className="stg-head__bar">
             <span style={{ flex: 1 }} />
-            {/* item count sits on the RIGHT with the toolbar controls (was center-left after the crumbs) */}
-            <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{total} item{total === 1 ? '' : 's'}</span>
+            {/* Count sits on the RIGHT with the toolbar controls. It names folders AND files:
+                `total` is the FILE count for this location, so at Home with 3 folders and no loose
+                files the old "0 items" read as "this place is empty" while 3 folders sat below it. */}
+            <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{countLabel}</span>
             <Search className="stg-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files…" />
             <Select value={sort} options={SORT_OPTS} onChange={setSort} sm search={false} />
             <div className="seg seg--box" role="tablist">
               <button className={`seg__item${layout === 'list' ? ' seg__item--active' : ''}`} onClick={() => setLayout('list')} title="List"><Icon name="layers" size={15} /></button>
               <button className={`seg__item${layout === 'grid' ? ' seg__item--active' : ''}`} onClick={() => setLayout('grid')} title="Grid"><Icon name="grid" size={15} /></button>
             </div>
-            <Button size="sm" icon="plus" onClick={onNewFolder}>Folder</Button>
+            {canManageFolders && <Button size="sm" icon="plus" onClick={onNewFolder}>Folder</Button>}
           </div>
         </header>
 
@@ -388,11 +468,29 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
           {subFolders.length > 0 && (
             <section className="stg-section">
               <h3 className="stg-section__h">Folders <span className="mono faint">{subFolders.length}</span></h3>
-              <div className="ptile-grid">
+              <div className="stg-fgrid">
                 {subFolders.map((f) => (
                   <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)} onDelete={() => onDeleteFolder(f)}
-                              renaming={renamingId === f.id} onStartRename={() => setRenamingId(f.id)}
-                              onRename={(name) => commitRename(f.id, name)} />
+                              active={!!selected && selected.__folder && selected.id === f.id}
+                              onSelect={() => onSelectFolder(f)}
+                              renaming={renaming?.surface === 'tile' && renaming.id === f.id}
+                              onStartRename={() => setRenaming({ id: f.id, surface: 'tile' })}
+                              onRename={(name) => commitRename(f.id, name)}
+                              onCancelRename={cancelRename} canManage={canManageFolders} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* LATEST FILES — Home only, and only when not searching (a search must show results,
+              not a dashboard strip). Deliberately overlaps the list below, as the reference does. */}
+          {isHome && !q && latest.length > 0 && (
+            <section className="stg-section">
+              <h3 className="stg-section__h">Latest files</h3>
+              <div className="ptile-grid">
+                {latest.map((it) => (
+                  <FileCard key={`latest-${it.id}`} it={it} active={selected && selected.id === it.id}
+                            onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} />
                 ))}
               </div>
             </section>
@@ -417,7 +515,9 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
               ) : (
                 <div className="tbl stg-tbl">
                   <div className="stg-tbl__head">
-                    <span>Name</span><span>Source</span><span className="td-right">Size</span><span className="td-right">Modified</span><span />
+                    {/* "Added", not "Modified": this cell renders created_at, and updated_at is
+                        only bumped by rename/move/star — it never sees a content edit. */}
+                    <span>Name</span><span>Source</span><span className="td-right">Size</span><span className="td-right">Added</span><span />
                   </div>
                   {rows.map((it) => (
                     <FileRow key={it.id} it={it} active={selected && selected.id === it.id}
@@ -439,14 +539,38 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
         </div>
       </main>
 
-      {/* ── INSPECTOR DRAWER ── */}
-      {selected && (
+      {/* ── INSPECTOR DRAWER — folder XOR file (never both) ── */}
+      {selected && selected.__folder && (
+        <FolderInspector f={selected} canManage={canManageFolders}
+                         onClose={() => setSelected(null)}
+                         onOpen={() => onOpenFolder(selected.id)}
+                         onDelete={() => { const f = selected; setSelected(null); onDeleteFolder(f); }}
+                         onRename={async (name) => {
+                           // `selected` is a snapshot of the folder, so repaint it — but ONLY if
+                           // the write actually landed (commitRename rolls back + toasts on failure).
+                           const id = selected.id;
+                           if (await commitRename(id, name)) {
+                             setSelected((s) => (s && s.__folder && s.id === id ? { ...s, name } : s));
+                           }
+                         }} />
+      )}
+      {selected && !selected.__folder && (
         <Inspector it={selected} onClose={() => setSelected(null)} onView={() => openViewer(selected)}
                    onStar={() => onStar(selected)} onDelete={() => onDelete(selected)}
                    onRename={async (name) => {
-                     await updateItem(selected.id, { name });
-                     setRows((rs) => rs.map((r) => (r.id === selected.id ? { ...r, name } : r)));
-                     setSelected((s) => ({ ...s, name }));
+                     // Optimistic, but roll back + say so if the server rejects — the old code
+                     // painted the new name unconditionally, so a failed write looked like a success.
+                     const id = selected.id;
+                     const prev = selected.name;
+                     const apply = (n) => {
+                       setRows((rs) => rs.map((r) => (r.id === id ? { ...r, name: n } : r)));
+                       setLatest((ls) => ls.map((r) => (r.id === id ? { ...r, name: n } : r)));
+                       setSelected((s) => (s && s.id === id ? { ...s, name: n } : s));
+                     };
+                     apply(name);
+                     const r = await updateItem(id, { name });
+                     // generic on purpose — see the note in onDelete (the item routes never 403)
+                     if (!r.ok) { apply(prev); toast('Could not rename that file'); }
                    }} />
       )}
 
@@ -470,7 +594,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
 }
 
 // ── folder tree (recursive) ──
-function FolderTree({ nodes, folders, childFolders, expanded, setExpanded, active, onOpen, onDelete, renamingId, onStartRename, onRename, depth = 0 }) {
+function FolderTree({ nodes, folders, childFolders, expanded, setExpanded, active, onOpen, onDelete, renamingId, onStartRename, onRename, onCancelRename, canManage, depth = 0 }) {
   return nodes.map((f) => {
     const kids = childFolders(f.id);
     const isOpen = expanded.has(f.id);
@@ -478,27 +602,33 @@ function FolderTree({ nodes, folders, childFolders, expanded, setExpanded, activ
     const toggle = (e) => { e.stopPropagation(); setExpanded((s) => { const n = new Set(s); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; }); };
     return (
       <div key={f.id}>
+        {/* No onDoubleClick-to-rename: a double-click always dispatches click first, so it
+            navigated INTO the folder (clearing the search) and *then* started a rename. The
+            pencil is the discoverable affordance. */}
         <div className={`stg-tree__row${active === f.id ? ' stg-tree__row--active' : ''}`} style={{ paddingLeft: 10 + depth * 14 }}
-             onClick={() => !renaming && onOpen(f.id)} onDoubleClick={() => onStartRename(f.id)}>
+             onClick={() => !renaming && onOpen(f.id)}>
           <button className="stg-tree__caret" onClick={kids.length ? toggle : undefined}>
             {kids.length ? <Icon name={isOpen ? 'chevDown' : 'chevRight'} size={13} /> : null}
           </button>
-          <Icon name="layers" size={16} className="faint" />
+          <FolderGlyph size={15} />
           {renaming ? (
-            <input className="input stg-tree__input" autoFocus defaultValue={f.name}
-                   onClick={(e) => e.stopPropagation()} onFocus={(e) => e.target.select()}
-                   onBlur={(e) => onRename(f.id, e.target.value)}
-                   onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = f.name; e.currentTarget.blur(); } }} />
+            <RenameInput className="stg-tree__input" value={f.name}
+                         onCommit={(v) => onRename(f.id, v)} onCancel={onCancelRename} />
           ) : (
             <span className="stg-tree__name">{f.name}</span>
           )}
-          <button className="stg-tree__act" title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(f.id); }}><Icon name="edit" size={13} /></button>
-          <button className="stg-tree__act" title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(f); }}><Icon name="trash" size={13} /></button>
+          {canManage && <>
+            <button className="stg-tree__act" title="Rename" aria-label={`Rename ${f.name}`}
+                    onClick={(e) => { e.stopPropagation(); onStartRename(f.id); }}><Icon name="edit" size={13} /></button>
+            <button className="stg-tree__act" title="Delete folder" aria-label={`Delete ${f.name}`}
+                    onClick={(e) => { e.stopPropagation(); onDelete(f); }}><Icon name="trash" size={13} /></button>
+          </>}
         </div>
         {isOpen && kids.length > 0 && (
           <FolderTree nodes={kids} folders={folders} childFolders={childFolders} expanded={expanded}
                       setExpanded={setExpanded} active={active} onOpen={onOpen} onDelete={onDelete}
-                      renamingId={renamingId} onStartRename={onStartRename} onRename={onRename} depth={depth + 1} />
+                      renamingId={renamingId} onStartRename={onStartRename} onRename={onRename}
+                      onCancelRename={onCancelRename} canManage={canManage} depth={depth + 1} />
         )}
       </div>
     );
@@ -533,40 +663,78 @@ function StatLegend({ usage }) {
   );
 }
 
-// ── folder glyph, themed to the product accent (Finder / Eden form, orange fill) ──
-function FolderGlyph({ size = 64 }) {
+// ── ONE inline-rename input, shared by the tree rail and the tile grid ────────
+// Both surfaces used to hand-roll this with an inconsistent contract (the tree called
+// onRename(id, value), the tile called onRename(value)). escRef makes Escape a TRUE
+// client-side cancel: blur() fires onBlur synchronously, so without the flag Escape and
+// Enter are the identical code path and Escape silently POSTs the old name back.
+function RenameInput({ value, onCommit, onCancel, className = '' }) {
+  const escRef = useRef(false);
   return (
-    <svg width={size} height={size * 0.78} viewBox="0 0 64 50" fill="none" aria-hidden="true">
-      <path d="M2 8a3 3 0 0 1 3-3h15l5 6h34a3 3 0 0 1 3 3v30a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z"
-            fill="color-mix(in oklab, var(--accent), transparent 84%)"
-            stroke="color-mix(in oklab, var(--accent), transparent 45%)" strokeWidth="1.5" />
+    <input
+      className={`input ${className}`} autoFocus defaultValue={value} aria-label="Folder name"
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onFocus={(e) => e.target.select()}
+      onBlur={(e) => {
+        if (escRef.current) { escRef.current = false; onCancel(); return; }
+        onCommit(e.target.value);
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') { escRef.current = true; e.currentTarget.blur(); }
+      }}
+    />
+  );
+}
+
+// ── folder glyph — SOLID two-tone (back tab + front face) ──────────────────────
+// Colour comes from --stg-folder / --stg-folder-back (storage.css), which are bound to --accent,
+// so every folder follows the palette the user picks in Settings → Appearance. This is a bespoke
+// SVG on purpose: atmos-ui's <Icon> renders `fill:none; stroke:currentColor` (a solid shape is
+// structurally impossible through it) and has no `folder` name in its 60-icon set anyway.
+function FolderGlyph({ size = 64, className = '' }) {
+  return (
+    <svg className={className} width={size} height={size * 0.8125} viewBox="0 0 64 52"
+         fill="none" aria-hidden="true" role="img">
+      {/* back tab — reads as the sheet behind the folder */}
+      <path d="M2 9.5A3.5 3.5 0 0 1 5.5 6h14.7c.92 0 1.8.37 2.47 1.03l3.83 3.84c.66.66 1.55 1.03 2.48 1.03H58.5A3.5 3.5 0 0 1 62 15.4V24H2z"
+            fill="var(--stg-folder-back)" />
+      {/* front face */}
+      <path d="M4.5 17.5h55A2.5 2.5 0 0 1 62 20v25.5a3.5 3.5 0 0 1-3.5 3.5h-53A3.5 3.5 0 0 1 2 45.5V20a2.5 2.5 0 0 1 2.5-2.5z"
+            fill="var(--stg-folder)" />
     </svg>
   );
 }
 
-// ── folder tile — atmos .ptile (double-click to open · hover rename / delete) ──
-function FolderTile({ f, onOpen, onDelete, renaming, onStartRename, onRename }) {
+// ── folder tile — SQUARE, tinted ground, big centred solid glyph ──────────────
+// Note the count is FLAT (list_items matches folder_id exactly, no recursion), so a parent
+// holding a full subfolder honestly reads "Empty" rather than faking a rollup.
+function FolderTile({ f, active, onOpen, onSelect, onDelete, renaming, onStartRename, onRename, onCancelRename, canManage }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    <div className="ptile stg-ptile" onDoubleClick={renaming ? undefined : onOpen}
-         onClick={(e) => { if (!renaming && e.detail === 0) onOpen(); }}
-         role="button" tabIndex={0} aria-label={f.name}
+    // single-click = select (e.detail 1) · double-click = open · Enter = open, keyboard click
+    // arrives as e.detail 0 so it must not be treated as a select.
+    <div className={`stg-ftile${active ? ' stg-ftile--active' : ''}`} onDoubleClick={renaming ? undefined : onOpen}
+         onClick={(e) => { if (renaming) return; if (e.detail === 0) onOpen(); else onSelect && onSelect(); }}
+         role="button" tabIndex={0} aria-label={f.name} aria-selected={!!active}
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
-      <div className="stg-ptile__acts">
-        <button title="Rename" onClick={(e) => { e.stopPropagation(); onStartRename(); }}><Icon name="edit" size={13} /></button>
-        <button title="Delete folder" onClick={(e) => { e.stopPropagation(); onDelete(); }}><Icon name="trash" size={13} /></button>
-      </div>
-      <span className="stg-ptile__glyph"><FolderGlyph size={64} /></span>
-      {renaming ? (
-        <input className="input stg-ptile__input" autoFocus defaultValue={f.name}
-               onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
-               onFocus={(e) => e.target.select()}
-               onBlur={(e) => onRename(e.target.value)}
-               onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = f.name; e.currentTarget.blur(); } }} />
-      ) : (
-        <span className="stg-ptile__name" title={f.name}>{f.name}</span>
+      {canManage && (
+        <div className="stg-ptile__acts">
+          <button title="Rename" aria-label={`Rename ${f.name}`}
+                  onClick={(e) => { e.stopPropagation(); onStartRename(); }}><Icon name="edit" size={13} /></button>
+          <button title="Delete folder" aria-label={`Delete ${f.name}`}
+                  onClick={(e) => { e.stopPropagation(); onDelete(); }}><Icon name="trash" size={13} /></button>
+        </div>
       )}
-      <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{sub}</span>
+      <span className="stg-ftile__glyph"><FolderGlyph size={64} /></span>
+      {renaming ? (
+        <RenameInput className="stg-ftile__input" value={f.name} onCommit={onRename} onCancel={onCancelRename} />
+      ) : (
+        <span className="stg-ftile__name" title={f.name}>{f.name}</span>
+      )}
+      <span className="stg-ftile__sub">{sub}</span>
     </div>
   );
 }
@@ -587,7 +755,7 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
         </button>
         <div className="stg-ptile__hover">
           <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Icon name="eye" size={15} /></button>
-          <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Icon name="upload" size={15} /></a>
+          <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Icon name="arrowDn" size={15} /></a>
         </div>
       </div>
       <div className="stg-ptile__name" title={it.name}>{midTrunc(it.name, 30)}</div>
@@ -627,11 +795,60 @@ function FileRow({ it, active, onOpen, onView, onStar, onDelete }) {
       <div className="mono faint td-right">{fmtWhen(it.created_at)}</div>
       <div className="stg-tbl__acts">
         <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Icon name="eye" size={14} /></button>
-        <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Icon name="upload" size={14} /></a>
+        <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Icon name="arrowDn" size={14} /></a>
         <button onClick={(e) => { e.stopPropagation(); onStar(e); }} title="Star"><Icon name="star" size={14} style={it.starred ? { color: 'var(--accent)' } : undefined} /></button>
         <button onClick={(e) => { e.stopPropagation(); onDelete(); }} title="Remove"><Icon name="trash" size={14} /></button>
       </div>
     </div>
+  );
+}
+
+// ── inspector: FOLDER variant ────────────────────────────────────────────────
+// Only fields the folder record actually carries (id · name · kind · auto · count · created_at).
+// Nothing invented: there is no "shared with" ACL, no last-opened tracking, and no updated_at on
+// a folder, so none of that is shown.
+function FolderInspector({ f, onClose, onOpen, onRename, onDelete, canManage }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(f.name);
+  useEffect(() => { setName(f.name); setEditing(false); }, [f.id, f.name]);
+  return (
+    <aside className="drail stg-inspector">
+      <div className="drail__head">
+        <span className="chip">{f.auto ? 'System folder' : 'Folder'}</span>
+        <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} title="Close" />
+      </div>
+      <div className="stg-inspector__glyph"><FolderGlyph size={96} /></div>
+      <div className="stg-inspector__name">
+        {editing && canManage ? (
+          <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)}
+                 onBlur={() => { setEditing(false); if (name.trim() && name !== f.name) onRename(name.trim()); }}
+                 onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setName(f.name); setEditing(false); } }} />
+        ) : (
+          <h3 onClick={canManage ? () => setEditing(true) : undefined}
+              title={canManage ? 'Click to rename' : f.name}>{f.name}</h3>
+        )}
+      </div>
+      <dl className="stg-dl">
+        <dt>Kind</dt><dd>{f.auto ? 'Created automatically' : 'Folder'}</dd>
+        {/* the count is FLAT — list_items matches folder_id exactly, it does not recurse */}
+        <dt>Items</dt><dd className="mono">{f.count || 0} direct</dd>
+        <dt>Created</dt><dd className="mono">{fmtWhen(f.created_at)}</dd>
+      </dl>
+      {f.auto && (
+        <p className="faint" style={{ fontSize: 'var(--t-2xs)', lineHeight: 1.5, margin: '0 0 14px' }}>
+          Files of this kind land here on their own. You can rename it — new files still arrive here.
+        </p>
+      )}
+      <div className="row gap2">
+        <Button size="sm" onClick={onOpen}>Open</Button>
+        {canManage && <Button size="sm" variant="ghost" icon="edit" onClick={() => setEditing(true)}>Rename</Button>}
+      </div>
+      {canManage && (
+        <div className="row gap2" style={{ marginTop: 8 }}>
+          <Button size="sm" variant="danger" icon="trash" onClick={onDelete}>Delete folder</Button>
+        </div>
+      )}
+    </aside>
   );
 }
 
@@ -676,7 +893,7 @@ function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
       </div>
       <div className="row gap2" style={{ marginTop: 14 }}>
         <Button size="sm" icon="eye" onClick={onView}>View</Button>
-        <a className="btn btn--sm" href={storageDownloadUrl(it.id)} download={it.name}><Icon name="upload" size={14} /> Download</a>
+        <a className="btn btn--sm" href={storageDownloadUrl(it.id)} download={it.name}><Icon name="arrowDn" size={14} /> Download</a>
       </div>
       <div className="row gap2" style={{ marginTop: 8 }}>
         <Button size="sm" variant="ghost" icon="star" onClick={onStar}>{it.starred ? 'Starred' : 'Star'}</Button>

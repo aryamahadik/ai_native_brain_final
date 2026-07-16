@@ -136,6 +136,25 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 # pipeline). Default reasoning is ~90s/round (unusable). A CAP gives it enough to PLAN tool calls without the
 # burn. 0 = fully disable (fastest, dumbest). ~1500 tok ≈ 25s/round with real planning.
 OPENROUTER_AGENT_REASONING_MAX = int(os.environ.get("READ_WEB_OPENROUTER_AGENT_REASONING", "2500"))
+# Fireworks (OpenAI-compatible) — serves the PRIMARY chat model (DeepSeek V4 Flash). Same rationale as the
+# OpenRouter block above: a fireworks spec MUST have its own streamer, else it falls through to NVIDIA → 404.
+FIREWORKS_CHAT_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1/chat/completions")
+FIREWORKS_API_KEY = os.environ.get("FIREWORKS_API_KEY", "")
+# Agent-loop reasoning level for Fireworks tool rounds. Fireworks has NO token-budget form (`reasoning_effort`
+# is a STRING enum — int/bool are rejected at the gateway: "expected 'string'"), so the OpenRouter max_tokens
+# cap has no analogue: the nearest equivalent is the cheapest thinking rung. 'none' = fully off (fastest,
+# dumbest — same planning-collapse risk documented for OpenRouter above).
+FIREWORKS_AGENT_EFFORT = os.environ.get("READ_WEB_FIREWORKS_AGENT_EFFORT", "low")
+# PROMPT-CACHE AFFINITY — the single biggest latency win on the chat lane, and it is opt-IN.
+# Fireworks serverless caches per account, but only if consecutive requests reach the SAME replica; with
+# no affinity hint it round-robins and every turn re-prefills our ~14k-token prefix (the 27k-char system
+# prompt + 37 tool schemas). MEASURED: cached_tokens was 0/13,974 on EVERY turn; sending this key gives
+# 13,973/13,974 (99.99%) and cut first-token median 3.51s -> 1.18s (interleaved A/B, n=10, won 8/10 pairs).
+# A CONSTANT is deliberate: the cached prefix is our shared system prompt, so one key = maximum reuse, and
+# it sends NO real user identifier to the provider. Fireworks isolates caches per ACCOUNT, so a shared key
+# cannot leak across tenants. '' disables. (Probed alternatives: `prompt_cache_key` and the
+# `x-session-affinity` header both cached only 8,467 and intermittently dropped to 0.)
+FIREWORKS_CACHE_KEY = os.environ.get("FIREWORKS_CACHE_KEY", "atmos-chat")
 GEMINI_BASE = os.environ.get("GEMINI_BASE", "https://generativelanguage.googleapis.com/v1beta")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 

@@ -98,13 +98,6 @@ const ATT_GLYPH = {
   page: "📃",
 };
 
-// Tools/sources → BrandLogo (real colored favicon). Maps our integration slug to
-// the brand name BrandLogo's domain map understands (gdrive → google drive).
-const BRAND_NAME = { gdrive: "google drive" };
-function Logo({ slug, name, size = 18 }) {
-  return <BrandLogo name={BRAND_NAME[slug] || slug || name || "?"} size={size} />;
-}
-
 function sigToAttached(sig) {
   const type =
     sig.source === "transcript"
@@ -145,7 +138,7 @@ function attLead(att) {
           : /mixpanel/i.test(att.label)
             ? "mixpanel"
             : null;
-  if (slug && att.by === "Atmos") return <Logo slug={slug} name={att.label} size={22} />;
+  if (slug && att.by === "Atmos") return <BrandLogo slug={slug} name={att.label} size={22} />;
   return (
     <span aria-hidden="true" className="att-row__lead">
       {ATT_GLYPH[att.type] || "💬"}
@@ -328,7 +321,7 @@ function InvEvidenceRow({ item, onOpen }) {
     <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(item)}>
       <span className="att-row__lead">
         {slug ? (
-          <Logo slug={slug} name={item.integration || item.label} size={22} />
+          <BrandLogo slug={slug} name={item.integration || item.label} size={22} />
         ) : (
           <span className="mono faint" style={xs}>[{item.ref}]</span>
         )}
@@ -356,7 +349,7 @@ function InvEvidenceDetail({ item, onClose }) {
       <div className="row between" style={{ marginBottom: 8 }}>
         <span className="row gap2">
           <span className="mono faint" style={xs}>[{item.ref}]</span>
-          {slug && <Logo slug={slug} name={item.integration} size={18} />}
+          {slug && <BrandLogo slug={slug} name={item.integration} size={18} />}
         </span>
         <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
           Close

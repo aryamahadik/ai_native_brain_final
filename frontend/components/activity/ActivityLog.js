@@ -16,6 +16,7 @@
 // Interactive → atmos-ui. All inline color/spacing/type via var(--token).
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getActivity } from '@/lib/activityApi';
+import { resolveSlug } from '@/lib/integrationLogos';
 import UserAvatar from '@/components/UserAvatar';
 import {
   Button, IconButton, Chip, Icon, BrandLogo, Select, Spinner, EmptyState, Drawer,
@@ -117,16 +118,10 @@ const ACTION_ICON = {
 const catOf = (c) => CATS[c] || CATS.other;
 const iconOf = (e) => ACTION_ICON[e.action] || catOf(e.category).icon;
 
-// Real brand logos for integration events — atmos-ui BrandLogo (favicon by domain, same source the
-// Integrations page uses). The event's target.id is the integration slug. Falls back to a mono icon.
-const BRAND_ICON = {
-  amplitude: 'amplitude', stripe: 'stripe', github: 'github', gitlab: 'gitlab',
-  notion: 'notion', linear: 'linear', sentry: 'sentry', jira: 'jira',
-  confluence: 'atlassian.com', zendesk: 'zendesk', posthog: 'posthog.com', mixpanel: 'mixpanel',
-  datadog: 'datadog', slack: 'slack', figma: 'figma', intercom: 'intercom.com',
-  gdrive: 'google drive', teams: 'microsoft teams',
-};
-const brandOf = (e) => (e.category === 'integration' ? BRAND_ICON[e.target?.id] : null);
+// Real brand logos for integration events — atmos-ui BrandLogo over the ONE bundled logo set
+// (lib/integrationLogos). The event's target.id is the integration slug; resolveSlug returns null
+// for anything that isn't one of the 18, so those fall back to a mono icon rather than a wrong mark.
+const brandOf = (e) => (e.category === 'integration' ? resolveSlug(e.target?.id) : null);
 
 // ── time helpers ─────────────────────────────────────────────────────────────
 const toDate = (iso) => {
@@ -417,7 +412,7 @@ export default function ActivityLog() {
                           className="empty__icon"
                           style={{ width: 28, height: 28, borderStyle: 'solid', borderRadius: 0 }}
                         >
-                          {brand ? <BrandLogo name={brand} size={15} /> : <Icon name={iconOf(e)} size={13} />}
+                          {brand ? <BrandLogo slug={brand} size={15} /> : <Icon name={iconOf(e)} size={13} />}
                         </span>
                       </td>
                       <td style={{ width: 190 }}>
@@ -504,7 +499,7 @@ function EventDetail({ e }) {
     <>
       <div className="row gap2" style={{ alignItems: 'center', paddingBottom: 12, borderBottom: '1px solid var(--hairline)' }}>
         <span className="empty__icon" style={{ width: 36, height: 36, borderStyle: 'solid', borderRadius: 0 }}>
-          {brand ? <BrandLogo name={brand} size={18} /> : <Icon name={iconOf(e)} size={16} />}
+          {brand ? <BrandLogo slug={brand} size={18} /> : <Icon name={iconOf(e)} size={16} />}
         </span>
         <div style={{ fontSize: 15, letterSpacing: '-.01em', color: 'var(--text-strong)' }}>
           {e.title}

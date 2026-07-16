@@ -2,7 +2,7 @@
 
 import { useRef, useEffect, useState, useMemo, useCallback, Fragment } from 'react';
 import { createPortal } from 'react-dom';
-import { CHAT_MODELS, EFFORT_LEVELS } from '@/lib/chatModels';
+import { CHAT_MODELS, EFFORT_LEVELS, FALLBACK_THINKING } from '@/lib/chatModels';
 import ChatMarkdown from './ChatMarkdown';
 import ContextMeter from './ContextMeter';
 import { fmtTokens } from '@/lib/chatMeta';
@@ -802,8 +802,11 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
   useEffect(() => { if (curIsMore) setShowMore(true); }, [curIsMore, model]);
   // THINKING capability for the selected model (from server meta) → which controls to show + the
   // EFFECTIVE state (the user's choice, or the model's default when un-set/null).
-  const caps = (models || []).find((x) => x.id === model)?.thinking
-    || { can_off: false, levels: [], always_on: true, default_on: true, default_level: null };
+  // Server capability WINS; FALLBACK_THINKING only covers the gap before /api/chat/models answers (or
+  // if it never does). The old default here was a capability-less stub — `{can_off:false, levels:[],
+  // always_on:true}` — so one failed meta fetch silently stripped the toggle AND every effort level and
+  // told the user the model "always reasons". Degrading to the real shape beats degrading to nothing.
+  const caps = (models || []).find((x) => x.id === model)?.thinking || FALLBACK_THINKING;
   const effOn = thinking ?? caps.default_on;
   const effLevel = effort ?? caps.default_level;
   const levelLabel = (id) => (EFFORT_LEVELS.find((e) => e.id === id)?.label) || (id ? id[0].toUpperCase() + id.slice(1) : '');
@@ -876,66 +879,61 @@ function ModelPicker({ model, onChange, disabled, models, thinking = null, effor
               </>
             )}
           </div>
+          {/* ── THINKING — flat, toggle-first (GPT-style) ─────────────────────────────────────────
+               The old shape buried the ON/OFF switch INSIDE a "Thinking effort" flyout, so the one
+               control that actually does anything took two clicks to find and the effort list showed
+               even while thinking was off (picking a level then silently implied ON). Now: one labelled
+               section, the switch is the FIRST thing, and the effort row only exists when thinking is on
+               — off means off, with nothing dangling. Still driven entirely by the server's real
+               capability meta (`caps`), so a model that can't be turned off, or has no levels, renders
+               only what it truly supports. */}
           <div className="cw-mdl-foot">
-          {/* THINKING — dynamic per the SELECTED model's real capability (from server meta):
-               · graded levels (gpt-oss/gemini) → an Effort flyout (+ on/off toggle if the model allows off)
-               · binary (kimi/glm/minimax)      → a single on/off toggle row
-               · always-on (step)               → a static "Always on" row (no control) */}
-          {(caps.levels || []).length > 0 ? (
-            <div>
-              <button type="button" className="menu__item" aria-haspopup="menu" aria-expanded={fly === 'effort'} onClick={() => setFly((f) => (f === 'effort' ? null : 'effort'))}>
-                <span>Thinking effort</span><span className="grow" />
-                <span className="mono faint">{caps.can_off && !effOn ? 'Off' : levelLabel(effLevel)}</span>
-                <Icon name={fly === 'effort' ? 'chevDown' : 'chevRight'} size={13} />
-              </button>
-              {/* effort options expand INLINE below the row (not a side-flyout — that mis-positioned on a
-                  full-width menu / "opened a little down"). */}
-              {fly === 'effort' && (
-                <div className="cw-mdl-effort" role="menu">
-                  <div className="faint" style={{ padding: '2px 9px 6px', fontSize: 'var(--t-2xs)' }}>Higher effort means more thorough responses, but takes longer and uses your limits faster.</div>
+            <div className="cw-mdl-think-h">Thinking</div>
+            {caps.can_off ? (
+              <div className="cw-mdl-think-row">
+                <span className="cw-mdl-think-txt">
+                  <span className="cw-mdl-think-t">{effOn ? 'On' : 'Off'}</span>
+                  <span className="cw-mdl-think-d">
+                    {effOn ? 'Reasons before answering' : 'Answers directly — faster'}
+                  </span>
+                </span>
+                <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
+                  className={`switch${effOn ? ' switch--on' : ''}`} onClick={toggleThinking}>
+                  <span className="switch__knob" />
+                </button>
+              </div>
+            ) : (
+              <div className="cw-mdl-think-row">
+                <span className="cw-mdl-think-txt">
+                  <span className="cw-mdl-think-t">Always on</span>
+                  <span className="cw-mdl-think-d">This model can’t stop reasoning</span>
+                </span>
+              </div>
+            )}
+            {/* Effort ONLY when thinking is on — hidden entirely when off, so the menu never offers a
+                control that can't apply. */}
+            {effOn && levelOpts.length > 0 && (
+              <div className="cw-mdl-eff">
+                <div className="cw-mdl-eff-h">
+                  <span>Effort</span>
+                  <span className="cw-mdl-eff-cur mono">{levelLabel(effLevel)}</span>
+                </div>
+                <div className="cw-mdl-eff-seg" role="radiogroup" aria-label="Thinking effort">
                   {levelOpts.map((e) => (
-                    <button key={e.id} type="button" role="menuitemradio" aria-checked={effOn && effLevel === e.id}
-                      className="menu__item" onClick={() => { pickLevel(e.id); setFly(null); setOpen(false); }}>
-                      <span className="menu__item-t">
-                        {e.label}
-                        {e.id === caps.default_level ? <span className="chip chip--mono" style={{ marginLeft: 6 }}>Default</span> : null}
-                      </span>
-                      {effOn && effLevel === e.id && <Icon name="check" size={13} />}
+                    <button key={e.id} type="button" role="radio" aria-checked={effLevel === e.id}
+                      title={e.id === caps.default_level ? `${e.label} (default)` : e.label}
+                      className={`cw-mdl-eff-b${effLevel === e.id ? ' is-on' : ''}`}
+                      onClick={() => pickLevel(e.id)}>
+                      {e.label}
                     </button>
                   ))}
-                  {caps.can_off ? (
-                    <div className="row between" style={{ padding: '7px 9px' }}>
-                      <span className="col">
-                        <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Thinking</span>
-                        <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>Turn off for faster, direct answers</span>
-                      </span>
-                      <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
-                        className={`switch${effOn ? ' switch--on' : ''}`} onClick={toggleThinking}>
-                        <span className="switch__knob" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="faint" style={{ padding: '7px 9px', fontSize: 'var(--t-2xs)' }}>This model always reasons — it can’t be turned off.</div>
-                  )}
                 </div>
-              )}
-            </div>
-          ) : caps.can_off ? (
-            <div className="row between" style={{ padding: '7px 9px' }}>
-              <span className="col">
-                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Thinking</span>
-                <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{effOn ? 'On — reasons before answering' : 'Off — faster, direct answers'}</span>
-              </span>
-              <button type="button" role="switch" aria-checked={effOn} aria-label="Extended thinking"
-                className={`switch${effOn ? ' switch--on' : ''}`} onClick={toggleThinking}>
-                <span className="switch__knob" />
-              </button>
-            </div>
-          ) : (
-            <div className="menu__item" aria-disabled="true">
-              <span>Thinking</span><span className="grow" /><span className="faint">Always on</span>
-            </div>
-          )}
+                <div className="cw-mdl-eff-note">
+                  Higher effort is more thorough but slower. The big steps are the ends of the scale —
+                  X-High and Max think noticeably longer, and turning thinking off is the fastest.
+                </div>
+              </div>
+            )}
           </div>
         </div>,
         document.body,

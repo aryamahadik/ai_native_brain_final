@@ -1,46 +1,34 @@
-/** Integration logo cache + canvas drawing for KG graph nodes. */
+/** Integration logo cache + canvas drawing for KG graph nodes.
+ *
+ *  Marks come from lib/integrationLogos — the ONE bundled source of truth — as local
+ *  data URIs, so a brand looks identical here and in the DOM (<BrandLogo>). This module
+ *  used to carry its own slug→icon map and fetch api.iconify.design with an /api/favicon
+ *  fallback; those two maps drifted, which is why canvas logos looked inconsistent.
+ *
+ *  BACKGROUNDLESS: nothing is painted behind a mark here. The node's own tile and ring
+ *  (kgGraphDraw) are the only shapes; this module used to fill a white disc under every
+ *  logo, which is exactly the background that had to go.
+ */
 
-const BRAND_ICON = {
-  amplitude: 'amplitude-icon', stripe: 'stripe', github: 'github-icon', gitlab: 'gitlab',
-  notion: 'notion-icon', linear: 'linear-icon', sentry: 'sentry-icon', jira: 'jira',
-  confluence: 'confluence', zendesk: 'zendesk-icon', posthog: 'posthog-icon', mixpanel: 'mixpanel',
-  datadog: 'datadog', slack: 'slack-icon', figma: 'figma', intercom: 'intercom-icon', gdrive: 'google-drive',
-  teams: 'microsoft-teams',
-};
+import { getLogo, logoDataUri } from '@/lib/integrationLogos';
 
-const DOMAIN_MAP = {
-  stripe: 'stripe.com', sentry: 'sentry.io', zendesk: 'zendesk.com', notion: 'notion.so',
-  datadog: 'datadoghq.com', mixpanel: 'mixpanel.com', github: 'github.com', linear: 'linear.app',
-  jira: 'atlassian.com', slack: 'slack.com', figma: 'figma.com', amplitude: 'amplitude.com',
-  posthog: 'posthog.com', intercom: 'intercom.com', confluence: 'atlassian.com', gitlab: 'gitlab.com',
-};
-
-const cache = new Map();
-
-function faviconUrl(domain) {
-  // Canvas pixels must be same-origin (Google's favicon response has no CORS header).
-  return `/api/favicon?domain=${encodeURIComponent(domain)}`;
+// Canvas gets no CSS, so a mono mark's currentColor has to be resolved to a literal hex
+// before it is rasterised — otherwise it paints near-black on the dark canvas. Only an
+// explicit 'light' is light: layout.js sets data-theme in a blocking <head> script and
+// the app (and both graph components) default to dark when it is absent.
+function canvasTheme() {
+  if (typeof document === 'undefined') return 'dark';
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
 
-function iconifyUrl(slug) {
-  const icon = BRAND_ICON[slug];
-  if (!icon) return null;
-  return `https://api.iconify.design/logos:${icon}.svg`;
-}
+// ONE cache per theme — a mono mark's colour is baked into its data URI, so a single
+// shared key would keep serving the previous theme's colour after a switch.
+const caches = { light: new Map(), dark: new Map() };
 
-function sourceDomain(slug, name) {
-  const raw = String(slug || name || '').trim().toLowerCase();
-  if (!raw) return 'example.com';
-  // Scraped evidence carries a real hostname (e.g. reddit.com), unlike integrations
-  // which carry a short slug (e.g. "slack").  Never turn an already-valid hostname
-  // into the old broken `reddit.com.com` fallback.
-  try {
-    if (/^https?:\/\//.test(raw)) return new URL(raw).hostname.replace(/^www\./, '');
-  } catch { /* fall through to the hostname/slug cases */ }
-  const host = raw.replace(/^www\./, '').replace(/\/$/, '');
-  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]+)+$/i.test(host)) return host;
-  return DOMAIN_MAP[raw] || `${raw.replace(/\s+/g, '')}.com`;
-}
+// A source that is not one of the 18 integrations (a scraped "reddit.com", an unknown
+// tool). Always-failed so the caller draws its own letter fallback: we never fetch a
+// favicon or guess a mark for a brand we do not ship.
+const UNKNOWN = { img: null, ready: false, failed: true, listeners: null };
 
 function notifySettled(entry) {
   for (const listener of entry.listeners || []) {
@@ -58,56 +46,53 @@ function listenForSettlement(entry, onSettled) {
   entry.listeners.add(onSettled);
 }
 
-// `onSettled` is optional. Canvas graphs use it to repaint once an async favicon is
-// available; without that repaint they can remain stuck on their initial-letter fallback.
-export function preloadLogo(slug, name, onSettled) {
-  const key = slug || name || '';
-  if (!key) return undefined;
+function entryFor(key, theme) {
+  const cache = caches[theme];
   const cached = cache.get(key);
-  if (cached) {
-    listenForSettlement(cached, onSettled);
-    return cached;
-  }
-  const entry = { img: null, ready: false, failed: false, listeners: new Set() };
+  if (cached) return cached;
+  const logo = getLogo(key);
+  if (!logo) { cache.set(key, UNKNOWN); return UNKNOWN; }
+  const entry = { img: null, ready: false, failed: false, scale: logo.scale || 1, listeners: new Set() };
   cache.set(key, entry);
-  listenForSettlement(entry, onSettled);
   const img = new Image();
-  img.crossOrigin = 'anonymous';
   entry.img = img;
-  const src = slug ? iconifyUrl(slug) : null;
   img.onload = () => { entry.ready = true; notifySettled(entry); };
-  img.onerror = () => {
-    img.src = faviconUrl(sourceDomain(slug, name));
-    img.onload = () => { entry.ready = true; notifySettled(entry); };
-    img.onerror = () => { entry.failed = true; notifySettled(entry); };
-  };
-  img.src = src || faviconUrl(sourceDomain(slug, name));
+  img.onerror = () => { entry.failed = true; notifySettled(entry); };
+  img.src = logoDataUri(logo.slug, theme);   // local data URI — no network, never taints the canvas
   return entry;
 }
 
+// `onSettled` is optional. Canvas graphs use it to repaint once a mark has decoded;
+// without that repaint they can remain stuck on their initial-letter fallback.
+export function preloadLogo(slug, name, onSettled) {
+  const key = slug || name || '';
+  if (!key || typeof window === 'undefined') return undefined;
+  const theme = canvasTheme();
+  const entry = entryFor(key, theme);
+  listenForSettlement(entry, onSettled);
+  // Warm the OTHER theme now. Both graphs repaint off a data-theme MutationObserver, which
+  // is a single frame — a mark that only started decoding at flip time would miss it and sit
+  // on its letter fallback until the next pan. Settling is reported for both so a flip that
+  // lands mid-decode still repaints.
+  if (entry !== UNKNOWN) listenForSettlement(entryFor(key, theme === 'dark' ? 'light' : 'dark'), onSettled);
+  return entry;
+}
+
+/** Draw an integration mark centred at (x,y), contained in a circle of radius r. */
 export function drawLogoInCircle(ctx, x, y, r, slug, name) {
   const entry = preloadLogo(slug, name);
   if (!entry?.ready || entry.failed) return false;
   const img = entry.img;
-  ctx.save();
-  // 1) clean WHITE tile — brand marks are usually dark-on-transparent, so on the dark node fill they
-  //    vanished (inconsistent: only white-bg favicon fallbacks showed). A white disc makes EVERY logo
-  //    visible + uniform in both themes.
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  // 2) CONTAIN the logo inside the disc's inscribed square (preserve aspect ratio → no crop/stretch of
-  //    a non-square mark), then clip to the circle so corners stay clean.
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.clip();
-  const box = r * 1.4;                                 // inscribed-square side ≈ r·√2, slight inset
-  const iw = img.naturalWidth || img.width || 1;
-  const ih = img.naturalHeight || img.height || 1;
+  // CONTAIN, aspect-preserved: mapping the LONGEST side to the box is what stops a wide mark
+  // (posthog 1.8:1) or a tall one (figma 0.67:1) overflowing its node. `scale` is the measured
+  // optical normalisation — shrink-only, applied exactly as <BrandLogo> applies it in the DOM,
+  // so the same brand carries the same weight on canvas as it does in the UI.
+  const box = r * 1.4 * entry.scale;
+  const iw = img.naturalWidth || 64;
+  const ih = img.naturalHeight || 64;
   const s = box / Math.max(iw, ih);
-  const w = iw * s, h = ih * s;
+  const w = iw * s;
+  const h = ih * s;
   ctx.drawImage(img, x - w / 2, y - h / 2, w, h);
-  ctx.restore();
   return true;
 }

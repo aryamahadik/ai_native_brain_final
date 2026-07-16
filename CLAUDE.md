@@ -2134,6 +2134,224 @@ varies with OpenRouter itself (saw "hi" at 2.9s / 3.2s / 13.2s with no retries o
 `AGENTLOOP_LIVE_CONTENT`, `CHAT_ALWAYS_AGENTIC=0` (full rollback). **Lesson: measure the LIVE endpoint — the raw
 API and the loop in isolation were BOTH fast (2.1s / 2.3s); all 3.6s+ of the gap lived in our own pre-stream code.**
 
+## 0ay. CHAT STALL — the torch models loaded LAZILY and starved the next turn (2026-07-15)
+
+User: "hi … why is this taking so long, also it is not just limited to hi … i need u to hit api endpoint asap.
+fix in ai chat nothing else." **The user's own server log was the smoking gun** — read logs before theorising:
+```
+00:06:44  No modules.json found for cross-encoder/ms-marco-MiniLM-L-6-v2, initializing a new CrossEncoder
+00:06:50  Loading SentenceTransformer model from google/embeddinggemma-300m
+00:06:56  POST /api/chat/complete            ← the user's message
+00:07:05  POST https://api.fireworks.ai/...  ← 9 SECONDS LATER
+00:07:18  Loaded 14 prompts with these keys  ← the embedder finally finished
+```
+The FIRST turn (00:06:15 → Fireworks 00:06:16) was ~1s. The SECOND waited 9s. **Fireworks was never slow.**
+
+**ROOT CAUSE — nothing warmed the models at boot.** The startup hook warmed meetings/act-poller/brain-auto/
+ingest but NO torch model, so EmbeddingGemma (~1GB) + the CrossEncoder loaded on FIRST USE — and the first
+user is the chat WRITE path: `_spawn_remember_turn` (daemon) → `memory.remember_turn` → `facts.remember_turn`
+(facts.py:326) / `episodic.record` (episodic.py:40) → **`embed.ensure_model()` — BLOCKING by design** (its own
+docstring: *"Call from background threads only"*). So: turn 1 answers → remember_turn starts a model load →
+**turn 2 lands mid-load and is starved of CPU/GIL**. The chat READ path was never the problem — `recall_facts`
+(facts.py:376) / `episodic.recall` (:63) / `grounding` (:71) all correctly guard with `embed.ready()` →
+`warm_async()` → skip. This is a WHEN problem, not a WHAT problem. **uvicorn `reload=True` drops the process on
+every file save → the lazy load, and the starved turn, repeated after every edit** (why it felt constant in dev).
+
+**FIX (server.py startup hook, knob `CHAT_WARM_MODELS_ON_START`, default 1):** one daemon thread warms
+`memory.embed.ensure_model()` then `webtool.rerank.warm()` at boot — moving the unavoidable one-time load to
+overlap the user's login/navigation instead of their second message. Both MUST load under
+`brain.embedder.MODEL_LOAD_LOCK` (§0au) so they serialise. **MEASURED: the warm takes 108.3s** (not the ~28s
+the log suggested) — i.e. that is how much starvation a turn could land in.
+
+**MEASURED (live endpoint, settled machine, n=10 'hi'):**
+| | before | after |
+|---|---|---|
+| median | 1.01s **with 13.17s and 20.62s spikes** | **0.84s** |
+| min / p90 / max | 0.70 / — / 20.62 | **0.61 / 1.31 / 5.43** |
+| our code (`first_sse`) | — | **0.04s median, 0.21s max** |
+Better than §0ax's documented best (median 1.51 / min 0.98), and **at the raw API's own floor** (0.81s median
+for our 13,972-token payload). Regression clean: tool call → 200 stripe charges · Paris · both nemotron
+fallbacks · memory preserved.
+
+**TESTED AND REJECTED — measure the recommendation, not just the code (§0am's lesson, three more times):**
+- **`service_tier:"priority"`** (the ONE lever §0ax flagged as untested, and Fireworks' documented latency
+  knob): **WORSE.** Interleaved A/B n=10 — priority median **2.35s** vs default **1.56s**, won only 5/10 pairs,
+  and costs ~1.5×. The real enum (from the 400) is `auto|default|flex|priority`. **Do not enable it.**
+- **Connection pooling / TLS reuse**: the isolated TCP+TLS handshake to api.fireworks.ai is **35ms** (TCP 16 +
+  TLS 19), and a pooled client measured SLOWER than a fresh one (527ms vs 398ms median). Same null result as
+  §0ax found for ArcadeDB's lesson NOT transferring here. **Do not "fix" it.**
+- **Rate limiting**: none — 12/12 × 200, median 246ms when hammered. Worst-case retry sleep is only ~6.7s
+  (`MAX_RETRIES=4`, `BACKOFF_BASE=1.6`, cap 30) and never fired.
+- **Prefill/tool-schema size**: 13,972 prompt tokens, but tools-vs-no-tools = 1.41s vs 1.23s → ~irrelevant when
+  the cache hits (confirms §0am; **do not trim tools for speed**).
+
+**THE REMAINING TAIL IS A PROMPT-CACHE MISS, NOT OUR CODE.** §0ax's `user:"atmos-chat"` affinity is in place and
+working, but it is affinity, NOT a guarantee — Fireworks round-robins replicas. Measured n=6:
+`cached_tokens=13971 → 0.37-0.43s` (hit) vs `cached_tokens=0 → 1.0-7.2s` (miss = full 13,972-token re-prefill).
+A miss IS the spike. No further lever found: `prompt_cache_key` and `x-session-affinity` were already probed
+worse (§0ax), and `service_tier` is rejected above.
+
+**⚠️ MACHINE LOAD REMAINS THE DOMINANT CONFOUND** (§0aq/§0as warning, still true): load average hit **44.6 on 10
+cores** during the warm and sat at 10-22 otherwise. The same config measured median 1.90s at load 44 vs **0.84s
+at load 10**. Trust the load-INDEPENDENT numbers (`first_sse`, cached_tokens, interleaved pairs), not absolute
+wall-clock. **Honest option not taken:** the embedder exists in the chat process ONLY for chat memory
+(`recall_context`/`remember_turn`); the KG/investigation/lookup each load their own in separate processes. If
+chat memory is ever dropped, the 108s warm and this entire failure mode go with it.
+
+## 0aw. DEEPSEEK → FIREWORKS (primary); OpenRouter stays the FALLBACK (2026-07-15)
+
+User: "replace deepseek from all places with the Fireworks AI api … in ai chat the user selects the thinking
+effort, on the rest of the codebase deepseek thinking should be at MAX … fallbacks remain the same from
+OpenRouter. do this surgically and end to end."
+
+**PROBE FIRST — the docs and the API's own error message both LIE here.** Everything below is measured on the
+live Fireworks API, not read:
+- **`reasoning_effort` is a TOP-LEVEL STRING**; OpenRouter's `reasoning:{...}` OBJECT is rejected outright
+  (400 "Extra inputs are not permitted, field: 'reasoning'"). The two shapes are **mutually fatal** — each 400s
+  on the other's form — so the body is built PER PROVIDER, never shared.
+- **The 400 message advertises a WIDER union than the model accepts.** It says *"Input should be 'low',
+  'medium', 'high', 'xhigh', 'max', 'none' or 'adaptive'"* **plus** `reasoning_effort.int` and
+  `.bool`. Probed value-by-value: int → 400 ("is of type 'number', expected 'string'"), bool → 400,
+  `adaptive` → 400 ("only supported by MiniMax M3"). **REAL enum: none·low·medium·high·xhigh·max.**
+  So there is **NO token-budget form** on Fireworks (unlike OpenRouter's `reasoning:{max_tokens:N}`).
+- **NO `minimal`** → hard 400. Our UI shipped that rung → it would have failed every turn. Dropped from
+  deepseek's ladder (`_FIREWORKS_EFFORTS`), still offered for the OpenRouter nemotrons.
+- **Grading (reasoning chars, one fixed prompt):** none **0** · low 1450 · medium 1388 · high 1222 ·
+  xhigh 1649 · max **2009**. The ENDS move; low/medium/high are within noise. Honest, unlike §0av's
+  OpenRouter ladder which needed our own effort→budget mapping to bite at all.
+- **Verified compatible, no adapter needed:** native `tool_calls` ✓ · streamed tool_calls ✓ · `json_mode`
+  (response_format) ✓ · `seed` ✓ · `top_p` ✓ · `max_tokens` 131072 ✓ (up from OpenRouter's 65536).
+  Streaming emits `delta.reasoning_content` — the existing parsers already read `reasoning_content or
+  reasoning`, so **streaming needed zero changes**.
+- **MY OWN FALSE ALARM, recorded so it isn't re-discovered:** the first probe looked like reasoning was
+  LEAKING into `content`. It wasn't — `max_tokens:40` truncated mid-thought. At a real budget, content=`391`
+  and the thinking sits in `reasoning_content`. **Never diagnose a leak from a truncated response.**
+
+**THE SURGICAL SHAPE — one provider lane, not a patch per call site.** The codebase was already
+provider-abstracted (`spec["provider"]` → `stream_turn_*`), so the change is a new `fireworks` lane:
+- **`brain/llm_core.py`** (the ONE non-chat client) → provider-aware `is_fireworks()`/`_endpoint()`/
+  `_headers()`/`_api_key()` + a per-provider `_build_body`. `PRODUCT_CHAIN` head → `DEEPSEEK_MODEL`
+  (`accounts/fireworks/models/deepseek-v4-flash`); tail = the UNCHANGED OpenRouter :free nemotrons.
+  **This one file also covers the ENTIRE READ PATH for free** — `brain/read/llm.py` already funnels every
+  non-jury model through `llm_core` and IGNORES the slug, so it needed **zero changes**. Mistral jury untouched.
+- **NON-CHAT = MAX** (`_fireworks_effort`, knob `LLMCORE_FIREWORKS_EFFORT`): every product call is RAISED to
+  `max` — **except an explicit OFF** ('none'/'off'), which is honored (raising thinking must not switch it ON
+  where a caller deliberately disabled it, e.g. a writing pass). This also makes the 400-ing `minimal`
+  unreachable from the product path. **Measured cost: ~1s** on a small classify (max 2.3s vs low 1.4s vs off 0.55s).
+- **`webtool/providers.stream_turn_fireworks`** — mirrors the OpenRouter turn, reusing `_open_with_backoff` +
+  `_parse_openai_stream` verbatim; strips a caller's OpenRouter-shaped `reasoning`/`provider` pin (both 400).
+- **4 dispatchers** got one `elif "fireworks"` (`agentloop/loop.py`, `providers.complete_text`,
+  `agent._synth_stream`, `deep.py`). **Each has an `else → NVIDIA` fall-through, so a MISSED site is a silent
+  404** — that's why they were enumerated rather than guessed. (`deep.py` had no `openrouter` branch either →
+  deepseek ALREADY 404'd there pre-change; the fireworks branch fixes the default model's path.)
+- **`server.py`** — `_stream_openrouter` is now the SHARED OpenAI-compatible streamer picking url/key/label
+  from `spec["provider"]` (one hardened retry + in-stream-error-frame path for both, no copied block);
+  CHAT_MODELS deepseek → `provider:"fireworks"`, max_out 131072; `THINKING_CAPS` mech `"fireworks"` →
+  `_apply_thinking` forwards the user's level VERBATIM as the string (OFF→'none'), and pops OpenRouter's
+  object form. **In chat the USER's pick wins; outside chat it's pinned MAX** — exactly the split asked for.
+
+**A COMPILE-CLEAN RUNTIME BUG I ALMOST SHIPPED:** the two read-path env pins reference module scope, but
+`llm_core` is imported **lazily inside a function** — `env[_k] = llm_core.DEEPSEEK_MODEL` compiles fine and
+**NameErrors at runtime**. Caught with an AST scope check, not by `py_compile`. Fixed via a module-level
+`FIREWORKS_DEEPSEEK_MODEL` in server.py reading the SAME env var + default as llm_core (one override moves
+both). **`python3 -m py_compile` proves syntax, NOT that a name is in scope.** Two smaller self-inflicted
+traps: `_inv_env[_k] = …` CONTAINS the substring `env[_k] = …` (naive `str.replace` fought itself → use
+line-anchored edits), and my own assert flagged the word `llm_core.DEEPSEEK_MODEL` inside a COMMENT I'd just
+written (assert on CODE refs, not substrings).
+
+**VERIFIED LIVE E2E** (real endpoint, minted session): trivial turn ✓ · **native tool call → 200 stripe
+charges** (matches ground truth, 3/3) · **effort ladder monotonic through chat: OFF 0 · low 585 · high 644 ·
+max 690** reasoning chars · assignee/priority fields ✓ · general knowledge ✓ · **0 tool-syntax leaks across
+all 3 models** · both nemotron fallbacks still answer on OpenRouter, unchanged · **full investigation** →
+correct root cause (v2.2.1v `PromoValidationError`, 92%→61%), 97 stages, read path on Fireworks with the
+Mistral jury intact. **Warm tool turn 2.1–4.9s** — FASTER than the 10.5s OpenRouter deepseek tool call in
+§0am. (A 63.7s outlier was the cold kg_worker boot, §0an — not the provider.) Frontend: deepseek advertises
+its real 5-rung ladder via `/api/chat/models`; `FALLBACK_THINKING` drops `minimal` so a meta-miss can't offer
+a level that 400s. Knobs: `FIREWORKS_API_KEY` (.env) · `FIREWORKS_API_URL` · `FIREWORKS_DEEPSEEK_MODEL` ·
+`LLMCORE_FIREWORKS_EFFORT` (non-chat pin, default max) · `CHAT_FIREWORKS_DEFAULT_EFFORT` ·
+`READ_WEB_FIREWORKS_AGENT_EFFORT` · `CHAT_DEEPSEEK_MAX`. **SURFACED, NOT FIXED** (pre-existing, out of scope):
+`webtool/agent.py::_run_single` hardcodes `stream_turn_nvidia` for every non-gemini provider — dead in this
+config (`use_worker()` is True → `_run_two_tier` → the patched `_synth_stream`), and it was equally broken for
+OpenRouter before. SUPERSEDES the deepseek half of [[project_llm_core_chain]] and §0av's deepseek measurements.
+
+## 0ax. FIREWORKS CHAT LATENCY — the prompt cache was DEAD + memory recall blocked every turn (2026-07-15)
+
+User after the §0aw swap: "hi … why is this taking so long, also it is not just limited to hi, [it's] all other
+queries. i need u to hit api endpoint asap. fix in ai chat nothing else." **Live median 'hi' 3.42s → 1.51s
+(2.3×), min 0.98s.** Found by a 28-agent adversarial audit + my own interleaved A/Bs. Everything below is
+MEASURED; four plausible "fixes" were tested and REJECTED.
+
+**FIRST: it was NOT our pre-stream code** (the §0al failure mode). `start` fires at **0.03-0.2s** and the
+outbound POST follows immediately. Two REAL costs, both confirmed:
+
+- **① THE PROMPT CACHE WAS DEAD — the single biggest win.** `cached_tokens` was **0 / 13,974 on EVERY turn**,
+  forever (OpenRouter's deepseek cached automatically at 99%, §0am — so this REGRESSED silently in the swap).
+  Fireworks serverless caches **per account** but **round-robins replicas**, so with no affinity hint each
+  turn lands on a replica that has never seen our ~14k-token prefix (27,781-char system prompt + 27,667 chars
+  of 37 tool schemas) and re-prefills it. **Probed all three documented affinity mechanisms — they are NOT
+  equivalent:** `prompt_cache_key` (the API reference's self-described *"preferred field"*) → cached only
+  **8,467** and intermittently **dropped to 0**; the `x-session-affinity` header → same 8,467, also dropped to
+  0; **the `user` field → 13,973/13,974 (99.99%), stable on every call.** So we send `user`.
+  **INTERLEAVED A/B, n=10, first-token:** with `1.18s` median / 0.50 p25 / 1.70 mean · without `3.51s` /
+  1.26 / 6.36 — **+2.33s, won 8/10 pairs.** A CONSTANT key (`FIREWORKS_CACHE_KEY`='atmos-chat') is
+  deliberate: the cached prefix is our SHARED system prompt so one key = max reuse, it sends NO real user id
+  to the provider, and Fireworks isolates caches per ACCOUNT so a shared key cannot leak across tenants.
+  Wired in `webtool/providers.stream_turn_fireworks` + `server._stream_openrouter` (setdefault → an explicit
+  spec value still wins). **NOTE: `cached_tokens` in the JSON body DID populate for us — but Fireworks also
+  returns `fireworks-cached-prompt-tokens`/`fireworks-prompt-tokens` HEADERS; check those before concluding
+  caching is off** (an any-llm bug report claims the body field is unreliable).
+- **② `memory.recall_context` BLOCKED every turn before the POST** (`_build_agent_msgs` → server.py:12291).
+  Pre-existing, not from the swap, but it is the "all other queries" half:
+  - **The SAME query string was embedded TWICE** — `facts.py:321` and `episodic.py:68` each ran their own
+    EmbeddingGemma forward pass on identical text (a 3rd in grounding on case-file threads). Fixed with a
+    bounded LRU memo in `memory/embed.py` keyed on the EXACT text (**not** semantic — a different string always
+    recomputes); the vector is returned **read-only** (`flags.writeable=False`) since callers now share one
+    array. VERIFIED: 3 identical `embed()` → **1** forward pass; a different string → a real pass.
+  - **`_all_facts()` re-fetched EVERY fact row + its 768-d embedding and `json.loads`'d each one, per turn**,
+    growing linearly forever. Now a per-partition cache of pre-stacked float32 vectors + **ONE matmul**
+    (`mat @ qv`) instead of a Python loop. **KEY = (resolved target DB, user id)** — the same resolution
+    `store.arcade` uses; keying on the workspace DB is load-bearing (memory isolation §0x/I028 IS that
+    partition). Invalidated from the ONLY three writers (`_insert`/`_update`/`_delete`).
+    **MEASURED on the real 762-fact partition: recall_facts 1315ms → 283ms (~1031ms/turn saved), identical
+    recall (same 6 facts); the scan alone 1565ms → 0.081ms.** Also reordered to **fetch-before-embed** so a
+    partition with no usable facts (a fresh workspace — the common case) never pays for the forward pass.
+  - **`_build_agent_msgs` re-ran on EVERY fallback attempt** (it sat inside the `_fb_order` loop) — re-paying
+    the whole embed+scan to produce byte-identical messages, exactly when the turn was already failing. Now
+    built once per turn (`_a_msgs`, reset per turn above the loop).
+
+**TESTED AND REJECTED — measure the recommendation, not just the code (§0am's lesson, four more times):**
+- **Connection pooling / TLS reuse**: the isolated handshake to api.fireworks.ai is only **35ms** (TCP 16 +
+  TLS 19), and a pooled client measured **SLOWER** than a fresh one (527ms vs 398ms median) — provider TTFT
+  variance swamps it. The audit's #1 and #2 findings were both this. **Do not "fix" it.**
+- **`max_tokens` 131072 vs 65536**: a sequential test suggested 131072 was 2.6× worse at the min — **pure
+  noise**. INTERLEAVED A/B: 131072 median **1.24s** vs 65536 **2.12s**, 65536 won only 3/10 pairs. No effect.
+  **Sequential blocks confound with server-load drift; interleave or don't bother.**
+- **flash vs pro** (flash is NOT in the account's `/models` list — a real suspicion): identical, 4/8 pairs.
+- **Tool schemas + the 27k prompt rebuilt every turn**: `registry.nvidia_tools()` = **4.4µs**. The audit
+  explicitly cleared it — caching would save ~5µs and add invalidation risk. Consistent with §0am (5 tools
+  2.38s vs 35 tools 2.27s). Prefill DOES cost ~0.5s on Fireworks (0.29s bare vs 0.81s at 13.8k, effort=none)
+  — but that is what ① fixes, not schema trimming.
+- Reasoning burn is real but small: `effort=high` vs `none` = **1.48s vs 0.81s** median (n=6) on 'hi'. Left
+  alone — the user's picker owns it (§0av/§0aw). NOTE `effort=none` once took 3.38s with ZERO reasoning: proof
+  the swing is provider TTFT, not thinking.
+
+**⚠️ THE DOMINANT REMAINING FACTOR IS THE MACHINE, NOT THE CODE.** `uptime` during this work: **load average
+57.40 on 10 cores** (a Virtualization.framework VM at 144% CPU, next-server 72%, WhatsApp 66%, Chrome 59%,
+WindowServer 48%). The embedder is on **mps:0** and one forward pass is a healthy **97ms median / 78ms min** —
+but it spiked to **1082ms max**, and a single `recall_context` was once seen at **14.7s**. Absolute wall-clock
+here is unreliable (same config measured 15.2s then 2.8s, §0aq); the load-INDEPENDENT numbers (forward-pass
+COUNTS, cache-hit token counts, cold-vs-warm on the same box, interleaved pairs) are the trustworthy ones.
+Fireworks serverless TTFT is itself 0.3-5.0s with **no published SLA** ("no cold starts" is the only claim);
+`service_tier:"priority"` (~1.5× price) is the one documented lever and was NOT enabled.
+
+**VERIFIED AFTER:** live 'hi' min **0.98s** / p25 1.24 / median **1.51s** (was min 1.20 / median 3.42) ·
+grounded tool turn → **200 stripe charges** 3/3 with `kg_count` called · assignee/priority ✓ · general
+knowledge ✓ · **0 tool-syntax leaks on all 3 models** · identity still answers from the VERIFIED ACCOUNT
+(§0ap intact) · memory recall byte-identical to the uncached path. Knobs: `FIREWORKS_CACHE_KEY` ('' disables)
+· `MEMORY_EMBED_CACHE` (512) · `MEMORY_FACTS_CACHE` (1). **NOT DONE (would help but out of the "ai chat only"
+scope): `brain/llm_core.py` product/read-path calls send no cache key either — the same 99.99%/2.3× win is
+sitting there for every non-chat AI call.**
+
 ## 0am. AI CHAT — LATENCY BENCHMARKED TO GROUND: what's real, what's folklore (2026-07-15)
 
 Follow-up to §0al ("fast like Claude Code, best in league, test nemotron 3 super + ultra"). A web-research pass
@@ -2646,6 +2864,126 @@ all 4 callers reading a body; 2 sequential → 2 (not stale); 3 concurrent POSTs
   WindowServer 84% · WhatsApp 51% · Chrome 22%). Endpoint timings under that are erratic and
   self-contradictory (16 parallel measuring slower than 32) — see the §0as warning. **No amount of backend
   work fixes a 2.2x-oversubscribed CPU; measure on a quiet machine before tuning further.**
+
+## 0au. EMBEDDER "Cannot copy out of meta tensor" — a CONCURRENT MODEL-LOAD race (2026-07-15)
+
+Live in the user's server log: `[memory] embedder load failed … Cannot copy out of meta tensor` +
+`[webtool.rerank] reranker unavailable (NotImplementedError: Cannot copy out of meta tensor)` → chat memory
+recall silently returned [] and web rerank fell back to RRF. **Both fail SOFT, so nothing looked broken** —
+the same silent-failure class as §0ao.
+
+**THE ASK WAS "use something simple/fast/accurate instead" — DELIBERATELY NOT DONE, and this is the important
+part: SWAPPING THE EMBEDDING MODEL IS NOT A SWAP.** The whole corpus is EmbeddingGemma 768-d —
+`signal_clean.embedding`, `kg_nodes.embedding`, topic centroids, `memory.facts` vectors, the §0k/§0l caches.
+A different model produces a DIFFERENT vector space: cosine between old and new vectors is meaningless, so
+every semantic path (dedup §1.4, ER blocking, topics §4/§6, jury scoring, memory recall, code search) would
+silently return garbage until the ENTIRE corpus was re-embedded. The model was never the problem anyway — it
+loads perfectly in a fresh process (verified: MPS, dim 768). **Fixed the loader instead.**
+
+**ROOT CAUSE (proven, not guessed):** `transformers` loads with `low_cpu_mem_usage`, which builds the module
+inside accelerate's `init_empty_weights()`. **That context sets the meta device GLOBALLY, not per-thread.**
+Demonstrated directly: build an `nn.Linear` in thread B while thread A sits inside `init_empty_weights()` →
+B's weights land on **`meta`**. Its `load_state_dict` then silently no-ops (that is the
+`UserWarning: for linear.weight: copying from a non-meta parameter … which is a no-op` immediately above the
+error in the log) and the later `.to(mps)` raises "Cannot copy out of meta tensor".
+**Why it bit here:** the loaders had SEPARATE locks — `brain/embedder.py::_lock` (EmbeddingGemma, also used by
+`memory/embed.py`) and `webtool/rerank.py::_lock` (the CrossEncoder) — so they excluded nothing. The server
+warms both at startup (their log lines land in the SAME second: `No modules.json found for
+cross-encoder/ms-marco-MiniLM-L-6-v2` then `Loading SentenceTransformer … embeddinggemma-300m`), whichever
+lost the race got meta tensors. **That is why it was INTERMITTENT and why a fresh-process test never reproduced
+it** — a 2-thread repro missed the window; the mechanism had to be proven directly.
+
+**FIX (2 lines of real change):** ONE process-wide `MODEL_LOAD_LOCK` (`threading.RLock`, exported from
+`brain/embedder.py`; `_lock` kept as a back-compat alias) that EVERY torch model load holds —
+`webtool/rerank.py` now imports it instead of making its own (lazy + fail-soft import so webtool never
+hard-depends on brain at import time). Serialized loads ⇒ the meta context can never span another loader.
+RLock so a nested load can't self-deadlock.
+
+**VERIFIED:** the leak proof (separate locks → other loader lands on `meta`; shared lock → `cpu`) · all 3
+consumers (brain embedder / webtool reranker / memory) loading CONCURRENTLY all succeed → dim 768, norm 1.000,
+memory ready, reranker up · live server restart: **0** occurrences of each of the three log errors (was every
+boot) · semantics correct — `checkout↔checkout 0.793` vs `checkout↔payroll 0.421`, matching the §6 bands.
+**RULE: any NEW torch model added to this process must load under `brain.embedder.MODEL_LOAD_LOCK`.**
+
+## 0av. REASONING LEVELS — the real OpenRouter ladder, and the picker was DEAD (2026-07-15)
+
+User: "deepseek v4 flash has a lot of reasoning levels, check nemotron too, add them to the UI dropdown so we
+can set efforts to the ACTUAL ones from the API."
+
+**THE API CANNOT ANSWER THIS — every value below was PROBED.** `reasoning_config` is **null** for all three
+models on BOTH `/api/v1/models` and `/models/{a}/{s}/endpoints`, and `supported_parameters` only names the
+params generically (`reasoning` / `reasoning_effort` / `include_reasoning`). (This is also why the §0am
+research brief's claimed `supported_efforts: ["xhigh","high"]` was unverifiable — do not trust it.)
+**Measured truth:** all six efforts — `minimal · low · medium · high · xhigh · max` — AND `{"enabled": false}`
+are ACCEPTED by deepseek-v4-flash, nemotron-3-ultra and nemotron-3-super. **`effort` and `max_tokens` are
+MUTUALLY EXCLUSIVE**: sending both → `"Only one of reasoning.effort and reasoning.max_tokens"`.
+
+**THREE BUGS, all of which made the control decorative:**
+1. **`THINKING_CAPS` listed only `["low","medium","high"]`** → `_apply_thinking` gates on `eff in cap["levels"]`,
+   so the UI's existing `max` was silently dropped to the model default. Now `_OPENROUTER_EFFORTS` (all 6).
+2. **The agent lane ignored the user entirely**: `_apply_thinking(req.model, spec, True, _agentic_effort)` —
+   a literal `True` and the lane default, never `req.thinking` / `req.effort`. Under ALWAYS-AGENTIC that is
+   EVERY turn. Now the lane value is only the FALLBACK when the control is untouched (None).
+3. **`webtool/providers.stream_turn_openrouter` overwrote it anyway**: the `_tools_on` branch set
+   `body["reasoning"] = {"max_tokens": 2500}` unconditionally, discarding `spec["extra"]["reasoning"]`. Now the
+   caller's explicit choice is forwarded and the cap applies ONLY when none was expressed (they can't be
+   merged — the API rejects it). The frontend even admitted it: `chatModels.js` said *"UI only for now — not
+   wired"*.
+Net effect of (2)+(3): **thinking OFF was unreachable**, and OFF is the ONE reasoning control that verifiably
+works on these models.
+
+**⚠️ HONEST, MEASURED CAVEAT (n=5, fixed seeds, reasoning-heavy prompt) — the rungs barely do anything:**
+deepseek `minimal` median **317** (261-470) · `high` **439** (338-773) · `max` **374** (348-489) — overlapping
+ranges, not even monotonic. nemotron-ultra: `minimal` **210** · `high` **226** · `max` **207** — flat. So the
+ladder is exposed because the API genuinely accepts it and we now forward it verbatim — NOT because adjacent
+rungs are distinguishable. Do not sell a felt difference between `high` and `max` on these models.
+
+**VERIFIED E2E on the live endpoint** (`thinking`/`effort` → reasoning events): **OFF → 0 events** (was
+impossible), minimal → 14, high → 15, max → 34; answer correct in every case. `/api/chat/models` now
+advertises `can_off=True` + the 6 `levels` to the UI; `frontend/lib/chatModels.js` `EFFORT_LEVELS` matches
+`server.py::_OPENROUTER_EFFORTS` — **keep those two in sync** (an id absent from `THINKING_CAPS[model].levels`
+is silently ignored by `_apply_thinking`). Default turns unchanged across all 3 models.
+
+**FOLLOW-UP — a 7th level, the max_tokens myth, and the picker REDESIGN (same day).**
+- **`effort: "none"` → 0 reasoning tokens on ALL 3** (the rung I hadn't probed). It is exactly the toggle's
+  OFF state, so it is deliberately NOT listed as a level — the switch owns it; two controls for one outcome
+  is the confusion this redesign removes.
+- **The "DeepSeek uses reasoning.max_tokens rather than effort" claim is ALSO false in practice.** Probed:
+  `max_tokens=64` → [328, **64**, 274] · `150` → [389, 404, **691**] · `400` → [400, 400, 344] · `1200` →
+  [764, 631, 653]. It is a soft hint that is routinely EXCEEDED (150 → 691), not a cap. **So on these models
+  NEITHER `effort` NOR `max_tokens` reliably controls reasoning — only OFF does (exactly 0).** Don't rebuild
+  the effort UI as a max_tokens mapper; it would be equally fictional.
+- **PICKER REDESIGN (`ChatView.js` + `app/styles/views.css`)** — GPT-style, flat and honest. WAS: the ON/OFF
+  switch was buried INSIDE a "Thinking effort" flyout (two clicks to reach the only control that works), the
+  level list rendered even while thinking was OFF, and picking a level silently implied ON. NOW: one
+  `Thinking` section — the **switch is first** with a live On/Off + one-line explanation; the **effort
+  segmented control only exists when thinking is ON** (off means off, nothing dangling); all rungs visible at
+  once instead of a nested list; the note states plainly that the levels barely differ and OFF is the change
+  you feel. Still 100% driven by the server's `caps` (`can_off` / `levels` / `default_level`), so a model that
+  can't be turned off renders "Always on" and one with no levels renders no segmented control. Dead
+  `.cw-mdl-effort` CSS removed. Frontend compiles clean.
+
+**FOLLOW-UP 2 — "only 3 options and I CAN'T TURN THINKING OFF" — the FRONTEND root cause.** Two things, and
+the second is the real one:
+1. **"only 3"** = the pre-fix build. `THINKING_CAPS` used to list `low/medium/high`, and
+   `levelOpts = EFFORT_LEVELS.filter(e => caps.levels.includes(e.id))` filtered the UI's `max` straight out →
+   3 rungs. Fixed above (6) — but it needs a page reload to pick up the new meta.
+2. **"can't turn thinking off" = a SILENT FALLBACK THAT REMOVED THE CONTROLS.** `ChatView`'s default when the
+   server meta is missing was a capability-less stub — `{can_off:false, levels:[], always_on:true}` — i.e. NO
+   toggle, NO effort, and the UI telling the user the model "always reasons". And the meta is trivially
+   missable: `ChatWorkspace` fetched it **ONCE on mount with no retry**
+   (`fetchModelMeta().then(d => d && setModelMeta(d))`) while `fetchModelMeta` swallows EVERY failure into
+   `null` (`if (!r.ok) return null` + `catch { return null }`). In dev that miss is near-guaranteed —
+   `server.py` runs `reload=True` watching the whole repo, so any save bounces the backend and kills the
+   in-flight request (§0d) — and **`/api/chat/models` is behind the auth gate (401 without the cookie)**, so a
+   mount that races session resolution fails too. One miss ⇒ picker permanently capability-less.
+   **FIX (root):** (a) `chatModels.js` exports **`FALLBACK_THINKING`** — the REAL shape (can_off + all 6
+   levels, matching the probed server truth) — and `ChatView` degrades to THAT instead of to nothing; the
+   server's answer still wins whenever it arrives. (b) the meta fetch now **retries** with backoff (5 tries,
+   0.5s→2.5s) so it self-heals after a reload/401 race.
+   **Verified** by replicating ChatView's exact caps resolution: meta missing → BEFORE `{toggle: none
+   (Always on), efforts: 0}` · AFTER `{toggle: SHOWN, efforts: 6}`; server meta present → server wins; an
+   unknown model id → still fully usable.
 
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.

@@ -304,20 +304,44 @@ input,select,textarea{font-family:inherit;}
 .avatar{position:relative; width:24px; height:24px; border-radius:50%; flex:none; display:inline-flex; align-items:center; justify-content:center; font-family:var(--mono); font-size:var(--t-micro); font-weight:500; color:#fff; letter-spacing:.02em; border:1.5px solid var(--over); background:var(--text-3); overflow:hidden;}
 .avatar__img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:2; background:inherit;}
 .avatar__ini{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; z-index:1;}
-.brandlogo{position:relative; display:inline-flex; align-items:center; justify-content:center; border-radius:5px; overflow:hidden; background:var(--fill); flex:none;}
-.brandlogo img{position:absolute; inset:0; width:100%; height:100%; object-fit:contain; padding:1px;}
+/* ------------------------------------------------------- brand logos -------
+   BACKGROUNDLESS by default: no tile, plate or disc behind a mark, in either
+   theme. This replaced a light-tile-in-dark-mode hack that existed only because
+   the mono marks (github/notion/linear/sentry/zendesk…) are near-black and
+   vanished on a dark fill. They are now currentColor and are coloured per theme
+   below, so they stay legible with nothing behind them.
+   Where a brand's OWN mark is a filled shape (datadog's purple square,
+   intercom's rounded square, linear's circle, notion's box) that shape is the
+   logo and is preserved — it is not a background we added.
+   Source of truth for every slug/colour: lib/integrationLogos.js. */
+.brandlogo{position:relative; display:inline-flex; align-items:center; justify-content:center; background:none; flex:none;}
+.brandlogo svg{display:block; flex:none;}
 .brandlogo__f{font-family:var(--mono); font-size:10px; font-weight:600; color:var(--text-2);}
-/* Brand logos (github/notion/linear etc.) are dark monochrome and vanish on the dark fill in dark mode — give them a light tile, as brand logos are meant to be shown. */
-[data-theme="dark"] .brandlogo{ background:#f3f0ea; }
-[data-theme="dark"] .brandlogo__f{ color:#57534e; }
-/* --bare: a background-LESS brand mark (no tile) — used in the Data filter rail. Full-colour logos
-   read fine; keeps the rail clean without dots/tiles. */
-.brandlogo--bare{ background:transparent; overflow:visible; }
-.brandlogo--bare img{ padding:0; }
-/* dark mode: monochrome brand logos (github/notion/linear/sentry…) are near-black and vanish on the
-   dark rail when bare — give them the same light chip the tiled .brandlogo uses so they stay visible. */
-[data-theme="dark"] .brandlogo--bare{ background:#f3f0ea; overflow:hidden; border-radius:5px; }
-[data-theme="dark"] .brandlogo--bare img{ padding:1px; }
+/* Neutral chip ONLY for a non-integration source (unknown tool / scraped site) —
+   never a guessed brand mark. */
+.brandlogo--init{border-radius:5px; background:var(--fill);}
+/* --bare is now the default rendering; kept so existing call sites keep working. */
+.brandlogo--bare{ background:none; }
+
+/* mono marks — official geometry, brand colour on light, brand-light on dark */
+.brandlogo[data-brand="amplitude"]{ color:#10069f; }
+.brandlogo[data-brand="github"]{ color:#161614; }
+.brandlogo[data-brand="intercom"]{ color:#1f8ded; }
+.brandlogo[data-brand="linear"]{ color:#222326; }
+.brandlogo[data-brand="mixpanel"]{ color:#7856ff; }
+.brandlogo[data-brand="notion"]{ color:#111110; }
+.brandlogo[data-brand="sentry"]{ color:#362d59; }
+.brandlogo[data-brand="stripe"]{ color:#635bff; }
+.brandlogo[data-brand="zendesk"]{ color:#03363d; }
+[data-theme="dark"] .brandlogo[data-brand="amplitude"]{ color:#8f86ff; }
+[data-theme="dark"] .brandlogo[data-brand="github"]{ color:#ffffff; }
+[data-theme="dark"] .brandlogo[data-brand="intercom"]{ color:#6cb6f2; }
+[data-theme="dark"] .brandlogo[data-brand="linear"]{ color:#ffffff; }
+[data-theme="dark"] .brandlogo[data-brand="mixpanel"]{ color:#ab97ff; }
+[data-theme="dark"] .brandlogo[data-brand="notion"]{ color:#ffffff; }
+[data-theme="dark"] .brandlogo[data-brand="sentry"]{ color:#b3a4e8; }
+[data-theme="dark"] .brandlogo[data-brand="stripe"]{ color:#a5a0ff; }
+[data-theme="dark"] .brandlogo[data-brand="zendesk"]{ color:#7ed4c0; }
 .filebadge{display:inline-flex; align-items:center; justify-content:center; border-radius:0; flex:none;}
 .filebadge span{font-family:var(--mono); font-size:8.5px; font-weight:600; color:#fff; letter-spacing:.02em;}
 .avatar--sm{width:20px; height:20px; font-size:8.5px;}
@@ -395,6 +419,7 @@ input,select,textarea{font-family:inherit;}
 .menu__item > svg{width:14px; height:14px; color:var(--text-3);}
 .menu__item--danger{color:var(--danger);} .menu__item--danger > svg{color:var(--danger);}
 .menu__sep{height:1px; background:var(--hairline); margin:5px 0;}
+.menu__empty{padding:9px; font-size:var(--t-sm); color:var(--text-3); text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
 .menu--search{ padding:0; min-width:236px; }
 .menu__search{ display:flex; align-items:center; gap:7px; padding:9px 11px; border-bottom:1px solid var(--hairline); color:var(--text-3); }
 .menu__sinput{ border:0; background:transparent; outline:none; font-size:var(--t-sm); color:var(--text); width:100%; font-family:var(--font); letter-spacing:-.011em; }

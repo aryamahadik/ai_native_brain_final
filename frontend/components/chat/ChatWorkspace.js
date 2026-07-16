@@ -98,8 +98,24 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
   const [feedback, setFeedback] = useState({});       // msgId → 'up' | 'down' (UI-only thumbs for now)
   const handleFeedback = useCallback((mid, v) => setFeedback((f) => ({ ...f, [mid]: v })), []);
 
-  // model context lengths (for the picker + meter denominator), once
-  useEffect(() => { fetchModelMeta().then((d) => d && setModelMeta(d)); }, []);
+  // Model meta (context lengths + the per-model THINKING capability that drives the picker's toggle and
+  // effort levels). RETRIED: this used to be a single `fetchModelMeta().then(d => d && setModelMeta(d))`
+  // — one shot, and `fetchModelMeta` swallows every failure into null — so a single miss left the picker
+  // permanently capability-less (no thinking toggle, no effort levels). That miss is not hypothetical in
+  // dev: server.py runs with reload=True watching the whole repo, so ANY save bounces the backend and the
+  // in-flight request dies (the §0d reload race). A few backed-off retries make the picker self-heal;
+  // FALLBACK_THINKING keeps it fully usable in the meantime.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      for (let i = 0; i < 5 && !cancelled; i++) {
+        const d = await fetchModelMeta();
+        if (d) { if (!cancelled) setModelMeta(d); return; }
+        await new Promise((r) => setTimeout(r, 500 * (i + 1)));   // 0.5s → 2.5s, then give up (fallback covers it)
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   // Restore the user's last model + thinking choice on mount (so leaving Chat for another section and
   // coming back — which REMOUNTS this component — keeps the selection; it must NOT reset to GPT-OSS).

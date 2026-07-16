@@ -13,8 +13,10 @@ the shared space, stored in `memory_facts`, and recalled per turn by cosine with
 aging tiebreak. Best-effort + background — never blocks the turn.
 """
 
+import os
 import re
 import json
+import threading
 import uuid
 from datetime import datetime, timezone
 
@@ -22,7 +24,8 @@ import numpy as np
 
 from . import embed, llm
 from .store import (arcade, ensure_schema, now, USER_ID, active_user_id, RECALL_K, RECALL_FLOOR,
-                    DEDUP, SAME_SUBJECT, MAX_FACTS_PER_TURN, FACT_HALFLIFE_DAYS)
+                    DEDUP, SAME_SUBJECT, MAX_FACTS_PER_TURN, FACT_HALFLIFE_DAYS,
+                    ARCADE_DB, _active_db)
 
 _EXTRACT_SYS = (
     "You distill DURABLE, PERSONAL memory facts about THE USER from one chat turn — things worth "
@@ -160,6 +163,60 @@ def _all_facts(db=None, user_id=None):
                   {"u": _uid(user_id)}, db=db)
 
 
+# ── parsed-vector cache (the chat hot path re-read + re-parsed EVERY fact row per turn) ────
+# `recall_facts` runs on the request thread BEFORE the model API is called, and it used to
+# re-fetch every row (id, text, 768-d embedding JSON, updated_at) and `json.loads` each vector
+# on EVERY chat turn — MEASURED at 174-205ms, growing linearly with the user's stored facts,
+# forever. The rows change only when THIS process writes one (_insert/_update/_delete), so they
+# are cached per partition and invalidated from the write path.
+# KEY = (resolved target DB, user id) — the SAME resolution `store.arcade` uses. Keying on the
+# workspace DB is load-bearing: the whole per-workspace/per-member isolation of memory (§0x,
+# I028/I038) is the partition, so a cache shared across DBs would leak facts between workspaces.
+# Vectors are stacked into ONE float32 matrix so scoring is a single numpy matmul instead of a
+# Python loop of json.loads + dot.
+_FACTS_CACHE_ON = os.environ.get("MEMORY_FACTS_CACHE", "1") != "0"
+_facts_cache = {}
+_facts_lock = threading.Lock()
+
+
+def _partition(db=None, user_id=None):
+    """The cache key: the DB `store.arcade` will actually hit, plus the user partition."""
+    return (db or _active_db() or ARCADE_DB, _uid(user_id))
+
+
+def _invalidate(db=None, user_id=None):
+    """Drop this partition's cached vectors — called from every write in this module."""
+    with _facts_lock:
+        _facts_cache.pop(_partition(db, user_id), None)
+
+
+def _facts_matrix(db=None, user_id=None):
+    """(texts, updated_ats, matrix[n,dim]) for this partition — parsed once, then cached.
+    Rows with an empty/corrupt vector or empty text are dropped at build time, so the hot path
+    never re-checks them."""
+    key = _partition(db, user_id)
+    if _FACTS_CACHE_ON:
+        with _facts_lock:
+            hit = _facts_cache.get(key)
+        if hit is not None:
+            return hit
+    texts, ups, vecs = [], [], []
+    for r in _all_facts(db=db, user_id=user_id):
+        v = _vec(r)
+        t = (r.get("text") or "").strip()
+        if not v.size or not t:
+            continue
+        texts.append(t)
+        ups.append(r.get("updated_at") or "")
+        vecs.append(v)
+    mat = np.vstack(vecs).astype("float32") if vecs else np.zeros((0, 0), dtype="float32")
+    built = (texts, ups, mat)
+    if _FACTS_CACHE_ON:
+        with _facts_lock:
+            _facts_cache[key] = built
+    return built
+
+
 def _vec(row):
     try:
         return np.asarray(json.loads(row.get("embedding") or "[]"), dtype="float32")
@@ -176,6 +233,7 @@ def _insert(thread_id, text, vec, db=None, user_id=None):
            "embedding=:e, created_at=:c, updated_at=:c",
            {"id": str(uuid.uuid4()), "u": _uid(user_id), "t": thread_id or "", "x": text,
             "e": _emb_json(vec), "c": now()}, kind="command", db=db)
+    _invalidate(db=db, user_id=user_id)
 
 
 def _update(fid, text, vec, db=None, user_id=None):
@@ -183,11 +241,13 @@ def _update(fid, text, vec, db=None, user_id=None):
     arcade("UPDATE memory_facts SET text=:x, embedding=:e, updated_at=:c WHERE id=:id AND user_id=:u",
            {"id": fid, "x": text, "e": _emb_json(vec), "c": now(), "u": _uid(user_id)},
            kind="command", db=db)
+    _invalidate(db=db, user_id=user_id)
 
 
 def _delete(fid, db=None, user_id=None):
     arcade("DELETE FROM memory_facts WHERE id=:id AND user_id=:u",
            {"id": fid, "u": _uid(user_id)}, kind="command", db=db)
+    _invalidate(db=db, user_id=user_id)
 
 
 # ── reconcile (ADD / UPDATE / DELETE / NOOP) ─────────────────────────────────
@@ -318,21 +378,26 @@ def recall_facts(query, k=None, floor=None, db=None, user_id=None):
     k = k or RECALL_K
     floor = RECALL_FLOOR if floor is None else floor
     try:
+        # FETCH BEFORE EMBED — deliberate. The embed is a full EmbeddingGemma forward pass on the
+        # request thread, so a partition with no usable facts (a fresh workspace, the common case)
+        # must not pay for it. The rows are cached, so this is a dict hit after the first turn.
+        texts, ups, mat = _facts_matrix(db=db, user_id=user_id)
+        if not texts:
+            return []
         qv = embed.embed(query)
-        rows = _all_facts(db=db, user_id=user_id)
     except Exception as e:
         print("[memory] recall failed:", e)
         return []
+    # ONE matmul over the stacked, L2-normalized vectors == the cosine of every fact at once
+    # (was a Python loop doing json.loads + dot per row, every turn).
+    sims = mat @ np.asarray(qv, dtype="float32")
     scored = []
-    for r in rows:
-        ev = _vec(r)
-        if not ev.size or not (r.get("text") or "").strip():
+    for i, s in enumerate(sims):
+        if s < floor:
             continue
-        txt = r["text"].strip()
+        txt = texts[i]
         if _is_identity_text(txt):
             continue  # never recall an identity-asserting fact (self-heals a stale/residual identity row)
-        s = embed.cosine(qv, ev)
-        if s >= floor:
-            scored.append((s * _recency(r.get("updated_at") or ""), txt))
+        scored.append((float(s) * _recency(ups[i]), txt))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [t for _, t in scored[:k]]

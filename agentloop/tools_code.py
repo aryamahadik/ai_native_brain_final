@@ -62,21 +62,31 @@ _GITHUB_REPO_RX = re.compile(r"^https://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/
 _ACTIVE_REPOS = {}  # scope_key -> {root, expires_at, owner, url}; never a plain shared path
 _thread_id_fn = lambda: None
 _scope_fn = lambda: {}
+_workspace_codebase_fn = lambda: None   # server callback → the workspace's approved codebase (Settings → Codebase)
 _scope_override = contextvars.ContextVar("codebase_analysis_scope", default=None)
 _repo_lock = threading.RLock()
+_ensure_lock = threading.Lock()         # serializes the auto-load clone so a first code turn can't double-clone
 
 
-def bind(thread_id_fn, scope_fn=None):
+def bind(thread_id_fn, scope_fn=None, workspace_codebase_fn=None):
     """Inject request-local identity from the server.
 
     ``scope_fn`` returns only metadata (workspace_id, user_id, thread_id, allowed_urls); it never accepts
     a filesystem path.  This keeps agent prompt text from changing the codebase authority.
+
+    ``workspace_codebase_fn`` is a server-trusted callback returning the ACTIVE workspace's approved
+    codebase (the repo saved in Settings → Codebase) as ``{"url", "full_name"}`` or None. It is the
+    authority for chat auto-load — resolved on demand, so a non-code turn never pays for it. The model
+    cannot influence it (it comes from workspace config, not prompt text), so it is safe to clone without
+    the per-message allow-list that gates a user-pasted URL.
     """
-    global _thread_id_fn, _scope_fn
+    global _thread_id_fn, _scope_fn, _workspace_codebase_fn
     if callable(thread_id_fn):
         _thread_id_fn = thread_id_fn
     if callable(scope_fn):
         _scope_fn = scope_fn
+    if callable(workspace_codebase_fn):
+        _workspace_codebase_fn = workspace_codebase_fn
 
 
 def _tid():
@@ -170,14 +180,96 @@ def _active_record():
     return rec
 
 
+def _workspace_codebase():
+    """The active workspace's approved codebase (Settings → Codebase) as {url, full_name}, or None.
+    Pulled from the server callback ON DEMAND, so a normal chat turn never triggers the lookup."""
+    try:
+        rec = _workspace_codebase_fn()
+    except Exception:                                                   # noqa: BLE001
+        return None
+    if not isinstance(rec, dict):
+        return None
+    url = _canonical_repo_url(str(rec.get("url") or ""))
+    full = str(rec.get("full_name") or "").strip()
+    return {"url": url, "full_name": full} if url else None
+
+
+def _ensure_active_codebase():
+    """Auto-load the workspace's approved codebase (Settings → Codebase) into this scope's checkout when
+    nothing is active yet — so the chat's code tools work WITHOUT the user pasting a repository URL, the
+    same repo Act uses. No-op unless a workspace codebase is configured. Returns the checkout root or None.
+
+    The URL comes from workspace configuration via the trusted server callback, never from model/prompt
+    text, so it does NOT go through the per-message allow-list that gates a user-pasted clone. A private
+    repo is fetched with the connected GitHub token via the same authenticated-archive path Act uses."""
+    if not CLONE_ENABLED:
+        return None
+    wc = _workspace_codebase()
+    if not wc:
+        return None
+    clean = wc["url"]
+    key, dest = _scoped_dest(clean)
+    if not key or not dest:
+        return None
+    with _ensure_lock:
+        rec = _active_record()                      # double-checked: another thread may have just loaded it
+        if rec:
+            return rec.get("root")
+        if os.path.islink(dest):
+            _remove_checkout(dest)
+        if os.path.isdir(dest) and _set_active_checkout(key, dest, clean):   # reuse a fresh checkout in-scope
+            return dest
+        if os.path.exists(dest):
+            _remove_checkout(dest)
+        os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
+        # authority to load the workspace repo (incl. a private one via the connected token) — github_repo
+        # is set from trusted workspace config, so _github_archive_checkout's owner/repo match succeeds.
+        scope = {**_scope(), "github_repo": wc["full_name"]}
+        try:
+            if _github_archive_checkout(clean, dest, scope):
+                _set_active_checkout(key, dest, clean)
+                return dest
+        except Exception:                                              # noqa: BLE001 — fall through to a public clone
+            _remove_checkout(dest)
+        # public fallback: an unauthenticated shallow clone (a public repo saved in Settings)
+        clean_git = clean if clean.endswith(".git") else clean + ".git"
+        try:
+            out = subprocess.run(
+                ["git", "-c", "core.hooksPath=/dev/null", "clone", "--depth", "1", "--single-branch", clean_git, dest],
+                capture_output=True, text=True, timeout=CLONE_TIMEOUT, env=_git_env())
+        except Exception:                                              # noqa: BLE001
+            _remove_checkout(dest)
+            return None
+        if out.returncode != 0:
+            _remove_checkout(dest)
+            return None
+        _n, mb, _langs = _repo_meta(dest)
+        if mb > CLONE_MAX_MB:
+            _remove_checkout(dest)
+            return None
+        _set_active_checkout(key, dest, clean)
+        return dest
+
+
 def _active_root():
     rec = _active_record()
-    return rec.get("root") if rec else None
+    if rec:
+        return rec.get("root")
+    # Nothing cloned yet — auto-load the workspace's approved codebase (Settings → Codebase) if one is
+    # configured. This is what lets a chat code question "just work" after saving a repo in Settings.
+    return _ensure_active_codebase()
 
 
 def _codebase_required_message():
-    return ("No approved codebase is active. For chat analysis, include an https repository URL in your message; "
-            "for a technical Act task, choose the workspace's GitHub repository in Settings → Codebase. "
+    # If a workspace codebase IS configured, auto-load already tried and failed — say so, don't tell the
+    # user to paste a URL they shouldn't need. Only ask for a URL when no workspace repo is set.
+    if _workspace_codebase():
+        return ("Your workspace codebase is selected in Settings → Codebase, but it could not be loaded — "
+                "usually the GitHub connection expired or the repository is unavailable. Reconnect GitHub "
+                "(or re-select the repository) in Settings → Codebase, or paste an https repository URL here "
+                "to analyze that instead.")
+    return ("No codebase is connected. Choose your GitHub repository in Settings → Codebase (it is then used "
+            "automatically here), or include an https repository URL in your message to analyze that one. "
             "Atmosphor's own server source is never available to this tool.")
 
 

@@ -217,9 +217,22 @@ def stream_turn_openrouter(spec, messages, tools=None, tool_choice="auto", effor
     elif _tools_on:
         # AGENT-LOOP tool round — the model must PLAN which tool/file to hit. Disabling reasoning entirely
         # made nemotron fast but DUMB (it grabbed the frontend 'Investigation*' files instead of the backend
-        # pipeline). So CAP reasoning instead: enough budget to plan, without the 90s burn. 0 → fully off.
-        _rmax = config.OPENROUTER_AGENT_REASONING_MAX
-        body["reasoning"] = {"max_tokens": _rmax} if _rmax > 0 else {"enabled": False}
+        # pipeline). So CAP reasoning by default: enough budget to plan, without the 90s burn. 0 → fully off.
+        #
+        # BUT the CALLER'S EXPLICIT CHOICE WINS. `spec["extra"]["reasoning"]` is what the chat bar's
+        # thinking/effort picker resolves to (server `_apply_thinking`). This branch used to overwrite it
+        # unconditionally, so the user's setting NEVER reached the API — the picker was decorative on every
+        # tool turn, which under ALWAYS-AGENTIC is every turn. In particular "thinking OFF" was unreachable,
+        # and OFF is the one reasoning control that verifiably works on these models (→ 0 reasoning tokens).
+        # NOTE: `effort` and `max_tokens` are MUTUALLY EXCLUSIVE on OpenRouter — sending both is rejected
+        # ("Only one of reasoning.effort and reasoning.max_tokens"), so we forward one OR the other, never a
+        # merge. The `{"max_tokens": …}` cap therefore applies only when the caller expressed no preference.
+        _spec_reasoning = (spec.get("extra") or {}).get("reasoning")
+        if isinstance(_spec_reasoning, dict) and _spec_reasoning:
+            body["reasoning"] = _spec_reasoning
+        else:
+            _rmax = config.OPENROUTER_AGENT_REASONING_MAX
+            body["reasoning"] = {"max_tokens": _rmax} if _rmax > 0 else {"enabled": False}
     if _tools_on:
         body["tools"] = tools
         body["tool_choice"] = tool_choice
@@ -229,6 +242,56 @@ def stream_turn_openrouter(spec, messages, tools=None, tool_choice="auto", effor
     timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
     with httpx.Client(timeout=timeout) as c:
         stream, r = _open_with_backoff(c, "POST", config.OPENROUTER_CHAT_URL, headers=headers, json=body)
+        try:
+            yield from _parse_openai_stream(r)
+        finally:
+            stream.__exit__(None, None, None)
+
+
+# ── Fireworks (OpenAI-compatible) — the PRIMARY chat model (DeepSeek V4 Flash) ────────────────
+def stream_turn_fireworks(spec, messages, tools=None, tool_choice="auto", effort=None, light=False):
+    """Fireworks mirror of `stream_turn_openrouter` — same body, same backoff, same stream parser
+    (`_parse_openai_stream` already reads `delta.reasoning_content`, which is what Fireworks emits).
+
+    The ONE difference is the reasoning control, and it is not interchangeable: Fireworks takes a
+    TOP-LEVEL `reasoning_effort` STRING and hard-400s OpenRouter's `reasoning:{...}` object
+    ("Extra inputs are not permitted, field: 'reasoning'"). It has NO token-budget form — int/bool
+    are rejected at the gateway ("expected 'string'") — so the OpenRouter `{max_tokens: N}` cap
+    maps to the cheapest thinking RUNG (config.FIREWORKS_AGENT_EFFORT) instead.
+
+    Verified live (2026-07-15): native tool_calls ✓, streamed tool_calls ✓, `reasoning_effort:'none'`
+    → 0 reasoning ✓. Accepted enum: none|low|medium|high|xhigh|max — NO 'minimal' (400s)."""
+    extra = dict(spec.get("extra") or {})
+    # A caller's OpenRouter-shaped reasoning would 400 here — drop it and use the string form below.
+    extra.pop("reasoning", None)
+    extra.pop("provider", None)          # OpenRouter-only provider pin — not a Fireworks field
+    body = {
+        "model": spec["id"], "messages": messages,
+        "temperature": config.TEMPERATURE, "top_p": 1.0,
+        "max_tokens": min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT),
+        "stream": True, **extra,
+    }
+    _tools_on = bool(tools) and tool_choice != "none"
+    if light:
+        # WEB SYNTH (a writing task) — thinking OFF so the model WRITES immediately (same rationale
+        # as the OpenRouter branch; on Fireworks 'none' is a verified 0-reasoning switch).
+        body["reasoning_effort"] = "none"
+    elif _tools_on and "reasoning_effort" not in body:
+        # Tool round with NO explicit user choice → the cheap planning rung (the analogue of the
+        # OpenRouter budget cap). The chat picker's choice arrives via spec['extra'] and wins.
+        body["reasoning_effort"] = config.FIREWORKS_AGENT_EFFORT
+    if _tools_on:
+        body["tools"] = tools
+        body["tool_choice"] = tool_choice
+    # Prompt-cache affinity (see config.FIREWORKS_CACHE_KEY) — without it Fireworks re-prefills our
+    # ~14k-token prefix on EVERY turn. setdefault so an explicit spec value always wins.
+    if config.FIREWORKS_CACHE_KEY:
+        body.setdefault("user", config.FIREWORKS_CACHE_KEY)
+    headers = {"Authorization": f"Bearer {config.FIREWORKS_API_KEY}",
+               "Content-Type": "application/json", "Accept": "text/event-stream"}
+    timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
+    with httpx.Client(timeout=timeout) as c:
+        stream, r = _open_with_backoff(c, "POST", config.FIREWORKS_CHAT_URL, headers=headers, json=body)
         try:
             yield from _parse_openai_stream(r)
         finally:
@@ -456,6 +519,8 @@ def complete_text(spec, messages, effort=None):
         gen = stream_turn_mistral(spec, messages, tools=None, tool_choice="none")
     elif prov == "openrouter":
         gen = stream_turn_openrouter(spec, messages, tools=None, tool_choice="none")
+    elif prov == "fireworks":
+        gen = stream_turn_fireworks(spec, messages, tools=None, tool_choice="none")
     else:
         gen = stream_turn_nvidia(spec, messages, tools=None, tool_choice="none", effort=effort)
     for kind, data in gen:

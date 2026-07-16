@@ -598,6 +598,40 @@ app = FastAPI(title="Atmosphor backend")
 
 @app.on_event("startup")
 def _start_meeting_scheduler():
+    # ── WARM THE TORCH MODELS AT BOOT — a CHAT LATENCY fix, not a feature. ───────────────────
+    # Nothing used to load EmbeddingGemma (~1GB) or the CrossEncoder until something asked for
+    # them, and the first asker is the chat WRITE path: `_spawn_remember_turn` → memory.remember_turn
+    # → facts.remember_turn/episodic.record → embed.ensure_model() (BLOCKING by design — its
+    # docstring says "call from background threads only"). So the sequence was:
+    #   turn 1 answers → remember_turn daemon starts a ~28s model load → TURN 2 ARRIVES MID-LOAD
+    #   and is starved of CPU/GIL by it → measured 9s from /api/chat/complete to the Fireworks POST
+    #   (and 20.6s on a cold process), while `first_sse` stayed at 0.03s — i.e. OUR code was instant
+    #   and the request thread simply could not get scheduled.
+    # The chat READ path already degrades correctly (`embed.ready()` → skip + warm_async), so this
+    # is purely about WHEN the unavoidable one-time load happens. Doing it here moves it to boot —
+    # overlapping the user's login/navigation — instead of onto their second message. It matters in
+    # dev especially: uvicorn reload=True drops the process on every file save, so the lazy load
+    # (and the starved turn) used to repeat after every edit.
+    # Both models MUST share brain.embedder.MODEL_LOAD_LOCK (§0au) — accelerate's init_empty_weights
+    # sets the meta device GLOBALLY, so two concurrent loaders corrupt each other ("Cannot copy out
+    # of meta tensor"). They therefore load one after the other on this single thread.
+    if os.environ.get("CHAT_WARM_MODELS_ON_START", "1") == "1":
+        def _warm_models():
+            t0 = time.time()
+            try:
+                from memory import embed as _mem_embed
+                _mem_embed.ensure_model()          # EmbeddingGemma — what chat memory recall needs
+            except Exception as e:
+                print("[warm] embedder warm failed:", e, flush=True)
+            try:
+                from webtool import rerank as _rerank
+                _rerank.warm()                     # CrossEncoder — web-search rerank (also starved chat)
+            except Exception as e:
+                print("[warm] reranker warm failed:", e, flush=True)
+            print(f"[warm] models ready in {time.time() - t0:.1f}s "
+                  f"(chat turns no longer pay this)", flush=True)
+        threading.Thread(target=_warm_models, name="model-warm", daemon=True).start()
+        print("[warm] model pre-warm started (background)", flush=True)
     # background announcer: posts "meeting ready to start" into each workspace's inbox at start time
     try:
         meetings.start_scheduler()
@@ -9663,6 +9697,21 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 # OpenRouter — OpenAI-compatible gateway (e.g. google/gemma-4-31b-it:free). Reuses the same SSE streamer shape.
 OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+# Fireworks — serves the PRIMARY chat model (DeepSeek V4 Flash). OpenAI-compatible, so it shares
+# `_stream_openrouter`; only the endpoint/key/reasoning-shape differ (see the CHAT_MODELS block).
+FIREWORKS_CHAT_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1/chat/completions")
+FIREWORKS_API_KEY = os.environ.get("FIREWORKS_API_KEY", "")
+# The DeepSeek slug, used by BOTH the chat model registry and the read-path env pins. Reads the SAME
+# env var + default as the product chain head in brain/llm_core.py, so one override moves both together
+# (llm_core is imported lazily inside functions here, so it cannot be referenced at module scope).
+FIREWORKS_DEEPSEEK_MODEL = os.environ.get("FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash")
+# Prompt-cache affinity for the chat lane. Fireworks serverless caches per account but round-robins
+# replicas, so with NO affinity hint our ~14k-token prefix (system prompt + tool schemas) is re-prefilled
+# on EVERY turn: MEASURED cached_tokens 0/13,974 every time. With this key: 13,973/13,974 (99.99%) and
+# first-token median 3.51s -> 1.18s (interleaved A/B, n=10). A CONSTANT is deliberate — the cached prefix
+# is our SHARED system prompt, so one key maximises reuse and no real user id is sent to the provider.
+# Mirrors webtool/config.FIREWORKS_CACHE_KEY (same env var). '' disables.
+FIREWORKS_CACHE_KEY = os.environ.get("FIREWORKS_CACHE_KEY", "atmos-chat")
 CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0.6"))
 CHAT_SYSTEM_PROMPT = (
     "You are Atmosphor, a helpful AI assistant having a natural conversation. Answer clearly and "
@@ -9750,22 +9799,47 @@ AGENT_KG_WORKER_BOOT_SEC = float(os.environ.get("AGENT_KG_WORKER_BOOT_SEC", "90"
 # generation dispatcher (`_chat_stream_with_fallback`) tries the user's selected model first and
 # transparently falls back to the other two (in the fixed CHAT_FALLBACK_CHAIN order) if the selected
 # one errors BEFORE emitting any content — the fallback never runs mid-stream (splicing two answers).
-#   deepseek-v4-flash → paid; primary. 1M ctx, graded reasoning via OpenRouter `reasoning:{effort}`.
-#   nemotron-3-ultra  → free; heavy-reasoning fallback. 1M ctx, graded reasoning.
-#   nemotron-3-super  → free; lighter fallback. 1M ctx, graded reasoning.
-#   output caps — set to each model's REAL max_completion_tokens from OpenRouter's /api/v1/models
-#   (verified live 2026-07-14). Requesting higher will 400. Overridable via CHAT_*_MAX env vars.
-#     deepseek-v4-flash → 1,048,576 ctx /  65,536 max out (paid)
+#   deepseek-v4-flash → paid; PRIMARY, served by FIREWORKS. 1M ctx, graded reasoning via the top-level
+#                       `reasoning_effort` STRING (Fireworks' own control — NOT OpenRouter's object).
+#   nemotron-3-ultra  → free; heavy-reasoning fallback. OpenRouter. 1M ctx, graded reasoning.
+#   nemotron-3-super  → free; lighter fallback. OpenRouter. 1M ctx, graded reasoning.
+#   output caps — each model's REAL max_completion_tokens (OpenRouter /api/v1/models verified 2026-07-14;
+#   Fireworks verified live 2026-07-15). Requesting higher will 400. Overridable via CHAT_*_MAX env vars.
+#     deepseek-v4-flash → 1,048,576 ctx / 131,072 max out (paid, Fireworks)
 #     nemotron-3-ultra  → 1,000,000 ctx /  65,536 max out (:free)
 #     nemotron-3-super  → 1,000,000 ctx / 262,144 max out (:free — the largest of the three)
-#   extras — every model ships with `reasoning:{effort:"high"}` so the model reasons at MAX by default
-#   even when the client sends no thinking hint. _apply_thinking overrides this per-turn if the user picks
-#   a lower effort in the chat bar. All three expose OpenRouter's unified `reasoning` param + reasoning_effort.
-_MAX_REASONING = {"reasoning": {"effort": "high"}}
+#
+# TWO PROVIDERS ⇒ TWO REASONING MECHANISMS. They are NOT interchangeable — each 400s on the other's
+# shape — so `_apply_thinking` builds the right one per model (`mech` in THINKING_CAPS below).
+#
+# ── FIREWORKS (deepseek) — a top-level `reasoning_effort` STRING.
+# PROBED value-by-value on the live API 2026-07-15 (the 400 message advertises a WIDER pydantic union —
+# 'adaptive', int, bool — that this model rejects at a second layer; do not trust it):
+#     none 0 chars · low 1450 · medium 1388 · high 1222 · xhigh 1649 · max 2009
+# So: 'none' is a TRUE off, and xhigh/max genuinely climb (low/medium/high are within noise of each
+# other at n=1). There is NO token-budget form here (int → "expected 'string'"), and NO 'minimal'
+# (→ 400) — which is why the UI ladder drops that rung.
+#
+# ── OPENROUTER (nemotron ×2) — the `reasoning:{...}` object, UNCHANGED from the pre-Fireworks build.
+# `reasoning.effort` is accepted but does NOTHING measurable there (n=5, fixed seeds: nemotron flat
+# ~210). `reasoning.max_tokens` IS honored — nemotron-ultra caps under budget (60→[46,49] ·
+# 150→[110,117]), super likewise (60→53 · 150→124 · 400→268) — so we map effort→budget OURSELVES.
+# A cap is a CEILING; finishing under it is correct.
+# Steps ≈ OpenRouter's documented effort ratios (~10/20/50/80/95%) over a 4k ceiling, straddling these
+# models' natural ~300-700 reasoning tokens so the low rungs genuinely bite and the high ones let go.
+_EFFORT_BUDGET = {"minimal": 128, "low": 256, "medium": 640, "high": 1280, "xhigh": 2048, "max": 4096}
+
+# Fireworks' REAL accepted enum for deepseek-v4-flash (probed — see above). NO 'minimal'.
+_FIREWORKS_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Default reasoning when the client sends no thinking hint. Per provider, because the shapes differ.
+# _apply_thinking overrides both per-turn from the chat bar — in chat, the USER's pick wins.
+_MAX_REASONING = {"reasoning": {"max_tokens": _EFFORT_BUDGET["high"]}}          # OpenRouter models
+_FIREWORKS_DEFAULT_EFFORT = os.environ.get("CHAT_FIREWORKS_DEFAULT_EFFORT", "high")
 CHAT_MODELS = {
-    "deepseek-v4-flash":  {"provider": "openrouter", "id": "deepseek/deepseek-v4-flash",
-                           "max_tokens": int(os.environ.get("CHAT_DEEPSEEK_MAX", "65536")),
-                           "extra": dict(_MAX_REASONING)},
+    "deepseek-v4-flash":  {"provider": "fireworks",
+                           "id": FIREWORKS_DEEPSEEK_MODEL,
+                           "max_tokens": int(os.environ.get("CHAT_DEEPSEEK_MAX", "131072")),
+                           "extra": {"reasoning_effort": _FIREWORKS_DEFAULT_EFFORT}},
     "nemotron-3-ultra":   {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
                            "max_tokens": int(os.environ.get("CHAT_NEMOTRON_ULTRA_MAX", "65536")),
                            "extra": dict(_MAX_REASONING)},
@@ -9844,10 +9918,27 @@ _CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
 #   to disable · step → always reasons (no control).
 # All 3 chat models default to HIGH reasoning — the deepest thinking each supports out of the box (user
 # can still dial down via the chat-bar effort control; None from the client = keep this default).
+# OpenRouter's unified reasoning ladder. VERIFIED LIVE against the API (its `reasoning_config` is `null` for
+# all three models and `supported_parameters` only names the params generically, so the docs cannot answer
+# this — every value below was probed): all six efforts AND `{"enabled": false}` are ACCEPTED by all 3 models.
+# `{"effort": …}` and `{"max_tokens": …}` are MUTUALLY EXCLUSIVE — sending both is rejected with
+# "Only one of reasoning.effort and reasoning.max_tokens".
+#
+# ⚠️ HONEST CAVEAT (measured, n=5, fixed seeds, a reasoning-heavy prompt): on THESE models `effort` does NOT
+# reliably change how much the model thinks. deepseek: minimal median 317 (261-470) · high 439 (338-773) ·
+# max 374 (348-489) — ranges overlap and it is not even monotonic. nemotron-ultra: minimal 210 · high 226 ·
+# max 207 — flat. The ONE control that verifiably works is OFF → exactly 0 reasoning tokens on all 3.
+# So the ladder is exposed because the API genuinely accepts it (the user picks the real thing, and it is
+# forwarded verbatim), not because we can promise a felt difference between adjacent rungs.
+_OPENROUTER_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+# deepseek now runs on FIREWORKS, whose enum has no 'minimal' (a 'minimal' turn would hard-400 — see the
+# CHAT_MODELS block). Its levels therefore come from _FIREWORKS_EFFORTS, and its mech builds the STRING
+# form. The nemotron fallbacks are unchanged on OpenRouter's object form.
 THINKING_CAPS = {
-    "deepseek-v4-flash": {"off": True, "levels": ["low", "medium", "high"], "mech": "openrouter", "default_on": True, "default_level": "high"},
-    "nemotron-3-ultra":  {"off": True, "levels": ["low", "medium", "high"], "mech": "openrouter", "default_on": True, "default_level": "high"},
-    "nemotron-3-super":  {"off": True, "levels": ["low", "medium", "high"], "mech": "openrouter", "default_on": True, "default_level": "high"},
+    "deepseek-v4-flash": {"off": True, "levels": list(_FIREWORKS_EFFORTS), "mech": "fireworks", "default_on": True, "default_level": "high"},
+    "nemotron-3-ultra":  {"off": True, "levels": list(_OPENROUTER_EFFORTS), "mech": "openrouter", "default_on": True, "default_level": "high"},
+    "nemotron-3-super":  {"off": True, "levels": list(_OPENROUTER_EFFORTS), "mech": "openrouter", "default_on": True, "default_level": "high"},
 }
 
 
@@ -9875,8 +9966,21 @@ def _apply_thinking(model_id, spec, thinking, effort):
     elif mech == "gemini":                                 # hints consumed by _stream_gemini
         new["_think_on"] = on
         new["_think_level"] = eff or cap["default_level"] or "high"
+    elif mech == "fireworks":                             # Fireworks top-level `reasoning_effort` STRING
+        # The user's pick is forwarded VERBATIM — Fireworks grades the levels itself (probed: none 0 ·
+        # low 1450 · medium 1388 · high 1222 · xhigh 1649 · max 2009 chars), so unlike the OpenRouter
+        # branch there is nothing for us to map. OFF → 'none' (verified → exactly 0 reasoning tokens).
+        # A stale/unsupported level ('minimal') is already filtered out by the `eff in cap["levels"]`
+        # guard above and falls back to default_level — it must never reach the API (hard 400).
+        extra["reasoning_effort"] = (eff or cap["default_level"] or "high") if on else "none"
+        extra.pop("reasoning", None)                      # OpenRouter's object form 400s on Fireworks
     elif mech == "openrouter":                             # OpenRouter unified `reasoning` param
-        extra["reasoning"] = ({"effort": eff or cap["default_level"] or "medium"} if on
+        # Send the level as a TOKEN BUDGET, not as `effort` — see _EFFORT_BUDGET. These models ACCEPT
+        # `effort` but ignore it (measured: overlapping, non-monotonic), while `max_tokens` is honored
+        # exactly. This is what turns the picker's ladder from decorative into real.
+        # OFF stays `{"enabled": False}` — verified → exactly 0 reasoning tokens on all 3.
+        _lvl = eff or cap["default_level"] or "medium"
+        extra["reasoning"] = ({"max_tokens": _EFFORT_BUDGET.get(_lvl, _EFFORT_BUDGET["high"])} if on
                               else {"enabled": False})
     # mech == "none" (step): always on — nothing to change
     new["extra"] = extra
@@ -10062,25 +10166,40 @@ async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(defau
 
 
 def _stream_openrouter(spec, msgs):
-    """Yield ('reasoning'|'content', text) from OpenRouter's OpenAI-compatible stream. OpenRouter exposes
-    reasoning as `delta.reasoning` (some models) or `delta.reasoning_content` — handle both.
+    """Yield ('reasoning'|'content', text) from an OpenAI-compatible chat stream — OpenRouter (the
+    nemotron fallbacks) OR FIREWORKS (the deepseek primary). Both speak the identical SSE shape and
+    need the identical hardening, so they share ONE streamer rather than a copied retry block; the
+    endpoint/key/headers are selected from `spec["provider"]`. Reasoning arrives as `delta.reasoning`
+    (OpenRouter) or `delta.reasoning_content` (Fireworks/NVIDIA) — both are handled below.
+
+    The per-provider BODY (Fireworks `reasoning_effort` string vs OpenRouter `reasoning` object) is
+    already built by `_apply_thinking`/CHAT_MODELS and arrives via spec["extra"] — sending the wrong
+    shape is a hard 400, so it is never constructed here.
 
     FREE models (…:free) get rate-limited upstream intermittently (HTTP 429) but succeed on a short retry,
     so we transparently retry a 429/5xx BEFORE any content is yielded (safe — nothing emitted yet). A
     persistent 429 raises a CLEAR rate-limit message (not the generic 'unavailable')."""
+    _fw = (spec.get("provider") == "fireworks")
+    _url = FIREWORKS_CHAT_URL if _fw else OPENROUTER_CHAT_URL
+    _key = FIREWORKS_API_KEY if _fw else OPENROUTER_API_KEY
+    _plabel = "Fireworks" if _fw else "OpenRouter"
     body = {"model": spec["id"], "messages": msgs, "temperature": CHAT_TEMPERATURE,
             "top_p": 1.0, "max_tokens": spec["max_tokens"], "stream": True, **spec.get("extra", {})}
-    headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json",
-               "Accept": "text/event-stream",
-               "HTTP-Referer": "https://atmosphor.local", "X-Title": "Atmosphor"}
-    _chatdbg(f"OPENROUTER START id={spec['id']} max_tokens={spec['max_tokens']} "
-             f"extra={spec.get('extra', {})} key_set={bool(OPENROUTER_API_KEY)} msgs={len(msgs)}")
+    if _fw and FIREWORKS_CACHE_KEY:
+        body.setdefault("user", FIREWORKS_CACHE_KEY)   # prompt-cache affinity — see FIREWORKS_CACHE_KEY
+    headers = {"Authorization": f"Bearer {_key}", "Content-Type": "application/json",
+               "Accept": "text/event-stream"}
+    if not _fw:
+        headers["HTTP-Referer"] = "https://atmosphor.local"
+        headers["X-Title"] = "Atmosphor"
+    _chatdbg(f"{_plabel.upper()} START id={spec['id']} max_tokens={spec['max_tokens']} "
+             f"extra={spec.get('extra', {})} key_set={bool(_key)} msgs={len(msgs)}")
     retries = int(os.environ.get("OPENROUTER_RETRIES", "5"))
     wait_cap = float(os.environ.get("OPENROUTER_RETRY_WAIT_MAX", "6"))      # 429 (rate-limit) backoff cap
     wait_5xx = float(os.environ.get("OPENROUTER_RETRY_5XX_WAIT", "2"))      # 5xx (overload) — retry quickly
     for attempt in range(retries + 1):
         with httpx.Client(timeout=_CHAT_TIMEOUT) as c:
-            with c.stream("POST", OPENROUTER_CHAT_URL, headers=headers, json=body) as r:
+            with c.stream("POST", _url, headers=headers, json=body) as r:
                 if r.status_code == 200:
                     for line in r.iter_lines():
                         if not line or not line.startswith("data:"):
@@ -10102,7 +10221,7 @@ def _stream_openrouter(spec, msgs):
                         if isinstance(d, dict) and d.get("error"):
                             _e = d["error"]
                             _m = (_e.get("message") if isinstance(_e, dict) else str(_e)) or "provider error"
-                            print(f"[openrouter] in-stream error frame from {spec['id']}: {str(_m)[:180]}",
+                            print(f"[{_plabel.lower()}] in-stream error frame from {spec['id']}: {str(_m)[:180]}",
                                   flush=True)
                             raise _ChatError(f"The model provider returned an error mid-response "
                                              f"({str(_m)[:120]}). Retrying with another model.")
@@ -10129,17 +10248,17 @@ def _stream_openrouter(spec, msgs):
                     pass
             else:
                 wait = wait_5xx
-            print(f"[openrouter] {status} on attempt {attempt + 1}/{retries + 1} — retrying in {wait:.1f}s", flush=True)
+            print(f"[{_plabel.lower()}] {status} on attempt {attempt + 1}/{retries + 1} — retrying in {wait:.1f}s", flush=True)
             time.sleep(wait)
             continue
         # retries exhausted → a CLEAR, actionable message per error class (not the generic 'unavailable')
-        print(f"[provider-error] OpenRouter {status} after {retries + 1} tries: {raw[:400]}", flush=True)
+        print(f"[provider-error] {_plabel} {status} after {retries + 1} tries: {raw[:400]}", flush=True)
         if status == 429:
             raise _ChatError("This free model is rate-limited right now. Try again in a moment, or pick another model.")
         if status in (500, 502, 503):
             raise _ChatError("This free model’s provider is overloaded right now. Try again in a moment, or "
                              "switch models (Gemma or Laguna are usually more available).")
-        raise _provider_error("OpenRouter", status, raw)
+        raise _provider_error(_plabel, status, raw)
 
 
 # ── Per-model chat streamers + fallback chain ────────────────────────────────
@@ -10148,7 +10267,8 @@ def _stream_openrouter(spec, msgs):
 # dispatcher can name a specific model to try — never rediscover a slug — and so future callers can
 # reuse them directly.
 def _chat_call_deepseek_v4_flash(spec, msgs):
-    """Stream the DeepSeek V4 Flash (paid) OpenRouter model."""
+    """Stream the DeepSeek V4 Flash (paid) FIREWORKS model — the primary. `_stream_openrouter` is the
+    shared OpenAI-compatible streamer and picks Fireworks' endpoint/key from spec['provider']."""
     yield from _stream_openrouter(spec, msgs)
 
 
@@ -11596,6 +11716,31 @@ def _warm_code_index(root=None):
         print("[code-embed] warm failed:", type(e).__name__, str(e)[:120])
 
 
+def _workspace_code_repo_for_agent():
+    """The active workspace's approved codebase (Settings → Codebase) as {url, full_name}, or None — the
+    authority for the chat code tools' auto-load. Resolved on demand (the code tool only calls this when it
+    has no checkout yet), and gated on `codebase.analyze` so a member without code access can't trigger a
+    clone. Mirrors Act's `_selected_codebase()`; the repo lives on the workspace row, never a global."""
+    try:
+        wid = _auth_ctx.active_workspace_id()
+        if not wid:
+            return None
+        if "codebase.analyze" not in _iam_authz.effective_for_ctx({
+            "user": _auth_ctx.active_user() or {},
+            "user_id": (_auth_ctx.active_user() or {}).get("id"),
+            "workspace_id": wid,
+        }):
+            return None
+        from auth import store as _astore
+        repo = _astore.get_workspace_codebase(wid) or {}
+        full = str(repo.get("full_name") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full):
+            return None
+        return {"url": f"https://github.com/{full}", "full_name": full}
+    except Exception:                                  # noqa: BLE001 — never let this break a chat turn
+        return None
+
+
 def _ensure_agent_bound():
     """Wire the agentloop KG tools to this server's worker-url resolver (idempotent, lazy)."""
     global _agent_bound
@@ -11635,6 +11780,10 @@ def _ensure_agent_bound():
                     "user_id": _AGENT_TURN.get("user_id"),
                     "allowed_urls": _AGENT_TURN.get("allowed_code_urls", []),
                 },
+                # Chat auto-loads the workspace's approved codebase (Settings → Codebase) so a code
+                # question "just works" without the user pasting a URL — resolved ON DEMAND (only when a
+                # code tool actually runs), so normal chat turns pay nothing.
+                workspace_codebase_fn=_workspace_code_repo_for_agent,
             )  # one temporary codebase per user/workspace/thread; never local server source
         except Exception as e:
             print("code-tools bind failed:", e)
@@ -11767,9 +11916,11 @@ def _deep_investigate_handler(args, trace):
                "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
                "READ_FINAL_MODEL"):
         # PRIMARY of the product fallback chain — the subprocess's read/llm.py routes non-jury
-        # slugs through `brain.llm_core.call_llm_with_fallback` (deepseek → nemotron-ultra:free →
-        # nemotron-super:free), so setting the primary here is enough; the chain is automatic.
-        env[_k] = "deepseek/deepseek-v4-flash"
+        # slugs through `brain.llm_core.call_llm_with_fallback` (deepseek on FIREWORKS →
+        # nemotron-ultra:free → nemotron-super:free), so setting the primary here is enough; the
+        # chain (and its per-provider body) is automatic. Must keep a slash — read/llm.py treats a
+        # slash-less slug as a Mistral JURY model and would route it off the chain.
+        env[_k] = FIREWORKS_DEEPSEEK_MODEL
     env["READ_JURY_MODEL"] = "ministral-3b-2512"          # the ONLY Mistral pin — jury path is preserved
     env.pop("READ_ROUTER_V2", None)
     proc, result, seen = None, None, set()
@@ -11993,6 +12144,9 @@ def _agent_tool_names():
     names += ["conversation_search", "recent_chats",
               "show_widget", "ask_user_input", "write_artifact", "read_artifact",
               "search_integration_registry", "platform_lookup", "investigation_read",
+              # HELP & DOCS — the product's own documentation, so a "how do I …" / "how does X work"
+              # question (and its follow-ups) is answered from the real docs, not guessed or web-searched.
+              "search_docs", "read_doc",
               "read_skill", "memory_search", "memory_write",
               # SCRAPE CONTROL/READ only — the agent can CHECK/STOP an existing (force-triggered) scrape and
               # QUERY the scraped corpus, but it CANNOT INITIATE one. Web scraping is user-triggered via the
@@ -12788,10 +12942,17 @@ def chat_complete(req: CompleteReq):
     # them is wasteful + slower + flakier on the free tier; MEDIUM is the measured sweet spot — deliberate
     # enough to pick the right tools, fast + steady enough to feel live. The legacy per-lane work path keeps
     # HIGH. Knob CHAT_AGENTIC_EFFORT.
+    # THE USER'S CHAT-BAR CHOICE WINS. This used to pass a literal `True` + the lane default, IGNORING
+    # `req.thinking` / `req.effort` entirely — so the picker's thinking toggle and effort level were dead on
+    # every turn (and under ALWAYS-AGENTIC that is EVERY turn). Now the lane default is only the FALLBACK for
+    # when the user hasn't touched the control (None). Turning thinking OFF is the one reasoning control that
+    # verifiably works on these models (→ 0 reasoning tokens), and it was unreachable from the UI.
     _agentic_effort = os.environ.get("CHAT_AGENTIC_EFFORT", "medium")
     if route_investigation or is_dl or route_web or route_agent:
-        spec = _apply_thinking(req.model, spec, True,
-                               _agentic_effort if (CHAT_ALWAYS_AGENTIC and route_agent) else "high")
+        _lane_effort = _agentic_effort if (CHAT_ALWAYS_AGENTIC and route_agent) else "high"
+        spec = _apply_thinking(req.model, spec,
+                               req.thinking if req.thinking is not None else True,
+                               req.effort or _lane_effort)
 
     # ── Activity log: the AI chat section is INTENTIONALLY NOT logged (no per-turn entries). The only
     # chat-originated event recorded is creating an initiative (logged in the initiatives endpoint).
@@ -13098,6 +13259,7 @@ def chat_complete(req: CompleteReq):
             # prematurely cancels the next attempt.
             _fb_order = [req.model] + [k for k in CHAT_FALLBACK_CHAIN if k != req.model]
             _fb_order = [k for k in _fb_order if k in CHAT_MODELS]
+            _a_msgs = None          # built lazily ONCE per turn, reused across fallback attempts
             try:
                 import agentloop
                 for _fb_i, _fb_key in enumerate(_fb_order):
@@ -13125,7 +13287,15 @@ def chat_complete(req: CompleteReq):
                     # answer says [1] and the chip resolves to the DEAD model's source — right prose, wrong
                     # attribution (a citation that lies is worse than no citation). Each attempt owns its own.
                     _cites, _cite_seen = [], set()
-                    a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id, forced_pref=route.get("forced_pref"))
+                    # Built ONCE per turn, not per fallback attempt. This is the most expensive thing on
+                    # the pre-POST path (memory recall = an embedding forward pass + the fact scan), and
+                    # it is deterministic for a given turn — rebuilding it for attempt #2/#3 re-paid the
+                    # whole cost to produce byte-identical messages, adding latency exactly when the turn
+                    # was already failing. `_a_msgs` is reset to None per TURN (above the loop).
+                    if _a_msgs is None:
+                        _a_msgs = _build_agent_msgs(msgs, last_user, req.thread_id,
+                                                    forced_pref=route.get("forced_pref"))
+                    a_msgs = _a_msgs
                     try:
                         agent_gen = agentloop.run(_code_spec, a_msgs, tool_names=_agent_tool_names(),
                                                   trace=a_trace, cancel_fn=cancel_ev.is_set,
@@ -13332,6 +13502,8 @@ def chat_complete(req: CompleteReq):
             yield sse({"type": "error", "message": "NVIDIA_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
         if provider == "openrouter" and not OPENROUTER_API_KEY:
             yield sse({"type": "error", "message": "OPENROUTER_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
+        if provider == "fireworks" and not FIREWORKS_API_KEY:
+            yield sse({"type": "error", "message": "FIREWORKS_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
         if len(msgs) <= 1:
             yield sse({"type": "error", "message": "empty message"}); yield sse({"type": "done"}); return
         if not started:
@@ -15117,9 +15289,9 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                        "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
                        "READ_FINAL_MODEL"):
                 # PRIMARY of the product fallback chain — read/llm.py routes non-jury slugs through
-                # `brain.llm_core.call_llm_with_fallback` (deepseek → nemotron-ultra:free →
-                # nemotron-super:free); pinning the primary here is enough, the chain is automatic.
-                _inv_env[_k] = "deepseek/deepseek-v4-flash"
+                # `brain.llm_core.call_llm_with_fallback` (deepseek on FIREWORKS → nemotron-ultra:free
+                # → nemotron-super:free); pinning the primary here is enough, the chain is automatic.
+                _inv_env[_k] = FIREWORKS_DEEPSEEK_MODEL
             _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"    # the ONLY Mistral pin — jury path preserved
             # R12 report composer ON → result['report'] = the composed ReportSpec, which the
             # initiative carries as the FROZEN investigation half of its premium report.

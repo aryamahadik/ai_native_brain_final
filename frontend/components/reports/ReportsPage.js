@@ -4,14 +4,14 @@
 // FULL-WIDTH list of every initiative's report; a row opens the premium document reader, with
 // "Update report" (fold in the latest initiative data) and "Download PDF" (rendered fresh).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { toast } from '@/lib/notify';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { getReport, regenerateReport, downloadReportPdf } from '@/lib/reportsApi';
 import ReportDocument from '@/components/reports/ReportDocument';
 import {
-  Icon, Button, IconButton, FileBadge, Chip, Spinner, EmptyState, Menu,
+  Icon, Button, IconButton, FileBadge, Chip, Spinner, EmptyState, useMenu,
 } from '@/components/atmos-ui';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
@@ -51,8 +51,7 @@ export default function ReportsPage({ can = () => true }) {
   const [dlBusy, setDlBusy] = useState(false);
   const [rowRegen, setRowRegen] = useState(null);
 
-  const [menuFor, setMenuFor] = useState(null);
-  const menuAnchor = useRef(null);
+  const openMenu = useMenu();                      // row ⋯ menu (portaled, zoom-correct)
 
   const load = useCallback(async () => {
     setLoading(true); setErr('');
@@ -269,7 +268,7 @@ export default function ReportsPage({ can = () => true }) {
                           <Button size="sm" icon="upload" onClick={(e) => { e.stopPropagation(); download(it); }}>Download</Button>
                           <IconButton
                             variant="ghost" size="sm" icon="dots"
-                            onClick={(e) => { e.stopPropagation(); menuAnchor.current = e.currentTarget; setMenuFor(it.id); }}
+                            onClick={(e) => { e.stopPropagation(); openMenu(e.currentTarget, rowMenu(it)); }}
                           />
                         </div>
                       </td>
@@ -320,13 +319,6 @@ export default function ReportsPage({ can = () => true }) {
         </div>
       )}
 
-      {menuFor && (
-        <Menu
-          anchorRect={menuAnchor.current ? menuAnchor.current.getBoundingClientRect() : null}
-          items={rowMenu(items.find((x) => x.id === menuFor) || {})}
-          close={() => setMenuFor(null)}
-        />
-      )}
     </div>
   );
 }

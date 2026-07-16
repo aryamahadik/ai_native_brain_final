@@ -13,7 +13,15 @@ import threading
 from . import config
 
 _model = None
-_lock = threading.Lock()
+# The PROCESS-WIDE torch model-load lock (defined in brain/embedder.py). It must be SHARED, not a local
+# one: transformers loads via accelerate's `init_empty_weights()`, whose meta-device context is GLOBAL,
+# not per-thread — so this CrossEncoder loading at the same moment as EmbeddingGemma made one of them come
+# out on `meta` ("Cannot copy out of meta tensor", the reranker-unavailable error below). A private lock
+# here excluded nothing. Import is lazy + fail-soft so webtool never hard-depends on brain at import time.
+try:
+    from brain.embedder import MODEL_LOAD_LOCK as _lock
+except Exception:                                                 # pragma: no cover — degrade, don't crash
+    _lock = threading.RLock()
 _failed = False   # once the model fails to load, don't retry every call (degrade silently)
 
 

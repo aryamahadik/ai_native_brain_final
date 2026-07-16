@@ -2100,15 +2100,13 @@ html[data-theme="dark"] .iv-pill--rose {
     }
 }
 
-/* ── real brand logo tile ── */
+/* ── real brand logo mark ── */
+/* Backgroundless: no radius/overflow here either — the mark carries its own
+   shape and a clip would cut the corners off a square one (notion, datadog). */
 .iv-logo {
     display: inline-grid;
     place-items: center;
-    border-radius: var(--r-xs);
-    overflow: hidden;
     flex: none;
-    background: #fff;
-    box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .iv-logo img {
     width: 78%;
@@ -2116,7 +2114,14 @@ html[data-theme="dark"] .iv-pill--rose {
     object-fit: contain;
     display: block;
 }
+/* BrandLogo sizes its own svg (the measured optical `scale`) — only clamp it. */
+.iv-logo svg {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+}
 .iv-logo--init {
+    border-radius: var(--r-xs);
     background: var(--pearl);
     color: var(--ink-3);
     font-size: 10px;
@@ -4255,9 +4260,6 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-cor-logo {
     display: inline-grid;
     place-items: center;
-    border-radius: var(--r-xs);
-    background: var(--pearl);
-    overflow: hidden;
     flex: none;
 }
 .iv-cor-logo img {
@@ -4265,7 +4267,14 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     height: 78%;
     object-fit: contain;
 }
+/* BrandLogo sizes its own svg (the measured optical `scale`) — only clamp it. */
+.iv-cor-logo svg {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+}
 .iv-cor-logo--init {
+    border-radius: var(--r-xs);
     background: var(--accent-weak);
     color: var(--accent);
     font-family: var(--font-mono);
@@ -5860,17 +5869,23 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-vh-att-logo {
     display: inline-grid;
     place-items: center;
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--pearl);
-    border: 1px solid var(--hairline);
 }
 .iv-vh-att-logo img {
     width: 100%;
     height: 100%;
     object-fit: contain;
 }
+/* BrandLogo sizes its own svg (the measured optical `scale`) — only clamp it. */
+.iv-vh-att-logo svg {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+}
+/* the chip keeps the box the logo container gave up */
 .iv-vh-att-logo--init {
+    border-radius: 6px;
+    background: var(--pearl);
+    border: 1px solid var(--hairline);
     font-size: 10px;
     font-weight: 700;
     color: var(--ink-3);
