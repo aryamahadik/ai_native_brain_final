@@ -1,0 +1,415 @@
+<!-- ============================================================= -->
+<!-- SECURITY & COMPLIANCE · /security · receipt-motif editorial   -->
+<!-- Inner-body markup only. SiteNav is added by the app shell.    -->
+<!-- ============================================================= -->
+
+<!-- ========== 1 · HERO (dark) ========== -->
+<section class="sec-hero sec-dark" id="top">
+  <div class="sec-hero-glow" aria-hidden="true"></div>
+  <div class="sec-hero-vignette" aria-hidden="true"></div>
+  <div class="sec-container sec-hero-inner sec-reveal">
+    <p class="sec-eyebrow sec-eyebrow--light sec-hero-eyebrow">Trust by design</p>
+    <h1 class="sec-h1 sec-hero-h1">Every fact has a receipt.</h1>
+    <p class="sec-h2-sub sec-hero-line2">Nothing is invented.</p>
+  </div>
+</section>
+
+<!-- ========== 2 · WHY THIS PAGE EXISTS · thesis (dark) ========== -->
+<section class="sec-thesis sec-nebula">
+  <div class="sec-container sec-reveal">
+    <div class="sec-thesis-grid">
+      <div class="sec-thesis-copy">
+        <p class="sec-eyebrow sec-eyebrow--light">Why this page exists</p>
+        <h2 class="sec-h2 sec-h2--onDark">Most AI tools ask you to trust the output. <span class="sec-muted">Vernais asks you to check it.</span></h2>
+        <p class="sec-sub sec-sub--onDark">Every claim carries provenance. Every number returns its recipe. Every answer is the same tomorrow as it was today. Security isn't a settings tab we bolted on; it's the architecture the whole product is built from.</p>
+      </div>
+
+      <!-- Visual: an answer with its receipt tag -->
+      <div class="vph vph--square" data-slot="security-01" style="--vph-art:url('/assets/art/art-16.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-01.html" loading="lazy" title="An Vernais answer with its receipt: the claim about activation rate, a Sentry source span, a high-confidence pill, and the passed NLI gate check."></iframe></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 3 · PILLAR 1 · Anti-hallucination firewall (light) ========== -->
+<section class="sec-firewall sec-white sec-pad" id="firewall">
+  <div class="sec-container sec-reveal">
+    <div class="sec-head">
+      <p class="sec-eyebrow"><span class="sec-eyebrow-num">01</span> &middot; Anti-hallucination</p>
+      <h2 class="sec-h2">The anti-hallucination firewall</h2>
+      <p class="sec-lead">The graph stores only grounded facts. <span class="sec-muted">It never stores a conclusion.</span></p>
+      <p class="sec-sub">Every node and edge in the Company Brain carries a receipt: the exact source span it came from, a confidence score, and which check passed to let it in. Nothing enters without one.</p>
+    </div>
+
+    <!-- 1.1 + 1.3 + 1.4 · facts/causality + metric lock + confidence gate -->
+    <div class="sec-firewall-block">
+      <div class="sec-grid sec-grid--3 sec-firewall-pair">
+        <div class="sec-cell">
+          <h3 class="sec-firewall-h sec-h3">Facts in. Causality out.</h3>
+          <p class="sec-body">"X caused Y" is never written to the graph. The data rarely says it literally, so we don't store it as if it did. Instead, causality is <b>derived fresh at query time</b>: the Investigator proposes it as an evidence-backed hypothesis, attaches the chain that supports it, and shows the counter-evidence. A hypothesis with a receipt, not a fact you can't check.</p>
+          <div class="vph vph--square" data-slot="security-02" style="--vph-art:url('/assets/art/art-17.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-02.html" loading="lazy" title="Stored vs not-stored ledger: a grounded Signal-to-Entity resolution and a TEMPORAL_NEAR edge are stored; the caused-by conclusion is ghosted, computed on demand."></iframe></div></div>
+        </div>
+        <div class="sec-cell">
+          <h3 class="sec-firewall-h sec-h3">The closed-menu metric lock</h3>
+          <p class="sec-body">When an investigation derives a <b>Tracking metric</b>, the AI can't invent one. It picks only from a closed menu of real events the field index actually discovered. The numerator and denominator sum grounded values only. Off-menu picks fall back to a deterministic, grounded default. The model chooses the metric; it cannot fabricate the math.</p>
+          <div class="vph vph--square" data-slot="security-03" style="--vph-art:url('/assets/art/art-18.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-03.html" loading="lazy" title="An allowed-events menu with an off-menu pick struck out, falling back to a grounded default."></iframe></div></div>
+        </div>
+        <div class="sec-cell">
+          <h3 class="sec-firewall-h sec-h3">The confidence gate</h3>
+          <p class="sec-body">Before an answer returns, an NLI (natural-language inference) gate checks the root-cause sentence against the retrieved evidence. If the causal claim isn't verbatim-entailed by the evidence, its confidence is <b>capped at "medium."</b> No wishful "high." No run-to-run flip between confident and unsure.</p>
+          <div class="vph vph--square" data-slot="security-04" style="--vph-art:url('/assets/art/art-19.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-04.html" loading="lazy" title="The NLI gate caps an unentailed high-confidence claim down to medium."></iframe></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 1.5 It says "I don't know" -->
+    <div class="sec-firewall-block">
+      <h3 class="sec-firewall-h sec-h3">It says "I don't know"</h3>
+      <p class="sec-body">Zero grounded evidence returns an honest "I have no evidence," not a plausible-sounding guess. Off-domain and nonsense questions get a refusal, not a fabrication. Name a single tool in your question and the investigation stays anchored to that tool: a GitHub <img class="tool-logo" src="/assets/logos/github.svg" alt="GitHub" loading="lazy"> question won't wander off to GitLab <img class="tool-logo" src="/assets/logos/gitlab.svg" alt="GitLab" loading="lazy">.</p>
+
+      <div class="vph vph--wide" data-slot="security-05" style="--vph-art:url('/assets/art/art-20.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-05.html" loading="lazy" title="Two answer states side by side: a cited high-confidence answer backed by 56 events, and an honest no-evidence refusal. Same product, both correct behavior."></iframe></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 4 · PILLAR 2 · Determinism (dark) ========== -->
+<section class="sec-determinism sec-nearblack sec-pad-dark" id="determinism">
+  <div class="sec-container sec-reveal">
+    <div class="sec-head">
+      <p class="sec-eyebrow sec-eyebrow--light"><span class="sec-eyebrow-num">02</span> &middot; Determinism</p>
+      <h2 class="sec-h2 sec-h2--onDark">Determinism: same question, same answer</h2>
+      <p class="sec-sub sec-sub--onDark">An AI that gives a different answer every time it's asked isn't an analyst. It's a slot machine. Vernais is engineered to be reproducible end-to-end. Ask the same question over the same data and you get the same answer.</p>
+    </div>
+
+    <div class="sec-grid sec-grid--2 sec-guarantees">
+      <div class="sec-cell sec-guarantee">
+        <h3 class="sec-h3 sec-h3--onDark">Seed-locked jury</h3>
+        <p class="sec-body sec-body--onDark">The node-jury runs at temperature 0 with a fixed seed on every vote. Byte-identical across runs.</p>
+      </div>
+      <div class="sec-cell sec-guarantee">
+        <h3 class="sec-h3 sec-h3--onDark">Cached hypotheses, keyed to data</h3>
+        <p class="sec-body sec-body--onDark">Preliminary hypotheses cache on the question plus a signature of the graph. New data changes the signature and regenerates; unchanged data reuses the exact same input.</p>
+      </div>
+      <div class="sec-cell sec-guarantee">
+        <h3 class="sec-h3 sec-h3--onDark">Reproducible scores</h3>
+        <p class="sec-body sec-body--onDark">The deterministic relevance scorer produces the same cosine, the same survivors, the same frontier.</p>
+      </div>
+      <div class="sec-cell sec-guarantee">
+        <h3 class="sec-h3 sec-h3--onDark">Cached lookups</h3>
+        <p class="sec-body sec-body--onDark">A repeated count returns the same recipe and the same number.</p>
+      </div>
+    </div>
+
+    <p class="sec-lead sec-lead--onDark sec-repro-result">The route, the confidence, the primary hypothesis, and the survivor set are stable run to run. Only minor prose wording carries any variance.</p>
+
+    <div class="sec-note sec-note--dark">
+      <p>The reasoning models are hosted; on rare, genuinely ambiguous turns a routing decision can flip. A per-conversation decision cache makes it deterministic within a conversation. We chose full-strength reasoning over hardcoded keyword rules, and were honest with ourselves about the trade-off.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 5 · PILLAR 3 · Data isolation (light) ========== -->
+<section class="sec-isolation-sec sec-white sec-pad" id="isolation">
+  <div class="sec-container sec-reveal">
+    <div class="sec-head">
+      <p class="sec-eyebrow"><span class="sec-eyebrow-num">03</span> &middot; Data isolation</p>
+      <h2 class="sec-h2">Isolation is a wall, <span class="sec-muted">not a filter.</span></h2>
+      <p class="sec-sub">Isolation in Vernais isn't a <code class="sec-mono">WHERE workspace_id = ?</code> you have to remember to write everywhere. It's structural.</p>
+    </div>
+
+    <!-- Two sealed workspaces bridged only by Integrations -->
+    <div class="vph vph--wide" data-slot="security-06" style="--vph-art:url('/assets/art/art-21.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-06.html" loading="lazy" title="Two isolated workspaces, each with its own sealed knowledge-graph and operational database; only Integrations bridges them, everything else walled off."></iframe></div></div>
+
+    <div class="sec-iso-duo">
+      <div class="sec-iso-card">
+        <h3 class="sec-firewall-h sec-h3">Every workspace is its own pair of databases</h3>
+        <p class="sec-body">When a workspace is created, it gets its own knowledge-graph database and its own operational database, cloned blank from the schema, with no data and no cross-links to any other workspace.</p>
+        <ul class="sec-list">
+          <li>A <b>Signal</b> written in Workspace A does not exist in Workspace B.</li>
+          <li>Memory, chat, initiatives, and the graph all live in the active workspace's own databases.</li>
+          <li>A fresh workspace starts genuinely empty, verified, not assumed.</li>
+        </ul>
+      </div>
+      <div class="sec-iso-card">
+        <h3 class="sec-firewall-h sec-h3">Membership is re-checked on every request</h3>
+        <p class="sec-body">The active workspace is bound per request from your session. Every data request re-checks your current membership before it touches a database, so a revoked seat loses access immediately, not at next login. An authenticated user with no active workspace <b>fails closed</b>: data routes are refused, not quietly served from a shared default.</p>
+      </div>
+    </div>
+
+    <div class="sec-shared-note">
+      <p class="sec-eyebrow sec-eyebrow--accent">The one shared thing: Integrations</p>
+      <p class="sec-sub">Connect a tool once and it shows connected across every workspace you belong to: the connection is shared, the <em>data it syncs</em> is not.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 6 · PILLAR 4 · Encryption & authentication (warm) ========== -->
+<section class="sec-crypto-sec sec-warm sec-pad" id="encryption">
+  <div class="sec-container sec-reveal">
+    <div class="sec-head">
+      <p class="sec-eyebrow"><span class="sec-eyebrow-num">04</span> &middot; Encryption &amp; auth</p>
+      <h2 class="sec-h2">Encryption &amp; authentication</h2>
+      <p class="sec-sub">Security at the login, in the cookie, and at rest.</p>
+    </div>
+
+    <div class="sec-grid sec-grid--4 sec-crypto">
+      <div class="sec-cell">
+        <div class="vph vph--square" data-slot="security-07" style="--vph-art:url('/assets/art/art-22.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-07.html" loading="lazy" title="Icon: Argon2id password hashing with a timing-equalized login path"></iframe></div></div>
+        <h3 class="sec-crypto-h sec-h3">Passwords</h3>
+        <ul class="sec-crypto-list sec-list">
+          <li>Passwords are hashed with <b>Argon2id</b>, the modern, memory-hard standard.</li>
+          <li>A timing-equalizer runs on the user-not-found path, so login can't be used to probe which emails exist.</li>
+          <li>Login and password-reset responses are generic, with no account enumeration.</li>
+        </ul>
+      </div>
+      <div class="sec-cell">
+        <div class="vph vph--square" data-slot="security-08" style="--vph-art:url('/assets/art/art-23.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-08.html" loading="lazy" title="Icon: opaque session tokens, SHA-256 hashed at rest in HttpOnly cookies"></iframe></div></div>
+        <h3 class="sec-crypto-h sec-h3">Sessions</h3>
+        <ul class="sec-crypto-list sec-list">
+          <li>A session is an <b>opaque token</b> in an <b>HttpOnly, Secure, SameSite</b> cookie, never readable by page scripts.</li>
+          <li>The database stores only the <b>SHA-256 hash</b> of the token. A database read can't reconstruct a live session.</li>
+          <li>Sessions are instantly revocable. Password reset or change revokes every active session.</li>
+        </ul>
+      </div>
+      <div class="sec-cell">
+        <div class="vph vph--square" data-slot="security-09" style="--vph-art:url('/assets/art/art-24.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-09.html" loading="lazy" title="Icon: AES-256-GCM encryption at rest for integration credentials and chat"></iframe></div></div>
+        <h3 class="sec-crypto-h sec-h3">At rest</h3>
+        <ul class="sec-crypto-list sec-list">
+          <li><b>AES-256-GCM</b> encrypts integration credentials and stored chat content.</li>
+          <li>Reset and email-change tokens are single-use, time-boxed, and hashed at rest.</li>
+        </ul>
+      </div>
+      <div class="sec-cell">
+        <div class="vph vph--square" data-slot="security-10" style="--vph-art:url('/assets/art/art-25.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-10.html" loading="lazy" title="Icon: Google Sign-In hardened with OAuth 2.0, PKCE, and OIDC"></iframe></div></div>
+        <h3 class="sec-crypto-h sec-h3"><img class="tool-logo" src="/assets/logos/google.svg" alt="Google" loading="lazy"> Google Sign-In</h3>
+        <ul class="sec-crypto-list sec-list">
+          <li>OAuth 2.0 <b>Authorization Code + PKCE</b> with <b>OIDC</b> verification, hardened against code interception and token substitution.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="sec-note">
+      <p>Pre-production hardening (strict-mode cookies, reset tokens out of the URL, a shared-store rate limiter) is tracked and enabled for production deployments.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 7 · PILLAR 5 · Roles & permissions (light) ========== -->
+<section class="sec-roles-sec sec-white sec-pad" id="roles">
+  <div class="sec-container sec-reveal">
+    <div class="sec-head">
+      <p class="sec-eyebrow"><span class="sec-eyebrow-num">05</span> &middot; Roles &amp; permissions</p>
+      <h2 class="sec-h2">Five roles, one editable matrix. <span class="sec-muted">Access is granted, not assumed.</span></h2>
+    </div>
+
+    <div class="sec-visual sec-scroll-x">
+      <table class="sec-matrix">
+        <caption class="sec-visually-hidden">Permission matrix: five roles against a nine-key permission catalog. The Owner role is locked to all permissions.</caption>
+        <thead>
+          <tr class="sec-matrix-head">
+            <th scope="col" class="sec-matrix-corner">Role</th>
+            <th scope="col"><code class="sec-mono">members</code></th>
+            <th scope="col"><code class="sec-mono">roles</code></th>
+            <th scope="col"><code class="sec-mono">workspace</code></th>
+            <th scope="col"><code class="sec-mono">billing</code></th>
+            <th scope="col"><code class="sec-mono">integrations</code></th>
+            <th scope="col"><code class="sec-mono">view</code></th>
+            <th scope="col"><code class="sec-mono">export</code></th>
+            <th scope="col"><code class="sec-mono">products</code></th>
+            <th scope="col"><code class="sec-mono">investigations</code></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="sec-matrix-row sec-matrix-row--owner">
+            <th scope="row" class="sec-matrix-rowname">Owner <span class="sec-matrix-lock" aria-hidden="true">&#128274;</span> <span class="sec-pill sec-pill--hot">locked</span></th>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+          </tr>
+          <tr class="sec-matrix-row">
+            <th scope="row" class="sec-matrix-rowname">Admin</th>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+          </tr>
+          <tr class="sec-matrix-row">
+            <th scope="row" class="sec-matrix-rowname">Manager</th>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+          </tr>
+          <tr class="sec-matrix-row">
+            <th scope="row" class="sec-matrix-rowname">Engineer</th>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+          </tr>
+          <tr class="sec-matrix-row">
+            <th scope="row" class="sec-matrix-rowname">Viewer</th>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--on" aria-label="granted">&#10003;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+            <td><span class="sec-matrix-mark sec-matrix-mark--off" aria-label="not granted">&#9675;</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="sec-body sec-caption sec-matrix-note">Example default configuration: the Owner can toggle any role&rsquo;s permissions, and the override persists per workspace.</p>
+
+    <div class="sec-note">
+      <p>The permission model is defined and Owner-manageable today. Per-feature enforcement of every key is the next layer. The model is the foundation it builds on.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 8 · PILLAR 6 · Compliance (light) ========== -->
+<section class="sec-compliance-sec sec-white sec-pad" id="compliance">
+  <div class="sec-container sec-reveal">
+    <div class="sec-head">
+      <p class="sec-eyebrow"><span class="sec-eyebrow-num">06</span> &middot; Compliance</p>
+      <h2 class="sec-h2">Our posture, <span class="sec-muted">stated honestly.</span></h2>
+      <p class="sec-sub">We won't claim a certificate we don't hold. Here's exactly where we are.</p>
+    </div>
+
+    <div class="sec-grid sec-grid--3 sec-compliance">
+      <div class="sec-cell sec-comp-card">
+        <h3 class="sec-comp-h sec-h3">SOC 2</h3>
+        <p class="sec-comp-detail">Encryption in transit and at rest, per-workspace isolation, role-based access, and full audit trails.</p>
+        <div class="sec-comp-status">
+          <span class="sec-pill sec-pill--ok">SOC 2-aligned by design</span>
+          <span class="sec-pill sec-pill--new">Type II certification &middot; in progress</span>
+        </div>
+      </div>
+      <div class="sec-cell sec-comp-card">
+        <h3 class="sec-comp-h sec-h3">GDPR &amp; data handling</h3>
+        <p class="sec-comp-detail">Per-workspace isolation, deletion flows, and audit trails support data-subject requests.</p>
+        <div class="sec-comp-status">
+          <span class="sec-pill sec-pill--ok">Supports data-subject requests</span>
+          <span class="sec-pill sec-pill--new">Formal GDPR documentation &middot; in progress</span>
+        </div>
+      </div>
+      <div class="sec-cell sec-comp-card">
+        <h3 class="sec-comp-h sec-h3">Data Processing Agreement</h3>
+        <p class="sec-comp-detail">A DPA is available for your legal review on request.</p>
+        <div class="sec-comp-status">
+          <span class="sec-pill sec-pill--draft">Available on request</span>
+        </div>
+      </div>
+      <div class="sec-cell sec-comp-card">
+        <h3 class="sec-comp-h sec-h3">Data residency</h3>
+        <p class="sec-comp-detail">Single-region deployment today.</p>
+        <div class="sec-comp-status">
+          <span class="sec-pill sec-pill--ok">Single-region today</span>
+          <span class="sec-pill sec-pill--draft">Region selection &amp; multi-region &middot; roadmap</span>
+        </div>
+      </div>
+      <div class="sec-cell sec-comp-card">
+        <h3 class="sec-comp-h sec-h3">Subprocessors</h3>
+        <p class="sec-comp-detail">A current list of the subprocessors we rely on.</p>
+        <div class="sec-comp-status">
+          <span class="sec-pill sec-pill--draft">Current list &middot; available on request</span>
+        </div>
+      </div>
+      <div class="sec-cell sec-comp-card">
+        <h3 class="sec-comp-h sec-h3">Penetration testing</h3>
+        <p class="sec-comp-detail">Internal adversarial review is continuous. Every major surface goes through a multi-agent security review before it ships.</p>
+        <div class="sec-comp-status">
+          <span class="sec-pill sec-pill--new">Independent third-party pen test &middot; scheduled</span>
+          <span class="sec-pill sec-pill--ok">Continuous internal review</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec-note">
+      <p>These markers are honest placeholders, not claims. If you need a specific document, artifact, or timeline for your review, ask. We'll tell you exactly what exists today and what's scheduled.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 10 · TRUST PRINCIPLES (warm) ========== -->
+<section class="sec-principles-sec sec-warm sec-pad" id="principles">
+  <div class="sec-container sec-reveal">
+    <div class="sec-head">
+      <p class="sec-eyebrow">The trust principles, in one place</p>
+      <h2 class="sec-h2">Every number has a receipt. <span class="sec-muted">Here's the whole list.</span></h2>
+    </div>
+
+    <div class="sec-grid sec-grid--3 sec-principles">
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">01</code></span>
+        <h3 class="sec-principle-t sec-h3">Every number has a receipt</h3>
+        <p class="sec-principle-d sec-body">Exact filter recipe, the query, a sample of matched rows. No silent transforms.</p>
+      </div>
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">02</code></span>
+        <h3 class="sec-principle-t sec-h3">Facts stored once</h3>
+        <p class="sec-principle-d sec-body">Causality is derived fresh at query time, never baked into the graph.</p>
+      </div>
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">03</code></span>
+        <h3 class="sec-principle-t sec-h3">A closed-menu grounding lock</h3>
+        <p class="sec-principle-d sec-body">A metric can only pick from real, discovered events.</p>
+      </div>
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">04</code></span>
+        <h3 class="sec-principle-t sec-h3">Confidence is honest and stable</h3>
+        <p class="sec-principle-d sec-body">The NLI gate caps unentailed causal claims at medium.</p>
+      </div>
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">05</code></span>
+        <h3 class="sec-principle-t sec-h3">Same question, same answer</h3>
+        <p class="sec-principle-d sec-body">Seed-locked jury, cached hypotheses, reproducible scores.</p>
+      </div>
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">06</code></span>
+        <h3 class="sec-principle-t sec-h3">It says "I don't know"</h3>
+        <p class="sec-principle-d sec-body">When there's no evidence.</p>
+      </div>
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">07</code></span>
+        <h3 class="sec-principle-t sec-h3">Complete data isolation</h3>
+        <p class="sec-principle-d sec-body">A database pair per workspace, membership re-checked every call.</p>
+      </div>
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">08</code></span>
+        <h3 class="sec-principle-t sec-h3">Encrypted where it matters</h3>
+        <p class="sec-principle-d sec-body">Argon2id, hashed opaque sessions, AES-256-GCM at rest, OIDC hardening.</p>
+      </div>
+      <div class="sec-cell sec-principle">
+        <span class="sec-principle-glyph" aria-hidden="true"><code class="sec-mono">09</code></span>
+        <h3 class="sec-principle-t sec-h3">Everything audited</h3>
+        <p class="sec-principle-d sec-body">Per-workspace activity log, separate immutable admin trail.</p>
+      </div>
+    </div>
+  </div>
+</section>
+

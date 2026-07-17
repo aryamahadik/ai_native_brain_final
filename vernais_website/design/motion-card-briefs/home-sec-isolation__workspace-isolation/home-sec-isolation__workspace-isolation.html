@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Workspace isolation</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e6e0;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#26241f;--ink2:#3f3c35;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:300px;height:300px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 22%,#faf7f1,#f2eee6 60%,#ebe7de);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:250px;display:flex;flex-direction:column;align-items:center}
+/* the access call */
+.call{position:absolute;left:22px;top:-4px;display:inline-flex;align-items:center;gap:5px;font-size:8.5px;letter-spacing:.05em;color:var(--mut);background:#fff;border:1px solid var(--line2);border-radius:4px;padding:3px 7px;opacity:0;transform:translate(-6px,-8px);transition:opacity .35s ease,transform .5s cubic-bezier(.4,0,.25,1);z-index:4;white-space:nowrap}
+.call.in{opacity:1;transform:none}
+.call .cd{width:5px;height:5px;border-radius:50%;background:var(--ghost);transition:background .3s ease}
+.call.ok .cd{background:var(--acc)}
+/* two workspaces + seam */
+.row{display:flex;align-items:stretch;width:100%;margin-top:26px}
+.ws{flex:1;background:#fff;border:1px solid var(--line);border-radius:7px;padding:11px 10px 12px;display:flex;flex-direction:column;align-items:center;gap:9px;transition:border-color .35s ease,box-shadow .35s ease}
+.ws.hit{border-color:var(--soft-bd);box-shadow:0 0 0 3px rgba(91,155,213,.13)}
+.ws-n{font-family:var(--mono);font-size:9px;color:var(--faint);letter-spacing:.02em}
+.ws.hit .ws-n{color:var(--acc-deep)}
+.dbs{display:flex;gap:8px}
+.db{width:26px;height:32px;color:var(--ghost);transition:color .35s ease}
+.ws.hit .db{color:#9fb9cf}
+.db svg{width:26px;height:32px}
+.db path,.db ellipse{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+/* the sealed seam */
+.seam{flex:0 0 12px;position:relative;display:flex;align-items:center;justify-content:center}
+.seam i{width:2px;height:78%;border-radius:2px;background:var(--line2);transition:background .35s ease,box-shadow .45s ease}
+.seam.sealed i{background:var(--acc);box-shadow:0 0 0 2px rgba(91,155,213,.16),0 0 9px rgba(91,155,213,.6)}
+.seam .blk{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.4);width:15px;height:15px;border-radius:50%;background:#fff;border:1.6px solid var(--acc);display:grid;place-items:center;opacity:0;transition:opacity .3s ease,transform .35s cubic-bezier(.34,1.8,.5,1)}
+.seam.sealed .blk{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.seam .blk svg{width:9px;height:9px;color:var(--acc-deep)}
+/* badge + caption */
+.badge{margin-top:15px;display:inline-flex;align-items:center;gap:6px;font-size:9.5px;letter-spacing:.03em;color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd);border-radius:4px;padding:5px 9px;opacity:0;transform:translateY(4px);transition:opacity .35s ease,transform .35s cubic-bezier(.22,1,.36,1)}
+.badge.on{opacity:1;transform:none}
+.badge .ck{width:11px;height:11px;border-radius:50%;background:var(--acc);display:grid;place-items:center}
+.badge .ck svg{width:7px;height:7px;color:#fff}
+.cap{margin-top:12px;font-size:9.5px;color:var(--faint);text-align:center;line-height:1.45}
+.cap b{color:var(--mut);font-weight:560}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="card">
+      <span class="call" id="call"><span class="cd"></span>access call</span>
+      <div class="row">
+        <div class="ws" id="wsA">
+          <div class="dbs">
+            <span class="db"><svg viewBox="0 0 24 32"><ellipse cx="12" cy="6" rx="8.5" ry="3.4"/><path d="M3.5 6v20c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4V6"/><path d="M3.5 12.6c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/><path d="M3.5 19.2c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/></svg></span>
+            <span class="db"><svg viewBox="0 0 24 32"><ellipse cx="12" cy="6" rx="8.5" ry="3.4"/><path d="M3.5 6v20c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4V6"/><path d="M3.5 12.6c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/><path d="M3.5 19.2c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/></svg></span>
+          </div>
+          <div class="ws-n">ws_acme</div>
+        </div>
+        <div class="seam" id="seam">
+          <i></i>
+          <span class="blk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-11"/></svg></span>
+        </div>
+        <div class="ws" id="wsB">
+          <div class="dbs">
+            <span class="db"><svg viewBox="0 0 24 32"><ellipse cx="12" cy="6" rx="8.5" ry="3.4"/><path d="M3.5 6v20c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4V6"/><path d="M3.5 12.6c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/><path d="M3.5 19.2c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/></svg></span>
+            <span class="db"><svg viewBox="0 0 24 32"><ellipse cx="12" cy="6" rx="8.5" ry="3.4"/><path d="M3.5 6v20c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4V6"/><path d="M3.5 12.6c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/><path d="M3.5 19.2c0 1.9 3.8 3.4 8.5 3.4s8.5-1.5 8.5-3.4"/></svg></span>
+          </div>
+          <div class="ws-n">ws_globex</div>
+        </div>
+      </div>
+      <span class="badge" id="badge"><span class="ck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-11"/></svg></span>membership re-checked</span>
+      <div class="cap">the call <b>never crosses</b> the seam</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=300, SH=300, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function reset(){
+  $('call').classList.remove('in','ok');
+  $('wsA').classList.remove('hit');
+  $('seam').classList.remove('sealed');
+  $('badge').classList.remove('on');
+}
+async function runOnce(){
+  reset();
+  await wait(750);                 // 1) two workspaces sit apart, seam faint
+  $('call').classList.add('in');   // 2) an access call arrives at ws_acme
+  await wait(480);
+  $('wsA').classList.add('hit');
+  await wait(340);
+  $('call').classList.add('ok');   //    membership check ticks blue
+  $('badge').classList.add('on');
+  await wait(260);
+  $('seam').classList.add('sealed'); //  seam seals bright: the call never crosses
+  await wait(1650);                // 3) hold
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ $('call').classList.add('in','ok'); $('wsA').classList.add('hit'); $('seam').classList.add('sealed'); $('badge').classList.add('on'); return; }
+  if(m==='idle'){ reset(); return; }
+  (async function loop(){ await wait(300); while(true){ await runOnce(); await wait(400); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

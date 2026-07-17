@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Data-flow walkthrough</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e5de;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--halo:rgba(91,155,213,.2);--card:#fffdf9;--ink:#2a2620;--ink2:#443f37;--mut:#948d80;--faint:#b7b0a3;--line:#ece6db;--done:#c3bcac;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:380px;height:380px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:308px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 30px 66px -40px rgba(52,42,26,.4);padding:18px 20px 16px}
+.eb{font-size:9.5px;font-weight:500;letter-spacing:.13em;color:var(--faint);text-transform:uppercase;display:flex;align-items:center;gap:7px;margin-bottom:15px}
+.eb .sig{font-family:var(--mono);color:var(--mut);text-transform:none;letter-spacing:0}
+.track{position:relative;padding-left:4px}
+.thread-base{position:absolute;left:13px;top:8px;bottom:8px;width:2px;background:var(--line);border-radius:2px}
+.thread-fill{position:absolute;left:13px;top:8px;width:2px;height:0;background:var(--acc);border-radius:2px;box-shadow:0 0 7px rgba(91,155,213,.5);transition:height .32s linear}
+.stg{position:relative;display:flex;align-items:center;gap:12px;height:33px;padding-left:2px}
+.dot{position:relative;z-index:2;flex:0 0 16px;width:16px;height:16px;border-radius:50%;background:var(--card);border:2px solid #d8d2c6;transition:all .3s cubic-bezier(.34,1.56,.64,1)}
+.stg.done .dot{border-color:var(--done);background:var(--done)}
+.stg.active .dot{border-color:var(--acc);background:var(--acc);box-shadow:0 0 0 4px var(--halo)}
+.lbl{font-family:var(--mono);font-size:12.5px;color:var(--faint);letter-spacing:0;transition:color .3s ease}
+.stg.done .lbl{color:var(--ink2)}
+.stg.active .lbl{color:var(--acc-deep)}
+.stg.terminal.active .lbl{color:var(--acc-deep);font-weight:500}
+.meta{margin-left:auto;font-size:10px;color:var(--faint);letter-spacing:.01em;transition:opacity .3s ease}
+.stg.done .meta,.stg.active .meta{color:var(--mut)}
+.arrow{position:absolute;left:5px;font-size:9px;color:var(--faint)}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="card">
+      <div class="eb">Data-flow walkthrough <span class="sig">signal #4471</span></div>
+      <div class="track">
+        <div class="thread-base"></div>
+        <div class="thread-fill" id="fill"></div>
+        <div class="stg" id="s0"><span class="dot"></span><span class="lbl">raw</span><span class="meta">payload in</span></div>
+        <div class="stg" id="s1"><span class="dot"></span><span class="lbl">dedup</span><span class="meta">drop repeats</span></div>
+        <div class="stg" id="s2"><span class="dot"></span><span class="lbl">embed</span><span class="meta">to vector</span></div>
+        <div class="stg" id="s3"><span class="dot"></span><span class="lbl">route</span><span class="meta">pick lane</span></div>
+        <div class="stg" id="s4"><span class="dot"></span><span class="lbl">extract</span><span class="meta">pull fields</span></div>
+        <div class="stg" id="s5"><span class="dot"></span><span class="lbl">verify</span><span class="meta">NLI check</span></div>
+        <div class="stg" id="s6"><span class="dot"></span><span class="lbl">resolve</span><span class="meta">merge entity</span></div>
+        <div class="stg terminal" id="s7"><span class="dot"></span><span class="lbl">topic</span><span class="meta">clustered</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=380, SH=380, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+var N=8, fill=$('fill');
+var stgs=[]; for(var i=0;i<N;i++) stgs.push($('s'+i));
+function reset(){ fill.style.height='0'; stgs.forEach(function(s){s.classList.remove('active','done');}); }
+async function runOnce(){
+  reset();
+  await wait(650);
+  for(var i=0;i<N;i++){
+    fill.style.height=((i)/(N-1)*100)+'%';
+    stgs[i].classList.add('active');
+    await wait(300);
+    if(i<N-1){ stgs[i].classList.remove('active'); stgs[i].classList.add('done'); }
+    await wait(45);
+  }
+  fill.style.height='100%';
+  // terminal 'topic' holds blue
+  await wait(1500);
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){
+    fill.style.height='100%';
+    for(var i=0;i<N-1;i++) stgs[i].classList.add('done');
+    stgs[N-1].classList.add('active');
+    return;
+  }
+  (async function loop(){ await wait(400); while(true){ await runOnce(); await wait(400); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

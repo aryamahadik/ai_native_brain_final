@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tickets · Lineage ribbon</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+/* tokens lifted verbatim from src/pages/tickets/tickets.css */
+:root{
+  --acc:#5b9bd5;--acc-deep:#3f7fb8;--mine-shaft:#292929;--card-bg:#f7f6f5;
+  --muted-41:rgba(4,3,1,.41);--muted-59:rgba(3,3,2,.59);
+  --hairline:rgba(34,23,11,.09);--grid-line:#e8e6e4;--faint:#b3b0a8;
+  --ease:cubic-bezier(.22,.61,.36,1);--spring:cubic-bezier(.34,1.4,.5,1);
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+#fit{transform-origin:center center}
+.stage{width:600px;height:600px;position:relative;overflow:hidden;border-radius:2px;
+  background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);
+  opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.card{width:540px;height:540px;background:#fff;border:1px solid var(--hairline);border-radius:8px;
+  box-shadow:0 34px 80px -40px rgba(40,34,26,.36);padding:26px 28px;display:flex;flex-direction:column}
+/* JS-driven class + transition, never a CSS keyframe */
+.rise{opacity:0;transform:translateY(8px);transition:opacity .5s ease,transform .55s var(--ease)}
+.rise.in{opacity:1;transform:none}
+.hd{display:flex;align-items:center;gap:10px}
+.tag{font-size:10px;font-weight:500;letter-spacing:.06em;color:#8b887f;background:#f2f1ee;border:1px solid var(--grid-line);border-radius:4px;padding:3px 9px;text-transform:uppercase}
+.hd .ht{font-family:var(--mono);font-size:11.5px;color:#a5a29a}
+.title{font-size:22px;font-weight:500;color:var(--mine-shaft);letter-spacing:-.02em;margin:11px 0 4px}
+.sub{font-size:12.5px;color:var(--muted-59);margin-bottom:6px}
+.mid{flex:1;display:flex;align-items:center}
+
+/* ---- the lineage ribbon (.tickets-lineage), verbatim geometry ---- */
+.lineage{position:relative;display:flex;align-items:flex-start;justify-content:space-between;width:100%;
+  padding:26px 20px;border:1px solid var(--grid-line);border-radius:14px;background:var(--card-bg)}
+.seglayer{position:absolute;inset:0;pointer-events:none}
+.lin-node{display:flex;flex-direction:column;align-items:center;gap:9px;flex:0 0 auto;text-align:center;
+  opacity:0;transform:translateY(6px);transition:opacity .38s ease,transform .42s var(--spring)}
+.lin-node.in{opacity:1;transform:none}
+.lin-dot{width:11px;height:11px;border-radius:50%;background:#fff;border:1.5px solid var(--muted-41);
+  transition:background .4s ease,border-color .4s ease,box-shadow .5s ease}
+.lin-node--end.lit .lin-dot{background:var(--acc);border-color:var(--acc);box-shadow:0 0 0 4px rgba(91,155,213,.16)}
+.lin-lbl{font-size:12px;font-weight:500;letter-spacing:-.14px;color:var(--mine-shaft);white-space:nowrap;
+  display:flex;flex-direction:column;align-items:center;gap:2px;transition:color .4s ease}
+.lin-lbl code{font-family:var(--mono);font-size:10.5px;color:var(--muted-59)}
+.lin-node--end.lit .lin-lbl{color:var(--acc-deep)}
+/* seg keeps its flex box; only the paint scales, so nothing reflows */
+.lin-seg{position:absolute;height:1.5px;transform:scaleX(0);transform-origin:left;
+  transition:transform .42s var(--ease)}
+.lin-seg.in{transform:scaleX(1)}
+.cap{font-size:12px;color:var(--faint);text-align:center;margin-top:4px}
+@media (prefers-reduced-motion:reduce){.stage,.rise,.lin-node,.lin-seg,.lin-dot,.lin-lbl{transition:none}}
+</style></head>
+<body>
+<div id="fit"><div class="stage" id="stage"><div class="card">
+  <div class="hd rise" id="r0"><span class="tag">task</span><span class="ht">IN-42-T3 &middot; lineage</span></div>
+  <div class="title rise" id="r1">Add regression test cover</div>
+  <div class="sub rise" id="r2">Open any task and the thread back to the evidence is already there.</div>
+  <div class="mid">
+    <div class="lineage rise" id="r3">
+      <span class="seglayer">
+        <span class="lin-seg" id="g0"></span><span class="lin-seg" id="g1"></span>
+        <span class="lin-seg" id="g2"></span><span class="lin-seg" id="g3"></span>
+      </span>
+      <span class="lin-node" id="p0"><span class="lin-dot"></span><span class="lin-lbl"><code>IN-42-T3</code></span></span>
+      <span class="lin-node" id="p1"><span class="lin-dot"></span><span class="lin-lbl">Solution<code>IN-42-S1</code></span></span>
+      <span class="lin-node" id="p2"><span class="lin-dot"></span><span class="lin-lbl">Hypothesis<code>IN-42-H1</code></span></span>
+      <span class="lin-node" id="p3"><span class="lin-dot"></span><span class="lin-lbl">Investigation<code>IN-42</code></span></span>
+      <span class="lin-node lin-node--end" id="p4"><span class="lin-dot"></span><span class="lin-lbl">Case file<code>evidence</code></span></span>
+    </div>
+  </div>
+  <div class="cap rise" id="r4">Every ticket traces back to evidence.</div>
+</div></div></div>
+<script>
+(function(){"use strict";
+var fit=document.getElementById('fit'),stage=document.getElementById('stage');
+var SW=600,SH=600,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-16)/SW,(window.innerHeight-16)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+var heads=['r0','r1','r2','r3','r4'].map($);
+var lineage=$('r3');
+// one continuous grey -> blue ramp; each seg paints its own slice of it,
+// so the graduation runs across the whole chain toward the Case file
+function ramp(t){
+  var a=[41,41,41,.26], b=[91,155,213,.62];
+  return 'rgba('+Math.round(a[0]+(b[0]-a[0])*t)+','+Math.round(a[1]+(b[1]-a[1])*t)+','
+    +Math.round(a[2]+(b[2]-a[2])*t)+','+(a[3]+(b[3]-a[3])*t).toFixed(3)+')';
+}
+// segments are measured dot-centre to dot-centre so the thread is unbroken;
+// laying them out in the flex flow leaves gaps, because each label column is wider than its dot
+function layout(){
+  // measure the dots in their FINAL resting position: the nodes start life with
+  // transform:translateY(6px) (pre-.in), so measuring as-is pins the thread 6px
+  // below the dot centres. neutralise the transform for the read, then restore it
+  // so the entrance animation is untouched.
+  var saved=nodes.map(function(n){return [n.style.transition,n.style.transform];});
+  nodes.forEach(function(n){n.style.transition='none';n.style.transform='none';});
+  var lr=lineage.getBoundingClientRect();
+  var k=(stage.getBoundingClientRect().width/SW)||1;
+  for(var i=0;i<4;i++){
+    var d1=nodes[i].querySelector('.lin-dot').getBoundingClientRect();
+    var d2=nodes[i+1].querySelector('.lin-dot').getBoundingClientRect();
+    var x1=((d1.left+d1.width/2)-lr.left)/k, x2=((d2.left+d2.width/2)-lr.left)/k;
+    var y=((d1.top+d1.height/2)-lr.top)/k;
+    segs[i].style.left=(x1+6.5)+'px';
+    segs[i].style.width=Math.max(0,(x2-6.5)-(x1+6.5))+'px';
+    segs[i].style.top=(y-0.75)+'px';
+    segs[i].style.background='linear-gradient(90deg,'+ramp(i/4)+','+ramp((i+1)/4)+')';
+  }
+  nodes.forEach(function(n,j){n.style.transition=saved[j][0];n.style.transform=saved[j][1];});
+}
+window.addEventListener('resize',layout);
+var nodes=['p0','p1','p2','p3','p4'].map($);
+var segs=['g0','g1','g2','g3'].map($);
+function reset(){
+  heads.forEach(function(e){e.classList.remove('in');});
+  nodes.forEach(function(e){e.classList.remove('in');});
+  segs.forEach(function(e){e.classList.remove('in');});
+  $('p4').classList.remove('lit');
+}
+function settle(){
+  heads.forEach(function(e){e.classList.add('in');});
+  nodes.forEach(function(e){e.classList.add('in');});
+  segs.forEach(function(e){e.classList.add('in');});
+  $('p4').classList.add('lit');
+}
+async function runOnce(){
+  reset();
+  await wait(240);
+  $('r0').classList.add('in'); await wait(110);
+  $('r1').classList.add('in'); await wait(110);
+  $('r2').classList.add('in'); await wait(180);
+  $('r3').classList.add('in'); await wait(320);
+  // the thread traces itself back to the evidence, node by node
+  for(var i=0;i<5;i++){
+    nodes[i].classList.add('in');
+    await wait(190);
+    if(i<4){ segs[i].classList.add('in'); await wait(330); }
+  }
+  // the terminus is the evidence: it lights last
+  await wait(120);
+  $('p4').classList.add('lit');
+  await wait(340);
+  $('r4').classList.add('in');
+  await wait(2500);
+}
+function boot(){
+  layout();
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ settle(); return; }
+  if(m==='idle'){ reset(); return; }
+  (async function loop(){ await wait(260); while(true){ await runOnce(); await wait(320); } })();
+}
+if(document.readyState!=='loading')boot();else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script></body></html>

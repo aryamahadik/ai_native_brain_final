@@ -397,6 +397,20 @@ _READONLY_TOOLS = frozenset({
     "trace_calls", "find_definition", "find_references"})
 
 
+# KG DATA-LOOKUP tools. A model can fire MANY of these with DIFFERENT args (distinct signatures) and so
+# evade both the identical-repeat and the ABABAB cycle guards — flailing without ever answering. This is
+# the classic failure on an OPEN DIAGNOSTIC question ('is there an issue with DTF printing and the
+# warehouse') that a pile of counts cannot settle: the model should have called deep_investigate, not
+# looped on kg_count/kg_sample. The churn guard below counts DISTINCT data lookups and, once it crosses
+# the limit with no answer, nudges the model ONCE to converge-or-escalate.
+_DATA_LOOKUP_TOOLS = frozenset({
+    "kg_count", "kg_breakdown", "kg_classify", "kg_sample", "kg_search_records", "kg_multi_search",
+    "data_lookup", "field_index", "distinct_field_values"})
+# distinct data lookups in ONE turn before the convergence nudge fires (a normal data question is 1-4
+# calls: sample → count, or a couple of breakdowns; 6+ distinct lookups with no answer = flailing).
+DATA_CHURN_LIMIT = int(os.environ.get("AGENTLOOP_DATA_CHURN_LIMIT", "6"))
+
+
 # IMPORTANT: this is an INSTRUCTION, never a query. It must NOT contain a quotable noun-phrase a literal
 # tool-using model would copy verbatim into a search (the old "find where it's actually invoked" made Kimi
 # grep that exact sentence, repeat it, and trip the loop guard). Phrase every step as an ACTION on
@@ -543,6 +557,9 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None,
     seen_calls = {}                                            # call signature -> times executed (stuck-detector)
     call_history = []                                         # recent call sigs (rolling) for ABABAB cycle detect
     _selfchecks = 0                                            # CODE self-verification rounds done this turn
+    _data_lookup_sigs = set()                                 # DISTINCT data-lookup sigs (churn/convergence guard)
+    _churn_nudged = False                                     # convergence nudge fired at most once per turn
+    _can_investigate = "deep_investigate" in allowed_names    # is escalation actually available this turn?
     for _turn in range(_max_turns):
         if _stop():
             return
@@ -647,6 +664,8 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None,
                 # 'vanished' from the timeline).
                 sig = _call_sig(c["name"], c["arguments"])
                 seen_calls[sig] = seen_calls.get(sig, 0) + 1
+                if c["name"] in _DATA_LOOKUP_TOOLS:            # track DISTINCT data lookups for the churn guard
+                    _data_lookup_sigs.add(sig)
                 # ABABAB alternating-cycle guard (reliability): catches ping-pong loops the identical-repeat
                 # detector misses — search A → read B → search A → read B. Detect a repeating cycle of length
                 # 2..6 (≥2 reps) over the rolling call history; block it with a visible step + a [LOOP GUARD]
@@ -681,6 +700,20 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None,
                 if BURST_SLEEP:
                     time.sleep(BURST_SLEEP)
             record(calls, results)
+            # CONVERGENCE / DATA-CHURN GUARD (reliability): the model fired many DISTINCT data lookups
+            # (each a unique signature, so the repeat/cycle guards never triggered) but hasn't answered.
+            # This is the open-diagnostic failure — 'is there an issue with X' can't be settled by a pile
+            # of counts, and the model will keep flailing to MAX_TURNS. Nudge ONCE: converge on an answer,
+            # or escalate to deep_investigate if this is a root-cause/health question (when available).
+            if not _churn_nudged and len(_data_lookup_sigs) >= DATA_CHURN_LIMIT:
+                _churn_nudged = True
+                _esc = (" If the question is really asking whether something is WRONG / broken / risky / "
+                        "healthy — a diagnosis, not a number — a stack of counts will NOT settle it: call "
+                        "deep_investigate ONCE instead and weave in its cited answer.") if _can_investigate else ""
+                nudge("[CONVERGE] You have now run " + str(len(_data_lookup_sigs)) + " different data "
+                      "lookups without giving an answer. STOP gathering. Write your best grounded answer "
+                      "NOW from what these tools already returned — state plainly what you found and what "
+                      "the data does or does not show." + _esc)
             continue
         final = streamed or buffered
         if final and not _is_jsonish(final):

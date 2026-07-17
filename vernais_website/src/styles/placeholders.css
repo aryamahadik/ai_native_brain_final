@@ -1,0 +1,229 @@
+/* ============================================================================
+   Visual placeholders (.vph)
+   Each real visual is replaced by a framed placeholder: an inner white box that
+   states what the visual should be, centered inside a larger box whose ring is
+   filled with an art background image. Sharp corners throughout.
+
+   Shape rules:
+     .vph--square     grid-cell / one-side visuals            (1:1)
+     .vph--wide       full-width screen / mockup visuals       (16:9)
+     .vph--portrait   tall card / grid visuals                 (4:5)
+     .vph--half       stacked half-height box (two per column) (2:1)
+     .vph-split       full-width but wide-thin: a square art
+                      box on one side, the text on the other
+
+   Per-instance art set inline: style="--vph-art:url('/assets/art/art-03.jpg')"
+   ========================================================================== */
+.vph {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background-color: #2a2a2a;
+  background-image: var(--vph-art);
+  background-size: cover;
+  background-position: center;
+  overflow: hidden;
+  border-radius: 0; /* sharp corners */
+  isolation: isolate;
+}
+.vph--square {
+  aspect-ratio: 1 / 1;
+}
+.vph--wide {
+  aspect-ratio: 16 / 9;
+}
+.vph--portrait {
+  aspect-ratio: 4 / 5;
+}
+.vph--half {
+  aspect-ratio: 2 / 1;
+}
+.vph::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 8, 6, 0.18);
+  z-index: 0;
+}
+.vph-box {
+  position: absolute;
+  inset: 7%; /* the art ring */
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  background: #fff;
+  border-radius: 0; /* sharp corners */
+  padding: 28px 26px; /* internal breathing room */
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.3);
+}
+/* Photo variant: a real image fills the framed inner box (keeps the art-ring surround).
+   Uses a background image so a missing file degrades to the clean white box, not a
+   broken-image icon. Set the photo inline: style="--vph-photo:url('/assets/…')". */
+.vph-box--photo {
+  padding: 0;
+  overflow: hidden;
+  background-image: var(--vph-photo);
+  background-size: cover;
+  background-position: center 25%;
+  background-repeat: no-repeat;
+}
+/* Motion variant: a built graphic fills the framed inner box (keeps the art-ring
+   surround). Each graphic is a standalone document with its own inline CSS/JS, so
+   it rides in an iframe: no stylesheet can leak in either direction, and the 88 of
+   them can't collide with each other. The graphic scales itself to whatever frame
+   it's given, so the box just hands over the full area. Lazy-loaded, so a page
+   only pays for the cards actually scrolled to. Published by scripts/sync-motion.mjs. */
+.vph-box--motion {
+  padding: 0;
+  overflow: hidden;
+  /* No white card and no lift: the graphic's stage brings its own background, so
+     anywhere it doesn't reach should be the art photo, not a box floating on it. */
+  background: transparent;
+  box-shadow: none;
+}
+.vph-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.vph-kicker {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #5b9bd5;
+}
+.vph-label {
+  font-family:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: #292929;
+  max-width: 42ch;
+  margin: 0;
+}
+.vph-label--quote {
+  font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+/* ---- split: square art box on one side, text on the other ---- */
+.vph-split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 40px;
+  align-items: center;
+}
+.vph-split--rev .vph {
+  order: 2;
+}
+.vph-split--rev .vph-split-text {
+  order: 1;
+}
+.vph-split .vph {
+  aspect-ratio: 1 / 1;
+}
+.vph-split-text {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.vph-split-text .vph-label {
+  font-size: 15.5px;
+  line-height: 1.55;
+  max-width: 52ch;
+  text-align: left;
+}
+.vph-split-text .vph-kicker {
+  text-align: left;
+}
+
+/* ---- alignment & spacing ----
+   Pin a trailing in-cell (square) visual to the bottom of its card so every box
+   in a grid row starts on the same line (cards stretch to equal height). */
+.vph--square:last-child {
+  margin-top: auto;
+}
+/* Breathing room around full-width placeholders so surrounding text isn't cramped. */
+.vph--wide {
+  margin: 36px 0 32px;
+}
+.vph-split {
+  margin: 38px 0 32px;
+}
+/* Guarantee a gap between a card's text and a bottom-pinned square box, even in
+   the tallest card of a row (where the auto margin collapses to zero). Applied
+   to the text element that precedes the box, so the box keeps its bottom pin. */
+:where(*):has(+ .vph--square:last-child) {
+  margin-bottom: 24px;
+}
+/* Box-then-text layout (e.g. an icon card): gap below the leading box. */
+.vph--square:first-child {
+  margin-bottom: 24px;
+}
+/* Text that immediately follows a full-width placeholder gets a top gap too. */
+.vph--wide + *,
+.vph-split + * {
+  margin-top: 22px;
+}
+
+@media (max-width: 720px) {
+  .vph-split {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .vph-split--rev .vph {
+    order: 0;
+  }
+  .vph-split--rev .vph-split-text {
+    order: 0;
+  }
+  .vph--wide {
+    aspect-ratio: 3 / 2;
+  }
+}
+
+/* ---- tool logos (colorful, icon-only, no background) ---- */
+.tool-logo {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  display: inline-block;
+  vertical-align: middle;
+  flex: 0 0 auto;
+}
+.tool-logos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  margin: 16px 0 2px;
+}
+.tool-logo-fallback {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font:
+    600 9px/1 'Inter',
+    sans-serif;
+  letter-spacing: 0.02em;
+  color: #3a3a3a;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Pages — Synced blocks</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:600px;height:600px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.wrap{width:556px;display:flex;flex-direction:column;gap:14px}
+.wtop{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--faint)}
+.wtop .fn{font-family:var(--mono);color:#8b887f}.wtop .fn b{color:#57544e;font-weight:500}
+.wtop .sv{margin-left:auto;font-size:10.5px;color:#a8a59d}
+.dtitle{font-size:23px;font-weight:500;color:var(--ink);letter-spacing:-.02em}
+.dintro{font-size:13px;color:#6d6a61;line-height:1.55;margin-top:-2px}
+.dnote{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:11px;color:var(--faint)}
+.dnote::before{content:'';width:6px;height:6px;border-radius:50%;background:#5a9a6a}
+.row{display:flex;align-items:stretch;gap:0}
+.block{position:relative;flex:1;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 22px 50px -32px rgba(40,34,26,.3);padding:0;overflow:hidden;transition:box-shadow .4s,border-color .4s}
+.block::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:#d9d6ce;transition:background .35s}
+.block.sync{border-color:#cfe0f1;box-shadow:0 22px 50px -28px rgba(63,127,184,.36),0 0 0 3px rgba(91,155,213,.1)}
+.block.sync::before{background:var(--acc)}
+.b-h{display:flex;align-items:center;gap:8px;padding:13px 15px 10px}
+.b-ic{width:24px;height:24px;border-radius:6px;background:#f4f3f0;border:1px solid var(--line);display:grid;place-items:center;color:#8b887f}
+.b-ic svg{width:14px;height:14px}
+.b-title{font-size:13px;font-weight:500;color:var(--ink)}
+.pill{margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-size:9px;font-weight:500;letter-spacing:.02em;color:#9b988f;background:#f4f3f0;border-radius:20px;padding:3px 8px 3px 6px}
+.pill svg{width:10px;height:10px;color:#b0ada4}
+.badge{margin-left:auto;display:none;align-items:center;gap:5px;font-size:9px;font-weight:500;color:var(--acc-deep);background:#e7f1fb;border:1px solid #d3e4f6;border-radius:20px;padding:3px 8px}
+.badge svg{width:10px;height:10px;color:var(--acc)}
+.block.flash .pill{display:none}.block.flash .badge{display:inline-flex}
+.b-body{padding:0 15px 14px;font-size:13px;line-height:1.6;color:#48453e}
+.b-body .w{transition:color .2s,background .2s;border-radius:3px;padding:0 1px}
+.block.sync .b-body .w{color:var(--acc-deep);font-weight:500}
+.block.rt.flash .b-body .w{background:#e7f1fb;box-shadow:0 0 0 3px #e7f1fb}
+.caret{display:inline-block;width:2px;height:15px;background:var(--acc);margin-left:1px;vertical-align:-2px;border-radius:1px}
+.caret.blink{animation:blink 1.05s step-end infinite}
+@keyframes blink{50%{opacity:0}}
+.b-meta{display:flex;align-items:center;gap:7px;padding:11px 15px;border-top:1px solid #f2f1ed;margin-top:2px}
+.mchip{font-size:10px;color:#57544e;background:#f4f3f0;border:1px solid var(--line);border-radius:5px;padding:2px 8px;display:inline-flex;align-items:center;gap:5px}
+.mchip .cd{width:6px;height:6px;border-radius:50%;background:#a8a59d}
+.mchip.score{font-family:var(--mono);font-weight:500}
+.b-meta .contrib{margin-left:auto;font-size:10px;color:#a8a59d}
+/* connector */
+.link{position:relative;width:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:center}
+.link .wire{position:absolute;left:5px;right:5px;top:50%;height:2px;transform:translateY(-1px);background:repeating-linear-gradient(90deg,#d6d3cb 0 5px,transparent 5px 10px);transition:background .3s}
+.link.on .wire{background:repeating-linear-gradient(90deg,var(--acc) 0 5px,transparent 5px 10px)}
+.link .knot{position:relative;z-index:2;width:30px;height:30px;border-radius:50%;background:#fff;border:1px solid var(--line);display:grid;place-items:center;color:#a8a59d;transition:all .3s}
+.link .knot svg{width:15px;height:15px}
+.link.on .knot{color:var(--acc);border-color:#bcdaf3;box-shadow:0 0 0 5px rgba(91,155,213,.13);transform:scale(1.08)}
+.dot{position:absolute;z-index:3;top:50%;left:7px;width:6px;height:6px;border-radius:50%;background:var(--acc);box-shadow:0 0 8px rgba(91,155,213,.7);transform:translate(-50%,-50%);opacity:0}
+.dot.flow{animation:flow .6s cubic-bezier(.5,0,.5,1) forwards}
+@keyframes flow{0%{opacity:0;left:7px}12%{opacity:1}88%{opacity:1}100%{opacity:0;left:45px}}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="wtop"><span class="fn">📄 <b>onboarding-postmortem.md</b></span><span class="sv">2 synced blocks</span></div>
+      <div class="dtitle">Onboarding postmortem</div>
+      <div class="dintro">Engineering and Launches keep the root cause identical across both docs. Edit either block and the other mirrors instantly:</div>
+      <div class="row">
+        <div class="block lt" id="bL">
+          <div class="b-h"><span class="b-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 15.9 7.2 18.7l.9-5.4L4.2 8.7l5.4-.8z"/></svg></span><span class="b-title">Root cause</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M10 14l4-4"/><path d="M12 7l1.4-1.4a3.3 3.3 0 0 1 4.6 4.6L16.6 11.6"/><path d="M12 17l-1.4 1.4a3.3 3.3 0 0 1-4.6-4.6L7.4 12.4"/></svg>Synced</span><span class="badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Synced</span></div>
+          <div class="b-body">The onboarding crash on mobile traces to <span class="w" id="wL">invite failures</span><span class="caret blink" id="caret"></span>, isolated to the v2.2.1 build. Confidence holds at 0.71.</div>
+          <div class="b-meta"><span class="mchip"><span class="cd" style="background:var(--acc)"></span>statement</span><span class="mchip score">0.71</span><span class="contrib">Primary contributor</span></div>
+        </div>
+        <div class="link" id="link"><div class="wire"></div><div class="dot" id="dot"></div><div class="knot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 14l4-4"/><path d="M12 7l1.4-1.4a3.3 3.3 0 0 1 4.6 4.6L16.6 11.6"/><path d="M12 17l-1.4 1.4a3.3 3.3 0 0 1-4.6-4.6L7.4 12.4"/></svg></div></div>
+        <div class="block rt" id="bR">
+          <div class="b-h"><span class="b-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 15.9 7.2 18.7l.9-5.4L4.2 8.7l5.4-.8z"/></svg></span><span class="b-title">Root cause</span><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M10 14l4-4"/><path d="M12 7l1.4-1.4a3.3 3.3 0 0 1 4.6 4.6L16.6 11.6"/><path d="M12 17l-1.4 1.4a3.3 3.3 0 0 1-4.6-4.6L7.4 12.4"/></svg>Synced</span><span class="badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Synced</span></div>
+          <div class="b-body">The onboarding crash on mobile traces to <span class="w" id="wR">invite failures</span>, isolated to the v2.2.1 build. Confidence holds at 0.71.</div>
+          <div class="b-meta"><span class="mchip"><span class="cd" style="background:var(--acc)"></span>statement</span><span class="mchip score">0.71</span><span class="contrib">mirrored · Launches doc</span></div>
+        </div>
+      </div>
+      <div class="dnote">Last mirrored just now · 2 surfaces in sync</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=600,SH=600,ZOOM=1.0;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+const $=id=>document.getElementById(id);
+const bL=$('bL'),bR=$('bR'),wL=$('wL'),wR=$('wR'),caret=$('caret'),link=$('link'),dot=$('dot');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const VALS=['invite failures','expired tokens'];let idx=0;
+async function typeInto(el,text){el.textContent='';for(let i=0;i<text.length;i++){el.textContent+=text[i];await wait(34);}}
+async function cycle(){
+  const next=VALS[(idx+1)%VALS.length];
+  caret.classList.remove('blink'); await wait(180);
+  await typeInto(wL,next); await wait(240);
+  link.classList.add('on'); dot.classList.remove('flow'); void dot.offsetWidth; dot.classList.add('flow'); bL.classList.add('sync');
+  await wait(360);
+  wR.parentElement.parentElement.classList.add('flash'); wR.textContent=next; bR.classList.add('sync');
+  await wait(240);
+  bL.classList.add('flash');
+  await wait(950);
+  bL.classList.remove('flash');bR.classList.remove('flash');link.classList.remove('on');
+  await wait(120); bL.classList.remove('sync');bR.classList.remove('sync');caret.classList.add('blink');
+  idx=(idx+1)%VALS.length; await wait(1200);
+}
+function boot(){
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='sync'){ wL.textContent=VALS[1];wR.textContent=VALS[1];bL.classList.add('sync','flash');bR.classList.add('sync','flash');link.classList.add('on');caret.classList.remove('blink'); return; }
+  (async function loop(){ await wait(1000); while(true){ await cycle(); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

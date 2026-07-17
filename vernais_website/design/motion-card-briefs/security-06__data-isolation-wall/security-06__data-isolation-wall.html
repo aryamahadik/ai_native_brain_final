@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Isolation is a wall</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#24221d;--ink2:#3c3931;--body:#55514a;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--wall:#b9b4aa;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:1120px;height:630px;position:relative;overflow:hidden;border-radius:2px;background:#fffefc;border:1px solid var(--line);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+/* staged entrance: inner blocks rise + fade once, then stay settled. Never loops. */
+@keyframes ent{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
+@keyframes entx{from{opacity:0;transform:translateX(-50%) translateY(9px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+@keyframes entf{from{opacity:0}to{opacity:1}}
+.stage.anim .eb,.stage.anim .title,.stage.anim .bridge,.stage.anim .tile,.stage.anim .wallcol,.stage.anim .blines{opacity:0}
+.stage.anim .eb{animation:ent .5s cubic-bezier(.22,.61,.36,1) 0s forwards}
+.stage.anim .title{animation:ent .5s cubic-bezier(.22,.61,.36,1) .09s forwards}
+.stage.anim .bridge{animation:entx .5s cubic-bezier(.22,.61,.36,1) .19s forwards}
+.stage.anim .tile{animation:ent .5s cubic-bezier(.22,.61,.36,1) .3s forwards}
+.stage.anim .wallcol{animation:ent .5s cubic-bezier(.22,.61,.36,1) .41s forwards}
+.stage.anim .blines{animation:entf .55s ease .52s forwards}
+.wrap{position:absolute;inset:0;padding:30px 40px 28px;display:flex;flex-direction:column}
+.eb{font-size:10px;font-weight:500;letter-spacing:.15em;color:var(--faint);text-transform:uppercase}
+.title{font-size:23px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:9px}
+.board{flex:1;min-height:0;position:relative;margin-top:14px}
+.blines{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1}
+.bl{fill:none;stroke:var(--acc);stroke-width:1.8;opacity:.9}
+/* Integrations bridge chip */
+.bridge{position:absolute;left:50%;top:0;transform:translateX(-50%);z-index:3}
+.bchip{display:inline-flex;align-items:center;gap:9px;font-size:12.5px;font-weight:500;color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd);border-radius:7px;padding:9px 14px;box-shadow:0 0 0 4px rgba(91,155,213,.1),0 12px 26px -18px rgba(91,155,213,.6)}
+.bchip .bi{width:15px;height:15px;color:var(--acc-deep)}
+.bchip .bi svg{width:15px;height:15px}
+.bsub{text-align:center;margin-top:7px;font-size:9.5px;color:var(--faint)}
+/* the two workspace tiles */
+.row{position:absolute;left:0;right:0;bottom:0;top:96px;display:flex;align-items:stretch;z-index:2}
+.tile{flex:1;min-width:0;background:#fff;border:1px solid var(--line);border-radius:8px;padding:18px 20px 17px;display:flex;flex-direction:column;box-shadow:0 18px 40px -32px rgba(40,34,26,.36)}
+.t-head{display:flex;align-items:center;gap:9px;padding-bottom:13px;border-bottom:1px solid var(--line)}
+.t-mk{flex:0 0 26px;width:26px;height:26px;border-radius:6px;background:#f6f5f2;border:1px solid var(--line2);display:grid;place-items:center;font-size:11px;font-weight:500;color:var(--mut)}
+.t-n{font-size:13.5px;color:var(--ink);font-weight:500;letter-spacing:-.01em}
+.t-id{margin-left:auto;font-family:var(--mono);font-size:9px;color:var(--ghost)}
+.dbs{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.db{display:flex;align-items:center;gap:11px;background:#fbfaf8;border:1px solid var(--line);border-radius:6px;padding:12px 13px}
+.db .lk{flex:0 0 15px;width:15px;height:15px;color:var(--mut)}
+.db .lk svg{width:15px;height:15px}
+.db .dn{font-family:var(--mono);font-size:12px;color:var(--ink2)}
+.db .dm{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--faint)}
+.t-meta{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:9px}
+.mrow{display:flex;align-items:baseline;font-size:11px}
+.mk2{color:var(--faint)}
+.mv2{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--ink2)}
+.t-tag{display:inline-flex;align-items:center;gap:7px;margin-top:auto;align-self:flex-start;font-size:10px;letter-spacing:.03em;color:var(--mut);background:#f4f3ef;border:1px solid var(--line2);border-radius:4px;padding:5px 9px}
+.t-tag .td{width:5px;height:5px;border-radius:50%;background:var(--ghost)}
+/* the wall */
+.wallcol{flex:0 0 108px;position:relative;display:flex;align-items:center;justify-content:center}
+.wallbar{width:4px;height:100%;border-radius:3px;background:repeating-linear-gradient(180deg,var(--wall) 0 14px,#cfcac1 14px 20px)}
+.xm{position:absolute;left:50%;transform:translateX(-50%);width:26px;height:26px;border-radius:50%;background:#fff;border:1.6px solid var(--line2);display:grid;place-items:center;color:var(--wall)}
+.xm svg{width:12px;height:12px}
+.xm.a{top:26%}
+.xm.b{top:70%}
+.wall-l{position:absolute;bottom:-2px;left:50%;transform:translateX(-50%);font-size:8px;letter-spacing:.13em;color:var(--ghost);text-transform:uppercase;background:#fffefc;padding:0 5px;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="eb">Data isolation</div>
+      <div class="title">Isolation is a wall.</div>
+      <div class="board" id="board">
+        <svg class="blines" id="blines"></svg>
+        <div class="bridge" id="bridge">
+          <span class="bchip"><span class="bi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6"/><path d="M11 6.5l1.5-1.5a4.2 4.2 0 0 1 6 6L17 12.5"/><path d="M13 17.5L11.5 19a4.2 4.2 0 0 1-6-6L7 11.5"/></svg></span>Integrations &middot; shared connection</span>
+          <div class="bsub">the only bridge</div>
+        </div>
+        <div class="row">
+          <div class="tile" id="tileA">
+            <div class="t-head"><span class="t-mk">A</span><span class="t-n">Workspace A &middot; Northwind</span><span class="t-id">ws_northwind</span></div>
+            <div class="dbs">
+              <div class="db"><span class="lk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><span class="dn">knowledge graph db</span><span class="dm">1,667 nodes</span></div>
+              <div class="db"><span class="lk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><span class="dn">operational db</span><span class="dm">48 tables</span></div>
+            </div>
+            <div class="t-meta">
+              <div class="mrow"><span class="mk2">members</span><span class="mv2">12</span></div>
+              <div class="mrow"><span class="mk2">region</span><span class="mv2">eu_west_1</span></div>
+              <div class="mrow"><span class="mk2">encryption key</span><span class="mv2">per tenant</span></div>
+            </div>
+            <span class="t-tag"><span class="td"></span>sealed, no cross-links</span>
+          </div>
+          <div class="wallcol">
+            <div class="wallbar"></div>
+            <span class="xm a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>
+            <span class="xm b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>
+            <span class="wall-l">no data crosses</span>
+          </div>
+          <div class="tile" id="tileB">
+            <div class="t-head"><span class="t-mk">B</span><span class="t-n">Workspace B &middot; Contoso</span><span class="t-id">ws_contoso</span></div>
+            <div class="dbs">
+              <div class="db"><span class="lk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><span class="dn">knowledge graph db</span><span class="dm">942 nodes</span></div>
+              <div class="db"><span class="lk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><span class="dn">operational db</span><span class="dm">48 tables</span></div>
+            </div>
+            <div class="t-meta">
+              <div class="mrow"><span class="mk2">members</span><span class="mv2">31</span></div>
+              <div class="mrow"><span class="mk2">region</span><span class="mv2">us_east_1</span></div>
+              <div class="mrow"><span class="mk2">encryption key</span><span class="mv2">per tenant</span></div>
+            </div>
+            <span class="t-tag"><span class="td"></span>sealed, no cross-links</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=1120, SH=630, ZOOM=0.92;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var NS='http://www.w3.org/2000/svg';
+function k(){return (stage.getBoundingClientRect().width/SW)||1;}
+function box(el){var b=$('board').getBoundingClientRect(),r=el.getBoundingClientRect(),kk=k();
+  return {l:(r.left-b.left)/kk,r:(r.right-b.left)/kk,t:(r.top-b.top)/kk,b:(r.bottom-b.top)/kk,
+          cx:((r.left+r.right)/2-b.left)/kk};}
+// bracket the bridge chip down into each tile: chip -> across -> down to tile top
+function drawBridge(){
+  var svg=$('blines'); svg.innerHTML='';
+  var c=box($('bridge')), a=box($('tileA')), d=box($('tileB'));
+  var yMid=c.b+22;
+  [[a.cx, c.l+18],[d.cx, c.r-18]].forEach(function(pair){
+    var tx=pair[0], sx=pair[1];
+    var p=document.createElementNS(NS,'path');
+    p.setAttribute('d','M'+sx+' '+c.b+' V'+yMid+' H'+tx+' V'+a.t);
+    p.setAttribute('class','bl'); svg.appendChild(p);
+  });
+}
+function boot(){
+  requestAnimationFrame(function(){
+    // measure while every block is still at its settled, untransformed position,
+    // THEN start the entrance (getBoundingClientRect would otherwise read mid-rise).
+    drawBridge();
+    stage.classList.add('in');
+    stage.classList.add('anim');
+    // entrance is done by ~1.07s; re-measure once settled to absorb any late reflow.
+    setTimeout(drawBridge,1500);
+  });
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

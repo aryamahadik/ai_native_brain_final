@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Sales — Walkthrough scheduled</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e7e8ea;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--acc-ink:#356394;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#23262b;--ink2:#3c4149;--mut:#8b9099;--faint:#b6bac1;--line:#e8eaed;--card:#ffffff;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:540px;height:540px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:40px}
+.deal{position:relative;width:452px;background:var(--card);border:1px solid var(--line);border-radius:15px;box-shadow:0 34px 72px -40px rgba(40,60,90,.4),0 2px 0 rgba(255,255,255,.7) inset;padding:24px 26px 20px 30px;opacity:0;transform:translateY(15px);transition:opacity .6s ease,transform .6s cubic-bezier(.22,1,.36,1)}
+.deal.in{opacity:1;transform:none}
+.stripe{position:absolute;left:0;top:16px;bottom:16px;width:4px;border-radius:4px;background:linear-gradient(180deg,#6fa8dd,#5b9bd5)}
+/* stage rail */
+.rail{display:flex;align-items:center;gap:0;margin-bottom:20px}
+.rn{display:flex;flex-direction:column;align-items:center;gap:6px;flex:0 0 auto}
+.rn .rd{width:11px;height:11px;border-radius:50%;background:#fff;border:2px solid #d7dae0;transition:all .35s cubic-bezier(.34,1.56,.64,1)}
+.rn .rl{font-size:9.5px;letter-spacing:.03em;color:var(--faint)}
+.rn.mark .rd{border-color:var(--acc);background:var(--acc);box-shadow:0 0 0 4px rgba(91,155,213,.18)}
+.rn.mark .rl{color:var(--acc-deep);font-weight:500}
+.rn.done .rd{border-color:#c6cad1;background:#c6cad1}
+.rn.done .rl{color:var(--mut)}
+.rseg{flex:1;height:2px;background:var(--line);margin:0 8px;position:relative;top:-9px}
+.rseg.fill{background:var(--acc)}
+/* header */
+.d-eyebrow{font-size:9.5px;font-weight:500;letter-spacing:.1em;color:var(--faint);text-transform:uppercase;margin-bottom:8px}
+.d-company{font-size:20px;font-weight:500;color:var(--ink);letter-spacing:-.015em}
+.d-value{font-size:13px;color:var(--mut);margin-top:4px}
+.d-value b{color:var(--ink2);font-weight:560}
+.chip{display:inline-flex;align-items:center;gap:8px;margin-top:16px;font-size:12.5px;font-weight:500;color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd);border-radius:8px;padding:8px 13px;opacity:0;transform:scale(.96);box-shadow:0 0 0 3px rgba(91,155,213,.08);transition:opacity .4s ease,transform .4s cubic-bezier(.34,1.56,.64,1)}
+.deal.in .chip{opacity:1;transform:none;transition-delay:.35s}
+.chip .cdot{width:7px;height:7px;border-radius:50%;background:var(--acc)}
+.d-quote{font-size:13px;color:var(--mut);font-style:italic;margin-top:16px;padding-left:11px;line-height:1.5}
+.d-foot{display:flex;align-items:center;gap:12px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.d-date{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink2)}
+.d-date .ic{width:15px;height:15px;color:var(--acc-deep)}
+.d-date .ic svg{width:15px;height:15px}
+.d-owner{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:12px;color:var(--mut)}
+.d-owner .av{width:24px;height:24px;border-radius:50%;background-size:cover;background-position:center;box-shadow:0 0 0 1px var(--line)}
+.d-owner b{color:var(--ink2);font-weight:560}
+/* staged entrance: inner blocks rise in, then settle (never loops) */
+.rail,.d-eyebrow,.d-company,.d-value,.d-quote,.d-foot{opacity:0;transform:translateY(6px);transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1)}
+.deal.in .rail,.deal.in .d-eyebrow,.deal.in .d-company,.deal.in .d-value,.deal.in .d-quote,.deal.in .d-foot{opacity:1;transform:none}
+.deal.in .rail{transition-delay:.06s}
+.deal.in .d-eyebrow,.deal.in .d-company{transition-delay:.15s}
+.deal.in .d-value{transition-delay:.24s}
+.deal.in .d-quote{transition-delay:.44s}
+.deal.in .d-foot{transition-delay:.53s}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="deal" id="deal">
+        <div class="stripe"></div>
+        <div class="rail">
+          <div class="rn done" id="rn0"><span class="rd"></span><span class="rl">Qualify</span></div>
+          <div class="rseg" id="seg0"></div>
+          <div class="rn" id="rn1"><span class="rd"></span><span class="rl">Walkthrough</span></div>
+          <div class="rseg" id="seg1"></div>
+          <div class="rn" id="rn2"><span class="rd"></span><span class="rl">Pilot</span></div>
+        </div>
+        <div class="d-eyebrow">Sales pipeline</div>
+        <div class="d-company">Northwind Trading</div>
+        <div class="d-value"><b>Pilot</b> &middot; 12 seats</div>
+        <div class="chip"><span class="cdot"></span>Walkthrough scheduled</div>
+        <div class="d-quote">Power seats + platform fee</div>
+        <div class="d-foot">
+          <div class="d-date"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3.5v4M16 3.5v4"/></svg></span>Thu Jul 16, 10:00</div>
+          <div class="d-owner"><span class="av" style="background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSIgc2hhcGUtcmVuZGVyaW5nPSJhdXRvIj48bWV0YWRhdGEgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIiB4bWxuczp4c2k9Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvWE1MU2NoZW1hLWluc3RhbmNlIiB4bWxuczpkYz0iaHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8iIHhtbG5zOmRjdGVybXM9Imh0dHA6Ly9wdXJsLm9yZy9kYy90ZXJtcy8iPjxyZGY6UkRGPjxyZGY6RGVzY3JpcHRpb24+PGRjOnRpdGxlPlBlcnNvbmFzIGJ5IERyYWZ0Yml0PC9kYzp0aXRsZT48ZGM6Y3JlYXRvcj5EcmFmdGJpdCAtIGRyYWZ0Yml0LmNvbTwvZGM6Y3JlYXRvcj48ZGM6c291cmNlIHhzaTp0eXBlPSJkY3Rlcm1zOlVSSSI+aHR0cHM6Ly9wZXJzb25hcy5kcmFmdGJpdC5jb20vPC9kYzpzb3VyY2U+PGRjdGVybXM6bGljZW5zZSB4c2k6dHlwZT0iZGN0ZXJtczpVUkkiPmh0dHBzOi8vY3JlYXRpdmVjb21tb25zLm9yZy9saWNlbnNlcy9ieS80LjAvPC9kY3Rlcm1zOmxpY2Vuc2U+PGRjOnJpZ2h0cz5SZW1peCBvZiDigJ5QZXJzb25hcyBieSBEcmFmdGJpdOKAnSAoaHR0cHM6Ly9wZXJzb25hcy5kcmFmdGJpdC5jb20vKSBieSDigJ5EcmFmdGJpdCAtIGRyYWZ0Yml0LmNvbeKAnSwgbGljZW5zZWQgdW5kZXIg4oCeQ0MgQlkgNC4w4oCdIChodHRwczovL2NyZWF0aXZlY29tbW9ucy5vcmcvbGljZW5zZXMvYnkvNC4wLyk8L2RjOnJpZ2h0cz48L3JkZjpEZXNjcmlwdGlvbj48L3JkZjpSREY+PC9tZXRhZGF0YT48bWFzayBpZD0idmlld2JveE1hc2siPjxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjAiIHJ5PSIwIiB4PSIwIiB5PSIwIiBmaWxsPSIjZmZmIiAvPjwvbWFzaz48ZyBtYXNrPSJ1cmwoI3ZpZXdib3hNYXNrKSI+PHJlY3QgZmlsbD0iI2QxZDRmOSIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiB4PSIwIiB5PSIwIiAvPjxwYXRoIGQ9Ik0zNyA0Ni4wOFY1MmE1IDUgMCAwIDEtMTAgMHYtNS45MkExNC4wNCAxNC4wNCAwIDAgMSAxOC41OCAzN2gtLjA4YTQuNSA0LjUgMCAwIDEtLjUtOC45N1YyN2ExNCAxNCAwIDEgMSAyOCAwdjEuMDNhNC41IDQuNSAwIDAgMS0uNTggOC45N0ExNC4wNCAxNC4wNCAwIDAgMSAzNyA0Ni4wOFoiIGZpbGw9IiNiMTZhNWIiLz48bWFzayBpZD0icGVyc29uYXMtYSIgc3R5bGU9Im1hc2stdHlwZTpsdW1pbmFuY2UiIG1hc2tVbml0cz0idXNlclNwYWNlT25Vc2UiIHg9IjE0IiB5PSIxMyIgd2lkdGg9IjM2IiBoZWlnaHQ9IjQ0Ij48cGF0aCBkPSJNMzcgNDYuMDhWNTJhNSA1IDAgMCAxLTEwIDB2LTUuOTJBMTQuMDQgMTQuMDQgMCAwIDEgMTguNTggMzdoLS4wOGE0LjUgNC41IDAgMCAxLS41LTguOTdWMjdhMTQgMTQgMCAxIDEgMjggMHYxLjAzYTQuNSA0LjUgMCAwIDEtLjU4IDguOTdBMTQuMDQgMTQuMDQgMCAwIDEgMzcgNDYuMDhaIiBmaWxsPSIjZmZmIi8+PC9tYXNrPjxnIG1hc2s9InVybCgjcGVyc29uYXMtYSkiPjxwYXRoIGQ9Ik0zMiAxM2ExNCAxNCAwIDAgMSAxNCAxNHY2YTE0IDE0IDAgMSAxLTI4IDB2LTZhMTQgMTQgMCAwIDEgMTQtMTRaIiBmaWxsPSIjZmZmIiBzdHlsZT0ibWl4LWJsZW5kLW1vZGU6b3ZlcmxheSIgb3BhY2l0eT0iLjM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIwIDI0KSI+PHBhdGggZD0iTTQgNC41YTEuNSAxLjUgMCAxIDAgMyAwIDEuNSAxLjUgMCAwIDAtMyAwWk0yMS4yNCAzLjlhLjc1Ljc1IDAgMCAwLS44My0uNjRsLTQgLjVhLjc1Ljc1IDAgMCAwIC4xOCAxLjQ4bDQtLjVjLjQxLS4wNS43LS40Mi42NS0uODNaIiBmaWxsPSIjMUIwNjQwIi8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIgMikiPjxwYXRoIGQ9Ik0zOSAxMS44NEE1IDUgMCAwIDEgNDQuMDQgN2E0Ljk5IDQuOTkgMCAwIDEgNS4wMyA1LjE4Yy4wMiAzLjIuNyA3LjA4IDEuOTMgOS44MmEyMC41NiAyMC41NiAwIDAgMS02LjIyLTIuOUExNi42NyAxNi42NyAwIDAgMSA0NiAyNS4zOHYxLjM4YTQuNDcgNC40NyAwIDAgMC0yLS43M1YyNmMtMS44LTItMy4xMy00LjUtMy45Ny03LjQ3LTEuODcgMi4yOC00LjU1IDMuNi04LjAzIDMuOTctNS44My42MS0xMC44Mi0uMzMtMTQuOTUtMi44MkExMy45NiAxMy45NiAwIDAgMCAxNiAyNXYxLjAzYy0uNzMuMDgtMS40Mi4zNC0yIC43M3YtMS4zOGMwLTIuMjIuNDMtNC4zNSAxLjIyLTYuMjhBMjAuNTYgMjAuNTYgMCAwIDEgOSAyMmEyNi41NyAyNi41NyAwIDAgMCAxLjkyLTEwLjA2QTQuOTkgNC45OSAwIDAgMSAxNS45NiA3IDUgNSAwIDAgMSAyMSAxMS44NGExNS42NyAxNS42NyAwIDAgMSAxOCAwWiIgZmlsbD0iI2UxNWM2NiIvPjxwYXRoIGQ9Ik0zOS4wMSAxMS41OGM0LjIgMi45NiA3IDguMTkgNyAxNC4xM3YxLjA1YTQuNDcgNC40NyAwIDAgMC0yLS43M1YyNmMtMS44Mi0yLTMuMTQtNC41LTMuOTgtNy40Ny0xLjg3IDIuMjgtNC41NSAzLjYtOC4wMyAzLjk3LTUuODMuNjEtMTAuODItLjMzLTE0Ljk1LTIuODJBMTMuOTYgMTMuOTYgMCAwIDAgMTYgMjV2MS4wM2MtLjczLjA4LTEuNDIuMzQtMiAuNzNWMjUuN2MwLTUuOTQgMi43OS0xMS4xNyA2Ljk5LTE0LjEzdi4yNmExNS42NyAxNS42NyAwIDAgMSAxOCAwbC4wMS0uMjZaIiBmaWxsPSIjZmZmIiBzdHlsZT0ibWl4LWJsZW5kLW1vZGU6b3ZlcmxheSIgb3BhY2l0eT0iLjI2Ii8+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0yMSA5YTUgNSAwIDAgMC00LjM5IDcuNCAxNi4xNCAxNi4xNCAwIDAgMSA3LjU1LTYuMjdBNC45OCA0Ljk4IDAgMCAwIDIxIDlabTIzIDVhNSA1IDAgMCAwLTguMTYtMy44NyAxNi4xNCAxNi4xNCAwIDAgMSA3LjU1IDYuMjdjLjM5LS43LjYtMS41My42LTIuNFoiIGZpbGw9IiNGNTVEODEiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTEgNDQpIj48cGF0aCBkPSJNMzIgMjBIMTB2LThhMTEgMTEgMCAwIDEgNi05LjhWNGE1IDUgMCAwIDAgMTAgMFYyLjJhMTEgMTEgMCAwIDEgNiA5Ljh2OFoiIGZpbGw9IiM3NTU1Y2EiLz48bWFzayBpZD0iYm9keVNtYWxsLWEiIHN0eWxlPSJtYXNrLXR5cGU6bHVtaW5hbmNlIiBtYXNrVW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4PSIxMCIgeT0iMiIgd2lkdGg9IjIyIiBoZWlnaHQ9IjE4Ij48cGF0aCBkPSJNMzIgMjBIMTB2LThhMTEgMTEgMCAwIDEgNi05LjhWNGE1IDUgMCAwIDAgMTAgMFYyLjJhMTEgMTEgMCAwIDEgNiA5Ljh2OFoiIGZpbGw9IiNmZmYiLz48L21hc2s+PGcgbWFzaz0idXJsKCNib2R5U21hbGwtYSkiPjxwYXRoIG9wYWNpdHk9Ii4xNCIgZD0iTTIwLjYyIDguMjUgMjIgOGwxLjIuNUwxMCAxNWwxMC42Mi02Ljc1WiIgZmlsbD0iIzAwMCIvPjxwYXRoIGQ9Ik0yMSAxaDExdjQ3SDEwVjE1bDEzLjM0LTYuNThMMjEgMVoiIGZpbGw9IiNmZmYiIHN0eWxlPSJtaXgtYmxlbmQtbW9kZTpvdmVybGF5IiBvcGFjaXR5PSIuMjYiLz48L2c+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIzIDM2KSI+PHBhdGggZD0iTTUgNS44N2ExIDEgMCAxIDEgMS0xLjc0QTYgNiAwIDAgMCA5IDVhNiA2IDAgMCAwIDMtLjg3IDEgMSAwIDEgMSAxIDEuNzRBOCA4IDAgMCAxIDkgN2E4IDggMCAwIDEtNC0xLjEzWiIgZmlsbD0iIzFCMDY0MCIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyNCAyOCkiPjxwYXRoIG9wYWNpdHk9Ii4xMiIgZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0xMS43MiA1LjNjLjIxLjczLjI3IDEuMzguMiAxLjk1YTIwLjI0IDIwLjI0IDAgMCAxIDIuMTIgNC40MS41LjUgMCAxIDAgLjk0LS4zMiAyMS4yMyAyMS4yMyAwIDAgMC0zLjQtNi4zYy4wNy4wNy4xMS4xNi4xNC4yNVptLTcuNDQgMGEuNzUuNzUgMCAwIDEgLjExLS4yNCAyOC43NSAyOC43NSAwIDAgMC0yLjA3IDMuMjJjLS40OC44OS0uOSAxLjktMS4zIDMuMDZhLjUuNSAwIDAgMCAuOTQuMzIgMjAuMjQgMjAuMjQgMCAwIDEgMi4xMi00LjQgNC43NyA0Ljc3IDAgMCAxIC4xOS0xLjk3WiIgZmlsbD0iIzAwMCIvPjxwYXRoIGQ9Ik01LjIgNC43OGEuNzUuNzUgMCAwIDAtLjkyLjUxYy0uMjEuNzUtLjI3IDEuNC0uMiAxLjk3LjIzIDEuNiAxLjYgMi40OSAzLjkyIDIuNDkgMi4zMyAwIDMuNy0uODkgMy45Mi0yLjUuMDctLjU3LjAxLTEuMjItLjItMS45NmEuNzUuNzUgMCAxIDAtMS40NC40MmMuNTIgMS44My0uMDkgMi41NC0yLjI4IDIuNTQtMi4yIDAtMi44LS43MS0yLjI4LTIuNTRhLjc1Ljc1IDAgMCAwLS41MS0uOTNaIiBmaWxsPSIjMDAwIiBzdHlsZT0ibWl4LWJsZW5kLW1vZGU6b3ZlcmxheSIgb3BhY2l0eT0iLjM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE0IDI2KSI+PC9nPjwvZz48L3N2Zz4=)"></span>Sales &middot; <b>Marco V.</b></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=540, SH=540, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+function mark(){ $('seg0').classList.add('fill'); $('rn1').classList.add('mark'); }
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ $('deal').classList.add('in'); mark(); return; }
+  setTimeout(function(){ $('deal').classList.add('in'); },250);
+  setTimeout(mark,720);
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

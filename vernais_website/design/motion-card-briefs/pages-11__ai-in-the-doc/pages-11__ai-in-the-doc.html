@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Pages — AI in the doc</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#24221d;--mut:#8b887f;--body:#615e56}
+#fit{transform-origin:center center}
+.stage{width:700px;height:700px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.doc{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:600px;background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:0 40px 90px -40px rgba(40,34,26,.4);overflow:hidden}
+.tbar{display:flex;align-items:center;gap:8px;height:42px;padding:0 16px;border-bottom:1px solid #f0eeea;background:#fbfaf8}
+.dots{display:flex;gap:6px}
+.dots i{width:10px;height:10px;border-radius:50%}
+.dots i:nth-child(1){background:#e5a29a}.dots i:nth-child(2){background:#e6cf9a}.dots i:nth-child(3){background:#a9cfa6}
+.crumb{display:flex;align-items:center;gap:6px;margin:0 auto;font-size:12px;color:#8b887f}
+.crumb svg{width:13px;height:13px;color:#b0ada4}
+.crumb b{color:#57544e;font-weight:560}
+.saved{font-size:11px;color:#b0ada4}
+.body{padding:24px 30px 30px;position:relative}
+.h1{font-size:23px;font-weight:500;color:var(--ink);letter-spacing:-.02em}
+.eb{font-size:10px;font-weight:500;letter-spacing:.12em;color:#b3b0a8;text-transform:uppercase;margin:18px 0 7px}
+.tgt{position:relative;overflow:hidden;padding:6px 11px;margin:0 -11px;border-radius:8px;transition:height .5s cubic-bezier(.4,0,.2,1)}
+.wash{position:absolute;inset:0;background:rgba(91,155,213,.16);border-radius:8px;transform:scaleX(0);transform-origin:left;transition:transform .46s cubic-bezier(.22,1,.36,1);z-index:0}
+.tgt.sel .wash{transform:scaleX(1)}
+.tt{position:relative;z-index:1;display:block;font-size:15px;color:#403d36;line-height:1.62;transition:opacity .2s}
+.tt.abs{position:absolute;top:6px;left:11px;right:11px}
+.tt.short{opacity:0}
+.shine{position:absolute;inset:0;z-index:2;pointer-events:none;background:linear-gradient(105deg,transparent 30%,rgba(91,155,213,.5) 48%,rgba(167,208,239,.7) 50%,transparent 70%);transform:translateX(-130%);opacity:0}
+.tgt.shim .shine{animation:shine .7s ease forwards}
+@keyframes shine{0%{transform:translateX(-130%);opacity:1}100%{transform:translateX(130%);opacity:0}}
+.imp{font-size:15px;color:var(--body);line-height:1.62}
+/* popover */
+.pop{position:absolute;left:30px;top:150px;width:214px;background:#fff;border:1px solid #eae8e3;border-radius:12px;box-shadow:0 28px 60px -22px rgba(40,34,26,.42),0 4px 12px -8px rgba(40,34,26,.24);padding:7px;z-index:5;opacity:0;transform:translateY(-8px) scale(.96);transform-origin:top left;transition:opacity .28s cubic-bezier(.22,1,.36,1),transform .28s cubic-bezier(.22,1,.36,1);pointer-events:none}
+.pop.open{opacity:1;transform:none}
+.pop-h{display:flex;align-items:center;gap:8px;padding:6px 8px 8px;border-bottom:1px solid #f2f1ed;margin-bottom:4px}
+.pop-h svg{width:15px;height:15px;color:var(--acc)}
+.pop-h b{font-size:12.5px;font-weight:500;color:#2f2c26}
+.prow{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:7px;position:relative;transition:background .16s}
+.prow .pi{flex:0 0 18px;width:18px;height:18px;display:grid;place-items:center;color:#8b887f;transition:color .16s}
+.prow .pi svg{width:16px;height:16px}
+.prow span{font-size:13px;color:#48453e;font-weight:520;transition:color .16s}
+.prow.active{background:#eaf2fb}
+.prow.active::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--acc)}
+.prow.active .pi{color:var(--acc-deep)}
+.prow.active span{color:var(--acc-deep);font-weight:500}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="doc">
+      <div class="tbar">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <div class="crumb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20z"/><path d="M14 3.5v4h4"/></svg><b>onboarding-prd.md</b></div>
+        <div class="saved">Saved</div>
+      </div>
+      <div class="body">
+        <div class="h1">Onboarding crash on mobile</div>
+        <div class="eb">Problem</div>
+        <div class="tgt" id="tgt">
+          <div class="wash"></div>
+          <span class="tt long" id="ttLong">Mobile users attempting to complete onboarding are hitting failures that began around April 19 and appear concentrated in build 2.2.1v across several regions.</span>
+          <span class="tt abs short" id="ttShort">Mobile onboarding has failed since April 19 on build 2.2.1v.</span>
+          <div class="shine"></div>
+        </div>
+        <div class="eb">Impact</div>
+        <div class="imp">These failures reduce activation and contribute to the observed activation drop.</div>
+        <div class="eb">Next step</div>
+        <div class="imp">Ship a hotfix to the mobile build and measure activation again this week.</div>
+        <div class="pop" id="pop">
+          <div class="pop-h"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.6 5.2L19 9l-5.4 1.8L12 16l-1.6-5.2L5 9l5.4-1.8z"/><path d="M18.5 14l.7 2.3L21.5 17l-2.3.7L18.5 20l-.7-2.3L15.5 17l2.3-.7z"/></svg><b>Ask Vernais</b></div>
+          <div class="prow" data-i="0"><span class="pi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h6M10 12l-3-3M10 12l-3 3"/><path d="M20 12h-6M14 12l3-3M14 12l3 3"/></svg></span><span>Tighten</span></div>
+          <div class="prow" data-i="1"><span class="pi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12H4M4 12l3-3M4 12l3 3"/><path d="M14 12h6M20 12l-3-3M20 12l-3 3"/></svg></span><span>Expand</span></div>
+          <div class="prow" data-i="2"><span class="pi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-.6 4"/><path d="M20 5v6h-6"/></svg></span><span>Rewrite</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=700, SH=700, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+const $=id=>document.getElementById(id);
+const tgt=$('tgt'),ttLong=$('ttLong'),ttShort=$('ttShort'),pop=$('pop');
+const rows=[...pop.querySelectorAll('.prow')];
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const PADV=12;
+function longH(){return ttLong.offsetHeight+PADV;}
+function shortH(){return ttShort.offsetHeight+PADV;}
+function setActive(i){rows.forEach((r,k)=>r.classList.toggle('active',k===i));}
+function toLong(){ttLong.classList.remove('short');ttShort.style.opacity='0';ttLong.style.opacity='1';}
+function pin(h){tgt.style.height=h+'px';}
+function boot(){
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  pin(longH());
+  // position popover just under the target line
+  requestAnimationFrame(()=>{ pop.style.top=(tgt.offsetTop+tgt.offsetHeight+10)+'px'; });
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m){
+    if(m==='sel'){tgt.classList.add('sel');}
+    else if(m==='pop'){tgt.classList.add('sel');pop.classList.add('open');setActive(0);}
+    else if(m==='done'){tgt.classList.add('sel');ttLong.style.opacity='0';ttShort.style.opacity='1';pin(shortH());}
+    return;
+  }
+  (async function loop(){
+    await wait(800);
+    while(true){
+      // 1) select line: blue wash sweeps
+      tgt.classList.add('sel');
+      await wait(560);
+      // 2) popover pops in
+      pop.style.top=(tgt.offsetTop+tgt.offsetHeight+10)+'px';
+      pop.classList.add('open');
+      await wait(520);
+      // 3) Tighten active + shimmer
+      setActive(0);
+      await wait(360);
+      tgt.classList.add('shim');
+      await wait(560);
+      tgt.classList.remove('shim');
+      // 4) reflow shorter (crossfade long->short + height down) + popover fades
+      pin(longH());
+      ttLong.style.opacity='0'; 
+      pop.classList.remove('open');
+      await wait(190);
+      ttShort.style.opacity='1';
+      requestAnimationFrame(()=>pin(shortH()));
+      await wait(620);
+      // hold, suggestion landed
+      await wait(1000);
+      // reset
+      setActive(-1);
+      pin(shortH());
+      ttShort.style.opacity='0';
+      await wait(190);
+      ttLong.style.opacity='1';
+      requestAnimationFrame(()=>pin(longH()));
+      await wait(300);
+      tgt.classList.remove('sel');
+      await wait(650);
+    }
+  })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

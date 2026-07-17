@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Security — Cited answer card</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#24221d;--mut:#8b887f;--green:#15803d;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:620px;height:620px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:452px;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 40px 90px -42px rgba(40,34,26,.4);padding:26px 28px 24px;opacity:0;transform:translate(-50%,-46%) scale(.985);animation:cin .6s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes cin{to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+.eb{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:500;letter-spacing:.12em;color:#b0ada4;text-transform:uppercase}
+.eb svg{width:14px;height:14px;color:#a8a59d}
+.claim{font-family:"Times New Roman",Georgia,serif;font-size:25px;line-height:1.42;color:var(--ink);letter-spacing:-.005em;margin-top:15px}
+.claim .n{font-weight:500}
+.div{height:1px;background:#efedea;margin:20px 0 16px}
+.eb,.claim,.div{opacity:0;transform:translateY(7px);animation:bin .5s cubic-bezier(.22,1,.36,1) forwards}
+.eb{animation-delay:.08s}.claim{animation-delay:.18s}.div{animation-delay:.28s}
+@keyframes bin{to{opacity:1;transform:none}}
+.rcpt{display:flex;flex-wrap:wrap;gap:9px}
+.chip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:#fdfcfa;border-radius:20px;padding:6px 13px;font-size:12.5px;color:#57544e;opacity:0;transform:translateY(6px);animation:chin .45s cubic-bezier(.22,1,.36,1) forwards}
+.chip:nth-child(1){animation-delay:.3s}.chip:nth-child(2){animation-delay:.4s}.chip:nth-child(3){animation-delay:.5s}
+@keyframes chin{to{opacity:1;transform:none}}
+.chip .dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 3px rgba(91,155,213,.14);animation:amb 4.6s ease-in-out infinite}
+@keyframes amb{0%,100%{box-shadow:0 0 0 3px rgba(91,155,213,.14)}50%{box-shadow:0 0 0 6px rgba(91,155,213,.24)}}
+.chip .sid{font-family:var(--mono);font-size:11.5px;color:#9a978f}
+.chip.conf{background:#eaf2fb;border-color:#d7e6f7;color:var(--acc-deep);font-weight:560}
+.chip.conf b{font-weight:500}
+.chip.gate{background:#eaf5ee;border-color:#cfe7d8;color:var(--green);font-weight:560}
+.chip.gate .ck{width:15px;height:15px;border-radius:50%;background:var(--green);display:grid;place-items:center}
+.chip.gate .ck svg{width:9px;height:9px;stroke:#fff}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="card">
+      <div class="eb"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.5 5L18.5 8.5 13.5 10 12 15l-1.5-5L5.5 8.5 10.5 7z"/><path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg>Cited answer</div>
+      <div class="claim">Activation rate fell <span class="n">4.2 points</span> after the Apr 3 deploy.</div>
+      <div class="div"></div>
+      <div class="rcpt">
+        <span class="chip"><span class="dot"></span>Sentry&nbsp;·&nbsp;<span class="sid">error span #e4471</span></span>
+        <span class="chip conf">confidence · <b>high</b></span>
+        <span class="chip gate"><span class="ck"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.4"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>NLI gate · passed</span>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=620, SH=620, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ document.querySelectorAll('.card,.chip,.eb,.claim,.div').forEach(el=>{el.style.animation='none';el.style.opacity='1';el.style.transform='none';}); document.querySelector('.card').style.transform='translate(-50%,-50%)'; }
+  requestAnimationFrame(()=>stage.classList.add('in'));
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

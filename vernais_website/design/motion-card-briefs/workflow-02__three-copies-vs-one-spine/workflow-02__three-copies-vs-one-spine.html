@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Workflow · Three copies vs one spine</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{
+  --acc:#5b9bd5;--acc-deep:#3f7fb8;--ink:#26241f;--ink2:#3a372f;
+  --mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e6e1;--line2:#e2ded6;
+  --stale:#c0473a;--stale-bg:rgba(239,68,68,.09);--stale-bd:rgba(239,68,68,.2);
+  --ease:cubic-bezier(.22,.61,.36,1);--spring:cubic-bezier(.34,1.4,.5,1);
+  --display:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+#fit{transform-origin:center center}
+/* The stage is a transparent frame: the card's blue art photo shows through it as
+   an even ring. The white .panel is the box the content actually sits on, floating
+   inside that ring with a small, equal gap on every side. Sharp corners throughout. */
+.stage{width:640px;height:640px;position:relative;overflow:hidden;border-radius:0;
+  background:transparent;
+  display:flex;padding:26px;
+  opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.panel{flex:1;display:flex;flex-direction:column;justify-content:center;
+  padding:42px 40px;background:#fff;border-radius:0;
+  box-shadow:0 24px 50px -26px rgba(22,46,70,.46),0 5px 14px -8px rgba(22,46,70,.20)}
+.eb{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:500;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--faint);margin-bottom:18px;
+  opacity:0;transform:translateY(6px);transition:opacity .45s ease,transform .5s var(--ease)}
+.eb.in{opacity:1;transform:none}
+.eb .ed{width:6px;height:6px;border-radius:50%;background:var(--ghost);transition:background .3s ease,box-shadow .45s ease}
+.eb.fire .ed{background:var(--stale);box-shadow:0 0 0 4px rgba(239,68,68,.14)}
+
+/* geometry from .workflow-stale-* in src/pages/workflow/workflow.css, palette translated to light */
+.stale{display:flex;flex-direction:column;gap:14px}
+.row{display:grid;grid-template-columns:1fr auto;align-items:center;gap:16px;padding:17px 20px;
+  border-radius:10px;background:#f7f5f1;border:1px solid #ece9e3;
+  opacity:0;transform:translateY(8px);
+  transition:opacity .45s ease,transform .5s var(--ease),border-color .4s ease,background .4s ease}
+.row.in{opacity:1;transform:none}
+.row.hit{border-color:var(--stale-bd);background:#fdf4f3}
+.tool{display:flex;flex-direction:column;gap:4px;min-width:0}
+.name{font-family:var(--display);font-size:19px;letter-spacing:-.02em;color:var(--ink);transition:color .4s ease}
+.row.hit .name{color:#6f6259}
+.src{font-family:var(--mono);font-size:10.5px;letter-spacing:.02em;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{flex:0 0 auto;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+  padding:4px 9px;border-radius:160px;background:#f2f1ee;color:var(--mut);border:1px solid var(--line2);
+  transition:background .3s ease,color .3s ease,border-color .3s ease,box-shadow .45s ease}
+.tag.stale{background:var(--stale-bg);color:var(--stale);border-color:var(--stale-bd);box-shadow:0 0 0 4px rgba(239,68,68,.10)}
+.tag.stale.settled{box-shadow:0 0 0 0 rgba(239,68,68,0)}
+
+/* the one live spine, separated below */
+.sep{height:1px;background:var(--line2);margin:22px 2px 20px;transform:scaleX(0);transform-origin:center;transition:transform .5s var(--ease)}
+.sep.in{transform:scaleX(1)}
+.join{display:flex;align-items:center;gap:12px;padding:16px 20px;border-radius:12px;
+  background:rgba(91,155,213,.06);border:1px solid rgba(91,155,213,.24);
+  opacity:0;transform:translateY(8px);transition:opacity .45s ease,transform .5s var(--ease)}
+.join.in{opacity:1;transform:none}
+.join-dot{width:8px;height:8px;border-radius:50%;background:var(--acc);flex:0 0 auto;
+  box-shadow:0 0 0 4px rgba(91,155,213,.15);transition:box-shadow .5s var(--ease)}
+.join-dot.pulse{box-shadow:0 0 0 9px rgba(91,155,213,.02)}
+.join-t{font-size:13.5px;line-height:1.45;color:var(--ink2)}
+.join-t b{color:var(--ink);font-weight:600}
+.grounded{margin-left:auto;flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;color:var(--acc-deep);white-space:nowrap}
+.grounded .gk{width:11px;height:11px}
+.grounded .gk svg{width:11px;height:11px;display:block}
+@media (prefers-reduced-motion:reduce){.stage,.eb,.row,.tag,.sep,.join,.join-dot,.name{transition:none}}
+</style></head>
+<body>
+<div id="fit"><div class="stage" id="stage">
+ <div class="panel">
+  <div class="eb" id="eb"><span class="ed"></span>A field changes upstream</div>
+  <div class="stale">
+    <div class="row" id="r0">
+      <span class="tool"><span class="name">Tracker</span><span class="src">sheet activation_q3.xlsx</span></span>
+      <span class="tag" id="g0">current</span>
+    </div>
+    <div class="row" id="r1">
+      <span class="tool"><span class="name">Story</span><span class="src">Onboarding deck v4</span></span>
+      <span class="tag" id="g1">current</span>
+    </div>
+    <div class="row" id="r2">
+      <span class="tool"><span class="name">Judgment</span><span class="src">Growth memo</span></span>
+      <span class="tag" id="g2">current</span>
+    </div>
+  </div>
+  <div class="sep" id="sep"></div>
+  <div class="join" id="join">
+    <span class="join-dot" id="jd"></span>
+    <span class="join-t"><b>IN-42 &middot; Onboarding invite failure</b></span>
+    <span class="grounded"><span class="gk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>grounded end to end</span>
+  </div>
+ </div>
+</div></div>
+<script>
+(function(){"use strict";
+var fit=document.getElementById('fit'),stage=document.getElementById('stage');
+var SW=640,SH=640,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-16)/SW,(window.innerHeight-16)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+var eb=$('eb'),sep=$('sep'),join=$('join'),jd=$('jd');
+var rows=[$('r0'),$('r1'),$('r2')], tags=[$('g0'),$('g1'),$('g2')];
+function reset(){
+  eb.classList.remove('in','fire');
+  rows.forEach(function(e){e.classList.remove('in','hit');});
+  tags.forEach(function(e){e.classList.remove('stale','settled'); e.textContent='current';});
+  sep.classList.remove('in'); join.classList.remove('in'); jd.classList.remove('pulse');
+}
+function settle(){
+  eb.classList.add('in');
+  rows.forEach(function(e){e.classList.add('in','hit');});
+  tags.forEach(function(e){e.classList.add('stale','settled'); e.textContent='stale';});
+  sep.classList.add('in'); join.classList.add('in');
+}
+async function intro(){
+  reset(); await wait(200);
+  eb.classList.add('in'); await wait(140);
+  for(var i=0;i<3;i++){ rows[i].classList.add('in'); await wait(100); }
+  sep.classList.add('in'); await wait(120);
+  join.classList.add('in'); await wait(320);
+}
+async function runOnce(){
+  // a field changes upstream...
+  eb.classList.add('fire');
+  await wait(300);
+  // ...and every copy of it goes stale, one after another
+  for(var i=0;i<3;i++){
+    rows[i].classList.add('hit');
+    tags[i].classList.add('stale');
+    tags[i].textContent='stale';
+    await wait(120);
+    tags[i].classList.add('settled');       // the flash decays; the red stays
+    await wait(200);
+  }
+  eb.classList.remove('fire');
+  // the one spine never went stale: it re-grounds itself and holds
+  await wait(180);
+  jd.classList.add('pulse');
+  await wait(420);
+  jd.classList.remove('pulse');
+  await wait(900);
+  // rewind the copies for the next pass; the spine stays exactly as it is
+  rows.forEach(function(e){e.classList.remove('hit');});
+  tags.forEach(function(e){e.classList.remove('stale','settled'); e.textContent='current';});
+  await wait(560);
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ settle(); return; }
+  if(m==='idle'){ reset(); return; }
+  (async function loop(){ await intro(); while(true){ await runOnce(); } })();
+}
+if(document.readyState!=='loading')boot();else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script></body></html>

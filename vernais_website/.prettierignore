@@ -1,0 +1,20 @@
+# Build output & deps
+dist
+node_modules
+package-lock.json
+
+# Static assets
+public/assets
+
+# Generated / verbatim-ported content — must not be reformatted
+src/pages/**/*.markup.html
+src/pages/**/*.css
+# Published by scripts/sync-motion.mjs from `design/motion-card-briefs/` (ignored below).
+# Reformatting would fight the sync and rewrite hand-tuned inline CSS/JS.
+public/motion
+
+# Large reference / content docs and verbatim design scaffolding (not code)
+docs/design-system.md
+docs/website-content.md
+docs/motion-graphics.md
+design/motion-card-briefs/

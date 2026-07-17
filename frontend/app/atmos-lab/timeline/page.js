@@ -109,6 +109,19 @@ const liveInv = {
   result: null,
 };
 
+// THE BUG SCENARIO: a settled investigation whose RESULT never relayed (cut-off/contended run), but the
+// agent produced a woven answer as m.text. The fallback must render m.text so the turn isn't answerless.
+const invNoResult = {
+  id: 'm-inv-nores', role: 'assistant', kind: 'investigation', streaming: false, thinkMs: 61000,
+  stages: [
+    { key: 'R1', title: 'Decompose the question', t: 3, detail: '4 sub-questions', done: true },
+    { key: 'R5', title: 'Node-Jury scoring', t: 28, detail: '144 → 92 survivors', done: true },
+    { key: 'R10', title: 'Cited synthesis', t: 55, detail: 'composing…', done: true },
+  ],
+  result: null,
+  text: 'Checkout conversion dropped after **v2.2.1**. The strongest signal is a `PromoValidationError` spike on the checkout service, concentrated in the promo-code path, correlating with the deploy window. I could not fully assemble the cited case file this run, but the evidence points at the v2.2.1 promo validation change as the root cause.',
+};
+
 const scrapeTurn = {
   id: 'm-scrape', role: 'assistant', streaming: false, ranTools: true, thinkMs: 1800,
   text: 'The scrape is running now — I’ll collect public reviews and summarize them when it finishes.',
@@ -131,6 +144,7 @@ const FIXTURES = {
   'Done code': [{ id: 'u2', role: 'user', text: 'in my codebase, which file defines /api/chat/complete?' }, doneCode],
   'Audit': [{ id: 'u2b', role: 'user', text: 'audit my codebase for security risks' }, doneAudit],
   'Investigation': [{ id: 'u3', role: 'user', text: 'why are checkouts dropping since v2.2.1?' }, liveInv],
+  'InvNoResult': [{ id: 'u3b', role: 'user', text: 'why are checkouts dropping?' }, invNoResult],
   'Scrape': [{ id: 'u4', role: 'user', text: 'scrape reviews for jiffy shirts' }, scrapeTurn],
   'All': [
     { id: 'u1', role: 'user', text: 'which file defines /api/chat/complete?' }, doneCode,

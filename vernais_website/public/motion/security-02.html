@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Facts in. Causality out.</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#24221d;--ink2:#3c3931;--body:#55514a;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:560px;height:560px;position:relative;overflow:hidden;border-radius:2px;background:#fffefc;border:1px solid var(--line);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;padding:24px 24px 22px;display:flex;flex-direction:column}
+.eb{font-size:9.5px;font-weight:500;letter-spacing:.14em;color:var(--faint);text-transform:uppercase}
+.title{font-size:20px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:8px;margin-bottom:15px}
+.cols{flex:1;min-height:0;display:flex;gap:0}
+.col{flex:1;min-width:0;display:flex;flex-direction:column;padding-top:2px}
+.col.l{padding-right:17px}
+.col.r{padding-left:17px}
+/* the wall */
+.wall{flex:0 0 1px;background:repeating-linear-gradient(180deg,var(--line2) 0 5px,transparent 5px 10px);position:relative}
+.wall::after{content:"the wall";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(90deg);font-size:7.5px;letter-spacing:.14em;color:var(--ghost);text-transform:uppercase;background:#fffefc;padding:5px 3px;white-space:nowrap}
+.c-eb{font-size:8.5px;font-weight:500;letter-spacing:.11em;text-transform:uppercase;line-height:1.5;margin-bottom:10px;min-height:26px}
+.c-eb.on{color:var(--acc-deep)}
+.c-eb.off{color:var(--ghost)}
+/* stored edge rows */
+.edge{background:#fff;border:1px solid var(--line);border-radius:5px;padding:9px 11px;margin-bottom:8px}
+.e-top{display:flex;align-items:center;gap:8px}
+.mark{flex:0 0 9px;width:9px;height:9px;border-radius:2px;background:var(--acc);transform:rotate(45deg);box-shadow:0 0 0 3px rgba(91,155,213,.14)}
+/* ambient: the stored marks breathe, in unison, barely */
+@keyframes amb{0%,100%{box-shadow:0 0 0 3px rgba(91,155,213,.14)}50%{box-shadow:0 0 0 5.5px rgba(91,155,213,.24)}}
+.stage.in .mark{animation:amb 4.6s ease-in-out 1s infinite}
+.e-s{font-family:var(--mono);font-size:11px;color:var(--ink2)}
+.e-pred{display:inline-flex;align-items:center;gap:6px;margin:6px 0 6px 17px;font-family:var(--mono);font-size:9px;letter-spacing:.04em;color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd);border-radius:3px;padding:2px 7px}
+.e-pred .ar{width:9px;height:9px}
+.e-pred .ar svg{width:9px;height:9px}
+.e-o{font-family:var(--mono);font-size:11px;color:var(--ink2);padding-left:17px}
+.e-note{font-size:9.5px;color:var(--faint);padding-left:17px;margin-top:4px}
+.c-foot{margin-top:auto;font-size:9px;color:var(--faint);letter-spacing:.02em;line-height:1.5}
+/* derived ghost card */
+.ghost{border:1.5px dashed var(--line2);border-radius:6px;padding:14px 13px;background:repeating-linear-gradient(135deg,transparent,transparent 7px,rgba(40,34,26,.014) 7px,rgba(40,34,26,.014) 14px)}
+.g-x{font-size:13px;color:var(--ghost);line-height:1.5;letter-spacing:-.005em}
+.g-tag{display:inline-flex;align-items:center;gap:6px;margin-top:12px;font-family:var(--mono);font-size:8.5px;letter-spacing:.04em;color:var(--ghost);background:#f6f5f2;border:1px dashed var(--line2);border-radius:3px;padding:3px 7px}
+.g-tag .gd{width:5px;height:5px;border-radius:50%;background:var(--ghost)}
+.g-meta{margin-top:12px;display:flex;flex-direction:column;gap:5px}
+.g-m{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:8.5px;color:var(--ghost)}
+.g-m .x{width:9px;height:9px;color:#cdbdb8}
+.g-m .x svg{width:9px;height:9px}
+/* ambient: one-shot staged entrance, top down, both columns in step; ends settled */
+@keyframes rise{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+.stage.in .eb,
+.stage.in .title,
+.stage.in .c-eb,
+.stage.in .edge,
+.stage.in .ghost,
+.stage.in .c-foot{animation:rise .5s cubic-bezier(.22,.7,.3,1) both}
+.stage.in .eb{animation-delay:.06s}
+.stage.in .title{animation-delay:.16s}
+.stage.in .c-eb{animation-delay:.26s}
+.stage.in .ghost,
+.stage.in .col.l .edge:nth-child(2){animation-delay:.36s}
+.stage.in .col.l .edge:nth-child(3){animation-delay:.46s}
+.stage.in .col.l .edge:nth-child(4){animation-delay:.56s}
+.stage.in .col.l .edge:nth-child(5){animation-delay:.66s}
+.stage.in .c-foot{animation-delay:.76s}
+@media (prefers-reduced-motion:reduce){
+  .stage.in .mark{animation:none}
+  .stage.in .eb,.stage.in .title,.stage.in .c-eb,.stage.in .edge,.stage.in .ghost,.stage.in .c-foot{animation:none}
+}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="eb">Anti-hallucination firewall</div>
+      <div class="title">Facts in. Causality out.</div>
+      <div class="cols">
+        <div class="col l">
+          <div class="c-eb on">Stored in<br>the graph</div>
+          <div class="edge">
+            <div class="e-top"><span class="mark"></span><span class="e-s">Signal #s2231</span></div>
+            <div class="e-pred"><span class="ar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></span>RESOLVES_TO</div>
+            <div class="e-o">Entity #e4471</div>
+            <div class="e-note">Onboarding API</div>
+          </div>
+          <div class="edge">
+            <div class="e-top"><span class="mark"></span><span class="e-s">error spike 14:02</span></div>
+            <div class="e-pred"><span class="ar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></span>TEMPORAL_NEAR</div>
+            <div class="e-o">deploy IN-42</div>
+            <div class="e-note">observed, not inferred</div>
+          </div>
+          <div class="edge">
+            <div class="e-top"><span class="mark"></span><span class="e-s">Entity #e4471</span></div>
+            <div class="e-pred"><span class="ar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></span>HAS_METRIC</div>
+            <div class="e-o">activation_success_rate</div>
+            <div class="e-note">65.1% at last reading</div>
+          </div>
+          <div class="edge">
+            <div class="e-top"><span class="mark"></span><span class="e-s">deploy IN-42</span></div>
+            <div class="e-pred"><span class="ar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></span>INTRODUCED_BY</div>
+            <div class="e-o">commit v2.2.1</div>
+            <div class="e-note">github &middot; Apr 19</div>
+          </div>
+          <div class="c-foot">every edge has a source row,<br>an id and a timestamp</div>
+        </div>
+
+        <div class="wall"></div>
+
+        <div class="col r">
+          <div class="c-eb off">Not stored &middot;<br>derived at query time</div>
+          <div class="ghost">
+            <div class="g-x">deploy IN-42 caused the activation drop</div>
+            <span class="g-tag"><span class="gd"></span>computed on demand</span>
+            <div class="g-meta">
+              <div class="g-m"><span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>no edge</div>
+              <div class="g-m"><span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>no id</div>
+              <div class="g-m"><span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>never written back</div>
+            </div>
+          </div>
+          <div class="c-foot">causality is reasoned fresh<br>for every question</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=560, SH=560, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){ requestAnimationFrame(function(){stage.classList.add('in');}); }
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

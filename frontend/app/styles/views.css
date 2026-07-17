@@ -750,7 +750,12 @@
 
 /* inbox shell — list + reading pane are TWO independent scroll regions */
 .inbox-split{ height:calc(var(--vh100) - 52px); overflow:hidden; }
-.inbox-list-col{ width:368px; flex:none; min-height:0; height:100%; display:flex; flex-direction:column; border-right:1px solid var(--hairline); background:var(--bg); }
+/* The notification list WIDTH is ONE variable so the TopBar's left inset (app.css) tracks it in step —
+   they were independently hardcoded (368 here / 624 = 236+368+20 there), so changing one broke the other.
+   RESPONSIVE: the full 368px when there's room (a wide screen is unchanged), shrinking on a smaller one so
+   a fixed 368 + the 236 rail don't squeeze the reading pane. Floors at 264px (still readable rows). */
+:root{ --inbox-list-w: clamp(264px, 25vw, 368px); }
+.inbox-list-col{ width:var(--inbox-list-w); flex:none; min-height:0; height:100%; display:flex; flex-direction:column; border-right:1px solid var(--hairline); background:var(--bg); }
 .inbox-list-col__head{ flex:none; padding:14px 16px 12px; border-bottom:1px solid var(--hairline); }
 .inbox-list-col__search{ flex:none; padding:12px 16px; border-bottom:1px solid var(--hairline); }
 .inbox-list-col__scroll{ flex:1; min-height:0; overflow-y:auto; }

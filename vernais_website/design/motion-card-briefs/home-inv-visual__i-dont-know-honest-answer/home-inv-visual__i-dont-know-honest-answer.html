@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · I have no evidence for this</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--ink:#232019;--ink2:#3d3930;--body:#55514a;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e9e6e0;--line2:#e3dfd8;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+/* full-bleed: the answer card IS the box (matches its sibling receipt card) */
+.stage{width:640px;height:320px;position:relative;overflow:hidden;border-radius:2px;background:#fffefc;border:1px solid var(--line);opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.ans{position:absolute;inset:0;padding:20px 22px 18px;display:flex;flex-direction:column}
+.a-head{display:flex;align-items:center;gap:11px;padding-bottom:13px;border-bottom:1px solid var(--line)}
+.a-eb{font-size:10px;font-weight:500;letter-spacing:.14em;color:var(--faint);text-transform:uppercase}
+.q{font-size:11.5px;color:var(--mut);background:#f7f6f3;border:1px solid var(--line);border-radius:5px;padding:5px 9px}
+.exit{margin-left:auto;font-size:9px;letter-spacing:.07em;color:var(--faint);background:#f7f6f3;border:1px solid var(--line2);border-radius:3px;padding:3px 7px;text-transform:uppercase}
+
+.body{flex:1;min-height:0;display:flex;gap:22px;align-items:center;padding:6px 0}
+.left{flex:1.35;min-width:0}
+.quote{font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif;font-size:30px;line-height:1.28;color:var(--ink);letter-spacing:-.018em}
+.tag{display:inline-flex;align-items:center;gap:7px;margin-top:15px;font-size:10.5px;letter-spacing:.05em;color:var(--mut);background:#f5f4f0;border:1px solid var(--line2);border-radius:4px;padding:4px 9px}
+.tag .td{width:5px;height:5px;border-radius:50%;background:var(--ghost)}
+
+.right{flex:1;min-width:0;border-left:1px solid var(--line);padding-left:22px}
+.e-head{display:flex;align-items:baseline;gap:9px;margin-bottom:11px}
+.e-eb{font-size:9px;font-weight:500;letter-spacing:.13em;color:var(--faint);text-transform:uppercase}
+.e-ct{margin-left:auto;font-size:22px;font-weight:500;color:var(--ghost);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.e-empty{border:1.5px dashed var(--line2);border-radius:5px;padding:16px 12px;text-align:center;background:repeating-linear-gradient(135deg,transparent,transparent 7px,rgba(40,34,26,.012) 7px,rgba(40,34,26,.012) 14px)}
+.e-empty .ic{width:20px;height:20px;margin:0 auto 8px;color:var(--ghost)}
+.e-empty .ic svg{width:20px;height:20px}
+.e-empty .t{font-size:11px;color:var(--faint);letter-spacing:.01em}
+.e-note{font-size:9.5px;color:var(--ghost);margin-top:10px;line-height:1.5;text-align:center}
+
+.a-foot{display:flex;align-items:center;padding-top:12px;border-top:1px solid var(--line)}
+.f-l{font-size:9.5px;color:var(--faint);letter-spacing:.03em}
+.f-r{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--ghost)}
+
+/* ambient: staged entrance (settles, never loops) */
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.stage.in .a-head{animation:rise .5s cubic-bezier(.22,.61,.36,1) .06s both}
+.stage.in .left  {animation:rise .5s cubic-bezier(.22,.61,.36,1) .16s both}
+.stage.in .right {animation:rise .5s cubic-bezier(.22,.61,.36,1) .26s both}
+.stage.in .a-foot{animation:rise .5s cubic-bezier(.22,.61,.36,1) .36s both}
+@media (prefers-reduced-motion:reduce){
+  .stage{transition:none}
+  .stage.in .a-head,.stage.in .left,.stage.in .right,.stage.in .a-foot{animation:none}
+}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="ans">
+      <div class="a-head">
+        <span class="a-eb">Answer</span>
+        <span class="q">Why did NPS drop in APAC?</span>
+        <span class="exit">no data exit</span>
+      </div>
+
+      <div class="body">
+        <div class="left">
+          <div class="quote">&ldquo;I have no evidence for this.&rdquo;</div>
+          <span class="tag"><span class="td"></span>zero grounded evidence</span>
+        </div>
+        <div class="right">
+          <div class="e-head"><span class="e-eb">Evidence</span><span class="e-ct">0</span></div>
+          <div class="e-empty">
+            <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.5-4.5"/></svg></span>
+            <div class="t">no grounded signals</div>
+          </div>
+          <div class="e-note">Nothing in the connected data supports an answer, so none was written.</div>
+        </div>
+      </div>
+
+      <div class="a-foot">
+        <span class="f-l">an honest refusal, not a guess</span>
+        <span class="f-r">0 records &middot; 0 citations</span>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=640, SH=320, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){ requestAnimationFrame(function(){stage.classList.add('in');}); }
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Encrypted where it matters</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e6e0;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#26241f;--ink2:#3f3c35;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:300px;height:300px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:244px;display:flex;flex-direction:column}
+.cred{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px 16px 15px;box-shadow:0 18px 40px -28px rgba(40,34,26,.42);transition:border-color .4s ease,box-shadow .4s ease}
+.cred.sealed{border-color:var(--soft-bd);box-shadow:0 0 0 3px rgba(91,155,213,.12),0 18px 40px -28px rgba(40,34,26,.42)}
+.c-head{display:flex;align-items:center;gap:9px;padding-bottom:13px;border-bottom:1px solid var(--line)}
+.lbl{font-size:10px;font-weight:500;letter-spacing:.13em;color:var(--faint);text-transform:uppercase}
+.val-wrap{padding:16px 0 15px}
+.val{display:block;font-family:var(--mono);font-size:15.5px;color:var(--ink2);letter-spacing:.02em;white-space:nowrap;overflow:hidden;transition:color .35s ease}
+.cred.sealed .val{color:var(--mut)}
+/* padlock */
+.lock{margin-left:auto;flex:0 0 22px;width:22px;height:22px;position:relative}
+.lock svg{width:22px;height:22px;overflow:visible}
+.lk-body{fill:none;stroke:var(--ghost);stroke-width:1.8;transition:stroke .35s ease}
+.lock.shut .lk-body{stroke:var(--acc-deep)}
+.lk-sh{fill:none;stroke:var(--ghost);stroke-width:1.8;stroke-linecap:round;transform-origin:12px 11px;transform:translateX(3.2px) rotate(14deg);transition:transform .32s cubic-bezier(.34,1.7,.5,1),stroke .35s ease}
+.lock.shut .lk-sh{transform:none;stroke:var(--acc-deep)}
+.lk-hole{fill:var(--ghost);opacity:0;transform-origin:center;transition:opacity .3s ease,transform .35s cubic-bezier(.34,1.9,.5,1)}
+.lock.shut .lk-hole{fill:var(--acc);opacity:1;transform:scale(1.35);transition-delay:.18s}
+/* tag + caption */
+.tag{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.05em;color:var(--mut);background:#f7f6f3;border:1px solid var(--line2);border-radius:4px;padding:5px 9px;opacity:0;transform:translateY(4px);transition:opacity .4s ease,transform .4s cubic-bezier(.22,1,.36,1)}
+.tag.on{opacity:1;transform:none}
+.cap{margin-top:14px;font-size:10px;color:var(--faint);line-height:1.45;text-align:center}
+.cap b{color:var(--mut);font-weight:560;font-family:var(--mono);font-size:9.5px}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="card">
+      <div class="cred" id="field">
+        <div class="c-head">
+          <span class="lbl">API key</span>
+          <span class="lock" id="lock">
+          <svg viewBox="0 0 24 24">
+            <rect class="lk-body" x="5" y="11" width="14" height="9.5" rx="2"/>
+            <path class="lk-sh" d="M8.4 11V8.2a3.6 3.6 0 0 1 7.2 0V11"/>
+            <circle class="lk-hole" cx="12" cy="15.6" r="1.5"/>
+          </svg>
+          </span>
+        </div>
+        <div class="val-wrap"><span class="val" id="val">sk_live_4f2a9c81</span></div>
+        <div><span class="tag" id="tag">AES-256-GCM</span></div>
+      </div>
+      <div class="cap"><b>Argon2id</b> for passwords</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=300, SH=300, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+var PLAIN='sk_live_4f2a9c81';
+var CIPHER='9f2b7e4ac0185d3f';
+var POOL='0123456789abcdef';
+var _s=20260712; function rnd(){_s=(_s*1103515245+12345)&0x7fffffff; return _s/0x7fffffff;}
+function scramble(dur){
+  return new Promise(function(res){
+    var t0=null, el=$('val');
+    function step(ts){
+      if(t0===null)t0=ts;
+      var k=Math.min((ts-t0)/dur,1);
+      var settled=Math.floor(k*CIPHER.length);
+      var out='';
+      for(var i=0;i<CIPHER.length;i++){
+        out += (i<settled) ? CIPHER[i] : POOL[Math.floor(rnd()*POOL.length)];
+      }
+      el.textContent=out;
+      if(k<1) requestAnimationFrame(step); else { el.textContent=CIPHER; res(); }
+    }
+    requestAnimationFrame(step);
+  });
+}
+function reset(){
+  $('val').textContent=PLAIN;
+  $('field').classList.remove('sealed');
+  $('lock').classList.remove('shut');
+  $('tag').classList.remove('on');
+}
+async function runOnce(){
+  reset();
+  await wait(900);              // 1) readable value, padlock open
+  $('field').classList.add('sealed');
+  await scramble(680);          // 2) value scrambles into cipher
+  $('lock').classList.add('shut');   //    padlock snaps shut (blue keyhole pop)
+  await wait(240);
+  $('tag').classList.add('on'); //    AES-256-GCM tag fades in
+  await wait(1500);             // 3) hold
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ $('val').textContent=CIPHER; $('field').classList.add('sealed'); $('lock').classList.add('shut'); $('tag').classList.add('on'); return; }
+  if(m==='open'){ reset(); return; }
+  (async function loop(){ await wait(300); while(true){ await runOnce(); await wait(400); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

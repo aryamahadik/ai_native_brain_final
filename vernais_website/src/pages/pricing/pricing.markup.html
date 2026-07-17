@@ -1,0 +1,250 @@
+<!-- ============================================================= -->
+<!-- PRICING · /pricing · metered, receipt-motif editorial          -->
+<!-- Inner-body markup only. SiteNav + Footer are added by the shell.-->
+<!-- Model: company platform fee + Max/Power seats. No free tier.    -->
+<!-- No page JS runs: FAQ uses native <details>; nothing depends on  -->
+<!-- opacity:0 reveal (all content visible by default).              -->
+<!-- ============================================================= -->
+
+<!-- ========== 1 · HERO (dark) ========== -->
+<section class="pricing-hero pricing-dark" id="top">
+  <div class="pricing-hero-glow" aria-hidden="true"></div>
+  <div class="pricing-hero-vignette" aria-hidden="true"></div>
+  <div class="pricing-container pricing-hero-inner">
+    <p class="pricing-eyebrow pricing-eyebrow--light pricing-hero-eyebrow">Pricing</p>
+    <h1 class="pricing-h1 pricing-hero-h1">Simple, metered, honest.</h1>
+    <p class="pricing-h2-sub pricing-hero-line2">One platform fee. Seats that fit each person.</p>
+  </div>
+</section>
+
+<!-- ========== 2 · THE LINEUP (warm) ========== -->
+<section class="pricing-lineup-sec pricing-warm pricing-pad" id="lineup">
+  <div class="pricing-container">
+    <div class="pricing-head">
+      <p class="pricing-eyebrow">The lineup</p>
+      <h2 class="pricing-h2">Four tiers. <span class="pricing-muted">One honest meter.</span></h2>
+    </div>
+
+    <div class="pricing-billing-toggle">
+      <div class="pricing-toggle" role="group" aria-label="Billing period">
+        <button class="pricing-toggle-btn is-active" type="button" data-period="monthly" aria-pressed="true">Monthly</button>
+        <button class="pricing-toggle-btn" type="button" data-period="annual" aria-pressed="false">Annual <span class="pricing-toggle-save">Save 15%</span></button>
+      </div>
+      <span class="pricing-billing-caption">Annual prepay saves 15% on every tier.</span>
+    </div>
+
+      <div class="pricing-tier-grid">
+      <!-- Starter -->
+      <div class="pricing-tier-cell" style="--card-bg:url('/assets/card-bg/starter.jpg')">
+      <article class="pricing-tier">
+        <div class="pricing-tier-top">
+          <span class="pricing-tier-name">Starter</span>
+          <div class="pricing-price"><span class="pricing-price-cur">$</span><span class="pricing-price-fig" data-monthly="299" data-annual="254">299</span><span class="pricing-price-unit">/ mo</span></div>
+          <p class="pricing-price-note" data-note-monthly="billed monthly" data-note-annual="billed annually &middot; save 15%">billed monthly</p>
+          <p class="pricing-tier-tag">For one operator running Vernais end to end.</p>
+        </div>
+        <ul class="pricing-tier-list">
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>1</b> seat &middot; 1 Max included</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>10M</b> signals/mo &middot; $50/M overage</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>250 GB</b> storage &middot; $0.25/GB overage</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span>Best-effort SLA</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span>In-app support (24h)</span></li>
+        </ul>
+        <a class="pricing-btn pricing-btn--outline pricing-tier-cta" href="/book-a-demo">Get started</a>
+      </article>
+      </div>
+
+      <!-- Growth (featured) -->
+      <div class="pricing-tier-cell" style="--card-bg:url('/assets/card-bg/growth.jpg')">
+      <article class="pricing-tier pricing-tier--featured">
+        <span class="pricing-ribbon">Most popular</span>
+        <div class="pricing-tier-top">
+          <span class="pricing-tier-name">Growth</span>
+          <div class="pricing-price"><span class="pricing-price-cur">$</span><span class="pricing-price-fig" data-monthly="999" data-annual="849">999</span><span class="pricing-price-unit">/ mo</span></div>
+          <p class="pricing-price-note" data-note-monthly="billed monthly" data-note-annual="billed annually &middot; save 15%">billed monthly</p>
+          <p class="pricing-tier-tag">For a product team running initiatives together.</p>
+        </div>
+        <ul class="pricing-tier-list">
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span>Up to <b>50</b> seats &middot; 1 Max included</span></li>
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span><b>100M</b> signals/mo &middot; $40/M overage</span></li>
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span><b>500 GB</b> storage &middot; $0.25/GB overage</span></li>
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span><b>99%</b> SLA</span></li>
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span>Priority support (6h)</span></li>
+        </ul>
+        <a class="pricing-btn pricing-btn--solid-light pricing-tier-cta" href="/book-a-demo">Get started</a>
+      </article>
+      </div>
+
+      <!-- Build -->
+      <div class="pricing-tier-cell" style="--card-bg:url('/assets/card-bg/build.jpg')">
+      <article class="pricing-tier">
+        <div class="pricing-tier-top">
+          <span class="pricing-tier-name">Build</span>
+          <div class="pricing-price"><span class="pricing-price-cur">$</span><span class="pricing-price-fig" data-monthly="3,999" data-annual="3,399">3,999</span><span class="pricing-price-unit">/ mo</span></div>
+          <p class="pricing-price-note" data-note-monthly="billed monthly" data-note-annual="billed annually &middot; save 15%">billed monthly</p>
+          <p class="pricing-tier-tag">For an org shipping on evidence at scale.</p>
+        </div>
+        <ul class="pricing-tier-list">
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span>Up to <b>100</b> seats &middot; 1 Max included</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>500M</b> signals/mo &middot; $30/M overage</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>1,500 GB</b> storage</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>99.5%</b> SLA &middot; dedicated CSM</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span>Multi-year: save <b>20%</b></span></li>
+        </ul>
+        <a class="pricing-btn pricing-btn--outline pricing-tier-cta" href="/book-a-demo">Get started</a>
+      </article>
+      </div>
+
+      <!-- Enterprise -->
+      <div class="pricing-tier-cell" style="--card-bg:url('/assets/card-bg/enterprise.jpg')">
+      <article class="pricing-tier">
+        <div class="pricing-tier-top">
+          <span class="pricing-tier-name">Enterprise</span>
+          <div class="pricing-price"><span class="pricing-price-fig">Custom</span></div>
+          <p class="pricing-price-note">priced to your scale</p>
+          <p class="pricing-tier-tag">For companies that need scale, control, and terms in writing.</p>
+        </div>
+        <ul class="pricing-tier-list">
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>Unlimited</b> seats &middot; 1 Max included</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>2,000M</b> signals/mo &middot; overage set in your contract</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>4,000 GB</b> storage</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span><b>99.9%+</b> SLA with credits &middot; 24/7 &middot; TAM</span></li>
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span>SSO/SCIM &middot; multi-year &middot; premium add-on</span></li>
+        </ul>
+        <a class="pricing-btn pricing-btn--outline pricing-tier-cta" href="/book-a-demo">Contact us</a>
+      </article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 3 · SEATS · MAX vs POWER (light) ========== -->
+<section class="pricing-seats-sec pricing-white pricing-pad" id="seats">
+  <div class="pricing-container">
+    <div class="pricing-head">
+      <p class="pricing-eyebrow">Seats</p>
+      <h2 class="pricing-h2">Two kinds of seat. <span class="pricing-muted">One is the difference between reading Vernais and asking it.</span></h2>
+    </div>
+
+    <div class="pricing-seat-grid">
+      <!-- Max seat (blue) -->
+      <div class="pricing-seat-cell" style="--card-bg:url('/assets/card-bg/seat-max.jpg')">
+      <div class="pricing-seat-card pricing-seat-card--max">
+        <div class="pricing-price"><span class="pricing-price-cur">$</span><span class="pricing-price-fig">200</span><span class="pricing-price-unit">per seat / mo</span></div>
+        <h3 class="pricing-h3">Max seat</h3>
+        <p class="pricing-body pricing-seat-desc"><b>Full platform + AI.</b> <span class="pricing-pill pricing-pill--ok">1 included with every plan</span></p>
+        <ul class="pricing-tier-list" style="margin-top:22px">
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span>The <b>full platform</b>: Brain, Graph, Codex, Wire, Beam, Forge, Reports, Launches</span></li>
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span>The <b>Investigator</b>: AI chat over your Company Brain</span></li>
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span>AI insights &amp; cited case files</span></li>
+          <li><span class="pricing-mark pricing-mark--hot" aria-hidden="true"></span><span>AI-drafted initiatives &amp; creative work</span></li>
+        </ul>
+      </div>
+      </div>
+
+      <!-- Power seat -->
+      <div class="pricing-seat-cell" style="--card-bg:url('/assets/card-bg/seat-power.jpg')">
+      <div class="pricing-seat-card">
+        <div class="pricing-price"><span class="pricing-price-cur">$</span><span class="pricing-price-fig">30</span><span class="pricing-price-unit">per seat / mo</span></div>
+        <h3 class="pricing-h3">Power seat</h3>
+        <p class="pricing-body pricing-seat-desc"><b>Full platform, no AI.</b></p>
+        <ul class="pricing-tier-list" style="margin-top:22px">
+          <li><span class="pricing-mark pricing-mark--on" aria-hidden="true"></span><span>The <b>full platform</b>: Brain, Graph, Codex, Wire, Beam, Forge, Reports, Launches</span></li>
+          <li><span class="pricing-mark pricing-mark--off" aria-hidden="true"></span><span>The Investigator: AI chat <span class="pricing-seat-only">Max only</span></span></li>
+          <li><span class="pricing-mark pricing-mark--off" aria-hidden="true"></span><span>AI insights &amp; cited case files <span class="pricing-seat-only">Max only</span></span></li>
+          <li><span class="pricing-mark pricing-mark--off" aria-hidden="true"></span><span>AI-drafted initiatives &amp; creative work <span class="pricing-seat-only">Max only</span></span></li>
+        </ul>
+      </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 4 · HOW BILLING WORKS (dark) ========== -->
+<section class="pricing-meter-sec pricing-nearblack pricing-pad-dark" id="billing">
+  <div class="pricing-container">
+    <div class="pricing-head">
+      <p class="pricing-eyebrow pricing-eyebrow--light">How billing works</p>
+      <h2 class="pricing-h2 pricing-h2--onDark">Billed on four real things. <span class="pricing-muted">Every one has a receipt.</span></h2>
+      <p class="pricing-sub pricing-sub--onDark">Your bill is a company platform fee, plus seats, plus any signal or storage overage. All of it is metered live in <code class="pricing-mono">Settings &rarr; Plan &amp; usage</code>, with the same receipt discipline as the rest of Vernais: the number you&rsquo;re charged on is the number you can inspect.</p>
+    </div>
+
+    <div class="pricing-grid pricing-grid--4 pricing-dims">
+      <div class="pricing-cell">
+        <h3 class="pricing-h3 pricing-h3--onDark">Platform fee</h3>
+        <p class="pricing-body pricing-body--onDark">One company-level fee by tier, from <b>$299</b> (Starter) to <b>$3,999</b> (Build). Enterprise is priced to your scale. It sets your seat limit, included signals and storage, SLA, and support. Annual prepay saves 15%.</p>
+      </div>
+      <div class="pricing-cell">
+        <h3 class="pricing-h3 pricing-h3--onDark">Seats</h3>
+        <p class="pricing-body pricing-body--onDark">One Max seat is included. Add <b>Max</b> seats ($200/mo, full AI) or <b>Power</b> seats ($30/mo, no AI) up to your tier&rsquo;s limit. You&rsquo;re only billed for the seats you assign.</p>
+      </div>
+      <div class="pricing-cell">
+        <h3 class="pricing-h3 pricing-h3--onDark">Signals</h3>
+        <p class="pricing-body pricing-body--onDark">Clean, deduped records in your Company Brain, counted in millions. Included budgets run <b>10M</b> to <b>2,000M</b> a month. Overage bills per million and gets cheaper as you scale; Enterprise overage is set in your contract.</p>
+        <div class="tool-logos" aria-hidden="true"><img class="tool-logo" src="/assets/logos/jira.svg" alt="Jira" loading="lazy"><img class="tool-logo" src="/assets/logos/stripe.svg" alt="Stripe" loading="lazy"><img class="tool-logo" src="/assets/logos/slack.svg" alt="Slack" loading="lazy"></div>
+      </div>
+      <div class="pricing-cell">
+        <h3 class="pricing-h3 pricing-h3--onDark">Storage</h3>
+        <p class="pricing-body pricing-body--onDark">A metadata-only file registry: pointers and previews, never your raw bytes. Included <b>250 GB</b> to <b>4,000 GB</b>; Starter and Growth overage is $0.25/GB, Build and Enterprise are set in your contract.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 6 · QUESTIONS, ANSWERED (warm) ========== -->
+<section class="pricing-faq-sec pricing-warm pricing-pad" id="faq">
+  <div class="pricing-container pricing-faq-inner">
+    <div class="pricing-faq-aside">
+      <p class="pricing-eyebrow">Questions, answered</p>
+      <h2 class="pricing-h2">The answers, <span class="pricing-muted">stated plainly.</span></h2>
+      <p class="pricing-sub pricing-faq-aside-sub">Seats, overages, discounts, and what &ldquo;a signal&rdquo; actually means: the questions we get most, answered without the marketing gloss.</p>
+    </div>
+
+    <div class="pricing-faq-list">
+      <details class="pricing-faq-item">
+        <summary class="pricing-faq-q"><span>What is a signal?</span><span class="pricing-faq-plus" aria-hidden="true"></span></summary>
+        <div class="pricing-faq-a">
+          <p>A signal is one clean, deduped record: the atomic unit of evidence in your Company Brain. One Jira issue, one Stripe charge, one Slack message, <em>after</em> Vernais removes duplicates and resolves entities. Because your budget counts survivors, not raw payloads, you&rsquo;re never charged for the same thing twice. Budgets are measured in millions per month: 10M on Starter up to 2,000M on Enterprise.</p>
+          <div class="tool-logos" aria-hidden="true"><img class="tool-logo" src="/assets/logos/jira.svg" alt="Jira" loading="lazy"><img class="tool-logo" src="/assets/logos/stripe.svg" alt="Stripe" loading="lazy"><img class="tool-logo" src="/assets/logos/slack.svg" alt="Slack" loading="lazy"></div>
+        </div>
+      </details>
+      <details class="pricing-faq-item">
+        <summary class="pricing-faq-q"><span>What&rsquo;s the difference between a Max seat and a Power seat?</span><span class="pricing-faq-plus" aria-hidden="true"></span></summary>
+        <div class="pricing-faq-a">
+          <p>Both get the full platform: the Company Brain, Graph Explorer, Codex, Wire, Beam, Forge, Reports, and Launches. A <b>Max seat</b> ($200/mo) adds the AI: the Investigator for plain-English questions, AI-generated insights from your Brain, and AI-drafted initiatives. A <b>Power seat</b> ($30/mo) has everything except that AI layer. Every plan includes one Max seat, and you can mix the two however your team works.</p>
+        </div>
+      </details>
+      <details class="pricing-faq-item">
+        <summary class="pricing-faq-q"><span>What happens if I go over my signal or storage limit?</span><span class="pricing-faq-plus" aria-hidden="true"></span></summary>
+        <div class="pricing-faq-a">
+          <p>Nothing breaks and nothing meters silently. Overage bills on the same live meter you watch in <code class="pricing-mono">Settings &rarr; Plan &amp; usage</code>. Signals bill per million and get cheaper as you scale: $50/M on Starter down to $30/M on Build. Storage overage is $0.25/GB on Starter and Growth; on Build and Enterprise it&rsquo;s set in your contract. If it&rsquo;s cheaper to move up a tier, we&rsquo;ll tell you.</p>
+        </div>
+      </details>
+      <details class="pricing-faq-item">
+        <summary class="pricing-faq-q"><span>Do you offer annual or multi-year discounts?</span><span class="pricing-faq-plus" aria-hidden="true"></span></summary>
+        <div class="pricing-faq-a">
+          <p>Yes. Annual prepay saves <b>15%</b> on every tier. Build and Enterprise add a further <b>20%</b> off on a two-year term. Enterprise terms, including any add-ons, are scoped and priced individually. Talk to sales and we&rsquo;ll put the exact numbers in writing.</p>
+        </div>
+      </details>
+      <details class="pricing-faq-item">
+        <summary class="pricing-faq-q"><span>Is my data isolated?</span><span class="pricing-faq-plus" aria-hidden="true"></span></summary>
+        <div class="pricing-faq-a">
+          <p>Yes, completely. Each workspace runs on its own pair of databases. There is no per-row sharing between workspaces, and membership is re-checked on every request. Your data lives in your workspace and nowhere else.</p>
+        </div>
+      </details>
+      <details class="pricing-faq-item">
+        <summary class="pricing-faq-q"><span>Do you train on my data, or invent answers from it?</span><span class="pricing-faq-plus" aria-hidden="true"></span></summary>
+        <div class="pricing-faq-a">
+          <p>No. Vernais never trains on your data, and it never invents. The graph stores only grounded facts with a source span, a signal ID, a confidence score, and which check passed. Causality is derived fresh at query time. Every number returns its exact filter recipe and the query that produced it. If there&rsquo;s no evidence, Vernais says &ldquo;I don&rsquo;t know.&rdquo;</p>
+        </div>
+      </details>
+      <details class="pricing-faq-item">
+        <summary class="pricing-faq-q"><span>Can I self-host, or get enterprise terms?</span><span class="pricing-faq-plus" aria-hidden="true"></span></summary>
+        <div class="pricing-faq-a">
+          <p>Yes. Enterprise includes self-host options, SSO/SCIM, a 99.9%+ SLA with credits, 24/7 support, and a TAM. It also raises your signal and storage budgets, adds audit exports, and puts terms in writing. Talk to sales and we&rsquo;ll scope it, and price it, to your org.</p>
+        </div>
+      </details>
+    </div>
+  </div>
+</section>
+

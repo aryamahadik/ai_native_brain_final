@@ -2327,7 +2327,16 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                     </Trace>
                     {m.result && m.result.route !== 'chat' && m.result.answer ? (
                       <AnswerWithCharts text={m.result.answer} result={m.result} theme={theme} />
-                    ) : null}
+                    ) : (m.text ? (
+                      // FALLBACK — the investigation's rich cited answer isn't available (a contended/cut-off
+                      // run whose result didn't relay, a chat-routed result, or an empty synthesis). Show the
+                      // agent's OWN woven answer so an investigation turn is NEVER left with stages and no
+                      // answer. (When result.answer IS present we show the rich view above, not this.)
+                      <div className="msg__answer">
+                        <ChatMarkdown text={m.text} theme={theme} streaming={m.streaming} citations={m.citations} />
+                        {m.streaming ? <span className="type-caret" aria-hidden="true" /> : null}
+                      </div>
+                    ) : null)}
                     {m.error ? <div style={{ color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>⚠️ {m.error}</div> : null}
                     {!m.streaming && (m.result?.answer || m.text) ? (
                       <MessageActions copyText={m.result?.answer || m.text} sources={null}

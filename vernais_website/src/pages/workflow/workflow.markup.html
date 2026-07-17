@@ -1,0 +1,365 @@
+<!-- ============================================================= -->
+<!-- THE WORKFLOW · /workflow · five-phase-spine editorial          -->
+<!-- Inner-body markup only. SiteNav + Footer added by the shell.   -->
+<!-- ============================================================= -->
+
+<!-- ========== 1 · HERO (dark) ========== -->
+<section class="workflow-hero workflow-dark workflow-sec" id="top">
+  <div class="workflow-hero-glow" aria-hidden="true"></div>
+  <div class="workflow-hero-vignette" aria-hidden="true"></div>
+  <div class="workflow-container workflow-hero-inner">
+    <p class="workflow-eyebrow workflow-eyebrow--light workflow-hero-eyebrow workflow-anim-1">The Workflow</p>
+    <h1 class="workflow-h1 workflow-hero-h1 workflow-anim-2">Five phases. One spine.</h1>
+    <p class="workflow-h2-sub workflow-hero-line2 workflow-anim-3">Identify. Validate. Decide. Act. Measure.</p>
+  </div>
+</section>
+
+<!-- ========== 2 · THESIS (dark nebula) ========== -->
+<section class="workflow-thesis workflow-nebula workflow-sec">
+  <div class="workflow-container">
+    <div class="workflow-thesis-grid">
+      <div class="workflow-thesis-copy">
+        <p class="workflow-eyebrow workflow-eyebrow--light">One arc, one thread</p>
+        <h2 class="workflow-h2 workflow-h2--onDark">Three tools, three copies, <span class="workflow-muted">none of them connected.</span></h2>
+        <p class="workflow-sub workflow-sub--onDark">The tracker lives in a spreadsheet. The story lives in a slide deck. The judgment lives in a consultant&rsquo;s memo. And the moment anything changes, all three go stale.</p>
+        <p class="workflow-sub workflow-sub--onDark">Vernais runs the whole arc on one spine. A cause becomes a plan. A plan becomes work. Work becomes a locked metric you watch move. Every hop is grounded, every ID is human-readable, and <b>nothing is re-typed between phases</b>.</p>
+      </div>
+
+      <!-- Visual: three stale copies vs one live spine -->
+      <div class="vph vph--square" data-slot="workflow-02" style="--vph-art:url('/assets/art/art-16.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/workflow-02.html" loading="lazy" title="Three disconnected copies going stale, the tracker spreadsheet, the story slide deck, and the judgment memo, versus one live Vernais spine IN-42 grounded end to end."></iframe></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 4 · IDENTIFY (warm) ========== -->
+<section class="workflow-warm workflow-pad workflow-sec" id="identify">
+  <div class="workflow-container">
+    <div class="workflow-phase-head">
+      <p class="workflow-eyebrow"><span class="workflow-eyebrow-num">01</span> &middot; Identify</p>
+      <h2 class="workflow-h2">Identify. <span class="workflow-muted">What&rsquo;s actually happening?</span></h2>
+      <p class="workflow-sub workflow-phase-lead">An investigation just told you <em>why</em>. Identify turns that finding into the anchor everything else validates against.</p>
+    </div>
+
+    <div class="workflow-grid workflow-grid--2 workflow-role-grid">
+      <div class="workflow-cell workflow-role-cell">
+        <span class="workflow-col-kicker">What the PM does</span>
+        <ul class="workflow-list">
+          <li>Reads the AI-written problem statement in plain language.</li>
+          <li>Reviews the captured signals the investigation surfaced.</li>
+          <li>Drills into clusters to separate the real pattern from the noise.</li>
+        </ul>
+      </div>
+      <div class="workflow-cell workflow-role-cell workflow-role-cell--atmos">
+        <span class="workflow-col-kicker workflow-col-kicker--accent">What Vernais does</span>
+        <ul class="workflow-list">
+          <li>Pulls the <b>bounded signal set</b> the investigation actually traversed, not your whole firehose.</li>
+          <li>Clusters those signals with HDBSCAN into <b>on-topic</b> vs <b>noise</b>, so a spurious mention doesn&rsquo;t distort the picture.</li>
+          <li>Breaks the evidence down by <b>source mix</b>, integration plus outcome, so you see where the problem lives.</li>
+          <li>Writes a <b>problem statement</b> you can read in one breath.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Visual: problem statement + related/noise clusters + source-mix bars -->
+    <div class="vph vph--wide" data-slot="workflow-05" style="--vph-art:url('/assets/art/art-19.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/workflow-05.html" loading="lazy" title="An Identify view: a problem-statement card, a related versus noise cluster panel, and a source-mix bar broken down by integration and outcome."></iframe></div></div>
+
+    <div class="workflow-specs">
+      <span class="workflow-specs-label">The specifics</span>
+      <div class="workflow-grid workflow-grid--2">
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">Signal clusters, related vs noise</h3>
+          <p class="workflow-body workflow-spec-d">Each cluster is a group of <code>Signal</code> records the graph tied together. Related clusters describe the problem. The noise cluster is set aside, visible but not counted: the same honesty that governs the graph.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">Source mix by integration + outcome</h3>
+          <p class="workflow-body workflow-spec-d">A breakdown that answers &ldquo;where is this coming from, and how is it landing.&rdquo; Failed Stripe charges, PostHog onboarding drop-offs, Sentry errors, each with a grounded count, each carrying its filter recipe.</p>
+          <div class="tool-logos" aria-hidden="true"><img class="tool-logo" src="/assets/logos/stripe.svg" alt="Stripe" loading="lazy"><img class="tool-logo" src="/assets/logos/posthog.svg" alt="PostHog" loading="lazy"><img class="tool-logo" src="/assets/logos/sentry.svg" alt="Sentry" loading="lazy"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="workflow-carry">
+      <span class="workflow-carry-label">Carries forward</span>
+      <span class="workflow-carry-text">The problem statement and signal clusters. This is the anchor. Everything after it validates against this.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 5 · VALIDATE (light) ========== -->
+<section class="workflow-white workflow-pad workflow-sec" id="validate">
+  <div class="workflow-container">
+    <div class="workflow-phase-head">
+      <p class="workflow-eyebrow"><span class="workflow-eyebrow-num">02</span> &middot; Validate</p>
+      <h2 class="workflow-h2">Validate. <span class="workflow-muted">Is the diagnosis sound?</span></h2>
+      <p class="workflow-sub workflow-phase-lead">Identify says what&rsquo;s happening. Validate proves whether the explanation holds, and starts building the number you&rsquo;ll measure.</p>
+    </div>
+
+    <div class="workflow-grid workflow-grid--2 workflow-role-grid">
+      <div class="workflow-cell workflow-role-cell">
+        <span class="workflow-col-kicker">What the PM does</span>
+        <ul class="workflow-list">
+          <li>Reviews confidence-scored hypothesis cards and pins the leading one.</li>
+          <li>Marks each attached piece of evidence relevant or not.</li>
+          <li>Reviews the math behind the candidate North-Star metric before it&rsquo;s locked.</li>
+        </ul>
+      </div>
+      <div class="workflow-cell workflow-role-cell workflow-role-cell--atmos">
+        <span class="workflow-col-kicker workflow-col-kicker--accent">What Vernais does</span>
+        <ul class="workflow-list">
+          <li>Builds <b>hypothesis cards</b> straight from the investigation&rsquo;s evidence ledger, each with a confidence score and an ID.</li>
+          <li><b>Correlates</b> every signal that arrives (a page, chat message, meeting transcript, or file) against the problem statement.</li>
+          <li>Surfaces a <b>candidate tracking metric</b> with its full formula and receipts, ready for you to read the math.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Visual: hypothesis cards + correlation ledger + candidate-metric math card -->
+    <div class="vph vph--wide" data-slot="workflow-06" style="--vph-art:url('/assets/art/art-20.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/workflow-06.html" loading="lazy" title="A Validate view: confidence-scored hypothesis cards, a correlation ledger of signals with cosine scores tagged related or unrelated, and the candidate-metric math card."></iframe></div></div>
+
+    <div class="workflow-specs">
+      <span class="workflow-specs-label">The specifics</span>
+      <div class="workflow-grid workflow-grid--3">
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">Confidence-scored hypothesis cards <code>IN-42-H1</code></h3>
+          <p class="workflow-body workflow-spec-d">Each hypothesis comes from the investigation&rsquo;s own reasoning, carries a stable confidence, and never silently flips run-to-run. Confidence is honest by design: a causal claim is capped at &ldquo;medium&rdquo; unless the source text verbatim entails it.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">The correlation ledger (cosine)</h3>
+          <p class="workflow-body workflow-spec-d">Every new signal gets a cosine score against the problem statement, so you see <em>related</em> vs <em>unrelated</em> at a glance. A related page can bump or spawn a hypothesis. You keep the veto: <b>mark-as-evidence</b> overrides the machine either way.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">The candidate metric&rsquo;s math card</h3>
+          <p class="workflow-body workflow-spec-d">Before anything is locked, you see exactly how the North-Star would be computed: the formula, the numerator, the denominator, the events it counts. A closed grounding lock means the metric can only be built from real events the field index actually discovered. The model cannot invent a number.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="workflow-carry">
+      <span class="workflow-carry-label">Carries forward</span>
+      <span class="workflow-carry-text">Validated hypotheses and the candidate metric.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 6 · DECIDE (dark) ========== -->
+<section class="workflow-nearblack workflow-pad-dark workflow-sec" id="decide">
+  <div class="workflow-container">
+    <div class="workflow-phase-head">
+      <p class="workflow-eyebrow workflow-eyebrow--light"><span class="workflow-eyebrow-num">03</span> &middot; Decide</p>
+      <h2 class="workflow-h2 workflow-h2--onDark">Decide. <span class="workflow-muted">What&rsquo;s the fix?</span></h2>
+      <p class="workflow-sub workflow-sub--onDark workflow-phase-lead">Validate confirmed the cause. Decide picks the response from Vernais&rsquo;s drafts and from your team&rsquo;s own ideas.</p>
+    </div>
+
+    <div class="workflow-grid workflow-grid--2 workflow-role-grid">
+      <div class="workflow-cell workflow-role-cell">
+        <span class="workflow-col-kicker">What the PM does</span>
+        <ul class="workflow-list workflow-list--onDark">
+          <li>Reviews AI-drafted solutions against the root cause.</li>
+          <li>Promotes cluster-born solutions worth pursuing.</li>
+          <li>Attaches evidence as supporting or contradicting.</li>
+          <li>Picks the current solution: the one Act will build.</li>
+        </ul>
+      </div>
+      <div class="workflow-cell workflow-role-cell workflow-role-cell--atmos">
+        <span class="workflow-col-kicker workflow-col-kicker--accent">What Vernais does</span>
+        <ul class="workflow-list workflow-list--onDark">
+          <li>Generates <b>default solutions</b> directly from the root cause.</li>
+          <li>Carves <b>signal-born solutions</b> out of the clusters and out of anything your team proposed in a doc, chat, or meeting.</li>
+          <li><b>Deduplicates</b> incoming signals so the same idea doesn&rsquo;t clutter the board twice.</li>
+          <li>Maps each signal to solutions as <b>supporting</b> or <b>contradicting</b> evidence.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Visual: two solution cards, supports/contradicts, one current in blue -->
+    <div class="vph vph--wide" data-slot="workflow-07" style="--vph-art:url('/assets/art/art-21.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/workflow-07.html" loading="lazy" title="Two solution cards side by side, IN-42-S1 default and IN-42-S2 from a meeting, each showing supporting and contradicting evidence, with the default marked as the current solution."></iframe></div></div>
+
+    <div class="workflow-specs">
+      <span class="workflow-specs-label">The specifics</span>
+      <div class="workflow-grid workflow-grid--3">
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-h3--onDark workflow-spec-t">Default and signal-born solutions <code>IN-42-S1</code></h3>
+          <p class="workflow-body workflow-body--onDark workflow-spec-d">A default solution reasons from the diagnosed cause. A signal-born solution is a real proposal your team made: a fix suggested in a meeting or a <img class="tool-logo" src="/assets/logos/slack.svg" alt="Slack" loading="lazy">Slack thread, carved out, given an ID, and linked back to the source signal. Both sit on the same board for you to judge.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-h3--onDark workflow-spec-t">Evidence attached as supports / contradicts</h3>
+          <p class="workflow-body workflow-body--onDark workflow-spec-d">When a new signal proposes or challenges a fix, Vernais attaches it to the relevant solution with its stance. You can see, at a glance, what&rsquo;s backing each option and what&rsquo;s pushing against it.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-h3--onDark workflow-spec-t">Pick the current solution</h3>
+          <p class="workflow-body workflow-body--onDark workflow-spec-d">One solution becomes <em>current</em>. That&rsquo;s the blueprint Act decomposes. You can change it; changing it re-plans downstream.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="workflow-carry">
+      <span class="workflow-carry-label">Carries forward</span>
+      <span class="workflow-carry-text">The chosen solution: the blueprint Act decomposes.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 7 · ACT (warm) ========== -->
+<section class="workflow-warm workflow-pad workflow-sec" id="act">
+  <div class="workflow-container">
+    <div class="workflow-phase-head">
+      <p class="workflow-eyebrow"><span class="workflow-eyebrow-num">04</span> &middot; Act</p>
+      <h2 class="workflow-h2">Act. <span class="workflow-muted">Who builds it, and when?</span></h2>
+      <p class="workflow-sub workflow-phase-lead">Decide chose the fix. Act turns it into scheduled, assigned, trackable work, and finds the right person for each piece.</p>
+    </div>
+
+    <div class="workflow-grid workflow-grid--2 workflow-role-grid">
+      <div class="workflow-cell workflow-role-cell">
+        <span class="workflow-col-kicker">What the PM does</span>
+        <ul class="workflow-list">
+          <li>Reviews the auto-decomposed tasks.</li>
+          <li>Assigns owners, sets priorities and estimates.</li>
+          <li>Moves work across the board and clears blockers.</li>
+        </ul>
+      </div>
+      <div class="workflow-cell workflow-role-cell workflow-role-cell--atmos">
+        <span class="workflow-col-kicker workflow-col-kicker--accent">What Vernais does</span>
+        <ul class="workflow-list">
+          <li><b>Decomposes</b> the chosen solution into tasks, each typed <b>tech</b>, <b>design</b>, or <b>non-tech</b>, each with its own state machine.</li>
+          <li><b>Schedules</b> the work with a Gantt engine that respects capacity, dependencies, and committed dates.</li>
+          <li><b>Auto-advances</b> technical tasks from real git signals: a merged branch moves the task without a manual drag.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Visual: Kanban + Gantt + task drawer with ranked teammates -->
+    <div class="vph vph--wide" data-slot="workflow-08" style="--vph-art:url('/assets/art/art-22.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/workflow-08.html" loading="lazy" title="An Act view: a Kanban board and a Gantt plan, with a task drawer showing a ranked teammate list, each with a score and a one-line reason from role-fit, current load, and earliest start."></iframe></div></div>
+
+    <div class="workflow-specs">
+      <span class="workflow-specs-label">The specifics</span>
+      <div class="workflow-grid workflow-grid--4">
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">Auto-decomposed tasks <code>IN-42-T1</code></h3>
+          <p class="workflow-body workflow-spec-d">The current solution breaks into concrete tasks, each with an ID and a type. A tech task follows an engineering ladder; a design task follows a design ladder; a non-tech task follows its own. The right workflow for the right work.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">A Gantt engine that schedules for you</h3>
+          <p class="workflow-body workflow-spec-d">The plan isn&rsquo;t a static bar chart. The scheduling engine reads each task&rsquo;s estimate, its dependencies, and the assignee&rsquo;s real capacity, then lays out an earliest-viable timeline. Move one task and the dependent ones re-flow.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">The best person, ranked, with a plain &ldquo;why&rdquo;</h3>
+          <p class="workflow-body workflow-spec-d">For each task, Vernais ranks your teammates and tells you <em>why</em> in words, not a black box.</p>
+          <ul class="workflow-list">
+            <li><b>Role-fit for the task type</b>: an engineer for a tech task, a designer for a design task.</li>
+            <li><b>Current load</b>: how much is already on their plate this cycle.</li>
+            <li><b>Earliest start</b>: when they can realistically pick the work up.</li>
+          </ul>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-spec-t">Auto-advance from git</h3>
+          <p class="workflow-body workflow-spec-d">Technical tasks watch the real <img class="tool-logo" src="/assets/logos/github.svg" alt="GitHub" loading="lazy">GitHub signals wired through the Act board, branch created, commits landing, PR merged. A merged task can move itself forward, so the board reflects reality without babysitting.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="workflow-carry">
+      <span class="workflow-carry-label">Carries forward</span>
+      <span class="workflow-carry-text">Completed work unlocks Measure.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 8 · MEASURE (dark) ========== -->
+<section class="workflow-nearblack workflow-pad-dark workflow-sec" id="measure">
+  <div class="workflow-container">
+    <div class="workflow-phase-head">
+      <p class="workflow-eyebrow workflow-eyebrow--light"><span class="workflow-eyebrow-num">05</span> &middot; Measure</p>
+      <h2 class="workflow-h2 workflow-h2--onDark">Measure. <span class="workflow-muted">Did it work?</span></h2>
+      <p class="workflow-sub workflow-sub--onDark workflow-phase-lead">The work shipped. Measure holds you to the number you set out to move, and proves the outcome.</p>
+    </div>
+
+    <div class="workflow-grid workflow-grid--2 workflow-role-grid">
+      <div class="workflow-cell workflow-role-cell">
+        <span class="workflow-col-kicker">What the PM does</span>
+        <ul class="workflow-list workflow-list--onDark">
+          <li>Locks the North-Star metric as an immutable baseline.</li>
+          <li>Takes readings to append growth snapshots.</li>
+          <li>Sets status: tracking, shipped, rolled back, or paused.</li>
+        </ul>
+      </div>
+      <div class="workflow-cell workflow-role-cell workflow-role-cell--atmos">
+        <span class="workflow-col-kicker workflow-col-kicker--accent">What Vernais does</span>
+        <ul class="workflow-list workflow-list--onDark">
+          <li><b>Freezes</b> the metric definition and its investigation-time value as an immutable <b>baseline</b>, no recompute, no re-parse, no drift.</li>
+          <li><b>Replays the exact recipe</b> over a fresh window each time you take a reading, appending a grounded snapshot.</li>
+          <li>Rolls the locked metric up into <b>Launches</b> as a tracked outcome.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Visual: metric stats + lock bar + growth sparkline -->
+    <div class="vph vph--wide" data-slot="workflow-09" style="--vph-art:url('/assets/art/art-23.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/workflow-09.html" loading="lazy" title="A Measure view: a lock-as-baseline bar, baseline 42 percent versus latest 68 percent stats, and a growth sparkline climbing from 42 to 68 percent."></iframe></div></div>
+
+    <div class="workflow-specs">
+      <span class="workflow-specs-label">The specifics</span>
+      <div class="workflow-grid workflow-grid--4">
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-h3--onDark workflow-spec-t">The metric math card</h3>
+          <p class="workflow-body workflow-body--onDark workflow-spec-d">The formula, the numerator, the denominator, each with the receipt for how it was counted. The same math you reviewed as a candidate in Validate, now frozen.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-h3--onDark workflow-spec-t">Lock as baseline (immutable)</h3>
+          <p class="workflow-body workflow-body--onDark workflow-spec-d">Locking captures the metric&rsquo;s definition and its value at investigation time. That baseline never recomputes. It&rsquo;s the fixed line you measure growth against.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-h3--onDark workflow-spec-t">Take a reading: snapshots that replay the recipe</h3>
+          <p class="workflow-body workflow-body--onDark workflow-spec-d">Each snapshot re-runs the <em>exact</em> stored recipe over a fresh window. No re-derivation, no NLP re-parse: the same query, a new point on the line. That&rsquo;s how a snapshot is trustworthy.</p>
+        </div>
+        <div class="workflow-cell workflow-spec">
+          <h3 class="workflow-h3 workflow-h3--onDark workflow-spec-t">Status lifecycle + outcome sparkline</h3>
+          <p class="workflow-body workflow-body--onDark workflow-spec-d">Set the initiative&rsquo;s status: <b>tracking</b>, <b>shipped</b>, <b>rolled back</b>, or <b>paused</b>. Then watch the outcome sparkline move from baseline to latest reading.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ========== 9 · THE THROUGH-LINE (light) ========== -->
+<section class="workflow-white workflow-pad workflow-sec" id="through-line">
+  <div class="workflow-container">
+    <div class="workflow-head">
+      <p class="workflow-eyebrow">The through-line</p>
+      <h2 class="workflow-h2">One thread runs the length of the spine.</h2>
+    </div>
+
+    <div class="workflow-thru-grid">
+      <div class="workflow-thru-steps">
+        <div class="workflow-thru-step">
+          <span class="workflow-thru-num">01</span>
+          <p class="workflow-thru-t">An investigation opens an <b>Initiative</b> (<code>IN-42</code>).</p>
+        </div>
+        <div class="workflow-thru-step">
+          <span class="workflow-thru-num">02</span>
+          <p class="workflow-thru-t">Docs, chats, and meetings feed it evidence and solutions, each correlated, classified, and routed to the right phase automatically.</p>
+        </div>
+        <div class="workflow-thru-step">
+          <span class="workflow-thru-num">03</span>
+          <p class="workflow-thru-t">Solutions (<code>IN-42-S1</code>) decompose into tasks (<code>IN-42-T1</code>).</p>
+        </div>
+        <div class="workflow-thru-step">
+          <span class="workflow-thru-num">04</span>
+          <p class="workflow-thru-t">Tasks close, and a <b>Tracking metric</b> locks against its <b>Baseline</b>.</p>
+        </div>
+        <div class="workflow-thru-step">
+          <span class="workflow-thru-num">05</span>
+          <p class="workflow-thru-t">The metric flows to <b>Launches</b> as a measured outcome.</p>
+        </div>
+      </div>
+
+      <!-- Visual: the fully-lit five-node track -->
+      <div class="vph vph--square" data-slot="workflow-11" style="--vph-art:url('/assets/art/art-25.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/workflow-11.html" loading="lazy" title="The completed spine, fully lit: one initiative IN-42 threaded through Identify, Validate, Decide, Act, and Measure end to end."></iframe></div></div>
+    </div>
+
+    <div class="workflow-thru-foot">
+      <p class="workflow-body">Every hop is logged in Activity. Anything important can surface in Inbox. Nothing is re-typed, nothing is invented, and every number carries a receipt.</p>
+      <p class="workflow-lead">You started by asking <em>why</em>. You end with proof of what shipped.</p>
+    </div>
+  </div>
+</section>
+

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tickets — Decompose to board</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#24221d;--mut:#8b887f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:600px;height:600px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.board{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:560px;height:320px}
+.wires{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:visible}
+.wire{stroke:var(--acc);stroke-width:2;fill:none;opacity:.62;stroke-linecap:round}
+.node{fill:var(--acc)}
+.node.o{fill:#fff;stroke:var(--acc);stroke-width:2}
+/* solution card */
+.sol{position:absolute;left:110px;top:0;width:340px;background:#f6faff;border:1px solid #d6e6f6;border-radius:12px;box-shadow:0 20px 44px -26px rgba(63,127,184,.4);padding:13px 15px 14px;z-index:1;opacity:0;transform:translateY(8px) scale(.98);transition:opacity .5s,transform .55s cubic-bezier(.22,1,.36,1)}
+.sol.in{opacity:1;transform:none}
+.s-top{display:flex;align-items:center;gap:9px;margin-bottom:7px}
+.id{font-family:var(--mono);font-size:11.5px;font-weight:500;color:var(--acc-deep);letter-spacing:.01em}
+.tag-sol{font-size:9px;font-weight:500;letter-spacing:.08em;color:var(--acc-deep);background:#e5f0fb;border:1px solid #d3e5f7;border-radius:20px;padding:2px 8px;text-transform:uppercase}
+.s-title{font-size:14.5px;font-weight:500;color:var(--ink);line-height:1.32}
+/* task cards */
+.task{position:absolute;top:196px;width:168px;background:#fff;border:1px solid var(--line);border-radius:11px;box-shadow:0 16px 38px -26px rgba(40,34,26,.3);padding:11px 12px 12px;z-index:1;opacity:0;transform:translateY(-14px);transition:opacity .4s,transform .5s cubic-bezier(.34,1.35,.6,1)}
+.task.in{opacity:1;transform:none}
+.t0{left:14px}.t1{left:196px}.t2{left:378px}
+.t-top{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px}
+.stage-pill{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:500;color:#6d6a61;background:#f4f3f0;border:1px solid #eae8e3;border-radius:20px;padding:2px 8px 2px 7px}
+.stage-pill .sd{width:6px;height:6px;border-radius:50%;background:#b4b1a8}
+.t-title{font-size:12.5px;font-weight:540;color:#3a372f;line-height:1.34;min-height:34px}
+.t-tag{display:inline-block;margin-top:9px;font-size:9.5px;font-weight:500;letter-spacing:.05em;color:#8b887f;background:#f2f1ee;border:1px solid #e8e6e1;border-radius:5px;padding:2px 7px;text-transform:uppercase}
+.task .stage-pill,.task .t-tag{opacity:0;transform:scale(.82);transition:opacity .3s,transform .38s cubic-bezier(.34,1.5,.6,1)}
+.task.in .t-tag{transition-delay:.2s}.task.in .stage-pill{transition-delay:.28s}
+.task.in .stage-pill,.task.in .t-tag{opacity:1;transform:none}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="board">
+      <svg class="wires" id="wires" viewBox="0 0 560 320">
+        <path class="wire" d="M280,86 C280,142 98,150 98,196"></path>
+        <path class="wire" d="M280,86 C280,152 280,150 280,196"></path>
+        <path class="wire" d="M280,86 C280,142 462,150 462,196"></path>
+        <circle class="node" cx="280" cy="86" r="3.5"></circle>
+        <circle class="node o ne" cx="98" cy="196" r="3"></circle>
+        <circle class="node o ne" cx="280" cy="196" r="3"></circle>
+        <circle class="node o ne" cx="462" cy="196" r="3"></circle>
+      </svg>
+      <div class="sol" id="sol">
+        <div class="s-top"><span class="id">IN-42-S1</span><span class="tag-sol">Solution</span></div>
+        <div class="s-title">Guard invite validation and add regression cover</div>
+      </div>
+      <div class="task t0" id="t0">
+        <div class="t-top"><span class="id">IN-42-T1</span><span class="stage-pill"><span class="sd"></span>Branch</span></div>
+        <div class="t-title">Guard invite validation logic</div>
+        <span class="t-tag">tech</span>
+      </div>
+      <div class="task t1" id="t1">
+        <div class="t-top"><span class="id">IN-42-T2</span><span class="stage-pill"><span class="sd"></span>Draft</span></div>
+        <div class="t-title">Design the invite error states</div>
+        <span class="t-tag">design</span>
+      </div>
+      <div class="task t2" id="t2">
+        <div class="t-top"><span class="id">IN-42-T3</span><span class="stage-pill"><span class="sd"></span>Branch</span></div>
+        <div class="t-title">Add regression test cover</div>
+        <span class="t-tag">tech</span>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=600, SH=600, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+const $=id=>document.getElementById(id);
+const sol=$('sol'),wires=$('wires');
+const tasks=[$('t0'),$('t1'),$('t2')];
+const paths=[...wires.querySelectorAll('.wire')];
+const ends=[...wires.querySelectorAll('.node.ne')];
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function wireInit(){paths.forEach(p=>{const L=p.getTotalLength();p.style.strokeDasharray=L;p.style.strokeDashoffset=L;p.style.transition='none';});ends.forEach(n=>{n.style.opacity='0';n.style.transition='none';});}
+function wireDraw(){paths.forEach((p,i)=>{p.style.transition='stroke-dashoffset .55s ease '+(i*0.05)+'s';p.style.strokeDashoffset='0';});ends.forEach((n,i)=>{n.style.transition='opacity .3s '+(0.4+i*0.05)+'s';n.style.opacity='1';});}
+function reset(){sol.classList.remove('in');tasks.forEach(t=>t.classList.remove('in'));wireInit();}
+function boot(){
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  wireInit();
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ sol.classList.add('in');paths.forEach(p=>p.style.strokeDashoffset='0');ends.forEach(n=>n.style.opacity='1');tasks.forEach(t=>t.classList.add('in')); return; }
+  (async function loop(){
+    await wait(500);
+    while(true){
+      reset(); await wait(250);
+      sol.classList.add('in');            // 1) solution appears
+      await wait(780);
+      wireDraw();                         // 2) connector fans out
+      await wait(560);
+      for(let i=0;i<3;i++){ tasks[i].classList.add('in'); await wait(240); }  // 3) tasks drop in staggered
+      await wait(1900);                   // 4) hold on settled board
+    }
+  })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

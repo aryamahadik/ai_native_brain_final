@@ -1,0 +1,153 @@
+.sign-in-root {
+  --blaze-orange:var(--accent); --mine-shaft:#292929; --card-bg:#f7f6f5; --black:#000;
+  --muted-41:rgba(4,3,1,.41); --muted-59:rgba(3,3,2,.59);
+  --hairline:rgba(34,23,11,.09); --grid-line:#e8e6e4;
+  --container:1336px;
+  --ease:cubic-bezier(.22,.61,.36,1); --spring:cubic-bezier(.34,1.4,.5,1);
+  --display:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --hero-display:"Cormorant Garamond","Martina Plantijn",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  scroll-behavior:smooth; scroll-padding-top:88px;
+}
+.sign-in-root *, .sign-in-root *::before, .sign-in-root *::after {box-sizing:border-box}
+.sign-in-root .sign-in-hero, .sign-in-root .sign-in-form-sec {
+  --blaze-orange:var(--accent); --mine-shaft:#292929; --card-bg:#f7f6f5;
+  --muted-41:rgba(4,3,1,.41); --muted-59:rgba(3,3,2,.59);
+  --hairline:rgba(34,23,11,.09); --grid-line:#e8e6e4;
+  --container:1336px;
+  --ease:cubic-bezier(.22,.61,.36,1);
+  --display:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --hero-display:"Cormorant Garamond","Martina Plantijn",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  position:relative;
+  font-family:var(--sans); font-size:16px; font-weight:400; line-height:1.5;
+  color:var(--mine-shaft);
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  text-rendering:optimizeLegibility; font-feature-settings:"kern" 1,"liga" 1;
+  overflow-x:clip;
+}
+.sign-in-root .sign-in-hero {background:#000;color:#fff}
+.sign-in-root .sign-in-form-sec {background:var(--card-bg)}
+.sign-in-root .sign-in-container {width:min(var(--container),100%);margin:0 auto;padding:0 24px}
+.sign-in-root .sign-in-form-sec {padding:100px 0 120px}
+
+.sign-in-root .sign-in-h1 {
+  margin:0;font-family:var(--hero-display);font-weight:300;
+  font-size:clamp(40px,3.4vw,56px);line-height:1.06;letter-spacing:-.03em;color:#fff;
+}
+.sign-in-root .sign-in-h2 {
+  margin:0;font-family:var(--display);font-weight:400;
+  font-size:clamp(28px,3.4vw,36px);line-height:1.1;letter-spacing:-.02em;color:var(--mine-shaft);
+}
+.sign-in-root .sign-in-eyebrow {
+  display:block;margin:0 0 16px;font-family:var(--sans);font-weight:500;font-size:11px;
+  letter-spacing:.14em;text-transform:uppercase;color:rgba(41,41,41,.4);
+}
+.sign-in-root .sign-in-eyebrow--light {color:rgba(255,255,255,.42)}
+.sign-in-root .sign-in-sub {
+  margin:0;font-family:var(--sans);font-weight:400;font-size:17px;line-height:26px;
+  letter-spacing:-.18px;color:var(--muted-59);
+}
+.sign-in-root .sign-in-sub b {color:var(--mine-shaft)}
+
+.sign-in-root .sign-in-btn {
+  display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 18px;
+  border-radius:160px;border:1px solid transparent;font-family:var(--sans);font-weight:500;
+  font-size:14px;letter-spacing:-.14px;white-space:nowrap;cursor:pointer;text-decoration:none;
+  transition:transform .2s var(--ease),background .2s,border-color .2s,box-shadow .2s,color .2s;
+}
+.sign-in-root .sign-in-btn:hover {transform:translateY(-1px)}
+.sign-in-root .sign-in-btn--outline {background:#fff;color:var(--mine-shaft);border-color:var(--hairline)}
+.sign-in-root .sign-in-btn--outline:hover {border-color:rgba(41,41,41,.18);background:#faf9f8}
+.sign-in-root .sign-in-btn--blue {background:var(--blaze-orange);color:#fff}
+.sign-in-root .sign-in-btn--blue:hover {background:#3f7fb8;box-shadow:0 8px 32px rgba(91,155,213,.22)}
+
+.sign-in-root .sign-in-field {display:flex;flex-direction:column;gap:9px}
+.sign-in-root .sign-in-field-label {font-family:var(--sans);font-size:13px;font-weight:500;letter-spacing:-.06px;color:var(--mine-shaft)}
+.sign-in-root .sign-in-input {
+  width:100%;font-family:var(--mono);font-size:15px;letter-spacing:.02em;color:var(--mine-shaft);
+  background:#fafaf9;border:1px solid var(--hairline);border-radius:10px;padding:12px 14px;
+  transition:border-color .2s var(--ease),box-shadow .2s var(--ease),background .2s var(--ease);
+}
+.sign-in-root .sign-in-input::placeholder {color:rgba(41,41,41,.32)}
+.sign-in-root .sign-in-input:focus {outline:none;border-color:rgba(91,155,213,.45);box-shadow:0 0 0 3px rgba(91,155,213,.1);background:#fff}
+.sign-in-root .sign-in-hero a:focus-visible, .sign-in-root .sign-in-input:focus-visible {outline:2px solid var(--blaze-orange);outline-offset:2px;border-radius:6px}
+
+/* ============================================================= */
+/* Consistent hero: colorful full-bleed background, centered      */
+/* minimal copy, no CTA. Shared treatment across all page heroes. */
+/* ============================================================= */
+.sign-in-root .sign-in-hero {
+  overflow:hidden; min-height:300px; padding:118px 0 56px;
+  display:flex; align-items:center;
+  background-image:
+    linear-gradient(180deg, rgba(10,8,14,.34) 0%, rgba(10,8,14,.5) 52%, rgba(8,6,10,.74) 100%),
+    url('/assets/hero-bg/security.jpg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  justify-content: center;
+  text-align: center;
+}
+.sign-in-root .sign-in-hero-glow { position:absolute; inset:0; z-index:0; pointer-events:none; background:none; }
+.sign-in-root .sign-in-hero-vignette {
+  position:absolute; inset:0; z-index:1; pointer-events:none;
+  background:
+    radial-gradient(ellipse 92% 74% at 50% 42%, transparent 34%, rgba(0,0,0,.30) 100%),
+    linear-gradient(180deg, transparent 62%, rgba(0,0,0,.34) 100%);
+}
+.sign-in-root .sign-in-hero-grid { position:relative; z-index:2; display:block; max-width:600px; margin-left:auto; margin-right:auto; text-align:center; width:100%; }
+.sign-in-root .sign-in-hero-copy { max-width:600px; margin-left:auto; margin-right:auto; text-align:center; }
+.sign-in-root .sign-in-hero-eyebrow { color:rgba(255,255,255,.82); justify-content:center; margin:0 auto 22px; }
+.sign-in-root .sign-in-hero .sign-in-h1 { color:#fff; text-shadow:0 2px 34px rgba(0,0,0,.4); margin:0 auto; }
+.sign-in-root .sign-in-hero-sub {
+  margin:30px auto 0; max-width:520px; font-family:var(--sans); font-weight:400;
+  font-size:17px; line-height:1.62; letter-spacing:-.1px; color:rgba(255,255,255,.82);
+}
+.sign-in-root .sign-in-hero-eyebrow { animation:sign-in-rise .9s var(--ease) .05s both }
+.sign-in-root .sign-in-hero .sign-in-h1 { animation:sign-in-rise 1s var(--ease) .16s both }
+.sign-in-root .sign-in-hero-sub { animation:sign-in-rise .95s var(--ease) .30s both }
+@keyframes sign-in-rise {from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+
+/* Pastel art frame around a white inner card — the site's tier/seat-cell signature */
+.sign-in-root .si-cell {
+  max-width: 460px; margin: 0 auto; display: flex; padding: 14px; border-radius: 4px;
+  background-image:
+    linear-gradient(rgba(255,255,255,.18), rgba(255,255,255,.18)),
+    url('/assets/card-bg/growth.jpg');
+  background-size: cover; background-position: center; background-repeat: no-repeat;
+  box-shadow: 0 26px 60px -30px rgba(20,15,8,.42);
+}
+.sign-in-root .si-card { width: 100%; background: #fff; border: 1px solid var(--hairline); border-radius: 2px; overflow: hidden; }
+.sign-in-root .si-card-head {
+  padding: 18px 28px; background: var(--card-bg); border-bottom: 1px solid var(--hairline);
+}
+.sign-in-root .si-card-title { font-family: var(--sans); font-size: 14px; font-weight: 500; color: var(--mine-shaft); }
+.sign-in-root .si-card-body { padding: 28px; display: flex; flex-direction: column; gap: 20px; }
+.sign-in-root .si-error { margin: 0; font-family: var(--sans); font-size: 13px; color: #c0392b; }
+.sign-in-root .si-submit { height: 44px; width: 100%; font-size: 14px; }
+
+.sign-in-root .si-confirm { text-align: center; padding: 56px 40px; }
+.sign-in-root .si-confirm-check {
+  width: 52px; height: 52px; border-radius: 50%; margin: 0 auto 24px;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 24px;
+  background: rgba(91,155,213,.12); color: #3f7fb8;
+}
+.sign-in-root .si-confirm .sign-in-sub { margin-top: 14px; }
+.sign-in-root .si-confirm .sign-in-btn { margin-top: 28px; }
+
+.sign-in-root .si-alt {
+  margin: 32px auto 0; max-width: 460px; text-align: center;
+  font-family: var(--sans); font-size: 13.5px; color: var(--muted-59);
+}
+.sign-in-root .si-alt a { color: #3f7fb8; font-weight: 500; }
+.sign-in-root .si-alt a:hover { text-decoration: underline; }
+.sign-in-root .si-sep { margin: 0 10px; color: var(--muted-41); }
+
+@media (max-width: 480px) {
+  .sign-in-root .si-cell { padding: 10px; }
+  .sign-in-root .si-card-body { padding: 22px 20px; }
+  .sign-in-root .si-confirm { padding: 44px 24px; }
+}

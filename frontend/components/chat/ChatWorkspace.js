@@ -197,7 +197,9 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       // re-render a persisted investigation (timeline + cited answer) from its stored payload
       let inv = m.investigation;
       if (typeof inv === 'string' && inv) { try { inv = JSON.parse(inv); } catch { inv = null; } }
-      if (inv && inv.result) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result };
+      // an investigation with stages but no result (a cut-off/contended run) still restores as an
+      // investigation — the timeline shows, and ChatView falls back to the message text for the answer.
+      if (inv && (inv.result || (inv.stages || []).length)) return { ...base, kind: 'investigation', stages: inv.stages || [], result: inv.result || null };
       // restore a chat turn's thinking (route decision + reasoning + lookup operation timeline) so the dropdown is preserved
       if (inv && (inv.reasoning || inv.routeThought || inv.lookupSteps || inv.flow || inv.widgets || inv.elicit || inv.citations || inv.trackingMetric || inv.modelUsed || inv.isCodeTurn)) {
         return { ...base, reasoning: inv.reasoning || '', routeThought: inv.routeThought || '',
@@ -611,13 +613,15 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       // pull the modelUsed patch we may have set live (via onModelUsed) so it survives thread reload.
       const _lastMsg = (threads.find((x) => x.id === tid)?.messages || []).find((m) => m.id === aMsg.id) || {};
       const _mu = _lastMsg.modelUsed || null;
-      if (invMode && _lastMsg.result) {
+      if (invMode && (_lastMsg.result || (_lastMsg.stages || []).length)) {
         // The agent decided ITSELF to investigate (deep_investigate) and the rich view was rebuilt inline
         // from the relayed RJR events. Persist it in the SAME {stages, result} shape the restore path at the
         // top of this file re-renders, so a reload shows the full timeline + case file. (The old escalation
-        // path didn't need this — the separate /api/investigate request persisted its own turns.)
+        // path didn't need this — the separate /api/investigate request persisted its own turns.) Persist
+        // even when the RESULT didn't relay (a cut-off run) — `acc` (the agent's woven answer) is the text,
+        // and ChatView falls back to it so the turn is never answerless on reload.
         const ares = await addMessage(tid, 'assistant', acc || '', {
-          stages: _lastMsg.stages || [], result: _lastMsg.result,
+          stages: _lastMsg.stages || [], result: _lastMsg.result || null,
           reasoning: accReasoning || undefined, thinkMs,
           modelUsed: _mu || undefined });
         if (ares?.id) patchMsg(tid, aMsg.id, (m) => ({ ...m, dbId: ares.id }));

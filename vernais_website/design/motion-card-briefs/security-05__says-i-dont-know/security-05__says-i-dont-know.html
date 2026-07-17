@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · It says I don't know</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#24221d;--ink2:#3c3931;--body:#55514a;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--ok:#4f9a63;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:1120px;height:630px;position:relative;overflow:hidden;border-radius:2px;background:#fffefc;border:1px solid var(--line);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;padding:30px 34px 26px;display:flex;flex-direction:column}
+.eb{font-size:10px;font-weight:500;letter-spacing:.15em;color:var(--faint);text-transform:uppercase}
+.title{font-size:23px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:9px;margin-bottom:22px}
+.cardswrap{flex:1;min-height:0;display:flex;align-items:center}
+.cards{width:100%;display:flex;gap:26px;align-items:stretch}
+.card{flex:1;min-width:0;position:relative;background:#fff;border:1px solid var(--line);border-radius:8px;padding:24px 24px 20px 24px;display:flex;flex-direction:column;box-shadow:0 20px 44px -34px rgba(40,34,26,.36)}
+.a-eb{display:flex;align-items:center;gap:8px;font-size:8.5px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-bottom:14px}
+.card.ok .a-eb{color:var(--ok)}
+.a-q{margin-left:auto;font-size:9.5px;color:var(--ghost);text-transform:none;letter-spacing:0;font-weight:400}
+.claim{font-size:19px;color:var(--ink);line-height:1.42;letter-spacing:-.015em}
+.card.none .claim{color:var(--ghost)}
+.meta{display:flex;align-items:center;gap:10px;margin-top:16px}
+.m-x{font-size:11.5px;color:var(--mut)}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:11.5px;font-weight:500;color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd);border-radius:5px;padding:5px 10px}
+.pill .pd{width:5px;height:5px;border-radius:50%;background:var(--acc)}
+.evi{margin-top:18px;display:flex;flex-direction:column;gap:9px}
+.ev{display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--body)}
+.ev .ed{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:0 0 5px}
+.srcwrap{margin-top:auto;padding-top:16px;border-top:1px solid var(--line)}
+.s-eb{font-size:8px;font-weight:500;letter-spacing:.12em;color:var(--faint);text-transform:uppercase;margin-bottom:10px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:var(--ink2);background:#f9f8f5;border:1px solid var(--line2);border-radius:5px;padding:6px 10px}
+.chip .lg{width:13px;height:13px;background-size:contain;background-repeat:no-repeat;background-position:center}
+.empty{border:1.5px dashed var(--line2);border-radius:6px;padding:13px;text-align:center;background:repeating-linear-gradient(135deg,transparent,transparent 7px,rgba(40,34,26,.012) 7px,rgba(40,34,26,.012) 14px)}
+.empty .t{font-size:10.5px;color:var(--ghost)}
+.ftag{display:inline-flex;align-items:center;gap:7px;margin-top:12px;font-size:10px;letter-spacing:.04em;color:var(--mut);background:#f4f3ef;border:1px solid var(--line2);border-radius:4px;padding:5px 9px}
+.ftag .fd{width:5px;height:5px;border-radius:50%;background:var(--ghost)}
+.cap{text-align:center;margin-top:20px;font-size:11.5px;color:var(--mut)}
+.cap b{color:var(--ink2);font-weight:560}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.eb,.title,.card,.cap{opacity:0}
+.stage.in .eb,.stage.in .title,.stage.in .card,.stage.in .cap{animation:rise .6s cubic-bezier(.22,.7,.3,1) forwards}
+.stage.in .eb{animation-delay:.10s}
+.stage.in .title{animation-delay:.20s}
+.stage.in .card.ok{animation-delay:.32s}
+.stage.in .card.none{animation-delay:.44s}
+.stage.in .cap{animation-delay:.56s}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="eb">Anti-hallucination firewall</div>
+      <div class="title">It says &ldquo;I don&rsquo;t know.&rdquo;</div>
+      <div class="cardswrap"><div class="cards">
+        <div class="card ok">
+          <div class="a-eb">Answer<span class="a-q">why did activation drop?</span></div>
+          <div class="claim">Activation fell 4.2 points after the Apr 3 deploy.</div>
+          <div class="meta">
+            <span class="m-x">backed by 56 events</span>
+            <span class="pill"><span class="pd"></span>confidence &middot; high</span>
+          </div>
+          <div class="evi">
+            <div class="ev"><span class="ed"></span>error spike 14:02 &middot; 56 events</div>
+            <div class="ev"><span class="ed"></span>PR 812 merged 14:00 &middot; same window</div>
+            <div class="ev"><span class="ed"></span>activation 62.1% &rarr; 57.9%</div>
+            <div class="ev"><span class="ed"></span>invite retries up 3.1x since the deploy</div>
+            <div class="ev"><span class="ed"></span>no other release in the window</div>
+          </div>
+          <div class="srcwrap">
+            <div class="s-eb">Sources</div>
+            <div class="chips">
+              <span class="chip"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%2523362D59%22%20d%3D%22M13.91%202.505c-.873-1.448-2.972-1.448-3.844%200L6.904%207.92a15.478%2015.478%200%200%201%208.53%2012.811h-2.221A13.301%2013.301%200%200%200%205.784%209.814l-2.926%205.06a7.65%207.65%200%200%201%204.435%205.848H2.194a.365.365%200%200%201-.298-.534l1.413-2.402a5.16%205.16%200%200%200-1.614-.913L.296%2019.275a2.182%202.182%200%200%200%20.812%202.999%202.24%202.24%200%200%200%201.086.288h6.983a9.322%209.322%200%200%200-3.845-8.318l1.11-1.922a11.47%2011.47%200%200%201%204.95%2010.24h5.915a17.242%2017.242%200%200%200-7.885-15.28l2.244-3.845a.37.37%200%200%201%20.504-.13c.255.14%209.75%2016.708%209.928%2016.9a.365.365%200%200%201-.327.543h-2.287c.029.612.029%201.223%200%201.831h2.297a2.206%202.206%200%200%200%201.922-3.31z%22%2F%3E%3C%2Fsvg%3E)"></span>Sentry #e4471</span>
+              <span class="chip"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%2523181717%22%20d%3D%22M12%20.297c-6.63%200-12%205.373-12%2012%200%205.303%203.438%209.8%208.205%2011.385.6.113.82-.258.82-.577%200-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422%2018.07%203.633%2017.7%203.633%2017.7c-1.087-.744.084-.729.084-.729%201.205.084%201.838%201.236%201.838%201.236%201.07%201.835%202.809%201.305%203.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93%200-1.31.465-2.38%201.235-3.22-.135-.303-.54-1.523.105-3.176%200%200%201.005-.322%203.3%201.23.96-.267%201.98-.399%203-.405%201.02.006%202.04.138%203%20.405%202.28-1.552%203.285-1.23%203.285-1.23.645%201.653.24%202.873.12%203.176.765.84%201.23%201.91%201.23%203.22%200%204.61-2.805%205.625-5.475%205.92.42.36.81%201.096.81%202.22%200%201.606-.015%202.896-.015%203.286%200%20.315.21.69.825.57C20.565%2022.092%2024%2017.592%2024%2012.297c0-6.627-5.373-12-12-12%22%2F%3E%3C%2Fsvg%3E)"></span>GitHub PR 812</span>
+            </div>
+          </div>
+        </div>
+        <div class="card none">
+          <div class="a-eb">Answer<span class="a-q">did the pricing test hurt retention?</span></div>
+          <div class="claim">I have no evidence for that.</div>
+          <div class="meta"><span class="m-x" style="color:var(--ghost)">backed by nothing in the connected data</span></div>
+          <div class="srcwrap">
+            <div class="s-eb">Sources</div>
+            <div class="empty"><div class="t">nothing to cite</div></div>
+            <span class="ftag"><span class="fd"></span>no grounded evidence</span>
+          </div>
+        </div>
+      </div></div>
+      <div class="cap">both are <b>correct behavior</b></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=1120, SH=630, ZOOM=0.92;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){ requestAnimationFrame(function(){stage.classList.add('in');}); }
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

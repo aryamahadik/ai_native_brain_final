@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Pages — Slash command menu</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#2a271f;--mut:#8b887f}
+#fit{transform-origin:center center}
+.stage{width:440px;height:440px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.doc{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:360px}
+/* input row */
+.line{display:flex;align-items:center;gap:4px;height:32px;padding-left:2px}
+.gutter{display:flex;align-items:center;gap:2px;color:#c6c3ba;opacity:0;transition:opacity .2s}
+.line:hover .gutter,.gutter.show{opacity:1}
+.gutter .g{width:20px;height:20px;display:grid;place-items:center;border-radius:4px}
+.gutter .g svg{width:14px;height:14px}
+.txt{font-size:16px;color:#2a271f;display:inline-flex;align-items:center;line-height:1}
+.slash{font-weight:400}
+.caret{display:inline-block;width:2px;height:19px;background:var(--acc);margin-left:1px;border-radius:1px}
+.caret.blink{animation:blink 1.05s step-end infinite}
+@keyframes blink{50%{opacity:0}}
+.ph{font-size:15px;color:#bbb8b0}
+/* menu */
+.menu{margin-top:6px;background:#fff;border:1px solid #ebe9e4;border-radius:12px;box-shadow:0 26px 60px -26px rgba(40,34,26,.4),0 4px 12px -8px rgba(40,34,26,.2);padding:7px;width:320px;opacity:0;transform:translateY(-8px) scale(.985);transform-origin:top left;transition:opacity .26s cubic-bezier(.22,1,.36,1),transform .26s cubic-bezier(.22,1,.36,1);pointer-events:none}
+.menu.open{opacity:1;transform:none}
+.m-eb{font-size:9px;font-weight:500;letter-spacing:.11em;color:#b3b0a8;text-transform:uppercase;padding:5px 9px 7px}
+.mrow{display:flex;align-items:center;gap:11px;padding:8px 9px;border-radius:8px;position:relative;transition:background .18s}
+.mrow .ic{flex:0 0 34px;width:34px;height:34px;border-radius:7px;background:#f6f5f2;border:1px solid #eeece7;display:grid;place-items:center;color:#6d6a61;transition:all .18s}
+.mrow .ic svg{width:17px;height:17px}
+.mrow .mt{font-size:13px;font-weight:500;color:#2a271f;line-height:1.2;transition:color .18s}
+.mrow .md{font-size:11px;color:#a29f97;margin-top:2px;line-height:1.2}
+.mrow.active{background:#eaf2fb}
+.mrow.active::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:2px;background:var(--acc)}
+.mrow.active .ic{background:#dcebfa;border-color:#c7e0f6;color:var(--acc-deep)}
+.mrow.active .mt{color:var(--acc-deep)}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="doc">
+      <div class="line">
+        <span class="gutter" id="gutter"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="g"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg></span></span>
+        <span class="txt"><span class="slash" id="slash"></span><span class="caret blink" id="caret"></span><span class="ph" id="ph">Type / for blocks, or just write…</span></span>
+      </div>
+      <div class="menu" id="menu">
+        <div class="m-eb">Basic blocks</div>
+        <div class="mrow" data-i="0">
+          <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="4" y="5" width="6" height="14" rx="1.3"/><rect x="14" y="5" width="6" height="9" rx="1.3"/></svg></span>
+          <div><div class="mt">Board</div><div class="md">Kanban columns grouped by status</div></div>
+        </div>
+        <div class="mrow" data-i="1">
+          <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><rect x="4" y="5" width="16" height="14" rx="2.2"/><path d="M8 5v14"/><path d="M12 10h5M12 14h3"/></svg></span>
+          <div><div class="mt">Callout</div><div class="md">Highlighted note with an icon</div></div>
+        </div>
+        <div class="mrow" data-i="2">
+          <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M10 14l4-4"/><path d="M12 7l1.4-1.4a3.3 3.3 0 0 1 4.6 4.6L16.6 11.6"/><path d="M12 17l-1.4 1.4a3.3 3.3 0 0 1-4.6-4.6L7.4 12.4"/></svg></span>
+          <div><div class="mt">Synced block</div><div class="md">Mirror content across pages</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=440, SH=440, ZOOM=1.0;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+const $=id=>document.getElementById(id);
+const slash=$('slash'),caret=$('caret'),ph=$('ph'),menu=$('menu'),gutter=$('gutter');
+const rows=[...document.querySelectorAll('.mrow')];
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function setActive(i){rows.forEach((r,k)=>r.classList.toggle('active',k===i));}
+function reset(){slash.textContent='';ph.style.display='';caret.classList.add('blink');menu.classList.remove('open');setActive(-1);gutter.classList.remove('show');}
+async function cycle(){
+  // 1) caret blinks on empty line
+  reset(); await wait(900);
+  gutter.classList.add('show');
+  // type "/"
+  caret.classList.remove('blink'); ph.style.display='none';
+  await wait(160); slash.textContent='/';
+  await wait(340);
+  // 2) menu drops in
+  menu.classList.add('open');
+  await wait(300);
+  // 3) highlight moves down
+  setActive(0); await wait(560);
+  setActive(1); await wait(560);
+  setActive(2); await wait(560);
+  // 4) hold on last
+  await wait(820);
+  // fade out menu, restore caret blink
+  menu.classList.remove('open');
+  await wait(320);
+  caret.classList.add('blink');
+  await wait(400);
+}
+function boot(){
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m){ slash.textContent='/';ph.style.display='none';caret.classList.remove('blink');menu.classList.add('open');gutter.classList.add('show');
+    if(m==='board')setActive(0); else if(m==='callout')setActive(1); else if(m==='synced')setActive(2); else setActive(2);
+    return; }
+  (async function loop(){ await wait(700); while(true){ await cycle(); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

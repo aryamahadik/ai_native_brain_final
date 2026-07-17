@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tickets · Workflows editor</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+/* tokens lifted verbatim from src/pages/tickets/tickets.css */
+:root{
+  --acc:#5b9bd5;--acc-deep:#3f7fb8;--mine-shaft:#292929;--card-bg:#f7f6f5;
+  --muted-41:rgba(4,3,1,.41);--hairline:rgba(34,23,11,.09);
+  --spring:cubic-bezier(.34,1.4,.5,1);--ease:cubic-bezier(.22,.61,.36,1);
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+#fit{transform-origin:center center}
+.stage{position:relative;width:1440px;height:810px;border-radius:2px;overflow:hidden;
+  background:transparent;
+  display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+
+/* ---- the editor window (.tickets-editor) ---- */
+.editor{width:1300px;height:700px;border:1px solid var(--hairline);border-radius:14px;overflow:hidden;background:#fff;
+  box-shadow:0 40px 90px -34px rgba(40,34,26,.34);display:flex;flex-direction:column;
+  opacity:0;transform:translateY(10px);transition:opacity .55s ease,transform .6s var(--ease)}
+.editor.in{opacity:1;transform:none}
+.chrome{display:flex;align-items:center;gap:6px;padding:11px 16px;border-bottom:1px solid var(--hairline);background:#fafaf9;flex:0 0 auto}
+.dot{width:9px;height:9px;border-radius:50%;background:#d9d7d5;flex:0 0 auto}
+.dot:nth-child(1){background:#ff5f57}.dot:nth-child(2){background:#febc2e}.dot:nth-child(3){background:#28c840}
+.ctitle{margin-left:12px;font-size:11.5px;color:var(--muted-41)}
+.canvas{position:relative;flex:1;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px 6px;
+  padding:44px 28px 104px;
+  background-image:radial-gradient(circle,rgba(41,41,41,.06) 1px,transparent 1px);background-size:16px 16px}
+
+/* ---- nodes (.tickets-node) ---- */
+.node{position:relative;display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:10px;
+  background:#fff;border:1px solid var(--hairline);box-shadow:0 1px 3px rgba(0,0,0,.05);
+  font-size:12.5px;font-weight:500;color:var(--mine-shaft);white-space:nowrap;
+  opacity:0;transform:translateY(6px);
+  transition:opacity .4s ease,transform .45s var(--spring),box-shadow .3s ease,border-color .45s ease}
+.node.in{opacity:1;transform:none}
+.node.drag{transform:translate(-7px,-9px) scale(1.03);box-shadow:0 14px 30px rgba(0,0,0,.15);z-index:3;transition:transform .22s var(--ease),box-shadow .22s ease}
+.node.settling{transition:transform .5s var(--spring),box-shadow .4s ease}
+.node.sel{border-color:rgba(91,155,213,.45);box-shadow:0 0 0 3px rgba(91,155,213,.1)}
+.ndot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;background:#b4b1a8;transition:background .45s ease}
+.arw{color:var(--muted-41);font-size:13px;flex:0 0 auto;opacity:0;transition:opacity .35s ease,transform .3s var(--ease)}
+.arw.in{opacity:1}
+.arw.retrack{transform:scaleX(.82)}
+
+/* ---- the colour picker (.tickets-picker) ---- */
+.picker{position:absolute;left:50%;top:calc(100% + 10px);
+  display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;
+  background:#fff;border:1px solid var(--hairline);box-shadow:0 12px 32px rgba(0,0,0,.12);z-index:2;
+  opacity:0;transform:translateX(-50%) scale(.92);transform-origin:top center;pointer-events:none;
+  transition:opacity .26s ease,transform .32s var(--spring)}
+.picker.on{opacity:1;transform:translateX(-50%) scale(1)}
+.picker::before{content:"";position:absolute;left:50%;top:-5px;transform:translateX(-50%) rotate(45deg);
+  width:9px;height:9px;background:#fff;border-left:1px solid var(--hairline);border-top:1px solid var(--hairline)}
+.plbl{font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted-41)}
+.swatches{display:flex;gap:7px}
+.sw{width:18px;height:18px;border-radius:50%;box-shadow:0 0 0 0 #fff,0 0 0 0 var(--acc);transition:box-shadow .3s var(--spring)}
+.sw.on{box-shadow:0 0 0 2px #fff,0 0 0 3.5px var(--acc)}
+
+/* ---- cursor ---- */
+.cursor{position:absolute;left:0;top:0;width:24px;height:24px;z-index:60;pointer-events:none;
+  filter:drop-shadow(0 3px 4px rgba(0,0,0,.28));will-change:transform;opacity:0;transition:opacity .35s ease}
+.cursor.on{opacity:1}
+.cursor svg{width:24px;height:24px;display:block}
+.ripple{position:absolute;left:0;top:0;width:16px;height:16px;border-radius:50%;border:2px solid rgba(91,155,213,.65);
+  transform:translate(-50%,-50%) scale(.3);opacity:0;z-index:55;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.stage,.editor,.node,.arw,.picker,.sw,.ndot,.cursor{transition:none}}
+</style><style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit"><div class="stage" id="stage">
+  <div class="editor" id="editor">
+    <div class="chrome">
+      <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+      <span class="ctitle">Workflows &middot; Product: Onboarding</span>
+    </div>
+    <div class="canvas">
+      <span class="node" id="n0"><span class="ndot"></span>Backlog</span>
+      <span class="arw" id="a0">&#8594;</span>
+      <span class="node" id="n1"><span class="ndot"></span>In progress</span>
+      <span class="arw" id="a1">&#8594;</span>
+      <span class="node" id="n2"><span class="ndot"></span>In review</span>
+      <span class="arw" id="a2">&#8594;</span>
+      <span class="node" id="n3"><span class="ndot" id="vdot"></span>Verifying
+        <span class="picker" id="picker">
+          <span class="plbl">Stage color</span>
+          <span class="swatches">
+            <span class="sw on" id="s0" style="background:#b4b1a8"></span>
+            <span class="sw" id="s1" style="background:#4f9d5f"></span>
+            <span class="sw" id="s2" style="background:#d08a3a"></span>
+            <span class="sw" id="s3" style="background:#cf4b3a"></span>
+            <span class="sw" id="s4" style="background:#5b9bd5"></span>
+            <span class="sw" id="s5" style="background:#8b6fb0"></span>
+          </span>
+        </span>
+      </span>
+      <span class="arw" id="a3">&#8594;</span>
+      <span class="node" id="n4"><span class="ndot"></span>Done</span>
+    </div>
+  </div>
+  <div class="ripple" id="ripple"></div>
+  <div class="cursor" id="cursor">
+    <svg viewBox="0 0 24 24"><path d="M5 3l14 7-6 1.6L10 18z" fill="#1c1a17" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>
+  </div>
+</div></div>
+<script>
+(function(){"use strict";
+var fit=document.getElementById('fit'),stage=document.getElementById('stage');
+var SW=1440,SH=810,ZOOM=0.8;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var cursor=$('cursor'),ripple=$('ripple'),picker=$('picker'),vdot=$('vdot'),editor=$('editor');
+var n=[$('n0'),$('n1'),$('n2'),$('n3'),$('n4')], a=[$('a0'),$('a1'),$('a2'),$('a3')];
+var sw=[$('s0'),$('s1'),$('s2'),$('s3'),$('s4'),$('s5')];
+var V=n[3];
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function clamp(v,lo,hi){return v<lo?lo:v>hi?hi:v;}
+function easeInOut(t){t=clamp(t,0,1);return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
+var HOT={x:4,y:3}, curX=980, curY=650;
+function put(){cursor.style.transform='translate('+curX+'px,'+curY+'px)';}
+put();
+// rAF fires only once under headless virtual time, so fall back to a timer or every await stalls
+function nextFrame(cb){var done=false,tid=0;
+  function go(){if(done)return;done=true;if(tid)clearTimeout(tid);cb();}
+  if(window.requestAnimationFrame)window.requestAnimationFrame(go);
+  tid=setTimeout(go,32);}
+function tween(x0,y0,x1,y1,dur){return new Promise(function(res){var t0=performance.now();
+  (function step(){var k=clamp((performance.now()-t0)/dur,0,1),e=easeInOut(k);
+    var arc=Math.sin(k*Math.PI)*Math.min(22,Math.hypot(x1-x0,y1-y0)*0.08);
+    curX=x0+(x1-x0)*e;curY=y0+(y1-y0)*e-arc;put();
+    if(k<1)nextFrame(step);else res();})();});}
+function stageXY(el){var s=stage.getBoundingClientRect(),r=el.getBoundingClientRect(),k=(s.width/SW)||1;
+  return {x:((r.left-s.left)+r.width/2)/k,y:((r.top-s.top)+r.height/2)/k};}
+function moveTo(el,dur){var p=stageXY(el);return tween(curX,curY,p.x-HOT.x,p.y-HOT.y,dur||760);}
+function ping(){var x=curX+HOT.x,y=curY+HOT.y;
+  ripple.style.transition='none';ripple.style.left=x+'px';ripple.style.top=y+'px';
+  ripple.style.transform='translate(-50%,-50%) scale(.3)';ripple.style.opacity='.75';
+  void ripple.offsetWidth;
+  ripple.style.transition='opacity .45s ease,transform .45s ease';
+  ripple.style.transform='translate(-50%,-50%) scale(2.1)';ripple.style.opacity='0';}
+function pick(i){sw.forEach(function(s,j){s.classList.toggle('on',j===i);});}
+
+function reset(){
+  editor.classList.remove('in');
+  n.forEach(function(e){e.classList.remove('in','drag','settling','sel');});
+  a.forEach(function(e){e.classList.remove('in','retrack');});
+  picker.classList.remove('on'); vdot.style.background=''; pick(0);
+  cursor.classList.remove('on'); curX=980; curY=650; put();
+}
+function settle(){
+  editor.classList.add('in');
+  n.forEach(function(e){e.classList.add('in');});
+  a.forEach(function(e){e.classList.add('in');});
+  V.classList.add('sel'); picker.classList.add('on'); vdot.style.background='#5b9bd5'; pick(4);
+}
+// the editor and its chain are built ONCE; only the interaction loops,
+// so the loop stays the 2 to 4 seconds the brief asks for
+async function intro(){
+  reset();
+  await wait(220);
+  editor.classList.add('in');
+  await wait(360);
+  for(var i=0;i<5;i++){ n[i].classList.add('in'); if(i<4) a[i].classList.add('in'); await wait(85); }
+  await wait(240);
+}
+async function runOnce(){
+  cursor.classList.add('on');
+  // 1) drag the Verifying node a few px; the arrows re-track, then it settles
+  await moveTo(V,620);
+  V.classList.add('drag');
+  a[2].classList.add('retrack'); a[3].classList.add('retrack');
+  await tween(curX,curY,curX-7,curY-9,200);
+  await wait(170);
+  V.classList.remove('drag'); V.classList.add('settling');
+  a[2].classList.remove('retrack'); a[3].classList.remove('retrack');
+  await wait(360);
+  V.classList.remove('settling');
+  // 2) the picker opens under it
+  V.classList.add('sel'); picker.classList.add('on');
+  await wait(300);
+  // 3) choose the blue swatch: the dot and the outline recolor
+  await moveTo(sw[4],460);
+  ping(); pick(4); vdot.style.background='#5b9bd5';
+  await wait(1150);                       // hold on the recoloured stage
+  // 4) rewind just the interaction, leaving the chain standing
+  cursor.classList.remove('on');
+  picker.classList.remove('on'); V.classList.remove('sel');
+  vdot.style.background=''; pick(0);
+  curX=980; curY=650; put();
+  await wait(420);
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ settle(); return; }
+  if(m==='idle'){ reset(); return; }
+  (async function loop(){ await intro(); while(true){ await runOnce(); } })();
+}
+if(document.readyState!=='loading')boot();else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script></body></html>

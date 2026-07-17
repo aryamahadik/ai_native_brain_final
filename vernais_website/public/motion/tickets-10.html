@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tickets — GitHub dev panel</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:600px;height:600px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.card{width:544px;height:544px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 34px 80px -40px rgba(40,34,26,.36);padding:22px 24px;display:flex;flex-direction:column}
+.hd{display:flex;align-items:center;gap:11px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.ghm{width:30px;height:30px;border-radius:6px;background:#f4f3f0;border:1px solid var(--line);background-image:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="%23181717" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>');background-size:18px;background-repeat:no-repeat;background-position:center}
+.hd .ht b{font-size:14px;font-weight:500;color:var(--ink)}
+.hd .ht small{display:block;font-size:11px;color:#a29f97;margin-top:1px;font-family:var(--mono)}
+.hd .id{margin-left:auto;font-family:var(--mono);font-size:11.5px;font-weight:500;color:var(--acc-deep);background:#eaf2fb;border:1px solid #d7e6f7;border-radius:4px;padding:3px 8px}
+.rows{padding:16px 0 6px}
+.grow{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid #f4f3f0}
+.grow .gi{width:22px;height:22px;border-radius:5px;background:#f6f5f2;border:1px solid var(--line);display:grid;place-items:center;color:#7c7970;flex:0 0 22px}
+.grow .gi svg{width:14px;height:14px}
+.grow .gl{font-size:11px;font-weight:500;letter-spacing:.03em;color:#a29f97;text-transform:uppercase;width:78px;flex:0 0 78px}
+.grow .gv{font-size:12.5px;color:#3f3d37;font-family:var(--mono)}
+.grow .gv b{font-weight:500;color:#26241f}
+.grow .chip{margin-left:auto;font-size:9.5px;font-weight:500;letter-spacing:.04em;border-radius:4px;padding:2px 8px;text-transform:uppercase}
+.chip.open{color:#57544e;background:#f2f1ee;border:1px solid var(--line)}
+.chip.merged{color:#fff;background:#8250df;border:1px solid #7038c8}
+.chip.run{color:#9a6a22;background:#f6efdd;border:1px solid #ecdcb6}
+.chip.pass{color:#3a7a52;background:#eaf5ee;border:1px solid #cfe7d8;display:inline-flex;align-items:center;gap:5px}
+.chip.pass svg{width:10px;height:10px}
+.commits b{transition:color .3s}
+/* mini stepper */
+.step{display:flex;align-items:center;margin:18px 2px 4px}
+.sn{display:flex;flex-direction:column;align-items:center;gap:7px;flex:0 0 auto;width:88px}
+.sn .sd{width:14px;height:14px;border-radius:50%;border:2px solid #d3d0c8;background:#fff;display:grid;place-items:center;transition:all .4s}
+.sn .sd svg{width:8px;height:8px;color:#fff;opacity:0}
+.sn.done .sd{background:var(--green);border-color:var(--green)}.sn.done .sd svg{opacity:1}
+.sn.act .sd{background:var(--acc);border-color:var(--acc);box-shadow:0 0 0 5px rgba(91,155,213,.16)}
+.sn .sl{font-family:var(--mono);font-size:10px;color:#b0ada4}
+.sn.done .sl{color:#6d6a61}.sn.act .sl{color:var(--acc-deep)}
+.sc{flex:1;height:2px;background:#e6e4df;margin-top:6px;transition:background .4s}.sc.done{background:#cfccc3}
+.checks{margin-top:16px;padding-top:14px;border-top:1px solid #f4f3f0;display:flex;flex-direction:column;gap:9px}
+.ceb{font-size:9px;font-weight:500;letter-spacing:.09em;color:var(--faint);text-transform:uppercase;margin-bottom:1px}
+.chk{display:flex;align-items:center;gap:9px;font-size:12px;color:#48453e;opacity:0;transform:translateX(6px);transition:opacity .4s,transform .4s}
+.chk.show{opacity:1;transform:none}
+.chk .ck{width:17px;height:17px;border-radius:50%;background:#eaf5ee;color:var(--green);display:grid;place-items:center;flex:0 0 17px}
+.chk .ck svg{width:10px;height:10px}
+.chk .csm{width:12px;height:12px;background:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="%23362D59" d="M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z"/></svg>') center/contain no-repeat;margin-left:2px}
+.chk .cn{margin-left:auto;font-family:var(--mono);color:#a29f97;font-size:10.5px}
+/* advance row */
+.adv{margin-top:auto;display:flex;align-items:center;gap:11px;background:#eaf2fb;border:1px solid #d7e6f7;border-radius:6px;padding:13px 15px;opacity:0;transform:translateY(8px);transition:opacity .5s,transform .5s}
+.adv.show{opacity:1;transform:none}
+.adv .ai{width:24px;height:24px;border-radius:50%;background:var(--acc);display:grid;place-items:center;color:#fff;flex:0 0 24px}
+.adv .ai svg{width:13px;height:13px}
+.adv .at{font-size:13px;color:var(--acc-deep)}.adv .at b{font-weight:500}
+.adv .ag{margin-left:auto;font-size:10.5px;color:#3f7fb8;font-family:var(--mono)}
+</style><style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit"><div class="stage" id="stage"><div class="card">
+  <div class="hd"><span class="ghm"></span><div class="ht"><b>Development</b><small>github · verinest/onboarding</small></div><span class="id">IN-42-T3</span></div>
+  <div class="rows">
+    <div class="grow"><span class="gi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="4" x2="6" y2="15"/><circle cx="18" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><path d="M18 8.4a6.6 6.6 0 0 1-6.6 6.6"/></svg></span><span class="gl">Branch</span><span class="gv"><b>fix/IN-42-T3-invite-guard</b></span></div>
+    <div class="grow"><span class="gi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/></svg></span><span class="gl">Commits</span><span class="gv commits"><b id="cc">0</b> commits on the branch</span></div>
+    <div class="grow"><span class="gi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><path d="M6 8.4v7.2"/><circle cx="18" cy="18" r="2.4"/><path d="M18 15.6V11a3 3 0 0 0-3-3h-3"/><path d="M13.5 6l-2 2 2 2"/></svg></span><span class="gl">Pull req</span><span class="gv"><b>#218</b> Guard invite validation</span><span class="chip open" id="prChip">Open</span></div>
+    <div class="grow"><span class="gi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M21 5l-9 9-3-3"/></svg></span><span class="gl">Build</span><span class="gv" id="buildTxt"><b>running</b> 2 checks</span><span class="chip run" id="buildChip">Running</span></div>
+  </div>
+  <div class="step" id="step">
+    <div class="sn done"><span class="sd"><svg viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span class="sl">Branch</span></div>
+    <div class="sc done"></div>
+    <div class="sn done"><span class="sd"><svg viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span class="sl">PR</span></div>
+    <div class="sc" id="scM"></div>
+    <div class="sn" id="snM"><span class="sd"><svg viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span class="sl">Merged</span></div>
+    <div class="sc" id="scV"></div>
+    <div class="sn" id="snV"><span class="sd"></span><span class="sl">Verifying</span></div>
+  </div>
+  <div class="checks" id="checks"><div class="ceb">Verification checks</div><div class="chk"><span class="ck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span>unit tests</span><span class="cn">142 passed</span></div><div class="chk"><span class="ck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span>e2e suite</span><span class="cn">passed</span></div><div class="chk"><span class="ck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span><span class="csm"></span> Sentry gate</span><span class="cn">no new issues</span></div></div>
+  <div class="adv" id="adv"><span class="ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span><span class="at"><b>IN-42-T3</b> advanced to <b>Verifying</b></span><span class="ag">gate opening</span></div>
+</div></div></div>
+<script>
+(function(){"use strict";
+var fit=document.getElementById('fit'),stage=document.getElementById('stage');
+var SW=600,SH=600,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function reset(){$('cc').textContent='0';$('prChip').className='chip open';$('prChip').textContent='Open';$('buildChip').className='chip run';$('buildChip').textContent='Running';$('buildTxt').innerHTML='<b>running</b> 2 checks';$('snM').className='sn';$('scM').className='sc';$('snV').className='sn';$('scV').className='sc';$('adv').classList.remove('show');[].forEach.call(document.querySelectorAll('.chk'),function(c){c.classList.remove('show');});}
+async function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){$('cc').textContent='30';$('prChip').className='chip merged';$('prChip').textContent='Merged';$('buildChip').className='chip pass';$('buildChip').innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Passing';$('buildTxt').innerHTML='<b>passing</b> 2 checks';$('snM').className='sn done';$('scM').className='sc done';$('snV').className='sn act';$('scV').className='sc done';[].forEach.call(document.querySelectorAll('.chk'),function(c){c.classList.add('show');});$('adv').classList.add('show');return;}
+  await wait(200);
+  (async function loop(){
+    await wait(700);
+    while(true){
+      reset(); await wait(600);
+      // commits tick to 30
+      for(var c=1;c<=30;c++){$('cc').textContent=c;await wait(28);}
+      await wait(400);
+      // PR merged
+      $('prChip').className='chip merged';$('prChip').textContent='Merged';
+      $('snM').className='sn done';$('scM').className='sc done';
+      await wait(650);
+      // build passing
+      $('buildChip').className='chip pass';$('buildChip').innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Passing';$('buildTxt').innerHTML='<b>passing</b> 2 checks';
+      var cks=[].slice.call(document.querySelectorAll('.chk'));for(var q=0;q<cks.length;q++){cks[q].classList.add('show');await wait(180);}
+      await wait(500);
+      // advance to Verifying
+      $('scV').className='sc done';$('snV').className='sn act';
+      $('adv').classList.add('show');
+      await wait(2100);
+    }
+  })();
+}
+if(document.readyState!=='loading')boot();else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script></body></html>

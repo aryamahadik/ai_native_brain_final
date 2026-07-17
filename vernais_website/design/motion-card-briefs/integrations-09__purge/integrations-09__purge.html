@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Integrations — Purge cascade</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--red:#b0402c;--zd:#5f8f7f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:608px;height:608px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.card{width:560px;height:560px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 24px 54px -34px rgba(40,34,26,.4);display:flex;flex-direction:column;overflow:hidden}
+.hd{display:flex;align-items:center;gap:11px;padding:16px 18px 13px;border-bottom:1px solid var(--line)}
+.zdmark{width:30px;height:30px;border-radius:7px;background:#eef3f0;border:1px solid #d9e6e0;display:grid;place-items:center;color:var(--zd)}
+.zdmark svg{width:17px;height:17px}
+.htxt b{font-size:14.5px;font-weight:500;color:var(--ink)}
+.htxt small{display:block;font-size:11.5px;color:var(--mut);margin-top:2px}
+.pill{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:9.5px;font-weight:500;letter-spacing:.07em;color:var(--red);background:#f7e9e5;border:1px solid #ecd2c9;border-radius:20px;padding:4px 10px;text-transform:uppercase}
+.pill .pd{width:6px;height:6px;border-radius:50%;background:var(--red);animation:pulse 1.4s ease-out infinite}
+.pill.done{color:#3a7a52;background:#eaf5ee;border-color:#cfe7d8}.pill.done .pd{background:#3a7a52;animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(176,64,44,.5)}70%{box-shadow:0 0 0 6px rgba(176,64,44,0)}100%{box-shadow:0 0 0 0 rgba(176,64,44,0)}}
+.body{flex:1;padding:14px 18px;display:flex;flex-direction:column;min-height:0}
+.layer{border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-bottom:9px;background:#fdfcfb;transition:opacity .5s,background .5s}
+.layer.del{background:#faf9f7}
+.lay-h{display:flex;align-items:center;gap:8px}
+.lay-h .lt{font-size:9.5px;font-weight:500;letter-spacing:.08em;color:#8b887f;text-transform:uppercase}
+.lay-h .lc{font-family:var(--mono);font-size:10.5px;color:#a8a59d}
+.lay-h .stamp{margin-left:auto;font-family:var(--mono);font-size:9px;font-weight:500;letter-spacing:.06em;color:var(--red);opacity:0;transform:scale(.9);transition:opacity .3s,transform .3s}
+.layer.del .stamp{opacity:1;transform:none}
+.lay-c{display:flex;gap:6px;margin-top:9px;transition:opacity .5s,filter .5s}
+.layer.del .lay-c{opacity:.25;filter:grayscale(1)}
+.pl{flex:1;height:8px;border-radius:3px;background:#eceae5}
+.chip{font-size:10.5px;color:#57544e;background:#f2f1ee;border:1px solid var(--line);border-radius:5px;padding:3px 9px}
+/* graph layer */
+.glayer{flex:1;border:1px solid var(--line);border-radius:9px;background:#fdfcfb;position:relative;overflow:hidden;min-height:0;display:flex;flex-direction:column}
+.gl-h{display:flex;align-items:center;gap:8px;padding:9px 12px 0}
+.gl-h .lt{font-size:9.5px;font-weight:500;letter-spacing:.08em;color:#8b887f;text-transform:uppercase}
+.gl-h .lc{font-family:var(--mono);font-size:10.5px;color:#a8a59d}
+.gl-h .held{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:9px;font-weight:500;letter-spacing:.06em;color:var(--acc-deep);background:#eaf2fb;border:1px solid #d7e6f7;border-radius:20px;padding:3px 8px;text-transform:uppercase;opacity:0;transition:opacity .4s}
+.gl-h .held.show{opacity:1}
+.gcanvas{flex:1;position:relative}
+.gcanvas svg{position:absolute;inset:0;width:100%;height:100%}
+.gedge{stroke:rgba(95,143,127,.35);stroke-width:1.4;transition:opacity .5s}
+.gedge.hold{stroke:rgba(91,155,213,.5)}
+.gedge.gone{opacity:0}
+.znode{transition:opacity .45s,transform .45s}
+.znode.gone{opacity:0}
+.znode circle{fill:#eef3f0;stroke:var(--zd);stroke-width:1.6}
+.enode circle{fill:#eaf2fb;stroke:var(--acc);stroke-width:2;transition:stroke-width .4s,filter .4s}
+.enode.lit circle{stroke-width:2.6;filter:drop-shadow(0 0 5px rgba(91,155,213,.55))}
+.enode text,.tnode text{font-size:10px;fill:#57544e;font-weight:560}
+.enode.lit text{fill:var(--acc-deep)}
+.foot{font-family:var(--mono);font-size:10px;color:var(--faint);padding:11px 18px;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="card">
+      <div class="hd">
+        <span class="zdmark"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 4v9L3 13zM13 20v-9l8 0zM3 15l8 5v-5zM21 9l-8-5v5z"/></svg></span>
+        <div class="htxt"><b>Purge Zendesk · full forget</b><small>Deleting every record · raw, signals, graph</small></div>
+        <span class="pill" id="pill"><span class="pd"></span>Purging</span>
+      </div>
+      <div class="body">
+        <div class="layer" id="L0">
+          <div class="lay-h"><span class="lt">Raw payloads</span><span class="lc">312 rows · 2 stores</span><span class="stamp">Deleted</span></div>
+          <div class="lay-c"><span class="pl" style="flex:2"></span><span class="pl" style="flex:1.4"></span><span class="pl" style="flex:1.7"></span><span class="pl" style="flex:1"></span></div>
+        </div>
+        <div class="layer" id="L1">
+          <div class="lay-h"><span class="lt">Clean signals</span><span class="lc">28 signals</span><span class="stamp">Deleted</span></div>
+          <div class="lay-c"><span class="chip">invite request</span><span class="chip">agent note</span><span class="chip">escalation</span><span class="chip">csat drop</span></div>
+        </div>
+        <div class="glayer" id="L2">
+          <div class="gl-h"><span class="lt">Graph · nodes &amp; edges</span><span class="lc">64 nodes · 91 edges</span><span class="held" id="held">Shared · held</span></div>
+          <div class="gcanvas"><svg id="gsvg" viewBox="0 0 524 210"></svg></div>
+        </div>
+      </div>
+      <div class="foot" id="foot">Purge confirmed · forgetting Zendesk across both databases</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=608,SH=608,ZOOM=1.0;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-16)/SW,(window.innerHeight-16)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+const $=id=>document.getElementById(id);
+const svg=$('gsvg'),NS='http://www.w3.org/2000/svg';
+function el(t,a){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);return e;}
+// zendesk nodes (delete), shared entities (hold, blue), other tools (hold)
+const ZD=[[52,52],[92,104],[48,150],[128,66],[86,176],[150,128],[176,84],[120,150]];
+const ACME=[330,72], VER=[352,158];
+const GH=[476,58], ST=[476,168];
+// edges: zendesk -> entities (delete with zd), entity <-> tools & entity-entity (hold)
+const ZE=[[0,ACME],[3,ACME],[6,ACME],[1,VER],[5,VER],[7,ACME],[2,VER],[4,VER]];
+const HOLD=[[ACME,GH],[ACME,VER],[VER,ST],[ACME,ST]];
+const zEls=[],zeEls=[];
+ZE.forEach(function(e){const a=ZD[e[0]],b=e[1];const ln=el('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],class:'gedge'});svg.appendChild(ln);zeEls.push(ln);});
+HOLD.forEach(function(e){const ln=el('line',{x1:e[0][0],y1:e[0][1],x2:e[1][0],y2:e[1][1],class:'gedge hold'});svg.appendChild(ln);});
+ZD.forEach(function(p){const g=el('g',{class:'znode'});g.appendChild(el('circle',{cx:p[0],cy:p[1],r:7}));svg.appendChild(g);zEls.push(g);});
+function tool(p,label,fill){const g=el('g',{class:'tnode'});const c=el('circle',{cx:p[0],cy:p[1],r:9,fill:'#fff',stroke:'#d9d6ce','stroke-width':1.4});g.appendChild(c);const t=el('text',{x:p[0],y:p[1]+22,'text-anchor':'middle'});t.textContent=label;g.appendChild(t);svg.appendChild(g);}
+tool(GH,'github'); tool(ST,'stripe');
+function ent(p,label){const g=el('g',{class:'enode'});g.appendChild(el('circle',{cx:p[0],cy:p[1],r:9}));const t=el('text',{x:p[0]+13,y:p[1]+4});t.textContent=label;g.appendChild(t);svg.appendChild(g);return g;}
+const eAcme=ent(ACME,'Acme Corp'), eVer=ent(VER,'v2.2.1');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function reset(){
+  $('pill').className='pill';$('pill').innerHTML='<span class="pd"></span>Purging';
+  $('L0').classList.remove('del');$('L1').classList.remove('del');
+  zEls.forEach(g=>g.classList.remove('gone'));zeEls.forEach(l=>l.classList.remove('gone'));
+  eAcme.classList.remove('lit');eVer.classList.remove('lit');$('held').classList.remove('show');
+  $('foot').textContent='Purge confirmed · forgetting Zendesk across both databases';
+}
+function boot(){
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ $('L0').classList.add('del');$('L1').classList.add('del');zEls.forEach(g=>g.classList.add('gone'));zeEls.forEach(l=>l.classList.add('gone'));eAcme.classList.add('lit');eVer.classList.add('lit');$('held').classList.add('show');$('pill').className='pill done';$('pill').innerHTML='<span class="pd"></span>Purged';$('foot').textContent='Zendesk forgotten · shared entities still resolved for github · stripe'; return; }
+  (async function loop(){
+    await wait(800);
+    while(true){
+      reset(); await wait(600);
+      $('L0').classList.add('del'); await wait(760);
+      $('L1').classList.add('del'); await wait(760);
+      // graph: zendesk nodes + their edges wink out one by one
+      for(let i=0;i<zEls.length;i++){ zEls[i].classList.add('gone'); if(zeEls[i])zeEls[i].classList.add('gone'); await wait(120); }
+      await wait(200);
+      eAcme.classList.add('lit');eVer.classList.add('lit');$('held').classList.add('show');
+      $('pill').className='pill done';$('pill').innerHTML='<span class="pd"></span>Purged';
+      $('foot').textContent='Zendesk forgotten · shared entities still resolved for github · stripe';
+      await wait(1900);
+    }
+  })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

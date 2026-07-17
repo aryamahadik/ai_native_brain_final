@@ -1,0 +1,55 @@
+.nf-root {
+  background: #000;
+  color: #fff;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+.nf-root .nf {
+  min-height: calc(100vh - 64px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 96px 24px;
+}
+.nf-root .nf-inner {
+  max-width: 640px;
+}
+.nf-root .nf-eyebrow {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.42);
+  margin: 0 0 20px;
+}
+.nf-root .nf-title {
+  font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  font-size: clamp(40px, 6vw, 76px);
+  letter-spacing: -0.02em;
+  line-height: 1.02;
+  margin: 0 0 20px;
+}
+.nf-root .nf-sub {
+  font-size: 17px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.55);
+  margin: 0 auto 32px;
+  max-width: 460px;
+}
+.nf-root .nf-back {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 18px;
+  border-radius: 160px;
+  background: #fff;
+  color: #0b0b0d;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: opacity 0.2s ease;
+}
+.nf-root .nf-back:hover {
+  opacity: 0.85;
+}

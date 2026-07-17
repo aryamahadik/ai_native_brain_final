@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · The old way, folded into one turn</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#26241f;--ink2:#3f3c35;--body:#5c584f;--mut:#8b887f;--faint:#b3b0a8;--line:#e6e4df;--line2:#e1ded7;--card:#fff;--warn:#c08a52;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:1120px;height:630px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:34px 44px}
+.eb{font-size:11px;font-weight:500;letter-spacing:.16em;color:#b0ada4;text-transform:uppercase}
+.title{font-size:22px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:10px;margin-bottom:26px}
+.title .b{color:var(--acc-deep)}
+.flow{display:flex;align-items:center;gap:0;width:100%;max-width:1010px}
+.arrow{flex:0 0 44px;display:flex;align-items:center;justify-content:center;color:var(--faint)}
+.arrow svg{width:22px;height:22px;opacity:.35;transition:opacity .4s ease,transform .4s ease;transform:translateX(-3px)}
+.arrow.flow svg{opacity:1;transform:none;color:var(--acc)}
+.panel{flex:1;min-width:0;height:398px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 22px 52px -36px rgba(40,34,26,.32);padding:14px;position:relative;overflow:hidden;opacity:.34;transform:translateY(8px) scale(.985);transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1),filter .5s ease}
+.panel.on{opacity:1;transform:none}
+.panel.sent{opacity:.5;filter:grayscale(.4)}
+.p-tag{position:absolute;top:12px;left:14px;font-size:9px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);z-index:5}
+.p-tag.blue{color:var(--acc-deep)}
+
+/* PANEL 1 — old way / chaos */
+.browser{margin-top:22px;border:1px solid var(--line2);border-radius:6px;overflow:hidden;background:#fbfaf8}
+.b-bar{display:flex;align-items:center;gap:6px;height:24px;padding:0 9px;background:#f2f0ec;border-bottom:1px solid var(--line2)}
+.b-bar i{width:7px;height:7px;border-radius:50%}
+.b-bar i:nth-child(1){background:#e2b3ab}.b-bar i:nth-child(2){background:#e6d3a2}.b-bar i:nth-child(3){background:#bcd7b4}
+.b-url{margin-left:6px;flex:1;height:11px;border-radius:3px;background:#e6e3dd}
+.tabs{display:flex;flex-wrap:wrap;gap:5px;padding:9px}
+.tab{font-size:9px;color:#8f8b82;background:#fff;border:1px solid #e6e2da;border-radius:3px;padding:3px 6px;white-space:nowrap;max-width:96px;overflow:hidden;text-overflow:ellipsis;animation:jit 1.6s ease-in-out infinite}
+.tab:nth-child(2n){animation-delay:.2s}.tab:nth-child(3n){animation-delay:.45s}.tab:nth-child(4n){animation-delay:.7s}.tab:nth-child(5n){animation-delay:.3s}
+@keyframes jit{0%,100%{transform:translate(0,0) rotate(0)}25%{transform:translate(.6px,-.6px) rotate(.4deg)}50%{transform:translate(-.5px,.5px) rotate(-.3deg)}75%{transform:translate(.4px,.3px) rotate(.2deg)}}
+.panel.sent .tab{animation:none}
+.tabcount{position:absolute;top:44px;right:16px;font-size:10px;font-weight:500;color:var(--warn);background:#f7efe2;border:1px solid #ecdcc2;border-radius:5px;padding:3px 10px;z-index:6}
+.sticky{position:absolute;bottom:22px;right:20px;width:132px;background:#fdf3c9;border:1px solid #f0e29a;border-radius:2px;padding:11px 12px;transform:rotate(5deg);box-shadow:0 14px 26px -14px rgba(120,100,40,.4);z-index:7}
+.sticky .st-t{font-size:11px;color:#6f6338;line-height:1.4;font-weight:500}
+.sticky .st-d{font-size:9.5px;color:#a2925a;margin-top:6px}
+
+/* PANEL 2 — Vernais chat scrape */
+.chat{margin-top:24px;display:flex;flex-direction:column;gap:11px}
+.bubble{align-self:flex-end;max-width:82%;background:var(--soft);border:1px solid var(--soft-bd);color:#2f4c68;font-size:12.5px;border-radius:8px 8px 3px 8px;padding:9px 12px;opacity:0;transform:translateY(6px);transition:opacity .4s ease,transform .4s cubic-bezier(.22,1,.36,1)}
+.panel.on .bubble{opacity:1;transform:none}
+.widget{background:#fbfaf8;border:1px solid var(--line);border-radius:6px;padding:12px;opacity:0;transform:translateY(6px);transition:opacity .45s ease,transform .45s cubic-bezier(.22,1,.36,1)}
+.panel.on .widget{opacity:1;transform:none;transition-delay:.25s}
+.w-h{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--ink2);font-weight:500;margin-bottom:11px}
+.w-h .sp{width:11px;height:11px;border-radius:50%;border:2px solid var(--soft-bd);border-top-color:var(--acc);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.w-stats{display:flex;gap:8px}
+.wst{flex:1;text-align:center;background:#fff;border:1px solid var(--line2);border-radius:5px;padding:8px 4px}
+.wst .n{font-size:19px;font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.wst .l{font-size:8.5px;letter-spacing:.06em;color:var(--faint);text-transform:uppercase;margin-top:3px}
+.srcs{margin-top:11px;display:flex;flex-direction:column;gap:6px}
+.src-row{display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--body);background:#fbfaf8;border:1px solid var(--line);border-radius:4px;padding:6px 9px;opacity:0;transform:translateX(6px);transition:opacity .35s ease,transform .35s cubic-bezier(.22,1,.36,1)}
+.src-row.in{opacity:1;transform:none}
+.src-row .sd{width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.src-row .cnt{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--faint)}
+
+/* PANEL 3 — Company Brain graph */
+.graph{position:absolute;inset:34px 12px 12px;}
+.gsvg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.gedge{stroke:#dcd9d2;stroke-width:1.4;fill:none;opacity:0;transition:opacity .5s ease}
+.gedge.blue{stroke:var(--acc);stroke-width:1.8}
+.gedge.draw{opacity:.9}
+.gnode{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:4px;opacity:0;transition:opacity .45s ease,transform .45s cubic-bezier(.34,1.56,.64,1)}
+.gnode.in{opacity:1}
+.gnode .gd{width:34px;height:34px;border-radius:6px;background:#fff;border:1px solid var(--line2);display:grid;place-items:center;font-size:11px;font-weight:600;color:#8f8b82;box-shadow:0 6px 14px -8px rgba(40,34,26,.28)}
+.gnode.ext .gd{border-color:var(--acc);color:var(--acc-deep);background:var(--soft);box-shadow:0 0 0 4px rgba(91,155,213,.14),0 8px 16px -8px rgba(91,155,213,.5)}
+.gd .lg{width:19px;height:19px;background-size:contain;background-repeat:no-repeat;background-position:center;display:block}
+.src-row .slg{width:14px;height:14px;flex:0 0 14px;background-size:contain;background-repeat:no-repeat;background-position:center}
+.tab .fav{width:9px;height:9px;flex:0 0 9px;background-size:contain;background-repeat:no-repeat;background-position:center;display:inline-block;vertical-align:-1px;margin-right:4px}
+.gnode .gl{font-size:9px;color:var(--mut);letter-spacing:.01em;background:rgba(255,255,255,.92);padding:1px 4px;border-radius:3px;white-space:nowrap}
+.gnode.ext .gl{color:var(--acc-deep)}
+.gnode.core .gd{border-radius:50%}
+.gcap{position:absolute;bottom:2px;left:0;right:0;text-align:center;font-size:10px;color:var(--mut);opacity:0;transition:opacity .5s ease}
+.gcap.in{opacity:1}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="eb">External scraping</div>
+      <div class="title">From <span style="color:#c08a52">47 open tabs</span> to <span class="b">one graph</span>.</div>
+      <div class="flow">
+        <!-- PANEL 1 -->
+        <div class="panel" id="p1">
+          <div class="p-tag">The old way</div>
+          <div class="tabcount">47 tabs</div>
+          <div class="browser">
+            <div class="b-bar"><i></i><i></i><i></i><span class="b-url"></span></div>
+            <div class="tabs" id="tabs"></div>
+          </div>
+          <div class="sticky"><div class="st-t">reviews of Northwind</div><div class="st-d">due Fri</div></div>
+        </div>
+        <div class="arrow" id="a1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></div>
+        <!-- PANEL 2 -->
+        <div class="panel" id="p2">
+          <div class="p-tag blue">One Vernais turn</div>
+          <div class="chat">
+            <div class="bubble">Scrape reviews of Northwind</div>
+            <div class="widget">
+              <div class="w-h"><span class="sp"></span>Scraping the web</div>
+              <div class="w-stats">
+                <div class="wst"><div class="n" id="nItems">0</div><div class="l">Items</div></div>
+                <div class="wst"><div class="n" id="nPages">0</div><div class="l">Pages</div></div>
+                <div class="wst"><div class="n" id="nSources">0</div><div class="l">Sources</div></div>
+              </div>
+              <div class="srcs">
+                <div class="src-row" id="sr0"><span class="slg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M12%202.4l2.94%206.02%206.66.94-4.83%204.66%201.16%206.6L12%2017.5l-5.93%203.12%201.16-6.6L2.4%209.36l6.66-.94z%22%20fill%3D%22%2300B67A%22%2F%3E%3C%2Fsvg%3E)"></span>Trustpilot<span class="cnt">128 items</span></div>
+                <div class="src-row" id="sr1"><span class="slg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2212%22%20fill%3D%22%23FF4500%22%2F%3E%3Cellipse%20cx%3D%2212%22%20cy%3D%2214.2%22%20rx%3D%227%22%20ry%3D%225.1%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%225.4%22%20r%3D%221.55%22%20fill%3D%22%23fff%22%2F%3E%3Cpath%20d%3D%22M12%206.9v2.6%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.1%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%229.3%22%20cy%3D%2213.4%22%20r%3D%221.2%22%20fill%3D%22%23FF4500%22%2F%3E%3Ccircle%20cx%3D%2214.7%22%20cy%3D%2213.4%22%20r%3D%221.2%22%20fill%3D%22%23FF4500%22%2F%3E%3Cpath%20d%3D%22M9.1%2016.4c1.8%201.35%204%201.35%205.8%200%22%20stroke%3D%22%23FF4500%22%20stroke-width%3D%221.05%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E)"></span>Reddit<span class="cnt">54 items</span></div>
+                <div class="src-row" id="sr2"><span class="slg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2212%22%20fill%3D%22%23FF492C%22%2F%3E%3Ctext%20x%3D%2212%22%20y%3D%2216.2%22%20font-family%3D%22Helvetica%2CArial%2Csans-serif%22%20font-size%3D%2211%22%20font-weight%3D%22bold%22%20fill%3D%22%23ffffff%22%20text-anchor%3D%22middle%22%3EG2%3C%2Ftext%3E%3C%2Fsvg%3E)"></span>G2<span class="cnt">32 items</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="arrow" id="a2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></div>
+        <!-- PANEL 3 -->
+        <div class="panel" id="p3">
+          <div class="p-tag blue">Company Brain</div>
+          <div class="graph">
+            <svg class="gsvg" id="gsvg"></svg>
+            <div class="gnode core" id="g_center" style="left:48%;top:50%"><div class="gd">IN</div><div class="gl">Northwind</div></div>
+            <div class="gnode" id="g_stripe" style="left:19%;top:24%"><div class="gd"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%2523635BFF%22%20d%3D%22M13.976%209.15c-2.172-.806-3.356-1.426-3.356-2.409%200-.831.683-1.305%201.901-1.305%202.227%200%204.515.858%206.09%201.631l.89-5.494C18.252.975%2015.697%200%2012.165%200%209.667%200%207.589.654%206.104%201.872%204.56%203.147%203.757%204.992%203.757%207.218c0%204.039%202.467%205.76%206.476%207.219%202.585.92%203.445%201.574%203.445%202.583%200%20.98-.84%201.545-2.354%201.545-1.875%200-4.965-.921-6.99-2.109l-.9%205.555C5.175%2022.99%208.385%2024%2011.714%2024c2.641%200%204.843-.624%206.328-1.813%201.664-1.305%202.525-3.236%202.525-5.732%200-4.128-2.524-5.851-6.594-7.305h.003z%22%2F%3E%3C%2Fsvg%3E)"></span></div><div class="gl">Stripe</div></div>
+            <div class="gnode" id="g_jira" style="left:19%;top:76%"><div class="gd"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%25230052CC%22%20d%3D%22M11.571%2011.513H0a5.218%205.218%200%200%200%205.232%205.215h2.13v2.057A5.215%205.215%200%200%200%2012.575%2024V12.518a1.005%201.005%200%200%200-1.005-1.005zm5.723-5.756H5.736a5.215%205.215%200%200%200%205.215%205.214h2.129v2.058a5.218%205.218%200%200%200%205.215%205.214V6.758a1.001%201.001%200%200%200-1.001-1.001zM23.013%200H11.455a5.215%205.215%200%200%200%205.215%205.215h2.129v2.057A5.215%205.215%200%200%200%2024%2012.483V1.005A1.001%201.001%200%200%200%2023.013%200Z%22%2F%3E%3C%2Fsvg%3E)"></span></div><div class="gl">Jira</div></div>
+            <div class="gnode" id="g_zen" style="left:45%;top:84%"><div class="gd"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%252303363D%22%20d%3D%22M12.914%202.904V16.29L24%202.905H12.914zM0%202.906C0%205.966%202.483%208.45%205.543%208.45s5.542-2.484%205.543-5.544H0zm11.086%204.807L0%2021.096h11.086V7.713zm7.37%207.84c-3.063%200-5.542%202.48-5.542%205.543H24c0-3.06-2.48-5.543-5.543-5.543z%22%2F%3E%3C%2Fsvg%3E)"></span></div><div class="gl">Zendesk</div></div>
+            <div class="gnode ext" id="g_tp" style="left:76%;top:44%"><div class="gd"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M12%202.4l2.94%206.02%206.66.94-4.83%204.66%201.16%206.6L12%2017.5l-5.93%203.12%201.16-6.6L2.4%209.36l6.66-.94z%22%20fill%3D%22%2300B67A%22%2F%3E%3C%2Fsvg%3E)"></span></div><div class="gl">Trustpilot</div></div>
+            <div class="gnode ext" id="g_rd" style="left:70%;top:76%"><div class="gd"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2212%22%20fill%3D%22%23FF4500%22%2F%3E%3Cellipse%20cx%3D%2212%22%20cy%3D%2214.2%22%20rx%3D%227%22%20ry%3D%225.1%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%225.4%22%20r%3D%221.55%22%20fill%3D%22%23fff%22%2F%3E%3Cpath%20d%3D%22M12%206.9v2.6%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.1%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%229.3%22%20cy%3D%2213.4%22%20r%3D%221.2%22%20fill%3D%22%23FF4500%22%2F%3E%3Ccircle%20cx%3D%2214.7%22%20cy%3D%2213.4%22%20r%3D%221.2%22%20fill%3D%22%23FF4500%22%2F%3E%3Cpath%20d%3D%22M9.1%2016.4c1.8%201.35%204%201.35%205.8%200%22%20stroke%3D%22%23FF4500%22%20stroke-width%3D%221.05%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E)"></span></div><div class="gl">Reddit</div></div>
+            <div class="gnode ext" id="g_g2" style="left:72%;top:18%"><div class="gd"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2212%22%20fill%3D%22%23FF492C%22%2F%3E%3Ctext%20x%3D%2212%22%20y%3D%2216.2%22%20font-family%3D%22Helvetica%2CArial%2Csans-serif%22%20font-size%3D%2211%22%20font-weight%3D%22bold%22%20fill%3D%22%23ffffff%22%20text-anchor%3D%22middle%22%3EG2%3C%2Ftext%3E%3C%2Fsvg%3E)"></span></div><div class="gl">G2</div></div>
+            <div class="gcap" id="gcap">3 external sources joined</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=1120, SH=630, ZOOM=0.92;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function clamp(v,a,b){return v<a?a:v>b?b:v;}
+function easeN(k){return k<.5?4*k*k*k:1-Math.pow(-2*k+2,3)/2;}
+function countTo(el,to,dur){var t0=null;function step(ts){if(t0===null)t0=ts;var k=clamp((ts-t0)/dur,0,1);el.textContent=Math.round(to*easeN(k));if(k<1)requestAnimationFrame(step);}requestAnimationFrame(step);}
+// build chaos tabs
+var FAV={"Trustpilot":"data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M12%202.4l2.94%206.02%206.66.94-4.83%204.66%201.16%206.6L12%2017.5l-5.93%203.12%201.16-6.6L2.4%209.36l6.66-.94z%22%20fill%3D%22%2300B67A%22%2F%3E%3C%2Fsvg%3E","Reddit · r/…":"data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2212%22%20fill%3D%22%23FF4500%22%2F%3E%3Cellipse%20cx%3D%2212%22%20cy%3D%2214.2%22%20rx%3D%227%22%20ry%3D%225.1%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%225.4%22%20r%3D%221.55%22%20fill%3D%22%23fff%22%2F%3E%3Cpath%20d%3D%22M12%206.9v2.6%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.1%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%229.3%22%20cy%3D%2213.4%22%20r%3D%221.2%22%20fill%3D%22%23FF4500%22%2F%3E%3Ccircle%20cx%3D%2214.7%22%20cy%3D%2213.4%22%20r%3D%221.2%22%20fill%3D%22%23FF4500%22%2F%3E%3Cpath%20d%3D%22M9.1%2016.4c1.8%201.35%204%201.35%205.8%200%22%20stroke%3D%22%23FF4500%22%20stroke-width%3D%221.05%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E","G2 reviews":"data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2212%22%20fill%3D%22%23FF492C%22%2F%3E%3Ctext%20x%3D%2212%22%20y%3D%2216.2%22%20font-family%3D%22Helvetica%2CArial%2Csans-serif%22%20font-size%3D%2211%22%20font-weight%3D%22bold%22%20fill%3D%22%23ffffff%22%20text-anchor%3D%22middle%22%3EG2%3C%2Ftext%3E%3C%2Fsvg%3E"};
+var TABNAMES=["Trustpilot","Reddit · r/…","G2 reviews","best saas tools glossary","dictionary.com","Quora","blog post","forum thread","news article","comparison","YouTube","spreadsheet","docs","competitor","survey pdf","support page"];
+(function(){var box=$('tabs');for(var i=0;i<24;i++){var nm=TABNAMES[i%TABNAMES.length];var d=document.createElement('span');d.className='tab';if(FAV[nm]){d.innerHTML='<span class="fav" style="background-image:url('+FAV[nm]+')"></span>'+nm;}else{d.textContent=nm;}box.appendChild(d);} })();
+var srcs=['sr0','sr1','sr2'];
+// graph edges
+function edge(aId,bId,blue){var s=$('gsvg').getBoundingClientRect();var k=(stage.getBoundingClientRect().width/1120)||1;
+  var a=$(aId).getBoundingClientRect(),b=$(bId).getBoundingClientRect();
+  var ax=((a.left+a.width/2)-s.left)/k, ay=((a.top+a.height/2)-s.top)/k, bx=((b.left+b.width/2)-s.left)/k, by=((b.top+b.height/2)-s.top)/k;
+  var p=document.createElementNS('http://www.w3.org/2000/svg','line');
+  p.setAttribute('x1',ax);p.setAttribute('y1',ay);p.setAttribute('x2',bx);p.setAttribute('y2',by);
+  p.setAttribute('class','gedge'+(blue?' blue':''));$('gsvg').appendChild(p);return p;}
+var gnodes=['g_stripe','g_jira','g_zen','g_tp','g_rd','g_g2','g_center'];
+function reset(){
+  ['p1','p2','p3'].forEach(function(id){$(id).classList.remove('on','sent');});
+  $('a1').classList.remove('flow');$('a2').classList.remove('flow');
+  $('nItems').textContent='0';$('nPages').textContent='0';$('nSources').textContent='0';
+  srcs.forEach(function(id){$(id).classList.remove('in');});
+  gnodes.forEach(function(id){$(id).classList.remove('in');});
+  $('gsvg').innerHTML='';$('gcap').classList.remove('in');
+}
+async function runOnce(){
+  reset();
+  await wait(400);
+  // Scene 1: chaos holds
+  $('p1').classList.add('on');
+  await wait(1150);
+  // collapse -> chat
+  $('p1').classList.add('sent'); $('a1').classList.add('flow');
+  await wait(450);
+  // Scene 2: chat resolves
+  $('p2').classList.add('on');
+  await wait(500);
+  countTo($('nItems'),214,1250); countTo($('nPages'),61,1250); countTo($('nSources'),9,1100);
+  await wait(500);
+  for(var i=0;i<srcs.length;i++){ $(srcs[i]).classList.add('in'); await wait(220); }
+  await wait(700);
+  // fold -> graph
+  $('a2').classList.add('flow');
+  await wait(400);
+  $('p3').classList.add('on');
+  // core + existing nodes first
+  $('g_center').classList.add('in'); await wait(200);
+  ['g_stripe','g_jira','g_zen'].forEach(function(id){$(id).classList.add('in');});
+  var e1=edge('g_stripe','g_center'),e2=edge('g_jira','g_center'),e3=edge('g_zen','g_center');
+  requestAnimationFrame(function(){e1.classList.add('draw');e2.classList.add('draw');e3.classList.add('draw');});
+  await wait(500);
+  // external nodes light blue joining
+  var exts=['g_g2','g_tp','g_rd'];
+  for(var j=0;j<exts.length;j++){ $(exts[j]).classList.add('in'); var e=edge(exts[j],'g_center',true); requestAnimationFrame((function(ee){return function(){ee.classList.add('draw');};})(e)); await wait(300); }
+  await wait(300); $('gcap').classList.add('in');
+  await wait(1600);
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){
+    $('p1').classList.add('on','sent'); $('p2').classList.add('on'); $('p3').classList.add('on');
+    $('a1').classList.add('flow'); $('a2').classList.add('flow');
+    $('nItems').textContent='214';$('nPages').textContent='61';$('nSources').textContent='9';
+    srcs.forEach(function(id){$(id).classList.add('in');});
+    gnodes.forEach(function(id){$(id).classList.add('in');}); $('gcap').classList.add('in');
+    setTimeout(function(){ edge('g_stripe','g_center').classList.add('draw');edge('g_jira','g_center').classList.add('draw');edge('g_zen','g_center').classList.add('draw');
+      edge('g_g2','g_center',true).classList.add('draw');edge('g_tp','g_center',true).classList.add('draw');edge('g_rd','g_center',true).classList.add('draw'); },260);
+    return;
+  }
+  (async function loop(){ await wait(400); while(true){ await runOnce(); await wait(500); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

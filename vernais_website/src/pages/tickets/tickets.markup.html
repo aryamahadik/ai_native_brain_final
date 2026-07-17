@@ -1,0 +1,256 @@
+<!-- ============================================================= -->
+<!-- FORGE · /tickets · a board the investigation writes           -->
+<!-- Inner-body markup only. SiteNav + Footer are added by shell.  -->
+<!-- ============================================================= -->
+
+<!-- ========== 1 · HERO (dark) ========== -->
+<section class="tickets-hero tickets-dark" id="top">
+  <div class="tickets-hero-glow" aria-hidden="true"></div>
+  <div class="tickets-hero-vignette" aria-hidden="true"></div>
+  <div class="tickets-container tickets-hero-inner">
+    <p class="tickets-eyebrow tickets-eyebrow--light tickets-hero-eyebrow">Forge</p>
+    <h1 class="tickets-h1 tickets-hero-h1">A ticketing system that writes its own tickets.</h1>
+    <p class="tickets-hero-sub">The board is what an investigation produces.</p>
+  </div>
+</section>
+
+<!-- ========== 2 · THE OLD WAY · thesis (dark nebula) ========== -->
+<section class="tickets-thesis tickets-nebula">
+  <div class="tickets-container">
+    <div class="tickets-head tickets-head--wide">
+      <p class="tickets-eyebrow tickets-eyebrow--light">The old way</p>
+      <h2 class="tickets-h2 tickets-h2--onDark">The ticket used to be a guess. <span class="tickets-muted">Now it&rsquo;s an output.</span></h2>
+    </div>
+
+    <div class="tickets-thesis-grid">
+      <div class="tickets-thesis-copy">
+        <p class="tickets-sub tickets-sub--onDark">In Jira, Linear, or Asana, a ticket is where the thinking stops and the typing starts.</p>
+        <div class="tool-logos" aria-hidden="true"><img class="tool-logo" src="/assets/logos/jira.svg" alt="Jira" loading="lazy"><img class="tool-logo" src="/assets/logos/linear.svg" alt="Linear" loading="lazy"><img class="tool-logo" src="/assets/logos/asana.svg" alt="Asana" loading="lazy"></div>
+        <p class="tickets-sub tickets-sub--onDark">Someone decides what to build, writes it down, and hopes the words carry the reason.</p>
+        <p class="tickets-sub tickets-sub--onDark">The reason never travels. The evidence stays in a dashboard. The &ldquo;why&rdquo; lives in someone&rsquo;s head.</p>
+        <p class="tickets-lead tickets-lead--onDark tickets-thesis-flip">Vernais flips it. You investigate. You choose a Solution. The board writes itself, and every Task still points back to the evidence that caused it.</p>
+      </div>
+
+      <!-- Visual: split frame: empty Jira form vs a board the investigation already wrote -->
+      <div class="vph vph--square" data-slot="tickets-01" style="--vph-art:url('/assets/art/art-26.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-01.html" loading="lazy" title="An empty Jira Create issue form with a blinking cursor on the left, versus an Vernais board on the right that already holds five typed Task cards, each threaded back to a Case file."></iframe></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 3 · DECOMPOSE · from a fix to a board (light) ========== -->
+<section class="tickets-decompose tickets-white tickets-pad" id="decompose">
+  <div class="tickets-container">
+    <div class="tickets-head">
+      <p class="tickets-eyebrow"><span class="tickets-eyebrow-num">01</span> &middot; Decompose</p>
+      <h2 class="tickets-h2">From a fix to a board</h2>
+      <p class="tickets-lead">The chosen Solution auto-decomposes into concrete work.</p>
+    </div>
+
+    <!-- Visual: one Solution decomposing into three typed Tasks -->
+    <div class="vph-split"><div class="vph vph--square" data-slot="tickets-02" style="--vph-art:url('/assets/art/art-27.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-02.html" loading="lazy" title="Solution IN-42-S1 decomposing: it fans out and three typed Tasks (T1 tech, T2 design, T3 tech) drop in with titles, type tags, and first stages."></iframe></div></div><div class="vph-split-text"><span class="vph-kicker">Visual</span><p class="vph-label">Solution IN-42-S1 decomposing into three typed Tasks, each with its own title, type, and state machine: IN-42-T1 tech, IN-42-T2 design, IN-42-T3 non-tech.</p><p class="tickets-sub">You promote a Solution (<code class="tickets-mono">IN-n-S1</code>) in <b>Decide</b>. Vernais reads the root cause and the solution blueprint, then carves it into Tasks, each with a real title, a type, and its own state machine.</p><p class="tickets-sub">Every Task gets a human-readable ID: <code class="tickets-mono">IN-n-T1</code>, <code class="tickets-mono">IN-n-T2</code>, <code class="tickets-mono">IN-n-T3</code>. Trace any card back to its Solution, its Hypothesis, and the Case file behind it.</p></div></div>
+
+    <!-- 3.1 Three task types, three state machines -->
+    <div class="tickets-block">
+      <h3 class="tickets-h3 tickets-block-h">Three task types, three state machines</h3>
+      <p class="tickets-body tickets-block-body">Each type carries the right stages by default. No forcing a copy task through an engineer&rsquo;s workflow.</p>
+
+      <div class="tickets-grid tickets-grid--3 tickets-types">
+        <div class="tickets-cell tickets-type">
+          <span class="tickets-mono tickets-type-tag">tech</span>
+          <h4 class="tickets-type-h">Code work</h4>
+          <p class="tickets-body">Runs through a ladder wired to real git and a Sentry <img class="tool-logo" src="/assets/logos/sentry.svg" alt="Sentry" loading="lazy"> gate.</p>
+          <div class="vph vph--square" data-slot="tickets-03" style="--vph-art:url('/assets/art/art-01.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-03.html" loading="lazy" title="Code work state machine: Branch, PR, Merged, Verifying, Done."></iframe></div></div>
+        </div>
+        <div class="tickets-cell tickets-type">
+          <span class="tickets-mono tickets-type-tag">design</span>
+          <h4 class="tickets-type-h">UI &amp; asset work</h4>
+          <p class="tickets-body">Its own review-and-approve stages, tuned for design.</p>
+          <div class="vph vph--square" data-slot="tickets-04" style="--vph-art:url('/assets/art/art-02.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-04.html" loading="lazy" title="Design work state machine: Draft, Review, Approve, Done."></iframe></div></div>
+        </div>
+        <div class="tickets-cell tickets-type">
+          <span class="tickets-mono tickets-type-tag">non-tech</span>
+          <h4 class="tickets-type-h">Content, ops, comms</h4>
+          <p class="tickets-body">A lighter draft-to-ship flow, with no engineering gates.</p>
+          <div class="vph vph--square" data-slot="tickets-05" style="--vph-art:url('/assets/art/art-03.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-05.html" loading="lazy" title="Content, ops, and comms flow: Draft, In progress, Ship."></iframe></div></div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ========== 4 · ACT · the board and the plan (dark) ========== -->
+<section class="tickets-board-sec tickets-nearblack tickets-pad-dark" id="board">
+  <div class="tickets-container">
+    <div class="tickets-head">
+      <p class="tickets-eyebrow tickets-eyebrow--light"><span class="tickets-eyebrow-num">02</span> &middot; Act</p>
+      <h2 class="tickets-h2 tickets-h2--onDark">The board and the plan</h2>
+      <p class="tickets-sub tickets-sub--onDark">One surface holds the doing and the scheduling.</p>
+    </div>
+
+    <div class="tickets-grid tickets-grid--3 tickets-caps">
+      <div class="tickets-cell tickets-cap">
+        <h3 class="tickets-h3 tickets-h3--onDark">Kanban board</h3>
+        <p class="tickets-body tickets-body--onDark">Columns are your workflow stages: the real ones you edited, in the colors you chose.</p>
+        <ul class="tickets-list tickets-list--onDark">
+          <li>Drag a card to move the work. The state machine keeps the transitions honest.</li>
+          <li>A live gate badge on each card shows where a technical Task stands: Verifying, awaiting review, Regression, Verified.</li>
+          <li>Blockers surface where you can see them.</li>
+        </ul>
+      </div>
+      <div class="tickets-cell tickets-cap">
+        <h3 class="tickets-h3 tickets-h3--onDark">Gantt plan</h3>
+        <p class="tickets-body tickets-body--onDark">A schedule built from reality, not wishful dates. The scheduling engine plans by real capacity, task dependencies, and committed dates, not by dropping bars onto a timeline and hoping.</p>
+        <ul class="tickets-list tickets-list--onDark">
+          <li>Dependencies push dependent work to its earliest honest start.</li>
+          <li>Capacity means the plan respects who&rsquo;s actually available.</li>
+          <li>Committed dates anchor the work that has to land on time.</li>
+        </ul>
+      </div>
+      <div class="tickets-cell tickets-cap">
+        <h3 class="tickets-h3 tickets-h3--onDark">Triage &amp; My Tasks</h3>
+        <ul class="tickets-list tickets-list--onDark tickets-cap-list--top">
+          <li><b>Triage</b>: a fast lane to sort incoming work before it hits the board.</li>
+          <li><b>My Tasks</b>: a personal, cross-initiative queue. Every Task assigned to you, from every initiative, in one place. One click drops you into the task drawer.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Visual: the Act view: Kanban board with gate badges, Gantt plan behind it -->
+    <div class="vph vph--wide" data-slot="tickets-08" style="--vph-art:url('/assets/art/art-06.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-08.html" loading="lazy" title="The Act view: a Kanban board with colored stage columns and live gate badges, and a Gantt plan tab showing capacity-aware bars linked by dependencies."></iframe></div></div>
+  </div>
+</section>
+
+<!-- ========== 5 · ASSIGN · the best person for the job (warm) ========== -->
+<section class="tickets-assign tickets-warm tickets-pad" id="assign">
+  <div class="tickets-container">
+    <div class="tickets-head">
+      <p class="tickets-eyebrow"><span class="tickets-eyebrow-num">03</span> &middot; Assign</p>
+      <h2 class="tickets-h2">The best person for the job</h2>
+      <p class="tickets-lead">For every ticket, Vernais ranks your teammates with a score and a plain &ldquo;why.&rdquo;</p>
+      <p class="tickets-sub">You don&rsquo;t guess who should take a Task. Vernais reads what the Task needs, looks at who&rsquo;s free, and puts the best fit at the top.</p>
+    </div>
+
+    <!-- Visual: the ranking weighs, beside the assignee panel -->
+    <div class="tickets-assign-duo">
+      <div class="tickets-block tickets-block--flush">
+        <h3 class="tickets-h3 tickets-block-h">What the ranking weighs</h3>
+        <div class="tickets-grid tickets-grid--3 tickets-weigh">
+          <div class="tickets-cell tickets-weigh-cell">
+            <span class="tickets-mono tickets-weigh-k">01</span>
+            <h4 class="tickets-weigh-h">Role-fit for the ticket type</h4>
+            <p class="tickets-body">A tech Task favors engineers; a design Task favors designers. The match is grounded in the ticket type and each person&rsquo;s role.</p>
+          </div>
+          <div class="tickets-cell tickets-weigh-cell">
+            <span class="tickets-mono tickets-weigh-k">02</span>
+            <h4 class="tickets-weigh-h">Real current workload</h4>
+            <p class="tickets-body">How much is already on their plate, right now.</p>
+          </div>
+          <div class="tickets-cell tickets-weigh-cell">
+            <span class="tickets-mono tickets-weigh-k">03</span>
+            <h4 class="tickets-weigh-h">Time-off &amp; availability</h4>
+            <p class="tickets-body">The earliest-start estimate is grounded in who&rsquo;s actually around.</p>
+          </div>
+        </div>
+        <p class="tickets-body tickets-weigh-foot">Every recommendation shows its reasoning in plain language, so you can agree or overrule.</p>
+      </div>
+
+      <div class="vph vph--square" data-slot="tickets-09" style="--vph-art:url('/assets/art/art-07.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-09.html" loading="lazy" title="Assignee panel for IN-42-T3: two ranked engineers with fit scores, fit bars, and a plain-language why under each. Priya Rao fit 0.88, Marcus Lee fit 0.71."></iframe></div></div>
+    </div>
+
+    <div class="tickets-note">
+      <p>Today the score is role-fit plus real current workload and availability. Past-work-history weighting is on the roadmap, and it sharpens as the workspace accrues history. A fresh workspace has no history to weigh yet, so early ranking leans on role-fit and load.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 6 · VERIFY · it self-advances (dark) ========== -->
+<section class="tickets-advance tickets-nearblack tickets-pad-dark" id="verify">
+  <div class="tickets-container">
+    <div class="tickets-head">
+      <p class="tickets-eyebrow tickets-eyebrow--light"><span class="tickets-eyebrow-num">04</span> &middot; Verify</p>
+      <h2 class="tickets-h2 tickets-h2--onDark">It self-advances</h2>
+      <p class="tickets-sub tickets-sub--onDark">Technical tickets move themselves when the code moves.</p>
+    </div>
+
+    <!-- 6.1 The GitHub dev panel -->
+    <div class="tickets-block tickets-block--dark">
+      <h3 class="tickets-h3 tickets-h3--onDark tickets-block-h">The GitHub dev panel</h3>
+      <p class="tickets-body tickets-body--onDark tickets-block-body">The exact Jira <img class="tool-logo" src="/assets/logos/jira.svg" alt="Jira" loading="lazy"> dev panel, wired to real GitHub <img class="tool-logo" src="/assets/logos/github.svg" alt="GitHub" loading="lazy"> through your connected token.</p>
+      <div class="tickets-advance-grid">
+        <div class="tickets-advance-copy">
+          <ul class="tickets-list tickets-list--onDark">
+            <li><b>Create branch</b>: pick the repo, name the branch <code class="tickets-mono">&lt;type&gt;/&lt;task_ref&gt;-&lt;slug&gt;</code>, choose a base. Vernais creates it on GitHub.</li>
+            <li><b>Commits</b>: the panel tracks real commits on the branch as they land.</li>
+            <li><b>Pull requests</b>: open PRs show up with their live state, including <code class="tickets-mono">MERGED</code>.</li>
+            <li><b>Builds</b>: CI check runs surface pass or fail, with a link to fix.</li>
+            <li><b>Merge</b>: merge to main from the panel. The Task advances to Verifying and opens the gate.</li>
+          </ul>
+          <p class="tickets-body tickets-body--onDark tickets-advance-note">Git signals do the transitions. Branch created, PR opened, build green, merged: the Task walks its ladder without a status meeting.</p>
+        </div>
+
+        <div class="vph vph--square" data-slot="tickets-10" style="--vph-art:url('/assets/art/art-08.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-10.html" loading="lazy" title="GitHub dev panel for IN-42-T3: branch fix/IN-42-T3-invite-guard, 30 tracked commits, PR #218 merged to main, a passing build, and the Task advancing to Verifying."></iframe></div></div>
+      </div>
+    </div>
+
+    <!-- 6.2 The Sentry verifying gate -->
+    <div class="tickets-block tickets-block--dark">
+      <h3 class="tickets-h3 tickets-h3--onDark tickets-block-h">The Sentry verifying gate</h3>
+      <p class="tickets-body tickets-body--onDark tickets-block-body">Merge is not done. A real gate watches production after the merge. Vernais reuses your already-ingested Sentry <img class="tool-logo" src="/assets/logos/sentry.svg" alt="Sentry" loading="lazy"> data. After a Task merges, the gate soaks, pinned to the actual deploy, and attributes new production errors back to the work.</p>
+      <div class="tickets-advance-grid">
+        <div class="tickets-advance-copy">
+          <ul class="tickets-list tickets-list--onDark">
+            <li>It scores each Sentry issue against the Task: task reference, commit SHA, release version, service, deploy window.</li>
+            <li>A strong, code-confirmed match auto-files a <b>regression sub-bug</b> onto the Task, with a full receipt.</li>
+            <li>The parent bounces back out of Verifying. Merge did not mean done, and now you know.</li>
+          </ul>
+        </div>
+
+        <!-- Visual: the Sentry gate section of a Task drawer -->
+        <div class="vph vph--square" data-slot="tickets-11" style="--vph-art:url('/assets/art/art-09.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-11.html" loading="lazy" title="The Sentry verifying gate for IN-42-T3: a soak window pinned to deploy v2.2.1 with 46 hours left, and a strong-confidence match on InviteValidationError across 7,267 events and 150 users."></iframe></div></div>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ========== 7 · THE DIFFERENCE · why it beats Jira (light) ========== -->
+<section class="tickets-beats tickets-white tickets-pad" id="difference">
+  <div class="tickets-container">
+    <div class="tickets-head">
+      <p class="tickets-eyebrow"><span class="tickets-eyebrow-num">05</span> &middot; The difference</p>
+      <h2 class="tickets-h2">Why it beats Jira</h2>
+      <p class="tickets-lead">The ticket isn&rsquo;t the start of the work. <span class="tickets-muted">It&rsquo;s the output of a cited investigation and a chosen Solution.</span></p>
+    </div>
+
+    <!-- Visual: the lineage ribbon across the top of a Task -->
+    <div class="vph-split vph-split--rev">
+      <div class="vph vph--square" data-slot="tickets-13" style="--vph-art:url('/assets/art/art-11.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-13.html" loading="lazy" title="The lineage ribbon across the top of a Task: IN-42-T3 to Solution IN-42-S1 to Hypothesis IN-42-H1 to Investigation to the Case file (evidence terminus in blue)."></iframe></div></div>
+      <div class="vph-split-text tickets-reasons">
+        <div class="tickets-cell tickets-reason">
+          <h3 class="tickets-h3 tickets-reason-h">Every ticket traces back to evidence</h3>
+          <ul class="tickets-list">
+            <li>In Jira <img class="tool-logo" src="/assets/logos/jira.svg" alt="Jira" loading="lazy">, a ticket begins with a blank field. In Vernais, it begins with a Case file.</li>
+            <li>The Solution came from a root cause. The root cause came from grounded, cited evidence.</li>
+            <li>So every Task carries its lineage: <code class="tickets-mono">IN-n-T1</code> &rarr; Solution <code class="tickets-mono">IN-n-S1</code> &rarr; Hypothesis <code class="tickets-mono">IN-n-H1</code> &rarr; the investigation that found the cause.</li>
+          </ul>
+        </div>
+        <div class="tickets-cell tickets-reason">
+          <h3 class="tickets-h3 tickets-reason-h">One connected surface, not three silos</h3>
+          <ul class="tickets-list">
+            <li>Jira <img class="tool-logo" src="/assets/logos/jira.svg" alt="Jira" loading="lazy"> for tickets, a spreadsheet for capacity, and a chat thread for &ldquo;who&rsquo;s free?&rdquo;, all replaced by one board that already knows.</li>
+            <li>The assignee ranking, the schedule, and the gate all read the same graph. No copy-paste, no stale sync.</li>
+          </ul>
+        </div>
+        <div class="tickets-cell tickets-reason">
+          <h3 class="tickets-h3 tickets-reason-h">The work closes the loop</h3>
+          <ul class="tickets-list">
+            <li>A Task that ships unlocks <b>Measure</b>, where the initiative&rsquo;s Tracking metric is locked as a Baseline and watched.</li>
+            <li>A ticket doesn&rsquo;t just get marked done. It moves a number you can prove.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+

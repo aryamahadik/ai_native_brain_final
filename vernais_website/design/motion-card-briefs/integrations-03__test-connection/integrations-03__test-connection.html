@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Integrations — Test connection</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#24221d;--ink2:#3c3931;--body:#55514a;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--ok:#4f9a63;--ok-bg:#eef5f0;--warn:#c08a52;--warn-bg:#f8f1e6;--off:#b6b2a9;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:640px;height:640px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 18%,#f8f6f2,#efece7 60%,#e8e5df);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.panel{position:absolute;inset:34px;background:#fffefc;border:1px solid var(--line);border-radius:10px;box-shadow:0 30px 64px -38px rgba(40,34,26,.44);padding:24px 24px 20px;display:flex;flex-direction:column}
+.p-head{display:flex;align-items:baseline;gap:10px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.p-eb{font-size:11px;font-weight:500;letter-spacing:.14em;color:var(--faint);text-transform:uppercase}
+.p-t{font-size:20px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:9px}
+.p-sub{margin-left:auto;font-size:11px;color:var(--faint)}
+.rows{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:16px 0}
+.row{border:1px solid var(--line);border-radius:8px;padding:15px 16px;background:#fff;transition:box-shadow .3s ease}
+.row.lead{border-color:var(--soft-bd);background:linear-gradient(180deg,#fbfdfe,#fff);box-shadow:0 8px 20px -14px rgba(91,155,213,.5)}
+.r-top{display:flex;align-items:center;gap:10px}
+.dot{width:9px;height:9px;border-radius:50%;flex:0 0 9px}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(79,154,99,.16)}
+.dot.off{background:var(--off)}
+.dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(192,138,82,.14)}
+.r-l{font-size:14.5px;color:var(--ink);font-weight:500;letter-spacing:-.01em}
+.pill{margin-left:auto;font-size:10px;font-weight:500;letter-spacing:.06em;color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd);border-radius:4px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px}
+.pill .pd{width:5px;height:5px;border-radius:50%;background:var(--acc)}
+.r-d{display:flex;align-items:center;gap:8px;margin-top:11px;padding-left:19px;font-family:var(--mono);font-size:11.5px;color:var(--body)}
+.r-d .lg{width:14px;height:14px;flex:0 0 14px;background-size:contain;background-repeat:no-repeat;background-position:center}
+.r-d .sep{color:var(--ghost)}
+.r-d .code{color:var(--ink2)}
+.r-m{margin-top:7px;padding-left:19px;font-size:10.5px;color:var(--faint)}
+.p-foot{display:flex;align-items:center;gap:8px;padding-top:15px;border-top:1px solid var(--line);font-size:11px;color:var(--mut)}
+.p-foot b{color:var(--ink2);font-weight:560}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.stage.in .p-head,.stage.in .row,.stage.in .p-foot{animation:rise .52s cubic-bezier(.22,.61,.36,1) both}
+.stage.in .p-head{animation-delay:.06s}
+.stage.in .row:nth-child(1){animation-delay:.16s}
+.stage.in .row:nth-child(2){animation-delay:.26s}
+.stage.in .row:nth-child(3){animation-delay:.36s}
+.stage.in .p-foot{animation-delay:.46s}
+@media (prefers-reduced-motion:reduce){.stage.in .p-head,.stage.in .row,.stage.in .p-foot{animation:none}}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="panel">
+      <div class="p-head">
+        <div>
+          <div class="p-eb">Stage 02 &middot; Test</div>
+          <div class="p-t">Connection test</div>
+        </div>
+        <div class="p-sub">3 outcomes</div>
+      </div>
+      <div class="rows">
+        <div class="row lead">
+          <div class="r-top"><span class="dot ok"></span><span class="r-l">Reachable and accepted</span><span class="pill"><span class="pd"></span>Live</span></div>
+          <div class="r-d"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%2523181717%22%20d%3D%22M12%20.297c-6.63%200-12%205.373-12%2012%200%205.303%203.438%209.8%208.205%2011.385.6.113.82-.258.82-.577%200-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422%2018.07%203.633%2017.7%203.633%2017.7c-1.087-.744.084-.729.084-.729%201.205.084%201.838%201.236%201.838%201.236%201.07%201.835%202.809%201.305%203.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93%200-1.31.465-2.38%201.235-3.22-.135-.303-.54-1.523.105-3.176%200%200%201.005-.322%203.3%201.23.96-.267%201.98-.399%203-.405%201.02.006%202.04.138%203%20.405%202.28-1.552%203.285-1.23%203.285-1.23.645%201.653.24%202.873.12%203.176.765.84%201.23%201.91%201.23%203.22%200%204.61-2.805%205.625-5.475%205.92.42.36.81%201.096.81%202.22%200%201.606-.015%202.896-.015%203.286%200%20.315.21.69.825.57C20.565%2022.092%2024%2017.592%2024%2012.297c0-6.627-5.373-12-12-12%22%2F%3E%3C%2Fsvg%3E)"></span>GitHub<span class="sep">&middot;</span>1 call<span class="sep">&middot;</span><span class="code">200 OK</span></div>
+          <div class="r-m">token valid &middot; scopes verified &middot; 142 ms</div>
+        </div>
+        <div class="row">
+          <div class="r-top"><span class="dot off"></span><span class="r-l">Credentials rejected</span></div>
+          <div class="r-d"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%252303363D%22%20d%3D%22M12.914%202.904V16.29L24%202.905H12.914zM0%202.906C0%205.966%202.483%208.45%205.543%208.45s5.542-2.484%205.543-5.544H0zm11.086%204.807L0%2021.096h11.086V7.713zm7.37%207.84c-3.063%200-5.542%202.48-5.542%205.543H24c0-3.06-2.48-5.543-5.543-5.543z%22%2F%3E%3C%2Fsvg%3E)"></span>Zendesk<span class="sep">&middot;</span><span class="code">401 Unauthorized</span></div>
+          <div class="r-m">the key is wrong or revoked &middot; nothing synced</div>
+        </div>
+        <div class="row">
+          <div class="r-top"><span class="dot warn"></span><span class="r-l">Server or network error</span></div>
+          <div class="r-d"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%2523632CA6%22%20d%3D%22M19.57%2017.04l-1.997-1.316-1.665%202.782-1.937-.567-1.706%202.604.087.82%209.274-1.71-.538-5.794zm-8.649-2.498l1.488-.204c.241.108.409.15.697.223.45.117.97.23%201.741-.16.18-.088.553-.43.704-.625l6.096-1.106.622%207.527-10.444%201.882zm11.325-2.712l-.602.115L20.488%200%20.789%202.285l2.427%2019.693%202.306-.334c-.184-.263-.471-.581-.96-.989-.68-.564-.44-1.522-.039-2.127.53-1.022%203.26-2.322%203.106-3.956-.056-.594-.15-1.368-.702-1.898-.02.22.017.432.017.432s-.227-.289-.34-.683c-.112-.15-.2-.199-.319-.4-.085.233-.073.503-.073.503s-.186-.437-.216-.807c-.11.166-.137.48-.137.48s-.241-.69-.186-1.062c-.11-.323-.436-.965-.343-2.424.6.421%201.924.321%202.44-.439.171-.251.288-.939-.086-2.293-.24-.868-.835-2.16-1.066-2.651l-.028.02c.122.395.374%201.223.47%201.625.293%201.218.372%201.642.234%202.204-.116.488-.397.808-1.107%201.165-.71.358-1.653-.514-1.713-.562-.69-.55-1.224-1.447-1.284-1.883-.062-.477.275-.763.445-1.153-.243.07-.514.192-.514.192s.323-.334.722-.624c.165-.109.262-.178.436-.323a9.762%209.762%200%200%200-.456.003s.42-.227.855-.392c-.318-.014-.623-.003-.623-.003s.937-.419%201.678-.727c.509-.208%201.006-.147%201.286.257.367.53.752.817%201.569.996.501-.223.653-.337%201.284-.509.554-.61.99-.688.99-.688s-.216.198-.274.51c.314-.249.66-.455.66-.455s-.134.164-.259.426l.03.043c.366-.22.797-.394.797-.394s-.123.156-.268.358c.277-.002.838.012%201.056.037%201.285.028%201.552-1.374%202.045-1.55.618-.22.894-.353%201.947.68.903.888%201.609%202.477%201.259%202.833-.294.295-.874-.115-1.516-.916a3.466%203.466%200%200%201-.716-1.562%201.533%201.533%200%200%200-.497-.85s.23.51.23.96c0%20.246.03%201.165.424%201.68-.039.076-.057.374-.1.43-.458-.554-1.443-.95-1.604-1.067.544.445%201.793%201.468%202.273%202.449.453.927.186%201.777.416%201.997.065.063.976%201.197%201.15%201.767.306.994.019%202.038-.381%202.685l-1.117.174c-.163-.045-.273-.068-.42-.153.08-.143.241-.5.243-.572l-.063-.111c-.348.492-.93.97-1.414%201.245-.633.359-1.363.304-1.838.156-1.348-.415-2.623-1.327-2.93-1.566%200%200-.01.191.048.234.34.383%201.119%201.077%201.872%201.56l-1.605.177.759%205.908c-.337.048-.39.071-.757.124-.325-1.147-.946-1.895-1.624-2.332-.599-.384-1.424-.47-2.214-.314l-.05.059a2.851%202.851%200%200%201%201.863.444c.654.413%201.181%201.481%201.375%202.124.248.822.42%201.7-.248%202.632-.476.662-1.864%201.028-2.986.237.3.481.705.876%201.25.95.809.11%201.577-.03%202.106-.574.452-.464.69-1.434.628-2.456l.714-.104.258%201.834%2011.827-1.424zM15.05%206.848c-.034.075-.085.125-.007.37l.004.014.013.032.032.073c.14.287.295.558.552.696.067-.011.136-.019.207-.023.242-.01.395.028.492.08.009-.048.01-.119.005-.222-.018-.364.072-.982-.626-1.308-.264-.122-.634-.084-.757.068a.302.302%200%200%201%20.058.013c.186.066.06.13.027.207m1.958%203.392c-.092-.05-.52-.03-.821.005-.574.068-1.193.267-1.328.372-.247.191-.135.523.047.66.511.382.96.638%201.432.575.29-.038.546-.497.728-.914.124-.288.124-.598-.058-.698m-5.077-2.942c.162-.154-.805-.355-1.556.156-.554.378-.571%201.187-.041%201.646.053.046.096.078.137.104a4.77%204.77%200%200%201%201.396-.412c.113-.125.243-.345.21-.745-.044-.542-.455-.456-.146-.749%22%2F%3E%3C%2Fsvg%3E)"></span>Datadog<span class="sep">&middot;</span><span class="code">503</span><span class="sep">&middot;</span>surfaced honestly</div>
+          <div class="r-m">their side, not yours &middot; retried twice</div>
+        </div>
+      </div>
+      <div class="p-foot">every outcome is <b>shown, never hidden</b></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=640, SH=640, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){ requestAnimationFrame(function(){stage.classList.add('in');}); }
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

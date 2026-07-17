@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Virtual meet — transcript to evidence</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:600px;height:600px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.wrap{width:556px;padding:0 4px}
+.eb{font-size:9.5px;font-weight:500;letter-spacing:.11em;color:var(--faint);text-transform:uppercase;text-align:center;margin-bottom:4px}
+.ttl{font-size:18px;font-weight:500;color:var(--ink);text-align:center;letter-spacing:-.01em;margin-bottom:26px}
+.flow{display:flex;align-items:center;gap:0;justify-content:center}
+.step{flex:0 0 auto;width:160px;background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:0 14px 34px -24px rgba(40,34,26,.28);padding:14px 14px;min-height:236px;display:flex;flex-direction:column;transition:border-color .4s,box-shadow .4s,transform .4s}
+.step.act{border-color:#cfe0f1;box-shadow:0 16px 38px -20px rgba(63,127,184,.4),0 0 0 3px rgba(91,155,213,.1)}
+.s-lab{font-size:8.5px;font-weight:500;letter-spacing:.07em;color:var(--faint);text-transform:uppercase;margin-bottom:10px}
+.step.act .s-lab{color:var(--acc-deep)}
+/* step1 transcript */
+.tline{display:flex;gap:8px;margin-bottom:9px}
+.tline .av{width:22px;height:22px;border-radius:50%;overflow:hidden;background:#d9d6ce center/cover;flex:0 0 22px}
+.tline .tb .nm{font-size:10px;color:#3a7a52;font-weight:500}
+.tline .tb .tx{font-size:11px;color:#48453e;line-height:1.35;margin-top:1px}
+.tmeta{margin-top:auto;font-size:9.5px;color:#b0ada4;font-family:var(--mono);padding-top:9px;border-top:1px solid #f2f1ed}
+/* step2 signal */
+.sig-ic{width:30px;height:30px;border-radius:6px;background:#eaf2fb;border:1px solid #d7e6f7;display:grid;place-items:center;color:var(--acc-deep);margin-bottom:11px}
+.sig-ic svg{width:17px;height:17px}
+.sig-t{font-size:13px;font-weight:500;color:var(--ink)}
+.sig-k{font-family:var(--mono);font-size:10px;color:#8b887f;margin-top:4px}
+.sig-tags{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.tag{font-size:10px;font-weight:500;color:var(--acc-deep);background:#eaf2fb;border:1px solid #d7e6f7;border-radius:4px;padding:3px 8px;display:inline-flex;align-items:center;gap:6px;align-self:flex-start;opacity:0;transform:translateX(-5px);transition:opacity .35s,transform .35s}
+.tag.on{opacity:1;transform:none}
+.tag svg{width:11px;height:11px}
+/* step3 validate spine */
+.spine{display:flex;flex-direction:column;gap:0;margin-bottom:12px}
+.ph{display:flex;align-items:center;gap:9px;height:26px}
+.ph .pd{width:11px;height:11px;border-radius:50%;border:2px solid #d3d0c8;background:#fff;display:grid;place-items:center;flex:0 0 11px}
+.ph .pd svg{width:7px;height:7px;color:#fff;opacity:0}
+.ph.done .pd{background:var(--green);border-color:var(--green)}.ph.done .pd svg{opacity:1}
+.ph.act .pd{background:var(--acc);border-color:var(--acc);box-shadow:0 0 0 4px rgba(91,155,213,.16);transition:all .4s}
+.ph .pl{font-size:11px;color:#a7a49c}.ph.done .pl,.ph.act .pl{color:#48453e}.ph.act .pl{color:var(--acc-deep);font-weight:500}
+.built{margin-top:auto;display:flex;align-items:center;gap:6px;font-size:10px;font-weight:500;color:#3a7a52;background:#eaf5ee;border:1px solid #cfe7d8;border-radius:4px;padding:5px 8px;opacity:0;transform:translateY(4px);transition:opacity .4s,transform .4s}
+.built.on{opacity:1;transform:none}
+.built svg{width:11px;height:11px}
+.arw{flex:0 0 30px;display:flex;align-items:center;justify-content:center;color:#c6c3ba;transition:color .4s}
+.arw.on{color:var(--acc)}
+.arw svg{width:20px;height:20px}
+.cap{text-align:center;font-size:11.5px;color:var(--faint);margin-top:24px}
+</style></head>
+<body>
+<div id="fit"><div class="stage" id="stage"><div class="wrap">
+  <div class="eb">When the call ends</div>
+  <div class="ttl">From transcript to evidence</div>
+  <div class="flow">
+    <div class="step act" id="s1">
+      <div class="s-lab">Transcript</div>
+      <div class="tline"><span class="av" style="background-image:url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSIgc2hhcGUtcmVuZGVyaW5nPSJhdXRvIj48bWV0YWRhdGEgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIiB4bWxuczp4c2k9Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvWE1MU2NoZW1hLWluc3RhbmNlIiB4bWxuczpkYz0iaHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8iIHhtbG5zOmRjdGVybXM9Imh0dHA6Ly9wdXJsLm9yZy9kYy90ZXJtcy8iPjxyZGY6UkRGPjxyZGY6RGVzY3JpcHRpb24+PGRjOnRpdGxlPlBlcnNvbmFzIGJ5IERyYWZ0Yml0PC9kYzp0aXRsZT48ZGM6Y3JlYXRvcj5EcmFmdGJpdCAtIGRyYWZ0Yml0LmNvbTwvZGM6Y3JlYXRvcj48ZGM6c291cmNlIHhzaTp0eXBlPSJkY3Rlcm1zOlVSSSI+aHR0cHM6Ly9wZXJzb25hcy5kcmFmdGJpdC5jb20vPC9kYzpzb3VyY2U+PGRjdGVybXM6bGljZW5zZSB4c2k6dHlwZT0iZGN0ZXJtczpVUkkiPmh0dHBzOi8vY3JlYXRpdmVjb21tb25zLm9yZy9saWNlbnNlcy9ieS80LjAvPC9kY3Rlcm1zOmxpY2Vuc2U+PGRjOnJpZ2h0cz5SZW1peCBvZiDigJ5QZXJzb25hcyBieSBEcmFmdGJpdOKAnSAoaHR0cHM6Ly9wZXJzb25hcy5kcmFmdGJpdC5jb20vKSBieSDigJ5EcmFmdGJpdCAtIGRyYWZ0Yml0LmNvbeKAnSwgbGljZW5zZWQgdW5kZXIg4oCeQ0MgQlkgNC4w4oCdIChodHRwczovL2NyZWF0aXZlY29tbW9ucy5vcmcvbGljZW5zZXMvYnkvNC4wLyk8L2RjOnJpZ2h0cz48L3JkZjpEZXNjcmlwdGlvbj48L3JkZjpSREY+PC9tZXRhZGF0YT48bWFzayBpZD0idmlld2JveE1hc2siPjxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjAiIHJ5PSIwIiB4PSIwIiB5PSIwIiBmaWxsPSIjZmZmIiAvPjwvbWFzaz48ZyBtYXNrPSJ1cmwoI3ZpZXdib3hNYXNrKSI+PHJlY3QgZmlsbD0iI2MwZjJkOCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiB4PSIwIiB5PSIwIiAvPjxwYXRoIGQ9Ik0zNyA0Ni4wOFY1MmE1IDUgMCAwIDEtMTAgMHYtNS45MkExNC4wNCAxNC4wNCAwIDAgMSAxOC41OCAzN2gtLjA4YTQuNSA0LjUgMCAwIDEtLjUtOC45N1YyN2ExNCAxNCAwIDEgMSAyOCAwdjEuMDNhNC41IDQuNSAwIDAgMS0uNTggOC45N0ExNC4wNCAxNC4wNCAwIDAgMSAzNyA0Ni4wOFoiIGZpbGw9IiNiMTZhNWIiLz48bWFzayBpZD0icGVyc29uYXMtYSIgc3R5bGU9Im1hc2stdHlwZTpsdW1pbmFuY2UiIG1hc2tVbml0cz0idXNlclNwYWNlT25Vc2UiIHg9IjE0IiB5PSIxMyIgd2lkdGg9IjM2IiBoZWlnaHQ9IjQ0Ij48cGF0aCBkPSJNMzcgNDYuMDhWNTJhNSA1IDAgMCAxLTEwIDB2LTUuOTJBMTQuMDQgMTQuMDQgMCAwIDEgMTguNTggMzdoLS4wOGE0LjUgNC41IDAgMCAxLS41LTguOTdWMjdhMTQgMTQgMCAxIDEgMjggMHYxLjAzYTQuNSA0LjUgMCAwIDEtLjU4IDguOTdBMTQuMDQgMTQuMDQgMCAwIDEgMzcgNDYuMDhaIiBmaWxsPSIjZmZmIi8+PC9tYXNrPjxnIG1hc2s9InVybCgjcGVyc29uYXMtYSkiPjxwYXRoIGQ9Ik0zMiAxM2ExNCAxNCAwIDAgMSAxNCAxNHY2YTE0IDE0IDAgMSAxLTI4IDB2LTZhMTQgMTQgMCAwIDEgMTQtMTRaIiBmaWxsPSIjZmZmIiBzdHlsZT0ibWl4LWJsZW5kLW1vZGU6b3ZlcmxheSIgb3BhY2l0eT0iLjM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIwIDI0KSI+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik00IDQuNWExLjUgMS41IDAgMSAwIDMgMCAxLjUgMS41IDAgMCAwLTMgMFptMTMgMGExLjUgMS41IDAgMSAwIDMgMCAxLjUgMS41IDAgMCAwLTMgMFoiIGZpbGw9IiMxQjA2NDAiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMiAyKSI+PHBhdGggZD0iTTI2Ljc1IDE1YS43NS43NSAwIDEgMCAwLTEuNS43NS43NSAwIDAgMCAwIDEuNVpNMTkuMzggMjEuNzdjLjM3LjE5LjgyLjA0IDEtLjMzYTE1LjA1IDE1LjA1IDAgMCAxIDItMy4wNmMuNzYtLjg4IDEuNjMtMS42MiAyLjYzLTIuMmEuNzUuNzUgMCAwIDAtLjc1LTEuMyAxMS44NiAxMS44NiAwIDAgMC0zIDIuNTJjLS44NS45OS0xLjU4IDIuMTEtMi4yIDMuMzdhLjc1Ljc1IDAgMCAwIC4zMyAxWiIgc3R5bGU9Im1peC1ibGVuZC1tb2RlOm92ZXJsYXkiIG9wYWNpdHk9Ii4yIiBmaWxsPSIjZmZmIi8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDExIDQ0KSI+PHBhdGggZD0iTTE2IDd2LjQ3YTUgNSAwIDEgMCAxMCAwVjdjNy4wNiAxLjUyIDEyLjkzIDYuNzQgMTYgMTNIMEMzLjA3IDEzLjc0IDguOTQgOC41MiAxNiA3WiIgZmlsbD0iI2YzYjYzYSIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyMyAzNikiPjxwYXRoIGQ9Ik01IDVoOHMtMSAyLjUtNCAyLjVTNSA1IDUgNVoiIGZpbGw9IiNEQzVDN0EiLz48cGF0aCBkPSJNNS4zOSA0LjIyQTIuMSAyLjEgMCAwIDEgOSA0YTIuMSAyLjEgMCAwIDEgMy42MS4yMmwuNC43OEg0Ljk5bC4zOS0uNzhaIiBmaWxsPSIjRjU3Qjk4Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDI0IDI4KSI+PHBhdGggb3BhY2l0eT0iLjEyIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGNsaXAtcnVsZT0iZXZlbm9kZCIgZD0iTTExLjcyIDUuM2MuMjEuNzMuMjcgMS4zOC4yIDEuOTVhMjAuMjQgMjAuMjQgMCAwIDEgMi4xMiA0LjQxLjUuNSAwIDEgMCAuOTQtLjMyIDIxLjIzIDIxLjIzIDAgMCAwLTMuNC02LjNjLjA3LjA3LjExLjE2LjE0LjI1Wm0tNy40NCAwYS43NS43NSAwIDAgMSAuMTEtLjI0IDI4Ljc1IDI4Ljc1IDAgMCAwLTIuMDcgMy4yMmMtLjQ4Ljg5LS45IDEuOS0xLjMgMy4wNmEuNS41IDAgMCAwIC45NC4zMiAyMC4yNCAyMC4yNCAwIDAgMSAyLjEyLTQuNCA0Ljc3IDQuNzcgMCAwIDEgLjE5LTEuOTdaIiBmaWxsPSIjMDAwIi8+PHBhdGggZD0iTTUuMiA0Ljc4YS43NS43NSAwIDAgMC0uOTIuNTFjLS4yMS43NS0uMjcgMS40LS4yIDEuOTcuMjMgMS42IDEuNiAyLjQ5IDMuOTIgMi40OSAyLjMzIDAgMy43LS44OSAzLjkyLTIuNS4wNy0uNTcuMDEtMS4yMi0uMi0xLjk2YS43NS43NSAwIDEgMC0xLjQ0LjQyYy41MiAxLjgzLS4wOSAyLjU0LTIuMjggMi41NC0yLjIgMC0yLjgtLjcxLTIuMjgtMi41NGEuNzUuNzUgMCAwIDAtLjUxLS45M1oiIGZpbGw9IiMwMDAiIHN0eWxlPSJtaXgtYmxlbmQtbW9kZTpvdmVybGF5IiBvcGFjaXR5PSIuMzYiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTQgMjYpIj48L2c+PC9nPjwvc3ZnPg==')"></span><div class="tb"><div class="nm">Mara Lin</div><div class="tx">Capture that as a signal and tag the initiative.</div></div></div>
+      <div class="tmeta">Onboarding sync · call ended · 24 min</div>
+    </div>
+    <div class="arw" id="a1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h14M13 6l6 6-6 6"/></svg></div>
+    <div class="step" id="s2">
+      <div class="s-lab">Signal</div>
+      <div class="sig-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h3l2.4-7 3.5 12 2.5-8 1.4 3h5"/></svg></div>
+      <div class="sig-t">Activation drop</div>
+      <div class="sig-k">kind = transcript</div>
+      <div class="sig-tags"><span class="tag" id="t1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 12l3 3 5-6" stroke-linecap="round" stroke-linejoin="round"/></svg>correlated</span><span class="tag" id="t2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 12l3 3 5-6" stroke-linecap="round" stroke-linejoin="round"/></svg>classified</span></div>
+    </div>
+    <div class="arw" id="a2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h14M13 6l6 6-6 6"/></svg></div>
+    <div class="step" id="s3">
+      <div class="s-lab">Initiative IN-42</div>
+      <div class="spine">
+        <div class="ph done"><span class="pd"><svg viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span class="pl">Identify</span></div>
+        <div class="ph" id="phV"><span class="pd"></span><span class="pl">Validate</span></div>
+        <div class="ph"><span class="pd"></span><span class="pl">Decide</span></div>
+        <div class="ph"><span class="pd"></span><span class="pl">Act</span></div>
+        <div class="ph"><span class="pd"></span><span class="pl">Measure</span></div>
+      </div>
+      <div class="built" id="built"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Built · filed to Validate</div>
+    </div>
+  </div>
+  <div class="cap">Captured as spoken, correlated, and filed to the Validate phase</div>
+</div></div></div>
+<script>
+(function(){"use strict";
+var fit=document.getElementById('fit'),stage=document.getElementById('stage');
+var SW=600,SH=600,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-16)/SW,(window.innerHeight-16)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function reset(){$('s1').classList.add('act');$('s2').classList.remove('act');$('s3').classList.remove('act');$('a1').classList.remove('on');$('a2').classList.remove('on');$('t1').classList.remove('on');$('t2').classList.remove('on');$('phV').className='ph';$('built').classList.remove('on');}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){$('s1').classList.remove('act');$('s3').classList.add('act');$('a1').classList.add('on');$('a2').classList.add('on');$('t1').classList.add('on');$('t2').classList.add('on');$('phV').className='ph act';$('built').classList.add('on');return;}
+  (async function loop(){
+    await wait(800);
+    while(true){
+      reset(); await wait(900);
+      // step1 -> step2
+      $('a1').classList.add('on'); await wait(200);
+      $('s1').classList.remove('act');$('s2').classList.add('act');
+      await wait(400); $('t1').classList.add('on'); await wait(320); $('t2').classList.add('on');
+      await wait(600);
+      // step2 -> step3
+      $('a2').classList.add('on'); await wait(200);
+      $('s2').classList.remove('act');$('s3').classList.add('act');
+      await wait(350); $('phV').className='ph act';
+      await wait(300); $('built').classList.add('on');
+      await wait(2000);
+    }
+  })();
+}
+if(document.readyState!=='loading')boot();else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script></body></html>

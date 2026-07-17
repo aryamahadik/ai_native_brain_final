@@ -1,0 +1,254 @@
+<!-- ================================================================= -->
+<!-- TRAWL · /external-scraping · receipt-motif editorial            -->
+<!-- Inner-body markup only. SiteNav + Footer are added by the shell.  -->
+<!-- ================================================================= -->
+
+<!-- ========== 1 · HERO (dark) ========== -->
+<section class="external-scraping-hero external-scraping-dark" id="top">
+  <div class="external-scraping-hero-glow" aria-hidden="true"></div>
+  <div class="external-scraping-hero-vignette" aria-hidden="true"></div>
+  <div class="external-scraping-container external-scraping-hero-inner">
+    <p class="external-scraping-eyebrow external-scraping-eyebrow--light external-scraping-hero-eyebrow">Trawl</p>
+    <h1 class="external-scraping-h1 external-scraping-hero-h1">Send Vernais to get the facts. It brings them home.</h1>
+    <p class="external-scraping-hero-sub">Research the open web in plain language.</p>
+  </div>
+</section>
+
+<!-- ========== 2 · THE OLD WAY · thesis (dark) ========== -->
+<section class="external-scraping-thesis external-scraping-nebula">
+  <div class="external-scraping-container">
+    <div class="external-scraping-thesis-head">
+      <p class="external-scraping-eyebrow external-scraping-eyebrow--light">The old way</p>
+      <h2 class="external-scraping-h2 external-scraping-h2--onDark">Research used to mean tabs, contractors, <span class="external-scraping-muted">and copy-paste.</span></h2>
+      <p class="external-scraping-sub external-scraping-sub--onDark">Market and competitor research lives outside your tools. You open forty tabs. You skim reviews. You hand a brief to a contractor and wait a week. You paste the findings into a doc that nobody connects back to the decision.</p>
+    </div>
+
+    <!-- Visual: chaos wall of tabs + brief  →  one clean chat turn folding into the graph -->
+    <div class="vph vph--wide" data-slot="external-scraping-01" style="--vph-art:url('/assets/art/art-16.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/external-scraping-01.html" loading="lazy" title="Before: a chaotic wall of browser tabs and a sticky-note brief. After: one clean chat turn with a live scrape widget and a sources panel folding into the Company Brain graph."></iframe></div></div>
+
+    <p class="external-scraping-thesis-foot external-scraping-lead external-scraping-lead--onDark">The facts you gathered never touch the data you already have. <span class="external-scraping-muted">Vernais closes that gap</span>: it lands external research in the same brain that reasons over Stripe, Jira, and Zendesk. External facts and internal facts, side by side, in one investigation.</p>
+    <div class="tool-logos" aria-hidden="true"><img class="tool-logo" src="/assets/logos/stripe.svg" alt="Stripe" loading="lazy"><img class="tool-logo" src="/assets/logos/jira.svg" alt="Jira" loading="lazy"><img class="tool-logo" src="/assets/logos/zendesk.svg" alt="Zendesk" loading="lazy"></div>
+  </div>
+</section>
+
+<!-- ========== 3 · WHAT IT IS · the conversation (light) ========== -->
+<section class="external-scraping-convo external-scraping-white external-scraping-pad" id="conversation">
+  <div class="external-scraping-container">
+    <div class="external-scraping-head">
+      <p class="external-scraping-eyebrow"><span class="external-scraping-eyebrow-num">01</span> &middot; What it is</p>
+      <h2 class="external-scraping-h2">A conversation, <span class="external-scraping-muted">not a config screen.</span></h2>
+      <p class="external-scraping-sub">You don&rsquo;t fill out a form. You have a conversation. Ask for what you want; Vernais reverse-prompts for the settings that matter, gathers the URLs, shows you what it found, and waits for your go.</p>
+    </div>
+
+    <!-- One big box: screen + text box on top, divided step strip below -->
+    <div class="external-scraping-convo-frame">
+    <div class="external-scraping-convo-top">
+      <!-- Chat-thread mock: one question per turn -->
+      <div class="vph vph--wide" data-slot="external-scraping-02" style="--vph-art:url('/assets/art/art-17.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/external-scraping-02.html" loading="lazy" title="A chat thread: your request, then tappable pages and depth cards, then a public versus paid confirmation card, then a running status widget."></iframe></div></div>
+
+      <!-- Confirm-first, by design -->
+      <aside class="external-scraping-convo-side">
+        <h3 class="external-scraping-h3">Confirm-first, by design</h3>
+        <p class="external-scraping-body">Vernais never starts a scrape in the same turn it searched. Gathering a source list and starting a scrape are two separate, deliberate steps: the second one is always yours.</p>
+
+        <div class="external-scraping-note">
+          <p>This gate is deterministic, not a suggestion. The system enforces it: a search turn and a start turn are structurally distinct, so a scrape can&rsquo;t kick off before you&rsquo;ve seen the sources and confirmed.</p>
+        </div>
+      </aside>
+    </div>
+
+    <!-- The flow, as a divided step strip below the screen -->
+    <ol class="external-scraping-flow external-scraping-flow--row">
+      <li class="external-scraping-flow-step">
+        <span class="external-scraping-flow-num"><code class="external-scraping-mono">01</code></span>
+        <p class="external-scraping-flow-body"><b>You ask.</b> &ldquo;Scrape reviews of Northwind.&rdquo; That&rsquo;s the whole request.</p>
+      </li>
+      <li class="external-scraping-flow-step">
+        <span class="external-scraping-flow-num"><code class="external-scraping-mono">02</code></span>
+        <p class="external-scraping-flow-body"><b>Vernais asks back.</b> How many pages per source? How deep: light, medium, or thorough? It surfaces the choices as tappable cards, not a settings panel.</p>
+      </li>
+      <li class="external-scraping-flow-step">
+        <span class="external-scraping-flow-num"><code class="external-scraping-mono">03</code></span>
+        <p class="external-scraping-flow-body"><b>Vernais gathers the URLs.</b> It runs quality search across multiple engines and assembles a real source list.</p>
+      </li>
+      <li class="external-scraping-flow-step">
+        <span class="external-scraping-flow-num"><code class="external-scraping-mono">04</code></span>
+        <p class="external-scraping-flow-body"><b>Vernais splits public from paid.</b> Free-to-read sites go in one bucket; paid or API-gated sources it names explicitly, so you decide. By default, Vernais skips the paid ones.</p>
+      </li>
+      <li class="external-scraping-flow-step">
+        <span class="external-scraping-flow-num"><code class="external-scraping-mono">05</code></span>
+        <p class="external-scraping-flow-body"><b>You confirm.</b> Only when you tap go does a single byte get scraped.</p>
+      </li>
+      <li class="external-scraping-flow-step">
+        <span class="external-scraping-flow-num"><code class="external-scraping-mono">06</code></span>
+        <p class="external-scraping-flow-body"><b>It runs, and you watch.</b> A live status widget streams the count.</p>
+      </li>
+    </ol>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 4 · QUALITY FIRST (warm) ========== -->
+<section class="external-scraping-quality external-scraping-warm external-scraping-pad" id="quality">
+  <div class="external-scraping-container">
+    <div class="external-scraping-head">
+      <p class="external-scraping-eyebrow"><span class="external-scraping-eyebrow-num">02</span> &middot; Quality first</p>
+      <h2 class="external-scraping-h2">Real sources, <span class="external-scraping-muted">not word-match junk.</span></h2>
+      <p class="external-scraping-lead">A scrape is only as good as the pages it reads.</p>
+      <p class="external-scraping-sub">Most scrapers grab whatever a single search engine word-matches. Ask for &ldquo;best running shoes&rdquo; and you get Best Buy, a dictionary definition of &ldquo;best,&rdquo; and a listicle of restaurants. Vernais gathers SEO-grade URLs the way a careful researcher would.</p>
+    </div>
+
+    <div class="external-scraping-grid external-scraping-grid--2 external-scraping-quality-grid">
+      <div class="external-scraping-cell">
+        <h3 class="external-scraping-cell-h">Multiple engines, merged</h3>
+        <p class="external-scraping-cell-b">It queries several search engines at once and interleaves the results, so the strongest sources rise regardless of which engine found them.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <h3 class="external-scraping-cell-h">Junk filtered out</h3>
+        <p class="external-scraping-cell-b">Dictionary pages, definition sites, and known-noise domains are dropped before anything is read.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <h3 class="external-scraping-cell-h">Diverse by domain</h3>
+        <p class="external-scraping-cell-b">No single domain can dominate the list, so one official page can&rsquo;t drown out the community and review sources that count.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <h3 class="external-scraping-cell-h">Real sources</h3>
+        <p class="external-scraping-cell-b">Reddit, Trustpilot, G2, official sites, forums, and the outlets people actually cite.</p>
+        <div class="tool-logos" aria-hidden="true"><img class="tool-logo" src="/assets/logos/reddit.svg" alt="Reddit" loading="lazy"><img class="tool-logo" src="/assets/logos/trustpilot.svg" alt="Trustpilot" loading="lazy"><img class="tool-logo" src="/assets/logos/g2.svg" alt="G2" loading="lazy"></div>
+      </div>
+    </div>
+
+    <!-- Gathered-URLs list, grouped by source type -->
+    <div class="vph vph--wide" data-slot="external-scraping-04" style="--vph-art:url('/assets/art/art-19.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/external-scraping-04.html" loading="lazy" title="A gathered URLs list grouped by source type: community, review, official, and press, each row tagged with its domain and a quality signal, with a noise domain dropped."></iframe></div></div>
+  </div>
+</section>
+
+<!-- ========== 5 · LIVE AND CONTROLLABLE (dark) ========== -->
+<section class="external-scraping-live external-scraping-nearblack external-scraping-pad-dark" id="live">
+  <div class="external-scraping-container">
+    <div class="external-scraping-head">
+      <p class="external-scraping-eyebrow external-scraping-eyebrow--light"><span class="external-scraping-eyebrow-num">03</span> &middot; Live status</p>
+      <h2 class="external-scraping-h2 external-scraping-h2--onDark">Live and controllable.</h2>
+      <p class="external-scraping-sub external-scraping-sub--onDark">You&rsquo;re never watching a black box. The moment a scrape starts, a status widget appears in the chat and updates as it works.</p>
+    </div>
+
+    <div class="external-scraping-live-cols">
+      <!-- Running status widget -->
+      <div class="vph vph--square" data-slot="external-scraping-05" style="--vph-art:url('/assets/art/art-20.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/external-scraping-05.html" loading="lazy" title="A running scrape status widget with live item, page, and source counts and a recent activity feed."></iframe></div></div>
+
+      <!-- Controls / guarantees -->
+      <div class="external-scraping-live-side">
+        <ul class="external-scraping-list external-scraping-list--onDark">
+          <li><b>Running or done.</b> The widget shows the current state at a glance.</li>
+          <li><b>Items, pages, sources.</b> Live counts as the crawl progresses.</li>
+          <li><b>Recent activity.</b> The latest pages read, streaming in.</li>
+          <li><b>Stop any time.</b> Say &ldquo;stop&rdquo; and it stops. A stop is a stop, never mistaken for a new search.</li>
+        </ul>
+        <div class="external-scraping-note external-scraping-note--dark">
+          <p>A scrape is thorough, not instant. Many sources across many pages take real minutes. An early status showing a handful of items is progress, not a stall.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 6 · IT JOINS YOUR BRAIN (light) ========== -->
+<section class="external-scraping-brain external-scraping-white external-scraping-pad" id="brain">
+  <div class="external-scraping-container">
+    <div class="external-scraping-head">
+      <p class="external-scraping-eyebrow"><span class="external-scraping-eyebrow-num">04</span> &middot; The Company Brain</p>
+      <h2 class="external-scraping-h2">It joins your brain.</h2>
+      <p class="external-scraping-sub">This is the part standalone scrapers can&rsquo;t do. Scraped results don&rsquo;t sit in a separate export. They become searchable evidence inside Vernais, right next to your connected data.</p>
+    </div>
+
+    <!-- Source → Becomes → Lands in -->
+    <div class="vph-split"><div class="vph-split-text">
+        <ul class="external-scraping-list">
+          <li><b>Answers on what you found.</b> &ldquo;From the scraped reviews, what are people complaining about?&rdquo; Vernais answers over the corpus you just gathered.</li>
+          <li><b>One reasoning surface.</b> External facts and your own Stripe, Amplitude, and Zendesk data are reasoned over together: the same chat, the same lane discipline.<div class="tool-logos" aria-hidden="true"><img class="tool-logo" src="/assets/logos/stripe.svg" alt="Stripe" loading="lazy"><img class="tool-logo" src="/assets/logos/amplitude.svg" alt="Amplitude" loading="lazy"><img class="tool-logo" src="/assets/logos/zendesk.svg" alt="Zendesk" loading="lazy"></div></li>
+          <li><b>Clear separation.</b> The AI always knows which facts came from the open web and which came from your connected tools. External is external. Internal is internal. It never blurs the two.</li>
+        </ul>
+        </div><div class="vph vph--square" data-slot="external-scraping-07" style="--vph-art:url('/assets/art/art-22.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/external-scraping-07.html" loading="lazy" title="An answer card citing external scraped reviews and internal Zendesk/Stripe data side by side, external EXT-tagged blue, internal INT-tagged grey."></iframe></div></div></div>
+  </div>
+</section>
+
+<!-- ========== 7 · YOUR RESEARCH ANALYST (warm) ========== -->
+<section class="external-scraping-analyst external-scraping-warm external-scraping-pad" id="analyst">
+  <div class="external-scraping-container">
+    <div class="external-scraping-head">
+      <p class="external-scraping-eyebrow"><span class="external-scraping-eyebrow-num">05</span> &middot; On demand</p>
+      <h2 class="external-scraping-h2">Your research analyst, <span class="external-scraping-muted">on demand.</span></h2>
+      <p class="external-scraping-sub">Think of it as a researcher who never gets tired of tabs.</p>
+    </div>
+
+    <div class="external-scraping-grid external-scraping-grid--4 external-scraping-analyst-grid">
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">01</code></span>
+        <h3 class="external-scraping-cell-h">You brief it in a sentence</h3>
+        <p class="external-scraping-cell-b">No query syntax, no scraper config.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">02</code></span>
+        <h3 class="external-scraping-cell-h">It proposes the plan</h3>
+        <p class="external-scraping-cell-b">Sources, depth, public vs paid, surfaced for your approval.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">03</code></span>
+        <h3 class="external-scraping-cell-h">It does the reading</h3>
+        <p class="external-scraping-cell-b">Dozens of pages across dozens of domains, so you don&rsquo;t.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">04</code></span>
+        <h3 class="external-scraping-cell-h">It reports back where you work</h3>
+        <p class="external-scraping-cell-b">Findings land in chat, ready to question, and ready to become a Signal, a Hypothesis, or an Initiative.</p>
+      </div>
+    </div>
+
+    <p class="external-scraping-pullquote">The web stops being a place you visit. <span class="external-scraping-muted">It becomes a place Vernais brings to you.</span></p>
+  </div>
+</section>
+
+<!-- ========== 8 · HOW THE PIECES FIT (light) ========== -->
+<section class="external-scraping-pieces external-scraping-white external-scraping-pad" id="pieces">
+  <div class="external-scraping-container">
+    <div class="external-scraping-head">
+      <p class="external-scraping-eyebrow">The whole picture</p>
+      <h2 class="external-scraping-h2">How the pieces fit.</h2>
+      <p class="external-scraping-sub">The Trawl lane sits beside Data Lookup, Deep Investigation, and Web Search: one surface, the right tool per question.</p>
+    </div>
+
+    <div class="external-scraping-grid external-scraping-grid--3 external-scraping-pieces-grid">
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">01</code></span>
+        <h3 class="external-scraping-cell-h">Conversational, confirm-first</h3>
+        <p class="external-scraping-cell-b">You ask, Vernais reverse-prompts, you approve, then it runs.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">02</code></span>
+        <h3 class="external-scraping-cell-h">Quality URL gathering</h3>
+        <p class="external-scraping-cell-b">Multi-engine, junk-filtered, domain-diverse, SEO-grade sources.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">03</code></span>
+        <h3 class="external-scraping-cell-h">Live status widgets</h3>
+        <p class="external-scraping-cell-b">Running / items / pages / sources, stoppable any time.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">04</code></span>
+        <h3 class="external-scraping-cell-h">Joined to the Company Brain</h3>
+        <p class="external-scraping-cell-b">A searchable corpus you can question next to your own data, external clearly marked.</p>
+      </div>
+      <div class="external-scraping-cell">
+        <span class="external-scraping-cell-num"><code class="external-scraping-mono">05</code></span>
+        <h3 class="external-scraping-cell-h">Part of the same chat</h3>
+        <p class="external-scraping-cell-b">One surface for every question, the right lane picked per question.</p>
+      </div>
+      <div class="external-scraping-cell external-scraping-cell--accent">
+        <span class="external-scraping-cell-num external-scraping-cell-num--accent" aria-hidden="true">&#10003;</span>
+        <h3 class="external-scraping-cell-h">The web, brought to you</h3>
+        <p class="external-scraping-cell-b">Ask for the research; the open web lands where you already work.</p>
+      </div>
+    </div>
+  </div>
+</section>
+

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Workflow · The through-line</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--halo:rgba(91,155,213,.18);--line:#e6e4df;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8}
+#fit{transform-origin:center center}
+/* Stage is a transparent frame: the card's blue art photo shows through it as an
+   even ring. The white .thru panel is the box the content sits on, floating inside
+   that ring with a small, equal gap on every side. Sharp corners throughout. */
+.stage{width:640px;height:640px;position:relative;overflow:hidden;border-radius:0;background:transparent;display:flex;padding:24px;opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.thru{flex:1;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 36px;background:#fff;border-radius:0;box-shadow:0 24px 50px -26px rgba(22,46,70,.46),0 5px 14px -8px rgba(22,46,70,.20)}
+.thru-eb{font-size:11px;font-weight:500;letter-spacing:.2em;color:#b0ada4;text-transform:uppercase}
+.thru-title{font-size:20px;font-weight:500;color:var(--ink);letter-spacing:-.015em;margin-top:13px;margin-bottom:74px}
+.spinewrap{position:relative;width:500px;height:118px}
+.pill{position:absolute;left:0;top:2px;font-size:11px;font-weight:500;letter-spacing:.02em;color:var(--acc-deep);background:#eaf2fb;border:1px solid #cfe0fb;border-radius:4px;padding:3px 8px}
+.thread-base{position:absolute;left:52px;right:22px;top:11px;height:2px;background:var(--line);border-radius:2px}
+.thread-fill{position:absolute;left:52px;top:11px;height:2px;width:0;background:var(--acc);border-radius:2px;box-shadow:0 0 8px rgba(91,155,213,.45);transition:width 1.62s linear}
+.thread-fill.go{width:426px}
+.node{position:absolute;top:5px;transform:translateX(-50%);width:104px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.dot{width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #d6d3cb;position:relative;z-index:2;transition:border-color .35s ease,background .35s ease,box-shadow .4s ease,transform .35s cubic-bezier(.34,1.56,.64,1)}
+.node.lit .dot{border-color:var(--acc);background:var(--acc);box-shadow:0 0 0 5px var(--halo),0 0 15px rgba(91,155,213,.55);transform:scale(1.06)}
+.nl{opacity:0;transform:translateY(5px);transition:opacity .42s ease,transform .42s cubic-bezier(.22,1,.36,1);margin-top:15px}
+.node.lit .nl{opacity:1;transform:none}
+.nph{font-size:12.5px;font-weight:500;color:var(--ink);letter-spacing:-.005em}
+.nq{font-size:11px;color:var(--acc-deep);margin-top:3px}
+.nv{font-size:10px;color:var(--mut);margin-top:6px;letter-spacing:.01em}
+.thru-cap{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);margin-top:66px;letter-spacing:.01em;opacity:0;transition:opacity .5s ease}
+.thru-cap.on{opacity:1}
+.thru-cap .cdot{width:6px;height:6px;border-radius:50%;background:#5aa06a}
+.thru-outcome{margin-top:16px;display:inline-flex;align-items:center;gap:9px;font-size:12px;color:var(--mut);background:#fff;border:1px solid var(--line);border-radius:20px;padding:7px 15px;box-shadow:0 10px 26px -20px rgba(40,34,26,.3);opacity:0;transform:translateY(5px);transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1)}
+.thru-outcome.on{opacity:1;transform:none}
+.thru-outcome b{color:var(--acc-deep);font-weight:560;letter-spacing:.01em}
+.thru-outcome .oarrow{color:var(--faint)}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="thru">
+      <div class="thru-eb">The through-line</div>
+      <div class="thru-title">Fix mobile onboarding crash, end to end</div>
+      <div class="spinewrap">
+        <div class="pill">IN-42</div>
+        <div class="thread-base"></div>
+        <div class="thread-fill" id="threadFill"></div>
+        <div class="node" style="left:70px"><div class="dot"></div><div class="nl"><div class="nph">Identify</div><div class="nq">What?</div><div class="nv">12 signals</div></div></div>
+        <div class="node" style="left:170px"><div class="dot"></div><div class="nl"><div class="nph">Validate</div><div class="nq">True?</div><div class="nv">3 hypotheses</div></div></div>
+        <div class="node" style="left:270px"><div class="dot"></div><div class="nl"><div class="nph">Decide</div><div class="nq">Which?</div><div class="nv">2 solutions</div></div></div>
+        <div class="node" style="left:370px"><div class="dot"></div><div class="nl"><div class="nph">Act</div><div class="nq">Ship?</div><div class="nv">3 tasks</div></div></div>
+        <div class="node" style="left:470px"><div class="dot"></div><div class="nl"><div class="nph">Measure</div><div class="nq">Better?</div><div class="nv">+26%</div></div></div>
+      </div>
+      <div class="thru-cap" id="cap"><span class="cdot"></span>One thread, from the first signal to the measured outcome.</div>
+      <div class="thru-outcome" id="outcome">Invite apply success rate<span class="oarrow">·</span><b>42% &rarr; 68%</b></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=640, SH=640, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+var threadFill=document.getElementById('threadFill');
+var cap=document.getElementById('cap');
+var outcome=document.getElementById('outcome');
+var nodes=[].slice.call(document.querySelectorAll('.node'));
+function reset(){ threadFill.classList.remove('go'); nodes.forEach(function(n){n.classList.remove('lit');}); cap.classList.remove('on'); outcome.classList.remove('on'); }
+async function runOnce(){
+  reset();
+  await wait(650);
+  threadFill.classList.add('go');       // thread draws L->R over ~1.62s
+  await wait(120); nodes[0].classList.add('lit');
+  await wait(376); nodes[1].classList.add('lit');
+  await wait(376); nodes[2].classList.add('lit');
+  await wait(376); nodes[3].classList.add('lit');
+  await wait(376); nodes[4].classList.add('lit');
+  await wait(260); cap.classList.add('on');
+  await wait(220); outcome.classList.add('on');
+  await wait(1150);                      // hold fully lit
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ threadFill.classList.add('go'); nodes.forEach(function(n){n.classList.add('lit');}); cap.classList.add('on'); outcome.classList.add('on'); return; }
+  (async function loop(){ await wait(450); while(true){ await runOnce(); await wait(450); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

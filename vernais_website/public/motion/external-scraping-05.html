@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Web scrape — live status</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--mono:ui-monospace,"SF Mono",Menlo,monospace;--ink:#26241f;--mut:#8b887f}
+#fit{transform-origin:center center}
+.stage{width:680px;height:680px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.glow{position:absolute;left:50%;top:46%;width:560px;height:440px;transform:translate(-50%,-50%);background:radial-gradient(56% 56% at 50% 40%,rgba(91,155,213,.08),transparent 72%);filter:blur(10px)}
+
+/* the WEB SCRAPE status panel (reused from the real product panel) */
+.panel{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(1.08);width:392px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 30px 70px -30px rgba(40,34,26,.32);padding:17px 18px 18px;display:flex;flex-direction:column}
+.wsp-head{display:flex;align-items:center;gap:9px}
+.wsp-run{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:500;color:#33302a}
+.wsp-spin{width:13px;height:13px;border-radius:50%;border:2px solid #dfe7f0;border-top-color:var(--acc);animation:wspin .8s linear infinite}
+@keyframes wspin{to{transform:rotate(360deg)}}
+.wsp-eb{font-size:9.5px;font-weight:500;letter-spacing:.09em;color:#a3a099}
+.wsp-stop{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#8f8c85;font-weight:520;border:1px solid var(--line);border-radius:7px;padding:4px 11px}
+.wsp-stop svg{width:11px;height:11px}
+.wsp-sub{font-size:12.5px;color:#8b887f;font-style:italic;margin:9px 0 13px}
+.wsp-stats{display:flex;gap:8px}
+.wsp-stat{flex:1;border:1px solid var(--line);border-radius:7px;padding:11px 12px;background:#fdfcfa}
+.wsp-stat b{font-size:22px;font-weight:500;color:#26241f;font-variant-numeric:tabular-nums;display:block;line-height:1;letter-spacing:-.01em}
+.wsp-stat.acc b{color:#3f7fb8}
+.wsp-stat small{font-size:8.5px;font-weight:500;letter-spacing:.08em;color:#a8a59d;text-transform:uppercase;margin-top:8px;display:block}
+.wsp-sech{display:flex;align-items:center;font-size:9px;font-weight:500;letter-spacing:.09em;color:#a3a099;text-transform:uppercase;margin:18px 0 9px}
+.wsp-stream{margin-left:auto;color:#5a9a6a;display:inline-flex;align-items:center;gap:5px}
+.wsp-stream::before{content:"";width:6px;height:6px;border-radius:50%;background:#5a9a6a;box-shadow:0 0 6px rgba(90,154,106,.6)}
+.wsp-count{margin-left:auto;font-size:10px;color:#8b887f;background:#f0efec;padding:1px 8px;border-radius:8px}
+.wsp-feed{display:flex;flex-direction:column;gap:3px;min-height:150px;-webkit-mask-image:linear-gradient(180deg,#000 82%,transparent);mask-image:linear-gradient(180deg,#000 82%,transparent)}
+.wsf-line{display:flex;align-items:center;gap:10px;height:31px;padding:0 2px}
+.wsf-line.enter{animation:rowin .5s cubic-bezier(.22,1,.36,1)}
+@keyframes rowin{0%{opacity:0;transform:translateY(-12px)}100%{opacity:1;transform:none}}
+.wsf-line.leave{animation:rowout .45s ease forwards}
+@keyframes rowout{to{opacity:0;transform:translateY(9px);height:0}}
+.wsf-ck{width:18px;height:18px;flex:0 0 18px;border-radius:50%;background:#e6f2ea;display:grid;place-items:center}
+.wsf-ck svg{width:11px;height:11px;stroke:#4c9a6a}
+.wsf-x{flex:1;min-width:0;font-family:var(--mono);font-size:12px;color:#57544e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wsf-x .dom{color:#2a271f}
+.wsf-t{font-family:var(--mono);font-size:10.5px;color:#a8a59d;flex:0 0 auto}
+.wsp-data{display:flex;flex-direction:column;gap:10px}
+.wsd-item{opacity:0;transform:translateY(4px);transition:opacity .35s,transform .35s}
+.wsd-item.show{opacity:1;transform:none}
+.wsd-t{display:flex;align-items:baseline;gap:6px}
+.wsd-name{font-size:12.5px;font-weight:580;color:#2a271f}
+.wsd-src{margin-left:auto;font-size:10px;color:#a8a59d;font-family:var(--mono)}
+.wsd-x{font-size:11.5px;color:#8b887f;line-height:1.45;margin-top:3px}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="glow"></div>
+    <div class="panel">
+      <div class="wsp-head">
+        <span class="wsp-run"><span class="wsp-spin"></span>Running</span>
+        <span class="wsp-eb">WEB SCRAPE</span>
+        <span class="wsp-stop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</span>
+      </div>
+      <div class="wsp-sub">Trawl &middot; &ldquo;Northwind&rdquo;</div>
+      <div class="wsp-stats">
+        <div class="wsp-stat acc"><b id="wsItems">0</b><small>Items</small></div>
+        <div class="wsp-stat"><b id="wsPages">0</b><small>Pages</small></div>
+        <div class="wsp-stat"><b id="wsSources">0</b><small>Sources</small></div>
+      </div>
+      <div class="wsp-sech">Recent activity<span class="wsp-stream">streaming</span></div>
+      <div class="wsp-feed" id="wsFeed"></div>
+      <div class="wsp-sech">Scraped data<span class="wsp-count" id="wsDataN">0</span></div>
+      <div class="wsp-data" id="wsData"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=680, SH=680, ZOOM=0.9;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+
+const $=id=>document.getElementById(id);
+const wsFeed=$('wsFeed'), wsData=$('wsData'), wsItems=$('wsItems'), wsPages=$('wsPages'), wsSources=$('wsSources'), wsDataN=$('wsDataN');
+const CK='<svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
+const URLS=[
+ ['reddit.com','/r/SaaS/onboarding_friction'],['trustpilot.com','/review/northwind.com'],
+ ['g2.com','/products/northwind/reviews'],['northwind.com','/faq'],
+ ['reddit.com','/r/sysadmin/work_mgmt_recs'],['trustpilot.com','/reviews/work-management'],
+ ['g2.com','/categories/work-management'],['northwind.com','/help'],
+ ['sitejabber.com','/reviews/northwind.com'],['reddit.com','/r/sysadmin/northwind_rollout']
+];
+const DATA=[
+ ['Northwind reviews','trustpilot.com','Rated 4.1 / 5 across 2,318 reviews. Fast setup and integrations praised; a few mobile app complaints.'],
+ ['r/sysadmin thread','reddit.com','Users compare Northwind to competitors: quick rollout, mixed notes on mobile stability.']
+];
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function pad(n){return n<10?'0'+n:''+n;}
+let clockS=1;
+function stamp(){clockS=(clockS+2+((clockS*7)%3))%60; return '18:53:'+pad(clockS);}
+function tick(el,to,dur){const from=parseInt(el.textContent)||0,t0=performance.now();(function s(now){const k=Math.min((now-t0)/dur,1),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;el.textContent=Math.round(from+(to-from)*e);if(k<1)requestAnimationFrame(s);})(t0);}
+
+let uidx=0;
+function rowEl(anim){
+  const [dom,path]=URLS[uidx%URLS.length]; uidx++;
+  const el=document.createElement('div'); el.className='wsf-line'+(anim?' enter':'');
+  el.innerHTML='<span class="wsf-ck">'+CK+'</span><span class="wsf-x"><span class="dom">'+dom+'</span>'+path+'</span><span class="wsf-t">'+stamp()+'</span>';
+  return el;
+}
+function seedFeed(){ for(let i=0;i<4;i++){ const el=rowEl(false); wsFeed.insertBefore(el, wsFeed.firstChild); } }
+function addData(i){
+  const d=DATA[i]; const di=document.createElement('div'); di.className='wsd-item';
+  di.innerHTML='<div class="wsd-t"><span class="wsd-name">'+d[0]+'</span><span class="wsd-src">'+d[1]+'</span></div><div class="wsd-x">'+d[2]+'</div>';
+  wsData.appendChild(di); requestAnimationFrame(()=>di.classList.add('show')); wsDataN.textContent=(i+1);
+}
+
+let items=0,pages=0,sources=0,beat=0;
+async function step(){
+  const el=rowEl(true); wsFeed.insertBefore(el, wsFeed.firstChild);
+  const rows=wsFeed.querySelectorAll('.wsf-line');
+  if(rows.length>6){ const last=rows[rows.length-1]; last.classList.add('leave'); setTimeout(()=>last.remove(),440); }
+  beat++;
+  items=Math.min(214, items+(18+Math.floor(Math.random()*8))); wsItems.textContent=items;
+  pages=Math.min(61, pages+6); wsPages.textContent=pages;
+  if(sources<9){ sources++; wsSources.textContent=sources; }
+  if(beat===2) addData(0); if(beat===5) addData(1);
+}
+function reset(){
+  items=0;pages=0;sources=0;beat=0;uidx=0;clockS=1;
+  wsItems.textContent='0';wsPages.textContent='0';wsSources.textContent='0';wsDataN.textContent='0';
+  wsFeed.innerHTML='';wsData.innerHTML='';
+  seedFeed();
+}
+
+function boot(){
+  reset();
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  (async function loop(){
+    await wait(1200);
+    while(true){
+      for(let i=0;i<9;i++){ await step(); await wait(1600); }
+      // settle toward the target totals, hold, then reset the stream
+      wsItems.textContent='214'; wsPages.textContent='61'; wsSources.textContent='9';
+      await wait(4000);
+      reset();
+      await wait(800);
+    }
+  })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

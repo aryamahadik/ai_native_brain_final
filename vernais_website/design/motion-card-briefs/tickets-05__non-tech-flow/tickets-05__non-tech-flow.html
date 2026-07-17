@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tickets — Non-tech flow</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:600px;height:600px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.card{width:540px;height:540px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 34px 80px -40px rgba(40,34,26,.36);padding:26px 28px;display:flex;flex-direction:column}
+.hd{display:flex;align-items:center;gap:10px;margin-bottom:3px}
+.tag{font-size:10px;font-weight:500;letter-spacing:.06em;color:#8b887f;background:#f2f1ee;border:1px solid var(--line);border-radius:4px;padding:3px 9px;text-transform:uppercase}
+.hd .ht{font-size:12px;color:#a5a29a}
+.title{font-size:22px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin:10px 0 4px}
+.sub{font-size:12.5px;color:var(--mut);margin-bottom:26px}
+/* horizontal ladder */
+.ladder{display:flex;align-items:center;justify-content:center;gap:0;margin-bottom:8px}
+.stg{display:flex;flex-direction:column;align-items:center;gap:9px;flex:0 0 auto;opacity:0;transform:translateY(8px);animation:sin .5s cubic-bezier(.22,1,.36,1) forwards}
+.stg:nth-child(1){animation-delay:.05s}.stg:nth-child(3){animation-delay:.18s}.stg:nth-child(5){animation-delay:.31s}
+@keyframes sin{to{opacity:1;transform:none}}
+.pill{display:flex;align-items:center;gap:8px;background:#faf9f6;border:1px solid #eae8e3;border-radius:5px;padding:13px 18px;min-width:128px;justify-content:center}
+.pill .pi{width:16px;height:16px;display:grid;place-items:center;color:#8b887f}
+.pill .pi svg{width:16px;height:16px}
+.pill .pl{font-family:var(--mono);font-size:13.5px;font-weight:560;color:#4a473f}
+.pill.done .pi{color:var(--green)}
+.pill.active{background:#eaf2fb;border-color:#cfe0f1;box-shadow:0 8px 20px -10px rgba(63,127,184,.4)}
+.pill.active .pi{color:var(--acc-deep)}.pill.active .pl{color:var(--acc-deep)}
+.sn{font-family:var(--mono);font-size:9.5px;letter-spacing:.05em;color:#b3b0a8;text-transform:uppercase}
+.stg.active .sn{color:var(--acc)}
+.arw{flex:0 0 34px;display:flex;align-items:center;justify-content:center;color:#c6c3ba;margin-bottom:24px;opacity:0;animation:ain .3s forwards}
+.arw:nth-of-type(2){animation-delay:.14s}.arw:nth-of-type(4){animation-delay:.27s}
+@keyframes ain{to{opacity:1}}
+.arw svg{width:22px;height:22px}
+/* current-stage detail */
+.cur{flex:1;border:1px solid var(--line);border-radius:5px;background:#fdfcfb;padding:16px 17px;margin-top:20px;display:flex;flex-direction:column}
+.cur-h{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:500;letter-spacing:.08em;color:var(--acc-deep);text-transform:uppercase}
+.cur-h .sp{width:14px;height:14px;border-radius:50%;border:2px solid #dfe7f0;border-top-color:var(--acc);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.cur-id{margin-left:auto;font-family:var(--mono);font-size:11px;color:#a8a59d}
+.cur-t{font-size:15px;font-weight:500;color:var(--ink);line-height:1.4;margin:12px 0 14px}
+.cur-meta{display:flex;align-items:center;gap:9px;margin-top:auto}
+.mchip{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#57544e;background:#f4f3f0;border:1px solid var(--line);border-radius:4px;padding:4px 10px}
+.mchip .pd{width:7px;height:7px;border-radius:2px;background:#c98a2f}
+.mchip .av{width:18px;height:18px;border-radius:50%;overflow:hidden;background:#d9d6ce center/cover;flex:0 0 18px}
+.mchip.hrs{font-family:var(--mono);margin-left:auto;color:#8b887f}
+.cap{font-size:12px;color:var(--faint);text-align:center;margin-top:16px}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="card">
+      <div class="hd"><span class="tag">non-tech</span><span class="ht">Content, ops, comms · flow</span></div>
+      <div class="title">Content workflow</div>
+      <div class="sub">A lighter path: no branch, no gate, no engineering stages.</div>
+      <div class="ladder">
+        <div class="stg"><div class="pill done"><span class="pi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span class="pl">Draft</span></div><span class="sn">done</span></div>
+        <div class="arw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h14M13 6l6 6-6 6"/></svg></div>
+        <div class="stg active"><div class="pill active"><span class="pi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg></span><span class="pl">In progress</span></div><span class="sn">active</span></div>
+        <div class="arw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h14M13 6l6 6-6 6"/></svg></div>
+        <div class="stg"><div class="pill"><span class="pi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10 14M21 3l-6.5 18-3.5-7.5L3.5 10z"/></svg></span><span class="pl">Ship</span></div><span class="sn">next</span></div>
+      </div>
+      <div class="cur">
+        <div class="cur-h"><span class="sp"></span>In progress<span class="cur-id">IN-14-T2 · non-tech</span></div>
+        <div class="cur-t">Release the instrumented build to production for a one-week logging window.</div>
+        <div class="cur-meta"><span class="mchip"><span class="pd"></span>P2</span><span class="mchip"><span class="av" style="background-image:url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSIgc2hhcGUtcmVuZGVyaW5nPSJhdXRvIj48bWV0YWRhdGEgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIiB4bWxuczp4c2k9Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvWE1MU2NoZW1hLWluc3RhbmNlIiB4bWxuczpkYz0iaHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8iIHhtbG5zOmRjdGVybXM9Imh0dHA6Ly9wdXJsLm9yZy9kYy90ZXJtcy8iPjxyZGY6UkRGPjxyZGY6RGVzY3JpcHRpb24+PGRjOnRpdGxlPlBlcnNvbmFzIGJ5IERyYWZ0Yml0PC9kYzp0aXRsZT48ZGM6Y3JlYXRvcj5EcmFmdGJpdCAtIGRyYWZ0Yml0LmNvbTwvZGM6Y3JlYXRvcj48ZGM6c291cmNlIHhzaTp0eXBlPSJkY3Rlcm1zOlVSSSI+aHR0cHM6Ly9wZXJzb25hcy5kcmFmdGJpdC5jb20vPC9kYzpzb3VyY2U+PGRjdGVybXM6bGljZW5zZSB4c2k6dHlwZT0iZGN0ZXJtczpVUkkiPmh0dHBzOi8vY3JlYXRpdmVjb21tb25zLm9yZy9saWNlbnNlcy9ieS80LjAvPC9kY3Rlcm1zOmxpY2Vuc2U+PGRjOnJpZ2h0cz5SZW1peCBvZiDigJ5QZXJzb25hcyBieSBEcmFmdGJpdOKAnSAoaHR0cHM6Ly9wZXJzb25hcy5kcmFmdGJpdC5jb20vKSBieSDigJ5EcmFmdGJpdCAtIGRyYWZ0Yml0LmNvbeKAnSwgbGljZW5zZWQgdW5kZXIg4oCeQ0MgQlkgNC4w4oCdIChodHRwczovL2NyZWF0aXZlY29tbW9ucy5vcmcvbGljZW5zZXMvYnkvNC4wLyk8L2RjOnJpZ2h0cz48L3JkZjpEZXNjcmlwdGlvbj48L3JkZjpSREY+PC9tZXRhZGF0YT48bWFzayBpZD0idmlld2JveE1hc2siPjxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjAiIHJ5PSIwIiB4PSIwIiB5PSIwIiBmaWxsPSIjZmZmIiAvPjwvbWFzaz48ZyBtYXNrPSJ1cmwoI3ZpZXdib3hNYXNrKSI+PHJlY3QgZmlsbD0iI2QxZDRmOSIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiB4PSIwIiB5PSIwIiAvPjxwYXRoIGQ9Ik0zNyA0Ni4wOFY1MmE1IDUgMCAwIDEtMTAgMHYtNS45MkExNC4wNCAxNC4wNCAwIDAgMSAxOC41OCAzN2gtLjA4YTQuNSA0LjUgMCAwIDEtLjUtOC45N1YyN2ExNCAxNCAwIDEgMSAyOCAwdjEuMDNhNC41IDQuNSAwIDAgMS0uNTggOC45N0ExNC4wNCAxNC4wNCAwIDAgMSAzNyA0Ni4wOFoiIGZpbGw9IiNiMTZhNWIiLz48bWFzayBpZD0icGVyc29uYXMtYSIgc3R5bGU9Im1hc2stdHlwZTpsdW1pbmFuY2UiIG1hc2tVbml0cz0idXNlclNwYWNlT25Vc2UiIHg9IjE0IiB5PSIxMyIgd2lkdGg9IjM2IiBoZWlnaHQ9IjQ0Ij48cGF0aCBkPSJNMzcgNDYuMDhWNTJhNSA1IDAgMCAxLTEwIDB2LTUuOTJBMTQuMDQgMTQuMDQgMCAwIDEgMTguNTggMzdoLS4wOGE0LjUgNC41IDAgMCAxLS41LTguOTdWMjdhMTQgMTQgMCAxIDEgMjggMHYxLjAzYTQuNSA0LjUgMCAwIDEtLjU4IDguOTdBMTQuMDQgMTQuMDQgMCAwIDEgMzcgNDYuMDhaIiBmaWxsPSIjZmZmIi8+PC9tYXNrPjxnIG1hc2s9InVybCgjcGVyc29uYXMtYSkiPjxwYXRoIGQ9Ik0zMiAxM2ExNCAxNCAwIDAgMSAxNCAxNHY2YTE0IDE0IDAgMSAxLTI4IDB2LTZhMTQgMTQgMCAwIDEgMTQtMTRaIiBmaWxsPSIjZmZmIiBzdHlsZT0ibWl4LWJsZW5kLW1vZGU6b3ZlcmxheSIgb3BhY2l0eT0iLjM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIwIDI0KSI+PHBhdGggZD0iTTQgNC41YTEuNSAxLjUgMCAxIDAgMyAwIDEuNSAxLjUgMCAwIDAtMyAwWk0yMS4yNCAzLjlhLjc1Ljc1IDAgMCAwLS44My0uNjRsLTQgLjVhLjc1Ljc1IDAgMCAwIC4xOCAxLjQ4bDQtLjVjLjQxLS4wNS43LS40Mi42NS0uODNaIiBmaWxsPSIjMUIwNjQwIi8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIgMikiPjxwYXRoIGQ9Ik0zOSAxMS44NEE1IDUgMCAwIDEgNDQuMDQgN2E0Ljk5IDQuOTkgMCAwIDEgNS4wMyA1LjE4Yy4wMiAzLjIuNyA3LjA4IDEuOTMgOS44MmEyMC41NiAyMC41NiAwIDAgMS02LjIyLTIuOUExNi42NyAxNi42NyAwIDAgMSA0NiAyNS4zOHYxLjM4YTQuNDcgNC40NyAwIDAgMC0yLS43M1YyNmMtMS44LTItMy4xMy00LjUtMy45Ny03LjQ3LTEuODcgMi4yOC00LjU1IDMuNi04LjAzIDMuOTctNS44My42MS0xMC44Mi0uMzMtMTQuOTUtMi44MkExMy45NiAxMy45NiAwIDAgMCAxNiAyNXYxLjAzYy0uNzMuMDgtMS40Mi4zNC0yIC43M3YtMS4zOGMwLTIuMjIuNDMtNC4zNSAxLjIyLTYuMjhBMjAuNTYgMjAuNTYgMCAwIDEgOSAyMmEyNi41NyAyNi41NyAwIDAgMCAxLjkyLTEwLjA2QTQuOTkgNC45OSAwIDAgMSAxNS45NiA3IDUgNSAwIDAgMSAyMSAxMS44NGExNS42NyAxNS42NyAwIDAgMSAxOCAwWiIgZmlsbD0iI2UxNWM2NiIvPjxwYXRoIGQ9Ik0zOS4wMSAxMS41OGM0LjIgMi45NiA3IDguMTkgNyAxNC4xM3YxLjA1YTQuNDcgNC40NyAwIDAgMC0yLS43M1YyNmMtMS44Mi0yLTMuMTQtNC41LTMuOTgtNy40Ny0xLjg3IDIuMjgtNC41NSAzLjYtOC4wMyAzLjk3LTUuODMuNjEtMTAuODItLjMzLTE0Ljk1LTIuODJBMTMuOTYgMTMuOTYgMCAwIDAgMTYgMjV2MS4wM2MtLjczLjA4LTEuNDIuMzQtMiAuNzNWMjUuN2MwLTUuOTQgMi43OS0xMS4xNyA2Ljk5LTE0LjEzdi4yNmExNS42NyAxNS42NyAwIDAgMSAxOCAwbC4wMS0uMjZaIiBmaWxsPSIjZmZmIiBzdHlsZT0ibWl4LWJsZW5kLW1vZGU6b3ZlcmxheSIgb3BhY2l0eT0iLjI2Ii8+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0yMSA5YTUgNSAwIDAgMC00LjM5IDcuNCAxNi4xNCAxNi4xNCAwIDAgMSA3LjU1LTYuMjdBNC45OCA0Ljk4IDAgMCAwIDIxIDlabTIzIDVhNSA1IDAgMCAwLTguMTYtMy44NyAxNi4xNCAxNi4xNCAwIDAgMSA3LjU1IDYuMjdjLjM5LS43LjYtMS41My42LTIuNFoiIGZpbGw9IiNGNTVEODEiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTEgNDQpIj48cGF0aCBkPSJNMzIgMjBIMTB2LThhMTEgMTEgMCAwIDEgNi05LjhWNGE1IDUgMCAwIDAgMTAgMFYyLjJhMTEgMTEgMCAwIDEgNiA5Ljh2OFoiIGZpbGw9IiM3NTU1Y2EiLz48bWFzayBpZD0iYm9keVNtYWxsLWEiIHN0eWxlPSJtYXNrLXR5cGU6bHVtaW5hbmNlIiBtYXNrVW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4PSIxMCIgeT0iMiIgd2lkdGg9IjIyIiBoZWlnaHQ9IjE4Ij48cGF0aCBkPSJNMzIgMjBIMTB2LThhMTEgMTEgMCAwIDEgNi05LjhWNGE1IDUgMCAwIDAgMTAgMFYyLjJhMTEgMTEgMCAwIDEgNiA5Ljh2OFoiIGZpbGw9IiNmZmYiLz48L21hc2s+PGcgbWFzaz0idXJsKCNib2R5U21hbGwtYSkiPjxwYXRoIG9wYWNpdHk9Ii4xNCIgZD0iTTIwLjYyIDguMjUgMjIgOGwxLjIuNUwxMCAxNWwxMC42Mi02Ljc1WiIgZmlsbD0iIzAwMCIvPjxwYXRoIGQ9Ik0yMSAxaDExdjQ3SDEwVjE1bDEzLjM0LTYuNThMMjEgMVoiIGZpbGw9IiNmZmYiIHN0eWxlPSJtaXgtYmxlbmQtbW9kZTpvdmVybGF5IiBvcGFjaXR5PSIuMjYiLz48L2c+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIzIDM2KSI+PHBhdGggZD0iTTUgNS44N2ExIDEgMCAxIDEgMS0xLjc0QTYgNiAwIDAgMCA5IDVhNiA2IDAgMCAwIDMtLjg3IDEgMSAwIDEgMSAxIDEuNzRBOCA4IDAgMCAxIDkgN2E4IDggMCAwIDEtNC0xLjEzWiIgZmlsbD0iIzFCMDY0MCIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyNCAyOCkiPjxwYXRoIG9wYWNpdHk9Ii4xMiIgZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0xMS43MiA1LjNjLjIxLjczLjI3IDEuMzguMiAxLjk1YTIwLjI0IDIwLjI0IDAgMCAxIDIuMTIgNC40MS41LjUgMCAxIDAgLjk0LS4zMiAyMS4yMyAyMS4yMyAwIDAgMC0zLjQtNi4zYy4wNy4wNy4xMS4xNi4xNC4yNVptLTcuNDQgMGEuNzUuNzUgMCAwIDEgLjExLS4yNCAyOC43NSAyOC43NSAwIDAgMC0yLjA3IDMuMjJjLS40OC44OS0uOSAxLjktMS4zIDMuMDZhLjUuNSAwIDAgMCAuOTQuMzIgMjAuMjQgMjAuMjQgMCAwIDEgMi4xMi00LjQgNC43NyA0Ljc3IDAgMCAxIC4xOS0xLjk3WiIgZmlsbD0iIzAwMCIvPjxwYXRoIGQ9Ik01LjIgNC43OGEuNzUuNzUgMCAwIDAtLjkyLjUxYy0uMjEuNzUtLjI3IDEuNC0uMiAxLjk3LjIzIDEuNiAxLjYgMi40OSAzLjkyIDIuNDkgMi4zMyAwIDMuNy0uODkgMy45Mi0yLjUuMDctLjU3LjAxLTEuMjItLjItMS45NmEuNzUuNzUgMCAxIDAtMS40NC40MmMuNTIgMS44My0uMDkgMi41NC0yLjI4IDIuNTQtMi4yIDAtMi44LS43MS0yLjI4LTIuNTRhLjc1Ljc1IDAgMCAwLS41MS0uOTNaIiBmaWxsPSIjMDAwIiBzdHlsZT0ibWl4LWJsZW5kLW1vZGU6b3ZlcmxheSIgb3BhY2l0eT0iLjM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE0IDI2KSI+PC9nPjwvZz48L3N2Zz4=')"></span>Marco Feld</span><span class="mchip hrs">6h</span></div>
+      </div>
+      <div class="cap">Content, ops and comms move Draft to Ship with no code gate.</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=600,SH=600,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-16)/SW,(window.innerHeight-16)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ document.querySelectorAll('.stg,.arw').forEach(e=>{e.style.animation='none';e.style.opacity='1';e.style.transform='none';}); }
+  requestAnimationFrame(()=>stage.classList.add('in'));
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

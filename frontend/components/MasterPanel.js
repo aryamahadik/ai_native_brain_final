@@ -342,7 +342,7 @@ export default function MasterPanel({
         <button
           ref={acctRef}
           className="acct"
-          style={{ order: 1, border: 0, textAlign: 'left', ...(collapsed ? { justifyContent: 'center' } : { width: '100%', borderTop: '1px solid var(--hairline)' }) }}
+          style={{ order: 1, borderWidth: 0, borderStyle: 'solid', borderColor: 'var(--hairline)', textAlign: 'left', ...(collapsed ? { justifyContent: 'center' } : { width: '100%', borderTopWidth: '1px' }) }}
           type="button"
           title={user?.email ? `Account — ${user.email}` : 'Account'}
           onClick={() => onOpenAccount?.()}

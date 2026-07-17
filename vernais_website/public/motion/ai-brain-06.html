@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tracking metric — Activation success rate</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e5de;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--card:#fffdf9;--ink:#2a2620;--ink2:#443f37;--mut:#948d80;--faint:#b7b0a3;--line:#ece6db;--line2:#e4ddd0;--chipbg:#f5f1e9;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:540px;height:580px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:34px}
+.mcard{width:452px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 34px 74px -40px rgba(52,42,26,.4),0 2px 0 rgba(255,255,255,.6) inset;padding:26px 28px 24px;opacity:0;transform:translateY(14px);transition:opacity .6s ease,transform .6s cubic-bezier(.22,1,.36,1)}
+.mcard.in{opacity:1;transform:none}
+.row{opacity:0;transform:translateY(8px);transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1)}
+.row.in{opacity:1;transform:none}
+.kicker{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:500;letter-spacing:.1em;color:var(--faint);text-transform:uppercase}
+.kicker .lk{width:13px;height:13px;color:var(--mut)}
+.kicker .lk svg{width:13px;height:13px}
+.mname{font-size:22px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:15px}
+.formula{font-family:var(--mono);font-size:13px;color:#6f695d;background:#f7f3ec;border:1px solid var(--line2);border-radius:8px;padding:11px 13px;margin-top:14px;letter-spacing:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.value{display:flex;align-items:baseline;gap:2px;margin-top:22px}
+.value .v{font-size:56px;font-weight:500;color:var(--acc);letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums;animation:ambv 4.6s ease-in-out 1.6s infinite}
+@keyframes ambv{0%,100%{opacity:1}50%{opacity:.88}}
+.value .pct{font-size:26px;font-weight:500;color:var(--faint);letter-spacing:-.01em}
+.baseline{font-size:11.5px;color:var(--mut);line-height:1.5;margin-top:12px;max-width:340px}
+.menu{margin-top:22px;padding-top:19px;border-top:1px solid var(--line)}
+.menu-h{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;color:var(--faint);letter-spacing:.01em;margin-bottom:12px}
+.menu-h .lk{width:12px;height:12px}
+.menu-h .lk svg{width:12px;height:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:12px;color:var(--mut);background:#fff;border:1px solid var(--line2);border-radius:7px;padding:6px 11px;letter-spacing:-.005em;display:inline-flex;align-items:center;gap:7px;opacity:0;transform:translateY(5px);transition:opacity .4s ease,transform .4s cubic-bezier(.22,1,.36,1)}
+.chip.in{opacity:1;transform:none}
+.chip .cd{width:5px;height:5px;border-radius:50%;background:var(--faint)}
+.chip.used{color:var(--ink2);background:var(--chipbg);border-color:#ded6c7}
+.chip.used .cd{background:#9a927f}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="mcard" id="card">
+        <div class="kicker row"><span class="lk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>Tracking metric &middot; closed-menu grounding lock</div>
+        <div class="mname row">Activation success rate</div>
+        <div class="formula row">Activated / (Activated + Onboarding Failed)</div>
+        <div class="value row"><span class="v" id="val">0.0</span><span class="pct">%</span></div>
+        <div class="baseline row">Baseline locked at the investigation. Every reading is measured against it, so the number cannot drift.</div>
+        <div class="menu row">
+          <div class="menu-h"><span class="lk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>only events the field index found</div>
+          <div class="chips">
+            <span class="chip used"><span class="cd"></span>Activated</span>
+            <span class="chip"><span class="cd"></span>Invite Sent</span>
+            <span class="chip used"><span class="cd"></span>Onboarding Failed</span>
+            <span class="chip"><span class="cd"></span>Sign Up</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=540, SH=580, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+function clamp(v,a,b){return v<a?a:v>b?b:v;}
+function easeN(k){return k<.5?4*k*k*k:1-Math.pow(-2*k+2,3)/2;}
+function countTo(el,to,dur){var t0=null;function step(ts){if(t0===null)t0=ts;var k=clamp((ts-t0)/dur,0,1);el.textContent=(to*easeN(k)).toFixed(1);if(k<1)requestAnimationFrame(step);}requestAnimationFrame(step);}
+var chips=[].slice.call(document.querySelectorAll('.chip'));
+var rows=[].slice.call(document.querySelectorAll('.row'));
+function showAll(){ $('card').classList.add('in'); rows.forEach(function(r){r.classList.add('in');}); $('val').textContent='65.1'; chips.forEach(function(c){c.classList.add('in');}); }
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ showAll(); return; }
+  // one-time staged entrance, then static (README: static UI screen)
+  setTimeout(function(){ $('card').classList.add('in'); },250);
+  rows.forEach(function(r,i){ setTimeout(function(){r.classList.add('in');}, 340+i*90); });
+  setTimeout(function(){ countTo($('val'),65.1,900); },640);
+  chips.forEach(function(c,i){ setTimeout(function(){c.classList.add('in');}, 900+i*90); });
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

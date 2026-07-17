@@ -1,0 +1,437 @@
+/* ============================================================================
+   Legal pages (Terms of Service, Privacy Policy) — shared styling.
+   Scoped under .legal-root; both /terms and /privacy render with
+   rootClass="legal-root" so they share one editorial reading system.
+   On-system: Instrument Serif display, Cormorant hero, Inter body, blue accent.
+   NOTE: colours/fonts mirror the site tokens; the p/h/ul reset here is only
+   single-class-scoped (.legal-root p) so the two-class .lg-* rules always win.
+   ========================================================================== */
+.legal-root {
+  --accent: #5b9bd5;
+  --accent-dark: #3f7fb8;
+  --accent-lighter: #a7d0ef;
+  --ink: #292929;
+  --muted-59: rgba(3, 3, 2, 0.59);
+  --muted-41: rgba(4, 3, 1, 0.41);
+  --hairline: rgba(34, 23, 11, 0.11);
+  --card-bg: #f7f6f5;
+  --container: 1100px;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --serif: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  --hero-display: 'Cormorant Garamond', 'Martina Plantijn', Georgia, 'Times New Roman', serif;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  scroll-behavior: smooth;
+  scroll-padding-top: 88px;
+  margin: 0;
+  background: #fff;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  /* clip (not hidden) contains horizontal overflow WITHOUT creating a scroll
+     container, so the sticky table of contents in .lg-toc keeps working. */
+  overflow-x: clip;
+}
+.legal-root *,
+.legal-root *::before,
+.legal-root *::after {
+  box-sizing: border-box;
+}
+.legal-root p {
+  margin: 0;
+}
+.legal-root h1,
+.legal-root h2,
+.legal-root h3,
+.legal-root h4 {
+  margin: 0;
+  font-weight: 400;
+}
+.legal-root ul,
+.legal-root ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.legal-root a {
+  color: #2f6699;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(47, 102, 153, 0.45);
+}
+.legal-root a:hover {
+  text-decoration-color: currentColor;
+}
+.legal-root b,
+.legal-root strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.legal-root code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+.legal-root :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.legal-root .lg-container {
+  width: min(var(--container), 100%);
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* ---------- Hero (dark, full-bleed image + scrim) ---------- */
+.legal-root .lg-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 52vh;
+  padding: 128px 0 72px;
+  background-size: cover;
+  background-position: center;
+  color: #fff;
+}
+.legal-root .lg-hero--terms {
+  background-image:
+    linear-gradient(180deg, rgba(10, 8, 14, 0.4), rgba(10, 8, 14, 0.56) 52%, rgba(8, 6, 10, 0.8)),
+    url('/assets/hero-bg/pages.jpg');
+}
+.legal-root .lg-hero--privacy {
+  background-image:
+    linear-gradient(180deg, rgba(10, 8, 14, 0.4), rgba(10, 8, 14, 0.56) 52%, rgba(8, 6, 10, 0.8)),
+    url('/assets/hero-bg/contact.jpg');
+}
+.legal-root .lg-hero-inner {
+  width: min(var(--container), 100%);
+  margin: 0 auto;
+  padding: 0 24px;
+}
+.legal-root .lg-eyebrow {
+  display: block;
+  margin: 0 0 20px;
+  font-family: var(--sans);
+  font-weight: 500;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+}
+.legal-root .lg-hero-h1 {
+  font-family: var(--hero-display);
+  font-weight: 300;
+  font-size: clamp(42px, 5.2vw, 68px);
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  max-width: 18ch;
+}
+.legal-root .lg-hero-sub {
+  margin: 26px 0 0;
+  max-width: 60ch;
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 17px;
+  line-height: 1.62;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+/* ---------- Meta bar (effective date, updated, summary) ---------- */
+.legal-root .lg-meta {
+  border-bottom: 1px solid var(--hairline);
+  background: #fff;
+}
+.legal-root .lg-meta-inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 40px;
+  padding: 26px 24px;
+}
+.legal-root .lg-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.legal-root .lg-meta-k {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-59);
+}
+.legal-root .lg-meta-v {
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+/* ---------- Body: sticky TOC + prose column ---------- */
+.legal-root .lg-body {
+  padding: 64px 0 40px;
+}
+.legal-root .lg-body-grid {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+}
+.legal-root .lg-toc {
+  position: sticky;
+  top: 88px;
+  align-self: start;
+  max-height: calc(100vh - 108px);
+  overflow-y: auto;
+}
+.legal-root .lg-toc-title {
+  margin: 0 0 14px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-59);
+}
+.legal-root .lg-toc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.legal-root .lg-toc-link {
+  display: flex;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--muted-59);
+  text-decoration: none;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.legal-root .lg-toc-link:hover {
+  background: var(--card-bg);
+  color: var(--ink);
+  text-decoration: none;
+}
+.legal-root .lg-toc-num {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted-59);
+  flex: none;
+  width: 18px;
+  text-align: right;
+}
+
+/* ---------- Prose ---------- */
+.legal-root .lg-prose {
+  max-width: 760px;
+}
+.legal-root .lg-lede {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(21px, 2.2vw, 26px);
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.legal-root .lg-lede + .lg-lede {
+  margin-top: 14px;
+}
+.legal-root .lg-sec {
+  padding-top: 44px;
+  margin-top: 44px;
+  border-top: 1px solid var(--hairline);
+}
+.legal-root .lg-sec:first-of-type {
+  border-top: 0;
+}
+.legal-root .lg-h2 {
+  display: flex;
+  gap: 14px;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(26px, 3vw, 33px);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.legal-root .lg-sec-num {
+  font-family: var(--mono);
+  font-size: 0.62em;
+  font-weight: 500;
+  color: var(--muted-59);
+  padding-top: 0.5em;
+  flex: none;
+}
+.legal-root .lg-h3 {
+  margin-top: 30px;
+  font-family: var(--sans);
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.legal-root .lg-h2 + .lg-p,
+.legal-root .lg-h2 + .lg-list {
+  margin-top: 20px;
+}
+.legal-root .lg-p {
+  margin-top: 16px;
+  font-size: 15.5px;
+  line-height: 1.66;
+  letter-spacing: -0.1px;
+  color: var(--muted-59);
+}
+.legal-root .lg-h3 + .lg-p {
+  margin-top: 10px;
+}
+.legal-root .lg-p b,
+.legal-root .lg-list b {
+  color: var(--ink);
+}
+.legal-root .lg-list {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.legal-root .lg-list li {
+  position: relative;
+  padding-left: 22px;
+  font-size: 15.5px;
+  line-height: 1.62;
+  letter-spacing: -0.1px;
+  color: var(--muted-59);
+}
+.legal-root .lg-list li::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 10px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted-41);
+}
+.legal-root .lg-list--defs li {
+  padding-left: 0;
+}
+.legal-root .lg-list--defs li::before {
+  display: none;
+}
+.legal-root .lg-defterm {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* ---------- Callouts / conspicuous disclaimers ---------- */
+.legal-root .lg-callout-tag {
+  display: block;
+  margin-bottom: 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-dark);
+}
+/* Legally-conspicuous notices (warranty disclaimer, liability cap). Bold,
+   bordered, slightly emphasised so they are "conspicuous" per UCC-style rules
+   without shouting the whole document in caps. */
+.legal-root .lg-strong {
+  margin-top: 20px;
+  padding: 22px 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: #fbfaf9;
+}
+.legal-root .lg-strong .lg-callout-tag {
+  color: var(--ink);
+}
+.legal-root .lg-strong .lg-p {
+  color: #333;
+  font-weight: 600;
+}
+.legal-root .lg-strong .lg-p:first-of-type {
+  margin-top: 0;
+}
+/* Conspicuous operative clauses (UCC): the "as is" disclaimer and the liability
+   exclusion/cap render uppercase and bold so they stand out from body prose. */
+.legal-root .lg-strong .lg-p.lg-caps {
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.012em;
+  color: #2a2a2a;
+}
+
+/* ---------- Contact block / footer of doc ---------- */
+.legal-root .lg-contact {
+  margin-top: 48px;
+  padding: 28px 26px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--card-bg);
+}
+.legal-root .lg-contact .lg-h3 {
+  margin-top: 0;
+}
+.legal-root .lg-mono {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+.legal-root .lg-updated-foot {
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hairline);
+  font-size: 13px;
+  color: var(--muted-59);
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 900px) {
+  .legal-root .lg-body-grid {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+  .legal-root .lg-toc {
+    position: static;
+    max-height: none;
+    padding: 18px 18px 6px;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    background: var(--card-bg);
+  }
+  .legal-root .lg-prose {
+    max-width: none;
+  }
+  .legal-root .lg-hero {
+    min-height: 42vh;
+  }
+}
+
+/* ---------- Print (clean "save as PDF") ---------- */
+@media print {
+  .legal-root .lg-hero {
+    min-height: 0;
+    padding: 24px 0;
+    background: none;
+    color: #000;
+  }
+  .legal-root .lg-eyebrow,
+  .legal-root .lg-hero-sub {
+    color: #444;
+  }
+  .legal-root .lg-toc {
+    display: none;
+  }
+  .legal-root .lg-body-grid {
+    grid-template-columns: 1fr;
+  }
+  .legal-root .lg-sec {
+    break-inside: avoid;
+  }
+}

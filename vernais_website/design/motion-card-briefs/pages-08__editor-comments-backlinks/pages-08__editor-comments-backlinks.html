@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Pages — Comment + backlinks</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--fill:#f7f6f5;--ink:#2a271f;--mut:#8b887f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:424px;height:424px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:344px;display:flex;flex-direction:column;align-items:flex-start;gap:16px}
+.bubble{position:relative;width:100%;background:var(--fill);border:1px solid #ebe9e4;border-radius:13px;box-shadow:0 22px 50px -30px rgba(40,34,26,.28);padding:15px 16px 16px;opacity:0;transform:translateY(9px) scale(.985);transform-origin:22px bottom;animation:pop .55s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes pop{to{opacity:1;transform:none}}
+.bubble::after{content:"";position:absolute;left:24px;bottom:-8px;width:15px;height:15px;background:var(--fill);border-right:1px solid #ebe9e4;border-bottom:1px solid #ebe9e4;transform:rotate(45deg)}
+.c-head{display:flex;align-items:center;gap:10px}
+.c-head,.c-body,.c-acts{opacity:0;animation:rise .5s cubic-bezier(.22,1,.36,1) forwards}
+.c-head{animation-delay:.10s}
+.c-body{animation-delay:.20s}
+.c-acts{animation-delay:.30s}
+@keyframes rise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.av{flex:0 0 32px;width:32px;height:32px;border-radius:50%;background:linear-gradient(140deg,#6aa6db,#3f7fb8);display:grid;place-items:center;color:#fff;font-size:11.5px;font-weight:500;letter-spacing:.02em;box-shadow:0 5px 13px -5px rgba(63,127,184,.55);animation:amb 4.6s ease-in-out infinite}
+@keyframes amb{
+  0%,100%{box-shadow:0 5px 13px -5px rgba(63,127,184,.55),0 0 0 3px rgba(91,155,213,.10)}
+  50%{box-shadow:0 6px 15px -5px rgba(63,127,184,.60),0 0 0 6px rgba(91,155,213,.20)}
+}
+.c-who{display:flex;flex-direction:column;line-height:1.25}
+.c-name{font-size:13px;font-weight:500;color:var(--ink)}
+.c-time{font-size:11px;color:#a8a59d}
+.c-body{font-size:12.7px;color:#605d55;line-height:1.55;margin-top:11px}
+.men{color:var(--acc-deep);background:#e8eefb;border-radius:5px;padding:1px 5px;font-weight:560;white-space:nowrap}
+.c-acts{display:flex;align-items:center;gap:14px;margin-top:13px;padding-top:11px;border-top:1px solid #eeece7}
+.c-act{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#a29f97;font-weight:500}
+.c-act svg{width:13px;height:13px}
+.c-react{margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#8f8c85;background:#efedea;border-radius:20px;padding:2px 9px}
+.meta{display:inline-flex;align-items:center;gap:7px;margin-left:6px;opacity:0;animation:fin .5s .40s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes fin{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .av{animation:none}
+  .bubble,.meta,.c-head,.c-body,.c-acts{animation-duration:.01ms;animation-delay:0s}
+}
+.meta svg{width:13px;height:13px;color:#b3b0a8}
+.meta span{font-family:var(--mono);font-size:11.5px;color:#a29f97;letter-spacing:.01em}
+.meta b{color:#7c7970;font-weight:500}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="bubble">
+        <div class="c-head">
+          <div class="av">MK</div>
+          <div class="c-who"><span class="c-name">Mara Kessler</span><span class="c-time">commented &middot; 2h ago</span></div>
+        </div>
+        <div class="c-body"><span class="men">@dana</span> can you confirm this onboarding crash is mobile-only? The engine flagged it high-impact.</div>
+        <div class="c-acts">
+          <span class="c-act"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 9 9 0 0 1-3.9-.9L3 21l1.9-5.6a8.4 8.4 0 0 1-.9-3.9A8.5 8.5 0 1 1 21 11.5z"/></svg>Reply</span>
+          <span class="c-act"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>Resolve</span>
+          <span class="c-react">👍 2</span>
+        </div>
+      </div>
+      <div class="meta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7H6a3 3 0 0 0 0 6h3"/><path d="M15 7h3a3 3 0 0 1 0 6h-3"/><path d="M8.5 10h7"/></svg><span><b>3</b> backlinks</span></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=424, SH=424, ZOOM=1.0;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ document.querySelectorAll('.bubble,.meta,.c-head,.c-body,.c-acts').forEach(b=>{b.style.animation='none';b.style.opacity='1';b.style.transform='none';}); }
+  requestAnimationFrame(()=>stage.classList.add('in'));
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

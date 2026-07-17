@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Google Sign-In hardened</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e6e0;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#26241f;--ink2:#3f3c35;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:300px;height:300px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 22%,#faf7f1,#f2eee6 60%,#ebe7de);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:250px;display:flex;flex-direction:column;align-items:center}
+/* shield backdrop */
+.shieldwrap{position:relative;width:214px;height:224px;display:flex;align-items:center;justify-content:center}
+.sh-clip{position:absolute;inset:0;overflow:hidden;height:0;transition:height .75s cubic-bezier(.45,0,.2,1)}
+.sh-clip.draw{height:100%}
+.sh{position:absolute;left:0;top:0;width:214px;height:224px}
+.sh path{fill:rgba(255,255,255,.55);stroke:var(--ghost);stroke-width:2;stroke-linejoin:round}
+.sh-ghost{position:absolute;inset:0;width:214px;height:224px}
+.sh-ghost path{fill:none;stroke:var(--line2);stroke-width:2;stroke-linejoin:round;stroke-dasharray:3 4}
+/* inner panel */
+.inner{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:11px;padding-top:6px}
+.grow{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px 12px;box-shadow:0 8px 18px -12px rgba(40,34,26,.4);font-size:11px;color:var(--ink2);font-weight:500;letter-spacing:-.005em;white-space:nowrap}
+.glg{width:14px;height:14px;flex:0 0 14px;background-size:contain;background-repeat:no-repeat;background-position:center}
+.tags{display:flex;gap:7px}
+.tg{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:9px;letter-spacing:.04em;color:var(--faint);background:#fff;border:1px solid var(--line2);border-radius:4px;padding:4px 7px;opacity:.45;transition:opacity .3s ease,color .3s ease,border-color .3s ease}
+.tg.on{opacity:1;color:var(--mut)}
+.tg .tk{width:9px;height:9px;opacity:0;transform:scale(.5);transition:opacity .25s ease,transform .3s cubic-bezier(.34,1.8,.5,1)}
+.tg.on .tk{opacity:1;transform:none}
+.tg .tk svg{width:9px;height:9px;color:var(--ghost)}
+/* the blue seal check */
+.seal{width:34px;height:34px;border-radius:50%;background:#fff;border:1.8px solid var(--line2);display:grid;place-items:center;opacity:.4;transform:scale(.7);transition:opacity .35s ease,transform .4s cubic-bezier(.34,1.9,.5,1),border-color .35s ease,box-shadow .45s ease;margin-top:2px}
+.seal svg{width:17px;height:17px;color:var(--ghost);transition:color .35s ease}
+.seal.on{opacity:1;transform:none;border-color:var(--acc);box-shadow:0 0 0 5px rgba(91,155,213,.16),0 0 14px rgba(91,155,213,.5)}
+.seal.on svg{color:var(--acc-deep)}
+.cap{margin-top:11px;font-size:9.5px;color:var(--faint);text-align:center}
+.cap b{color:var(--mut);font-weight:560}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="card">
+      <div class="shieldwrap">
+        <svg class="sh-ghost" viewBox="0 0 214 224"><path d="M107 7 L200 45 V118 C200 172 158 202 107 217 C56 202 14 172 14 118 V45 Z"/></svg>
+        <div class="sh-clip" id="shClip"><svg class="sh" viewBox="0 0 214 224"><path d="M107 7 L200 45 V118 C200 172 158 202 107 217 C56 202 14 172 14 118 V45 Z"/></svg></div>
+        <div class="inner">
+          <span class="grow"><span class="glg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2048%2048%22%3E%3Cpath%20fill%3D%22%234285F4%22%20d%3D%22M45.12%2024.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51%202.75-2.06%205.08-4.39%206.64v5.52h7.11c4.16-3.83%206.56-9.47%206.56-16.17z%22%2F%3E%3Cpath%20fill%3D%22%2334A853%22%20d%3D%22M24%2046c5.94%200%2010.92-1.97%2014.56-5.33l-7.11-5.52c-1.97%201.32-4.49%202.1-7.45%202.1-5.73%200-10.58-3.87-12.31-9.07H4.34v5.7C7.96%2041.07%2015.4%2046%2024%2046z%22%2F%3E%3Cpath%20fill%3D%22%23FBBC05%22%20d%3D%22M11.69%2028.18C11.25%2026.86%2011%2025.45%2011%2024s.25-2.86.69-4.18v-5.7H4.34C2.85%2017.09%202%2020.45%202%2024s.85%206.91%202.34%209.88l7.35-5.7z%22%2F%3E%3Cpath%20fill%3D%22%23EA4335%22%20d%3D%22M24%2010.75c3.23%200%206.13%201.11%208.41%203.29l6.31-6.31C34.91%204.18%2029.93%202%2024%202%2015.4%202%207.96%206.93%204.34%2014.12l7.35%205.7c1.73-5.2%206.58-9.07%2012.31-9.07z%22%2F%3E%3C%2Fsvg%3E)"></span>Continue with Google</span>
+          <div class="tags">
+            <span class="tg" id="t0"><span class="tk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-11"/></svg></span>PKCE</span>
+            <span class="tg" id="t1"><span class="tk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-11"/></svg></span>OIDC</span>
+          </div>
+          <span class="seal" id="seal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-11"/></svg></span>
+        </div>
+      </div>
+      <div class="cap"><b>OAuth2</b> &middot; no password to steal</div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=300, SH=300, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function reset(){ $('shClip').classList.remove('draw'); $('t0').classList.remove('on'); $('t1').classList.remove('on'); $('seal').classList.remove('on'); }
+async function runOnce(){
+  reset();
+  await wait(750);                 // 1) Google row over a faint shield
+  $('t0').classList.add('on');     // 2) PKCE ticks
+  await wait(400);
+  $('t1').classList.add('on');     //    OIDC ticks
+  await wait(380);
+  $('shClip').classList.add('draw');  //  shield strokes closed (clip reveal, not dashoffset)
+  await wait(680);
+  $('seal').classList.add('on');   //    check seals inside (blue spark)
+  await wait(1650);                // 3) hold
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ $('shClip').classList.add('draw'); $('t0').classList.add('on'); $('t1').classList.add('on'); $('seal').classList.add('on'); return; }
+  if(m==='idle'){ reset(); return; }
+  (async function loop(){ await wait(300); while(true){ await runOnce(); await wait(400); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Virtual meet — why a connected record</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:680px;height:520px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.card{width:632px;height:472px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 34px 80px -40px rgba(40,34,26,.36);padding:22px 24px;position:relative;display:flex;gap:20px}
+.hub{flex:0 0 250px;display:flex;flex-direction:column;justify-content:center;z-index:2}
+.hub-card{border:1px solid #d9e6f4;border-radius:6px;background:#f8fbfe;padding:16px 16px;box-shadow:0 0 0 3px rgba(91,155,213,.10),0 18px 40px -24px rgba(63,127,184,.35);animation:rise .52s cubic-bezier(.22,.7,.3,1) .10s both,amb 4.6s ease-in-out 1.2s infinite}
+@keyframes amb{0%,100%{box-shadow:0 0 0 3px rgba(91,155,213,.10),0 18px 40px -24px rgba(63,127,184,.35)}50%{box-shadow:0 0 0 6px rgba(91,155,213,.22),0 18px 40px -24px rgba(63,127,184,.45)}}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.hub-h{display:flex;align-items:center;gap:10px;margin-bottom:11px}
+.hub-h .tg{width:32px;height:32px;border-radius:7px;background:#f7efe8;border:1px solid #eeddcf;display:grid;place-items:center;color:#c07a3f;flex:0 0 32px}
+.hub-h .tg svg{width:18px;height:18px}
+.hub-h .id{font-family:var(--mono);font-size:12px;color:var(--acc-deep)}
+.hub-t{font-size:16px;font-weight:500;color:var(--ink);line-height:1.25;margin-bottom:10px}
+.hub-pill{display:inline-flex;align-items:center;gap:6px;font-size:9.5px;font-weight:500;letter-spacing:.05em;color:var(--acc-deep);background:#eaf2fb;border:1px solid #d7e6f7;border-radius:20px;padding:3px 9px;text-transform:uppercase}
+.hub-pill .pd{width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.hub-stats{display:flex;gap:16px;margin-top:14px;padding-top:12px;border-top:1px solid #e2ebf5}
+.hub-stat b{font-size:15px;font-weight:500;color:#26241f;font-variant-numeric:tabular-nums}
+.hub-stat.acc b{color:var(--acc-deep)}
+.hub-stat small{display:block;font-size:8px;font-weight:500;letter-spacing:.07em;color:#a6a39b;text-transform:uppercase;margin-top:4px}
+.ev{flex:1;display:flex;flex-direction:column;z-index:2}
+.ev-h{font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;color:#a8a59d;text-transform:uppercase;margin-bottom:12px;animation:rise .52s cubic-bezier(.22,.7,.3,1) .20s both}
+.erow{display:flex;align-items:center;gap:11px;padding:12px 13px;border:1px solid var(--line);border-radius:6px;background:#fdfcfb;margin-bottom:11px;flex:1;animation:rise .52s cubic-bezier(.22,.7,.3,1) both}
+#e1{animation-delay:.30s}#e2{animation-delay:.40s}#e3{animation-delay:.50s}
+.erow .ei{width:32px;height:32px;border-radius:6px;background:#f4f3f0;border:1px solid var(--line);display:grid;place-items:center;color:#7c7970;flex:0 0 32px}
+.erow .ei svg{width:17px;height:17px}
+.erow .eb{flex:1;min-width:0}
+.erow .en{font-size:13px;font-weight:500;color:var(--ink)}
+.erow .ek{font-family:var(--mono);font-size:10px;color:#a29f97;margin-top:2px}
+.erow .link{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10px;font-weight:500;color:var(--acc-deep);background:#eaf2fb;border:1px solid #d7e6f7;border-radius:4px;padding:3px 8px;flex:0 0 auto}
+.erow .link svg{width:11px;height:11px}
+.links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;animation:fadein .55s ease 1.06s both}
+.links path{stroke:var(--acc);stroke-width:1.6;fill:none;opacity:.55}
+.links circle{fill:var(--acc)}
+.cap{position:absolute;left:24px;right:24px;bottom:14px;text-align:center;font-size:11px;color:var(--faint);animation:fadein .5s ease 1.14s both}
+@media (prefers-reduced-motion:reduce){.hub-card,.ev-h,.erow,.links,.cap{animation:none}}
+</style><style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit"><div class="stage" id="stage"><div class="card">
+  <svg class="links" id="links" viewBox="0 0 632 472" preserveAspectRatio="none"></svg>
+  <div class="hub">
+    <div class="hub-card">
+      <div class="hub-h"><span class="tg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg></span><span class="id">IN-42</span></div>
+      <div class="hub-t">Onboarding invite failure</div>
+      <div class="hub-pill"><span class="pd"></span>Validate phase</div>
+      <div class="hub-stats"><div class="hub-stat"><b>12</b><small>Signals</small></div><div class="hub-stat acc"><b>0.45</b><small>Confidence</small></div><div class="hub-stat"><b>3</b><small>Linked</small></div></div>
+    </div>
+  </div>
+  <div class="ev">
+    <div class="ev-h">Linked evidence · everything points back</div>
+    <div class="erow" id="e1"><span class="ei"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg></span><div class="eb"><div class="en">Onboarding sync recording</div><div class="ek">Atmos Meet · 24 min</div></div><span class="link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6M10 8h5v5"/></svg>IN-42</span></div>
+    <div class="erow" id="e2"><span class="ei"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M7 4h7l4 4v12H7z"/><path d="M14 4v4h4"/><path d="M9.5 12h6M9.5 15.5h4"/></svg></span><div class="eb"><div class="en">Onboarding sync summary</div><div class="ek">Codex page · auto-written</div></div><span class="link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6M10 8h5v5"/></svg>IN-42</span></div>
+    <div class="erow" id="e3"><span class="ei"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h3l2.4-7 3.5 12 2.5-8 1.4 3h5"/></svg></span><div class="eb"><div class="en">Activation drop signal</div><div class="ek">kind = transcript</div></div><span class="link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6M10 8h5v5"/></svg>IN-42</span></div>
+  </div>
+  <div class="cap">One Initiative, every artifact connected back to it</div>
+</div></div></div>
+<script>
+(function(){"use strict";
+var fit=document.getElementById('fit'),stage=document.getElementById('stage');
+var SW=680,SH=520,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function draw(){
+  var svg=document.getElementById('links');svg.innerHTML='';svg.removeAttribute('viewBox');svg.removeAttribute('preserveAspectRatio');
+  var NS='http://www.w3.org/2000/svg';
+  var sr=svg.getBoundingClientRect();var k=(stage.getBoundingClientRect().width/680)||1;
+  var hub=document.querySelector('.hub-card').getBoundingClientRect();
+  var hx=(hub.right-sr.left)/k, hy=((hub.top+hub.bottom)/2-sr.top)/k;
+  ['e1','e2','e3'].forEach(function(id){
+    var r=document.getElementById(id).getBoundingClientRect();
+    var ex=(r.left-sr.left)/k, ey=((r.top+r.bottom)/2-sr.top)/k;
+    var p=document.createElementNS(NS,'path');
+    p.setAttribute('d','M'+ex+' '+ey+' C'+(ex-30)+' '+ey+' '+(hx+30)+' '+hy+' '+hx+' '+hy);
+    svg.appendChild(p);
+    var c=document.createElementNS(NS,'circle');c.setAttribute('cx',ex);c.setAttribute('cy',ey);c.setAttribute('r',3);svg.appendChild(c);
+  });
+  var hc=document.createElementNS(NS,'circle');hc.setAttribute('cx',hx);hc.setAttribute('cy',hy);hc.setAttribute('r',4);svg.appendChild(hc);
+}
+function boot(){requestAnimationFrame(function(){stage.classList.add('in');});setTimeout(draw,120);setTimeout(draw,1040);}
+window.addEventListener('resize',function(){doFit();draw();});
+if(document.readyState!=='loading')boot();else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script></body></html>

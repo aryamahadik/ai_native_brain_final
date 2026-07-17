@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Investigator — run timeline</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:1280px;height:720px;position:relative;overflow:hidden;border-radius:0;background:transparent;opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.win{width:1180px;height:640px;background:#fff;border:1px solid var(--line);border-radius:0;box-shadow:0 50px 100px -40px rgba(40,34,26,.45);overflow:hidden;display:flex;flex-direction:column}
+.tbar{display:flex;align-items:center;height:46px;padding:0 16px;background:#faf9f7;border-bottom:1px solid var(--line);position:relative}
+.dots{display:flex;gap:8px}
+.dots i{width:12px;height:12px;border-radius:50%}
+.dots i:nth-child(1){background:#e5a29a}.dots i:nth-child(2){background:#e6cf9a}.dots i:nth-child(3){background:#a9cfa6}
+.title{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;font-size:13px;color:#57544e}
+.title .ti{color:#a8a59d}.title .ti svg{width:14px;height:14px;display:block}
+.title b{font-weight:500;color:#33302a}
+.tstatus{margin-left:auto;display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11.5px;color:#8b887f}
+.tstatus .lv{display:inline-flex;align-items:center;gap:6px;color:var(--acc-deep);font-weight:500;letter-spacing:.03em}
+.tstatus .lv::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--acc);animation:pulse 1.5s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(91,155,213,.5)}70%{box-shadow:0 0 0 6px rgba(91,155,213,0)}100%{box-shadow:0 0 0 0 rgba(91,155,213,0)}}
+.body{flex:1;display:flex;min-height:0}
+.tl{flex:0 0 500px;border-right:1px solid var(--line);padding:20px 24px;display:flex;flex-direction:column}
+.eyebrow{font-size:10px;font-weight:500;letter-spacing:.11em;color:var(--faint);text-transform:uppercase;margin-bottom:16px}
+.stg{display:flex;gap:14px;flex:1}
+.stg .rail{position:relative;flex:0 0 18px;display:flex;justify-content:center}
+.stg .rail::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;transform:translateX(-50%);background:#eceae5}
+.stg:first-child .rail::before{top:9px}.stg:last-child .rail::before{bottom:calc(100% - 9px)}
+.stg.done .rail::before{background:#d7dfd8}
+.node{position:relative;z-index:1;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #d3d0c8;display:grid;place-items:center;transition:all .35s}
+.node .ck{width:9px;height:9px;opacity:0}.stg.done .node{background:var(--green);border-color:var(--green)}.stg.done .node .ck{opacity:1;stroke:#fff}
+.stg.live .node{border-color:var(--acc);animation:pulse 1.5s ease-out infinite}.stg.live .node::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.sbody{flex:1;padding-bottom:14px}
+.shead{display:flex;align-items:center;gap:9px}
+.rk{font-family:var(--mono);font-size:10.5px;font-weight:500;color:#b0ada4}
+.sname{font-size:13.5px;font-weight:500;color:#a7a49c;transition:color .35s}
+.sdesc{font-size:11.5px;color:#c2bfb7;margin-top:3px;line-height:1.35;transition:color .35s}
+.sdesc b{font-weight:500}
+.stg.done .sname,.stg.live .sname{color:var(--ink)}
+.stg.done .rk,.stg.live .rk{color:#8b887f}
+.stg.done .sdesc,.stg.live .sdesc{color:#6d6a61}
+.stg.live .sname{color:var(--acc-deep)}
+.stat-chip{display:inline-flex;align-items:center;font-family:var(--mono);font-size:10px;font-weight:500;color:#3a7a52;background:#eaf5ee;border:1px solid #cfe7d8;border-radius:20px;padding:1px 8px;margin-top:5px}
+.stg.live .stat-chip{color:var(--acc-deep);background:#eaf2fb;border-color:#d7e6f7}
+/* jury panel */
+.jury{flex:1;padding:20px 26px;display:flex;flex-direction:column;background:#fdfcfb;min-width:0}
+.jhead{display:flex;align-items:baseline;gap:10px}
+.jhead b{font-size:15px;font-weight:500;color:var(--ink);letter-spacing:-.01em}
+.jhead .jsub{font-size:12px;color:var(--mut)}
+.jcount{margin-left:auto;font-family:var(--mono);font-size:13px;font-weight:500;color:var(--acc-deep);font-variant-numeric:tabular-nums}
+.jurors{display:flex;gap:6px;margin:16px 0 18px;flex-wrap:wrap}
+.juror{width:26px;height:26px;border-radius:50%;background:#f0efec;border:1px solid var(--line);display:grid;place-items:center;color:#c2bfb7;transition:all .3s}
+.juror svg{width:14px;height:14px}
+.juror.voted{background:#eaf2fb;border-color:#cfe0f1;color:var(--acc-deep)}
+.hyp{margin-bottom:14px}
+.hyp-h{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}
+.hyp-h .hid{font-family:var(--mono);font-size:10.5px;color:#a29f97;font-weight:500}
+.hyp-h .hnm{font-size:12.5px;color:#3f3d37;font-weight:520}
+.hyp-h .hv{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:#8b887f;font-variant-numeric:tabular-nums}
+.hbar{height:8px;border-radius:4px;background:#f0efec;overflow:hidden}
+.hbar i{display:block;height:100%;width:0;border-radius:4px;background:#cfccc4;transition:width .35s cubic-bezier(.4,0,.2,1)}
+.hyp.lead .hbar i{background:var(--acc)}
+.hyp.lead .hnm{color:var(--ink);font-weight:500}
+.hyp.lead .hv{color:var(--acc-deep);font-weight:500}
+.jfoot{margin-top:auto;font-family:var(--mono);font-size:10.5px;color:var(--faint);padding-top:14px;border-top:1px solid var(--line)}
+
+.vsec{margin-top:20px}
+.veyebrow{font-size:9px;font-weight:500;letter-spacing:.1em;color:var(--faint);text-transform:uppercase;margin-bottom:10px}
+.vfeed{display:flex;flex-direction:column;gap:7px}
+.vrow{display:flex;align-items:center;gap:9px;font-size:11.5px;color:#57544e;opacity:0;transform:translateY(-5px);animation:vin .35s forwards}
+@keyframes vin{to{opacity:1;transform:none}}
+.vrow .vj{width:20px;height:20px;border-radius:50%;background:#eaf2fb;border:1px solid #cfe0f1;display:grid;place-items:center;color:var(--acc-deep);flex:0 0 20px}
+.vrow .vj svg{width:12px;height:12px}
+.vrow .vn{font-weight:520;color:#48453e}
+.vrow .varw{color:#c6c3ba}.vrow .varw svg{width:12px;height:12px;display:block}
+.vrow .vh{font-family:var(--mono);font-size:10.5px;color:#8b887f}
+.vrow .vh.lead{color:var(--acc-deep);font-weight:500}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="win">
+      <div class="tbar">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <div class="title"><span class="ti"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3" stroke-linecap="round"/></svg></span>investigation · <b>why are activations dropping</b></div>
+        <div class="tstatus"><span class="lv">LIVE</span><span id="clock">00:47</span></div>
+      </div>
+      <div class="body">
+        <div class="tl">
+          <div class="eyebrow">Reasoning engine · R0 → R11</div>
+          <div class="stg done"><div class="rail"><span class="node"><svg class="ck" viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span></div><div class="sbody"><div class="shead"><span class="rk">R0</span><span class="sname">Decompose</span></div><div class="sdesc">Split the ask into <b>4</b> sub-questions across 2 surfaces.</div></div></div>
+          <div class="stg done"><div class="rail"><span class="node"><svg class="ck" viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span></div><div class="sbody"><div class="shead"><span class="rk">R2</span><span class="sname">Scope</span></div><div class="sdesc">Pinned <b>3</b> topics; <b>390</b> records now in scope.</div></div></div>
+          <div class="stg done"><div class="rail"><span class="node"><svg class="ck" viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span></div><div class="sbody"><div class="shead"><span class="rk">R4</span><span class="sname">Recall</span></div><div class="sdesc">Personalized PageRank surfaced connected evidence.</div><span class="stat-chip">144 candidates</span></div></div>
+          <div class="stg live" id="rJury"><div class="rail"><span class="node"><svg class="ck" viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span></div><div class="sbody"><div class="shead"><span class="rk">R6</span><span class="sname">Node-Jury</span></div><div class="sdesc"><b>9</b> jurors weighing 4 competing hypotheses.</div><span class="stat-chip" id="jChip">voting · 0 votes</span></div></div>
+          <div class="stg" id="rDebate"><div class="rail"><span class="node"></span></div><div class="sbody"><div class="shead"><span class="rk">R9</span><span class="sname">Debate</span></div><div class="sdesc">PM vs Engineer adversarial pass on the winner.</div></div></div>
+          <div class="stg"><div class="rail"><span class="node"></span></div><div class="sbody"><div class="shead"><span class="rk">R11</span><span class="sname">Synthesize</span></div><div class="sdesc">Write the cited case file with its receipt.</div></div></div>
+        </div>
+        <div class="jury">
+          <div class="jhead"><b>Node-Jury</b><span class="jsub">voting live</span><span class="jcount"><span id="vCount">0</span> / 63</span></div>
+          <div class="jurors" id="jurors"></div>
+          <div class="hyp lead" id="h1"><div class="hyp-h"><span class="hid">H1</span><span class="hnm">Mobile onboarding crash</span><span class="hv"><span class="hc">0</span></span></div><div class="hbar"><i></i></div></div>
+          <div class="hyp" id="h2"><div class="hyp-h"><span class="hid">H2</span><span class="hnm">Invite edge case</span><span class="hv"><span class="hc">0</span></span></div><div class="hbar"><i></i></div></div>
+          <div class="hyp" id="h3"><div class="hyp-h"><span class="hid">H3</span><span class="hnm">Email verify lag</span><span class="hv"><span class="hc">0</span></span></div><div class="hbar"><i></i></div></div>
+          <div class="hyp" id="h4"><div class="hyp-h"><span class="hid">H4</span><span class="hnm">Release QA gap</span><span class="hv"><span class="hc">0</span></span></div><div class="hbar"><i></i></div></div>
+          <div class="vsec"><div class="veyebrow">Recent votes</div><div class="vfeed" id="vfeed"></div></div>
+          <div class="jfoot" id="jfoot">weighing evidence · grounded in 144 records</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=1280, SH=720, ZOOM=1;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+const $=id=>document.getElementById(id);
+const HYP=[{el:'h1',t:24},{el:'h2',t:16},{el:'h3',t:13},{el:'h4',t:10}];
+const TOTAL=63;
+const jurorsEl=$('jurors');
+const JICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19c0-3.3 2.9-5.3 6.5-5.3S18.5 15.7 18.5 19"/></svg>';
+for(let i=0;i<9;i++){const d=document.createElement('div');d.className='juror';d.innerHTML=JICON;jurorsEl.appendChild(d);}
+const jur=[].slice.call(jurorsEl.children);
+const vfeed=$('vfeed');
+const ARW='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const FEED=[[3,'H1 onboarding crash',1],[7,'H2 invite edge',0],[1,'H1 onboarding crash',1],[5,'H1 onboarding crash',1],[9,'H3 email verify lag',0],[2,'H1 onboarding crash',1],[6,'H2 invite edge',0]];
+function pushVote(n,hyp,lead){const row=document.createElement('div');row.className='vrow';row.innerHTML='<span class="vj">'+JICON+'</span><span class="vn">Juror '+n+'</span><span class="varw">'+ARW+'</span><span class="vh'+(lead?' lead':'')+'">'+hyp+'</span>';vfeed.insertBefore(row,vfeed.firstChild);while(vfeed.children.length>4)vfeed.removeChild(vfeed.lastChild);}
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function setVotes(p){
+  let total=0;
+  HYP.forEach(h=>{const c=Math.round(h.t*p);total+=c;const box=$(h.el);box.querySelector('.hc').textContent=c;box.querySelector('.hbar i').style.width=(c/26*100)+'%';});
+  $('vCount').textContent=total;
+  $('jChip').textContent='voting · '+total+' votes';
+  const lit=Math.min(9,Math.round(9*p));
+  jur.forEach((j,i)=>j.classList.toggle('voted',i<lit));
+  return total;
+}
+function reset(){
+  $('rJury').classList.remove('done');$('rJury').classList.add('live');
+  $('rDebate').classList.remove('live');
+  setVotes(0);
+  vfeed.innerHTML='';
+}
+function boot(){
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ setVotes(1); return; }
+  (async function loop(){
+    await wait(700);
+    while(true){
+      reset(); await wait(500);
+      // vote counter climbs 0 -> 63
+      const N=52;
+      for(let s=1;s<=N;s++){ setVotes(s/N); if(s%7===0&&FEED[s/7-1])pushVote.apply(null,FEED[s/7-1]); await wait(58); }
+      $('jChip').textContent='decided · H1 wins';
+      $('jfoot').textContent='verdict · mobile onboarding crash · confidence 0.71';
+      await wait(700);
+      // advance: Jury -> done, Debate -> live
+      $('rJury').classList.remove('live');$('rJury').classList.add('done');
+      $('rDebate').classList.add('live');
+      await wait(1500);
+      $('jfoot').textContent='weighing evidence · grounded in 144 records';
+    }
+  })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

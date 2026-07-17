@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · The closed-menu metric lock</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#24221d;--ink2:#3c3931;--body:#55514a;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--ok:#4f9a63;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:560px;height:560px;position:relative;overflow:hidden;border-radius:2px;background:#fffefc;border:1px solid var(--line);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;padding:26px 26px 22px;display:flex;flex-direction:column}
+.eb{font-size:9.5px;font-weight:500;letter-spacing:.14em;color:var(--faint);text-transform:uppercase}
+.title{font-size:20px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:8px;margin-bottom:16px}
+/* the menu */
+.menu{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:#fff}
+.m-head{display:flex;align-items:center;gap:8px;padding:11px 13px;background:#f7f6f3;border-bottom:1px solid var(--line)}
+.m-lk{width:13px;height:13px;color:var(--mut)}
+.m-lk svg{width:13px;height:13px}
+.m-t{font-size:11px;color:var(--ink2);font-weight:500;letter-spacing:-.005em}
+.m-c{margin-left:auto;font-family:var(--mono);font-size:9px;color:var(--faint)}
+.rows{flex:1;min-height:0;display:flex;flex-direction:column}
+.r{display:flex;align-items:center;gap:10px;padding:9.5px 13px;border-bottom:1px solid #f3f1ec}
+.r .mk{flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.r .ev{font-family:var(--mono);font-size:12px;color:var(--ink2)}
+.r .ct{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--faint)}
+.r .tg{font-size:8px;letter-spacing:.06em;color:var(--mut);background:#f4f3ef;border:1px solid var(--line2);border-radius:3px;padding:2px 6px;flex:0 0 auto}
+/* off menu */
+.r.off{background:#fdfcfb}
+.r.off .mk{background:transparent;width:9px;height:9px;flex:0 0 9px;color:#cdbdb8;display:grid;place-items:center}
+.r.off .mk svg{width:9px;height:9px}
+.r.off .ev{color:var(--ghost);text-decoration:line-through;text-decoration-color:#d6cfc9}
+.r.off .ct{color:var(--ghost)}
+.r.off .tg{color:#b08375;background:#f8efec;border-color:#eddcd6}
+/* grounded default */
+.dflt{margin-top:auto;border-top:1px solid var(--line);background:linear-gradient(180deg,#fbfdfe,#f6fafd);padding:14px 13px}
+.d-top{display:flex;align-items:center;gap:9px;margin-bottom:11px}
+.d-mk{width:9px;height:9px;border-radius:2px;background:var(--acc);transform:rotate(45deg);box-shadow:0 0 0 3px rgba(91,155,213,.14);flex:0 0 9px}
+.d-l{font-size:10px;letter-spacing:.08em;color:var(--acc-deep);text-transform:uppercase;font-weight:500}
+.d-tg{margin-left:auto;font-size:8px;letter-spacing:.06em;color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd);border-radius:3px;padding:2px 6px}
+.frac{display:inline-block;text-align:center;margin-left:18px}
+.frac .num{font-family:var(--mono);font-size:12.5px;color:var(--acc-deep);padding:0 10px 6px}
+.frac .den{font-family:var(--mono);font-size:12.5px;color:var(--acc-deep);padding:6px 10px 0;border-top:1.5px solid var(--soft-bd)}
+.foot{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:10px;color:var(--faint);line-height:1.5}
+.foot b{color:var(--mut);font-weight:560}
+/* ambient: staged entrance (settles, never loops) */
+@keyframes rise{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+.stage.in .eb{animation:rise .58s cubic-bezier(.22,.61,.36,1) both}
+.stage.in .title{animation:rise .58s cubic-bezier(.22,.61,.36,1) .1s both}
+.stage.in .menu{animation:rise .58s cubic-bezier(.22,.61,.36,1) .2s both}
+.stage.in .foot{animation:rise .58s cubic-bezier(.22,.61,.36,1) .3s both}
+/* ambient: the grounded-default marker breathes its existing halo */
+@keyframes amb{0%,100%{box-shadow:0 0 0 3px rgba(91,155,213,.14)}50%{box-shadow:0 0 0 5px rgba(91,155,213,.24)}}
+.stage.in .d-mk{animation:amb 4.6s ease-in-out 1s infinite}
+@media (prefers-reduced-motion:reduce){
+  .stage{transition:none}
+  .stage.in .eb,.stage.in .title,.stage.in .menu,.stage.in .foot,.stage.in .d-mk{animation:none}
+}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="eb">Anti-hallucination firewall</div>
+      <div class="title">The closed-menu metric lock</div>
+      <div class="menu">
+        <div class="m-head">
+          <span class="m-lk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+          <span class="m-t">Allowed events &middot; field index</span>
+          <span class="m-c">6 found</span>
+        </div>
+        <div class="rows">
+          <div class="r"><span class="mk"></span><span class="ev">onboarding_started</span><span class="ct">1,204</span><span class="tg">on menu</span></div>
+          <div class="r"><span class="mk"></span><span class="ev">onboarding_completed</span><span class="ct">783</span><span class="tg">on menu</span></div>
+          <div class="r"><span class="mk"></span><span class="ev">onboarding_failed</span><span class="ct">142</span><span class="tg">on menu</span></div>
+          <div class="r"><span class="mk"></span><span class="ev">setup_viewed</span><span class="ct">3,918</span><span class="tg">on menu</span></div>
+          <div class="r"><span class="mk"></span><span class="ev">invite_applied</span><span class="ct">651</span><span class="tg">on menu</span></div>
+          <div class="r"><span class="mk"></span><span class="ev">invite_resent</span><span class="ct">88</span><span class="tg">on menu</span></div>
+          <div class="r off">
+            <span class="mk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>
+            <span class="ev">funnel_activation_est</span><span class="ct">not in index</span><span class="tg">off menu</span>
+          </div>
+        </div>
+        <div class="dflt">
+          <div class="d-top"><span class="d-mk"></span><span class="d-l">Grounded default</span><span class="d-tg">locked</span></div>
+          <div class="frac">
+            <div class="num">onboarding_completed</div>
+            <div class="den">onboarding_started</div>
+          </div>
+        </div>
+      </div>
+      <div class="foot">a metric can only be built from events the index <b>actually found</b></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=560, SH=560, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){ requestAnimationFrame(function(){stage.classList.add('in');}); }
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

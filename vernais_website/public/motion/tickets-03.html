@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tickets — Code work ladder</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:600px;height:600px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.card{width:540px;height:540px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 34px 80px -40px rgba(40,34,26,.36);padding:26px 28px;display:flex;flex-direction:column}
+.hd{display:flex;align-items:center;gap:10px}
+/* staged entrance: main blocks rise once, then settle (never loops) */
+.hd,.title,.sub,.cur,.cap{opacity:0;transform:translateY(8px);animation:sin .5s cubic-bezier(.22,1,.36,1) forwards}
+.hd{animation-delay:.06s}.title{animation-delay:.15s}.sub{animation-delay:.24s}
+.cur{animation-delay:.60s}.cap{animation-delay:.72s}
+.tag{font-size:10px;font-weight:500;letter-spacing:.06em;color:#8b887f;background:#f2f1ee;border:1px solid var(--line);border-radius:4px;padding:3px 9px;text-transform:uppercase}
+.hd .ht{font-size:12px;color:#a5a29a}
+.title{font-size:22px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin:11px 0 4px}
+.sub{font-size:12.5px;color:var(--mut);margin-bottom:26px}
+.ladder{display:flex;align-items:flex-start;justify-content:space-between;padding:0 4px;margin-bottom:6px}
+.stg{display:flex;flex-direction:column;align-items:center;gap:8px;flex:0 0 auto;width:82px;opacity:0;transform:translateY(8px);animation:sin .5s cubic-bezier(.22,1,.36,1) forwards}
+.stg:nth-child(1){animation-delay:.33s}.stg:nth-child(3){animation-delay:.42s}.stg:nth-child(5){animation-delay:.51s}.stg:nth-child(7){animation-delay:.60s}.stg:nth-child(9){animation-delay:.69s}
+@keyframes sin{to{opacity:1;transform:none}}
+.node{width:17px;height:17px;border-radius:50%;border:2px solid #d3d0c8;background:#fff;display:grid;place-items:center;position:relative}
+.node svg{width:10px;height:10px}
+.stg.done .node{background:var(--green);border-color:var(--green)}.stg.done .node svg{stroke:#fff}
+.stg.gate .node{background:var(--acc);border-color:var(--acc);box-shadow:0 0 0 5px rgba(91,155,213,.16);animation:amb 4.6s ease-in-out 1s infinite}
+/* ambient: the gated node breathes its existing halo. Not a state change. */
+@keyframes amb{0%,100%{box-shadow:0 0 0 5px rgba(91,155,213,.16)}50%{box-shadow:0 0 0 8px rgba(91,155,213,.24)}}
+.lb{font-family:var(--mono);font-size:11px;font-weight:560;color:#57544e}
+.stg.gate .lb{color:var(--acc-deep);font-weight:500}
+.stg .pending{color:#b0ada4}
+.gatebadge{display:inline-flex;align-items:center;gap:4px;font-size:8.5px;font-weight:500;letter-spacing:.04em;color:var(--acc-deep);background:#eaf2fb;border:1px solid #d7e6f7;border-radius:4px;padding:2px 6px;text-transform:uppercase}
+.smark{width:11px;height:11px;background:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="%23362D59" d="M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z"/></svg>') center/contain no-repeat;display:inline-block;flex:0 0 11px}
+.conn{flex:1;height:2px;background:#e6e4df;margin-top:9px;border-radius:1px;opacity:0;animation:cin .4s ease forwards}
+.conn:nth-child(2){animation-delay:.40s}.conn:nth-child(4){animation-delay:.49s}.conn:nth-child(6){animation-delay:.58s}.conn:nth-child(8){animation-delay:.67s}
+@keyframes cin{to{opacity:1}}
+.conn.done{background:#cfccc3}
+.cur{flex:1;border:1px solid var(--line);border-radius:5px;background:#fdfcfb;padding:16px 17px;margin-top:22px;display:flex;flex-direction:column}
+.cur-h{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:500;letter-spacing:.08em;color:var(--acc-deep);text-transform:uppercase}
+.cur-h .smark{width:14px;height:14px}
+.cur-id{margin-left:auto;font-family:var(--mono);font-size:11px;color:#a8a59d}
+.cur-t{font-size:15px;font-weight:500;color:var(--ink);line-height:1.4;margin:12px 0 13px}
+.gaterow{display:flex;align-items:center;gap:9px;background:#eaf5ee;border:1px solid #cfe7d8;border-radius:5px;padding:8px 11px;margin-bottom:14px}
+.gaterow .gk{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#3a7a52;font-weight:560}
+.gaterow .gv{margin-left:auto;font-family:var(--mono);font-size:11px;color:#3a7a52}
+.cur-meta{display:flex;align-items:center;gap:9px;margin-top:auto}
+.mchip{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#57544e;background:#f4f3f0;border:1px solid var(--line);border-radius:4px;padding:4px 10px}
+.mchip .pd{width:7px;height:7px;border-radius:2px;background:#cf4b3a}
+.mchip .av{width:18px;height:18px;border-radius:50%;overflow:hidden;background:#d9d6ce center/cover;flex:0 0 18px}
+.mchip.hrs{font-family:var(--mono);margin-left:auto;color:#8b887f}
+.cap{font-size:12px;color:var(--faint);text-align:center;margin-top:16px}
+</style><style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit"><div class="stage" id="stage"><div class="card">
+  <div class="hd"><span class="tag">tech</span><span class="ht">Code work · state machine</span></div>
+  <div class="title">Engineering workflow</div>
+  <div class="sub">Branch, open a PR, merge, then gate before it ships.</div>
+  <div class="ladder">
+    <div class="stg done"><span class="node"><svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span class="lb">Branch</span></div>
+    <div class="conn done"></div>
+    <div class="stg done"><span class="node"><svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span class="lb">PR</span></div>
+    <div class="conn done"></div>
+    <div class="stg done"><span class="node"><svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span class="lb">Merged</span></div>
+    <div class="conn"></div>
+    <div class="stg gate"><span class="node"></span><span class="lb">Verifying</span><span class="gatebadge"><span class="smark"></span>gate</span></div>
+    <div class="conn"></div>
+    <div class="stg"><span class="node"></span><span class="lb pending">Done</span></div>
+  </div>
+  <div class="cur">
+    <div class="cur-h"><span class="smark"></span>Verifying · gated<span class="cur-id">IN-14-T5 · engineering</span></div>
+    <div class="cur-t">Implement the fix for the mobile onboarding crash, then rollback if verification fails.</div>
+    <div class="gaterow"><span class="gk"><span class="smark"></span>Sentry gate</span><span class="gv">2 of 2 checks passing</span></div>
+    <div class="cur-meta"><span class="mchip"><span class="pd"></span>P1</span><span class="mchip"><span class="av" style="background-image:url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSIgc2hhcGUtcmVuZGVyaW5nPSJhdXRvIj48bWV0YWRhdGEgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIiB4bWxuczp4c2k9Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvWE1MU2NoZW1hLWluc3RhbmNlIiB4bWxuczpkYz0iaHR0cDovL3B1cmwub3JnL2RjL2VsZW1lbnRzLzEuMS8iIHhtbG5zOmRjdGVybXM9Imh0dHA6Ly9wdXJsLm9yZy9kYy90ZXJtcy8iPjxyZGY6UkRGPjxyZGY6RGVzY3JpcHRpb24+PGRjOnRpdGxlPlBlcnNvbmFzIGJ5IERyYWZ0Yml0PC9kYzp0aXRsZT48ZGM6Y3JlYXRvcj5EcmFmdGJpdCAtIGRyYWZ0Yml0LmNvbTwvZGM6Y3JlYXRvcj48ZGM6c291cmNlIHhzaTp0eXBlPSJkY3Rlcm1zOlVSSSI+aHR0cHM6Ly9wZXJzb25hcy5kcmFmdGJpdC5jb20vPC9kYzpzb3VyY2U+PGRjdGVybXM6bGljZW5zZSB4c2k6dHlwZT0iZGN0ZXJtczpVUkkiPmh0dHBzOi8vY3JlYXRpdmVjb21tb25zLm9yZy9saWNlbnNlcy9ieS80LjAvPC9kY3Rlcm1zOmxpY2Vuc2U+PGRjOnJpZ2h0cz5SZW1peCBvZiDigJ5QZXJzb25hcyBieSBEcmFmdGJpdOKAnSAoaHR0cHM6Ly9wZXJzb25hcy5kcmFmdGJpdC5jb20vKSBieSDigJ5EcmFmdGJpdCAtIGRyYWZ0Yml0LmNvbeKAnSwgbGljZW5zZWQgdW5kZXIg4oCeQ0MgQlkgNC4w4oCdIChodHRwczovL2NyZWF0aXZlY29tbW9ucy5vcmcvbGljZW5zZXMvYnkvNC4wLyk8L2RjOnJpZ2h0cz48L3JkZjpEZXNjcmlwdGlvbj48L3JkZjpSREY+PC9tZXRhZGF0YT48bWFzayBpZD0idmlld2JveE1hc2siPjxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjAiIHJ5PSIwIiB4PSIwIiB5PSIwIiBmaWxsPSIjZmZmIiAvPjwvbWFzaz48ZyBtYXNrPSJ1cmwoI3ZpZXdib3hNYXNrKSI+PHJlY3QgZmlsbD0iI2ZmZDVkYyIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiB4PSIwIiB5PSIwIiAvPjxwYXRoIGQ9Ik0zNyA0Ni4wOFY1MmE1IDUgMCAwIDEtMTAgMHYtNS45MkExNC4wNCAxNC4wNCAwIDAgMSAxOC41OCAzN2gtLjA4YTQuNSA0LjUgMCAwIDEtLjUtOC45N1YyN2ExNCAxNCAwIDEgMSAyOCAwdjEuMDNhNC41IDQuNSAwIDAgMS0uNTggOC45N0ExNC4wNCAxNC4wNCAwIDAgMSAzNyA0Ni4wOFoiIGZpbGw9IiM5MjU5NGIiLz48bWFzayBpZD0icGVyc29uYXMtYSIgc3R5bGU9Im1hc2stdHlwZTpsdW1pbmFuY2UiIG1hc2tVbml0cz0idXNlclNwYWNlT25Vc2UiIHg9IjE0IiB5PSIxMyIgd2lkdGg9IjM2IiBoZWlnaHQ9IjQ0Ij48cGF0aCBkPSJNMzcgNDYuMDhWNTJhNSA1IDAgMCAxLTEwIDB2LTUuOTJBMTQuMDQgMTQuMDQgMCAwIDEgMTguNTggMzdoLS4wOGE0LjUgNC41IDAgMCAxLS41LTguOTdWMjdhMTQgMTQgMCAxIDEgMjggMHYxLjAzYTQuNSA0LjUgMCAwIDEtLjU4IDguOTdBMTQuMDQgMTQuMDQgMCAwIDEgMzcgNDYuMDhaIiBmaWxsPSIjZmZmIi8+PC9tYXNrPjxnIG1hc2s9InVybCgjcGVyc29uYXMtYSkiPjxwYXRoIGQ9Ik0zMiAxM2ExNCAxNCAwIDAgMSAxNCAxNHY2YTE0IDE0IDAgMSAxLTI4IDB2LTZhMTQgMTQgMCAwIDEgMTQtMTRaIiBmaWxsPSIjZmZmIiBzdHlsZT0ibWl4LWJsZW5kLW1vZGU6b3ZlcmxheSIgb3BhY2l0eT0iLjM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIwIDI0KSI+PGcgZmlsbD0iIzFCMDY0MCI+PHBhdGggZD0iTTYgNmExLjUgMS41IDAgMSAwIDAtMyAxLjUgMS41IDAgMCAwIDAgM1pNMTggNmExLjUgMS41IDAgMSAwIDAtMyAxLjUgMS41IDAgMCAwIDAgM1oiLz48cGF0aCBkPSJNOSAySDN2Nmg2VjJaTTIxIDJoLTZ2Nmg2VjJaIiBvcGFjaXR5PSIuOCIvPjxwYXRoIGZpbGwtcnVsZT0iZXZlbm9kZCIgY2xpcC1ydWxlPSJldmVub2RkIiBkPSJNMTMgMS4wNWMuNjUgMCAxLjIxLS4yIDEuODQtLjQyQzE1LjY2LjMzIDE2LjYgMCAxOCAwYzEuNjcgMCAzLjMzLjM1IDUgMS4wNWwxIC41M3YxLjU4bC0xIC41MnYzLjE2QTMuMDggMy4wOCAwIDAgMSAyMCAxMGgtNGMtMS42NiAwLTMtMS40MS0zLTMuMTZWMy4xNmgtMnYzLjY4QTMuMDggMy4wOCAwIDAgMSA4IDEwSDRjLTEuNjYgMC0zLTEuNDEtMy0zLjE2VjMuNjhsLTEtLjUyVjEuNThsMS0uNTNBMTIuOCAxMi44IDAgMCAxIDYgMGMxLjQgMCAyLjM0LjMzIDMuMTYuNjMuNjMuMjIgMS4xOS40MiAxLjg0LjQyaDJaTTguMjQgMi41MkE2LjEgNi4xIDAgMCAwIDYgMi4xMWMtMSAwLTIgLjE0LTMgLjQ0djQuM2MwIC41Ny40NSAxLjA0IDEgMS4wNGg0Yy41NSAwIDEtLjQ3IDEtMS4wNVYyLjhsLS43Ni0uMjdaTTE1IDIuOGwuNzYtLjI3QTYuMSA2LjEgMCAwIDEgMTggMi4xMWMxIDAgMiAuMTQgMyAuNDR2NC4zYzAgLjU3LS40NSAxLjA0LTEgMS4wNGgtNGMtLjU1IDAtMS0uNDctMS0xLjA1VjIuOFoiLz48L2c+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIgMikiPjxwYXRoIGQ9Ik0zMCAyLjVhMiAyIDAgMCAwLTEuOCAxLjExIDIgMiAwIDAgMC0zLjQyIDEuMDYgMiAyIDAgMCAwLTIuOTYgMi4wMiAyIDIgMCAwIDAtMi4yMyAyLjggMiAyIDAgMCAwLTEuMzEgMy4zM0EyIDIgMCAwIDAgMTggMTYuNGEyIDIgMCAwIDAtLjU1IDIuMzggMTQgMTQgMCAwIDEgMjUuMDggMEEyIDIgMCAwIDAgNDIgMTYuNGEyIDIgMCAwIDAtLjI3LTMuNTggMiAyIDAgMCAwLTEuMy0zLjMzIDIgMiAwIDAgMC0yLjI0LTIuOCAyIDIgMCAwIDAtMi45Ni0yLjAyIDIgMiAwIDAgMC0zLjQzLTEuMDZBMiAyIDAgMCAwIDMwIDIuNTFaIiBmaWxsPSIjNmM0NTQ1Ii8+PHBhdGggZD0iTTQzLjkzIDIzLjYzQTE0IDE0IDAgMCAwIDMxIDE1aC0yYTE0IDE0IDAgMCAwLTEyLjkzIDguNjMgMTQgMTQgMCAwIDEgMjcuODYgMFoiIGZpbGw9IiNGNTVEODEiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTEgNDQpIj48cGF0aCBkPSJNMzIgMjBIMTB2LThhMTEgMTEgMCAwIDEgNi05LjhWNGE1IDUgMCAwIDAgMTAgMFYyLjJhMTEgMTEgMCAwIDEgNiA5Ljh2OFoiIGZpbGw9IiNlMjQ1NTMiLz48bWFzayBpZD0iYm9keVNtYWxsLWEiIHN0eWxlPSJtYXNrLXR5cGU6bHVtaW5hbmNlIiBtYXNrVW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4PSIxMCIgeT0iMiIgd2lkdGg9IjIyIiBoZWlnaHQ9IjE4Ij48cGF0aCBkPSJNMzIgMjBIMTB2LThhMTEgMTEgMCAwIDEgNi05LjhWNGE1IDUgMCAwIDAgMTAgMFYyLjJhMTEgMTEgMCAwIDEgNiA5Ljh2OFoiIGZpbGw9IiNmZmYiLz48L21hc2s+PGcgbWFzaz0idXJsKCNib2R5U21hbGwtYSkiPjxwYXRoIG9wYWNpdHk9Ii4xNCIgZD0iTTIwLjYyIDguMjUgMjIgOGwxLjIuNUwxMCAxNWwxMC42Mi02Ljc1WiIgZmlsbD0iIzAwMCIvPjxwYXRoIGQ9Ik0yMSAxaDExdjQ3SDEwVjE1bDEzLjM0LTYuNThMMjEgMVoiIGZpbGw9IiNmZmYiIHN0eWxlPSJtaXgtYmxlbmQtbW9kZTpvdmVybGF5IiBvcGFjaXR5PSIuMjYiLz48L2c+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDIzIDM2KSI+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik05IDJjLS43NiAwLTEuNTEtLjE0LTIuMjctLjQxQTIuMDMgMi4wMyAwIDAgMCA0IDMuNWMwIDEuNC44MiAyLjYgMiAzLjE3YTMgMyAwIDAgMCA2IDAgMy41IDMuNSAwIDAgMCAyLTMuMTcgMi4wMyAyLjAzIDAgMCAwLTIuNzMtMS45MUMxMC41MSAxLjg2IDkuNzYgMiA5IDJaTTcuNTkgN2gyLjgyQTEuNSAxLjUgMCAwIDEgNy42IDdaIiBmaWxsPSIjNDU2REZGIi8+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0xMiA2LjV2LjE3YTMuNSAzLjUgMCAwIDAgMi0zLjE3IDIuMDMgMi4wMyAwIDAgMC0yLjczLTEuOTEgNi42MSA2LjYxIDAgMCAxLTQuNTQgMEEyLjAzIDIuMDMgMCAwIDAgNCAzLjVjMCAxLjQuODIgMi42IDIgMy4xN1Y2LjVhMyAzIDAgMSAxIDYgMFpNNy41OSA3aDIuODJBMS41IDEuNSAwIDEgMCA3LjYgN1oiIGZpbGw9IiNmZmYiIGZpbGwtb3BhY2l0eT0iLjMiIHN0eWxlPSJtaXgtYmxlbmQtbW9kZTpsaWdodGVuIi8+PGNpcmNsZSBjeD0iOSIgY3k9IjQuNSIgcj0iMS41IiBmaWxsPSIjZmZmIi8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDI0IDI4KSI+PHBhdGggZD0iTTUuMjkgNi4yNGEuNzUuNzUgMCAxIDEgMS40Mi0uNDhjLjIzLjcuNjIgMSAxLjMgMSAuNjYgMCAxLjA1LS4zIDEuMjgtMWEuNzUuNzUgMCAxIDEgMS40Mi40OGMtLjQyIDEuMy0xLjM3IDIuMDEtMi43IDIuMDFTNS43MiA3LjU0IDUuMyA2LjI0WiIgZmlsbD0iIzAwMCIgc3R5bGU9Im1peC1ibGVuZC1tb2RlOm92ZXJsYXkiIG9wYWNpdHk9Ii4zNiIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxNCAyNikiPjwvZz48L2c+PC9zdmc+')"></span>Priya Nayar</span><span class="mchip hrs">12h</span></div>
+  </div>
+  <div class="cap">Verifying is the one gated step, held by the Sentry check.</div>
+</div></div></div>
+<script>
+(function(){"use strict";
+var fit=document.getElementById('fit'),stage=document.getElementById('stage');
+var SW=600,SH=600,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){var m=(location.search.match(/beat=(\w+)/)||[])[1];
+ if(m==='full'){document.querySelectorAll('.stg,.conn,.hd,.title,.sub,.cur,.cap').forEach(function(e){e.style.animation='none';e.style.opacity='1';e.style.transform='none';});}
+ requestAnimationFrame(function(){stage.classList.add('in');});}
+if(document.readyState!=='loading')boot();else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script></body></html>

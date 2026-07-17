@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Trust Center</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e8e7e3;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--ink:#26241f;--ink2:#3f3c35;--mut:#8b887f;--faint:#b3b0a8;--line:#eae8e3;--line2:#e3e0d9;--card:#fffefb;--amber:#b98a3f;--amber-bg:#f7f0e2;--amber-bd:#ecdfc4;--ok:#4f9a63;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:540px;height:540px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:38px}
+.trust{width:456px;background:var(--card);border:1px solid var(--line);border-radius:15px;box-shadow:0 34px 72px -42px rgba(40,34,26,.36);padding:22px 24px 20px;opacity:0;transform:translateY(14px);transition:opacity .6s ease,transform .6s cubic-bezier(.22,1,.36,1)}
+.trust.in{opacity:1;transform:none}
+.t-head{display:flex;align-items:center;gap:10px;padding-bottom:17px;border-bottom:1px solid var(--line);margin-bottom:5px}
+.t-head .sh{width:20px;height:20px;color:var(--ink2)}
+.t-head .sh svg{width:20px;height:20px}
+.t-head .tt{font-size:16px;font-weight:500;color:var(--ink);letter-spacing:-.01em}
+.t-head .live{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:10px;letter-spacing:.05em;color:var(--ok)}
+.t-head .live .d{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.block{padding:16px 2px;border-bottom:1px solid var(--line);opacity:0;transform:translateY(6px);transition:opacity .45s ease,transform .45s cubic-bezier(.22,1,.36,1)}
+.trust.in .block{opacity:1;transform:none}
+.trust.in .block.b1{transition-delay:.18s}
+.trust.in .block.b2{transition-delay:.30s}
+.trust.in .block.b3{transition-delay:.42s}
+.block:last-child{border-bottom:none;padding-bottom:4px}
+.b-label{font-size:9px;font-weight:500;letter-spacing:.12em;color:var(--faint);text-transform:uppercase;margin-bottom:11px}
+/* advisory */
+.advisory{display:flex;align-items:center;gap:11px}
+.adv-ic{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:#f6f5f2;border:1px solid var(--line2);display:grid;place-items:center;color:var(--amber)}
+.adv-ic svg{width:16px;height:16px}
+.adv-id{font-family:var(--mono);font-size:13px;color:var(--ink2)}
+.sev{margin-left:auto;font-size:10.5px;font-weight:500;color:var(--amber);background:var(--amber-bg);border:1px solid var(--amber-bd);border-radius:5px;padding:3px 9px}
+.status{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--mut)}
+.status .sd{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+/* isolation */
+.iso{display:flex;align-items:center;gap:11px;font-size:13.5px;color:var(--ink2)}
+.iso .lk{flex:0 0 30px;width:30px;height:30px;border-radius:8px;background:#f6f5f2;border:1px solid var(--line2);display:grid;place-items:center;color:var(--mut)}
+.iso .lk svg{width:16px;height:16px}
+.iso .ent{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--mut);background:#f6f5f2;border:1px solid var(--line2);border-radius:5px;padding:3px 8px}
+/* attestation */
+.attest{display:flex;align-items:center;gap:12px}
+.soc{display:flex;align-items:center;gap:10px}
+.seal{flex:0 0 34px;width:34px;height:34px;border-radius:50%;background:#eef6f0;border:1px solid #d4e8da;display:grid;place-items:center;color:var(--ok)}
+.seal svg{width:18px;height:18px}
+.soc-name{font-size:13.5px;font-weight:500;color:var(--ink2);letter-spacing:-.005em}
+.soc-date{font-size:10.5px;color:var(--faint);margin-top:2px}
+.req{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--acc-deep);letter-spacing:-.005em;cursor:pointer}
+.req svg{width:14px;height:14px}
+/* ambient: barely-there breath on the one blue accent, starts after the entrance settles */
+@keyframes ambt{0%,100%{opacity:1}50%{opacity:.86}}
+.trust.in .req{animation:ambt 4.6s ease-in-out 1.1s infinite}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="trust" id="trust">
+        <div class="t-head">
+          <span class="sh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+          <span class="tt">Trust Center</span>
+          <span class="live"><span class="d"></span>All systems verified</span>
+        </div>
+        <div class="block b1">
+          <div class="b-label">Security advisory</div>
+          <div class="advisory">
+            <span class="adv-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M12 8v4M12 15.5h.01"/></svg></span>
+            <span class="adv-id">VDR-2025-014</span>
+            <span class="sev">Medium</span>
+            <span class="status"><span class="sd"></span>Triaged</span>
+          </div>
+        </div>
+        <div class="block b2">
+          <div class="b-label">Tenant isolation</div>
+          <div class="iso">
+            <span class="lk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+            Per tenant sandbox
+            <span class="ent">Entity #e4471</span>
+          </div>
+        </div>
+        <div class="block b3">
+          <div class="b-label">Attestation</div>
+          <div class="attest">
+            <div class="soc">
+              <span class="seal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 1.6 2.7-.2 1 2.5 2.3 1.4-.8 2.6.8 2.6-2.3 1.4-1 2.5-2.7-.2L12 21l-2.2-1.6-2.7.2-1-2.5-2.3-1.4.8-2.6-.8-2.6 2.3-1.4 1-2.5 2.7.2z"/><path d="M9 12l2 2 4-4"/></svg></span>
+              <div><div class="soc-name">SOC 2 Type II</div><div class="soc-date">issued 2026-03-01</div></div>
+            </div>
+            <span class="req">Request documentation <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=540, SH=540, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ document.getElementById('trust').classList.add('in'); return; }
+  setTimeout(function(){ document.getElementById('trust').classList.add('in'); },260);
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

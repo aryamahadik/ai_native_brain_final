@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tickets · The old way</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--line2:#e2ded6;--ink:#24221d;--ink2:#3a372f;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--dead:#a8a49b;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:530px;height:530px;position:relative;overflow:hidden;border-radius:2px;background:#f7f5f1;opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.split{position:absolute;inset:0;display:flex}
+.pane{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;padding:22px 18px}
+.pane.l{background:#f1efea;border-right:1px solid var(--line2)}
+.pane.r{background:#fdfcfa}
+
+/* ---- cursor ---- */
+.cursor{position:absolute;left:0;top:0;width:22px;height:22px;z-index:60;pointer-events:none;filter:drop-shadow(0 3px 4px rgba(0,0,0,.28));will-change:transform;opacity:0;transition:opacity .35s ease}
+.cursor.on{opacity:1}
+.cursor svg{width:22px;height:22px;display:block}
+.ripple{position:absolute;left:0;top:0;width:14px;height:14px;border-radius:50%;border:2px solid rgba(91,155,213,.65);transform:translate(-50%,-50%) scale(.3);opacity:0;z-index:55;pointer-events:none;transition:opacity .45s ease,transform .45s ease}
+.ripple.go{opacity:.75;transform:translate(-50%,-50%) scale(2.1)}
+
+/* ---- LEFT: the old way, an empty create issue form ---- */
+.jw{background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 18px 40px -30px rgba(40,34,26,.4);padding:13px 13px 12px}
+.jw-head{display:flex;align-items:center;gap:8px;padding-bottom:11px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.tkt{width:13px;height:13px;flex:0 0 13px;color:var(--ghost)}
+.tkt svg{width:13px;height:13px;display:block}
+.jw-title{font-size:11.5px;font-weight:560;color:var(--ink2);letter-spacing:-.005em}
+.jw-eb{margin-left:auto;font-size:8px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
+.fld{margin-bottom:10px}
+.lbl{font-size:8.5px;font-weight:500;letter-spacing:.05em;color:var(--faint);text-transform:uppercase;margin-bottom:4px}
+.lbl .req{color:#c48b8b}
+.ctl{display:flex;align-items:center;gap:6px;height:24px;border:1px solid var(--line2);border-radius:4px;background:#faf9f7;padding:0 7px}
+.ctl-v{font-size:10px;color:var(--ink2)}
+.ctl-v.m{color:var(--dead)}
+.chev{margin-left:auto;width:8px;height:8px;color:var(--ghost)}
+.chev svg{width:8px;height:8px;display:block}
+.av{width:11px;height:11px;flex:0 0 11px;border-radius:50%;border:1px dashed var(--ghost)}
+.inp{display:flex;align-items:center;height:24px;border:1.5px solid var(--line2);border-radius:4px;background:#fff;padding:0 7px;box-shadow:0 0 0 0 rgba(91,155,213,0);transition:border-color .3s ease,box-shadow .3s ease}
+.inp.focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(91,155,213,.12)}
+/* JS drives the blink: a CSS keyframe blink cannot be captured or verified headlessly */
+.caret{display:block;width:1.5px;height:12px;background:var(--acc);opacity:0;transition:opacity .12s linear}
+.caret.on{opacity:1}
+.area{height:52px;border:1px solid var(--line2);border-radius:4px;background:#faf9f7}
+.jw-foot{display:flex;justify-content:flex-end;gap:7px;padding-top:11px;border-top:1px solid var(--line);margin-top:12px}
+.btn{font-size:9.5px;font-weight:500;border-radius:4px;padding:5px 11px}
+.btn.ghost{color:var(--mut);background:transparent}
+.btn.dis{color:var(--dead);background:#eceae5;border:1px solid var(--line2);transition:transform .09s ease}
+.l-cap{margin-top:12px;text-align:center;font-size:9px;letter-spacing:.04em;color:var(--faint);opacity:0;transition:opacity .45s ease}
+.l-cap.in{opacity:1}
+
+/* ---- RIGHT: the board that writes itself ---- */
+.cf{margin-bottom:12px;opacity:0;transform:translateY(6px);transition:opacity .45s ease,transform .5s cubic-bezier(.22,1,.36,1)}
+.cf.in{opacity:1;transform:none}
+.cf-top{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+.cf-eb{font-size:8.5px;font-weight:500;letter-spacing:.11em;color:var(--faint);text-transform:uppercase}
+.cf-id{font-family:var(--mono);font-size:10.5px;font-weight:500;color:var(--acc-deep)}
+.cf-title{font-size:12px;font-weight:560;color:var(--ink);line-height:1.34;letter-spacing:-.01em}
+.thread{position:relative;padding-left:16px}
+/* height reveal, not stroke-dashoffset: dashoffset does not advance headlessly */
+.rail{position:absolute;left:3px;top:4px;height:0;border-left:1.5px dashed var(--ghost);transition:height .65s cubic-bezier(.45,0,.2,1)}
+.rail.draw{height:calc(100% - 22px)}
+.tk{position:relative;background:#fff;border:1px solid var(--line);border-radius:7px;box-shadow:0 12px 26px -22px rgba(40,34,26,.38);padding:8px 10px;margin-bottom:8px;opacity:0;transform:translateY(-9px);transition:opacity .38s ease,transform .46s cubic-bezier(.34,1.35,.6,1)}
+.tk.in{opacity:1;transform:none}
+.tk:last-child{margin-bottom:0}
+.tk::before{content:"";position:absolute;left:-16.5px;top:15px;width:6px;height:6px;border-radius:50%;background:#fff;border:1.5px solid var(--acc);opacity:0;transform:scale(.4);transition:opacity .28s ease,transform .34s cubic-bezier(.34,1.6,.6,1)}
+.tk.in::before{opacity:1;transform:none}
+.tk-top{display:flex;align-items:center;gap:6px}
+.tk-id{font-family:var(--mono);font-size:9px;font-weight:500;color:var(--acc-deep)}
+.tk-tag{font-size:7.5px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);background:#f2f1ee;border:1px solid var(--line);border-radius:3px;padding:1px 5px}
+.tk-stage{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:8px;font-weight:500;color:#6d6a61;background:#f4f3f0;border:1px solid #eae8e3;border-radius:20px;padding:1px 6px 1px 5px;white-space:nowrap}
+.tk-stage .sd{width:4px;height:4px;border-radius:50%;background:#b4b1a8}
+.tk-title{font-size:10.5px;font-weight:500;color:var(--ink2);line-height:1.36;margin-top:4px}
+.r-cap{margin-top:12px;text-align:center;font-size:9px;letter-spacing:.04em;color:var(--faint);opacity:0;transition:opacity .45s ease}
+.r-cap.in{opacity:1}
+@media (prefers-reduced-motion:reduce){
+  .stage,.cf,.tk,.rail,.inp,.caret,.l-cap,.r-cap,.cursor,.ripple{transition:none}
+}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="split">
+
+      <div class="pane l">
+        <div class="jw">
+          <div class="jw-head">
+            <span class="tkt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 0 4 15.5V19h16v-3.5a2.5 2.5 0 0 1 0-7V5H4z"/></svg></span>
+            <span class="jw-title">Create issue</span>
+            <span class="jw-eb">The old way</span>
+          </div>
+          <div class="fld">
+            <div class="lbl">Project</div>
+            <div class="ctl"><span class="ctl-v">Onboarding</span><span class="chev"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5L6 7.5 9 4.5"/></svg></span></div>
+          </div>
+          <div class="fld">
+            <div class="lbl">Summary <span class="req">*</span></div>
+            <div class="inp" id="inp"><span class="caret" id="caret"></span></div>
+          </div>
+          <div class="fld">
+            <div class="lbl">Description</div>
+            <div class="area"></div>
+          </div>
+          <div class="fld" style="margin-bottom:0">
+            <div class="lbl">Assignee</div>
+            <div class="ctl"><span class="av"></span><span class="ctl-v m">Unassigned</span></div>
+          </div>
+          <div class="jw-foot"><span class="btn ghost">Cancel</span><span class="btn dis" id="create">Create</span></div>
+        </div>
+        <div class="l-cap" id="lcap">still waiting for a human to type</div>
+      </div>
+
+      <div class="pane r">
+        <div class="cf" id="cf">
+          <div class="cf-top"><span class="cf-eb">Case file</span><span class="cf-id">IN-42</span></div>
+          <div class="cf-title">Invite codes silently rejected at onboarding</div>
+        </div>
+        <div class="thread">
+          <span class="rail" id="rail"></span>
+          <div class="tk" id="k0">
+            <div class="tk-top"><span class="tk-id">IN-42-T1</span><span class="tk-tag">tech</span><span class="tk-stage"><span class="sd"></span>Branch</span></div>
+            <div class="tk-title">Guard invite validation logic</div>
+          </div>
+          <div class="tk" id="k1">
+            <div class="tk-top"><span class="tk-id">IN-42-T2</span><span class="tk-tag">design</span><span class="tk-stage"><span class="sd"></span>Draft</span></div>
+            <div class="tk-title">Design the invite error states</div>
+          </div>
+          <div class="tk" id="k2">
+            <div class="tk-top"><span class="tk-id">IN-42-T3</span><span class="tk-tag">tech</span><span class="tk-stage"><span class="sd"></span>Branch</span></div>
+            <div class="tk-title">Add regression test cover</div>
+          </div>
+          <div class="tk" id="k3">
+            <div class="tk-top"><span class="tk-id">IN-42-T4</span><span class="tk-tag">non-tech</span><span class="tk-stage"><span class="sd"></span>In progress</span></div>
+            <div class="tk-title">Notify the affected customers</div>
+          </div>
+          <div class="tk" id="k4">
+            <div class="tk-top"><span class="tk-id">IN-42-T5</span><span class="tk-tag">tech</span><span class="tk-stage"><span class="sd"></span>PR</span></div>
+            <div class="tk-title">Backfill the rejected invites</div>
+          </div>
+        </div>
+        <div class="r-cap" id="rcap">written from the case file</div>
+      </div>
+
+    </div>
+    <div class="ripple" id="ripple"></div>
+    <div class="cursor" id="cursor">
+      <svg viewBox="0 0 24 24"><path d="M5 3l14 7-6 1.6L10 18z" fill="#1c1a17" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=530, SH=530, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+
+var $=function(id){return document.getElementById(id);};
+var cursor=$('cursor'), ripple=$('ripple'), caret=$('caret'), inp=$('inp'), create=$('create');
+var cf=$('cf'), rail=$('rail'), lcap=$('lcap'), rcap=$('rcap');
+var tks=[$('k0'),$('k1'),$('k2'),$('k3'),$('k4')];
+var HOT={x:4,y:3};
+var curX=430, curY=470;
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function clamp(v,a,b){return v<a?a:v>b?b:v;}
+function easeInOut(t){t=clamp(t,0,1);return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
+function put(){cursor.style.transform='translate('+curX+'px,'+curY+'px)';}
+put();
+function stageXY(el){
+  var s=stage.getBoundingClientRect(), r=el.getBoundingClientRect(), k=(s.width/SW)||1;
+  return {x:((r.left-s.left)+r.width/2)/k, y:((r.top-s.top)+r.height/2)/k};
+}
+// Prefer rAF (smooth for real viewers) but fall back to a timer if rAF is starved,
+// which is what happens under headless virtual time: rAF fires once, timers keep running.
+// Without the fallback every await on a tween never resolves and the whole flow stalls.
+function nextFrame(cb){
+  var done=false, tid=0;
+  function go(){ if(done)return; done=true; if(tid)clearTimeout(tid); cb(); }
+  if(window.requestAnimationFrame) window.requestAnimationFrame(go);
+  tid=setTimeout(go,32);
+}
+function tween(x0,y0,x1,y1,dur){
+  return new Promise(function(res){
+    var t0=performance.now();
+    (function step(){
+      var k=clamp((performance.now()-t0)/dur,0,1), e=easeInOut(k);
+      var arc=Math.sin(k*Math.PI)*Math.min(24,Math.hypot(x1-x0,y1-y0)*0.09);
+      curX=x0+(x1-x0)*e; curY=y0+(y1-y0)*e-arc; put();
+      if(k<1) nextFrame(step); else res();
+    })();
+  });
+}
+function moveTo(el,dur){var p=stageXY(el);return tween(curX,curY,p.x-HOT.x,p.y-HOT.y,dur||780);}
+function ping(){
+  var p={x:curX+HOT.x,y:curY+HOT.y};
+  ripple.style.transition='none';
+  ripple.classList.remove('go');
+  ripple.style.left=p.x+'px'; ripple.style.top=p.y+'px';
+  // force reflow so the reset sticks before we replay the expand
+  void ripple.offsetWidth;
+  ripple.style.transition='opacity .45s ease,transform .45s ease';
+  ripple.classList.add('go');
+  setTimeout(function(){ripple.style.opacity='0';},260);
+  setTimeout(function(){ripple.classList.remove('go');ripple.style.opacity='';},520);
+}
+
+var blinker=null;
+function startBlink(){ stopBlink(); caret.classList.add('on'); blinker=setInterval(function(){caret.classList.toggle('on');},530); }
+function stopBlink(){ if(blinker){clearInterval(blinker);blinker=null;} caret.classList.remove('on'); }
+
+function reset(){
+  stopBlink();
+  inp.classList.remove('focus');
+  cf.classList.remove('in'); rail.classList.remove('draw');
+  tks.forEach(function(t){t.classList.remove('in');});
+  lcap.classList.remove('in'); rcap.classList.remove('in');
+  cursor.classList.remove('on');
+  curX=430; curY=470; put();
+}
+function settle(){
+  inp.classList.add('focus'); caret.classList.add('on');
+  cf.classList.add('in'); rail.classList.add('draw');
+  tks.forEach(function(t){t.classList.add('in');});
+  lcap.classList.add('in'); rcap.classList.add('in');
+}
+
+async function runOnce(){
+  reset();
+  await wait(320);
+  cursor.classList.add('on');
+  // 1) click into the one field that matters. it lights up, and then nothing happens.
+  await moveTo(inp,860);
+  ping(); inp.classList.add('focus'); startBlink();
+  await wait(1250);                       // the dead air IS the point
+  lcap.classList.add('in');
+  await wait(650);
+  // 2) try Create anyway. it is disabled, because a human never typed.
+  await moveTo(create,620);
+  ping();
+  create.style.transform='translateX(-2px)'; await wait(70);
+  create.style.transform='translateX(2px)';  await wait(70);
+  create.style.transform='';                                  // it just refuses
+  await wait(760);
+  // 3) meanwhile, with no cursor at all, the other side writes itself
+  cursor.classList.remove('on');
+  await wait(260);
+  cf.classList.add('in');
+  await wait(520);
+  rail.classList.add('draw');
+  await wait(430);
+  for(var i=0;i<tks.length;i++){ tks[i].classList.add('in'); await wait(230); }
+  await wait(340);
+  rcap.classList.add('in');
+  await wait(2100);                       // hold on the finished board
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ settle(); return; }
+  if(m==='idle'){ reset(); return; }
+  (async function loop(){ await wait(300); while(true){ await runOnce(); await wait(360); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · The confidence gate</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#24221d;--ink2:#3c3931;--body:#55514a;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--warn:#b8894f;--warn-bg:#faf3e8;--warn-bd:#eddfc8;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:560px;height:560px;position:relative;overflow:hidden;border-radius:2px;background:#fffefc;border:1px solid var(--line);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;padding:26px 26px 24px;display:flex;flex-direction:column}
+.eb{font-size:9.5px;font-weight:500;letter-spacing:.14em;color:var(--faint);text-transform:uppercase}
+.title{font-size:20px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:8px;margin-bottom:18px}
+.flow{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center}
+/* claim chip */
+.claim{width:100%;background:#fff;border:1px solid var(--line);border-radius:7px;padding:13px 14px;opacity:0;transform:translateY(-8px);transition:opacity .4s ease,transform .45s cubic-bezier(.22,1,.36,1)}
+.claim.in{opacity:1;transform:none}
+.c-eb{font-size:8px;font-weight:500;letter-spacing:.11em;color:var(--faint);text-transform:uppercase;margin-bottom:8px}
+.c-x{font-size:14.5px;color:var(--ink);line-height:1.4;letter-spacing:-.01em}
+.c-src{display:flex;align-items:center;gap:7px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:9.5px;color:var(--faint)}
+.c-src .sd{width:5px;height:5px;border-radius:50%;background:var(--ghost)}
+/* connector */
+.conn{width:2px;flex:1;min-height:18px;max-height:46px;background:var(--line2);position:relative;transition:background .35s ease}
+.conn.lit{background:var(--acc)}
+.conn.done{background:var(--line2)}
+/* gate */
+.gate{width:100%;position:relative;overflow:hidden;background:#fff;border:1px solid var(--line);border-radius:7px;padding:13px 14px;opacity:0;transform:translateY(8px);transition:opacity .4s ease,transform .45s cubic-bezier(.22,1,.36,1),border-color .35s ease,box-shadow .35s ease}
+.gate.in{opacity:1;transform:none}
+.gate.run{border-color:var(--soft-bd);box-shadow:0 0 0 3px rgba(91,155,213,.12)}
+.gate.flag{border-color:var(--warn-bd);box-shadow:0 0 0 3px rgba(184,137,79,.1)}
+.g-top{display:flex;align-items:center;gap:9px}
+.g-ic{flex:0 0 26px;width:26px;height:26px;border-radius:6px;background:#f6f5f2;border:1px solid var(--line2);display:grid;place-items:center;color:var(--mut);transition:all .35s ease}
+.gate.run .g-ic{background:var(--soft);border-color:var(--soft-bd);color:var(--acc-deep)}
+.gate.flag .g-ic{background:var(--warn-bg);border-color:var(--warn-bd);color:var(--warn)}
+.g-ic svg{width:14px;height:14px}
+.g-n{font-size:13px;color:var(--ink);font-weight:500;letter-spacing:-.01em}
+.g-d{font-size:10.5px;color:var(--faint);margin-top:8px;padding-left:35px;line-height:1.45}
+.g-ev{margin:11px 0 0 35px;display:flex;flex-direction:column;gap:6px}
+.ge{display:flex;align-items:baseline;gap:10px;font-family:var(--mono);font-size:9.5px}
+.gk{color:var(--faint)}
+.gv{margin-left:auto;color:var(--ink2)}
+.g-flag{display:inline-flex;align-items:center;gap:6px;margin-top:11px;margin-left:35px;font-size:10px;letter-spacing:.03em;color:var(--warn);background:var(--warn-bg);border:1px solid var(--warn-bd);border-radius:4px;padding:4px 8px;opacity:0;transform:translateY(4px);transition:opacity .3s ease,transform .35s cubic-bezier(.22,1,.36,1)}
+.g-flag.on{opacity:1;transform:none}
+.g-flag .fd{width:5px;height:5px;border-radius:50%;background:var(--warn)}
+.scan{position:absolute;left:0;top:0;bottom:0;width:36%;background:linear-gradient(90deg,transparent,rgba(91,155,213,.16),transparent);transform:translateX(-120%);opacity:0}
+.gate.run .scan{opacity:1;animation:sweep .9s ease-in-out}
+@keyframes sweep{to{transform:translateX(320%)}}
+/* confidence pill */
+.pillrow{width:100%;display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;border-radius:6px;padding:8px 13px;letter-spacing:-.005em;transition:color .4s ease,background .4s ease,border-color .4s ease,box-shadow .4s ease}
+.pill{color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd);box-shadow:0 0 0 3px rgba(91,155,213,.1)}
+.pill .pd{width:6px;height:6px;border-radius:50%;background:var(--acc);transition:background .4s ease}
+.pill.capped{color:var(--mut);background:#f4f3ef;border-color:var(--line2);box-shadow:none}
+.pill.capped .pd{background:var(--ghost)}
+.capl{justify-self:end;margin-right:10px;font-size:9.5px;letter-spacing:.06em;color:var(--faint);background:#f6f5f2;border:1px solid var(--line2);border-radius:3px;padding:3px 7px;opacity:0;transform:translateX(6px);transition:opacity .35s ease,transform .35s cubic-bezier(.22,1,.36,1)}
+.capl.on{opacity:1;transform:none}
+.foot{margin-top:16px;font-size:10px;color:var(--faint);line-height:1.5}
+.foot b{color:var(--mut);font-weight:560}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="eb">Anti-hallucination firewall</div>
+      <div class="title">The confidence gate</div>
+      <div class="flow">
+        <div class="claim" id="claim">
+          <div class="c-eb">Root cause claim</div>
+          <div class="c-x">deploy IN-42 caused the activation drop</div>
+          <div class="c-src"><span class="sd"></span>proposed by the investigator &middot; not yet checked</div>
+        </div>
+        <div class="conn" id="c0"></div>
+        <div class="gate" id="gate">
+          <div class="scan"></div>
+          <div class="g-top">
+            <span class="g-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M5 8h14M7 8l-3 6h6zM17 8l-3 6h6z"/></svg></span>
+            <span class="g-n">NLI gate</span>
+          </div>
+          <div class="g-d">checks entailment vs retrieved evidence</div>
+          <div class="g-ev">
+            <div class="ge"><span class="gk">retrieved</span><span class="gv">4 records</span></div>
+            <div class="ge"><span class="gk">entailed verbatim</span><span class="gv">0 of 4</span></div>
+          </div>
+          <span class="g-flag" id="flag"><span class="fd"></span>not verbatim entailed</span>
+        </div>
+        <div class="conn" id="c1"></div>
+        <div class="pillrow">
+          <span class="capl" id="capl">capped</span>
+          <span class="pill" id="pill"><span class="pd"></span><span id="pillTxt">confidence &middot; high</span></span>
+        </div>
+      </div>
+      <div class="foot">a claim the evidence does not literally support <b>cannot stay high</b></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=560, SH=560, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+function reset(){
+  $('claim').classList.remove('in');
+  $('c0').classList.remove('lit'); $('c1').classList.remove('lit');
+  $('gate').classList.remove('in','run','flag');
+  $('flag').classList.remove('on');
+  $('pill').classList.remove('capped'); $('pillTxt').innerHTML='confidence &middot; high';
+  $('capl').classList.remove('on');
+}
+async function runOnce(){
+  reset();
+  await wait(520);
+  // beat 1: the claim enters carrying a blue "confidence · high"
+  $('claim').classList.add('in');
+  await wait(480);
+  $('c0').classList.add('lit');
+  await wait(180);
+  $('gate').classList.add('in');        // the gate arrives (not pre-rendered)
+  await wait(420);
+  // beat 2: the gate runs and flags "not verbatim entailed"
+  $('gate').classList.add('run');
+  await wait(880);
+  $('gate').classList.remove('run'); $('gate').classList.add('flag');
+  $('flag').classList.add('on');
+  await wait(560);
+  // beat 3: the pill is capped high -> medium, recolors muted
+  $('c1').classList.add('lit');
+  await wait(200);
+  $('pill').classList.add('capped'); $('pillTxt').innerHTML='confidence &middot; medium';
+  $('capl').classList.add('on');
+  await wait(900);   // hold
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='high'){ reset(); $('claim').classList.add('in'); $('c0').classList.add('lit'); $('gate').classList.add('in'); return; }
+  if(m==='full'){ $('claim').classList.add('in'); $('c0').classList.add('lit'); $('c1').classList.add('lit');
+    $('gate').classList.add('in','flag'); $('flag').classList.add('on');
+    $('pill').classList.add('capped'); $('pillTxt').innerHTML='confidence &middot; medium'; $('capl').classList.add('on'); return; }
+  (async function loop(){ await wait(300); while(true){ await runOnce(); await wait(360); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

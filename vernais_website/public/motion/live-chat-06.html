@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Wire on the five-phase spine</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#24221d;--ink2:#3c3931;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:560px;height:560px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.eb{position:absolute;left:34px;top:28px;font-size:10px;font-weight:500;letter-spacing:.16em;color:#b0ada4;text-transform:uppercase}
+.board{position:absolute;inset:0}
+.conns{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1}
+.cn{fill:none;stroke:#dcd8d0;stroke-width:1.6;transition:stroke .4s ease,stroke-width .4s ease}
+.cn.lit{stroke:var(--acc);stroke-width:2.4}
+/* the rail */
+.rail{position:absolute;left:350px;top:126px;bottom:96px;width:2px;background:var(--line2);z-index:1}
+.ph{position:absolute;left:330px;display:flex;align-items:center;gap:12px;z-index:2;transform:translateY(-50%)}
+.n{flex:0 0 40px;width:40px;height:40px;border-radius:50%;background:#fff;border:1.8px solid var(--line2);display:grid;place-items:center;font-size:13px;font-weight:500;color:var(--ghost);font-variant-numeric:tabular-nums;transition:all .4s cubic-bezier(.34,1.5,.5,1)}
+.ph.fed .n{border-color:var(--acc);background:var(--soft);color:var(--acc-deep);box-shadow:0 0 0 5px rgba(91,155,213,.14)}
+.pb{display:flex;flex-direction:column;gap:3px}
+.l{font-size:14px;color:var(--mut);font-weight:500;letter-spacing:-.01em;transition:color .4s ease}
+.ph.fed .l{color:var(--ink)}
+.tg{font-size:8.5px;letter-spacing:.07em;color:var(--ghost);background:#fff;border:1px solid var(--line2);border-radius:3px;padding:2px 6px;align-self:flex-start;opacity:0;transform:translateX(-4px);transition:opacity .35s ease,transform .35s cubic-bezier(.22,1,.36,1),color .35s ease,background .35s ease,border-color .35s ease}
+.ph.fed .tg{opacity:1;transform:none;color:var(--acc-deep);background:var(--soft);border-color:var(--soft-bd)}
+/* the Wire chip */
+.wire{position:absolute;left:80px;top:50%;transform:translateY(-50%);z-index:2;background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px 13px;box-shadow:0 16px 34px -22px rgba(40,34,26,.44);transition:border-color .4s ease,box-shadow .4s ease}
+.wire.on{border-color:var(--soft-bd);box-shadow:0 0 0 3px rgba(91,155,213,.13),0 16px 34px -22px rgba(40,34,26,.44)}
+.w-top{display:flex;align-items:center;gap:8px}
+.w-ic{flex:0 0 26px;width:26px;height:26px;border-radius:6px;background:#f6f5f2;border:1px solid var(--line2);display:grid;place-items:center;color:var(--mut);transition:all .4s ease}
+.wire.on .w-ic{background:var(--soft);border-color:var(--soft-bd);color:var(--acc-deep)}
+.w-ic svg{width:14px;height:14px}
+.w-n{font-size:13px;color:var(--ink);font-weight:500;letter-spacing:-.01em}
+.w-d{font-size:9.5px;color:var(--faint);margin-top:8px;padding-top:8px;border-top:1px solid var(--line);line-height:1.4}
+/* travelling pulses */
+.pulse{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 4px rgba(91,155,213,.2),0 0 10px rgba(91,155,213,.7);opacity:0;z-index:5;pointer-events:none}
+.cap{position:absolute;left:0;right:0;bottom:26px;text-align:center;font-size:11px;color:var(--mut);opacity:0;transition:opacity .5s ease}
+.cap.on{opacity:1}
+.cap b{color:var(--acc-deep);font-weight:560}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="eb">The five-phase spine</div>
+    <div class="board" id="board">
+      <svg class="conns" id="conns"></svg>
+      <div class="rail"></div>
+      <div class="ph" id="p0" style="top:126px"><span class="n">1</span><span class="pb"><span class="l">Identify</span></span></div>
+      <div class="ph" id="p1" style="top:206px"><span class="n">2</span><span class="pb"><span class="l">Validate</span><span class="tg">correlations</span></span></div>
+      <div class="ph" id="p2" style="top:286px"><span class="n">3</span><span class="pb"><span class="l">Decide</span><span class="tg">solutions</span></span></div>
+      <div class="ph" id="p3" style="top:366px"><span class="n">4</span><span class="pb"><span class="l">Act</span></span></div>
+      <div class="ph" id="p4" style="top:446px"><span class="n">5</span><span class="pb"><span class="l">Measure</span></span></div>
+      <div class="wire" id="wire">
+        <div class="w-top">
+          <span class="w-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4z"/></svg></span>
+          <span class="w-n">Wire</span>
+        </div>
+        <div class="w-d">every message,<br>scored in place</div>
+      </div>
+      <div class="pulse" id="k0"></div>
+      <div class="pulse" id="k1"></div>
+    </div>
+    <div class="cap" id="cap">Wire feeds <b>Validate</b> and <b>Decide</b></div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=560, SH=560, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+var wait=function(ms){return new Promise(function(r){setTimeout(r,ms);});};
+var NS='http://www.w3.org/2000/svg';
+function k(){return (stage.getBoundingClientRect().width/SW)||1;}
+function pt(el,side){var b=$('board').getBoundingClientRect(),r=el.getBoundingClientRect(),kk=k();
+  return {x:((side==='right'?r.right:side==='left'?r.left:(r.left+r.right)/2)-b.left)/kk,
+          y:((r.top+r.bottom)/2-b.top)/kk};}
+var cns=[];
+function buildConns(){
+  var svg=$('conns'); svg.innerHTML=''; cns=[];
+  var a=pt($('wire'),'right');
+  ['p1','p2'].forEach(function(id){
+    var b=pt($(id).querySelector('.n'),'left');
+    var p=document.createElementNS(NS,'path');
+    var mx=(a.x+b.x)/2;
+    p.setAttribute('d','M'+a.x+' '+a.y+' C'+mx+' '+a.y+' '+mx+' '+b.y+' '+b.x+' '+b.y);
+    p.setAttribute('class','cn'); svg.appendChild(p); cns.push(p);
+  });
+}
+async function pulse(id,toId,dur){
+  var a=pt($('wire'),'right'), b=pt($(toId).querySelector('.n'),'left'), d=$(id);
+  d.style.transition='none'; d.style.left=(a.x-4)+'px'; d.style.top=(a.y-4)+'px'; d.style.transform='none'; d.style.opacity='1';
+  void d.offsetWidth;
+  d.style.transition='transform '+dur+'ms cubic-bezier(.4,0,.25,1),opacity .25s ease '+(dur-110)+'ms';
+  d.style.transform='translate('+(b.x-a.x)+'px,'+(b.y-a.y)+'px)'; d.style.opacity='0';
+}
+function reset(){
+  $('wire').classList.remove('on');
+  $('p1').classList.remove('fed'); $('p2').classList.remove('fed');
+  cns.forEach(function(c){c.classList.remove('lit');});
+  ['k0','k1'].forEach(function(id){var d=$(id);d.style.transition='none';d.style.opacity='0';});
+  $('cap').classList.remove('on');
+}
+async function runOnce(){
+  reset(); buildConns();
+  await wait(650);
+  $('wire').classList.add('on');            // the Wire chip wakes
+  await wait(260);
+  cns.forEach(function(c){c.classList.add('lit');});
+  pulse('k0','p1',560); await wait(140);    // two pulses travel the connectors
+  pulse('k1','p2',560);
+  await wait(520);
+  $('p1').classList.add('fed');             // Validate tints blue + tag lights
+  await wait(160);
+  $('p2').classList.add('fed');             // Decide tints blue + tag lights
+  await wait(300);
+  $('cap').classList.add('on');
+  await wait(1500);                         // settle + hold
+}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ buildConns(); cns.forEach(function(c){c.classList.add('lit');});
+    $('wire').classList.add('on'); $('p1').classList.add('fed'); $('p2').classList.add('fed'); $('cap').classList.add('on'); return; }
+  if(m==='idle'){ buildConns(); reset(); return; }
+  (async function loop(){ await wait(300); while(true){ await runOnce(); await wait(400); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

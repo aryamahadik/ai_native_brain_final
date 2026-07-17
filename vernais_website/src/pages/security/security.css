@@ -1,0 +1,699 @@
+.security-root {
+  --blaze-orange:var(--accent); --mine-shaft:#292929; --card-bg:#f7f6f5; --black:#000;
+  --crowshead-41:rgba(4,3,1,.41); --muted-41:rgba(4,3,1,.41); --muted-59:rgba(3,3,2,.59);
+  --hairline:rgba(34,23,11,.09); --grid-line:#e8e6e4;
+  --container:1336px; --tag-w:213.75px;
+  --ease:cubic-bezier(.22,.61,.36,1); --spring:cubic-bezier(.34,1.4,.5,1);
+  --serif:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --display:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --hero-display:"Cormorant Garamond","Martina Plantijn",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  scroll-behavior:smooth; scroll-padding-top:88px;
+}
+.security-root *, .security-root *::before, .security-root *::after {box-sizing:border-box}
+.security-root {
+  margin:0; background:#fff; color:var(--mine-shaft);
+  font-family:var(--sans); font-size:16px; font-weight:400; line-height:1.5;
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  text-rendering:optimizeLegibility; font-feature-settings:"kern" 1,"liga" 1;
+  overflow-x:hidden;
+}
+.security-root p {margin:0}
+.security-root h1, .security-root h2, .security-root h3, .security-root h4 {margin:0;font-weight:400}
+.security-root ul {margin:0;padding:0;list-style:none}
+.security-root a {color:inherit;text-decoration:none}
+.security-root b, .security-root strong {font-weight:600}
+.security-root code {font-family:var(--mono)}
+.security-root :focus-visible {outline:2px solid var(--blaze-orange);outline-offset:2px;border-radius:2px}
+.security-root .sec-container {width:min(var(--container),100%);margin:0 auto;padding:0 24px}
+.security-root .sec-pad {padding:120px 0}
+.security-root .sec-pad-sm {padding:80px 0}
+.security-root .sec-pad-dark {padding:120px 0 80px}
+.security-root .sec-dark {background:#000;color:#fff}
+.security-root .sec-nearblack {background:#0a0a0a;color:#fff}
+.security-root .sec-nebula {background:#0a0403;color:#fff}
+.security-root .sec-white {background:#fff;color:var(--mine-shaft)}
+.security-root .sec-warm {background:var(--card-bg);color:var(--mine-shaft)}
+.security-root .sec-hero, .security-root .sec-thesis, .security-root .sec-firewall, .security-root .sec-determinism, .security-root .sec-isolation-sec, .security-root .sec-crypto-sec, .security-root .sec-roles-sec, .security-root .sec-audit-sec, .security-root .sec-compliance-sec, .security-root .sec-principles-sec, .security-root .sec-cta {position:relative}
+.security-root .sec-scroll-x {overflow-x:auto;-webkit-overflow-scrolling:touch}
+.security-root .sec-visually-hidden {
+  position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
+}
+.security-root .sec-h1 {
+  font-family:var(--hero-display);font-weight:300;
+  font-size:clamp(40px,3.4vw,56px);line-height:1.06;letter-spacing:-.03em;
+}
+.security-root .sec-h2 {
+  font-family:var(--display);font-weight:400;
+  font-size:clamp(36px,4.5vw,52px);line-height:1.08;letter-spacing:-.02em;
+  color:var(--mine-shaft);
+}
+.security-root .sec-h2--onDark {color:#fff}
+.security-root .sec-h2-sub {
+  font-family:var(--display);font-weight:400;
+  font-size:clamp(28px,3.5vw,42px);line-height:1.12;letter-spacing:-.02em;
+  color:var(--crowshead-41);
+}
+.security-root .sec-h3 {
+  font-family:var(--display);font-weight:400;
+  font-size:clamp(22px,2.4vw,28px);line-height:1.12;letter-spacing:-.02em;
+  color:var(--mine-shaft);
+}
+.security-root .sec-h3--onDark {color:#fff}
+.security-root .sec-eyebrow {
+  display:block;margin:0 0 16px;font-family:var(--sans);font-weight:500;
+  font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+  color:rgba(41,41,41,.4);
+}
+.security-root .sec-eyebrow--accent {color:var(--blaze-orange);opacity:.85}
+.security-root .sec-eyebrow--light {color:rgba(255,255,255,.42)}
+.security-root .sec-eyebrow-num {font-family:var(--mono);font-weight:500;letter-spacing:0;color:var(--muted-59)}
+.security-root .sec-eyebrow--light .sec-eyebrow-num {color:rgba(255,255,255,.55)}
+.security-root .sec-sub {
+  font-family:var(--sans);font-weight:400;font-size:17px;line-height:26px;
+  letter-spacing:-.18px;color:var(--muted-59);
+}
+.security-root .sec-sub--onDark {color:rgba(255,255,255,.6)}
+.security-root .sec-sub b {color:var(--mine-shaft)}
+.security-root .sec-sub--onDark b {color:#fff}
+.security-root .sec-body {
+  font-family:var(--sans);font-weight:400;font-size:15px;line-height:22px;
+  letter-spacing:-.15px;color:var(--muted-59);
+}
+.security-root .sec-body--onDark {color:rgba(255,255,255,.6)}
+.security-root .sec-body b {color:var(--mine-shaft)}
+.security-root .sec-body--onDark b {color:#fff}
+.security-root .sec-lead {
+  font-family:var(--display);font-weight:400;font-size:clamp(24px,2.6vw,30px);
+  line-height:1.3;letter-spacing:-.02em;color:var(--mine-shaft);
+}
+.security-root .sec-lead--onDark {color:#fff}
+.security-root .sec-muted {color:var(--muted-41)}
+.security-root .sec-h2--onDark .sec-muted, .security-root .sec-dark .sec-muted, .security-root .sec-nearblack .sec-muted, .security-root .sec-nebula .sec-muted, .security-root .sec-lead--onDark .sec-muted {color:rgba(255,255,255,.42)}
+.security-root .sec-mono {font-family:var(--mono);font-size:.9em;letter-spacing:0;word-break:break-word}
+.security-root .sec-dim {color:rgba(255,255,255,.25)}
+.security-root .sec-head {max-width:780px;margin-bottom:56px}
+.security-root .sec-head .sec-lead {margin-top:24px}
+.security-root .sec-head .sec-sub {margin-top:20px}
+.security-root .sec-head .sec-lead + .sec-sub {margin-top:16px}
+.security-root .sec-btn {
+  display:inline-flex;align-items:center;justify-content:center;height:32px;
+  padding:0 18px;border-radius:160px;border:1px solid transparent;
+  font-family:var(--sans);font-weight:500;font-size:14px;letter-spacing:-.14px;
+  white-space:nowrap;cursor:pointer;text-decoration:none;
+  transition:transform .2s var(--ease),background .2s,border-color .2s,box-shadow .2s,color .2s;
+}
+.security-root .sec-btn:hover {transform:translateY(-1px)}
+.security-root .sec-btn--solid-light {background:#fff;color:#000}
+.security-root .sec-btn--solid-light:hover {box-shadow:0 8px 32px rgba(255,255,255,.15)}
+.security-root .sec-btn--solid-dark {background:var(--mine-shaft);color:#fff}
+.security-root .sec-btn--solid-dark:hover {background:#1a1a1a}
+.security-root .sec-btn--outline {background:#fff;color:var(--mine-shaft);border-color:var(--hairline)}
+.security-root .sec-btn--outline:hover {border-color:rgba(41,41,41,.18);background:#faf9f8}
+.security-root .sec-btn--outline-dark {background:transparent;color:#fff;border-color:rgba(255,255,255,.3)}
+.security-root .sec-btn--outline-dark:hover {background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.5)}
+.security-root .sec-btn--ghost {background:transparent;color:#fff;border-color:rgba(255,255,255,.22)}
+.security-root .sec-btn--ghost:hover {border-color:rgba(255,255,255,.4)}
+.security-root .sec-pill {
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:160px;
+  font-family:var(--sans);font-size:10.5px;font-weight:500;line-height:1.3;
+  white-space:normal;
+}
+.security-root .sec-pill--ok {background:rgba(22,163,74,.1);color:#15803d}
+.security-root .sec-pill--new {background:rgba(59,130,246,.1);color:#1d4ed8}
+.security-root .sec-pill--hot {background:rgba(91, 155, 213,.12);color:#3f7fb8}
+.security-root .sec-pill--draft {background:#f0efed;color:var(--muted-59)}
+.security-root .sec-pill--struck {text-decoration:line-through;opacity:.55}
+.security-root .sec-conf {white-space:nowrap}
+.security-root .sec-grid {
+  display:grid;
+  border-top:1px solid var(--grid-line);border-left:1px solid var(--grid-line);
+  background:transparent;
+}
+.security-root .sec-grid--2 {grid-template-columns:1fr 1fr}
+.security-root .sec-grid--3 {grid-template-columns:repeat(3,1fr)}
+.security-root .sec-grid--4 {grid-template-columns:repeat(4,1fr)}
+.security-root .sec-cell {
+  padding:28px;display:flex;flex-direction:column;background:#fff;min-width:0;
+  border-right:1px solid var(--grid-line);border-bottom:1px solid var(--grid-line);
+}
+.security-root .sec-cell > .sec-visual {margin-top:auto}
+.security-root .sec-cell .sec-h3 {margin-bottom:12px}
+.security-root .sec-nearblack .sec-grid, .security-root .sec-dark .sec-grid, .security-root .sec-nebula .sec-grid {
+  border-color:#262626;
+}
+.security-root .sec-nearblack .sec-cell, .security-root .sec-dark .sec-cell, .security-root .sec-nebula .sec-cell {
+  background:#0c0c0c;border-color:#262626;color:#fff;
+}
+.security-root .sec-visual {margin-top:28px}
+.security-root .sec-list {margin:16px 0 0;display:flex;flex-direction:column;gap:10px}
+.security-root .sec-list li {
+  position:relative;padding-left:20px;font-family:var(--sans);font-size:15px;
+  line-height:22px;letter-spacing:-.15px;color:var(--muted-59);
+}
+.security-root .sec-list li::before {
+  content:"";position:absolute;left:2px;top:9px;width:5px;height:5px;
+  border-radius:50%;background:var(--muted-41);
+}
+.security-root .sec-list li b {color:var(--mine-shaft)}
+.security-root .sec-list--onDark li {color:rgba(255,255,255,.6)}
+.security-root .sec-list--onDark li::before {background:rgba(255,255,255,.35)}
+.security-root .sec-list--onDark li b {color:#fff}
+.security-root .sec-caption {margin-top:16px;color:var(--muted-41);font-style:italic}
+.security-root .sec-note {
+  position:relative;border:1px solid var(--hairline);border-radius:10px;
+  background:#fafaf9;padding:18px 20px;margin-top:28px;
+}
+.security-root .sec-note::before {
+  content:"NOTE";display:block;margin-bottom:8px;font-family:var(--mono);
+  font-size:9px;letter-spacing:.12em;color:var(--muted-41);
+}
+.security-root .sec-note p {font-family:var(--sans);font-size:14px;line-height:21px;color:var(--muted-59)}
+.security-root .sec-note--dark {background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1)}
+.security-root .sec-note--dark::before {color:rgba(255,255,255,.4)}
+.security-root .sec-note--dark p {color:rgba(255,255,255,.6)}
+.security-root .sec-receipt {
+  margin:0;font-family:var(--mono);font-size:12.5px;line-height:22px;letter-spacing:0;
+  background:var(--card-bg);border:1px solid var(--hairline);border-radius:10px;
+  padding:20px 22px;color:var(--mine-shaft);overflow-x:auto;white-space:pre;
+}
+.security-root .sec-receipt .k {color:var(--muted-41)}
+.security-root .sec-receipt .v {color:var(--mine-shaft)}
+.security-root .sec-receipt .accent {color:var(--blaze-orange);font-weight:500}
+.security-root .sec-receipt--dark {
+  background:#0f0f0f;border-color:rgba(255,255,255,.1);color:rgba(255,255,255,.86);
+}
+.security-root .sec-receipt--dark .k {color:rgba(255,255,255,.4)}
+.security-root .sec-receipt--dark .v {color:rgba(255,255,255,.86)}
+.security-root .sec-reveal {
+  opacity:0;transform:translateY(24px);
+  transition:opacity .7s var(--ease),transform .7s var(--spring);
+}
+.security-root .sec-reveal.is-visible {opacity:1;transform:none}
+.security-root .sec-hero {
+  min-height:min(100vh,760px);display:flex;align-items:center;overflow:hidden;
+  padding:120px 0 96px;
+}
+.security-root .sec-hero-glow {
+  position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(ellipse 55% 42% at 12% 55%,rgba(255,110,40,.16),transparent 62%),
+    radial-gradient(ellipse 80% 35% at 50% 42%,rgba(255,140,50,.06),transparent 70%);
+}
+.security-root .sec-hero-vignette {
+  position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:
+    radial-gradient(ellipse 82% 52% at 50% 42%,transparent 0%,#000 78%),
+    linear-gradient(180deg,transparent 60%,#000 100%);
+}
+.security-root .sec-hero-inner {position:relative;z-index:2;max-width:840px}
+.security-root .sec-hero-eyebrow {margin-bottom:22px;color:rgba(255,255,255,.62)}
+.security-root .sec-hero-h1 {color:#fff}
+.security-root .sec-hero-line2 {margin-top:4px;color:rgba(255,255,255,.4)}
+.security-root .sec-hero-sub {
+  margin-top:24px;max-width:640px;font-family:var(--sans);font-size:17px;
+  line-height:1.6;letter-spacing:-.18px;color:rgba(255,255,255,.5);
+}
+.security-root .sec-hero-sub em {font-style:italic}
+.security-root .sec-hero-ctas {display:flex;flex-wrap:wrap;gap:14px;margin-top:36px}
+.security-root .sec-thesis {padding:110px 0;overflow:hidden}
+.security-root .sec-thesis-grid {
+  display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center;
+}
+.security-root .sec-thesis-copy {max-width:560px}
+.security-root .sec-thesis-copy .sec-h2 {margin-top:0}
+.security-root .sec-thesis-copy .sec-sub {margin-top:24px}
+.security-root .sec-answer-card {
+  background:#fff;color:var(--mine-shaft);border-radius:14px;padding:28px;
+  box-shadow:0 20px 60px rgba(0,0,0,.5);max-width:460px;justify-self:end;width:100%;
+}
+.security-root .sec-answer-claim {
+  font-family:var(--display);font-weight:400;font-size:22px;line-height:1.28;
+  letter-spacing:-.02em;color:var(--mine-shaft);
+}
+.security-root .sec-answer-claim code {font-size:.82em;color:var(--mine-shaft)}
+.security-root .sec-leader {display:block;width:100%;height:40px;margin:6px 0 14px}
+.security-root .sec-receipt-tag {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.security-root .sec-src-chip {
+  display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:160px;
+  background:var(--card-bg);
+  font-family:var(--mono);font-size:11px;color:var(--mine-shaft);
+}
+.security-root .sec-src-dot {width:6px;height:6px;border-radius:50%;background:var(--blaze-orange);flex:0 0 auto}
+.security-root .sec-check {
+  display:inline-flex;align-items:center;gap:5px;font-family:var(--sans);
+  font-size:11px;font-weight:500;color:#15803d;
+}
+.security-root .sec-firewall-block {
+  margin-top:48px;padding-top:48px;border-top:1px solid var(--hairline);
+}
+.security-root .sec-firewall-h {margin-bottom:14px}
+.security-root .sec-firewall-block > .sec-body {max-width:760px}
+/* First block sits right under the intro: no divider line above it */
+.security-root .sec-head + .sec-firewall-block {border-top:none;padding-top:0}
+
+/* Data-isolation: two guarantees in one box, split by a vertical divider */
+.security-root .sec-iso-duo {
+  margin-top:48px;display:grid;grid-template-columns:1fr 1fr;
+  border:1px solid var(--hairline);border-radius:12px;overflow:hidden;background:#fff;
+}
+.security-root .sec-iso-card {padding:32px 34px}
+.security-root .sec-iso-card + .sec-iso-card {border-left:1px solid var(--hairline)}
+.security-root .sec-iso-card .sec-body {max-width:none}
+.security-root .sec-stored-col {gap:0}
+.security-root .sec-stored-col--out {background:var(--card-bg)}
+.security-root .sec-col-kicker {
+  display:block;margin-bottom:16px;font-family:var(--mono);font-size:10px;
+  letter-spacing:.08em;text-transform:uppercase;color:var(--muted-41);
+}
+.security-root .sec-stored-list {display:flex;flex-direction:column;gap:14px}
+.security-root .sec-stored-list li {
+  display:flex;gap:12px;align-items:flex-start;font-family:var(--sans);
+  font-size:14px;line-height:20px;color:var(--muted-59);
+}
+.security-root .sec-stored-list li b {color:var(--mine-shaft)}
+.security-root .sec-mark {
+  flex:0 0 auto;width:20px;height:20px;border-radius:50%;display:inline-flex;
+  align-items:center;justify-content:center;font-size:11px;font-weight:600;line-height:1;
+  margin-top:1px;
+}
+.security-root .sec-mark--muted {background:rgba(41,41,41,.06);color:var(--muted-41)}
+.security-root .sec-mark--accent {background:rgba(91, 155, 213,.12);color:var(--blaze-orange)}
+.security-root .sec-menu {
+  margin-top:20px;border:1px solid var(--hairline);border-radius:10px;
+  overflow:hidden;background:#fff;
+}
+.security-root .sec-menu-row {
+  display:flex;align-items:center;gap:10px;padding:10px 14px;
+  border-bottom:1px solid var(--hairline);font-size:12.5px;
+}
+.security-root .sec-menu-row:last-child {border-bottom:none}
+.security-root .sec-menu-row code {color:var(--mine-shaft)}
+.security-root .sec-menu-row--off code {color:var(--muted-41)}
+.security-root .sec-menu-row--off s {text-decoration:line-through}
+.security-root .sec-menu-tag {
+  margin-left:auto;font-family:var(--mono);font-size:9px;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--muted-41);background:#f0efed;
+  padding:2px 7px;border-radius:160px;
+}
+.security-root .sec-menu-row--default {background:rgba(91, 155, 213,.04)}
+.security-root .sec-menu-row--default code {color:var(--blaze-orange)}
+.security-root .sec-gate {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:20px}
+.security-root .sec-gate-arrow {color:var(--muted-41);font-size:16px}
+.security-root .sec-answer-duo {margin-top:28px}
+.security-root .sec-answer-card--ok {box-shadow:inset 3px 0 0 rgba(22,163,74,.5)}
+.security-root .sec-answer-card--none {box-shadow:inset 3px 0 0 rgba(41,41,41,.18);background:#fcfcfb}
+.security-root .sec-answer-mini {
+  margin:0 0 18px;font-family:var(--sans);font-size:14px;line-height:21px;
+  color:var(--mine-shaft);
+}
+.security-root .sec-answer-mini code {color:var(--mine-shaft)}
+.security-root .sec-answer-mini--serif {
+  font-family:var(--display);font-size:20px;line-height:1.25;letter-spacing:-.02em;
+}
+.security-root .sec-answer-card--ok .sec-pill, .security-root .sec-answer-card--none .sec-pill {
+  margin-top:auto;align-self:flex-start;
+}
+.security-root .sec-answer-foot {margin-top:16px;text-align:center}
+.security-root .sec-answer-foot code {
+  font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;color:var(--muted-41);
+  text-transform:uppercase;
+}
+.security-root .sec-repro {
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;
+  gap:28px;margin:8px 0 48px;
+}
+.security-root .sec-repro-col {
+  display:flex;flex-direction:column;gap:12px;flex:1 1 260px;max-width:360px;min-width:0;
+}
+.security-root .sec-repro-tag {
+  font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;
+  color:rgba(255,255,255,.42);
+}
+.security-root .sec-repro-eq {
+  font-family:var(--display);font-size:56px;line-height:1;color:var(--blaze-orange);
+  flex:0 0 auto;
+}
+.security-root .sec-guarantees {margin-top:8px}
+.security-root .sec-guarantee .sec-h3--onDark {margin:0 0 10px}
+.security-root .sec-repro-result {
+  margin:44px auto 0;max-width:860px;text-align:center;color:rgba(255,255,255,.9);
+}
+.security-root .sec-isolation {
+  margin:8px 0 44px;padding:32px;border:1px solid var(--grid-line);border-radius:14px;
+  background:var(--card-bg);
+}
+.security-root .sec-bridge {display:flex;flex-direction:column;align-items:center;position:relative}
+.security-root .sec-bridge-chip {
+  display:inline-flex;align-items:center;gap:8px;padding:8px 18px;border-radius:160px;
+  background:#fff;border:1px solid rgba(91, 155, 213,.3);color:var(--blaze-orange);
+  font-family:var(--sans);font-weight:500;font-size:13px;
+  box-shadow:0 2px 10px rgba(91, 155, 213,.1);z-index:1;
+}
+.security-root .sec-bridge-lines {width:100%;max-width:720px;height:56px;display:block}
+.security-root .sec-ws-row {
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:stretch;gap:24px;
+  margin-top:4px;
+}
+.security-root .sec-ws-tile {
+  background:#fff;border:1px solid var(--hairline);border-radius:12px;padding:20px;
+  display:flex;flex-direction:column;gap:12px;
+}
+.security-root .sec-ws-head {font-family:var(--display);font-size:18px;letter-spacing:-.02em;color:var(--mine-shaft)}
+.security-root .sec-db {
+  display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;
+  border:1px solid var(--hairline);background:var(--card-bg);
+}
+.security-root .sec-db-glyph {width:26px;height:28px;flex:0 0 auto}
+.security-root .sec-db-label {font-family:var(--mono);font-size:11px;color:var(--mine-shaft)}
+.security-root .sec-db-lock {margin-left:auto;font-size:12px;opacity:.5;line-height:1}
+.security-root .sec-ws-tag {
+  margin-top:4px;font-family:var(--mono);font-size:10px;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--muted-41);
+}
+.security-root .sec-wall {
+  align-self:stretch;width:4px;min-height:120px;background:var(--mine-shaft);
+  border-radius:2px;display:flex;flex-direction:column;justify-content:space-around;
+  align-items:center;
+}
+.security-root .sec-wall-x {
+  width:20px;height:20px;border-radius:50%;background:#fff;border:1px solid var(--hairline);
+  display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted-41);
+}
+.security-root .sec-shared-note {
+  margin-top:32px;border:1px solid rgba(91, 155, 213,.2);border-radius:12px;
+  background:rgba(91, 155, 213,.03);padding:24px 26px;
+}
+.security-root .sec-shared-note .sec-eyebrow--accent {margin-bottom:10px}
+.security-root .sec-shared-note .sec-sub em {font-style:italic;color:var(--mine-shaft)}
+.security-root .sec-crypto-icon {
+  width:100%;max-width:118px;height:auto;display:block;margin-bottom:20px;
+}
+.security-root .sec-crypto-h {margin-bottom:12px}
+.security-root .sec-crypto-list {margin-top:0}
+.security-root .sec-crypto .sec-cell {background:#fff}
+.security-root .sec-crypto-sec .sec-receipt {margin-top:28px}
+.security-root .sec-roles-list {
+  border:1px solid var(--hairline);border-radius:12px;overflow:hidden;background:#fff;
+  margin-bottom:40px;
+}
+.security-root .sec-role-row {
+  display:flex;gap:20px;align-items:baseline;padding:16px 22px;
+  border-bottom:1px solid var(--hairline);transition:background .2s var(--ease);
+}
+.security-root .sec-role-row:last-child {border-bottom:none}
+.security-root .sec-role-row:hover {background:#fcfcfb}
+.security-root .sec-role-name {
+  flex:0 0 120px;font-family:var(--display);font-size:19px;letter-spacing:-.02em;
+  color:var(--mine-shaft);
+}
+.security-root .sec-role-posture {font-family:var(--sans);font-size:14px;line-height:20px;color:var(--muted-59)}
+.security-root .sec-matrix {
+  border-collapse:collapse;width:100%;min-width:940px;font-family:var(--sans);
+  background:#fff;
+}
+.security-root .sec-matrix th, .security-root .sec-matrix td {
+  border:1px solid var(--grid-line);padding:18px 14px;text-align:center;vertical-align:middle;
+}
+.security-root .sec-matrix-head th {
+  font-size:12.5px;font-weight:600;letter-spacing:.02em;color:var(--muted-59);
+  background:#fafaf9;
+}
+.security-root .sec-matrix-head th code {font-family:var(--mono);font-size:12.5px;color:var(--muted-59)}
+.security-root .sec-matrix-corner, .security-root .sec-matrix-rowname {text-align:left;white-space:nowrap}
+.security-root .sec-matrix-rowname {
+  font-family:var(--sans);font-weight:500;font-size:16px;color:var(--mine-shaft);
+  background:#fafaf9;
+}
+.security-root .sec-matrix-row {transition:background .15s var(--ease)}
+.security-root .sec-matrix-row:hover {background:rgba(0,0,0,.02)}
+.security-root .sec-matrix-row--owner, .security-root .sec-matrix-row--owner .sec-matrix-rowname {background:rgba(91, 155, 213,.03)}
+.security-root .sec-matrix-lock {font-size:13px;opacity:.7}
+.security-root .sec-matrix-mark {display:inline-flex;font-size:17px;line-height:1}
+.security-root .sec-matrix-mark--on {color:var(--mine-shaft)}
+.security-root .sec-matrix-mark--off {color:var(--muted-41)}
+.security-root .sec-audit-cols {
+  display:grid;grid-template-columns:1.1fr .9fr;gap:24px;margin-top:8px;
+}
+.security-root .sec-audit-feed, .security-root .sec-admin-trail {
+  background:#0f0f0f;border:1px solid rgba(255,255,255,.1);border-radius:14px;
+  overflow:hidden;
+}
+.security-root .sec-audit-chrome {
+  display:flex;align-items:center;gap:6px;padding:12px 16px;
+  border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.02);
+}
+.security-root .sec-audit-dot {width:10px;height:10px;border-radius:50%;background:rgba(255,255,255,.2)}
+.security-root .sec-audit-dot:nth-child(1) {background:#ff5f57}
+.security-root .sec-audit-dot:nth-child(2) {background:#febc2e}
+.security-root .sec-audit-dot:nth-child(3) {background:#28c840}
+.security-root .sec-audit-chrome-title {
+  margin-left:auto;font-family:var(--mono);font-size:10.5px;color:rgba(255,255,255,.4);
+}
+.security-root .sec-audit-day {
+  padding:16px 18px 8px;font-family:var(--mono);font-size:10px;letter-spacing:.08em;
+  text-transform:uppercase;color:rgba(255,255,255,.4);
+}
+.security-root .sec-audit-list {padding:0 8px 8px}
+.security-root .sec-audit-row {
+  display:flex;align-items:center;gap:12px;padding:12px;border-radius:8px;
+  transition:background .2s var(--ease);
+}
+.security-root .sec-audit-row:hover {background:rgba(255,255,255,.03)}
+.security-root .sec-audit-row--expandable {display:block;padding:0}
+.security-root .sec-audit-row--expandable:hover {background:transparent}
+.security-root .sec-audit-toggle {
+  display:flex;align-items:center;gap:12px;width:100%;padding:12px;border:none;
+  background:none;border-radius:8px;cursor:pointer;text-align:left;color:inherit;
+  font:inherit;transition:background .2s var(--ease);
+}
+.security-root .sec-audit-toggle:hover {background:rgba(255,255,255,.03)}
+.security-root .sec-audit-avatar {
+  flex:0 0 auto;width:28px;height:28px;border-radius:50%;display:inline-flex;
+  align-items:center;justify-content:center;font-family:var(--sans);font-size:10px;
+  font-weight:600;color:#fff;background:rgba(255,255,255,.12);
+}
+.security-root .sec-audit-avatar[data-initials="JD"] {background:linear-gradient(135deg,#8bbfe6,#2f6699)}
+.security-root .sec-audit-text {
+  flex:1 1 auto;min-width:0;font-family:var(--sans);font-size:13px;line-height:1.4;
+  color:rgba(255,255,255,.72);
+}
+.security-root .sec-audit-text b {color:#fff;font-weight:600}
+.security-root .sec-audit-brand {
+  display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;
+  margin:0 2px;background:rgba(255,255,255,.25);
+}
+.security-root .sec-audit-brand[data-brand="sentry"] {background:linear-gradient(135deg,#c9c9c9,#7d7d7d)}
+.security-root .sec-audit-brand[data-brand="github"] {background:linear-gradient(135deg,#d0d0d0,#8a8a8a)}
+.security-root .sec-audit-time {
+  flex:0 0 auto;margin-left:auto;font-family:var(--mono);font-size:10.5px;
+  color:rgba(255,255,255,.38);white-space:nowrap;
+}
+.security-root .sec-audit-expanded {padding:0 12px 14px 52px}
+.security-root .sec-audit-expanded[hidden] {display:none}
+.security-root .sec-diff {
+  display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 12px;
+  border-radius:8px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.08);
+}
+.security-root .sec-diff-before {font-family:var(--mono);font-size:11.5px;color:rgba(255,255,255,.4);text-decoration:line-through}
+.security-root .sec-diff-before code {color:inherit}
+.security-root .sec-diff-arrow {color:rgba(255,255,255,.4)}
+.security-root .sec-diff-after {font-family:var(--mono);font-size:11.5px;color:#4ade80}
+.security-root .sec-diff-after code {color:inherit}
+.security-root .sec-diff-meta {margin-top:8px;font-family:var(--mono);font-size:10.5px;color:rgba(255,255,255,.35)}
+.security-root .sec-diff-meta code {color:inherit}
+.security-root .sec-audit-notes {margin:0;padding:8px 18px 18px}
+.security-root .sec-admin-intro {
+  padding:16px 18px 4px;font-family:var(--sans);font-size:13px;line-height:1.5;
+  color:rgba(255,255,255,.6);
+}
+.security-root .sec-admin-intro b {color:#fff}
+.security-root .sec-admin-entry {padding:12px 18px 0}
+.security-root .sec-admin-action {
+  display:inline-block;margin-bottom:8px;font-family:var(--mono);font-size:10px;
+  letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.45);
+}
+.security-root .sec-admin-rules {margin:0;padding:16px 18px 18px}
+.security-root .sec-comp-card {background:#fff}
+.security-root .sec-comp-h {margin-bottom:12px}
+.security-root .sec-comp-detail {
+  font-family:var(--sans);font-size:14px;line-height:21px;letter-spacing:-.14px;
+  color:var(--muted-59);margin-bottom:18px;
+}
+.security-root .sec-comp-status {
+  display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:auto;
+}
+.security-root .sec-principle {background:#fff}
+.security-root .sec-principle-glyph {
+  display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;
+  border-radius:50%;border:1px solid var(--hairline);font-family:var(--mono);font-size:11px;
+  color:var(--muted-41);margin-bottom:16px;
+}
+.security-root .sec-principle-glyph code {font-family:var(--mono);color:inherit}
+.security-root .sec-principle--accent .sec-principle-glyph {
+  border-color:rgba(91, 155, 213,.4);background:rgba(91, 155, 213,.08);color:var(--blaze-orange);
+}
+.security-root .sec-principle-t {margin:0}
+.security-root .sec-principle-d {margin-top:10px}
+.security-root .sec-cta {padding:96px 0;overflow:hidden;text-align:center}
+.security-root .sec-cta-glow {
+  position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:radial-gradient(ellipse 60% 50% at 50% 28%,rgba(255,110,40,.14),transparent 65%);
+}
+.security-root .sec-cta .sec-container {position:relative;z-index:1;max-width:820px}
+.security-root .sec-cta-eyebrow {margin-bottom:24px}
+.security-root .sec-cta-h {
+  font-family:var(--display);font-weight:400;font-size:clamp(40px,6vw,64px);
+  line-height:1.05;letter-spacing:-.02em;color:#fff;
+}
+.security-root .sec-cta-sub {margin:20px auto 0;max-width:640px}
+.security-root .sec-cta-btns {display:flex;flex-wrap:wrap;justify-content:center;gap:14px;margin-top:34px}
+.security-root .sec-cta-tag {
+  margin-top:36px;font-family:var(--display);font-size:clamp(18px,2.2vw,24px);
+  letter-spacing:-.02em;color:rgba(255,255,255,.5);font-style:italic;
+}
+.security-root .sec-footer {padding:80px 0 40px}
+.security-root .sec-ft-main {display:flex;justify-content:space-between;gap:64px;flex-wrap:wrap}
+.security-root .sec-ft-left {display:flex;flex-direction:column;gap:20px;max-width:320px}
+.security-root .sec-ft-logo {font-family:var(--display);font-size:28px;letter-spacing:-.02em;color:#fff}
+.security-root .sec-ft-tag {display:block}
+.security-root .sec-ft-tag1, .security-root .sec-ft-tag2, .security-root .sec-ft-tag3 {
+  display:block;font-family:var(--display);line-height:40px;
+  font-size:clamp(26px,3.4vw,37px);
+}
+.security-root .sec-ft-tag1 {font-weight:300;letter-spacing:-.4px;color:rgba(255,255,255,.9)}
+.security-root .sec-ft-tag2 {font-weight:500;letter-spacing:-1.2px;color:#fff}
+.security-root .sec-ft-tag3 {font-weight:300;letter-spacing:-.4px;color:rgba(255,255,255,.55)}
+.security-root .sec-ft-demo {align-self:flex-start;margin-top:8px}
+.security-root .sec-ft-nav {display:flex;flex-wrap:wrap;gap:48px}
+.security-root .sec-ft-col {display:flex;flex-direction:column;gap:12px;min-width:120px}
+.security-root .sec-ft-title {
+  margin-bottom:4px;font-family:var(--sans);font-weight:500;font-size:11px;
+  letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.4);
+}
+.security-root .sec-ft-link {
+  font-family:var(--sans);font-size:14px;color:rgba(255,255,255,.6);
+  transition:color .2s var(--ease);
+}
+.security-root .sec-ft-link:hover {color:#fff}
+.security-root .sec-footer-sub {
+  display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:56px;
+  padding-top:24px;border-top:1px solid rgba(255,255,255,.08);
+}
+.security-root .sec-ft-legal {font-family:var(--sans);font-size:13px;color:rgba(255,255,255,.4)}
+.security-root .sec-ft-legal--right {color:rgba(255,255,255,.35);font-style:italic}
+@media(max-width:1100px) {
+.security-root .sec-grid--4 {grid-template-columns:1fr 1fr}
+.security-root .sec-grid--3 {grid-template-columns:1fr 1fr}
+.security-root .sec-thesis-grid {grid-template-columns:1fr;gap:40px}
+.security-root .sec-answer-card {justify-self:start;max-width:520px}
+.security-root .sec-audit-cols {grid-template-columns:1fr}
+.security-root .sec-ws-row {grid-template-columns:1fr;gap:20px}
+.security-root .sec-wall {width:auto;min-height:0;height:4px;flex-direction:row;justify-content:space-around;margin:4px 0}
+}
+@media(max-width:768px) {
+.security-root .sec-pad {padding:64px 0}
+.security-root .sec-pad-dark {padding:64px 0}
+.security-root .sec-thesis {padding:64px 0}
+.security-root .sec-cta {padding:72px 0}
+.security-root .sec-footer {padding:56px 0 32px}
+.security-root .sec-grid--2, .security-root .sec-grid--3, .security-root .sec-grid--4 {grid-template-columns:1fr}
+.security-root .sec-hero {min-height:auto;padding:100px 0 64px}
+.security-root .sec-hero-ctas .sec-btn, .security-root .sec-cta-btns .sec-btn {width:100%}
+.security-root .sec-head {margin-bottom:40px}
+.security-root .sec-firewall-block {margin-top:36px;padding-top:36px}
+.security-root .sec-iso-duo {grid-template-columns:1fr;margin-top:36px}
+.security-root .sec-iso-card + .sec-iso-card {border-left:none;border-top:1px solid var(--hairline)}
+.security-root .sec-isolation {padding:20px}
+.security-root .sec-repro-eq {transform:rotate(90deg)}
+.security-root .sec-role-row {flex-direction:column;gap:4px}
+.security-root .sec-role-name {flex:none}
+.security-root .sec-ft-nav {gap:32px}
+.security-root .sec-footer-sub {flex-direction:column;gap:8px}
+}
+@media(max-width:420px) {
+.security-root .sec-ft-nav {flex-direction:column;gap:28px}
+}
+@media(prefers-reduced-motion:reduce) {
+.security-root {scroll-behavior:auto}
+.security-root .sec-reveal {opacity:1;transform:none;transition:none}
+.security-root .sec-btn:hover {transform:none}
+.security-root *, .security-root *::before, .security-root *::after {animation-duration:.001ms!important;animation-iteration-count:1!important;
+    transition-duration:.001ms!important;scroll-behavior:auto!important}
+}
+
+/* --- de-boxed text notes (keep text, drop box) --- */
+.security-root .sec-note, .security-root .sec-note--dark, .security-root .sec-shared-note { border: 0; background: transparent; padding: 0; border-radius: 0; }
+.security-root .sec-note::before, .security-root .sec-note--dark::before, .security-root .sec-shared-note::before { display: none; }
+
+/* ============================================================= */
+/* Consistent hero: colorful full-bleed background, centered      */
+/* minimal copy, no CTA. Shared treatment across all page heroes. */
+/* ============================================================= */
+.security-root .sec-hero {
+  background-image:
+    linear-gradient(180deg, rgba(10,8,14,.34) 0%, rgba(10,8,14,.5) 52%, rgba(8,6,10,.74) 100%),
+    url('/assets/hero-bg/security.jpg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  justify-content: center;
+  text-align: center;
+}
+.security-root .sec-hero-glow { background: none; }
+.security-root .sec-hero-vignette {
+  background:
+    radial-gradient(ellipse 92% 74% at 50% 42%, transparent 34%, rgba(0,0,0,.30) 100%),
+    linear-gradient(180deg, transparent 62%, rgba(0,0,0,.34) 100%);
+}
+.security-root .sec-hero-inner {
+  display: block;
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+.security-root .sec-hero-copy { max-width: 760px; margin-left: auto; margin-right: auto; text-align: center; }
+.security-root .sec-hero-eyebrow { color: rgba(255,255,255,.82); justify-content: center; margin-left: auto; margin-right: auto; }
+.security-root .sec-hero .sec-h1 { color: #fff; text-shadow: 0 2px 34px rgba(0,0,0,.4); }
+.security-root .sec-hero-line2 { color: rgba(255,255,255,.9); margin-left: auto; margin-right: auto; }
+.security-root .sec-hero-sub { margin-left: auto; margin-right: auto; color: rgba(255,255,255,.86); font-style: normal; }
+
+/* ---- First-load hero entrance ---- */
+/* ============================================================= */
+/* First-load hero entrance: gentle staggered rise on the hero    */
+/* copy. Scoped to the hero so the page-wide .sec-reveal scroll-   */
+/* in on the lower sections is left untouched.                     */
+/* ============================================================= */
+@keyframes security-rise {from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:none}}
+.security-root .sec-hero-inner.sec-reveal {opacity:1;transform:none;transition:none;animation:none}
+.security-root .sec-hero-eyebrow {opacity:0;animation:security-rise .9s var(--ease) .06s both}
+.security-root .sec-hero-h1 {opacity:0;animation:security-rise 1s var(--ease) .18s both}
+.security-root .sec-hero-line2 {opacity:0;animation:security-rise .95s var(--ease) .32s both}
+@media(prefers-reduced-motion:reduce) {
+.security-root .sec-hero-inner.sec-reveal,
+.security-root .sec-hero-eyebrow,
+.security-root .sec-hero-h1,
+.security-root .sec-hero-line2 {animation:none;opacity:1;transform:none}
+}
+
+/* ---- consistent hero vertical rhythm + unified supporting line ---- */
+.security-root .sec-hero-eyebrow { margin: 0 auto 22px; }
+.security-root .sec-hero .sec-h1 { margin: 0 auto; }
+.security-root .sec-hero-line2,
+.security-root .sec-hero-sub {
+  margin: 30px auto 0;
+  max-width: 600px;
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 17px;
+  line-height: 1.62;
+  letter-spacing: -.1px;
+  font-style: normal;
+  color: rgba(255,255,255,.82);
+}
+
+/* full-viewport hero: fill the screen below the 56px sticky nav */
+.security-root .sec-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }

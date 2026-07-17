@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Pages — dead file becomes a Signal</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:640px;height:640px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.card{width:552px;height:552px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 36px 80px -40px rgba(40,34,26,.4);padding:26px 28px;display:flex;flex-direction:column;overflow:hidden}
+.eb{font-size:9.5px;font-weight:500;letter-spacing:.11em;color:var(--faint);text-transform:uppercase;margin-bottom:12px}
+/* file/signal card */
+.doc{position:relative;border:1.5px dashed #d3d0c8;border-radius:11px;padding:15px 16px;background:#fbfaf8;transition:all .5s cubic-bezier(.22,1,.36,1)}
+.doc.sig{border-style:solid;border-color:#cfe0f1;background:#f6faff;box-shadow:0 14px 34px -22px rgba(63,127,184,.4)}
+.doc-row{display:flex;align-items:center;gap:12px}
+.doc-ic{width:38px;height:38px;border-radius:8px;background:#f0efec;border:1px solid var(--line);display:grid;place-items:center;color:#a8a59d;flex:0 0 38px;transition:all .5s}
+.doc-ic svg{width:19px;height:19px}
+.doc.sig .doc-ic{background:#eaf2fb;border-color:#d3e4f6;color:var(--acc-deep)}
+.doc-main{flex:1;min-width:0}
+.dfname{font-family:var(--mono);font-size:14px;color:#9a978f;font-weight:500;transition:all .4s}
+.doc.sig .dfname{display:none}
+.dsig{display:none;align-items:center;gap:9px}
+.doc.sig .dsig{display:flex}
+.tag{font-family:var(--mono);font-size:11px;font-weight:500;color:#fff;background:var(--acc);border-radius:5px;padding:2px 8px;opacity:0;transform:scale(.8);transition:opacity .35s,transform .35s}
+.doc.sig .tag{opacity:1;transform:none}
+.stitle{font-size:14.5px;font-weight:500;color:var(--ink)}
+.livedot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 0 rgba(91,155,213,.5);animation:pulse 1.6s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(91,155,213,.5)}70%{box-shadow:0 0 0 6px rgba(91,155,213,0)}100%{box-shadow:0 0 0 0 rgba(91,155,213,0)}}
+.dmeta{font-size:12px;color:#a29f97;margin-top:9px;transition:color .4s}
+.doc.sig .dmeta{display:none}
+.smeta{display:none;gap:7px;margin-top:11px}
+.doc.sig .smeta{display:flex}
+.mchip{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:#57544e;background:#f4f3f0;border:1px solid var(--line);border-radius:5px;padding:2px 8px}
+.mchip.score{color:var(--acc-deep);background:#eaf2fb;border-color:#d7e6f7;font-family:var(--mono);font-weight:500}
+.mchip .cd{width:6px;height:6px;border-radius:50%;background:#a8a59d}
+/* flow arrow + caption */
+.flow{display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:5px}
+.flow .far{color:#c6c3ba;transition:color .4s}.flow.on .far{color:var(--acc)}
+.flow .far svg{width:20px;height:20px;display:block}
+.feeds{font-size:10.5px;color:var(--faint);opacity:0;transition:opacity .4s}
+.feeds.on{opacity:1}.feeds b{color:var(--acc-deep);font-weight:500}
+/* validate lane */
+.lane{flex:1;border:1px solid var(--line);border-radius:11px;background:#fdfcfb;padding:13px 14px;display:flex;flex-direction:column;min-height:0}
+.lane-h{display:flex;align-items:center;gap:8px}
+.lane-h .ld{width:9px;height:9px;border-radius:50%;background:var(--acc)}
+.lane-h b{font-size:13px;font-weight:500;color:var(--ink)}
+.lane-h .ln{margin-left:auto;font-family:var(--mono);font-size:12px;color:#8b887f;font-variant-numeric:tabular-nums}
+.lane-body{flex:1;margin-top:11px;position:relative}
+.lane-empty{position:absolute;inset:0;display:grid;place-items:center;font-size:11.5px;color:var(--faint);transition:opacity .3s}
+.lane-empty.hide{opacity:0}
+.lcard{border:1px solid #cfe0f1;background:#f6faff;border-radius:9px;padding:11px 12px;opacity:0;transform:translateY(-14px);transition:opacity .45s,transform .5s cubic-bezier(.22,1,.36,1)}
+.lcard.show{opacity:1;transform:none}
+.lc-h{display:flex;align-items:center;gap:8px}
+.lc-h .tag{opacity:1;transform:none}
+.lc-h .lct{font-size:13px;font-weight:500;color:var(--ink)}
+.lc-m{display:flex;gap:7px;margin-top:9px}
+.lane-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);font-size:11px;color:var(--faint);font-family:var(--mono);opacity:0;transition:opacity .4s}
+.lane-foot.show{opacity:1}
+.lane-foot b{color:var(--acc-deep);font-weight:500}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="card">
+      <div class="eb">Pages · onboarding-prd.md</div>
+      <div class="doc" id="doc">
+        <div class="doc-row">
+          <span class="doc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 15.5h4"/></svg></span>
+          <div class="doc-main">
+            <span class="dfname">onboarding-prd.md</span>
+            <span class="dsig"><span class="tag">IN-42</span><span class="stitle">Activation drop</span><span class="livedot"></span></span>
+            <div class="dmeta">Unlinked draft · not analyzed</div>
+            <div class="smeta"><span class="mchip"><span class="cd" style="background:var(--acc)"></span>statement</span><span class="mchip">from onboarding-prd.md</span><span class="mchip score">scored 0.86</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="flow" id="flow">
+        <span class="far"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v14M6 12l6 6 6-6"/></svg></span>
+        <span class="feeds" id="feeds">feeds <b>Validate</b> · scored 0.86</span>
+      </div>
+      <div class="lane">
+        <div class="lane-h"><span class="ld"></span><b>Validate</b><span class="ln">Initiatives · IN-42 · <span id="laneN">0</span></span></div>
+        <div class="lane-body">
+          <div class="lane-empty" id="laneEmpty">awaiting signals</div>
+          <div class="lcard" id="lcard">
+            <div class="lc-h"><span class="tag">IN-42</span><span class="lct">Activation drop</span></div>
+            <div class="lc-m"><span class="mchip"><span class="cd" style="background:var(--acc)"></span>statement</span><span class="mchip">is_solution</span><span class="mchip score">scored 0.86</span></div>
+          </div>
+        </div>
+        <div class="lane-foot" id="laneFoot">Scoring against 3 hypotheses · <b>invite-guard</b> leads 0.71</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=640,SH=640,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-16)/SW,(window.innerHeight-16)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+const $=id=>document.getElementById(id);
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function reset(){$('doc').classList.remove('sig');$('flow').classList.remove('on');$('feeds').classList.remove('on');$('lcard').classList.remove('show');$('laneEmpty').classList.remove('hide');$('laneN').textContent='0';$('laneFoot').classList.remove('show');}
+function boot(){
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='signal'){ $('doc').classList.add('sig'); return; }
+  if(m==='lane'||m==='full'){ $('doc').classList.add('sig');$('flow').classList.add('on');$('feeds').classList.add('on');$('lcard').classList.add('show');$('laneEmpty').classList.add('hide');$('laneN').textContent='1';$('laneFoot').classList.add('show'); return; }
+  (async function loop(){
+    await wait(800);
+    while(true){
+      reset(); await wait(700);
+      // 1) dead file -> Signal (tag snaps, lights, reforms)
+      $('doc').classList.add('sig');
+      await wait(900);
+      // 2) flow arrow + feeds caption
+      $('flow').classList.add('on'); $('feeds').classList.add('on');
+      await wait(360);
+      // 3) signal glides into Validate lane, count 0->1
+      $('laneEmpty').classList.add('hide');
+      $('lcard').classList.add('show');
+      await wait(180); $('laneN').textContent='1'; await wait(250); $('laneFoot').classList.add('show');
+      await wait(1500);
+    }
+  })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

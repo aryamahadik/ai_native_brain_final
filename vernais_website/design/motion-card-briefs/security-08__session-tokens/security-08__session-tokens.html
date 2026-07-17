@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Session tokens</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e6e0;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#26241f;--ink2:#3f3c35;--mut:#8b887f;--faint:#b3b0a8;--ghost:#c9c5bd;--line:#e8e5df;--line2:#e2ded6;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+/* Stage is a transparent frame: the card art photo shows through it as an even ring.
+   The white .panel is the box the icon sits on, floating inside that ring with a small,
+   equal gap on every side. Sharp corners throughout. */
+.stage{width:300px;height:300px;position:relative;overflow:hidden;border-radius:0;background:transparent;opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.panel{position:absolute;inset:15px;background:#f5f1e9;border-radius:0;box-shadow:0 14px 32px -18px rgba(22,46,70,.42),0 3px 10px -6px rgba(22,46,70,.18)}
+.badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:238px;display:flex;flex-direction:column;align-items:center}
+/* staged entrance: blocks rise in once, then settle (forwards, never loops) */
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.glyph,.wm,.tag,.store{opacity:0;animation:rise .52s cubic-bezier(.22,.61,.36,1) forwards}
+.wm{animation-delay:.20s}
+.tag{animation-delay:.30s}
+.store{animation-delay:.40s}
+/* the accent glyph: a cookie, opaque by design */
+.glyph{width:52px;height:52px;border-radius:13px;background:var(--soft);border:1px solid var(--soft-bd);display:grid;place-items:center;color:var(--acc-deep);box-shadow:0 0 0 5px rgba(91,155,213,.1);animation:rise .52s cubic-bezier(.22,.61,.36,1) .10s forwards}
+.glyph svg{width:26px;height:26px}
+.wm{font-family:var(--mono);font-size:16px;color:var(--ink);letter-spacing:.01em;margin-top:14px}
+.tag{font-size:9px;letter-spacing:.05em;color:var(--mut);background:#fff;border:1px solid var(--line2);border-radius:4px;padding:4px 9px;margin-top:9px;white-space:nowrap}
+/* what the cookie carries vs what the database keeps */
+.store{width:100%;margin-top:20px;padding-top:16px;border-top:1px solid var(--line2)}
+.srow{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.sl{flex:0 0 54px;font-size:9.5px;color:var(--faint);text-align:right}
+.opq{flex:1;height:20px;border-radius:4px;background:#f4f1ea;border:1px solid var(--line2);display:flex;align-items:center;justify-content:center;gap:4px}
+.od{width:3px;height:3px;border-radius:50%;background:var(--ghost)}
+.hash{flex:1;height:20px;display:flex;align-items:center;font-family:var(--mono);font-size:10.5px;color:var(--mut);letter-spacing:.01em}
+.tt{display:block;text-align:center;font-size:9.5px;letter-spacing:.05em;color:var(--mut);background:#fff;border:1px solid var(--line2);border-radius:4px;padding:4px 9px;margin:12px auto 0;width:fit-content}
+@media (prefers-reduced-motion:reduce){
+  .stage{transition:none}
+  .glyph,.wm,.tag,.store{animation:none;opacity:1}
+}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="panel"></div>
+    <div class="badge">
+      <span class="glyph">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.5"/>
+          <circle cx="9.0" cy="8.8" r="1.15" fill="currentColor" stroke="none"/>
+          <circle cx="15.1" cy="10.1" r="0.95" fill="currentColor" stroke="none"/>
+          <circle cx="12.2" cy="12.7" r="0.8" fill="currentColor" stroke="none"/>
+          <circle cx="9.3" cy="14.7" r="1.1" fill="currentColor" stroke="none"/>
+          <circle cx="15.2" cy="15.0" r="0.95" fill="currentColor" stroke="none"/>
+        </svg>
+      </span>
+      <div class="wm">Session token</div>
+      <span class="tag">HttpOnly &middot; Secure &middot; SameSite</span>
+      <div class="store">
+        <div class="srow">
+          <span class="sl">cookie</span>
+          <span class="opq"><i class="od"></i><i class="od"></i><i class="od"></i><i class="od"></i><i class="od"></i><i class="od"></i><i class="od"></i><i class="od"></i><i class="od"></i><i class="od"></i></span>
+        </div>
+        <div class="srow">
+          <span class="sl">database</span>
+          <span class="hash">sha256 &middot; a3f9&hellip;e4471</span>
+        </div>
+        <span class="tt">opaque &middot; no readable payload</span>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=300, SH=300, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){ requestAnimationFrame(function(){stage.classList.add('in');}); }
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

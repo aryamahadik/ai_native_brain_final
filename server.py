@@ -9792,7 +9792,12 @@ CODE_VERIFY_LOG_ONLY = os.environ.get("CODE_VERIFY_LOG_ONLY", "0") == "1"   # EN
 # it can chain a root-cause investigation with data/web tools in one turn). Set AGENT_DEEP_INVESTIGATE=0
 # to disable (each call spawns the heavyweight investigate_all subprocess alongside the KG worker).
 AGENT_DEEP_INVESTIGATE = os.environ.get("AGENT_DEEP_INVESTIGATE", "1") == "1"
-AGENT_DEEP_INVESTIGATE_MAX_SEC = float(os.environ.get("AGENT_DEEP_INVESTIGATE_MAX_SEC", "600"))
+# Deadline for the in-chat investigation subprocess. Standalone a run is ~270s; under the agent lane the
+# resident KG worker + this subprocess CONTEND (two heavy KG+embedder loads) so it can take ~2×, and a slow/
+# rate-limited synthesis model adds more. At 600s a busy run could be cut off BEFORE `answer_ready` fired →
+# no result relayed → the turn showed stages with no answer. 900s gives ample margin (answer_ready normally
+# lands ~270-540s); the typical run finishes long before, and the user can always STOP.
+AGENT_DEEP_INVESTIGATE_MAX_SEC = float(os.environ.get("AGENT_DEEP_INVESTIGATE_MAX_SEC", "900"))
 AGENT_KG_WORKER_PORT = int(os.environ.get("AGENT_KG_WORKER_PORT", "8011"))
 AGENT_KG_WORKER_BOOT_SEC = float(os.environ.get("AGENT_KG_WORKER_BOOT_SEC", "90"))
 

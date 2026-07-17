@@ -1,0 +1,630 @@
+.virtual-meet-root {
+  --blaze-orange:var(--accent); --mine-shaft:#292929; --card-bg:#f7f6f5; --black:#000;
+  --crowshead-41:rgba(4,3,1,.41); --muted-41:rgba(4,3,1,.41); --muted-59:rgba(3,3,2,.59);
+  --hairline:rgba(34,23,11,.09); --grid-line:#e8e6e4;
+  --container:1336px; --tag-w:213.75px;
+  --ease:cubic-bezier(.22,.61,.36,1); --spring:cubic-bezier(.34,1.4,.5,1);
+  --serif:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --display:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --hero-display:"Cormorant Garamond","Martina Plantijn",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  scroll-behavior:smooth; scroll-padding-top:88px;
+}
+.virtual-meet-root *, .virtual-meet-root *::before, .virtual-meet-root *::after {box-sizing:border-box}
+.virtual-meet-root {
+  margin:0; background:#000; color:var(--mine-shaft);
+  font-family:var(--sans); font-size:16px; font-weight:400; line-height:1.5;
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  text-rendering:optimizeLegibility; font-feature-settings:"kern" 1,"liga" 1;
+  overflow-x:hidden;
+}
+.virtual-meet-root p {margin:0}
+.virtual-meet-root h1, .virtual-meet-root h2, .virtual-meet-root h3, .virtual-meet-root h4 {margin:0;font-weight:400}
+.virtual-meet-root ul {margin:0;padding:0;list-style:none}
+.virtual-meet-root a {color:inherit;text-decoration:none}
+.virtual-meet-root b, .virtual-meet-root strong {font-weight:600}
+.virtual-meet-root code {font-family:var(--mono)}
+.virtual-meet-root button {font:inherit;color:inherit}
+.virtual-meet-root :focus-visible {outline:2px solid var(--blaze-orange);outline-offset:2px;border-radius:2px}
+.virtual-meet-root .virtual-meet-container {width:min(var(--container),100%);margin:0 auto;padding:0 24px}
+.virtual-meet-root .virtual-meet-pad {padding:120px 0}
+.virtual-meet-root .virtual-meet-pad-dark {padding:120px 0 100px}
+.virtual-meet-root .virtual-meet-dark {background:#000;color:#fff}
+.virtual-meet-root .virtual-meet-nearblack {background:#0a0a0a;color:#fff}
+.virtual-meet-root .virtual-meet-nebula {background:#0a0403;color:#fff}
+.virtual-meet-root .virtual-meet-white {background:#fff;color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-warm {background:var(--card-bg);color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-hero, .virtual-meet-root .virtual-meet-problem, .virtual-meet-root .virtual-meet-oneclick, .virtual-meet-root .virtual-meet-transcribe, .virtual-meet-root .virtual-meet-evidence, .virtual-meet-root .virtual-meet-people-sec, .virtual-meet-root .virtual-meet-why, .virtual-meet-root .virtual-meet-cta {position:relative}
+.virtual-meet-root .virtual-meet-scroll-x {overflow-x:auto;-webkit-overflow-scrolling:touch}
+.virtual-meet-root .virtual-meet-h1 {
+  font-family:var(--hero-display);font-weight:300;
+  font-size:clamp(40px,3.4vw,56px);line-height:1.06;letter-spacing:-.03em;
+}
+.virtual-meet-root .virtual-meet-h2 {
+  font-family:var(--display);font-weight:400;
+  font-size:clamp(36px,4.5vw,52px);line-height:1.08;letter-spacing:-.02em;
+  color:var(--mine-shaft);
+}
+.virtual-meet-root .virtual-meet-h2--onDark {color:#fff}
+.virtual-meet-root .virtual-meet-h2-sub {
+  font-family:var(--display);font-weight:400;
+  font-size:clamp(28px,3.5vw,42px);line-height:1.12;letter-spacing:-.02em;
+  color:var(--crowshead-41);
+}
+.virtual-meet-root .virtual-meet-h3 {
+  font-family:var(--display);font-weight:400;
+  font-size:clamp(22px,2.4vw,28px);line-height:1.12;letter-spacing:-.02em;
+  color:var(--mine-shaft);
+}
+.virtual-meet-root .virtual-meet-h3--onDark {color:#fff}
+.virtual-meet-root .virtual-meet-eyebrow {
+  display:block;margin:0 0 16px;font-family:var(--sans);font-weight:500;
+  font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(41,41,41,.4);
+}
+.virtual-meet-root .virtual-meet-eyebrow--light {color:rgba(255,255,255,.42)}
+.virtual-meet-root .virtual-meet-eyebrow-num {font-family:var(--mono);font-weight:500;letter-spacing:0;color:var(--muted-59)}
+.virtual-meet-root .virtual-meet-eyebrow--light .virtual-meet-eyebrow-num {color:rgba(255,255,255,.55)}
+.virtual-meet-root .virtual-meet-sub {
+  font-family:var(--sans);font-weight:400;font-size:17px;line-height:26px;
+  letter-spacing:-.18px;color:var(--muted-59);
+}
+.virtual-meet-root .virtual-meet-sub--onDark {color:rgba(255,255,255,.6)}
+.virtual-meet-root .virtual-meet-sub b {color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-sub--onDark b {color:#fff}
+.virtual-meet-root .virtual-meet-body {
+  font-family:var(--sans);font-weight:400;font-size:15px;line-height:22px;
+  letter-spacing:-.15px;color:var(--muted-59);
+}
+.virtual-meet-root .virtual-meet-body--onDark {color:rgba(255,255,255,.6)}
+.virtual-meet-root .virtual-meet-body b {color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-body--onDark b {color:#fff}
+.virtual-meet-root .virtual-meet-lead {
+  font-family:var(--display);font-weight:400;font-size:clamp(24px,2.6vw,30px);
+  line-height:1.3;letter-spacing:-.02em;color:var(--mine-shaft);
+}
+.virtual-meet-root .virtual-meet-lead--onDark {color:#fff}
+.virtual-meet-root .virtual-meet-muted {color:var(--muted-41)}
+.virtual-meet-root .virtual-meet-h2--onDark .virtual-meet-muted, .virtual-meet-root .virtual-meet-dark .virtual-meet-muted, .virtual-meet-root .virtual-meet-nearblack .virtual-meet-muted, .virtual-meet-root .virtual-meet-nebula .virtual-meet-muted, .virtual-meet-root .virtual-meet-lead--onDark .virtual-meet-muted {color:rgba(255,255,255,.42)}
+.virtual-meet-root .virtual-meet-mono {font-family:var(--mono);font-size:.9em;letter-spacing:0;word-break:break-word}
+.virtual-meet-root .virtual-meet-dim {color:rgba(255,255,255,.25)}
+.virtual-meet-root .virtual-meet-dim2 {color:var(--muted-41)}
+.virtual-meet-root .virtual-meet-head {max-width:820px;margin-bottom:56px}
+.virtual-meet-root .virtual-meet-head .virtual-meet-lead {margin-top:24px}
+.virtual-meet-root .virtual-meet-head .virtual-meet-sub {margin-top:20px}
+.virtual-meet-root .virtual-meet-head .virtual-meet-lead + .virtual-meet-sub {margin-top:16px}
+.virtual-meet-root .virtual-meet-btn {
+  display:inline-flex;align-items:center;justify-content:center;height:32px;
+  padding:0 18px;border-radius:160px;border:1px solid transparent;
+  font-family:var(--sans);font-weight:500;font-size:14px;letter-spacing:-.14px;
+  white-space:nowrap;cursor:pointer;text-decoration:none;
+  transition:transform .2s var(--ease),background .2s,border-color .2s,box-shadow .2s,color .2s;
+}
+.virtual-meet-root .virtual-meet-btn:hover {transform:translateY(-1px)}
+.virtual-meet-root .virtual-meet-btn--solid-light {background:#fff;color:#000}
+.virtual-meet-root .virtual-meet-btn--solid-light:hover {box-shadow:0 8px 32px rgba(255,255,255,.15)}
+.virtual-meet-root .virtual-meet-btn--outline-dark {background:transparent;color:#fff;border-color:rgba(255,255,255,.3)}
+.virtual-meet-root .virtual-meet-btn--outline-dark:hover {background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.5)}
+.virtual-meet-root .virtual-meet-btn--ghost {background:transparent;color:#fff;border-color:rgba(255,255,255,.22)}
+.virtual-meet-root .virtual-meet-btn--ghost:hover {border-color:rgba(255,255,255,.4)}
+.virtual-meet-root .virtual-meet-pill {
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:160px;
+  font-family:var(--sans);font-size:10.5px;font-weight:500;line-height:1.3;white-space:nowrap;
+}
+.virtual-meet-root .virtual-meet-pill--ok {background:rgba(22,163,74,.1);color:#15803d}
+.virtual-meet-root .virtual-meet-pill--new {background:rgba(59,130,246,.1);color:#1d4ed8}
+.virtual-meet-root .virtual-meet-pill--hot {background:rgba(91, 155, 213,.12);color:#3f7fb8}
+.virtual-meet-root .virtual-meet-pill--draft {background:#f0efed;color:var(--muted-59)}
+.virtual-meet-root .virtual-meet-grid {
+  display:grid;border-top:1px solid var(--grid-line);border-left:1px solid var(--grid-line);background:transparent;
+}
+.virtual-meet-root .virtual-meet-grid--3 {grid-template-columns:repeat(3,1fr)}
+.virtual-meet-root .virtual-meet-grid--4 {grid-template-columns:repeat(4,1fr)}
+.virtual-meet-root .virtual-meet-cell {
+  padding:28px;display:flex;flex-direction:column;background:#fff;min-width:0;
+  border-right:1px solid var(--grid-line);border-bottom:1px solid var(--grid-line);
+}
+.virtual-meet-root .virtual-meet-nearblack .virtual-meet-grid, .virtual-meet-root .virtual-meet-nebula .virtual-meet-grid, .virtual-meet-root .virtual-meet-dark .virtual-meet-grid {border-color:#262626}
+.virtual-meet-root .virtual-meet-nearblack .virtual-meet-cell, .virtual-meet-root .virtual-meet-nebula .virtual-meet-cell, .virtual-meet-root .virtual-meet-dark .virtual-meet-cell {background:#0c0c0c;border-color:#262626;color:#fff}
+.virtual-meet-root .virtual-meet-visual {margin-top:28px}
+.virtual-meet-root .virtual-meet-list {margin:0;display:flex;flex-direction:column;gap:14px}
+.virtual-meet-root .virtual-meet-list li {
+  position:relative;padding-left:22px;font-family:var(--sans);font-size:15px;
+  line-height:23px;letter-spacing:-.15px;color:var(--muted-59);
+}
+.virtual-meet-root .virtual-meet-list li::before {
+  content:"";position:absolute;left:2px;top:9px;width:5px;height:5px;border-radius:50%;background:var(--muted-41);
+}
+.virtual-meet-root .virtual-meet-list li b {color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-list--onDark li {color:rgba(255,255,255,.6)}
+.virtual-meet-root .virtual-meet-list--onDark li::before {background:rgba(255,255,255,.35)}
+.virtual-meet-root .virtual-meet-list--onDark li b {color:#fff}
+.virtual-meet-root .virtual-meet-note {
+  position:relative;border:1px solid var(--hairline);border-radius:10px;
+  background:#fafaf9;padding:18px 20px;margin-top:24px;
+}
+.virtual-meet-root .virtual-meet-note::before {
+  content:"NOTE";display:block;margin-bottom:8px;font-family:var(--mono);
+  font-size:9px;letter-spacing:.12em;color:var(--muted-41);
+}
+.virtual-meet-root .virtual-meet-note p {font-family:var(--sans);font-size:14px;line-height:21px;color:var(--muted-59)}
+.virtual-meet-root .virtual-meet-note p b {color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-note--dark {background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1)}
+.virtual-meet-root .virtual-meet-note--dark::before {color:rgba(255,255,255,.4)}
+.virtual-meet-root .virtual-meet-note--dark p {color:rgba(255,255,255,.6)}
+.virtual-meet-root .virtual-meet-note--dark p b {color:#fff}
+.virtual-meet-root .virtual-meet-receipt {
+  margin:0;font-family:var(--mono);font-size:12.5px;line-height:22px;letter-spacing:0;
+  background:var(--card-bg);border:1px solid var(--hairline);border-radius:10px;
+  padding:20px 22px;color:var(--mine-shaft);white-space:pre;min-width:640px;
+}
+.virtual-meet-root .virtual-meet-receipt .k {color:var(--muted-41)}
+.virtual-meet-root .virtual-meet-receipt .v {color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-receipt .accent {color:var(--blaze-orange);font-weight:500}
+.virtual-meet-root .virtual-meet-receipt .ok {color:#15803d;font-weight:500}
+.virtual-meet-root .virtual-meet-receipt--dark {background:#0f0f0f;border-color:rgba(255,255,255,.1);color:rgba(255,255,255,.86)}
+.virtual-meet-root .virtual-meet-receipt--dark .k {color:rgba(255,255,255,.4)}
+.virtual-meet-root .virtual-meet-receipt--dark .v {color:rgba(255,255,255,.86)}
+.virtual-meet-root .virtual-meet-receipt--dark .ok {color:#4ade80}
+.virtual-meet-root .virtual-meet-reveal {opacity:1;transform:none}
+.virtual-meet-root .virtual-meet-avatar {
+  flex:0 0 auto;width:34px;height:34px;border-radius:50%;display:inline-flex;
+  align-items:center;justify-content:center;font-family:var(--sans);font-size:11px;
+  font-weight:600;color:#fff;background:rgba(120,120,120,.6);letter-spacing:.02em;
+}
+.virtual-meet-root .virtual-meet-avatar--sm {width:28px;height:28px;font-size:10px}
+.virtual-meet-root .virtual-meet-avatar--xs {width:20px;height:20px;font-size:8.5px}
+.virtual-meet-root .virtual-meet-avatar[data-initials="AM"] {background:linear-gradient(135deg,#8bbfe6,#2f6699)}
+.virtual-meet-root .virtual-meet-avatar[data-initials="JD"] {background:linear-gradient(135deg,#4c9dff,#1d4ed8)}
+.virtual-meet-root .virtual-meet-avatar[data-initials="RL"] {background:linear-gradient(135deg,#3ec98b,#0f9d58)}
+.virtual-meet-root .virtual-meet-rec-dot {
+  width:7px;height:7px;border-radius:50%;background:var(--blaze-orange);flex:0 0 auto;
+  box-shadow:0 0 0 0 rgba(91, 155, 213,.5);animation:virtual-meet-pulse 1.8s var(--ease) infinite;
+}
+@keyframes virtual-meet-pulse {
+  0% {box-shadow:0 0 0 0 rgba(91, 155, 213,.45)}
+  70% {box-shadow:0 0 0 6px rgba(91, 155, 213,0)}
+  100% {box-shadow:0 0 0 0 rgba(91, 155, 213,0)}
+}
+.virtual-meet-root .virtual-meet-caret {
+  display:inline-block;width:2px;height:1em;margin-left:3px;vertical-align:-2px;
+  background:var(--blaze-orange);animation:virtual-meet-blink 1s steps(2,start) infinite;
+}
+@keyframes virtual-meet-blink {to {visibility:hidden}}
+.virtual-meet-root .virtual-meet-hero {
+  min-height:min(100vh,780px);display:flex;align-items:center;overflow:hidden;padding:130px 0 96px;
+}
+.virtual-meet-root .virtual-meet-hero-glow {
+  position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(ellipse 50% 44% at 14% 52%,rgba(255,110,40,.16),transparent 62%),
+    radial-gradient(ellipse 70% 40% at 78% 40%,rgba(255,140,50,.07),transparent 72%);
+}
+.virtual-meet-root .virtual-meet-hero-vignette {
+  position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 42%,transparent 0%,#000 88%),
+    linear-gradient(180deg,transparent 66%,#000 100%);
+}
+.virtual-meet-root .virtual-meet-hero-inner {
+  position:relative;z-index:2;display:grid;grid-template-columns:1.02fr .98fr;gap:56px;align-items:center;
+}
+.virtual-meet-root .virtual-meet-hero-copy {max-width:600px}
+.virtual-meet-root .virtual-meet-hero-eyebrow {margin-bottom:22px;color:rgba(255,255,255,.62)}
+.virtual-meet-root .virtual-meet-hero-h1 {color:#fff}
+.virtual-meet-root .virtual-meet-hero-line2 {margin-top:6px;color:rgba(255,255,255,.4)}
+.virtual-meet-root .virtual-meet-hero-sub {
+  margin-top:24px;max-width:520px;font-family:var(--sans);font-size:17px;
+  line-height:1.6;letter-spacing:-.18px;color:rgba(255,255,255,.5);
+}
+.virtual-meet-root .virtual-meet-hero-sub em {font-style:italic}
+.virtual-meet-root .virtual-meet-hero-sub b {color:rgba(255,255,255,.85);font-weight:500}
+.virtual-meet-root .virtual-meet-hero-ctas {display:flex;flex-wrap:wrap;gap:14px;margin-top:36px}
+.virtual-meet-root .virtual-meet-room {
+  width:100%;justify-self:end;max-width:560px;background:#0d0d0f;
+  border:1px solid rgba(255,255,255,.1);border-radius:16px;overflow:hidden;
+  box-shadow:0 40px 90px rgba(0,0,0,.6);
+}
+.virtual-meet-root .virtual-meet-room-chrome {
+  display:flex;align-items:center;gap:6px;padding:12px 16px;
+  border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.02);
+}
+.virtual-meet-root .virtual-meet-room-dot {width:10px;height:10px;border-radius:50%;background:rgba(255,255,255,.2)}
+.virtual-meet-root .virtual-meet-room-dot:nth-child(1) {background:#ff5f57}
+.virtual-meet-root .virtual-meet-room-dot:nth-child(2) {background:#febc2e}
+.virtual-meet-root .virtual-meet-room-dot:nth-child(3) {background:#28c840}
+.virtual-meet-root .virtual-meet-room-rec {
+  display:inline-flex;align-items:center;gap:6px;margin-left:14px;font-family:var(--mono);
+  font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.6);
+}
+.virtual-meet-root .virtual-meet-room-brand {margin-left:auto;font-family:var(--mono);font-size:10.5px;color:rgba(255,255,255,.4)}
+.virtual-meet-root .virtual-meet-room-body {padding:16px}
+.virtual-meet-root .virtual-meet-room-stage {
+  position:relative;border-radius:10px;background:linear-gradient(160deg,#151517,#0c0c0e);
+  border:1px solid rgba(255,255,255,.06);padding:16px;overflow:hidden;
+}
+.virtual-meet-root .virtual-meet-tile {
+  position:absolute;width:52px;height:38px;border-radius:7px;display:flex;align-items:center;justify-content:center;
+  border:1px solid rgba(255,255,255,.08);
+}
+.virtual-meet-root .virtual-meet-tile--am {top:14px;right:16px;background:linear-gradient(135deg,#3a241a,#1a1512)}
+.virtual-meet-root .virtual-meet-tile--jd {top:58px;right:16px;background:linear-gradient(135deg,#1a2438,#12151a)}
+.virtual-meet-root .virtual-meet-tile--rl {top:102px;right:16px;background:linear-gradient(135deg,#16311f,#101a13)}
+.virtual-meet-root .virtual-meet-tile .virtual-meet-avatar {width:26px;height:26px;font-size:9.5px}
+.virtual-meet-root .virtual-meet-captions {display:flex;flex-direction:column;gap:9px;max-width:calc(100% - 78px);min-height:150px}
+.virtual-meet-root .virtual-meet-cap {
+  font-family:var(--sans);font-size:11.5px;line-height:16px;color:rgba(255,255,255,.62);
+}
+.virtual-meet-root .virtual-meet-cap code {font-size:.92em;color:rgba(255,255,255,.82)}
+.virtual-meet-root .virtual-meet-cap--live {color:rgba(255,255,255,.9)}
+.virtual-meet-root .virtual-meet-cap-who {
+  display:inline-block;margin-right:6px;font-weight:600;font-size:10.5px;
+}
+.virtual-meet-root .virtual-meet-cap-who[data-who="am"] {color:#a7d0ef}
+.virtual-meet-root .virtual-meet-cap-who[data-who="jd"] {color:#7db0ff}
+.virtual-meet-root .virtual-meet-cap-who[data-who="rl"] {color:#5fd39a}
+.virtual-meet-root .virtual-meet-route-card {
+  margin-top:12px;border-radius:10px;background:rgba(255,255,255,.03);
+  border:1px solid rgba(255,255,255,.1);padding:14px 16px;
+  animation:virtual-meet-slidein .8s var(--ease) both;
+}
+@keyframes virtual-meet-slidein {from {opacity:0;transform:translateX(14px)} to {opacity:1;transform:none}}
+.virtual-meet-root .virtual-meet-route-k {
+  display:block;margin-bottom:10px;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;
+  text-transform:uppercase;color:rgba(255,255,255,.42);
+}
+.virtual-meet-root .virtual-meet-route-flow {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.virtual-meet-root .virtual-meet-route-step {
+  font-family:var(--display);font-size:16px;letter-spacing:-.02em;color:rgba(255,255,255,.72);
+}
+.virtual-meet-root .virtual-meet-route-step--on {color:#fff}
+.virtual-meet-root .virtual-meet-route-arrow {color:rgba(255,255,255,.35);font-size:13px}
+.virtual-meet-root .virtual-meet-route-foot {display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+.virtual-meet-root .virtual-meet-src-chip {
+  display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:160px;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);
+  font-family:var(--mono);font-size:11px;color:rgba(255,255,255,.82);
+}
+.virtual-meet-root .virtual-meet-src-dot {width:6px;height:6px;border-radius:50%;background:var(--blaze-orange);flex:0 0 auto}
+.virtual-meet-root .virtual-meet-problem-lead {color:#fff}
+.virtual-meet-root .virtual-meet-versus-grid {margin-top:0}
+.virtual-meet-root .virtual-meet-vs-card {gap:0;min-height:230px}
+.virtual-meet-root .virtual-meet-vs-card--atmos {background:#120b06}
+.virtual-meet-root .virtual-meet-vs-k {
+  display:inline-block;margin-bottom:16px;font-family:var(--mono);font-size:10px;letter-spacing:.06em;
+  text-transform:uppercase;color:rgba(255,255,255,.42);
+}
+.virtual-meet-root .virtual-meet-vs-k--accent {color:#a7d0ef}
+.virtual-meet-root .virtual-meet-vs-name {
+  font-family:var(--display);font-weight:400;font-size:clamp(22px,2.4vw,27px);letter-spacing:-.02em;
+  line-height:1.1;color:#fff;margin-bottom:12px;
+}
+.virtual-meet-root .virtual-meet-vs-desc {
+  font-family:var(--sans);font-size:14px;line-height:21px;letter-spacing:-.14px;color:rgba(255,255,255,.55);
+}
+.virtual-meet-root .virtual-meet-vs-out {
+  margin-top:auto;padding-top:18px;font-family:var(--mono);font-size:11px;letter-spacing:.02em;
+  color:rgba(255,255,255,.42);
+}
+.virtual-meet-root .virtual-meet-vs-out code {color:rgba(255,255,255,.7)}
+.virtual-meet-root .virtual-meet-vs-out--on {color:#a7d0ef}
+.virtual-meet-root .virtual-meet-vs-out--on code {color:#ffb98a}
+.virtual-meet-root .virtual-meet-versus-foot {
+  margin-top:32px;text-align:center;font-family:var(--display);font-size:clamp(22px,2.6vw,30px);
+  letter-spacing:-.02em;color:#fff;
+}
+.virtual-meet-root .virtual-meet-split {display:grid;grid-template-columns:1fr 1fr;gap:clamp(32px,5vw,64px);align-items:center}
+.virtual-meet-root .virtual-meet-split--mockfirst .virtual-meet-split-visual {order:0}
+.virtual-meet-root .virtual-meet-split-copy {max-width:520px;align-self:center}
+.virtual-meet-root .virtual-meet-split-visual {min-width:0}
+/* Match the transcript-to-signal card's square to every other square visual on
+   the page (they sit in 1fr/1fr splits; the shared .vph-split default is 0.85fr). */
+.virtual-meet-root .vph-split {grid-template-columns:1fr 1fr}
+.virtual-meet-root .virtual-meet-cal {
+  background:#fff;border:1px solid var(--hairline);border-radius:14px;padding:22px;
+  box-shadow:0 24px 64px rgba(0,0,0,.08),0 0 0 1px rgba(34,23,11,.02);max-width:460px;margin-left:auto;
+}
+.virtual-meet-root .virtual-meet-cal-top {display:flex;align-items:baseline;justify-content:space-between;margin-bottom:16px}
+.virtual-meet-root .virtual-meet-cal-month {font-family:var(--display);font-size:20px;letter-spacing:-.02em;color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-cal-view {font-family:var(--mono);font-size:11px;color:var(--muted-41);background:#f0efed;padding:3px 9px;border-radius:160px}
+.virtual-meet-root .virtual-meet-cal-week {display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:14px}
+.virtual-meet-root .virtual-meet-cal-day {
+  display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0;border-radius:8px;
+  background:#fafaf9;border:1px solid var(--hairline);font-family:var(--sans);font-weight:500;
+  font-size:14px;color:var(--mine-shaft);
+}
+.virtual-meet-root .virtual-meet-cal-day em {font-style:normal;font-size:9.5px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-41)}
+.virtual-meet-root .virtual-meet-cal-day--on {background:rgba(91, 155, 213,.06);border-color:rgba(91, 155, 213,.28)}
+.virtual-meet-root .virtual-meet-cal-day--on em {color:#3f7fb8}
+.virtual-meet-root .virtual-meet-cal-event {
+  border:1px solid var(--hairline);border-left:3px solid var(--blaze-orange);border-radius:10px;
+  background:var(--card-bg);padding:16px;
+}
+.virtual-meet-root .virtual-meet-cal-ev-head {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.virtual-meet-root .virtual-meet-cal-ev-time {font-family:var(--mono);font-size:11px;color:var(--muted-59)}
+.virtual-meet-root .virtual-meet-chip {
+  display:inline-flex;align-items:center;padding:3px 10px;border-radius:160px;font-family:var(--sans);
+  font-size:10.5px;font-weight:500;background:#fff;color:var(--muted-59);
+}
+.virtual-meet-root .virtual-meet-chip--recur {color:#1d4ed8;background:rgba(59,130,246,.08)}
+.virtual-meet-root .virtual-meet-cal-ev-title {font-family:var(--display);font-size:20px;letter-spacing:-.02em;line-height:1.15;color:var(--mine-shaft);margin-bottom:14px}
+.virtual-meet-root .virtual-meet-cal-guests {display:flex;align-items:center;gap:0;margin-bottom:12px}
+.virtual-meet-root .virtual-meet-cal-guests .virtual-meet-avatar {margin-right:-8px;box-shadow:0 0 0 2px var(--card-bg)}
+.virtual-meet-root .virtual-meet-cal-guests-n {margin-left:16px;font-family:var(--sans);font-size:12.5px;color:var(--muted-59)}
+.virtual-meet-root .virtual-meet-cal-rsvp {display:flex;gap:8px;margin-bottom:16px}
+.virtual-meet-root .virtual-meet-rsvp {padding:4px 10px;border-radius:160px;font-family:var(--sans);font-size:11px;font-weight:500}
+.virtual-meet-root .virtual-meet-rsvp--yes {background:rgba(22,163,74,.1);color:#15803d}
+.virtual-meet-root .virtual-meet-rsvp--maybe {background:#f0efed;color:var(--muted-59)}
+.virtual-meet-root .virtual-meet-cal-start {
+  width:100%;height:40px;border:none;border-radius:160px;background:var(--blaze-orange);color:#fff;
+  font-family:var(--sans);font-weight:500;font-size:13.5px;letter-spacing:-.1px;cursor:pointer;
+  transition:background .2s var(--ease);
+}
+.virtual-meet-root .virtual-meet-cal-start:hover {background:#3f7fb8}
+.virtual-meet-root .virtual-meet-transcript {
+  background:#0f0f0f;border:1px solid rgba(255,255,255,.1);border-radius:14px;overflow:hidden;
+  max-width:480px;box-shadow:0 30px 60px rgba(0,0,0,.4);
+}
+.virtual-meet-root .virtual-meet-tr-chrome {
+  display:flex;align-items:center;gap:10px;padding:14px 18px;
+  border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.02);
+}
+.virtual-meet-root .virtual-meet-tr-title {margin-left:auto;font-family:var(--mono);font-size:10.5px;color:rgba(255,255,255,.4)}
+.virtual-meet-root .virtual-meet-tr-list {padding:8px}
+.virtual-meet-root .virtual-meet-tr-row {display:flex;align-items:flex-start;gap:12px;padding:12px;border-radius:8px}
+.virtual-meet-root .virtual-meet-tr-row--live {background:rgba(255,255,255,.03)}
+.virtual-meet-root .virtual-meet-tr-line {font-family:var(--sans);font-size:13px;line-height:1.5;color:rgba(255,255,255,.68)}
+.virtual-meet-root .virtual-meet-tr-line b {display:block;margin-bottom:2px;color:#fff;font-weight:600;font-size:12px}
+.virtual-meet-root .virtual-meet-tr-line code {font-size:.9em;color:#a7d0ef}
+.virtual-meet-root .virtual-meet-tr-foot {
+  padding:12px 18px 16px;font-family:var(--mono);font-size:10px;letter-spacing:.06em;
+  text-transform:uppercase;color:rgba(255,255,255,.36);border-top:1px solid rgba(255,255,255,.06);
+}
+.virtual-meet-root .virtual-meet-block {margin-top:48px;padding-top:48px;border-top:1px solid var(--hairline)}
+.virtual-meet-root .virtual-meet-block-h {margin-bottom:20px}
+.virtual-meet-root .virtual-meet-block-body {max-width:760px;margin-top:24px}
+.virtual-meet-root .virtual-meet-flow {display:flex;align-items:stretch;flex-wrap:wrap;gap:14px}
+.virtual-meet-root .virtual-meet-flow-step {
+  position:relative;flex:1 1 220px;min-width:0;border:1px solid var(--grid-line);border-radius:12px;
+  background:#fff;padding:18px 20px;display:flex;flex-direction:column;gap:8px;
+}
+.virtual-meet-root .virtual-meet-flow-step--on {border-color:rgba(91, 155, 213,.3);background:rgba(91, 155, 213,.03)}
+.virtual-meet-root .virtual-meet-flow-k {font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-41)}
+.virtual-meet-root .virtual-meet-flow-v {font-family:var(--display);font-size:19px;line-height:1.2;letter-spacing:-.02em;color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-flow-v code {font-family:var(--mono);font-size:.62em;color:var(--muted-59);letter-spacing:0}
+.virtual-meet-root .virtual-meet-flow-tag {align-self:flex-start;margin-top:4px}
+.virtual-meet-root .virtual-meet-flow-arrow {align-self:center;color:var(--muted-41);font-size:18px;flex:0 0 auto}
+.virtual-meet-root .virtual-meet-summary-grid {display:grid;grid-template-columns:1fr 1fr;gap:clamp(32px,5vw,56px);align-items:center;margin-top:28px}
+.virtual-meet-root .virtual-meet-summary-copy {align-self:center}
+.virtual-meet-root .virtual-meet-page {
+  background:#fff;border:1px solid var(--hairline);border-radius:14px;padding:24px;
+  box-shadow:0 24px 64px rgba(0,0,0,.08);
+}
+.virtual-meet-root .virtual-meet-page-top {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.virtual-meet-root .virtual-meet-page-crumb {font-family:var(--sans);font-size:11.5px;color:var(--muted-41)}
+.virtual-meet-root .virtual-meet-page-crumb code {font-size:1em;color:var(--muted-59)}
+.virtual-meet-root .virtual-meet-page-title {
+  font-family:var(--display);font-size:26px;letter-spacing:-.02em;line-height:1.1;color:var(--mine-shaft);
+  padding-bottom:16px;margin-bottom:4px;border-bottom:1px solid var(--hairline);
+}
+.virtual-meet-root .virtual-meet-page-sec {padding:14px 0;border-bottom:1px solid var(--hairline)}
+.virtual-meet-root .virtual-meet-page-k {
+  display:block;margin-bottom:10px;font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted-41);
+}
+.virtual-meet-root .virtual-meet-page-item {
+  display:flex;align-items:center;gap:9px;font-family:var(--sans);font-size:13px;line-height:1.4;
+  color:var(--muted-59);padding:4px 0;
+}
+.virtual-meet-root .virtual-meet-page-item code {font-size:.88em;color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-tick {
+  flex:0 0 auto;width:16px;height:16px;border-radius:50%;background:rgba(22,163,74,.12);color:#15803d;
+  display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:600;
+}
+.virtual-meet-root .virtual-meet-checkbox {flex:0 0 auto;width:14px;height:14px;border-radius:4px;border:1.5px solid var(--muted-41)}
+.virtual-meet-root .virtual-meet-page-item--owner {justify-content:space-between}
+.virtual-meet-root .virtual-meet-page-item--owner .virtual-meet-checkbox {order:-1}
+.virtual-meet-root .virtual-meet-owner {display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:12px;color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-page-topics {display:flex;flex-wrap:wrap;gap:6px}
+.virtual-meet-root .virtual-meet-topic {
+  padding:3px 10px;border-radius:160px;background:#f0eeec;font-family:var(--sans);font-size:11px;
+  font-weight:500;color:rgba(41,41,41,.62);
+}
+.virtual-meet-root .virtual-meet-page-dash {margin-top:16px;border:1px solid var(--hairline);border-radius:10px;background:#fafaf9;padding:14px 16px}
+.virtual-meet-root .virtual-meet-dash-head {display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.virtual-meet-root .virtual-meet-dash-head .virtual-meet-page-k {margin-bottom:0}
+.virtual-meet-root .virtual-meet-dash-head .virtual-meet-page-k code {font-size:1em;color:var(--muted-59);text-transform:none;letter-spacing:0}
+.virtual-meet-root .virtual-meet-dash-live {display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-41)}
+.virtual-meet-root .virtual-meet-dash-bars {display:flex;flex-direction:column;gap:9px}
+.virtual-meet-root .virtual-meet-dash-bar {display:flex;align-items:center;gap:12px}
+.virtual-meet-root .virtual-meet-dash-lbl {flex:0 0 74px;font-family:var(--sans);font-size:11.5px;color:var(--muted-59)}
+.virtual-meet-root .virtual-meet-bar {flex:1 1 auto;height:7px;border-radius:160px;background:rgba(41,41,41,.08);overflow:hidden}
+.virtual-meet-root .virtual-meet-bar-fill {display:block;height:100%;border-radius:160px;background:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-bar-fill--accent {background:var(--blaze-orange)}
+.virtual-meet-root .virtual-meet-dash-n {flex:0 0 auto;font-family:var(--mono);font-size:11.5px;color:var(--mine-shaft);min-width:20px;text-align:right}
+.virtual-meet-root .virtual-meet-setup {
+  background:#fff;border:1px solid var(--hairline);border-radius:14px;padding:22px;max-width:440px;
+  box-shadow:0 24px 64px rgba(0,0,0,.06);margin-left:auto;
+}
+.virtual-meet-root .virtual-meet-setup-head {padding-bottom:18px;border-bottom:1px solid var(--hairline);margin-bottom:18px}
+.virtual-meet-root .virtual-meet-setup-k {
+  display:block;margin-bottom:10px;font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted-41);
+}
+.virtual-meet-root .virtual-meet-init-chip {
+  display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:160px;
+  background:rgba(91, 155, 213,.05);
+  font-family:var(--sans);font-size:13px;color:var(--mine-shaft);
+}
+.virtual-meet-root .virtual-meet-init-chip code {font-size:.92em;color:#3f7fb8;font-weight:500}
+.virtual-meet-root .virtual-meet-setup-people {display:flex;flex-direction:column;gap:10px}
+.virtual-meet-root .virtual-meet-setup-people .virtual-meet-setup-k {margin-bottom:4px}
+.virtual-meet-root .virtual-meet-person {
+  display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;
+  background:#fafaf9;border:1px solid var(--hairline);
+}
+.virtual-meet-root .virtual-meet-person-meta {display:flex;flex-direction:column;gap:1px;min-width:0}
+.virtual-meet-root .virtual-meet-person-name {font-family:var(--sans);font-size:13.5px;font-weight:500;color:var(--mine-shaft)}
+.virtual-meet-root .virtual-meet-person-role {font-family:var(--mono);font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted-41)}
+.virtual-meet-root .virtual-meet-add {
+  margin-left:auto;height:30px;padding:0 16px;border-radius:160px;border:1px solid var(--hairline);
+  background:#fff;font-family:var(--sans);font-weight:500;font-size:12.5px;color:var(--mine-shaft);
+  cursor:pointer;transition:border-color .2s var(--ease),background .2s,color .2s;
+}
+.virtual-meet-root .virtual-meet-add:hover {border-color:rgba(91, 155, 213,.4);background:rgba(91, 155, 213,.04);color:#3f7fb8}
+.virtual-meet-root .virtual-meet-person--added {background:rgba(22,163,74,.05);border-color:rgba(22,163,74,.2)}
+.virtual-meet-root .virtual-meet-added-tag {margin-left:auto;font-family:var(--sans);font-size:11.5px;font-weight:500;color:#15803d}
+.virtual-meet-root .virtual-meet-why-grid {margin-top:0}
+.virtual-meet-root .virtual-meet-why-split {
+  display:grid;grid-template-columns:minmax(0,0.9fr) minmax(0,1.1fr);gap:40px;align-items:stretch;
+}
+.virtual-meet-root .virtual-meet-why-bigbox {aspect-ratio:auto;height:100%;margin:0}
+.virtual-meet-root .virtual-meet-why-split .virtual-meet-why-grid {height:100%}
+.virtual-meet-root .virtual-meet-grid--2 {grid-template-columns:repeat(2,1fr)}
+.virtual-meet-root .virtual-meet-why-card {min-height:210px}
+.virtual-meet-root .virtual-meet-why-glyph {
+  display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;
+  border:1px solid rgba(255,255,255,.16);font-family:var(--mono);font-size:11px;color:rgba(255,255,255,.5);
+  margin-bottom:18px;
+}
+.virtual-meet-root .virtual-meet-why-card .virtual-meet-h3 {margin-bottom:12px}
+.virtual-meet-root .virtual-meet-why-card .virtual-meet-body code {font-size:.88em;color:#a7d0ef}
+.virtual-meet-root .virtual-meet-ribbon {display:flex;align-items:stretch;flex-wrap:wrap;gap:14px;margin-top:44px}
+.virtual-meet-root .virtual-meet-ribbon-step {
+  flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:12px;padding:22px 24px;
+  border:1px solid #262626;border-radius:12px;background:#0c0c0c;
+}
+.virtual-meet-root .virtual-meet-ribbon-n {
+  display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;
+  border:1px solid rgba(255,255,255,.18);font-family:var(--mono);font-size:11px;color:rgba(255,255,255,.6);
+}
+.virtual-meet-root .virtual-meet-ribbon-t {font-family:var(--display);font-size:20px;line-height:1.15;letter-spacing:-.02em;color:#fff}
+.virtual-meet-root .virtual-meet-ribbon-step .virtual-meet-pill {align-self:flex-start;margin-top:auto}
+.virtual-meet-root .virtual-meet-ribbon-arrow {align-self:center;color:rgba(255,255,255,.3);font-size:18px;flex:0 0 auto}
+.virtual-meet-root .virtual-meet-why-result {margin:44px auto 0;max-width:760px;text-align:center;color:rgba(255,255,255,.92)}
+.virtual-meet-root .virtual-meet-cta {padding:104px 0;overflow:hidden;text-align:center}
+.virtual-meet-root .virtual-meet-cta-glow {
+  position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:radial-gradient(ellipse 60% 50% at 50% 26%,rgba(255,110,40,.14),transparent 65%);
+}
+.virtual-meet-root .virtual-meet-cta .virtual-meet-container {position:relative;z-index:1;max-width:840px}
+.virtual-meet-root .virtual-meet-cta-eyebrow {margin-bottom:24px}
+.virtual-meet-root .virtual-meet-cta-h {
+  font-family:var(--display);font-weight:400;font-size:clamp(40px,6vw,64px);
+  line-height:1.05;letter-spacing:-.02em;color:#fff;
+}
+.virtual-meet-root .virtual-meet-cta-sub {margin:20px auto 0;max-width:620px}
+.virtual-meet-root .virtual-meet-cta-btns {display:flex;flex-wrap:wrap;justify-content:center;gap:14px;margin-top:34px}
+.virtual-meet-root .virtual-meet-cta-note {max-width:640px;margin-left:auto;margin-right:auto;text-align:left;margin-top:40px}
+.virtual-meet-root .virtual-meet-cta-tag {
+  margin-top:32px;font-family:var(--display);font-size:clamp(18px,2.2vw,24px);
+  letter-spacing:-.02em;color:rgba(255,255,255,.5);font-style:italic;
+}
+@media (prefers-reduced-motion:no-preference) {
+.virtual-meet-root .virtual-meet-hero-eyebrow {opacity:0;animation:virtual-meet-rise .9s var(--ease) .1s forwards}
+.virtual-meet-root .virtual-meet-hero-h1 {opacity:0;animation:virtual-meet-rise 1s var(--ease) .22s forwards}
+.virtual-meet-root .virtual-meet-hero-line2 {opacity:0;animation:virtual-meet-rise .95s var(--ease) .34s forwards}
+.virtual-meet-root .virtual-meet-hero-sub {opacity:0;animation:virtual-meet-rise .95s var(--ease) .46s forwards}
+.virtual-meet-root .virtual-meet-hero-ctas {opacity:0;animation:virtual-meet-rise .9s var(--ease) .58s forwards}
+.virtual-meet-root .virtual-meet-room {opacity:0;animation:virtual-meet-rise 1s var(--ease) .5s forwards}
+}
+@keyframes virtual-meet-rise {from {opacity:0;transform:translateY(16px)} to {opacity:1;transform:none}}
+@media (max-width:1100px) {
+.virtual-meet-root .virtual-meet-hero-inner {grid-template-columns:1fr;gap:48px}
+.virtual-meet-root .virtual-meet-room {justify-self:start;max-width:560px}
+.virtual-meet-root .virtual-meet-grid--4 {grid-template-columns:1fr 1fr}
+.virtual-meet-root .virtual-meet-grid--3 {grid-template-columns:1fr 1fr}
+.virtual-meet-root .virtual-meet-why-split {grid-template-columns:1fr;gap:32px}
+.virtual-meet-root .virtual-meet-why-bigbox {aspect-ratio:16/9;height:auto}
+.virtual-meet-root .virtual-meet-versus-grid {grid-template-columns:1fr}
+.virtual-meet-root .virtual-meet-split {grid-template-columns:1fr;gap:40px}
+.virtual-meet-root .virtual-meet-split--mockfirst .virtual-meet-split-visual {order:1}
+.virtual-meet-root .virtual-meet-summary-grid {grid-template-columns:1fr;gap:36px}
+.virtual-meet-root .virtual-meet-cal, .virtual-meet-root .virtual-meet-transcript, .virtual-meet-root .virtual-meet-setup {margin-left:0;max-width:520px}
+.virtual-meet-root .virtual-meet-flow-arrow, .virtual-meet-root .virtual-meet-ribbon-arrow {transform:rotate(90deg)}
+}
+@media (max-width:768px) {
+.virtual-meet-root .virtual-meet-pad {padding:64px 0}
+.virtual-meet-root .virtual-meet-pad-dark {padding:64px 0}
+.virtual-meet-root .virtual-meet-cta {padding:72px 0}
+.virtual-meet-root .virtual-meet-hero {min-height:auto;padding:104px 0 64px}
+.virtual-meet-root .virtual-meet-grid--3, .virtual-meet-root .virtual-meet-grid--4 {grid-template-columns:1fr}
+.virtual-meet-root .virtual-meet-grid--2 {grid-template-columns:1fr}
+.virtual-meet-root .virtual-meet-head {margin-bottom:40px}
+.virtual-meet-root .virtual-meet-block {margin-top:36px;padding-top:36px}
+.virtual-meet-root .virtual-meet-flow, .virtual-meet-root .virtual-meet-ribbon {flex-direction:column}
+.virtual-meet-root .virtual-meet-hero-ctas .virtual-meet-btn, .virtual-meet-root .virtual-meet-cta-btns .virtual-meet-btn {width:100%}
+.virtual-meet-root .virtual-meet-cal, .virtual-meet-root .virtual-meet-transcript, .virtual-meet-root .virtual-meet-setup {max-width:none}
+.virtual-meet-root .virtual-meet-versus-foot {font-size:22px}
+}
+@media (prefers-reduced-motion:reduce) {
+.virtual-meet-root {scroll-behavior:auto}
+.virtual-meet-root .virtual-meet-reveal {opacity:1;transform:none}
+.virtual-meet-root .virtual-meet-btn:hover {transform:none}
+.virtual-meet-root .virtual-meet-rec-dot, .virtual-meet-root .virtual-meet-caret, .virtual-meet-root .virtual-meet-route-card {animation:none}
+.virtual-meet-root *, .virtual-meet-root *::before, .virtual-meet-root *::after {
+    animation-duration:.001ms!important;animation-iteration-count:1!important;
+    transition-duration:.001ms!important;scroll-behavior:auto!important;
+  }
+}
+
+/* Fix: light-bg CTA buttons are <a> tags; the broad `a{color:inherit}` reset outranks
+   their class color. Re-assert dark text with matching+later specificity. */
+.virtual-meet-root a.virtual-meet-btn--solid-light{color:#000}
+.virtual-meet-root a.virtual-meet-btn--outline{color:var(--mine-shaft)}
+
+/* --- de-boxed text notes (keep text, drop box) --- */
+.virtual-meet-root .virtual-meet-note, .virtual-meet-root .virtual-meet-note--dark { border: 0; background: transparent; padding: 0; border-radius: 0; }
+.virtual-meet-root .virtual-meet-note::before, .virtual-meet-root .virtual-meet-note--dark::before { display: none; }
+
+/* ============================================================= */
+/* Consistent hero: colorful full-bleed background, centered      */
+/* minimal copy, no CTA. Shared treatment across all page heroes. */
+/* ============================================================= */
+.virtual-meet-root .virtual-meet-hero {
+  background-image:
+    linear-gradient(180deg, rgba(10,8,14,.34) 0%, rgba(10,8,14,.5) 52%, rgba(8,6,10,.74) 100%),
+    url('/assets/hero-bg/virtual-meet.jpg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  justify-content: center;
+  text-align: center;
+}
+.virtual-meet-root .virtual-meet-hero-glow { background: none; }
+.virtual-meet-root .virtual-meet-hero-vignette {
+  background:
+    radial-gradient(ellipse 92% 74% at 50% 42%, transparent 34%, rgba(0,0,0,.30) 100%),
+    linear-gradient(180deg, transparent 62%, rgba(0,0,0,.34) 100%);
+}
+.virtual-meet-root .virtual-meet-hero-inner {
+  display: block;
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+.virtual-meet-root .virtual-meet-hero-copy { max-width: 760px; margin-left: auto; margin-right: auto; text-align: center; }
+.virtual-meet-root .virtual-meet-hero-eyebrow { color: rgba(255,255,255,.82); justify-content: center; margin-left: auto; margin-right: auto; }
+.virtual-meet-root .virtual-meet-hero .virtual-meet-h1 { color: #fff; text-shadow: 0 2px 34px rgba(0,0,0,.4); }
+.virtual-meet-root .virtual-meet-hero-line2 { color: rgba(255,255,255,.9); margin-left: auto; margin-right: auto; }
+.virtual-meet-root .virtual-meet-hero-sub { margin-left: auto; margin-right: auto; color: rgba(255,255,255,.86); font-style: normal; }
+
+/* ---- consistent hero vertical rhythm + unified supporting line ---- */
+.virtual-meet-root .virtual-meet-hero-eyebrow { margin: 0 auto 22px; }
+.virtual-meet-root .virtual-meet-hero .virtual-meet-h1 { margin: 0 auto; }
+.virtual-meet-root .virtual-meet-hero-line2,
+.virtual-meet-root .virtual-meet-hero-sub {
+  margin: 30px auto 0;
+  max-width: 600px;
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 17px;
+  line-height: 1.62;
+  letter-spacing: -.1px;
+  font-style: normal;
+  color: rgba(255,255,255,.82);
+}
+
+/* full-viewport hero: fill the screen below the 56px sticky nav */
+.virtual-meet-root .virtual-meet-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }

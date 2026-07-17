@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · It joins your brain</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--soft:#eaf2fb;--soft-bd:#cfe0fb;--ink:#24221d;--ink2:#3f3c35;--body:#55514a;--mut:#8b887f;--faint:#b3b0a8;--line:#e8e6e1;--line2:#e2dfd8;--card:#fffefc;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:640px;height:640px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 20%,#f8f6f2,#efece7 60%,#e8e5df);opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;display:flex;align-items:stretch;justify-content:center;padding:22px}
+.ans{width:100%;height:100%;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 26px 60px -44px rgba(40,34,26,.34);padding:26px 28px 22px;opacity:0;transform:translateY(14px);transition:opacity .6s ease,transform .6s cubic-bezier(.22,1,.36,1)}
+.ans.in{opacity:1;transform:none}
+.a-eb{display:flex;align-items:center;gap:8px;font-size:9.5px;font-weight:500;letter-spacing:.12em;color:var(--faint);text-transform:uppercase}
+.a-eb .sp{width:12px;height:12px;color:var(--acc)}
+.a-eb .sp svg{width:12px;height:12px}
+.q{font-size:12.5px;color:var(--mut);margin-top:11px;padding:8px 11px;background:#f7f6f3;border:1px solid var(--line);border-radius:6px}
+.claim{font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif;font-size:38px;line-height:1.28;color:var(--ink);letter-spacing:-.02em;margin:auto 0}
+.cites{display:flex;flex-direction:column;gap:11px;padding-top:26px}
+.cite{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:6px;padding:14px 14px;background:#fff}
+.cite.ext{border-color:var(--soft-bd);background:linear-gradient(180deg,#fbfdfe,#fff)}
+.tag{flex:0 0 auto;font-size:9px;font-weight:500;letter-spacing:.09em;border-radius:4px;padding:3px 7px;margin-top:1px}
+.tag.ext{color:var(--acc-deep);background:var(--soft);border:1px solid var(--soft-bd)}
+.tag.int{color:var(--mut);background:#f4f3ef;border:1px solid var(--line2)}
+.c-body{flex:1;min-width:0}
+.c-txt{font-size:13px;color:var(--body);line-height:1.5;letter-spacing:-.005em}
+.c-txt b{color:var(--ink2);font-weight:560}
+.c-src{display:flex;align-items:center;gap:7px;margin-top:9px;font-size:10.5px;color:var(--faint);font-family:var(--mono)}
+.c-src .lg{width:13px;height:13px;background-size:contain;background-repeat:no-repeat;background-position:center;display:inline-block}
+.c-src .sep{color:#d8d5cd}
+.foot{display:flex;align-items:center;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:11px;color:var(--mut)}
+.foot .fd{width:5px;height:5px;border-radius:50%;background:var(--acc)}
+.foot .fs{color:var(--faint)}
+/* ambient: staged entrance for the inner blocks (runs once, ends settled) */
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.ans .a-eb,.ans .q,.ans .claim,.ans .cite,.ans .foot{opacity:0}
+.ans.in .a-eb,.ans.in .q,.ans.in .claim,.ans.in .cite,.ans.in .foot{animation:rise .62s cubic-bezier(.22,1,.36,1) both}
+.ans.in .a-eb{animation-delay:.06s}
+.ans.in .q{animation-delay:.15s}
+.ans.in .claim{animation-delay:.24s}
+.ans.in .cite.ext{animation-delay:.33s}
+.ans.in .cite.int{animation-delay:.42s}
+.ans.in .foot{animation-delay:.51s}
+@media (prefers-reduced-motion:reduce){
+  .ans .a-eb,.ans .q,.ans .claim,.ans .cite,.ans .foot{opacity:1}
+  .ans.in .a-eb,.ans.in .q,.ans.in .claim,.ans.in .cite,.ans.in .foot{animation:none}
+}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="ans" id="ans">
+        <div class="a-eb"><span class="sp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.7 5.4L19 9l-5.3 1.6L12 16l-1.7-5.4L5 9l5.3-1.6z"/></svg></span>Answer &middot; over the scraped corpus</div>
+        <div class="q">What is the top complaint?</div>
+        <div class="claim">Onboarding crashes are the top complaint, and they track with your activation drop.</div>
+        <div class="cites">
+          <div class="cite ext">
+            <span class="tag ext">EXT</span>
+            <div class="c-body">
+              <div class="c-txt"><b>42 scraped reviews</b> on trustpilot.com and reddit mention onboarding</div>
+              <div class="c-src"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M12%202.4l2.94%206.02%206.66.94-4.83%204.66%201.16%206.6L12%2017.5l-5.93%203.12%201.16-6.6L2.4%209.36l6.66-.94z%22%20fill%3D%22%2300B67A%22%2F%3E%3C%2Fsvg%3E)"></span>trustpilot.com<span class="sep">&middot;</span><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2212%22%20fill%3D%22%23FF4500%22%2F%3E%3Cellipse%20cx%3D%2212%22%20cy%3D%2214.2%22%20rx%3D%227%22%20ry%3D%225.1%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%225.4%22%20r%3D%221.55%22%20fill%3D%22%23fff%22%2F%3E%3Cpath%20d%3D%22M12%206.9v2.6%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221.1%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%229.3%22%20cy%3D%2213.4%22%20r%3D%221.2%22%20fill%3D%22%23FF4500%22%2F%3E%3Ccircle%20cx%3D%2214.7%22%20cy%3D%2213.4%22%20r%3D%221.2%22%20fill%3D%22%23FF4500%22%2F%3E%3Cpath%20d%3D%22M9.1%2016.4c1.8%201.35%204%201.35%205.8%200%22%20stroke%3D%22%23FF4500%22%20stroke-width%3D%221.05%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E)"></span>reddit.com</div>
+            </div>
+          </div>
+          <div class="cite int">
+            <span class="tag int">INT</span>
+            <div class="c-body">
+              <div class="c-txt">Zendesk tickets tagged setup <b>up 3.1x since Apr</b> &middot; Stripe refunds <b>+18%</b></div>
+              <div class="c-src"><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%252303363D%22%20d%3D%22M12.914%202.904V16.29L24%202.905H12.914zM0%202.906C0%205.966%202.483%208.45%205.543%208.45s5.542-2.484%205.543-5.544H0zm11.086%204.807L0%2021.096h11.086V7.713zm7.37%207.84c-3.063%200-5.542%202.48-5.542%205.543H24c0-3.06-2.48-5.543-5.543-5.543z%22%2F%3E%3C%2Fsvg%3E)"></span>zendesk<span class="sep">&middot;</span><span class="lg" style="background-image:url(data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%2523635BFF%22%20d%3D%22M13.976%209.15c-2.172-.806-3.356-1.426-3.356-2.409%200-.831.683-1.305%201.901-1.305%202.227%200%204.515.858%206.09%201.631l.89-5.494C18.252.975%2015.697%200%2012.165%200%209.667%200%207.589.654%206.104%201.872%204.56%203.147%203.757%204.992%203.757%207.218c0%204.039%202.467%205.76%206.476%207.219%202.585.92%203.445%201.574%203.445%202.583%200%20.98-.84%201.545-2.354%201.545-1.875%200-4.965-.921-6.99-2.109l-.9%205.555C5.175%2022.99%208.385%2024%2011.714%2024c2.641%200%204.843-.624%206.328-1.813%201.664-1.305%202.525-3.236%202.525-5.732%200-4.128-2.524-5.851-6.594-7.305h.003z%22%2F%3E%3C%2Fsvg%3E)"></span>stripe</div>
+            </div>
+          </div>
+        </div>
+        <div class="foot"><span class="fd"></span>12 external sources<span class="fs">&middot;</span>2 connected tools</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=640, SH=640, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ document.getElementById('ans').classList.add('in'); return; }
+  setTimeout(function(){ document.getElementById('ans').classList.add('in'); },260);
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

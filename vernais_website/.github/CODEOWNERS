@@ -1,0 +1,8 @@
+# CODEOWNERS — GitHub auto-requests review from these owners on matching paths.
+# Fill in real GitHub handles or team slugs before relying on this, e.g.:
+#
+#   *                    @atmosphor/founders
+#   /docs/               @atmosphor/founders
+#   /sites/atmosphor/    @atmosphor/founders
+#
+# Until handles are set, this file intentionally assigns no owners.

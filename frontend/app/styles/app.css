@@ -295,8 +295,10 @@
 .app[data-route="livechat"] .topbar { padding-left:316px; }
 .app[data-route="pages"]       .topbar,
 .app[data-route="storage"]     .topbar { padding-left:268px; } /* pages/storage rail is 248px */
-/* inbox rises TWO left panels (the .subnav rail 236 + the .inbox-list-col 368) → clear both */
-.app[data-route="inbox"]       .topbar { padding-left:624px; }
+/* inbox rises TWO left panels (the .subnav rail 236 + the .inbox-list-col) → clear both. The list col is
+   RESPONSIVE (--inbox-list-w, views.css), so the inset is computed from it: 236 rail + 20 gap + the list.
+   (Was a hardcoded 624 = 236+368+20, which silently misaligned the moment the list width changed.) */
+.app[data-route="inbox"]       .topbar { padding-left:calc(256px + var(--inbox-list-w, 368px)); }
 /* calendar: the side panel is slim (300px) while browsing and widens to 384px when the
    scheduler/settings open (.cal-side--sched) — the bar's left inset tracks it in step. */
 .app[data-route="calendar"]    .topbar { padding-left:320px; transition:padding-left .22s var(--ease, ease); }

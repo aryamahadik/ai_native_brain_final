@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Integrations — Connect &amp; Shared</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#eceae6;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--ink:#23211d;--mut:#8b887f;--line:#e8e6e1;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:640px;height:524px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f4f2ee 0%,#eae8e3 60%,#e4e2dc 100%);opacity:0;transition:opacity .5s ease}
+.stage.in{opacity:1}
+.scene{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:0;transform:translateY(10px);transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1);pointer-events:none}
+.scene.on{opacity:1;transform:none}
+
+/* ---------- Connect modal ---------- */
+.modal{width:472px;background:#fff;border:1px solid #e6e4df;border-radius:14px;box-shadow:0 24px 54px -32px rgba(30,26,20,.4);overflow:hidden}
+.m-body{padding:22px 24px 4px}
+.m-eb{font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--acc-deep)}
+.m-titlerow{display:flex;align-items:center;gap:11px;margin-top:9px}
+.gh{width:26px;height:26px;flex:0 0 26px}
+.m-titlerow h3{font-size:20px;font-weight:500;color:var(--ink);letter-spacing:-.01em;flex:1}
+.m-x{width:24px;height:24px;display:grid;place-items:center;color:#b0ada4}
+.m-x svg{width:16px;height:16px}
+.m-desc{font-size:13px;line-height:1.5;color:#6b685f;margin-top:12px}
+.m-help{margin-top:16px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.m-help-top{display:flex;align-items:center;gap:8px;padding:10px 13px;background:#faf9f6;font-size:12.5px;color:#57544e;font-weight:520}
+.m-help-top .chv{color:#a8a59d;display:grid;place-items:center}.m-help-top .chv svg{width:13px;height:13px}
+.m-help-top .setup{margin-left:auto;font-size:12px;color:var(--acc-deep);font-weight:520;display:inline-flex;align-items:center;gap:4px}
+.m-help-body{padding:9px 15px 12px;font-size:12.5px;color:#6b685f;line-height:1.7}
+.m-field{margin-top:17px}
+.m-label{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:#8b887f;font-weight:500}
+.secret{font-family:var(--mono);font-size:9px;letter-spacing:.04em;color:#8b887f;background:#f0efec;padding:2px 6px;border-radius:3px;font-weight:500}
+.input{margin-top:9px;height:42px;border:1.6px solid #e2e0da;border-radius:8px;display:flex;align-items:center;padding:0 13px;font-family:var(--mono);font-size:14px;color:var(--ink);transition:border-color .2s,box-shadow .2s;background:#fff}
+.input.focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(91,155,213,.14)}
+.token{white-space:pre}
+.icaret{width:1.5px;height:17px;background:var(--acc);margin-left:1px;opacity:0}
+.input.focus .icaret{opacity:1;animation:blink 1s step-end infinite}
+@keyframes blink{50%{opacity:0}}
+.hint{margin-top:8px;font-size:11.5px;color:#a29f97}
+.m-foot{display:flex;align-items:center;gap:11px;padding:14px 24px;margin-top:18px;border-top:1px solid var(--line);background:#faf9f6}
+.m-foot .setup2{font-size:12.5px;color:var(--acc-deep);font-weight:520;display:inline-flex;align-items:center;gap:4px}
+.m-foot .sp{flex:1}
+.btn-cancel{height:34px;padding:0 15px;border-radius:8px;border:1px solid #e2e0da;background:#fff;font-size:12.5px;color:#57544e;font-weight:520}
+.btn-connect{height:34px;padding:0 17px;border-radius:8px;background:#aecbe6;color:#fff;font-size:12.5px;font-weight:500;display:inline-flex;align-items:center;gap:7px;transition:background .25s}
+.btn-connect.ready{background:var(--acc)}
+.btn-connect.busy{background:var(--acc-deep)}
+.btn-connect .bspin{width:13px;height:13px;border-radius:50%;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;animation:spin .7s linear infinite;display:none}
+.btn-connect.busy .bspin{display:inline-block}
+.btn-connect .bico{display:inline-grid;place-items:center}.btn-connect .bico svg{width:14px;height:14px}
+.btn-connect.busy .bico,.btn-connect.done .bico{display:none}
+.btn-connect.done{background:#4c9a6a}
+.btn-connect .bdone{display:none}.btn-connect.done .bdone{display:inline-grid;place-items:center}.btn-connect.done .bdone svg{width:14px;height:14px}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---------- Shared panel ---------- */
+.sharedpanel{width:560px;background:#fdfcfa;border:1px solid #e6e4df;border-radius:14px;box-shadow:0 26px 60px -34px rgba(30,26,20,.32);padding:26px 30px 30px}
+.sh-eb{font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--acc-deep);text-align:center}
+.sh-title{font-size:19px;font-weight:500;color:var(--ink);text-align:center;margin-top:7px;letter-spacing:-.01em}
+.sh-sub{font-size:12.5px;color:var(--mut);text-align:center;margin-top:5px}
+.chipwrap{display:flex;justify-content:center;margin-top:20px}
+.conn-chip{display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 16px 0 13px;border:1px solid #e2e0da;border-radius:11px;background:#fff;box-shadow:0 2px 6px -2px rgba(30,26,20,.1)}
+.conn-chip .gh{width:22px;height:22px;flex:0 0 22px}
+.conn-chip .cn{font-size:14px;font-weight:500;color:var(--ink)}
+.conn-badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:500;color:#3f7fb8;background:#eaf2fa;padding:3px 9px;border-radius:12px;margin-left:2px}
+.conn-badge .cd{width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.fan{position:relative;height:48px}
+.fan svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.fan path{fill:none;stroke:var(--acc);stroke-width:1.5;stroke-dasharray:200;stroke-dashoffset:200;opacity:.55;transition:stroke-dashoffset .8s ease}
+.scene.on .fan path{stroke-dashoffset:0}
+.tiles{display:flex;position:relative}
+.tile{flex:1;padding:16px 16px 18px;text-align:center}
+.tile h4{font-size:14px;font-weight:500;color:var(--ink)}
+.tile .store{margin-top:14px;border:1px solid var(--line);border-radius:10px;background:#faf9f6;padding:14px 10px 13px}
+.tile .lock{width:26px;height:26px;margin:0 auto;border-radius:7px;background:#eef0ef;display:grid;place-items:center;color:#7c7970}
+.tile .lock svg{width:14px;height:14px}
+.tile .db{margin-top:9px;font-family:var(--mono);font-size:11px;color:#57544e;font-weight:560}
+.tile .iso{margin-top:3px;font-size:10px;color:#a8a59d;letter-spacing:.02em}
+.wall{width:1px;background:linear-gradient(180deg,transparent,#d8d6d0 22%,#d8d6d0 78%,transparent);margin:6px 0}
+
+/* cursor */
+.cursor{position:absolute;left:0;top:0;width:26px;height:26px;z-index:60;pointer-events:none;filter:drop-shadow(0 3px 4px rgba(0,0,0,.28));opacity:0;transition:opacity .4s ease}
+.cursor.show{opacity:1}
+.cursor svg{display:block;width:26px;height:26px;transition:transform .12s ease}
+.cursor.press svg{transform:scale(.82)}
+.ripple{position:absolute;left:0;top:0;width:14px;height:14px;border-radius:50%;border:2px solid rgba(91,155,213,.6);transform:translate(-50%,-50%) scale(.3);opacity:0;z-index:55;pointer-events:none}
+.ripple.go{animation:rip .5s ease-out}
+@keyframes rip{0%{opacity:.7;transform:translate(-50%,-50%) scale(.3)}100%{opacity:0;transform:translate(-50%,-50%) scale(2.4)}}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+
+    <!-- SCENE 1: Connect modal -->
+    <div class="scene" id="scConnect">
+      <div class="modal">
+        <div class="m-body">
+          <div class="m-eb">Connect</div>
+          <div class="m-titlerow">
+            <span class="gh"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#181717" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></span>
+            <h3>Connect GitHub</h3>
+            <span class="m-x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
+          </div>
+          <div class="m-desc">Repositories, issues and pull requests from GitHub. Stored on the connection and used to sync.</div>
+          <div class="m-help">
+            <div class="m-help-top"><span class="chv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>How to get these credentials<span class="setup">Open setup page<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px"><path d="M7 17L17 7M9 7h8v8"/></svg></span></div>
+            <div class="m-help-body">1. Settings &rarr; Developer settings &rarr; Personal access tokens.<br>2. Generate a token with <b>repo</b> scope and copy it.</div>
+          </div>
+          <div class="m-field">
+            <div class="m-label">Personal access token <span class="secret">Secret</span></div>
+            <div class="input" id="tokenInput"><span class="token" id="tokenVal"></span><span class="icaret"></span></div>
+            <div class="hint">Secrets are never echoed back.</div>
+          </div>
+        </div>
+        <div class="m-foot">
+          <span class="setup2">Open setup page<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px"><path d="M7 17L17 7M9 7h8v8"/></svg></span>
+          <div class="sp"></div>
+          <button class="btn-cancel">Cancel</button>
+          <button class="btn-connect" id="connectBtn">
+            <span class="bico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12h6M12 9v6"/><circle cx="12" cy="12" r="9"/></svg></span>
+            <span class="bspin"></span>
+            <span class="bdone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
+            <span id="connectLbl">Connect</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SCENE 2: Shared, not siloed -->
+    <div class="scene" id="scShared">
+      <div class="sharedpanel">
+        <div class="sh-eb">Shared, not siloed</div>
+        <div class="sh-title">One connection, sealed per workspace</div>
+        <div class="sh-sub">GitHub is connected once, but every workspace keeps its own isolated data store.</div>
+        <div class="chipwrap">
+          <div class="conn-chip">
+            <span class="gh"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#181717" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></span>
+            <span class="cn">GitHub</span>
+            <span class="conn-badge"><span class="cd"></span>Connected</span>
+          </div>
+        </div>
+        <div class="fan">
+          <svg viewBox="0 0 500 48" preserveAspectRatio="none">
+            <path d="M250 0 C250 24, 83 20, 83 48"/>
+            <path d="M250 0 C250 26, 250 26, 250 48"/>
+            <path d="M250 0 C250 24, 417 20, 417 48"/>
+          </svg>
+        </div>
+        <div class="tiles">
+          <div class="tile"><h4>Growth</h4><div class="store"><div class="lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><div class="db">db · isolated</div><div class="iso">sealed store</div></div></div>
+          <div class="wall"></div>
+          <div class="tile"><h4>Platform</h4><div class="store"><div class="lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><div class="db">db · isolated</div><div class="iso">sealed store</div></div></div>
+          <div class="wall"></div>
+          <div class="tile"><h4>Trust &amp; Safety</h4><div class="store"><div class="lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><div class="db">db · isolated</div><div class="iso">sealed store</div></div></div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+  <div class="ripple" id="ripple"></div>
+  <div class="cursor" id="cursor"><svg viewBox="0 0 24 24"><path d="M5 3l14 7-6 1.6L10 18z" fill="#1c1a17" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg></div>
+</div>
+
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const cursor=document.getElementById('cursor'), ripple=document.getElementById('ripple');
+const SW=640, SH=524, ZOOM=1.0;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-20)/SW,(window.innerHeight-20)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+
+const $=id=>document.getElementById(id);
+const scConnect=$('scConnect'), scShared=$('scShared');
+const tokenInput=$('tokenInput'), tokenVal=$('tokenVal'), connectBtn=$('connectBtn'), connectLbl=$('connectLbl');
+const TOKEN='ghp_'+'•'.repeat(12)+'4f2a';
+
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function clamp(v,a,b){return v<a?a:v>b?b:v;}
+function easeInOut(t){t=clamp(t,0,1);return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
+const HOT={x:5,y:4};
+let curX=400,curY=430;cursor.style.transform='translate('+curX+'px,'+curY+'px)';
+function stageXY(el){const s=stage.getBoundingClientRect(),r=el.getBoundingClientRect(),k=(s.width/SW)||1;return {x:((r.left-s.left)+r.width/2)/k,y:((r.top-s.top)+r.height/2)/k};}
+function tween(x0,y0,x1,y1,dur){return new Promise(res=>{const t0=performance.now();(function step(now){const k=clamp((now-t0)/dur,0,1),e=easeInOut(k);const arc=Math.sin(k*Math.PI)*Math.min(26,Math.hypot(x1-x0,y1-y0)*0.1);curX=x0+(x1-x0)*e;curY=y0+(y1-y0)*e-arc;cursor.style.transform='translate('+curX+'px,'+curY+'px)';k<1?requestAnimationFrame(step):res();})(t0);});}
+async function moveTo(el,dur){const p=stageXY(el);await tween(curX,curY,p.x-HOT.x,p.y-HOT.y,dur||760);}
+function press(){cursor.classList.add('press');ripple.style.left=(curX+HOT.x)+'px';ripple.style.top=(curY+HOT.y)+'px';ripple.classList.remove('go');void ripple.offsetWidth;ripple.classList.add('go');setTimeout(()=>cursor.classList.remove('press'),150);}
+
+function resetConnect(){
+  tokenInput.classList.remove('focus'); tokenVal.textContent='';
+  connectBtn.classList.remove('ready','busy','done'); connectLbl.textContent='Connect';
+}
+async function typeToken(){
+  tokenInput.classList.add('focus');
+  for(let i=0;i<TOKEN.length;i++){ tokenVal.textContent=TOKEN.slice(0,i+1); await wait(i<4?60:26); }
+}
+
+async function runOnce(){
+  // reset
+  resetConnect();
+  scShared.classList.remove('on'); scConnect.classList.add('on');
+  cursor.classList.remove('show');
+  await wait(560);
+  cursor.classList.add('show');
+  curX=420;curY=360;cursor.style.transform='translate('+curX+'px,'+curY+'px)';
+  // 1) click token field + type masked token
+  await moveTo(tokenInput, 820);
+  await wait(140); press(); await wait(180);
+  await typeToken();
+  connectBtn.classList.add('ready');
+  await wait(600);
+  // 2) click Connect -> busy -> connected
+  await moveTo(connectBtn, 640);
+  await wait(150); press(); await wait(150);
+  connectBtn.classList.remove('ready'); connectBtn.classList.add('busy'); connectLbl.textContent='Connecting';
+  await wait(1250);
+  connectBtn.classList.remove('busy'); connectBtn.classList.add('done'); connectLbl.textContent='Connected';
+  tokenInput.classList.remove('focus');
+  await wait(1100);
+  // 3) crossfade to the Shared panel
+  cursor.classList.remove('show');
+  scConnect.classList.remove('on');
+  await wait(420);
+  scShared.classList.add('on');
+  await wait(4200);
+  scShared.classList.remove('on');
+  await wait(450);
+}
+
+function boot(){
+  requestAnimationFrame(()=>stage.classList.add('in'));
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='connect'){ scConnect.classList.add('on'); tokenInput.classList.add('focus'); tokenVal.textContent=TOKEN; connectBtn.classList.add('ready'); return; }
+  if(m==='shared'){ scShared.classList.add('on'); return; }
+  (async function loop(){ await wait(600); while(true){ await runOnce(); await wait(400); } })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

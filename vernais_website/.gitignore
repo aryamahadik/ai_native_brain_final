@@ -1,0 +1,38 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+dist-ssr
+
+# Vite / TS caches
+.vite
+*.tsbuildinfo
+
+# Local env & editor
+*.local
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.gstack/
+
+# Design scratch — kept local, never shipped, keeps .git lean.
+# Motion-card briefs: the READMEs and per-card *.html sources ARE committed;
+# only the heavy captures and drafts below are ignored.
+design/motion-card-briefs/**/*.png
+design/motion-card-briefs/**/SCREENSHOT.md
+design/motion-card-briefs/_SCREENSHOT_INDEX.md
+design/motion-card-briefs/_removed-pages/
+
+# Atmosphor site hero video: 69MB, too large for plain git and no Git LFS is set
+# up. Kept local and deployed alongside the static folder. Re-encode to a few MB
+# or move to a CDN before launch. See sites/atmosphor/README.md.
+sites/atmosphor/assets/hero.mp4
+

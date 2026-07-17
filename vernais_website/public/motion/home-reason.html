@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Chat — Investigator reasoning stream</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:560px;height:720px;position:relative;overflow:hidden;border-radius:2px;background:transparent;opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.panel{width:508px;height:696px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 40px 90px -40px rgba(40,34,26,.4);display:flex;flex-direction:column;overflow:hidden}
+.q{display:flex;justify-content:flex-end;padding:12px 18px 0}
+.q span{font-size:12.5px;color:#48453e;background:#f4f3f0;border:1px solid var(--line);border-radius:14px 14px 3px 14px;padding:7px 13px}
+.phead{display:flex;align-items:center;gap:9px;padding:12px 18px 11px;border-bottom:1px solid var(--line)}
+.phead .sp{width:22px;height:22px;border-radius:6px;background:#eef2f8;border:1px solid #dde6f2;display:grid;place-items:center;color:var(--acc-deep)}
+.phead .sp svg{width:13px;height:13px}
+.phead b{font-size:13.5px;font-weight:500;color:var(--ink)}
+.phead .live-pill{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:9.5px;font-weight:500;letter-spacing:.08em;color:var(--acc-deep);background:#eaf2fb;border:1px solid #d7e6f7;border-radius:20px;padding:3px 9px}
+.phead .live-pill .pd{width:6px;height:6px;border-radius:50%;background:var(--acc);animation:pulse 1.6s ease-out infinite}
+.phead .live-pill.done{color:var(--green);background:#eaf5ee;border-color:#cfe7d8}
+.phead .live-pill.done .pd{background:var(--green);animation:none}
+.stream{flex:1;overflow:hidden;padding:6px 18px 10px}
+.rstage{display:flex;gap:12px;padding:1px 0}
+.rail{position:relative;flex:0 0 16px;display:flex;justify-content:center}
+.rail::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;transform:translateX(-50%);background:#eceae5;transition:background .4s}
+.rstage:first-child .rail::before{top:11px}
+.rstage:last-child .rail::before{bottom:calc(100% - 11px)}
+.rstage.done .rail::before{background:#d7dfd8}
+.node{position:relative;z-index:1;margin-top:4px;width:15px;height:15px;border-radius:50%;background:#fff;border:2px solid #d3d0c8;display:grid;place-items:center;transition:all .35s}
+.node .ck{grid-area:1/1;width:9px;height:9px;opacity:0;transition:opacity .3s}
+.rstage.done .node{background:var(--green);border-color:var(--green)}
+.rstage.done .node .ck{opacity:1;stroke:#fff}
+.rstage.live .node{border-color:var(--acc);box-shadow:0 0 0 0 rgba(91,155,213,.5);animation:pulse 1.5s ease-out infinite}
+.rstage.live .node::after{grid-area:1/1;content:"";width:6px;height:6px;border-radius:50%;background:var(--acc)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(91,155,213,.5)}70%{box-shadow:0 0 0 6px rgba(91,155,213,0)}100%{box-shadow:0 0 0 0 rgba(91,155,213,0)}}
+.rbody{flex:1;min-width:0;padding-bottom:6px}
+.rhead{display:flex;align-items:center;gap:9px}
+.rtitle{font-size:12.5px;font-weight:500;color:#a7a49c;letter-spacing:-.005em;transition:color .35s}
+.rtag{font-family:var(--mono);font-size:8.5px;letter-spacing:.06em;color:#c2bfb7;transition:color .35s}
+.rdesc{font-size:11px;line-height:1.4;color:#c2bfb7;margin-top:2px;transition:color .35s}
+.rdesc b{font-weight:500}
+.rstage.done .rtitle,.rstage.live .rtitle{color:var(--ink)}
+.rstage.done .rtag,.rstage.live .rtag{color:#a29f97}
+.rstage.done .rdesc,.rstage.live .rdesc{color:#6d6a61}
+.rstage.live .rtitle{color:var(--acc-deep)}
+.rstage.live .rdesc b{color:var(--acc-deep)}
+</style>
+<style id="vph-embed">html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent!important}#fit{transform-origin:center center}</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="panel">
+      <div class="q"><span>Why are onboarding sessions failing?</span></div>
+      <div class="phead">
+        <span class="sp"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.6 5.2L19 9l-5.4 1.8L12 16l-1.6-5.2L5 9l5.4-1.8z"/></svg></span>
+        <b>Ask why · onboarding sessions failing</b>
+        <span class="live-pill" id="livePill"><span class="pd"></span>LIVE</span>
+      </div>
+      <div class="stream" id="stream"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+const fit=document.getElementById('fit'), stage=document.getElementById('stage');
+const SW=560, SH=720, ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+const stream=document.getElementById('stream'), livePill=document.getElementById('livePill');
+const CK='<svg class="ck" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.4"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
+const STAGES=[
+ ['Decompose the question','PLANNER','Split the ask into <b>4</b> sub-questions across <b>2</b> product surfaces.'],
+ ['Scope the topics','KNOWLEDGE_GRAPH','Matched <b>6</b> topics; pinned onboarding, invite-validation, mobile-build as in-scope.'],
+ ['Recall the evidence','RETRIEVAL','Pulled <b>41</b> grounded records from <b>5</b> sources; dedup scheduler ran 44 calls, 0 rate-limit hits.'],
+ ['Expand the frontier (wave 2)','KNOWLEDGE_GRAPH','Survivors were thin, so I followed the jurors in-scope hints to <b>3</b> new records.'],
+ ['Count matched telemetry','KNOWLEDGE_GRAPH','Counted scoped telemetry tied to the evidence: <b>168</b> relevant events, <b>1</b> failed, 0 succeeded.'],
+ ['Bound the evidence subgraph','KNOWLEDGE_GRAPH','Stitched the survivors into a connected <b>17-node</b> subgraph with 2 bridging nodes.'],
+ ['Weigh the explanations','REASONING','Scored <b>3</b> candidate causes against the timeline; invite-guard regression leads at <b>0.71</b>.'],
+ ['Node-jury vote','JURY','<b>9</b> jurors scored each hypothesis; 6 favor the mobile-build regression, 2 abstain.'],
+ ['PM vs Engineer debate','DEBATE','Adversarial pass: the engineer refutes material-defect, the PM upholds onboarding-crash.'],
+ ['Reason over the evidence','REASONING','Producing JSON: reasoning, primary cause, <b>2 to 4</b> hypotheses, grounded only in provided facts.'],
+ ['Write the case file','OUTPUT','Compose the cited answer plus its receipt; attach confidence <b>0.71</b> and the NLI gate result.']
+];
+STAGES.forEach(function(s,i){
+  const el=document.createElement('div'); el.className='rstage'; el.dataset.i=i;
+  el.innerHTML='<div class="rail"><span class="node">'+CK+'</span></div><div class="rbody"><div class="rhead"><span class="rtitle">'+s[0]+'</span><span class="rtag">'+s[1]+'</span></div><div class="rdesc">'+s[2]+'</div></div>';
+  stream.appendChild(el);
+});
+const rows=[].slice.call(stream.querySelectorAll('.rstage'));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function reset(){rows.forEach(function(r){r.classList.remove('done','live');});livePill.classList.remove('done');livePill.innerHTML='<span class="pd"></span>LIVE';}
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  const m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ rows.forEach(function(r){r.classList.add('done');}); livePill.classList.add('done'); livePill.innerHTML='<span class="pd"></span>DONE'; return; }
+  if(m==='mid'){ for(var k=0;k<7;k++)rows[k].classList.add('done'); rows[7].classList.add('live'); return; }
+  (async function loop(){
+    await wait(700);
+    while(true){
+      reset(); await wait(500);
+      for(var i=0;i<rows.length;i++){
+        rows[i].classList.add('live');
+        await wait(i===0?520:430);
+        rows[i].classList.remove('live'); rows[i].classList.add('done');
+        await wait(90);
+      }
+      livePill.classList.add('done'); livePill.innerHTML='<span class="pd"></span>DONE';
+      await wait(1900);
+    }
+  })();
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+/* ============================================================================
+   Universal system tokens.
+   --accent is the single brand accent used site-wide (buttons, marks, links,
+   receipts, active states). It replaces the previous orange. New pages should
+   reference these variables rather than hard-coding a hex.
+   ========================================================================== */
+:root {
+  --accent: #5b9bd5; /* light blue — the universal system accent */
+  --accent-dark: #3f7fb8; /* accent text on a tinted-accent fill */
+  --accent-light: #8bbfe6; /* lighter accent */
+  --accent-lighter: #a7d0ef; /* light accent on dark backgrounds */
+  --accent-interactive: #4a8fd0; /* hover / active accent */
+  --accent-rgb: 91, 155, 213; /* for rgba(var(--accent-rgb), a) */
+}
+
+/* Global reset — the app never had one, so the browser default
+   `body { margin: 8px }` insets everything. It blends into white pages but
+   shows as light space above and beside the dark sticky nav bar. Zero it so
+   the bar (and full-bleed heroes) reach every edge. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+}

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Tickets — Sentry verifying gate</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--line:#e8e6e1;--ink:#26241f;--mut:#8b887f;--faint:#b3b0a8;--green:#4f9d5f;--red:#b0402c;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+#fit{transform-origin:center center}
+.stage{width:600px;height:600px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 0%,#f7f5f1,#efece7 60%,#e9e6e0);opacity:0;transition:opacity .5s ease;display:flex;align-items:center;justify-content:center}
+.stage.in{opacity:1}
+.card{width:544px;height:544px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 34px 80px -40px rgba(40,34,26,.36);padding:22px 24px;display:flex;flex-direction:column}
+.hd{display:flex;align-items:center;gap:11px}
+.sm{width:30px;height:30px;border-radius:6px;background:#f4f3f0;border:1px solid var(--line);background-image:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="%23362D59" d="M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z"/></svg>');background-size:17px;background-repeat:no-repeat;background-position:center}
+.hd .ht b{font-size:14px;font-weight:500;color:var(--ink)}
+.hd .ht small{display:block;font-size:11px;color:#a29f97;margin-top:1px}
+.hd .pill{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:9.5px;font-weight:500;letter-spacing:.05em;color:var(--acc-deep);background:#eaf2fb;border:1px solid #d7e6f7;border-radius:20px;padding:4px 10px;text-transform:uppercase}
+.hd .pill .pd{width:6px;height:6px;border-radius:50%;background:var(--acc);animation:pulse 1.7s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(91,155,213,.5)}70%{box-shadow:0 0 0 6px rgba(91,155,213,0)}}
+.soak{margin:20px 0 18px}
+.soak-h{display:flex;align-items:baseline;font-size:11.5px;color:#57544e;margin-bottom:9px}
+.soak-h .sd{font-family:var(--mono);color:#a29f97;font-size:11px}
+.soak-h .sl{margin-left:auto;font-family:var(--mono);font-size:11.5px;font-weight:500;color:var(--acc-deep)}
+.soakbar{height:9px;border-radius:3px;background:#f0efec;overflow:hidden}
+.soakbar i{display:block;height:100%;width:0;background:var(--acc);border-radius:3px;transition:width 1s cubic-bezier(.4,0,.2,1)}
+.mcard{border:1px solid #d9e6f4;border-radius:6px;background:#f8fbfe;padding:15px 16px}
+.mc-h{display:flex;align-items:center;gap:9px;margin-bottom:11px}
+.mc-h .strong{display:inline-flex;align-items:center;gap:6px;font-size:9.5px;font-weight:500;letter-spacing:.05em;color:#fff;background:var(--acc);border-radius:4px;padding:3px 9px;text-transform:uppercase}
+.mc-h .conf{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--acc-deep)}
+.mc-err{font-family:var(--mono);font-size:16px;font-weight:500;color:var(--ink);letter-spacing:-.01em}
+.mc-meta{font-size:12px;color:#8b887f;margin:6px 0 13px}.mc-meta b{color:#57544e;font-weight:500;font-variant-numeric:tabular-nums}
+.mtags{display:flex;flex-wrap:wrap;gap:6px}
+.mtag{font-family:var(--mono);font-size:10px;color:#57544e;background:#fff;border:1px solid var(--line);border-radius:4px;padding:3px 8px;display:inline-flex;align-items:center;gap:5px}
+.mtag .k{color:#a8a59d}
+.mtag.rel{color:var(--acc-deep);background:#eaf2fb;border-color:#d7e6f7}
+.trend{margin-top:18px;border:1px solid var(--line);border-radius:6px;background:#fdfcfb;padding:13px 15px}
+.trend-h{display:flex;align-items:baseline;font-size:9.5px;font-weight:500;letter-spacing:.06em;color:var(--faint);text-transform:uppercase;margin-bottom:11px}
+.trend-h .tn{margin-left:auto;font-family:var(--mono);letter-spacing:0;color:#a29f97;font-size:10px}
+.bars{display:flex;align-items:flex-end;gap:4px;height:56px;position:relative}
+.bars i{flex:1;border-radius:2px 2px 0 0;background:#e4c3bc;transition:height .6s cubic-bezier(.4,0,.2,1)}
+.bars i.hot{background:#cf7a6a}
+.bars .dep{position:absolute;top:-4px;bottom:0;width:1.5px;background:var(--acc);opacity:.7}
+.bars .dep::before{content:'deploy v2.2.1';position:absolute;top:-2px;left:5px;font-family:var(--mono);font-size:8.5px;color:var(--acc-deep);white-space:nowrap}
+.act{margin-top:16px;display:flex;align-items:center;gap:10px;height:42px;border:1px solid #f2d3cc;background:#fbece9;border-radius:6px;padding:0 15px;color:var(--red);font-size:13px;font-weight:500}
+.act svg{width:15px;height:15px}
+.act .arw{margin-left:auto;color:#c99}.act .arw svg{width:14px;height:14px}
+.gate-foot{font-size:11px;color:var(--faint);text-align:center;margin-top:14px}
+</style></head>
+<body>
+<div id="fit"><div class="stage" id="stage"><div class="card">
+  <div class="hd"><span class="sm"></span><div class="ht"><b>Verifying gate</b><small>Sentry · IN-42-T3</small></div><span class="pill"><span class="pd"></span>Soaking</span></div>
+  <div class="soak">
+    <div class="soak-h">Soak window <span class="sd">&nbsp;· pinned to deploy v2.2.1</span><span class="sl" id="soakLeft">46h left</span></div>
+    <div class="soakbar"><i id="soakBar" data-w="54"></i></div>
+  </div>
+  <div class="mcard">
+    <div class="mc-h"><span class="strong"><span class="csm" style="width:11px;height:11px;background:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="%23362D59" d="M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z"/></svg>') center/contain no-repeat;filter:brightness(0) invert(1)"></span>Strong match</span><span class="conf">confidence 0.90</span></div>
+    <div class="mc-err">InviteValidationError</div>
+    <div class="mc-meta"><b>7,267</b> events &middot; <b>150</b> users &middot; first seen 2h after deploy</div>
+    <div class="mtags"><span class="mtag"><span class="k">task</span>IN-42-T3</span><span class="mtag"><span class="k">commit</span>act-3237c</span><span class="mtag rel"><span class="k">release</span>v2.2.1</span><span class="mtag"><span class="k">service</span>onboarding-api</span><span class="mtag"><span class="k">window</span>72h soak</span></div>
+  </div>
+  <div class="trend"><div class="trend-h">Events since deploy<span class="tn">7,267 in 26h</span></div><div class="bars"><i style="height:9%"></i><i style="height:7%"></i><i style="height:8%"></i><i style="height:6%"></i><i style="height:10%"></i><i style="height:8%"></i><i style="height:7%"></i><span class="dep" style="left:46.7%"></span><i class="hot" style="height:20%"></i><i class="hot" style="height:31%"></i><i class="hot" style="height:42%"></i><i class="hot" style="height:37%"></i><i class="hot" style="height:46%"></i><i class="hot" style="height:41%"></i><i class="hot" style="height:45%"></i><i class="hot" style="height:43%"></i></div></div>
+  <div class="act"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4h11l-1.5 3.5L16 11H5"/></svg>File regression sub-bug<span class="arw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg></span></div>
+  <div class="gate-foot">The gate stays open until the soak passes clean or a regression is filed</div>
+</div></div></div>
+<script>
+(function(){"use strict";
+var fit=document.getElementById('fit'),stage=document.getElementById('stage');
+var SW=600,SH=600,ZOOM=0.94;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-16)/SW,(window.innerHeight-16)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var b=document.getElementById('soakBar');
+  requestAnimationFrame(function(){setTimeout(function(){b.style.width=b.dataset.w+'%';},250);});
+}
+if(document.readyState!=='loading')boot();else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script></body></html>

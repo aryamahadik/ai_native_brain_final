@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vernais · Grounded by design — stored vs derived</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;background:#e9e7e2;display:flex;align-items:center;justify-content:center;overflow:hidden;-webkit-font-smoothing:antialiased}
+:root{--acc:#5b9bd5;--acc-deep:#3f7fb8;--hl:rgba(91,155,213,.16);--line:#e6e4df;--line2:#e1ded7;--ink:#26241f;--ink2:#3f3c35;--body:#5c584f;--mut:#8b887f;--faint:#b3b0a8;--ok:#5aa06a;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace}
+#fit{transform-origin:center center}
+.stage{width:1120px;height:630px;position:relative;overflow:hidden;border-radius:2px;background:radial-gradient(120% 100% at 50% 20%,#f8f6f2,#efece7 62%,#e8e5df);opacity:0;transition:opacity .55s ease}
+.stage.in{opacity:1}
+.wrap{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:44px 60px}
+.eb{font-size:11px;font-weight:500;letter-spacing:.18em;color:#b0ada4;text-transform:uppercase}
+.thesis{font-size:24px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin-top:12px;margin-bottom:34px}
+.thesis .b{color:var(--acc-deep)}
+.split{display:flex;align-items:stretch;gap:34px;width:100%;max-width:940px}
+.panel{flex:1;min-width:0;position:relative;border-radius:12px;padding:22px 24px;opacity:0;transform:translateY(14px);transition:opacity .6s ease,transform .6s cubic-bezier(.22,1,.36,1)}
+.panel.in{opacity:1;transform:none}
+
+/* ambient: staged entrance for inner blocks (one-time, settles) */
+.eb,.thesis{opacity:0;transform:translateY(8px);transition:opacity .55s ease,transform .55s cubic-bezier(.22,1,.36,1)}
+.stage.in .eb{opacity:1;transform:none;transition-delay:.08s}
+.stage.in .thesis{opacity:1;transform:none;transition-delay:.18s}
+.p-head,.p-eb,.source,.meta,
+.d-label,.d-claim,.d-note,.d-foot{opacity:0;transform:translateY(6px);transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1)}
+.panel.in .p-head,.panel.in .d-label{opacity:1;transform:none;transition-delay:.06s}
+.panel.in .p-eb,.panel.in .d-claim{opacity:1;transform:none;transition-delay:.16s}
+.panel.in .source,.panel.in .d-note{opacity:1;transform:none;transition-delay:.26s}
+.panel.in .meta,.panel.in .d-foot{opacity:1;transform:none;transition-delay:.36s}
+
+/* LEFT — stored fact (solid, product-fidelity) */
+.stored{background:#fff;border:1px solid var(--line);box-shadow:0 26px 60px -38px rgba(40,34,26,.36)}
+.p-head{display:flex;align-items:center;gap:9px;margin-bottom:18px;padding-left:6px}
+.ntype{font-size:9.5px;font-weight:500;letter-spacing:.08em;color:var(--acc-deep);background:#eaf2fb;border:1px solid #cfe0fb;border-radius:3px;padding:2px 7px}
+.ntitle{font-family:var(--mono);font-size:13px;color:var(--ink2)}
+.stored-badge{margin-left:auto;font-size:9px;letter-spacing:.07em;color:var(--ok);background:#eaf3ec;border:1px solid #d3e7d8;border-radius:3px;padding:2px 8px}
+.p-eb{font-size:9.5px;font-weight:500;letter-spacing:.12em;color:var(--faint);text-transform:uppercase;margin:0 0 9px 6px}
+.source{font-size:14.5px;color:#403d36;line-height:1.62;padding:0 6px;margin-bottom:20px}
+.hl{position:relative;z-index:0;isolation:isolate;border-radius:4px;padding:1px 3px;margin:0 -1px;color:var(--acc-deep)}
+.hl::before{content:"";position:absolute;inset:0;background:var(--hl);border-radius:4px;transform:scaleX(0);transform-origin:left;transition:transform .5s cubic-bezier(.22,1,.36,1);z-index:-1}
+.stored.in .hl::before{transform:scaleX(1)}
+.meta{border-top:1px solid var(--line);padding-top:15px;margin:0 6px}
+.mrow{display:flex;justify-content:space-between;align-items:baseline;padding:6px 0;font-size:12.5px}
+.mk{color:var(--mut)}
+.mv{color:var(--ink2);font-weight:500}
+.mv.mono{font-family:var(--mono);font-weight:400;font-size:12px}
+.check{display:inline-flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--ok);background:#eef5f0;border:1px solid #d8e8dd;border-radius:6px;padding:7px 11px;opacity:0;transform:translateY(4px);transition:opacity .4s ease,transform .4s ease}
+.stored.in .check{opacity:1;transform:none;transition-delay:.8s}
+.check .ck{width:16px;height:16px;border-radius:50%;background:var(--ok);display:grid;place-items:center}
+.check .ck svg{width:10px;height:10px;color:#fff}
+
+/* RIGHT — derived, not stored (faded, dashed) */
+.derived{background:repeating-linear-gradient(135deg,#faf9f6,#faf9f6 9px,#f4f2ec 9px,#f4f2ec 18px);border:1.5px dashed #cdc9c0;opacity:.9}
+.derived.in{opacity:.82}
+.d-label{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;letter-spacing:.02em;color:var(--mut);background:#efece6;border:1px dashed #d4d0c6;border-radius:6px;padding:5px 10px;margin-bottom:24px}
+.d-label .dd{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.d-claim{font-size:30px;font-weight:500;color:#a6a299;letter-spacing:-.01em;position:relative;display:inline-block;margin-bottom:24px}
+.d-claim::after{content:"";position:absolute;left:-4px;right:-4px;top:52%;height:2px;background:#b8b4aa;transform:scaleX(0);transform-origin:left;transition:transform .55s cubic-bezier(.22,1,.36,1)}
+.derived.in .d-claim::after{transform:scaleX(1);transition-delay:.68s}
+.d-note{font-size:13px;color:var(--mut);line-height:1.6;max-width:360px;margin-bottom:20px}
+.d-foot{display:flex;gap:16px;font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+.d-foot span{display:inline-flex;align-items:center;gap:6px}
+.d-foot .x{width:13px;height:13px;color:#c6a6a0}
+.d-foot .x svg{width:13px;height:13px}
+</style>
+</head>
+<body>
+<div id="fit">
+  <div class="stage" id="stage">
+    <div class="wrap">
+      <div class="eb">Grounded by design</div>
+      <div class="thesis">Facts are <span class="b">stored</span>. Causality is <span style="color:#a6a299">derived</span>.</div>
+      <div class="split">
+        <div class="panel stored" id="pStored">
+          <div class="p-head"><span class="ntype">SIGNAL</span><span class="ntitle">onboarding_crash_report</span><span class="stored-badge">STORED FACT</span></div>
+          <div class="p-eb">Source span</div>
+          <div class="source">Users on the mobile web build report the onboarding page <span class="hl">crashes on the invite step</span> after the v2.2.1 release, blocking completed activations.</div>
+          <div class="meta">
+            <div class="mrow"><span class="mk">Signal ID</span><span class="mv mono">SIG-4471</span></div>
+            <div class="mrow"><span class="mk">Confidence</span><span class="mv">0.94</span></div>
+            <div class="mrow"><span class="mk">Provenance</span><span class="mv mono">github · issue #1183</span></div>
+            <div class="check"><span class="ck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-11"/></svg></span>NLI check &middot; passed</div>
+          </div>
+        </div>
+        <div class="panel derived" id="pDerived">
+          <div class="d-label"><span class="dd"></span>derived at query time &middot; not stored</div>
+          <div class="d-claim">X caused Y</div>
+          <div class="d-note">Causality is computed fresh for each question, from the stored facts. It is never written back into the graph.</div>
+          <div class="d-foot">
+            <span><span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>no row</span>
+            <span><span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>no ID</span>
+            <span><span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg></span>no provenance</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var fit=document.getElementById('fit'), stage=document.getElementById('stage');
+var SW=1120, SH=630, ZOOM=0.92;
+function doFit(){fit.style.transform='scale('+Math.min(ZOOM,(window.innerWidth-24)/SW,(window.innerHeight-24)/SH)+')';}
+window.addEventListener('resize',doFit);doFit();
+var $=function(id){return document.getElementById(id);};
+function boot(){
+  requestAnimationFrame(function(){stage.classList.add('in');});
+  var m=(location.search.match(/beat=(\w+)/)||[])[1];
+  if(m==='full'){ $('pStored').classList.add('in'); $('pDerived').classList.add('in'); return; }
+  // one-time entrance (README: static UI screen)
+  setTimeout(function(){ $('pStored').classList.add('in'); },260);
+  setTimeout(function(){ $('pDerived').classList.add('in'); },440);
+}
+if(document.readyState!=='loading') boot(); else window.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
+</body>
+</html>
