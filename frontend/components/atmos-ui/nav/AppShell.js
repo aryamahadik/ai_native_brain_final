@@ -13,7 +13,7 @@ import Avatar from '../primitives/Avatar';
 import Presence from '../primitives/Presence';
 import AtmosRoot from '../AtmosRoot';
 
-export function Brand({ name = 'Atmos', mark = true }) {
+export function Brand({ name = 'Vernais', mark = true }) {
   return (
     <div className="brand">
       {mark && <div className="brand__mark"><i /></div>}

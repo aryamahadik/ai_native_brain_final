@@ -269,8 +269,10 @@ function BrainRun({ onExit }) {
 }
 
 // ── root: Connect & Sync ⇄ Run AI Brain ─────────────────────────────────────────
-export default function IntegrationsPage({ theme, onToggleTheme }) {
+export default function IntegrationsPage({ theme, onToggleTheme, deepLink, onConsumeDeepLink, onOpenChange, onSubChange }) {
   const [tab, setTab] = useState('connect');   // 'connect' | 'brain'
+  // A /integrations/:slug deep-link must land on the Connect view (where the detail lives).
+  useEffect(() => { if (deepLink?.slug) setTab('connect'); }, [deepLink]);
 
   useEffect(() => {
     if (tab !== 'brain') {
@@ -293,7 +295,7 @@ export default function IntegrationsPage({ theme, onToggleTheme }) {
       <div className="integrations-layout__stage">
         {tab === 'connect' && (
           <div className="integrations-layout__pane">
-            <IntegrationConnect onRunBrain={() => setTab('brain')} />
+            <IntegrationConnect onRunBrain={() => setTab('brain')} deepLink={deepLink} onConsumeDeepLink={onConsumeDeepLink} onOpenChange={onOpenChange} onSubChange={onSubChange} />
           </div>
         )}
         {tab === 'brain' && (

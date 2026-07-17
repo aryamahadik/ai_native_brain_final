@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import threading
+from security.subproc_env import brain_env
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -164,7 +165,7 @@ def _spawn_incremental(kg_db):
         logf = _open_log()
         subprocess.Popen([BRAIN_PYTHON, "-u", "-m", "brain.run_incremental"],
                          cwd=str(PROJECT_ROOT), stdout=logf, stderr=logf,
-                         start_new_session=True, env={**os.environ, "BRAIN_DB": kg_db})
+                         start_new_session=True, env=brain_env({"BRAIN_DB": kg_db}))
         print(f"[brain-auto] incremental spawned → BRAIN_DB={kg_db}", flush=True)
         return True
     except Exception as e:                                            # noqa: BLE001

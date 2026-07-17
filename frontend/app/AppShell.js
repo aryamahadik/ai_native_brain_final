@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import { usePathname } from 'next/navigation';
 import '@/lib/apiFetch';   // patch fetch to send the session cookie to the API (side-effect import)
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
@@ -45,6 +46,7 @@ import workspaceApi from '@/lib/workspaceApi';
 import { inboxUnread } from '@/lib/meetingsApi';
 import iamApi from '@/lib/iamApi';
 import { clearShellNav } from '@/lib/shellNav';
+import { pathForState, stateFromPath } from '@/lib/appRoutes';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
@@ -68,11 +70,14 @@ function iamFromSession(payload) {
 //   signed in + a workspace  → the shell (per-workspace data via the session cookie)
 // Every section's data is scoped to the ACTIVE workspace server-side; switching workspaces
 // remounts the section (keyed by workspace id) so it re-fetches that workspace's (blank) data.
-export default function App() {
+export default function AppShell() {
   // Adaptive app zoom — follows the viewport width (AtmosProvider computes it) so the shell fits
   // and reads well on any laptop/desktop. Applied to `.app` via the `--zoom` CSS var (which the
   // `.app{ zoom:var(--zoom,.8) }` + `--vh100` rules already consume).
   const { zoom } = useAtmos();
+  // Current URL path. Next keeps this in sync even when we shallow-update the URL via
+  // history.pushState/replaceState (no route swap, no remount).
+  const pathname = usePathname();
   // Mirror the app zoom onto <html> so the auth / onboarding pages — a fixed overlay rendered
   // OUTSIDE `.app` — render at the SAME scale as the product (they were stuck at 100%).
   useEffect(() => { document.documentElement.style.setProperty('--zoom', String(zoom)); }, [zoom]);
@@ -320,8 +325,32 @@ export default function App() {
   }, [applyPayload]);
 
   // ── Shell section state ──
-  const [activeSection, setActiveSection] = useState('chat');
-  const [settingsCategory, setSettingsCategory] = useState('profile');
+  // Initialise from the URL so a hard load / refresh on /dashboard, /chat, /initiative/:id, … lands
+  // on the right section with no flash. usePathname is identical on server + client, so this is
+  // hydration-safe (both start on the same section).
+  const [activeSection, setActiveSection] = useState(() => stateFromPath(pathname)?.section || 'chat');
+  const [settingsCategory, setSettingsCategory] = useState(() => stateFromPath(pathname)?.settingsCat || 'profile');
+  // The open DETAIL of the active section (product / report / page / file / conversation / event /
+  // node / doc / integration-slug / initiative), fed UP from each section via its onOpenChange
+  // callback, plus an optional nested sub-tab. This keeps /products/:id, /reports/:id,
+  // /initiative/:id/:tab, … correct in the URL in BOTH directions. Only one section renders at a
+  // time, so one pair covers them all. Initialised from the URL so WRITE doesn't strip the id
+  // before the section reports it back.
+  const [detailId, setDetailId] = useState(() => stateFromPath(pathname)?.detailId || null);
+  const [detailSub, setDetailSub] = useState(() => stateFromPath(pathname)?.sub || null);
+  const prevSectionRef = useRef(activeSection);
+  // Set true right before WE change the URL, so the URL→state reader ignores that one change and we
+  // don't fight our own write.
+  const urlWroteRef = useRef(false);
+  // Per-section INBOUND open-signals (one-shots), set by the URL→state reader to open a detail on a
+  // hard load / Back-Forward. Each section consumes its own and reports back up via onOpenChange.
+  const [productDeepLink, setProductDeepLink] = useState(null);
+  const [reportDeepLink, setReportDeepLink] = useState(null);
+  const [pageDeepLink, setPageDeepLink] = useState(null);
+  const [liveChatOpenId, setLiveChatOpenId] = useState(null);
+  const [dataOpenNode, setDataOpenNode] = useState(null);
+  const [helpDeepLink, setHelpDeepLink] = useState(null);
+  const [integrationsDeepLink, setIntegrationsDeepLink] = useState(null);
   const [sidebarCollapsed] = useState(false);
 
   // Nested pages publish their own route context. Clear it whenever the shell
@@ -430,8 +459,11 @@ export default function App() {
   // Deep-link a Storage file (from a Page's storage-file block → "Open in Storage").
   const [pendingStorageFile, setPendingStorageFile] = useState(null);
 
-  // Deep-link an initiative from Launches (open at Measure tab).
-  const [initiativeDeepLink, setInitiativeDeepLink] = useState(null);
+  // Deep-link an initiative from Launches (open at Measure tab), or from a hard load of /initiative/:id.
+  const [initiativeDeepLink, setInitiativeDeepLink] = useState(() => {
+    const t = stateFromPath(pathname);
+    return t && t.section === 'initiatives' && t.detailId ? { id: t.detailId } : null;
+  });
 
   // Deep-link the Data section with filters pre-applied (from an Identify signal-cluster click).
   const [pendingDataFilter, setPendingDataFilter] = useState(null);
@@ -461,6 +493,83 @@ export default function App() {
     window.addEventListener('atmos-open-initiative', h);
     return () => window.removeEventListener('atmos-open-initiative', h);
   }, []);
+
+  // ── URL ⇆ section sync ─────────────────────────────────────────────────────────────────────
+  // The section state above stays the render source of truth; here we project it onto the browser
+  // URL (so every section is a real, shareable, back/forward-able URL) and read the URL back on a
+  // hard load or browser Back/Forward. Every app URL renders the SAME shell (one optional catch-all
+  // route), so this never remounts the shell or the keep-alive chat.
+  //
+  // WRITE: state → URL. Deliberately does NOT depend on `pathname`, so a Back/Forward (which changes
+  // the URL first) can't be instantly overwritten. Same-section moves (list⇆detail, settings panes)
+  // use replaceState so they don't spam browser history.
+  useEffect(() => {
+    if (!entered) return;
+    const desired = pathForState({ section: activeSection, detailId, sub: detailSub, settingsCat: settingsCategory });
+    let current = '/';
+    try { current = window.location.pathname || '/'; } catch { /* ignore */ }
+    if (desired === current) return;
+    urlWroteRef.current = true;   // the pathname change this causes is ours → the reader skips it
+    try {
+      const sameSection = stateFromPath(desired)?.section === stateFromPath(current)?.section;
+      const histState = window.history.state;
+      if (sameSection) window.history.replaceState(histState, '', desired);
+      else window.history.pushState(histState, '', desired);
+    } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entered, activeSection, detailId, detailSub, settingsCategory]);
+
+  // READ: URL → state. Fires on initial load and on browser Back/Forward (usePathname changes),
+  // skipping the single change our own WRITE just made.
+  useEffect(() => {
+    if (urlWroteRef.current) { urlWroteRef.current = false; return; }
+    const t = stateFromPath(pathname);
+    if (!t || !t.section) return;
+    if (t.section !== activeSection) setActiveSection(t.section);
+    if (t.section === 'settings') {
+      if (t.settingsCat && t.settingsCat !== settingsCategory) setSettingsCategory(t.settingsCat);
+      return;
+    }
+    // Route the URL's open detail (+ sub-tab) to the active section's inbound open-signal, so a hard
+    // load / Back-Forward of /section/:id opens (or re-opens) that detail.
+    const id = t.detailId || null, sub = t.sub || null;
+    setDetailSub(sub);
+    if (!id) return;
+    if (t.section === 'initiatives') {
+      // sub = 'tab' or 'tab/entityId' → e.g. 'act/TASK-9', 'decide/SOL-3', 'validate/HYP-2'. The URL
+      // tab is lowercase; the detail's tab values are Capitalized (DETAIL_TABS), so restore the case.
+      const [tabSlug, entId] = String(sub || '').split('/');
+      const dl = { id };
+      if (tabSlug) dl.tab = tabSlug.charAt(0).toUpperCase() + tabSlug.slice(1);
+      if (entId) {
+        if (tabSlug === 'act') dl.taskId = entId;
+        else if (tabSlug === 'decide') dl.solutionId = entId;
+        else if (tabSlug === 'validate') dl.hypId = entId;
+      } else {
+        try { const q = new URLSearchParams(window.location.search).get('taskId'); if (q) dl.taskId = q; } catch { /* ignore */ }
+      }
+      setInitiativeDeepLink(dl);
+    } else if (t.section === 'products') setProductDeepLink({ id, sub });
+    else if (t.section === 'reports') setReportDeepLink(id);
+    else if (t.section === 'pages') setPageDeepLink(id);
+    else if (t.section === 'storage') setPendingStorageFile(id);
+    else if (t.section === 'calendar') setPendingCalEvent(id);
+    else if (t.section === 'livechat') setLiveChatOpenId(id);
+    else if (t.section === 'data') setDataOpenNode(id);
+    else if (t.section === 'help') setHelpDeepLink(id);
+    else if (t.section === 'integrations') setIntegrationsDeepLink({ slug: id, tab: sub });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+
+  // On a section CHANGE (not on mount, not on open/close within a section), forget the open-detail
+  // id + sub so returning to a section starts on its list and doesn't leave a stale /section/:id in
+  // the URL. prevSectionRef guards the initial hard-loaded detail id through mount.
+  useEffect(() => {
+    if (prevSectionRef.current === activeSection) return;
+    prevSectionRef.current = activeSection;
+    setDetailId(null);
+    setDetailSub(null);
+  }, [activeSection]);
 
   // Command-palette (⌘K) entity open — routes each search hit to its section's deep-link.
   const openEntity = (sec, deep = {}, item) => {
@@ -607,7 +716,7 @@ export default function App() {
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
       />
     );
-    else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} />;
+    else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} deepLink={integrationsDeepLink} onConsumeDeepLink={() => setIntegrationsDeepLink(null)} onOpenChange={setDetailId} onSubChange={setDetailSub} />;
     // Chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so a live
     // investigation / streaming turn keeps running and stays visible on return). Here `content` is
     // only the no-seat placeholder; when canChat, content stays null and the persistent chat shows.
@@ -629,6 +738,10 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onNavigate={setActiveSection}
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
+        openId={productDeepLink}
+        onConsumeOpen={() => setProductDeepLink(null)}
+        onOpenChange={setDetailId}
+        onSubChange={setDetailSub}
         can={can}
       />
     );
@@ -638,6 +751,8 @@ export default function App() {
         onNavigate={setActiveSection}
         deepLink={initiativeDeepLink}
         onDeepLinkConsumed={() => setInitiativeDeepLink(null)}
+        onOpenChange={setDetailId}
+        onSubChange={setDetailSub}
         can={can}
       />
     );
@@ -658,11 +773,11 @@ export default function App() {
         can={can}
       />
     );
-    else if (activeSection === 'reports') content = <ReportsPage can={can} />;
-    else if (activeSection === 'help') content = <HelpPage onNavigate={setActiveSection} />;
-    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} />;
-    else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} />;
-    else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} />;
+    else if (activeSection === 'reports') content = <ReportsPage openId={reportDeepLink} onConsumeOpen={() => setReportDeepLink(null)} onOpenChange={setDetailId} can={can} />;
+    else if (activeSection === 'help') content = <HelpPage onNavigate={setActiveSection} openId={helpDeepLink} onConsumeOpen={() => setHelpDeepLink(null)} onOpenChange={setDetailId} />;
+    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} openId={pageDeepLink} onConsumeOpen={() => setPageDeepLink(null)} onOpenChange={setDetailId} />;
+    else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} onOpenChange={setDetailId} />;
+    else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} openConversationId={liveChatOpenId} onConsumeConversation={() => setLiveChatOpenId(null)} onOpenChange={setDetailId} />;
     else if (activeSection === 'inbox') content = (
       <InboxPage
         key={activeWorkspaceId}
@@ -672,8 +787,8 @@ export default function App() {
         onNavigate={setActiveSection}
       />
     );
-    else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} can={can} />;
-    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} can={can} />;
+    else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} openNodeId={dataOpenNode} onConsumeNode={() => setDataOpenNode(null)} onOpenChange={setDetailId} can={can} />;
+    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} onOpenChange={setDetailId} can={can} />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage
         initialCategory={activeSection === 'billing' ? 'billing' : settingsCategory}

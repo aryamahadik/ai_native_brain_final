@@ -344,8 +344,8 @@ def _cover(meta, theme, logo_data_uri):
     art = artwork.art(theme, "cover", 850, 1100, motif=theme.get("cover_motif"),
                       data=meta.get("_art_data"))
     side = theme.get("cover_side", "left")
-    logo = (f'<img class="rpt-cv-logo" src="{logo_data_uri}" alt="Atmosphor"/>'
-            if logo_data_uri else '<div class="rpt-cv-word">ATMOSPHOR</div>')
+    logo = (f'<img class="rpt-cv-logo" src="{logo_data_uri}" alt="Vernais"/>'
+            if logo_data_uri else '<div class="rpt-cv-word">VERNAIS</div>')
     date = (meta.get("regenerated_at") or meta.get("generated_at") or "")[:10]
     return (
         f'<div class="rpt-sheet rpt-bleed rpt-cover rpt-cover--{side}" style="background:{theme["pal"]["bg"][1]}">'

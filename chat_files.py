@@ -24,6 +24,7 @@ import os
 import sys
 import tempfile
 import subprocess
+from security.subproc_env import untrusted_env
 
 # Upload + extracted-text caps (env-overridable). ~4 chars/token ⇒ 120k chars ≈ 30k tokens, fits every model.
 MAX_BYTES = int(os.environ.get("CHAT_ATTACH_MAX_BYTES", str(25 * 1024 * 1024)))   # 25 MB upload cap
@@ -81,7 +82,7 @@ def _extract_ppocr(data, suffix):
             f.write(data)
             tmp = f.name
         # quiet Paddle's banner; force CPU (no CUDA on this Mac) so it never probes a missing GPU.
-        env = {**os.environ, "FLAGS_use_mkldnn": os.environ.get("FLAGS_use_mkldnn", "1")}
+        env = untrusted_env(allow_names=("TESSDATA_PREFIX",), allow_prefixes=("CHAT_PPOCR_", "FLAGS_", "PADDLE"), extra={"FLAGS_use_mkldnn": os.environ.get("FLAGS_use_mkldnn", "1")})
         r = subprocess.run([_PPOCR_PY, _PPOCR_SCRIPT, tmp], capture_output=True, text=True,
                            timeout=_PPOCR_TIMEOUT, env=env)
         text = (r.stdout or "").strip()

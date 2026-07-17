@@ -462,7 +462,7 @@ function OverflowMenu({ onEditCreds, onEditFields, onPurge }) {
 }
 
 // ── detail: tabbed connection workspace (Overview · Field mapping · …) ─────────
-function Detail({ slug, onBack, toast, connectedCount }) {
+function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }) {
   const [detail, setDetail] = useState(null);
   const [active, setActive] = useState(null);          // active stream name
   const [schema, setSchema] = useState(null);
@@ -472,7 +472,7 @@ function Detail({ slug, onBack, toast, connectedCount }) {
   const [interval, setIntervalVal] = useState('off');
   const [saved, setSaved] = useState('');
   const saveTimer = useRef(null);
-  const [tab, setTab] = useState('Overview');          // active detail tab
+  const [tab, setTab] = useState(initialTab || 'Overview');          // active detail tab (initialTab = URL sub-slug)
   const [runs, setRuns] = useState([]);                // real sync_runs (activity + chart)
   const [paused, setPaused] = useState(false);
   // connection-lifecycle state
@@ -491,6 +491,9 @@ function Detail({ slug, onBack, toast, connectedCount }) {
     });
     return () => clearShellNav('integrations');
   }, [detail?.name, slug, tab, onBack]);
+
+  // Report the active detail sub-tab UP so the shell keeps /integrations/:slug/:tab in the URL.
+  useEffect(() => { onTabChange?.(tab); }, [tab, onTabChange]);
 
   const applyDetail = useCallback((d) => {
     setDetail(d);
@@ -856,9 +859,21 @@ function Detail({ slug, onBack, toast, connectedCount }) {
 const TOAST_KIND = { ok: 'success', err: 'danger', warn: 'warn' };
 
 // ── root ────────────────────────────────────────────────────────────────────
-export default function IntegrationConnect({ onRunBrain }) {
+// Detail sub-tab label ⇄ URL slug (labels have spaces/case; the URL wants a clean slug).
+const TAB_SLUGS = { Overview: 'overview', Events: 'events', 'Field mapping': 'field-mapping', Products: 'products', Webhooks: 'webhooks', Logs: 'logs', Permissions: 'permissions', Settings: 'settings' };
+const SLUG_TABS = { overview: 'Overview', events: 'Events', 'field-mapping': 'Field mapping', products: 'Products', webhooks: 'Webhooks', logs: 'Logs', permissions: 'Permissions', settings: 'Settings' };
+
+export default function IntegrationConnect({ onRunBrain, deepLink, onConsumeDeepLink, onOpenChange, onSubChange }) {
   const [catalog, setCatalog] = useState(null);
   const [openSlug, setOpenSlug] = useState(null);
+  const [pendingTab, setPendingTab] = useState(null);   // sub-tab from a /integrations/:slug/:tab deep-link
+  // URL deep-link IN: open an integration (+ optional sub-tab) from /integrations/:slug[/:tab].
+  useEffect(() => {
+    if (deepLink?.slug) { setOpenSlug(deepLink.slug); setPendingTab(deepLink.tab || null); onConsumeDeepLink?.(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLink]);
+  // Report the open integration slug UP so the shell keeps /integrations/:slug in the URL.
+  useEffect(() => { onOpenChange?.(openSlug || null); }, [openSlug, onOpenChange]);
   const [cat, setCat] = useState('all');           // subnav category filter
   const [pickerOpen, setPickerOpen] = useState(false);
   // shared atmos-ui toast — keeps the existing call sites' `(msg, 'ok'|'err'|'warn')` shape
@@ -910,19 +925,19 @@ export default function IntegrationConnect({ onRunBrain }) {
           <div className="ig-grid">{[...Array(9)].map((_, i) => <Skeleton key={i} height={158} />)}</div>
         </div>
       ) : openSlug ? (
-        <Detail slug={openSlug} onBack={() => { setOpenSlug(null); getCatalog().then(setCatalog); }} toast={toast} connectedCount={stats.connected} />
+        <Detail key={openSlug} slug={openSlug} initialTab={pendingTab ? (SLUG_TABS[pendingTab] || null) : null} onTabChange={(label) => onSubChange?.(TAB_SLUGS[label] || null)} onBack={() => { setOpenSlug(null); getCatalog().then(setCatalog); }} toast={toast} connectedCount={stats.connected} />
       ) : (
         <div className="row ig-work">
           <IntegrationsSubnav mode="catalog" cats={cats} cat={cat} onCat={setCat}
                               onConnect={() => setOpenSlug(null)} onBrain={onRunBrain} />
-          <Catalog items={catalog.integrations} cat={cat} onOpen={setOpenSlug} onAdd={() => setPickerOpen(true)} stats={stats}
+          <Catalog items={catalog.integrations} cat={cat} onOpen={(s) => { setPendingTab(null); setOpenSlug(s); }} onAdd={() => setPickerOpen(true)} stats={stats}
                    onSyncAll={onSyncAll} syncingAll={syncingAll} onRunBrain={onRunBrain} />
         </div>
       )}
       {pickerOpen && (
         <AddPicker
           items={catalog.integrations}
-          onPick={(slug) => { setPickerOpen(false); setOpenSlug(slug); }}
+          onPick={(slug) => { setPickerOpen(false); setPendingTab(null); setOpenSlug(slug); }}
           onClose={() => setPickerOpen(false)}
         />
       )}

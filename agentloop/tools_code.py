@@ -10,7 +10,7 @@ events, end with `("__result__", text)`), so the existing frontend timeline rend
 SCOPE: there is deliberately NO local-project fallback.  A user must explicitly provide a repository
 for chat analysis, or Act must supply the workspace's approved GitHub repository.  Every checkout is
 stored beneath a hashed workspace/user/thread directory, expires after one hour, and is deleted on expiry.
-This makes the code tools incapable of being prompt-injected into reading Atmosphor's own server checkout
+This makes the code tools incapable of being prompt-injected into reading Vernais's own server checkout
 or another tenant's checkout.  Reads remain path-confined to that one temporary root; nothing writes to a
 codebase after it has been obtained.
 """
@@ -40,7 +40,7 @@ BASH_ENABLED = os.environ.get("CODE_AGENT_BASH", "0") == "1"            # run_ba
 BASH_TIMEOUT = int(os.environ.get("CODE_AGENT_BASH_TIMEOUT", "30"))      # seconds per run_bash
 OUTPUT_CAP = int(os.environ.get("CODE_AGENT_OUTPUT_CAP", "16000"))       # chars per tool result
 SEARCH_MAX = int(os.environ.get("CODE_AGENT_SEARCH_MAX", "200"))         # ceiling on matches a search returns
-SEARCH_DEFAULT = int(os.environ.get("CODE_AGENT_SEARCH_DEFAULT", "60"))  # default when the model doesn't ask for more
+SEARCH_DEFAULT = int(os.environ.get("CODE_AGENT_SEARCH_DEFAULT", "80"))  # default when the model doesn't ask for more (raised from 60: the model often forgets to raise it on a capped broad audit grep, so give more recall by default; OUTPUT_CAP still bounds the size)
 PER_FILE_MAX = int(os.environ.get("CODE_AGENT_PER_FILE_MAX", "12"))      # matches shown per file (was 5 — too few)
 READ_MAX_LINES = int(os.environ.get("CODE_AGENT_READ_MAX_LINES", "600")) # max lines per read_file
 # GitHub / git repo loading (Stage 1) — clone external codebases here, sandboxed + bounded.
@@ -50,6 +50,11 @@ CLONE_MAX_MB = int(os.environ.get("CODE_AGENT_CLONE_MAX_MB", "400"))     # refus
 CLONE_DEPTH_MAX = int(os.environ.get("CODE_AGENT_CLONE_DEPTH_MAX", "500"))  # cap on a model-requested depth
 CLONE_ENABLED = os.environ.get("CODE_AGENT_CLONE", "1") == "1"
 CLONE_TTL_SEC = max(60, int(os.environ.get("CODE_AGENT_CLONE_TTL_SEC", "3600")))
+# FRESHNESS: re-fetch an ON-DISK checkout older than this before REUSING it for a NEW investigation, so a
+# session started hours later analyzes current HEAD (not a stale snapshot → the "file is missing" trap). Only
+# gates the on-disk reuse (a prior/expired session); an ACTIVE in-conversation checkout stays stable (no
+# mid-investigation churn / citation drift). 0 disables (always reuse within CLONE_TTL_SEC).
+CODE_AGENT_FRESH_SEC = int(os.environ.get("CODE_AGENT_FRESH_SEC", "1800"))
 # only these hosts may be cloned (https only) — no arbitrary URLs, no file://, no ssh, no localhost
 _GIT_HOST_RX = re.compile(r"^https://(www\.)?(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|"
                           r"git\.sr\.ht|gitea\.com)/[\w.\-]+/[\w.\-]+/?", re.I)
@@ -164,6 +169,16 @@ def _active_record():
     key = _scope_key()
     if not key:
         return None
+    # SLIDE the expiry forward on USE, BEFORE the expiry check: CLONE_TTL_SEC is IDLE retention, NOT a
+    # deadline to delete a checkout the agent is actively reading. Tearing it down mid-audit (the 1-hour TTL
+    # crossing during a long sweep) caused false 'file missing' + citation drift + a reindex stall — breaking
+    # the code's own stability guarantee. A checkout used every tool call never crosses the TTL mid-turn; one
+    # left IDLE past the TTL is not slid (still <= now) and _expire_scope cleans it as before. This also makes
+    # the background expiry Timer a no-op on an active checkout (it re-checks expires_at, now in the future).
+    with _repo_lock:
+        _r = _ACTIVE_REPOS.get(key)
+        if isinstance(_r, dict) and _r.get("root") and float(_r.get("expires_at") or 0) > time.time():
+            _r["expires_at"] = time.time() + CLONE_TTL_SEC
     _expire_scope(key)
     with _repo_lock:
         rec = _ACTIVE_REPOS.get(key)
@@ -194,6 +209,45 @@ def _workspace_codebase():
     return {"url": url, "full_name": full} if url else None
 
 
+def _human_age(sec):
+    sec = max(0, int(sec or 0))
+    if sec < 90:
+        return "just now"
+    if sec < 5400:
+        return f"{max(1, sec // 60)} min"
+    if sec < 172800:
+        return f"{max(1, sec // 3600)} hr"
+    return f"{sec // 86400} day(s)"
+
+
+def codebase_note():
+    """A one-line `[CODEBASE]` snapshot note for the code-turn system prompt: WHICH repo is analyzed and
+    HOW OLD the checkout is — so the model qualifies every 'not found' / absence claim to the snapshot
+    (the research's fix for confidently reporting a file as 'missing from the repo'). CHEAP + never-raise:
+    reads the ALREADY-active checkout's metadata; it does NOT trigger a clone (returns a generic note when
+    nothing is loaded yet, which still tells the model to scope absence to the checkout)."""
+    try:
+        wc = _workspace_codebase()
+    except Exception:                                              # noqa: BLE001
+        wc = None
+    repo = (wc or {}).get("full_name") or "the workspace repository"
+    age_txt = None
+    try:
+        rec = _active_record()
+        root = (rec or {}).get("root")
+        if root:
+            ts = float((rec or {}).get("loaded_at") or 0) or os.stat(root).st_mtime
+            age_txt = _human_age(time.time() - ts)
+    except Exception:                                              # noqa: BLE001
+        age_txt = None
+    when = f", fetched {age_txt} ago" if age_txt else " (loaded when you first call a code tool)"
+    return (f"[CODEBASE] You are analyzing a CHECKOUT of {repo}{when}. This snapshot may NOT include the "
+            "newest pushes or uncommitted local changes. So a code tool returning 'not found' can mean "
+            "'not in THIS snapshot' as easily as 'does not exist' — scope any absence claim to the snapshot "
+            "(e.g. 'not present in this checkout; may exist in newer/local changes'), and never assert a "
+            "file was deleted or never existed on the strength of a failed search.")
+
+
 def _ensure_active_codebase():
     """Auto-load the workspace's approved codebase (Settings → Codebase) into this scope's checkout when
     nothing is active yet — so the chat's code tools work WITHOUT the user pasting a repository URL, the
@@ -217,8 +271,20 @@ def _ensure_active_codebase():
             return rec.get("root")
         if os.path.islink(dest):
             _remove_checkout(dest)
-        if os.path.isdir(dest) and _set_active_checkout(key, dest, clean):   # reuse a fresh checkout in-scope
-            return dest
+        # Reuse an on-disk checkout only if it is FRESH ENOUGH; a stale one (a session resumed hours later)
+        # is dropped so the re-fetch below pulls current HEAD — bounding "analyzed an old snapshot" staleness.
+        if os.path.isdir(dest):
+            try:
+                _stale = CODE_AGENT_FRESH_SEC > 0 and (time.time() - os.stat(dest).st_mtime) > CODE_AGENT_FRESH_SEC
+            except Exception:                                          # noqa: BLE001
+                _stale = False
+            if _stale:
+                # rebuild the semantic index against the FRESH bytes — else codebase_search would serve
+                # stale chunks while read_file shows new bytes (line drift → the citation gate misfires).
+                _purge_code_index(dest)
+                _remove_checkout(dest)
+            elif _set_active_checkout(key, dest, clean):               # fresh enough → reuse in-scope
+                return dest
         if os.path.exists(dest):
             _remove_checkout(dest)
         os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
@@ -270,7 +336,7 @@ def _codebase_required_message():
                 "to analyze that instead.")
     return ("No codebase is connected. Choose your GitHub repository in Settings → Codebase (it is then used "
             "automatically here), or include an https repository URL in your message to analyze that one. "
-            "Atmosphor's own server source is never available to this tool.")
+            "Vernais's own server source is never available to this tool.")
 
 
 @contextlib.contextmanager
@@ -301,21 +367,118 @@ _SKIP_DIRS = {".git", "node_modules", ".next", "__pycache__", ".venv", "venv", "
 # inside the repo root. This is the load-bearing protection for a code-analysis tool that runs on the
 # SERVER: without it, `read_file('.env')` / `cat .env` would hand the model the API keys, DB creds, and
 # encryption keys. Matched on the basename (case-insensitive).
-_SENSITIVE_RX = re.compile(
+#
+# TWO TIERS (the fix for the "secretbox.py is missing" hallucination): the old single regex blocked ANY
+# basename containing `secret`/`creds`/`token`/`password` — which also hid legitimate SOURCE CODE like
+# `secretbox.py`, `db_creds.py`, `password_reset.py`, `token_service.py`, `credentials_form.jsx`. The code
+# tools then returned "not found" for real files and the agent confidently reported them as ABSENT.
+#   • TIER 1 — ALWAYS block, regardless of extension: real credential/key/config/DATA files that hold
+#     secret VALUES or tenant data (`.env`, `*.pem/.key/...`, `id_rsa`, `creds.json`, `.jsonl`, `.db`, …).
+#     These are never source code, so blocking them can't hide code the agent needs.
+#   • TIER 2 — a secret-ish NAME (`secret`/`credential`/`creds`/`token`/`apikey`/`password`) blocks ONLY a
+#     NON-SOURCE file (`secrets.json`, `credentials.yaml`, `api_keys.txt`). A file with a SOURCE extension
+#     (`.py/.js/.ts/.go/…`) is a module to READ — its secret VALUES live in the .env/.json/.pem TIER-1
+#     files, which stay blocked. So `secretbox.py` is now readable; `secrets.json` is still blocked.
+_ALWAYS_BLOCK_RX = re.compile(
     r"(?i)(^\.env($|\.)|(^|\.)env\.(local|production|development|prod)$|^\.envrc$|"
     r"\.(pem|key|p12|pfx|keystore|jks)$|(^|_)id_rsa|(^|_)id_ed25519|"
-    r"secret|credential|(^|[._-])creds?([._-]|$)|"    # creds.json/integration_creds.json — NOT credit_card/accreditation
-    r"(^|[._-])(token|apikey|api_key|passwd|password)([._-]|$)|\.npmrc$|\.pypirc$|\.netrc$|\.htpasswd$|"
+    r"\.npmrc$|\.pypirc$|\.netrc$|\.htpasswd$|"
     # chat/data backups (cross-tenant) — .chat_backup files, JSONL dumps, raw backup files (SEC-003)
     r"^chat_messages\.jsonl$|^chat_conversations\.jsonl$|\.jsonl$|\.bak$|backup|"
-    # per-workspace scrape corpora/state dumped at the repo root (V025/V031) — one tenant's code agent
-    # must never read another workspace's scraped content/query via read_file/code_search/find_files
+    # per-workspace scrape corpora/state dumped at the repo root (V025/V031)
     r"^scrape_ws.*\.json$|^_webscrape.*\.json$|^_scrape_.*\.json$|"
     r"_enc_key$|\.enc_key$|service.?account.*\.json$|\.sqlite\d?$|\.db$)")
+# a secret-ish NAME — blocks only when the file is NOT source code (see _is_sensitive). `creds?` is bounded
+# so `credit_card`/`accreditation` don't match; `token`/`password` bounded so `tokenizer.py` still reads.
+_NAME_SECRET_RX = re.compile(
+    r"(?i)(secret|credential|(^|[._-])creds?([._-]|$)|"
+    r"(^|[._-])(tokens?|api[_-]?keys?|passwd|passwords?)([._-]|$))")
+# recognized SOURCE-CODE extensions — a secret-NAMED file with one of these is a module to read, not a
+# secret to hide (its values are in the tier-1 config/data files, which stay blocked).
+_SOURCE_EXTS = frozenset({
+    ".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".go", ".rs", ".java",
+    ".kt", ".kts", ".scala", ".rb", ".php", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".cs",
+    ".swift", ".m", ".mm", ".sh", ".bash", ".zsh", ".lua", ".r", ".pl", ".pm", ".ex", ".exs", ".clj",
+    ".cljs", ".dart", ".groovy", ".gradle", ".vue", ".svelte", ".astro", ".elm", ".erl", ".hs", ".fs",
+})
 
 
 def _is_sensitive(path):
-    return bool(_SENSITIVE_RX.search(os.path.basename(path or "")))
+    base = os.path.basename(path or "")
+    if _ALWAYS_BLOCK_RX.search(base):
+        return True                                          # real credential/key/data file — never source
+    if _NAME_SECRET_RX.search(base):
+        # a secret-ish NAME hides the file ONLY when it is NOT source code — so `secretbox.py`,
+        # `password_reset.py`, `token_service.py` (modules to read) pass, while `secrets.json`,
+        # `credentials.yaml`, `api_keys.txt` (values) stay blocked.
+        return os.path.splitext(base)[1].lower() not in _SOURCE_EXTS
+    return False
+
+
+# ── CONTENT-LEVEL SECRET REDACTION ────────────────────────────────────────────────────────────────
+# The two-tier _is_sensitive fix lets the agent READ source files (the point of code analysis). But a
+# source file can HARDCODE a secret VALUE (an `API_KEY = "sk-..."`, a pasted private key) — which would
+# then be streamed to the LLM. So redact the secret VALUE on read (keep the code readable): strictly safer
+# than the old filter, which sent hardcoded secrets in any NORMALLY-named file straight through. Line-count
+# preserving (each line → one line) so read_file line numbers / citations never drift.
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+_SECRET_LINE_RULES = [
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "[REDACTED-AWS-KEY]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}\b"), "[REDACTED-JWT]"),
+    (re.compile(r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{24,}|xox[baprs]-[A-Za-z0-9-]{12,}|"
+                r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{24,}|"
+                r"SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|(?:sk|rk|pk)_live_[A-Za-z0-9]{16,}|"
+                r"glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}|dckr_pat_[A-Za-z0-9_-]{16,})\b"),
+     "[REDACTED-SECRET]"),
+]
+# a secret-NAMED variable assigned a hardcoded string literal (≥12 chars)
+_SECRET_ASSIGN_RX = re.compile(
+    r"(?i)((?:password|passwd|secret|secret_key|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
+    r"client[_-]?secret|auth[_-]?token|bearer[_-]?token)\s*[:=]\s*)(['\"])([^'\"\n]{12,})\2")
+
+
+def _redact_assign(m):
+    val = m.group(3)
+    low = val.lower()
+    # keep env refs / placeholders / obvious non-secrets readable — redact only a real-looking literal
+    if " " in val or any(t in low for t in ("env", "os.", "process.", "getenv", "your", "xxx", "changeme",
+                                            "placeholder", "example", "dummy", "sample", "<", "{{", "${",
+                                            "todo", "none", "null", "redacted")):
+        return m.group(0)
+    return f"{m.group(1)}{m.group(2)}[REDACTED SECRET]{m.group(2)}"
+
+
+def _redact_secret_lines(lines):
+    """Redact secret VALUES in a list of raw lines (keepends-style). Returns a SAME-LENGTH list so line
+    numbers are preserved. Never raises."""
+    try:
+        out, in_pem = [], False
+        for ln in lines:
+            nl = "\n" if ln.endswith("\n") else ""
+            if in_pem:
+                if _PEM_END.search(ln):
+                    in_pem = False
+                    out.append(ln)
+                else:
+                    out.append("[REDACTED PRIVATE KEY]" + nl)
+                continue
+            if _PEM_BEGIN.search(ln):
+                in_pem = True
+                out.append(ln)
+                continue
+            red = ln
+            for rx, repl in _SECRET_LINE_RULES:
+                red = rx.sub(repl, red)
+            red = _SECRET_ASSIGN_RX.sub(_redact_assign, red)
+            out.append(red)
+        return out
+    except Exception:                                              # noqa: BLE001 — redaction must never break a read
+        return lines
+
+
+def _redact_secrets(text):
+    return "".join(_redact_secret_lines((text or "").splitlines(keepends=True)))
 
 
 _DOC_EXTS = (".md", ".mdx", ".markdown", ".rst", ".txt", ".adoc")
@@ -717,19 +880,30 @@ def _code_search(args, trace):
         _md += " (capped)"
     # SURFACE the first few hit LINES in the step so the timeline shows WHAT matched (file:line: text),
     # not just a count — the user sees the actual hits inline, like Claude Code's grep result.
-    _hits = [{"file": f, "line": ln, "text": txt.strip()[:160]} for (f, ln, txt) in ordered[:8]]
+    _hits = [{"file": f, "line": ln, "text": _redact_secrets(txt.strip())[:160]} for (f, ln, txt) in ordered[:8]]
     yield {"type": "step", "step": {"kind": "code_search", "title": f"Grep “{query[:60]}”",
                                     "detail": _md, "query": query, "matches": len(matches),
                                     "match_files": n_files, "capped": capped, "path": _rel(root),
                                     "hits": _hits}}
     if not matches:
-        yield ("__result__", f"No matches for {query!r} in {_rel(root)}. The term may be phrased "
-                             "differently in the code — try a synonym, a partial token, or a regex.")
+        yield ("__result__", f"No matches for {query!r} in {_rel(root)}. This is NOT evidence the thing is "
+                             "absent — the term may be phrased differently in the code. Try another angle: a "
+                             "synonym, a partial token, a regex with `|` alternatives or `\\w+`, a different "
+                             "casing, or find_files by name / codebase_search the concept. Do not conclude "
+                             "something is missing from a single empty grep.")
         return
     by_file = {}
     for f, ln, txt in ordered:
-        by_file.setdefault(f, {})[ln] = txt
+        by_file.setdefault(f, {})[ln] = _redact_secrets(txt)         # redact hardcoded secret values in shown matches
     lines = [f"Found {len(matches)} match(es) for {query!r} in {len(by_file)} file(s):"]
+    # Capped notice goes at the TOP so it SURVIVES _cap()'s end-truncation — a broad grep (esp. with context)
+    # can exceed OUTPUT_CAP and get its tail (which used to hold this notice + late matches) cut; putting the
+    # "there are MORE" warning up top means the model always sees that the result is partial.
+    if capped:
+        lines.append(f"⚠ CAPPED at {len(matches)} matches — there are MORE (and if this output is long, later "
+                     f"matches below may be truncated). YOU decide: to see them ALL, re-run with a higher "
+                     f"`max_results` (up to {SEARCH_MAX}); to just locate the code, narrow with a specific "
+                     "query, a `path` scope, `word=true`, or a `file_type`. NEVER conclude from a capped result.")
     if doc_m and not src_m:
         lines.append("⚠ ALL matches are in DOCS/.md files (which may be STALE or describe renamed/deleted "
                      "code). For the REAL code, search SOURCE: re-run with a `file_type` (js/py/css/ts) or a "
@@ -745,7 +919,7 @@ def _code_search(args, trace):
             if ap and os.path.isfile(ap):
                 try:
                     with open(ap, "r", encoding="utf-8", errors="ignore") as fh:
-                        flines = fh.readlines()
+                        flines = _redact_secret_lines(fh.readlines())   # redact secret values in context lines
                 except Exception:                             # noqa: BLE001
                     flines = []
         if not flines:                                        # no context available → just the match lines
@@ -765,11 +939,6 @@ def _code_search(args, trace):
                 lines.append(f" {mark}{i:>5}  {flines[i - 1].rstrip()[:200]}")
             prev = hi
     lines.append("\n(Lines marked '>' are the matches. Use read_file(path, start, end) for the full region.)")
-    if capped:
-        lines.append(f"⚠ Capped at {len(matches)} matches — there are MORE. YOU decide: if you need them "
-                     f"all, re-run with a higher `max_results` (up to {SEARCH_MAX}); if you just need to "
-                     "locate the code, narrow with a more specific query, a `path` scope, `word=true`, or a "
-                     "`file_type`. Don't conclude from a capped result.")
     yield ("__result__", _cap("\n".join(lines)))
 
 
@@ -782,8 +951,11 @@ def _read_file(args, trace):
     if not p or not os.path.isfile(p):
         yield {"type": "step", "step": {"kind": "code_read", "title": f"Read {os.path.basename(path)}",
                                         "detail": "not found", "path": path}}
-        yield ("__result__", f"read_file: {path!r} is not a file inside the codebase. "
-                             "Use find_files or list_dir to locate the right path.")
+        yield ("__result__", f"read_file: no file at {path!r} in this checkout. This is NOT evidence the "
+                             f"file doesn't exist — the path or name may differ. Locate it: "
+                             f"find_files({os.path.basename(path)!r}) (bare name), list_dir on its parent "
+                             "directory, or code_search a symbol it should contain. Never conclude a file "
+                             "is absent from a single failed read.")
         return
     try:
         with open(p, "r", encoding="utf-8", errors="ignore") as f:
@@ -794,6 +966,7 @@ def _read_file(args, trace):
         yield ("__result__", f"read_file({path!r}) failed: {type(e).__name__}: {e}")
         return
     total = len(all_lines)
+    all_lines = _redact_secret_lines(all_lines)              # redact hardcoded secret VALUES (same line count)
     end = int(end) if end else min(start + READ_MAX_LINES - 1, total)
     end = min(end, start + READ_MAX_LINES - 1, total)
     chunk = all_lines[start - 1:end]
@@ -916,7 +1089,11 @@ def _find_files(args, trace):
                                     "detail": (f"{len(rels)} file{'s' if len(rels) != 1 else ''}" if rels else "no files"),
                                     "pattern": pattern, "count": len(rels)}}
     if not rels:
-        yield ("__result__", f"No files matching glob {pattern!r} in {_rel(root)}.")
+        yield ("__result__", f"No files match glob {pattern!r} in {_rel(root)}. A no-match here means THIS "
+                             "pattern found nothing — NOT that the file is absent from the repo. Try another "
+                             "angle before concluding anything: the bare filename, a different casing or "
+                             "extension, a broader `**/` pattern, a parent path, or code_search for a symbol "
+                             "the file would contain. One failed glob is not proof a file is missing.")
         return
     yield ("__result__", _cap(f"{len(rels)} file(s) matching {pattern!r} (most recent first):\n" + "\n".join(rels)))
 
@@ -1187,11 +1364,18 @@ def _set_active_checkout(key, dest, clean, expires_at=None):
         # Reusing the same checkout must not reset retention.  The original expiry survives until deletion.
         prior_expiry = (old or {}).get("expires_at") if (old or {}).get("root") == dest else None
         expires = float(expires_at or prior_expiry or _disk_expiry(dest) or (time.time() + CLONE_TTL_SEC))
+        # loaded_at = when this checkout's BYTES were actually fetched (its dir mtime), preserved across
+        # reuse — powers the [CODEBASE] snapshot-age note (codebase_note) so the model can qualify staleness.
+        prior_loaded = (old or {}).get("loaded_at") if (old or {}).get("root") == dest else None
+        try:
+            loaded_at = float(prior_loaded or (os.stat(dest).st_mtime if os.path.isdir(dest) else time.time()))
+        except Exception:                                          # noqa: BLE001
+            loaded_at = time.time()
         if expires <= time.time():
             old = None
             _ACTIVE_REPOS.pop(key, None)
         else:
-            _ACTIVE_REPOS[key] = {"root": dest, "expires_at": expires, "url": clean}
+            _ACTIVE_REPOS[key] = {"root": dest, "expires_at": expires, "url": clean, "loaded_at": loaded_at}
     if expires <= time.time():
         _purge_code_index(dest)
         _remove_checkout(dest)
@@ -1437,7 +1621,7 @@ def _clone_repo(args, trace):
 def _use_local_codebase(args, trace):
     yield {"type": "step", "step": {"kind": "code_clone", "title": "Local codebase unavailable",
                                     "detail": "server source is protected"}}
-    yield ("__result__", "Atmosphor's local server codebase is intentionally unavailable to AI analysis. "
+    yield ("__result__", "Vernais's local server codebase is intentionally unavailable to AI analysis. "
                          "Provide a repository URL to analyze a temporary, isolated checkout instead.")
 
 
@@ -1479,7 +1663,7 @@ def _codebase_search(args, trace):
         _md += " (semantic)"
     # normalized {file,line,text} hits → the chat timeline's match OutBox (same shape as code_search)
     _hits = [{"file": h["path"], "line": h["start"],
-              "text": ((h.get("text") or h.get("snippet") or h.get("symbol") or "")[:160])} for h in hits[:8]]
+              "text": _redact_secrets((h.get("text") or h.get("snippet") or h.get("symbol") or ""))[:160]} for h in hits[:8]]
     yield {"type": "step", "step": {"kind": "code_semantic", "title": f"Semantic search · {query[:60]}",
                                     "detail": _md, "query": query, "matches": len(hits),
                                     "match_files": n_files, "path": _rel(root),
@@ -1497,7 +1681,7 @@ def _codebase_search(args, trace):
         body = h["text"]
         nl = body.find("\n")
         body = body[nl + 1:] if nl >= 0 else body
-        lines.append(body[:1400])
+        lines.append(_redact_secrets(body)[:1400])
     lines.append("\n(These are the most relevant code regions. Use read_file(path, start, end) to open the "
                  "full region, or code_search (grep) to pinpoint exact lines.)")
     yield ("__result__", _cap("\n".join(lines)))

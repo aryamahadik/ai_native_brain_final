@@ -34,7 +34,7 @@ FACTCHECK_SYSTEM = (
     "Empty lists when the answer is fully grounded and appropriately confident.")
 
 
-# The 18 connected SaaS sources whose data lives in Atmosphor's knowledge graph (NOT the web).
+# The 18 connected SaaS sources whose data lives in Vernais's knowledge graph (NOT the web).
 
 WEB_SYSTEM = (
     "\n\n────────────────────────────\n"
@@ -45,7 +45,7 @@ WEB_SYSTEM = (
     "• read_page(url) → the full readable text of one result, when a snippet isn't enough.\n\n"
     "DECIDE INTERNAL vs EXTERNAL — this is the most important judgment:\n"
     "• The user's OWN connected data (their product, users, incidents, metrics, revenue, tickets, "
-    "deploys, errors, telemetry) lives in Atmosphor's knowledge graph — from GitHub, Sentry, "
+    "deploys, errors, telemetry) lives in Vernais's knowledge graph — from GitHub, Sentry, "
     "Datadog, Stripe, Zendesk, Amplitude, Mixpanel, PostHog, Slack, Jira, etc. This is NOT on the "
     "web. Do NOT web_search it. If the user asks about THEIR data ('our checkout error rate', 'our "
     "top error', 'how many failed charges', possessives like our/my/the team's, or anything that "

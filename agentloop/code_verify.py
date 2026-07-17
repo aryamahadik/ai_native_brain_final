@@ -103,6 +103,56 @@ def _is_excluded(answer, span_start):
     return False
 
 
+# ── NEGATIVE-EXISTENCE guard: catch "file X is missing/absent" when X provably EXISTS in the checkout ──
+# (the exact "secretbox.py is missing from the repo" hallucination). The existence check is the strong,
+# near-zero-false-positive filter — a demonstrably-present file claimed absent is always wrong. The
+# location-preposition exclusion keeps "feature not present IN file.py" (a claim about the file's CONTENT,
+# which may be legitimately absent) from tripping it.
+_ABS_PRED = (r"(?:missing|absent|gone|nonexistent|do(?:es)?n['’]?t exist|does not exist|is not (?:present|"
+             r"found|there|defined|implemented)|are not (?:present|found|there)|no longer (?:exist|exists|"
+             r"present)|never (?:existed|added|created|implemented)|not actually (?:present|there|in the "
+             r"repo(?:sitory)?)|not (?:present|found) in the repo(?:sitory)?)")
+# absence predicate RIGHT AFTER the path: "<path> is missing", "<path> does not exist", "<path> is absent"
+_ABS_AFTER_RX = re.compile(rf"(?i)^[`'\"]?\s*(?:file|module|script)?\s*(?:is|was|are|were|seems? to be|"
+                           rf"appears? to be)?\s*{_ABS_PRED}\b")
+# "no/missing/absent <path>" RIGHT BEFORE the path (the last chars before it)
+_ABS_BEFORE_RX = re.compile(r"(?i)(?:^|[^A-Za-z])(?:no|missing|absent|without|lacks?)\s+(?:such\s+)?"
+                            r"(?:a\s+|an\s+|the\s+)?(?:file\s+|module\s+|script\s+)?[`'\"]?$")
+# a LOCATION preposition right before the path → "X in <path>" is about the file's CONTENT, not its existence
+_LOC_PREP_RX = re.compile(r"(?i)(?:^|[^A-Za-z])(?:in|within|inside|from|of|into|under|near|on)\s+"
+                          r"(?:the\s+|a\s+|an\s+)?[`'\"]?$")
+_PATH_TOK_RX = re.compile(_PATH)
+
+
+def _absence_flags(answer, roots):
+    """Flag any confident 'this FILE is missing/absent/does-not-exist' claim about a path that ACTUALLY
+    EXISTS under a root. Returns broken-style dicts (kind='false_absence'). Conservative by construction:
+    only paths that resolve on disk are considered, and a location preposition before the path ('in
+    foo.py') excludes content claims."""
+    out, seen = [], set()
+    if not roots:
+        return out
+    for m in _PATH_TOK_RX.finditer(answer):
+        path = m.group(0)
+        if path in seen or "/" not in path and "." not in path:
+            continue
+        s, e = m.start(), m.end()
+        before = answer[max(0, s - 44):s]
+        after = answer[e:e + 50]
+        if _LOC_PREP_RX.search(before):                       # "encryption not present IN secretbox.py" → skip
+            continue
+        subj = bool(_ABS_BEFORE_RX.search(before)) or bool(_ABS_AFTER_RX.match(after))
+        if not subj:
+            continue
+        if _resolve_under_roots(_norm(path), roots):          # the file DOES exist → the absence claim is false
+            seen.add(path)
+            out.append({"citation": path, "kind": "false_absence",
+                        "reason": f"the answer claims {path} is missing/absent, but it EXISTS in the "
+                                  "checkout — re-read it (the earlier tool miss was a search/scope issue, "
+                                  "not the file being gone)"})
+    return out
+
+
 def verify_citations(answer_text, trace, active_root):
     """→ (all_ok: bool, broken: list[dict]). `broken` holds only INVALID citations (what the gate blocks
     on). Each broken item: {citation, kind('missing'|'line_oob'|'bad_line'), reason}. Never raises."""
@@ -183,6 +233,9 @@ def verify_citations(answer_text, trace, active_root):
                 continue
             _check(m.group(1), int(m.group(2)), m.group(0), m.start())
 
+        # NEGATIVE-EXISTENCE guard: a confident "file X is missing/absent" about a file that provably
+        # EXISTS is a definite hallucination — flag it so the gate re-nudges the model to re-read it.
+        broken.extend(_absence_flags(answer, roots))
         manifest = {"valid": valid, "suspect": suspect, "invalid": [b["citation"] for b in broken]}
         return (len(broken) == 0), broken, manifest
     except Exception as e:                        # noqa: BLE001 — a verifier crash must NEVER block an answer

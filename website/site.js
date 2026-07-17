@@ -1,4 +1,4 @@
-/* Atmos marketing site — minimal interactions: theme, nav blur, mobile menu, scroll reveal. */
+/* Vernais marketing site — minimal interactions: theme, nav blur, mobile menu, scroll reveal. */
 (function () {
   var root = document.documentElement;
 

@@ -174,7 +174,7 @@ export default function MasterPanel({
 
   return (
     <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'} style={railStyle}>
-      {/* Brand — the real Atmosphor wordmark (the same lockup as the login / sign-up page);
+      {/* Brand — the real Vernais wordmark (the same lockup as the login / sign-up page);
           it auto-inverts in dark mode via the global .atmosphor-logo rule. Collapsed rail → the
           standalone "A" mark, centered. */}
       <div className="brand" style={collapsed ? { justifyContent: 'center', padding: '16px 0 14px' } : undefined}>

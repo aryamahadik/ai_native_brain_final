@@ -26,6 +26,79 @@ function fmtThought(ms) {
   return r ? `${m}m ${r}s` : `${m}m`;
 }
 
+// compact clock for the LIVE header ("0:07" → "1:23" → "1:02:09") — whole seconds, no sub-second jitter.
+function fmtClock(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  const p = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${p(m)}:${p(r)}` : `${m}:${p(r)}`;
+}
+// settled duration ("12.4s" / "2m 04s") — the receipt in the collapsed header.
+function fmtDur(ms) {
+  const s = (ms || 0) / 1000;
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const m = Math.floor(s / 60), r = Math.round(s % 60);
+  return `${m}m ${String(r).padStart(2, '0')}s`;
+}
+// LIVE elapsed clock — ticks once a second (proof-of-life; a spinner alone reads as a hang). The interval
+// only runs while `live`, and is cleared on settle, so an idle/settled turn never repaints.
+function useElapsed(startedAt, live) {
+  // Init `now` to startedAt (deterministic) so the FIRST render is always "0:00" on both SSR and client —
+  // reading Date.now() during render would mismatch on hydration. The real clock starts in the effect.
+  const [now, setNow] = useState(startedAt || 0);
+  useEffect(() => {
+    if (!live || !startedAt) return undefined;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [live, startedAt]);
+  if (!startedAt) return '';
+  return fmtClock(Math.max(0, (now - startedAt) / 1000));
+}
+
+// Isolated live clock: it owns its OWN 1s interval, so the ticking timer re-renders ONLY this tiny text
+// node — NOT the parent <Trace> (a 40-step list). Ticking the whole Trace every second was re-running
+// groupCode and remounting every step/group each tick → the flicker. Keep the interval here, alone.
+function LiveClock({ startedAt }) {
+  const [now, setNow] = useState(startedAt || 0);
+  useEffect(() => {
+    if (!startedAt) return undefined;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [startedAt]);
+  if (!startedAt) return 'LIVE';
+  return fmtClock(Math.max(0, (now - startedAt) / 1000));
+}
+
+// present-tense verb for the LIVE header, from the running tool row ("Read server.py" → "Reading server.py…").
+// Returns null when the row has no clean action verb, so the header falls back to the lane constant.
+const _LIVE_VERB = { Read: 'Reading', Grep: 'Grepping', Search: 'Searching', Searched: 'Searching',
+  Trace: 'Tracing', List: 'Listing', Run: 'Running', Clone: 'Cloning', Find: 'Finding', Open: 'Opening',
+  Reading: 'Reading', Cloning: 'Cloning', Fetch: 'Fetching', Query: 'Querying', Count: 'Counting',
+  Sample: 'Sampling', Explore: 'Exploring' };
+function livePhaseLabel(step) {
+  if (!step) return null;
+  const { title } = deriveTitleChip(step);
+  const words = String(title || '').trim().split(/\s+/);
+  const present = _LIVE_VERB[words[0]];
+  if (!present) return null;
+  const rest = words.slice(1).join(' ').replace(/[“"']/g, '').trim();
+  return rest ? `${present} ${rest}…` : `${present}…`;
+}
+
+// settled-header RECEIPT by lane: past-tense label + a real count (steps, or web sources). Returns null for
+// a pure-reasoning turn so the Trace falls back to "Thought for Ns".
+function laneReceipt({ isCodeTurn, isDeepTurn, isWebTurn, isScrape, hasSteps, n, srcN }) {
+  const steps = `${n} step${n === 1 ? '' : 's'}`;
+  if (isCodeTurn) return `Explored the codebase · ${steps}`;
+  if (isWebTurn) return srcN > 0 ? `Searched the web · ${srcN} source${srcN === 1 ? '' : 's'}` : `Searched the web · ${steps}`;
+  if (isDeepTurn) return `Researched · ${steps}`;
+  if (isScrape) return `Scraped the web · ${steps}`;
+  if (hasSteps) return `Looked it up · ${steps}`;
+  return null;
+}
+
 // render **bold** inline (the lookup step details emphasize the operation, e.g. "operation **latest**")
 function inlineBold(text) {
   return String(text || '').split(/(\*\*[^*]+\*\*)/g).map((seg, i) => {
@@ -447,7 +520,8 @@ function deriveOut(s) {
     return { type: 'page', dom: s.domain || '', favicon: s.favicon, url: s.url || '', title: t };
   }
   if ((k === 'code_search' || k === 'code_semantic') && Array.isArray(s.hits) && s.hits.length) {
-    return { type: 'matches', items: s.hits.slice(0, 8).map((h) => ({ file: `${h.file}:${h.line}`, snip: h.text })) };
+    // append :line ONLY when the hit carries one — else a hit with no line rendered "path:undefined".
+    return { type: 'matches', items: s.hits.slice(0, 8).map((h) => ({ file: h.line != null ? `${h.file}:${h.line}` : h.file, snip: h.text })) };
   }
   if (k === 'code_read' && Array.isArray(s.lines) && s.lines.length) {
     return { type: 'code', file: s.path, dot: fileDot(s.path), lines: s.lines };
@@ -579,7 +653,9 @@ function OutBox({ o }) {
 }
 
 const Chip = ({ chip }) => (
-  <span className="tcode" title={chip.txt}>{chip.dot ? <span className="tcode__dot" style={{ background: chip.dot }} /> : null}{chip.txt}</span>
+  // text wrapped in .tcode__t so a very long chip (e.g. a big grep pattern) ELLIPSIS-truncates instead of
+  // pushing the row's badge (30 matches …) off the right edge. Full value stays in the title tooltip.
+  <span className="tcode" title={chip.txt}>{chip.dot ? <span className="tcode__dot" style={{ background: chip.dot }} /> : null}<span className="tcode__t">{chip.txt}</span></span>
 );
 function Badges({ badge }) {
   const arr = Array.isArray(badge) ? badge : (badge ? [badge] : []);
@@ -590,15 +666,36 @@ function Badges({ badge }) {
 // (name · tcode chip · — sub · mono tool name · badges · confirm · ms · detail · srcs · choices · widget · OutBox).
 function StepRow({ s, running, last = false, nested = false }) {
   const kd = liveKind(s);
+  // Per-step expandable detail (Claude-Code style): a code-lane step is a COMPACT row you CLICK to reveal
+  // its full output (file contents / grep snippets / dir tree / bash) in an inner dropdown, closed by
+  // default. Hook declared unconditionally (before any early return) so the order is stable.
+  const [xopen, setXopen] = useState(false);
   const st = running ? 'run' : (s.state === 'err' ? 'err' : s.state === 'wait' ? 'wait' : 'done');
   const cls = ['tstep', `tstep--${st}`];
   if (nested) cls.push('tstep--nested');
   if (kd.soft) cls.push('tstep--reason');
   const { title, chip } = deriveTitleChip(s);
   const badges = deriveBadge(s);
-  const out = deriveOut(s);
-  // don't double-render a detail that already became a badge or an OutBox
-  const detail = (out || badges.length) ? null : (s.detail || s.d);
+  const out0 = deriveOut(s);
+  // Code-lane detail (file CONTENTS / grep SNIPPETS / dir TREE / bash) is tucked behind a per-step dropdown
+  // — never dumped inline (that sprawl is what made the rows look permanently "open"). These out-types are
+  // produced ONLY by code_* steps, so this can't touch the data/web lanes, whose count/bars/source cards
+  // ARE the answer and stay always-visible.
+  const expandable = !!out0 && (out0.type === 'code' || out0.type === 'matches' || out0.type === 'tree' || out0.type === 'bash');
+  const inlineOut = expandable ? null : out0;   // non-code rich output renders inline as before
+  // When a code step has no badge to summarize it, synthesize a compact one-liner so the collapsed row still
+  // says what it did (line range / match / entry count / command) — the full content lives in the dropdown.
+  let summary = null;
+  if (expandable && !badges.length) {
+    if (out0.type === 'code' && Array.isArray(out0.lines) && out0.lines.length) {
+      const a = out0.lines[0].n, b = out0.lines[out0.lines.length - 1].n;
+      summary = (a != null && b != null) ? `lines ${a}–${b}` : null;
+    } else if (out0.type === 'matches') { const n = out0.items.length; summary = `${n} match${n === 1 ? '' : 'es'}`; }
+    else if (out0.type === 'tree') { const n = out0.items.length; summary = `${n} entr${n === 1 ? 'y' : 'ies'}`; }
+    else if (out0.type === 'bash') { summary = s.command ? `$ ${s.command}`.slice(0, 56) : 'command'; }
+  }
+  // don't double-render a detail that already became a badge or an inline OutBox
+  const detail = (inlineOut || badges.length) ? null : (summary || s.detail || s.d);
   const ms = s.ms != null ? s.ms : (typeof s.t === 'number' && s.t < 1000 ? s.t * 1000 : null);
   // web sources + read PAGES are rendered by their OutBox cards ('results' / 'page') — never the bare
   // tsrcs strip (that was the DUPLICATE domain list on both web_sources AND web_read).
@@ -611,6 +708,7 @@ function StepRow({ s, running, last = false, nested = false }) {
       </div>
     );
   }
+  const TopTag = expandable ? 'button' : 'div';
   return (
     <div className={cls.join(' ')} data-step>
       <div className="tstep__rail">
@@ -618,13 +716,19 @@ function StepRow({ s, running, last = false, nested = false }) {
         {!last && <span className="tstep__line" />}
       </div>
       <div className="tstep__body">
-        <div className="tstep__top">
+        <TopTag
+          type={expandable ? 'button' : undefined}
+          className={`tstep__top${expandable ? ' tstep__top--x' : ''}`}
+          onClick={expandable ? () => setXopen((v) => !v) : undefined}
+          aria-expanded={expandable ? xopen : undefined}
+        >
           <span className="tstep__name">{title}{chip ? <> <Chip chip={chip} /></> : null}{s.sub ? <span className="tstep__sub"> — {s.sub}</span> : null}</span>
           <span className="tstep__tool">{kd.tool}</span>
           <Badges badge={badges} />
           {s.confirm ? <span className="tconfirm"><Icon name="clock" size={11} />{s.confirm}</span> : null}
           <span className="tstep__ms">{ms ? `${(ms / 1000).toFixed(1)}s` : ''}</span>
-        </div>
+          {expandable ? <Icon name="chevDown" size={12} className="tstep__chev" style={{ transform: xopen ? 'rotate(180deg)' : 'none' }} /> : null}
+        </TopTag>
         {detail ? <div className="tstep__detail">{inlineBold(detail)}</div> : null}
         {(s.choices || []).map((g, gi) => <div key={gi} className="tchoices">{g.map((c, ci) => <span key={ci} className={`tchoice${c.sel ? ' tchoice--sel' : ''}`}>{c.label}</span>)}</div>)}
         {s.widget ? (
@@ -634,7 +738,12 @@ function StepRow({ s, running, last = false, nested = false }) {
             {s.widget.bars ? <div className="tbars">{s.widget.bars.map((b, i) => <div key={i} className="tbar"><span>{b.l != null ? b.l : b.label}</span><i style={{ width: `${b.pct || 0}%` }} /><b>{b.v != null ? b.v : b.value}</b></div>)}</div> : null}
           </div>
         ) : null}
-        {out ? <OutBox o={out} /> : null}
+        {inlineOut ? <OutBox o={inlineOut} /> : null}
+        {expandable ? (
+          <div className="tstep__xwrap" data-open={xopen} aria-hidden={!xopen}>
+            <div className="tstep__xbody"><OutBox o={out0} /></div>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -698,6 +807,7 @@ function summarizeRun(rows) {
   const byVerb = {};
   const order = [];
   for (const s of rows) {
+    if (s.kind === 'reason' || s.kind === 'route') continue;   // summary is the TOOL verbs, not narration
     const { title } = deriveTitleChip(s);
     const verb = String(title || s.kind || 'Step').split(' ')[0];
     if (!(verb in byVerb)) order.push(verb);
@@ -705,20 +815,14 @@ function summarizeRun(rows) {
   }
   return order.map((v) => (byVerb[v] > 1 ? `${v} ${byVerb[v]}` : v)).join(' · ');
 }
-function groupCode(rows, live) {
-  if (!rows.some((s) => String(s.kind).startsWith('code_'))) return rows;   // other lanes untouched
-  const res = [];
-  let i = 0;
-  while (i < rows.length) {
-    if (!CODE_RO.has(rows[i].kind)) { res.push(rows[i]); i++; continue; }
-    let j = i; const run = [];
-    while (j < rows.length && CODE_RO.has(rows[j].kind)) { run.push(rows[j]); j++; }
-    const holdsLiveTail = live && j === rows.length;                        // keep the running run expanded
-    if (run.length >= 3 && !holdsLiveTail) res.push({ kind: 'code_group', steps: run });
-    else run.forEach((r) => res.push(r));
-    i = j;
-  }
-  return res;
+function groupCode(rows) {
+  // FLAT, Claude-Code style: the code trace shows its steps DIRECTLY under the one "Explored the codebase
+  // · N steps" collapse — each step is a compact row with its OWN detail dropdown. The old nested
+  // "Explored · N steps" sub-group was a confusing DOUBLE disclosure (you'd expand the trace, then expand
+  // "Explored" AGAIN just to see the steps, and "Explored" appeared twice). Removed → one collapse, flat
+  // steps, per-step drill-down. Pass-through; kept as a seam (and StepGroup below stays defined) in case a
+  // future lane wants folding.
+  return rows;
 }
 
 // A collapsed "Explored" group of read-only code steps. Reuses StepRow for the body (one shared row
@@ -726,7 +830,7 @@ function groupCode(rows, live) {
 // is the explicit anti-pattern). Collapsed by default; expands with a grid-rows height animation.
 function StepGroup({ g, last }) {
   const [open, setOpen] = useState(false);
-  const n = g.steps.length;
+  const n = g.steps.filter((s) => s.kind !== 'reason').length;   // count the TOOL ops, not the narration
   const sum = summarizeRun(g.steps);
   return (
     <div className="tstep tgroup" data-step>
@@ -740,7 +844,7 @@ function StepGroup({ g, last }) {
         </button>
         <div className="tgroup__wrap" data-open={open}>
           <div className="tgroup__body">
-            {g.steps.map((s, i) => <StepRow key={`${s.kind}-${i}`} s={s} running={false} nested last={i === g.steps.length - 1} />)}
+            {g.steps.map((s, i) => <StepRow key={s.sid || `${s.kind}-${i}`} s={s} running={false} nested last={i === g.steps.length - 1} />)}
           </div>
         </div>
       </div>
@@ -751,11 +855,18 @@ function StepGroup({ g, last }) {
 // The boxless reasoning timeline — settled: "Explored the codebase · N steps" + "X.Xs · N STEPS"
 // (collapsible); live: a shimmering label + the running row's spinner (expanded). Body = optional route
 // row + StepRows (code runs grouped), OR arbitrary `children` (the investigation RjrTimeline).
-function Trace({ steps = [], live, liveLabel = 'Thinking…', settledLabel = null, stepCount = null, ms, tag = '', keepOpen = false, children = null }) {
-  const [open, setOpen] = useState(live || keepOpen);
-  const wasLive = useRef(live);
+function Trace({ steps = [], live, liveLabel = 'Thinking…', settledLabel = null, settledTitle: settledTitleProp = null, stepCount = null, ms, startedAt = null, tag = '', keepOpen = false, children = null }) {
+  // Open state DEFAULTS to the phase — expanded while live/keepOpen, COLLAPSED when settled (so a
+  // finished code/investigation thinking block is a one-line summary you click to expand, never left
+  // hanging open). A user click sets an explicit override; a fresh live→settled cycle clears it so the
+  // next run re-follows the default. This is bulletproof vs. the old transition-sniff (which could miss
+  // the live→settled edge and leave the dropdown open).
+  const [userOverride, setUserOverride] = useState(null); // null = follow default; else the user's choice
+  const defaultOpen = live || keepOpen;
+  const open = userOverride == null ? defaultOpen : userOverride;
+  const prevLive = useRef(live);
   const bodyRef = useRef(null);
-  useEffect(() => { if (!keepOpen && wasLive.current && !live) setOpen(false); wasLive.current = live; }, [live, keepOpen]);
+  useEffect(() => { if (prevLive.current !== live) { setUserOverride(null); prevLive.current = live; } }, [live]);
   useEffect(() => { if ((open || live) && live && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; });
 
   const route = steps.find((s) => s.kind === 'route');
@@ -765,18 +876,23 @@ function Trace({ steps = [], live, liveLabel = 'Thinking…', settledLabel = nul
   const lastIdx = rows.length - 1;
   // count is the RAW step count (pre-grouping), so "Explored" over 40 folded reads still reports 42 steps.
   const n = stepCount != null ? stepCount : rows.length;
-  const settledTitle = children
-    ? `Thought for ${fmtThought(headMs)}`
-    : (n ? `${settledLabel || 'Reasoned across'}${settledLabel ? ' ·' : ''} ${n} step${n === 1 ? '' : 's'}` : `Thought for ${fmtThought(headMs)}`);
-  const meta = live ? 'LIVE' : (children ? '' : `${(headMs / 1000).toFixed(1)}S · ${n} STEP${n === 1 ? '' : 'S'}`);
+  // Settled TITLE carries the receipt: an explicit per-lane string (settledTitleProp) wins; else
+  // "<settledLabel> · N steps" (code/web/lookup); else a plain "Thought for Ns" reasoning turn.
+  const settledTitle = settledTitleProp
+    || (children ? `Thought for ${fmtThought(headMs)}`
+      : (n ? `${settledLabel || 'Reasoned across'}${settledLabel ? ' ·' : ''} ${n} step${n === 1 ? '' : 's'}` : `Thought for ${fmtThought(headMs)}`));
+  // LIVE meta = the isolated ticking clock (proof-of-life; re-renders alone). SETTLED = the duration.
+  const settledMeta = children || !n ? '' : fmtDur(headMs).toUpperCase();
   const hasBody = children || route || rows.length;
   const bodyOpen = open || live;   // while live, force open so the auto-scroll-to-newest isn't fighting a collapse
   return (
     <div className={`trace${live ? ' trace--live' : ''}`} data-trace>
-      <button type="button" className="trace__head" onClick={() => setOpen((v) => !v)}>
-        {/* the live state is shown by the shimmering title, the LIVE meta, and the running step's spinner. */}
+      <button type="button" className="trace__head" onClick={() => setUserOverride(!open)}>
+        {/* the live state is shown by the shimmering title, the ticking clock, and the running step's spinner. */}
         <span className="trace__title">{live ? liveLabel : settledTitle}</span>
-        {meta ? <span className="trace__meta">{meta}</span> : <span className="trace__meta" />}
+        {live
+          ? <span className="trace__meta"><LiveClock startedAt={startedAt} /></span>
+          : (settledMeta ? <span className="trace__meta">{settledMeta}</span> : <span className="trace__meta" />)}
         {!live && tag ? <span className="chip chip--mono" style={{ marginLeft: 6 }}>{tag}</span> : null}
         <Icon name="chevDown" size={14} className="trace__chev" style={{ transform: bodyOpen ? 'rotate(180deg)' : 'none' }} />
       </button>
@@ -795,8 +911,10 @@ function Trace({ steps = [], live, liveLabel = 'Thinking…', settledLabel = nul
                 </div>
               ) : null}
               {rows.map((s, i) => (s.kind === 'code_group'
-                ? <StepGroup key={`grp-${i}`} g={s} last={i === lastIdx} />
-                : <StepRow key={`${s.kind}-${i}`} s={s} running={live && i === lastIdx && s.kind !== 'reason'} last={i === lastIdx} />))}
+                ? <StepGroup key={`grp-${s.steps[0] && (s.steps[0].sid || s.steps[0].title) || i}`} g={s} last={i === lastIdx} />
+                // STABLE key = the step's own id (sid), so a re-render never remounts an existing row (which
+                // would replay its entrance animation → flicker). Fall back to kind+index for id-less reasons.
+                : <StepRow key={s.sid || `${s.kind}-${i}`} s={s} running={live && i === lastIdx && s.kind !== 'reason'} last={i === lastIdx} />))}
             </div>
           </div>
         )
@@ -1062,8 +1180,8 @@ function AnswerWithCharts({ text, result, theme }) {
 // The design system re-declared INSIDE the sandboxed widget iframe. The frame runs at an opaque
 // "null" origin (sandbox="allow-scripts", no allow-same-origin) so it CANNOT inherit the app's tokens
 // or stylesheets — every model-authored dashboard would render unstyled without this. Tokens track the
-// Atmosphor palette (one orange accent) and switch on the iframe's data-theme, so widgets look on-brand
-// in both light and dark. (Ported from the pre-strip WIDGET_TOKENS_CSS; retuned to Atmosphor.)
+// Vernais palette (one orange accent) and switch on the iframe's data-theme, so widgets look on-brand
+// in both light and dark. (Ported from the pre-strip WIDGET_TOKENS_CSS; retuned to Vernais.)
 const WIDGET_TOKENS_CSS = `
 :root{
   --accent:#ff6300;--accent-bright:#ff7d29;--accent-weak:rgba(255,99,0,.12);--accent-line:rgba(255,99,0,.28);
@@ -1136,6 +1254,11 @@ a{color:var(--accent);text-decoration:none;} b,strong{color:var(--ink);font-weig
 .between{display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);}
 [data-prompt]{cursor:pointer;transition:opacity .12s;} [data-prompt]:hover{opacity:.82;}
 svg{max-width:100%;height:auto;} code{font-family:var(--mono);font-size:.92em;}
+/* Containment: the page body NEVER scrolls horizontally, so nothing can push the widget past the chat
+   column (the "box doesn't fit the frame" bug). Wide dashboards/tables scroll inside their own region. */
+html,body{max-width:100%;overflow-x:hidden;}
+.dash,.kpi-grid,.bars,.tbl,pre{max-width:100%;}
+.tbl{display:block;overflow-x:auto;}
 /* DEFENSIVE base — bare elements the model emits WITHOUT classes still look clean + readable */
 table{width:100%;border-collapse:collapse;font-size:var(--t-sm);}
 table th{text-align:left;padding:8px 12px;color:var(--ink-2);border-bottom:1px solid var(--hairline);font-weight:680;}
@@ -1237,7 +1360,7 @@ function buildWidgetSrcDoc(widget, theme) {
     + `</head><body>${inner}`
     + `<script>(function(){`
     + `window.sendPrompt=function(t){try{parent.postMessage({__atmosWidget:1,type:'sendPrompt',text:String(t==null?'':t)},'*');}catch(e){}};`
-    + `function report(){try{var h=Math.min(document.documentElement.scrollHeight,1400);parent.postMessage({__atmosWidget:1,type:'resize',height:h},'*');}catch(e){}}`
+    + `function report(){try{var h=Math.min(document.body.scrollHeight,1400);parent.postMessage({__atmosWidget:1,type:'resize',height:h},'*');}catch(e){}}`
     // report on load + via ResizeObserver, PLUS a few delayed reports — on a thread switch the iframe
     // remounts and the bar-chart/table can lay out AFTER the first report, which used to leave the widget
     // collapsed/clipped ("messed up"). The delayed re-reports settle the height after layout completes.
@@ -1269,14 +1392,14 @@ function WidgetFrame({ widget, theme, onPrompt }) {
       } else if (d.type === 'resize' && typeof d.height === 'number') {
         if (now - lastResizeRef.current < 100) return;              // ≤10 resizes/s
         lastResizeRef.current = now;
-        setHeight(Math.max(80, Math.min(d.height + 8, 1400)));        // SIZE CAP 1400px
+        setHeight(Math.max(80, Math.min(d.height + 1, 1400)));        // SIZE CAP 1400px (tight to body content)
       }
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
   }, [onPrompt]);
   return (
-    <div className="card card--fill" style={{ padding: 0, overflow: 'hidden', margin: '10px 0' }}>
+    <div className="card card--fill" style={{ padding: 0, overflow: 'hidden', margin: '10px 0', width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
       {widget.title ? <div className="eyebrow" style={{ padding: '10px 14px 0' }}>{widget.title}</div> : null}
       {/* SECURITY-CRITICAL (SEC-032): sandbox MUST stay "allow-scripts" ONLY (no
           allow-same-origin / no network / no navigation grants) — paired with the
@@ -2064,7 +2187,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                 ref={taRef}
                 rows={1}
                 value={draft}
-                placeholder={cmdChip ? (chipText ? 'Press Enter to send, or type to refine…' : 'Ask your question…') : 'Message Atmosphor…  (type / for commands)'}
+                placeholder={cmdChip ? (chipText ? 'Press Enter to send, or type to refine…' : 'Ask your question…') : 'Message Vernais…  (type / for commands)'}
                 onChange={(e) => { setDraft(e.target.value); setSlashIdx(0); }}
                 onKeyDown={onKeyDown}
                 aria-label="Message"
@@ -2189,9 +2312,15 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               // investigation keeps its detailed stage cards while matching the Claude-Code timeline chrome.
               if (m.kind === 'investigation') {
                 const secs = (m.stages || []).reduce((mx, s) => Math.max(mx, s.t || 0), 0);
+                const invMs = m.thinkMs || secs * 1000;
+                const nStages = (m.stages || []).length;
+                // Investigation ALWAYS runs stages → follow the ONE LAW: live "Investigating…" the whole
+                // stream, then a lane receipt ("Investigated · N stages · Ts") — never a plain "Thought for Ns".
+                const invReceipt = nStages ? `Investigated · ${nStages} stage${nStages === 1 ? '' : 's'} · ${fmtDur(invMs)}` : `Investigated · ${fmtDur(invMs)}`;
                 return (
                   <div key={m.id} className="msg msg--ai">
-                    <Trace live={!!m.streaming} ms={m.thinkMs || secs * 1000} liveLabel="Investigating…" tag="Investigation">
+                    <Trace live={!!m.streaming} ms={invMs} startedAt={m.startedAt} liveLabel="Investigating…"
+                      settledTitle={invReceipt} tag="Investigation">
                       {m.reasoning ? <div className="faint" style={{ fontSize: 'var(--t-xs)', fontStyle: 'italic', marginBottom: 8, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{m.reasoning}</div> : null}
                       <RjrTimeline stages={m.stages || []} live={!!m.streaming} />
                       {!m.streaming && m.result ? <RjrDetails result={m.result} /> : null}
@@ -2225,24 +2354,39 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               // so the label is right from the FIRST token; fall back to inferring from code_* step kinds.
               const isCodeTurn = !!m.isCodeTurn || kindsOf((k) => k.startsWith('code_'));
               const isScrape = kindsOf((k) => k.startsWith('scrape'));
-              const liveLabel = isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching…'
-                : isWebTurn ? 'Searching the web…' : isScrape ? 'Scraping…' : hasSteps ? 'Looking it up…' : 'Thinking…';
-              const tag = hasSteps ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research'
-                : isWebTurn ? 'Web search' : isScrape ? 'Web scrape' : 'Data lookup') : '';
-              // Does this turn RUN TOOLS (code/web/lookup/deep/scrape)? A tool turn keeps working AFTER the
-              // answer starts streaming (a code turn greps → reads → answers → greps again), so its timeline
-              // must stay LIVE until the WHOLE turn ends — not flip to the settled "Reasoned across N steps"
-              // the instant the first answer token lands (the past-tense-while-running bug).
-              // `m.ranTools` is a STICKY latch (set in ChatWorkspace on the first tool step) so a later empty
-              // snapshot — or prose arriving before the next tool round — can't un-settle the header.
+              // ── THE ONE LAW (Codex-grade): a turn that does tool work is LIVE for the WHOLE stream and
+              // settles at the EXACT frame streaming ends — a past-tense header can NEVER coexist with running
+              // work. `willRunTools` is a MONOTONIC latch (never clears mid-turn): seeded at `start` for a code
+              // turn (m.willRunTools / m.isCodeTurn), latched on the first tool step (m.ranTools), and derived
+              // from the persisted, only-growing step/flow. So prose arriving before the first tool step (the
+              // old "Reasoned across N while still running" bug) can no longer settle a tool turn early.
               const flowStepN = Array.isArray(m.flow) ? m.flow.filter((x) => x && x.kind === 'step').length : 0;
               const anyStep = hasSteps || flowStepN > 0;   // FLOW-AWARE: a code turn carries steps in m.flow
-              const isToolLane = !!m.isCodeTurn || !!m.ranTools || isWebTurn || isDeepTurn || isScrape || anyStep
-                || steps.some((s) => s.kind !== 'reason' && s.kind !== 'route');
-              // A tool turn stays LIVE for the whole stream. A PURE reasoning turn (no tool ever) still
-              // settles the instant its answer begins — its thinking is done once prose starts.
-              const traceLive = !!m.streaming && (isToolLane || !m.text);
-              // The settled header reads by lane: "Explored the codebase · 42 steps" beats a generic string.
+              const willRunTools = !!m.willRunTools || !!m.isCodeTurn || !!m.ranTools || isWebTurn || isDeepTurn
+                || isScrape || anyStep || steps.some((s) => s.kind !== 'reason' && s.kind !== 'route');
+              // A turn is LIVE until its FINAL ANSWER begins. Per the single-LLM loop (§0al) `content` is
+              // TERMINAL — the answer only streams AFTER every tool round completes — so the frame `m.text`
+              // first appears is the exact frame the tool/thinking phase is over, and the trace must settle
+              // (stop the running spinner, collapse to its receipt) even on a tool turn. The ONLY case the
+              // answer must NOT settle it is EARLY prose on a tool turn that has NOT run a tool yet (the old
+              // "Reasoned across N while still running" bug): a seeded tool turn (willRunTools) with no tool
+              // step yet keeps LIVE until its first step. Once any tool step exists, the answer settles it.
+              const answerBegan = !!m.text && (anyStep || !willRunTools);
+              const traceLive = !!m.streaming && !answerBegan;
+              // LIVE header: while a tool row is actively running, prefer its present-tense verb + short target
+              // ("Reading server.py…", "Grepping traceLive…") — the honest current phase; else the lane constant.
+              const runningTail = traceLive ? [...steps].reverse().find((s) => s.kind !== 'reason' && s.kind !== 'route') : null;
+              const laneLabel = isCodeTurn ? 'Analyzing the codebase…' : isDeepTurn ? 'Researching…'
+                : isWebTurn ? 'Searching the web…' : isScrape ? 'Scraping the web…' : (anyStep || hasSteps) ? 'Looking it up…' : 'Thinking…';
+              const liveLabel = livePhaseLabel(runningTail) || laneLabel;
+              const tag = (anyStep || hasSteps) ? (isCodeTurn ? 'Code analysis' : isDeepTurn ? 'Deep research'
+                : isWebTurn ? 'Web search' : isScrape ? 'Web scrape' : 'Data lookup') : '';
+              // SETTLED header = a receipt: past-tense lane label · a count (steps, or web sources), by lane.
+              // Count TOOL operations only — a `reason`/`route` narration row is thinking, not a "step", so
+              // "Explored the codebase · 13 steps" reflects the 13 real reads/greps/lists, not 20-with-prose.
+              const rawN = steps.filter((s) => s.kind !== 'reason' && s.kind !== 'route').length;
+              const srcN = steps.reduce((a, s) => a + ((s.kind === 'web_sources' && Array.isArray(s.sources)) ? s.sources.length : 0), 0);
+              const settledTitle = !traceLive ? laneReceipt({ isCodeTurn, isDeepTurn, isWebTurn, isScrape, hasSteps: (anyStep || hasSteps), n: rawN, srcN, ms: m.thinkMs }) : null;
               const settledLabel = isCodeTurn ? 'Explored the codebase' : isDeepTurn ? 'Researched'
                 : isWebTurn ? 'Searched the web' : null;
               // a trace shows when there are steps/reasoning to show OR we're mid-think with no answer yet.
@@ -2250,8 +2394,8 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
               return (
                 <div key={m.id} className="msg msg--ai">
                   {hasTrace ? (
-                    <Trace steps={steps} live={traceLive} ms={m.thinkMs} stepCount={steps.length}
-                      liveLabel={liveLabel} settledLabel={settledLabel} tag={tag} keepOpen={!!m.elicit} />
+                    <Trace steps={steps} live={traceLive} ms={m.thinkMs} startedAt={m.startedAt} stepCount={rawN}
+                      liveLabel={liveLabel} settledLabel={settledLabel} settledTitle={settledTitle} tag={tag} keepOpen={!!m.elicit} />
                   ) : null}
                   {m.text ? (
                     <div className="msg__answer">

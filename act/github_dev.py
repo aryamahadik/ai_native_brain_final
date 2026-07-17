@@ -344,7 +344,7 @@ def merge_branch(owner, repo, branch, base=None, *, title=None, method="merge"):
     if not pr:
         opened = _gh("POST", f"/repos/{owner}/{repo}/pulls", token=tok,
                      body={"title": title or f"Merge {branch}", "head": branch, "base": base,
-                           "body": "Opened from the Atmos Development panel."})
+                           "body": "Opened from the Vernais Development panel."})
         if opened["ok"]:
             pr = opened["data"]
         elif opened["status"] == 422 and "No commits between" in (opened["error"] or ""):

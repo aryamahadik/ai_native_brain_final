@@ -76,6 +76,12 @@ def _load_key():
                 return key
     except Exception as e:
         print("[secretbox] could not read key file:", e)
+    if _is_production():
+        # Production must supply ATMOS_SECRET_KEY (externally managed, off the data volume). Never
+        # mint a fresh key on disk next to the DB files — fail closed (encrypt/decrypt then raise),
+        # mirroring livechat.crypto. Only a deliberate dev/test env may generate a local key below.
+        _key_cache = b""
+        return None
     try:
         key = secrets.token_bytes(32)
         _KEY_FILE.write_text(base64.urlsafe_b64encode(key).decode())

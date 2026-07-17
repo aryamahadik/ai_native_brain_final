@@ -190,7 +190,7 @@ def use_worker():
 USER_AGENT = os.environ.get(
     "READ_WEB_USER_AGENT",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36 Atmosphor/1.0")
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36 Vernais/1.0")
 
 # ── Page reader: r.jina.ai (free) renders JS + returns clean markdown + bypasses many bot-blocks —
 # this is how to "actually read the page" like Claude/Gemini, not just the search snippet. When ON it

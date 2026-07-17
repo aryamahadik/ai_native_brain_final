@@ -17,7 +17,7 @@ export default function WorkspaceSelect({ user, workspaces = [], onEnter, onCrea
       <aside className="auth-brand auth-brand--select" aria-hidden="true">
         <div className="auth-brand__inner">
           <div className="auth-brand__logo">
-            <span className="amark" role="img" aria-label="Atmosphor" />
+            <span className="amark" role="img" aria-label="Vernais" />
           </div>
           <div>
             <div className="auth-brand__eyebrow">WELCOME BACK</div>

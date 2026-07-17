@@ -29,7 +29,7 @@ function previewText(msg) {
   return body.slice(0, 140);
 }
 
-export default function LiveChatPage({ user, workspaceName, openTarget, onConsumeOpen }) {
+export default function LiveChatPage({ user, workspaceName, openTarget, onConsumeOpen, openConversationId, onConsumeConversation, onOpenChange }) {
   const wsName = workspaceName || user?.name || 'Workspace';
   const [boot, setBoot] = useState(null);          // {me, is_admin, roster, categories, channels, rooms, presence, previews}
   const [view, setView] = useState(null);          // {kind, id, channel?, room?, title, topic}
@@ -299,6 +299,18 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     onConsumeOpen && onConsumeOpen();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openTarget, boot]);
+
+  // deep-link: open a conversation directly by id from /livechat/:conversationId (channel OR room)
+  useEffect(() => {
+    if (!boot || !openConversationId) return;
+    const c = (boot.channels || []).find((x) => x.id === openConversationId);
+    if (c) openChannel(c);
+    else { const r = (boot.rooms || []).find((x) => x.id === openConversationId); if (r) openRoom(r); }
+    onConsumeConversation && onConsumeConversation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openConversationId, boot]);
+  // Report the open conversation UP so the shell keeps /livechat/:id in the URL.
+  useEffect(() => { onOpenChange?.((view && view.id) || null); }, [view, onOpenChange]);
 
   async function loadMessages(v) {
     setMessages([]); setHasMore(false); setE2eeMap({});

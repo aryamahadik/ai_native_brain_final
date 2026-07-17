@@ -20,7 +20,7 @@ from .. import config
 from . import llm
 
 _SYSTEM = (
-    "You are the REQUEST ROUTER for Atmosphor, an AI investigator that reasons over a company's "
+    "You are the REQUEST ROUTER for Vernais, an AI investigator that reasons over a company's "
     "data from 18 SaaS tools (Jira, Linear, GitHub, GitLab, Zendesk, Intercom, Slack, Teams, "
     "Notion, Confluence, Figma, Google Drive, Stripe, Amplitude, Mixpanel, PostHog, Datadog, "
     "Sentry). Your ONE job: read the user's LATEST message IN THE CONTEXT of the conversation so "
@@ -43,7 +43,7 @@ _SYSTEM = (
     "FOLLOW-UP answerable from the conversation MEMORY (a prior investigation's findings/numbers are "
     "already in context); (c) general knowledge / coding / writing / math with no workspace angle; "
     "(d) an out-of-scope domain (payroll, HR, taxes, weather); (e) a request to PERFORM AN ACTION — "
-    "Atmosphor is READ-ONLY and cannot create/modify/delete/send/assign/close anything, so route "
+    "Vernais is READ-ONLY and cannot create/modify/delete/send/assign/close anything, so route "
     "chat to explain that and offer to look the data up instead.\n\n"
 
     "HOW TO THINK (be genuinely intelligent)\n"

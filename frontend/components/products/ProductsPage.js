@@ -163,7 +163,7 @@ function BannerPicker({ value, onChange }) {
   );
 }
 
-export default function ProductsPage({ workspaceId, workspaceName, theme, onToggleTheme, onNavigate, onOpenInitiative, can = () => true }) {
+export default function ProductsPage({ workspaceId, workspaceName, theme, onToggleTheme, onNavigate, onOpenInitiative, openId = null, onConsumeOpen, onOpenChange, onSubChange, can = () => true }) {
   const canEdit = can('products.edit');   // create/edit products + the Settings/workflow hub = ELEVATED (admin)
   const [products, setProducts] = useState(null);    // null until loaded
   const [inits, setInits] = useState(null);          // ALL live initiatives (per-product stats)
@@ -189,6 +189,19 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
       .catch(() => { if (alive) setTeam([]); });
     return () => { alive = false; };
   }, [workspaceId]);
+
+  // URL deep-link: open a product (+ optional 'settings' sub-tab) from /products/:id[/settings]. One-shot,
+  // consumed immediately; the detail resolves once products load (a stale id harmlessly shows the grid).
+  useEffect(() => {
+    if (!openId) return;
+    setSel(openId.id || openId);
+    setTab(openId.sub === 'settings' ? 'settings' : 'overview');
+    onConsumeOpen?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId]);
+  // Report the open product + sub-tab UP so the shell keeps /products/:id[/settings] in the URL.
+  useEffect(() => { onOpenChange?.(sel || null); }, [sel, onOpenChange]);
+  useEffect(() => { onSubChange?.(sel && tab === 'settings' ? 'settings' : null); }, [sel, tab, onSubChange]);
 
   // Catalog order (oldest first) drives BOTH the stable PRO-N code AND the deterministic art kind
   // (PRO-1 → funnel, PRO-2 → beam+vial, …) so the grid renders exactly like the reference.

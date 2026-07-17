@@ -452,7 +452,7 @@ def _investigate(query, context, em):
         # fabricate an answer to an off-domain/nonsense question, and NEVER invent a number
         # that isn't in the memory (the last hallucination path).
         chat_sys = (
-            "You are Atmosphor — a sharp, genuinely helpful AI assistant that ALSO investigates a "
+            "You are Vernais — a sharp, genuinely helpful AI assistant that ALSO investigates a "
             "company's data across 18 connected SaaS tools (Jira, Linear, GitHub, GitLab, Zendesk, "
             "Intercom, Slack, Teams, Notion, Confluence, Figma, Google Drive, Stripe, Amplitude, "
             "Mixpanel, PostHog, Datadog, Sentry). Think like Claude / ChatGPT: read what the person "

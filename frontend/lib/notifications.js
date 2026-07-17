@@ -13,7 +13,7 @@ const PREFS_KEY = 'atmos_notif_prefs';
 
 // what each pref toggles + which notification "class" it belongs to
 export const NOTIF_SETTINGS = [
-  { id: 'desktop', label: 'Desktop notifications', help: 'Show system notifications when Atmosphor is in the background.', kind: 'channel' },
+  { id: 'desktop', label: 'Desktop notifications', help: 'Show system notifications when Vernais is in the background.', kind: 'channel' },
   { id: 'sound', label: 'Notification sound', help: 'Play a soft chime for new alerts.', kind: 'channel' },
   { id: 'mentions', label: '@mentions & replies', help: 'When someone @mentions you or replies to you.', kind: 'event' },
   { id: 'dms', label: 'Direct & group messages', help: 'New DMs and group-chat messages.', kind: 'event' },
@@ -122,7 +122,7 @@ export function notify(opts = {}) {
   if (prefs.desktop && desktopPermission() === 'granted'
       && typeof document !== 'undefined' && document.hidden) {
     try {
-      const n = new Notification(title || 'Atmosphor', { body, tag: opts.tag, icon: '/favicon.ico' });
+      const n = new Notification(title || 'Vernais', { body, tag: opts.tag, icon: '/favicon.ico' });
       if (onClick) n.onclick = () => { try { window.focus(); } catch { /* ignore */ } onClick(); n.close(); };
     } catch { /* ignore */ }
   }

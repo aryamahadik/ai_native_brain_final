@@ -75,10 +75,13 @@ function matchesFilter(p, f) {
   return true;
 }
 
-export default function PagesPage({ onNavigate }) {
+export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, onOpenChange }) {
   const [pages, setPages] = useState(null);  // null = loading; flat array, each has parent_id
   const [err, setErr] = useState(null);
   const [active, setActive] = useState(null);
+  // URL deep-link: open a doc from /pages/:id (one-shot); report the open doc UP for /pages/:id.
+  useEffect(() => { if (openId) { setActive(openId); onConsumeOpen?.(); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [openId]);
+  useEffect(() => { onOpenChange?.(active || null); }, [active, onOpenChange]);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('all');
   const [creating, setCreating] = useState(false);

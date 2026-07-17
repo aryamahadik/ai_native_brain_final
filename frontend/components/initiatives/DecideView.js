@@ -683,7 +683,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
   );
 }
 
-export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail, onInitiativeUpdated }) {
+export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail, initialSolutionId = null, onOpenSolutionChange, onInitiativeUpdated }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [detailId, setDetailId] = useState(null);
@@ -697,6 +697,7 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
   const [openAlign, setOpenAlign] = useState({});
   const [alignFilter, setAlignFilter] = useState('all'); // 'all' | 'anchored' — one shared filter for every row
   const mounted = useRef(true);
+  const openedSolRef = useRef(null);   // deep-link: open a solution's detail once (/initiative/:id/decide/:sid)
   const detailSol = detailId ? (data?.solutions || []).find((solution) => solution.id === detailId) : null;
   // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
   // which would otherwise drop the select's setData on the re-mount).
@@ -733,6 +734,15 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
     });
     return () => onNavigateDetail?.(null);
   }, [detailSol?.id, detailSol?.human_id, onNavigateDetail]);
+
+  // URL deep-link: open a solution from /initiative/:id/decide/:sid once its solutions have loaded
+  // (guarded so it doesn't re-open a solution the user has since closed).
+  useEffect(() => {
+    if (!initialSolutionId || openedSolRef.current === initialSolutionId) return;
+    if ((data?.solutions || []).some((s) => s.id === initialSolutionId)) { setDetailId(initialSolutionId); openedSolRef.current = initialSolutionId; }
+  }, [initialSolutionId, data]);
+  // Report the open solution UP so the shell keeps /initiative/:id/decide/:sid in the URL.
+  useEffect(() => { onOpenSolutionChange?.(detailId || null); }, [detailId, onOpenSolutionChange]);
 
   // push ONE attached signal/cluster into the Act phase as its own task (the per-attachment "Add to Act" button)
   const addSignalToAct = async (sol, a) => {

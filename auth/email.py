@@ -133,11 +133,11 @@ def send_password_reset(to_addr, token):
     # window.location.hash. (Same rationale for invite + email-change links below.)
     link = f"{APP_URL}/#reset_token={token}"
     body = (
-        "You (or someone) requested a password reset for your Atmos account.\n\n"
+        "You (or someone) requested a password reset for your Vernais account.\n\n"
         f"Reset your password: {link}\n\n"
         "This link expires in 1 hour and can be used once. If you didn't request this, ignore it."
     )
-    return send_email(to_addr, "Reset your Atmos password", body)
+    return send_email(to_addr, "Reset your Vernais password", body)
 
 
 def send_invitation(to_addr, token, workspace_name, inviter=None, seat_type=None):
@@ -145,29 +145,29 @@ def send_invitation(to_addr, token, workspace_name, inviter=None, seat_type=None
     seat = "a chat seat (full AI access)" if seat_type == "chat" else (
         "a power seat (data access, no AI chat)" if seat_type == "power" else "a seat")
     body = (
-        f"{inviter or 'A teammate'} invited you to the “{workspace_name}” workspace on Atmos with {seat}.\n\n"
+        f"{inviter or 'A teammate'} invited you to the “{workspace_name}” workspace on Vernais with {seat}.\n\n"
         f"Accept the invitation: {link}\n\n"
         "This link expires in 7 days. If you didn't expect this, you can ignore it."
     )
-    return send_email(to_addr, f"You're invited to {workspace_name} on Atmos", body)
+    return send_email(to_addr, f"You're invited to {workspace_name} on Vernais", body)
 
 
 def send_email_change(to_addr, token):
     link = f"{APP_URL}/#email_change_token={token}"   # SEC-026: token in fragment, not query string
     body = (
-        "Confirm your new email address for your Atmos account.\n\n"
+        "Confirm your new email address for your Vernais account.\n\n"
         f"Confirm: {link}\n\n"
         "This link expires in 1 hour. If you didn't request this, ignore it."
     )
-    return send_email(to_addr, "Confirm your new Atmos email", body)
+    return send_email(to_addr, "Confirm your new Vernais email", body)
 
 
 def send_email_verification(to_addr, token):
     """Verify control of the mailbox before its first plan may establish a company account."""
     link = f"{APP_URL}/#verify_email_token={token}"
     body = (
-        "Verify your work email before purchasing the first Atmos plan for your company domain.\n\n"
+        "Verify your work email before purchasing the first Vernais plan for your company domain.\n\n"
         f"Verify email: {link}\n\n"
         "This link expires in 1 hour and can be used once. If you did not create this account, ignore it."
     )
-    return send_email(to_addr, "Verify your Atmos work email", body)
+    return send_email(to_addr, "Verify your Vernais work email", body)

@@ -124,7 +124,7 @@ export default function Shell({ admin, meta, onReload }) {
       <nav className="side">
         <div className="side-brand">
           <div className="mark" />
-          <div className="wm">Atmos<small>Control center</small></div>
+          <div className="wm">Vernais<small>Control center</small></div>
         </div>
         <div className="side-scroll">
           {visibleNav.map((g) => (
@@ -154,7 +154,7 @@ export default function Shell({ admin, meta, onReload }) {
       <div className="main">
         <header className="topbar">
           <div className="crumbs">
-            <span className="eyebrow">Atmos</span>
+            <span className="eyebrow">Vernais</span>
             <span className="sep">/</span>
             <span className="cur">{TITLES[section]}</span>
           </div>

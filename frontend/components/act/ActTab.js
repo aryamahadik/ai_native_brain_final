@@ -29,7 +29,7 @@ const ACT_METRIC_LABEL = {
 const isTop = (t) => !t.parent_id;
 const isBug = (t) => t.kind === 'subbug';
 
-export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null, canEdit = true }) {
+export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null, onOpenTaskChange, canEdit = true }) {
   const iid = data.id;
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
@@ -38,6 +38,8 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const [q, setQ] = useState('');
   const [localF, setLocalF] = useState({ type: '', pri: '', metric: '' });
   const [open, setOpen] = useState(null);
+  // Report the open task UP so the shell keeps /initiative/:id/act/:taskId in the URL (inbound = selectedTaskId).
+  useEffect(() => { onOpenTaskChange?.(open); }, [open, onOpenTaskChange]);
   const [create, setCreate] = useState(null);    // null | 'task' | 'bug' — the CreateTaskModal
   const openMenu = useMenu();                    // the head filter dropdowns (portaled, zoom-correct)
   const mounted = useRef(true);

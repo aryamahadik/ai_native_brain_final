@@ -1,4 +1,4 @@
-// Thin API client for the Atmos admin backend. Local Vite development proxies /api to FastAPI, so
+// Thin API client for the Vernais admin backend. Local Vite development proxies /api to FastAPI, so
 // the portal is one simple same-origin app at localhost:5173. Set VITE_ADMIN_API only when a
 // deployed portal must intentionally call a separate HTTPS API origin.
 

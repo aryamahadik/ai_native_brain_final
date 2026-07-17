@@ -16,7 +16,7 @@ from datetime import datetime
 
 from . import store, availability
 
-MIRROR_COLOR = "#ff6300"            # Atmosphor accent — task blocks read as one colour on a calendar
+MIRROR_COLOR = "#ff6300"            # Vernais accent — task blocks read as one colour on a calendar
 
 
 # ── datetime helpers (calevents uses ISO 'YYYY-MM-DDTHH:MM:SS' or date-only 'YYYY-MM-DD') ───────────

@@ -380,12 +380,12 @@
 /* header hover feedback (it's a button; give it a state) */
 .trace__head:hover .trace__title{ color:var(--text-strong); }
 .trace__head:hover .trace__chev{ color:var(--text-2); }
-.trace__body{ padding:2px 0 0 0; }
+.trace__body{ padding:2px 14px 0 0; }   /* right gap so step DETAIL boxes (code/matches) aren't flush to the edge */
 /* Keep the timeline a BOUNDED box, not an ever-growing wall down the page ("goes on and on"): while LIVE
    it's a short auto-scrolling window (the JS pins it to the newest step, Claude-Code style); expanded-after-
    done it scrolls within a taller cap. Collapsed (default when settled) it shows nothing until toggled. */
 /* smooth collapse/expand via grid-rows 0fr↔1fr (no measured height; works with unknown content) */
-.trace__bodywrap{ display:grid; grid-template-rows:0fr; transition:grid-template-rows 220ms cubic-bezier(.4,0,.2,1); }
+.trace__bodywrap{ display:grid; grid-template-rows:0fr; transition:grid-template-rows 220ms cubic-bezier(.4,0,.2,1); overflow:hidden; }
 .trace__bodywrap[data-open='true']{ grid-template-rows:1fr; }
 .trace__bodywrap > .trace__body{ min-height:0; }
 .trace--live .trace__body{ max-height:264px; overflow-y:auto; }
@@ -405,6 +405,16 @@
 .tstep__tool{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.1em; color:var(--text-3); }
 .tstep__ms{ font-family:var(--mono); font-size:9px; color:var(--text-3); margin-left:auto; }
 .tstep__detail{ font-size:var(--t-xs); color:var(--text-2); margin-top:2px; line-height:1.5; }
+/* ── per-step expandable detail (Claude-Code style): the compact row is a click-to-toggle button that
+   reveals its full output in an inner dropdown, closed by default ── */
+.tstep__top--x{ width:100%; background:none; border:0; padding:1px 0; margin:-1px 0; font:inherit; text-align:left; cursor:pointer; border-radius:var(--r-sm); }
+.tstep__top--x:hover .tstep__name{ color:var(--text-strong); }
+.tstep__top--x:hover .tstep__chev{ color:var(--text-2); }
+.tstep__chev{ margin-left:6px; color:var(--text-3); flex:none; transition:transform var(--d1); align-self:center; }
+.tstep__xwrap{ display:grid; grid-template-rows:0fr; transition:grid-template-rows 200ms cubic-bezier(.4,0,.2,1); }
+.tstep__xwrap[data-open='true']{ grid-template-rows:1fr; }
+.tstep__xbody{ min-height:0; overflow:hidden; }
+.tstep__xbody > .ro{ margin-top:7px; }
 /* reasoning rows: cap each SETTLED chain-of-thought segment to a few lines so a verbose model can't stack
    walls of near-duplicate CoT (the currently-RUNNING row is left un-clamped so live thinking flows). */
 .tstep--reason:not(.tstep--run) .tstep__detail{ display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
@@ -493,9 +503,11 @@
 .tconfirm{ display:inline-flex; align-items:center; gap:4px; font-family:var(--mono); font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--warn); background:var(--warn-weak); border:1px solid var(--warn-weak); border-radius:var(--r-pill); padding:1px 8px; }
 .tconfirm svg{ width:11px; height:11px; }
 
-/* code target chip (file:line, language-coloured dot) */
-.tcode{ font-family:var(--mono); font-size:11px; color:var(--text); background:var(--code-bg); border:1px solid var(--hairline); border-radius:var(--r-xs,6px); padding:0 6px; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+/* code target chip (file:line, language-coloured dot) — caps its width so a long grep pattern truncates
+   with an ellipsis instead of shoving the row's badge off the right edge (full value in the title tooltip) */
+.tcode{ font-family:var(--mono); font-size:11px; color:var(--text); background:var(--code-bg); border:1px solid var(--hairline); border-radius:var(--r-xs,6px); padding:0 6px; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; max-width:38ch; min-width:0; vertical-align:bottom; }
 .tcode__dot{ width:7px; height:7px; border-radius:2px; flex:none; }
+.tcode__t{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 
 /* web / scrape source favicon row */
 .tsrcs{ display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }

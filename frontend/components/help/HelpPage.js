@@ -436,8 +436,11 @@ function CmdPalette({ index, onGo, onClose }) {
 }
 
 /* ── view ───────────────────────────────────────────────────────────────── */
-export default function HelpPage({ onNavigate }) {
+export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onOpenChange }) {
   const [sel, setSel] = useState('__home');
+  // URL deep-link: open a doc topic from /help/:topic (one-shot); report the open topic UP.
+  useEffect(() => { if (openId) { if (DOCS[openId]) setSel(openId); onConsumeOpen?.(); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [openId]);
+  useEffect(() => { onOpenChange?.(sel && sel !== '__home' ? sel : null); }, [sel, onOpenChange]);
   const [tocCur, setTocCur] = useState(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);

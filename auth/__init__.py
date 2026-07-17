@@ -1,4 +1,4 @@
-"""End-to-end user auth + per-workspace data isolation for Atmos V2.
+"""End-to-end user auth + per-workspace data isolation for Vernais V2.
 
 This package is ADDITIVE — it owns a dedicated global database `atmos_auth`
 (users · sessions · reset/email-change tokens · workspaces · memberships) and a

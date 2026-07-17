@@ -109,7 +109,7 @@ function pmSourcesToSlugs(names, slugByName) {
   return Array.from(new Set((names || []).map((name) => slugByName?.[name]).filter(Boolean)));
 }
 
-export default function DataPage({ openFilters = null, onConsumeOpen, can = () => true } = {}) {
+export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId = null, onConsumeNode, onOpenChange, can = () => true } = {}) {
   const canAddNode = can('data.add_node');   // create/export KG nodes = ELEVATED (admin); everyone can browse
   const [facets, setFacets] = useState(null);
   const [sectionTab, setSectionTab] = useState('nodes');
@@ -135,6 +135,9 @@ export default function DataPage({ openFilters = null, onConsumeOpen, can = () =
   const [scrapedLoading, setScrapedLoading] = useState(false);
 
   const [selected, setSelected] = useState(null);
+  // URL deep-link: open a node drawer from /data/:nodeId (one-shot); report the open node UP.
+  useEffect(() => { if (openNodeId) { setSelected(openNodeId); onConsumeNode?.(); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [openNodeId]);
+  useEffect(() => { onOpenChange?.(selected || null); }, [selected, onOpenChange]);
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [scrapedSel, setScrapedSel] = useState(null);

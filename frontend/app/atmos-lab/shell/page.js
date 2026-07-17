@@ -22,7 +22,7 @@ export default function ShellDemo() {
         route="initiatives"
         sidebar={
           <Sidebar
-            brand={<Brand name="Atmos" />}
+            brand={<Brand name="Vernais" />}
             account={<Account name="Grace Hopper" status="Active now" />}
           >
             {NAV.map((g) => (

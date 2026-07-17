@@ -132,7 +132,7 @@ function tagOwners(mineOcc, allOcc, people, me, members) {
   return out;
 }
 
-export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
+export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange } = {}) {
   const [view, setView] = useState('day');
   const [cursor, setCursor] = useState(() => new Date());
   const [events, setEvents] = useState([]);
@@ -145,6 +145,8 @@ export default function CalendarPage({ openEventId, onConsumeOpen } = {}) {
   const [schedEnd, setSchedEnd] = useState(null);
   const [dayPop, setDayPop] = useState(null);               // month "+N more" day popover {date, items}
   const [popover, setPopover] = useState(null);             // the Google-style event CARD (click an event)
+  // Report the open event UP so the shell keeps /calendar/:id in the URL (inbound is the openEventId prop).
+  useEffect(() => { onOpenChange?.(popover?.id || null); }, [popover, onOpenChange]);
   const [proposalReview, setProposalReview] = useState(null); // {eid,list,idx} — organizer reviewing proposed times on the grid
   const [proposeReview, setProposeReview] = useState(null);   // {eid,start,end} — an ATTENDEE composing a proposal on the grid
   const [pendingOpenId, setPendingOpenId] = useState(null); // event to open after an Inbox "View" redirect

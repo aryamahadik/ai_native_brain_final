@@ -13,7 +13,7 @@ export default function LiveChatPreview() {
   return (
     <AtmosProvider>
       <div >
-        <LiveChatPage user={{ name: 'Preview User' }} workspaceName="Atmos Preview" />
+        <LiveChatPage user={{ name: 'Preview User' }} workspaceName="Vernais Preview" />
       </div>
     </AtmosProvider>
   );

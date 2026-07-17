@@ -88,44 +88,89 @@
 .nxl-empty__t{ font-size:var(--t-sm); font-weight:550; color:var(--text-strong); }
 .nxl-empty__s{ font-size:var(--t-xs); color:var(--text-3); }
 
-/* ── reading pane ───────────────────────────────────────────────────────── */
-.nread-wrap .nread-col{ max-width:640px; }
+/* ── reading pane — ONE elevated "letter" card on a calm backdrop ─────────────
+   The whole notification is a single card (header · body · footer) that lifts off
+   a recessed backdrop; the card is the ONLY elevated surface, heroes become
+   recessed insets, and the wallpaper (if on) is a soft ambient edge behind it. */
+/* margin:auto in the flex wrap centers the card on BOTH axes AND is scroll-safe — when a
+   tall card exceeds the pane, the auto margins collapse to 0 so the top is never clipped. */
+.nread-wrap .nread-col{ width:100%; max-width:700px; margin:auto; }
 
-.nxr{ display:flex; flex-direction:column; }
-.nxr__bar{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding-bottom:12px; border-bottom:1px solid var(--hairline); margin-bottom:18px; }
+/* THE CARD */
+.nxr{
+  width:100%;
+  background:var(--bg-elev);
+  border:1px solid var(--border);
+  border-radius:18px;
+  box-shadow:var(--shadow-sm);
+  overflow:hidden;
+}
+.nread-wrap--wall .nxr{ box-shadow:var(--shadow-pop); }   /* lift off the ambient art */
+
+/* the three bands, divided only by full-bleed hairlines */
+.nxr__header{ padding:16px 24px 15px; border-bottom:1px solid var(--hairline); }
+.nxr__body{ padding:18px 24px 20px; }
+.nxr__footer{ padding:14px 24px 16px; border-top:1px solid var(--hairline);
+  background:color-mix(in srgb, var(--text) 2.5%, var(--bg-elev)); }
+
+/* HEADER band */
+.nxr__crumbrow{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .nxr__crumb{ display:inline-flex; align-items:center; gap:8px; min-width:0; }
-.nxr__crumb-medal{ width:24px; height:24px; border-radius:7px; flex:none; }
-.nxr__crumb-label{ font-size:var(--t-sm); font-weight:600; color:var(--text-strong); flex:none; }
-.nxr__crumb-sep{ color:var(--text-3); flex:none; }
-.nxr__crumb-when{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); white-space:nowrap; }
+.nxr__crumb-medal{ width:24px; height:24px; border-radius:7px; flex:none; }   /* the ONE color spot */
+.nxr__crumb-label{ font-size:13px; font-weight:600; color:var(--text-2); flex:none; }
 .nxr__tools{ display:inline-flex; align-items:center; gap:2px; flex:none; }
-.nxr__tool-danger:hover{ color:var(--danger); background:var(--danger-weak); }
-
-.nxr__head{ margin-bottom:16px; }
-.nxr__title{ font-size:22px; font-weight:600; letter-spacing:-.025em; line-height:1.25; color:var(--text-strong); margin:0 0 9px; }
-.nxr__meta{ display:flex; align-items:center; gap:8px; min-width:0; }
-.nxr__actor{ font-size:var(--t-sm); font-weight:550; color:var(--text); flex:none; }
+.nxr__tools .btn{ color:var(--text-3); }
+.nxr__tools .btn:hover{ color:var(--text); }
+.nxr__tool-danger:hover{ color:var(--danger) !important; background:var(--danger-weak); }
+.nxr__title{ font-size:21px; font-weight:600; letter-spacing:-.02em; line-height:1.25; color:var(--text-strong); margin:10px 0 0; }
+.nxr__meta{ display:flex; align-items:center; gap:8px; min-width:0; margin-top:9px; }
+.nxr__actor{ font-size:14px; font-weight:600; color:var(--text); flex:none; }
 .nxr__sep{ color:var(--text-3); flex:none; }
-.nxr__srcline{ font-size:var(--t-xs); color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.nxr__srcline{ font-size:14px; color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1; }
+.nxr__when{ margin-left:auto; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); flex:none; white-space:nowrap; }
 
-/* hero cards get real definition (border + elev ground + soft shadow) */
-.nxr .nhero{ margin-bottom:14px; border:1px solid var(--border); background:var(--bg-elev); border-radius:var(--r-xl); box-shadow:var(--shadow-sm); }
-.nxr .nquote__body{ background:var(--bg); }
-.nxr .nhero--risk{ background:color-mix(in srgb, var(--danger) 6%, var(--bg-elev)); border-color:color-mix(in srgb, var(--danger) 26%, transparent); }
-.nxr .nrouted{ margin-bottom:14px; border:1px dashed var(--accent-line); background:color-mix(in srgb, var(--accent-weak) 45%, var(--bg)); border-radius:var(--r-xl); }
-
-/* meeting-status hero (Join/Transcript/Recording live inside ONE defined card) */
+/* BODY — heroes become RECESSED insets (ink-washed, hairline, no shadow): the card
+   stays the only lifted surface, so no card-in-card. */
+.nxr__body .nhero{ margin:0; padding:14px 16px; border:1px solid var(--hairline);
+  background:color-mix(in srgb, var(--text) 4%, var(--bg-elev)); border-radius:var(--r); box-shadow:none; }
+.nxr__body .nhero--risk{ background:color-mix(in srgb, var(--danger) 7%, var(--bg-elev)); border-color:color-mix(in srgb, var(--danger) 24%, transparent); }
 .nxr .nmeet .pill-flag{ font-weight:600; }
 .nxr .nmeet .pill-flag .dot{ width:6px; height:6px; }
 
-.nxr__tags{ margin-bottom:14px; }
-.nxr__cta{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding-top:2px; }
-.nxr__hint{ font-size:var(--t-2xs); color:var(--text-3); margin-top:16px; padding-top:12px; border-top:1px solid var(--hairline); }
+/* mention quote — a flush accent blockquote, not a card */
+.nxr__quote{ }
+.nxr__quote-head{ display:flex; align-items:center; gap:8px; margin-bottom:9px; }
+.nxr__quote-name{ font-size:14px; font-weight:600; color:var(--text); }
+.nxr__quote-meta{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); }
+.nxr__quote-body{ border-left:3px solid var(--accent-line); padding:2px 0 2px 14px; margin:0;
+  color:var(--text-2); font-size:14px; line-height:1.55; }
 
-.nxr-empty{ display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; text-align:center; min-height:52vh; }
+/* routed-to-initiative — a quiet hairline row, not a dashed box */
+.nxr__routed{ display:flex; align-items:center; justify-content:space-between; gap:10px;
+  margin-top:16px; padding-top:14px; border-top:1px solid var(--hairline); }
+.nxr__routed-main{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+.nxr__routed-k{ display:inline-flex; align-items:center; gap:5px; font-size:10px; font-weight:600;
+  letter-spacing:.08em; text-transform:uppercase; color:var(--text-3); }
+.nxr__routed-k svg{ color:var(--text-3); }
+.nxr__routed-v{ font-size:14px; font-weight:550; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.nxr__tags{ display:flex; flex-wrap:wrap; gap:6px; margin-top:14px; }
+.nxr__tags .chip--mono{ font-size:9.5px; }
+
+/* FOOTER — the reply composer + the single-primary action row */
+.nxr__reply{ display:flex; flex-direction:column; gap:8px; margin-bottom:12px; }
+.nxr__reply:last-child{ margin-bottom:0; }
+.nxr__reply .field, .nxr__reply textarea{ background:var(--field, var(--bg)); }
+.nxr__cta{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+
+/* the swipe hint lives BELOW the card so the card content stays pure */
+.nxr__hint{ font-size:var(--t-2xs); color:var(--text-3); text-align:center; margin-top:12px; }
+
+/* empty state — a composed card, not floating text */
+.nxr--empty{ display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; text-align:center; padding:56px 24px; }
 .nxr-empty__ring{ width:52px; height:52px; border-radius:16px; display:grid; place-items:center; background:var(--fill); border:1px solid var(--hairline); color:var(--text-3); margin-bottom:3px; }
-.nxr-empty h3{ font-size:16px; font-weight:600; color:var(--text-strong); margin:0; }
-.nxr-empty p{ font-size:var(--t-sm); color:var(--text-2); max-width:360px; margin:0; line-height:1.5; }
+.nxr--empty h3{ font-size:16px; font-weight:600; color:var(--text-strong); margin:0; }
+.nxr--empty p{ font-size:var(--t-sm); color:var(--text-2); max-width:360px; margin:0; line-height:1.5; }
 
 /* mention reply composer (kept from the previous design) */
 .inbox-reply{ margin-bottom:16px; }
@@ -135,12 +180,21 @@
    (lib/inboxBackgrounds.js). Transparent art tints the canvas → readable + theme-
    adaptive. A small pinned control opens a popover grid (+ None). Per device.
    ========================================================================== */
-.inbox-split .nread-wrap{ position:relative; }
+/* The backdrop scroll frame: a calm recessed tone so the card lifts off it, and the
+   card is centered near the top (never a small column adrift in a big field). */
+.inbox-split .nread-wrap{ position:relative; overflow-y:auto;
+  display:flex;
+  padding:28px 24px 44px;
+  background:color-mix(in srgb, var(--accent) 2%, var(--canvas)); }
 .inbox-split .nread-bg{ position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none; }
-.inbox-split .nread-bg__art{ position:absolute; inset:0; width:100%; height:100%; display:block; }
-/* a gentle veil keeps notification text crisp over the art */
-.inbox-split .nread-bg::after{ content:""; position:absolute; inset:0; background:color-mix(in srgb, var(--ground, var(--bg)) 24%, transparent); }
+/* the art is demoted to a soft-focus ambient edge behind the opaque card */
+.inbox-split .nread-bg__art{ position:absolute; inset:0; width:100%; height:100%; display:block; filter:blur(12px) saturate(.85); opacity:.42; transform:scale(1.05); }
+/* a strong veil mutes the art so only a faint atmosphere shows around the card */
+.inbox-split .nread-bg::after{ content:""; position:absolute; inset:0; background:color-mix(in srgb, var(--canvas) 82%, transparent); }
 .inbox-split .nread-wrap--wall .nread-col{ position:relative; z-index:1; }
+@media (max-width:900px){ .inbox-split .nread-wrap{ padding:20px 16px 32px; }
+  .nxr__header{ padding:14px 18px 13px; } .nxr__body{ padding:16px 18px 18px; } .nxr__footer{ padding:13px 18px 15px; } }
+html[data-theme='light'] .inbox-split .nread-bg::after{ background:color-mix(in srgb, var(--canvas) 88%, transparent); }
 
 /* the pinned control */
 .ibx-wall{ position:absolute; top:12px; right:16px; z-index:3; }

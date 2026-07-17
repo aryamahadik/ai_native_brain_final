@@ -564,7 +564,7 @@ function Select({ value, onChange, options, label }) {
   );
 }
 
-export default function InitiativesPage({ workspaceId, onNavigate, deepLink = null, onDeepLinkConsumed, can = () => true }) {
+export default function InitiativesPage({ workspaceId, onNavigate, deepLink = null, onDeepLinkConsumed, onOpenChange, onSubChange, can = () => true }) {
   const [items, setItems] = useState(null); // null = loading
   const [counts, setCounts] = useState({ total: 0, stale: 0, archived: 0 });
   const [products, setProducts] = useState([]);
@@ -575,6 +575,8 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   const [openId, setOpenId] = useState(null); // an open initiative DETAIL (master→detail)
   const [openTab, setOpenTab] = useState(null); // optional tab when opened via deep link (e.g. Launches → Measure)
   const [openTaskId, setOpenTaskId] = useState(null); // optional Act task to open (My tasks → Act ticket)
+  const [openSolutionId, setOpenSolutionId] = useState(null); // optional Decide solution (/initiative/:id/decide/:sid)
+  const [openHypId, setOpenHypId] = useState(null); // optional Validate hypothesis (/initiative/:id/validate/:hid)
 
   // filters
   const [fType, setFType] = useState("all");
@@ -648,12 +650,18 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       setOpenId(deepLink.id);
       setOpenTab(deepLink.tab || null);
       setOpenTaskId(deepLink.taskId || null);
+      setOpenSolutionId(deepLink.solutionId || null);
+      setOpenHypId(deepLink.hypId || null);
       onDeepLinkConsumed?.();
     } else if (deepLink?.create) {
       setModal('choice');
       onDeepLinkConsumed?.();
     }
-  }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, deepLink?.create, onDeepLinkConsumed]);
+  }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, deepLink?.solutionId, deepLink?.hypId, deepLink?.create, onDeepLinkConsumed]);
+
+  // Report the open initiative detail up to the shell so it can keep the URL (/initiative/:id) in
+  // sync. onOpenChange is passed as a stable setter, so this fires only when openId actually changes.
+  useEffect(() => { onOpenChange?.(openId); }, [openId, onOpenChange]);
 
   // workspace members → who an initiative can be assigned to (best-effort; empty = self-only)
   useEffect(() => {
@@ -886,10 +894,15 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
         id={openId}
         initialTab={openTab}
         initialTaskId={openTaskId}
+        initialSolutionId={openSolutionId}
+        initialHypId={openHypId}
+        onSubPathChange={onSubChange}
         onBack={() => {
           setOpenId(null);
           setOpenTab(null);
           setOpenTaskId(null);
+          setOpenSolutionId(null);
+          setOpenHypId(null);
           load();
         }}
         onNavigate={onNavigate}
@@ -1950,7 +1963,7 @@ function NewInitiativeChoice({ onClose, onManual, onAi }) {
           <span className="iv-choice__ic"><Ic k="ai" size={18} /></span>
           <span className="iv-choice__body">
             <span className="iv-choice__t">With AI</span>
-            <span className="iv-choice__d">Atmos frames the problem with you in Chat</span>
+            <span className="iv-choice__d">Vernais frames the problem with you in Chat</span>
           </span>
           <span className="iv-choice__go"><Ic k="arrowR" size={15} /></span>
         </button>
@@ -2109,7 +2122,7 @@ const DETAIL_TABS = [
   "Activity",
 ];
 
-function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null, can = () => true, onInitiativeUpdated }) {
+function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null, initialSolutionId = null, initialHypId = null, onSubPathChange, can = () => true, onInitiativeUpdated }) {
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState(initialTab || "Overview"); // default to the Overview workspace pane (app2)
@@ -2117,6 +2130,9 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   // Child views (hypothesis, solution and file readers) publish their leaf
   // route here. The fixed shell breadcrumb remains the one navigation system.
   const [nestedNav, setNestedNav] = useState(null);
+  // The open leaf-entity id (task / solution / hypothesis) within the CURRENT tab, fed up from the
+  // panes, so the shell can keep /initiative/:id/:tab/:entityId in the URL.
+  const [openEntityId, setOpenEntityId] = useState(null);
   // Can the CURRENT user edit this initiative's workflow (generate/mark/decide/act/measure buttons)?
   // Owner/reporter of THIS initiative (data.is_owner) OR an elevated editor (initiative.edit_any).
   // Members without it should not SEE those mutating buttons (they 403 on click).
@@ -2144,8 +2160,16 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   const onTabChange = useCallback((nextTab) => {
     setNestedNav(null);
     setOpenCluster(null);
+    setOpenEntityId(null);   // leaving a tab drops its open entity → the URL entity segment clears
     setTab(nextTab);
   }, []);
+
+  // Report the current sub-path (tab + optional open entity) UP so the shell keeps
+  // /initiative/:id/:tab[/:entityId] in the URL. Tabs are lowercased for the URL.
+  useEffect(() => {
+    if (!onSubPathChange) return;
+    onSubPathChange(tab ? tab.toLowerCase() + (openEntityId ? `/${openEntityId}` : '') : null);
+  }, [tab, openEntityId, onSubPathChange]);
 
   const publishInitiative = useCallback((next) => {
     if (!next) return;
@@ -2253,7 +2277,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                 {tab === "Identify" && (
                   <IdentifyTab data={data} onOpenCluster={setOpenCluster} canEdit={canEdit} />
                 )}
-                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} onInitiativeUpdated={publishInitiative} />}
+                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} initialHypId={initialHypId} onOpenHypChange={setOpenEntityId} onInitiativeUpdated={publishInitiative} />}
                 {tab === "Decide" && (
                   <DecideView
                     iid={id}
@@ -2261,6 +2285,8 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                     onGoToAct={() => onTabChange("Act")}
                     canEdit={canEdit}
                     onNavigateDetail={setNestedNav}
+                    initialSolutionId={initialSolutionId}
+                    onOpenSolutionChange={setOpenEntityId}
                     onInitiativeUpdated={publishInitiative}
                   />
                 )}
@@ -2269,6 +2295,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                     data={data}
                     members={members}
                     selectedTaskId={initialTaskId}
+                    onOpenTaskChange={setOpenEntityId}
                     onInitiativeUpdated={publishInitiative}
                     canEdit={canEdit}
                   />
@@ -2652,7 +2679,7 @@ function IdentifyTab({ data, onOpenCluster }) {
         {phase === "pre" ? (
           <>
             <p className="iv-idblock-sub">
-              Signals Atmos clustered <b>before this initiative was created</b>{" "}
+              Signals Vernais clustered <b>before this initiative was created</b>{" "}
               — the evidence that surfaced the problem.
             </p>
             {clusters.length === 0 ? (
@@ -4513,9 +4540,9 @@ function ValidateNodePanel({ node, graph, onClear }) {
   );
 }
 
-function ValidateTab({ data, canEdit = true, onNavigateDetail, onInitiativeUpdated }) {
+function ValidateTab({ data, canEdit = true, onNavigateDetail, initialHypId = null, onOpenHypChange, onInitiativeUpdated }) {
   // The Validate tab is now a pure Hypotheses view — correlations are embedded
   // within each hypothesis detail. The old 3-subtab layout (Graph / Correlations /
   // Hypotheses) is replaced by a flat list → detail navigation.
-  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} onNavigateDetail={onNavigateDetail} onInitiativeUpdated={onInitiativeUpdated} />;
+  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} onNavigateDetail={onNavigateDetail} initialHypId={initialHypId} onOpenHypChange={onOpenHypChange} onInitiativeUpdated={onInitiativeUpdated} />;
 }

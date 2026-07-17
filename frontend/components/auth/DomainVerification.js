@@ -34,7 +34,7 @@ export default function DomainVerification({ user, onVerified, onLogout }) {
     <div className="auth-wrap">
       <aside className="auth-brand auth-brand--onboard" aria-hidden="true">
         <div className="auth-brand__inner">
-          <div className="auth-brand__logo"><span className="amark" role="img" aria-label="Atmosphor" /></div>
+          <div className="auth-brand__logo"><span className="amark" role="img" aria-label="Vernais" /></div>
           <div><div className="auth-brand__eyebrow">COMPANY SETUP</div><h2 className="auth-brand__title">One company plan.<br /><em>One accountable owner.</em></h2></div>
           <div className="auth-brand__foot"><span>Invite-only membership</span><span className="dot" /><span>Company-level billing</span></div>
         </div>

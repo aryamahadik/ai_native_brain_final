@@ -1,5 +1,5 @@
 """
-Atmosphor backend — FastAPI SSE investigation server + ArcadeDB thread persistence.
+Vernais backend — FastAPI SSE investigation server + ArcadeDB thread persistence.
 
 Routes:
   • POST /api/investigate (SSE) — the deep-investigation route. Spawns the read-path
@@ -82,6 +82,7 @@ ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
 # The knowledge graph (§2–§3 build) lives in a separate DB so the chat DB stays clean.
 ARCADE_KG_DB = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")
 from security.db_creds import get_arcade_auth  # dev-identical (root/playwithdata when env unset); prod fails closed
+from security.subproc_env import brain_env, untrusted_env  # least-privilege env for spawned subprocesses
 ARCADE_AUTH = get_arcade_auth()
 
 # ── AI Brain pipeline runner (separate process: needs torch / EmbeddingGemma) ──
@@ -593,7 +594,7 @@ def heal_chat_threads():
     return healed
 
 
-app = FastAPI(title="Atmosphor backend")
+app = FastAPI(title="Vernais backend")
 
 
 @app.on_event("startup")
@@ -2131,7 +2132,7 @@ def _enrich_inbox_items(items):
         actor = person(stored) if stored else (mc.get("organizer") if mc else None)
         if not _ok(actor):
             # legacy recovery: pull the actor's name from the notification text → match a workspace member's
-            # avatar (so an old "jay invited you" whose meeting was deleted still shows jay, not the Atmos mark)
+            # avatar (so an old "jay invited you" whose meeting was deleted still shows jay, not the Vernais mark)
             nm = _name_from_text(it.get("title")) or (_name_from_text(it.get("body")) if it.get("kind") == "meeting_live" else "")
             if nm:
                 actor = resolve_by_name(nm) or {"id": "", "name": nm, "email": "", "avatar": ""}
@@ -2723,7 +2724,7 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                 }
                 routed_n = sum(1 for a in action_items if a.get("routed"))
                 n_act = len(action_items)
-                body = (f"Atmos captured this meeting and routed {routed_n} of {n_act} "
+                body = (f"Vernais captured this meeting and routed {routed_n} of {n_act} "
                         f"action items into the active initiative." if iid and n_act
                         else "Recording and transcript are ready.")
                 wid = None
@@ -4444,7 +4445,7 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
                 input=json.dumps({"metrics": [{"id": b["id"], "metric": b["metric"], "window": b["window"]}
                                               for b in batch]}),
                 capture_output=True, text=True, timeout=240,
-                env={**os.environ, "BRAIN_DB": kgdb, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"})
+                env=brain_env({"BRAIN_DB": kgdb, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"}))
         except Exception as e:
             print("measure_reading spawn failed:", e)
             return {"ok": False, "error": "recompute failed to start", "ref": _log_exc(e, "measure_recompute")}
@@ -9714,7 +9715,7 @@ FIREWORKS_DEEPSEEK_MODEL = os.environ.get("FIREWORKS_DEEPSEEK_MODEL", "accounts/
 FIREWORKS_CACHE_KEY = os.environ.get("FIREWORKS_CACHE_KEY", "atmos-chat")
 CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0.6"))
 CHAT_SYSTEM_PROMPT = (
-    "You are Atmosphor, a helpful AI assistant having a natural conversation. Answer clearly and "
+    "You are Vernais, a helpful AI assistant having a natural conversation. Answer clearly and "
     "concisely, like a knowledgeable teammate.\n"
     "WHAT DATA YOU MAY USE: any numbers/facts ALREADY PROVIDED — in a GROUNDED CONTEXT / PRIOR "
     "INVESTIGATION block below, OR earlier in THIS conversation (a previous answer that showed event "
@@ -9889,6 +9890,38 @@ CODE_AGENT_FORCE = os.environ.get("CODE_AGENT_FORCE", "0") == "1"              #
 # for code turns so the agent can chain Semantic→Grep→Read→Trace across several files without hitting the
 # forced-synthesis fallback mid-investigation. Knob; 0 = use the agentloop default.
 CODE_AGENT_MAX_TURNS = int(os.environ.get("CODE_AGENT_MAX_TURNS", "22"))
+# DYNAMIC budget: a BROAD/EXHAUSTIVE code task (a security audit, "review the whole codebase", "find ALL
+# X", "check every file") legitimately needs many more tool rounds than a narrow "where is X" lookup — a
+# fixed 22-turn budget makes it synthesize prematurely over capped greps (never Claude-Code-level). So a
+# broad query gets a much deeper turn + wall-clock budget; a normal turn stays lean (it stops the moment it
+# has an answer, so the bigger cap only helps the task that needs it). Knobs.
+CODE_AGENT_MAX_TURNS_BROAD = int(os.environ.get("CODE_AGENT_MAX_TURNS_BROAD", "60"))
+CODE_AGENT_MAX_SEC = float(os.environ.get("CODE_AGENT_MAX_SEC", "300"))          # normal code turn
+CODE_AGENT_MAX_SEC_BROAD = float(os.environ.get("CODE_AGENT_MAX_SEC_BROAD", "720"))  # broad audit/sweep
+# a BROAD/EXHAUSTIVE-intent query: an audit/review, or an explicit "all/every/entire/whole/comprehensive"
+# scope, or a security-review verb. Matched on the user's words (a heuristic for BUDGET only — the loop
+# still stops the instant it's genuinely done, so a false positive never wastes turns).
+_BROAD_CODE_RX = re.compile(
+    r"(?i)\b(audit|security\s+(?:review|audit|assessment|analysis|risks?|vulnerab|issues?)|"
+    r"vulnerabilit(?:y|ies)|pen[\s-]?test|threat\s+model|code\s+review|review\s+(?:the\s+)?"
+    r"(?:whole|entire|full|codebase|repo)|comprehensive(?:ly)?|exhaustive(?:ly)?|thorough(?:ly)?|"
+    r"\ball\s+(?:the\s+)?(?:files?|the\s+code|places?|occurrences?|usages?|endpoints?|routes?)\b|"
+    r"\bevery\s+(?:file|place|route|endpoint|usage|occurrence)\b|entire\s+codebase|whole\s+codebase|"
+    r"across\s+(?:the\s+)?(?:whole|entire|codebase)|find\s+all\b|list\s+all\b|everywhere)\b")
+
+
+def _code_turn_budget(last_user, is_code):
+    """(max_turns, max_sec) for a code agent turn — DYNAMIC by query breadth. A broad/exhaustive task (a
+    security audit, 'check every file') gets a deep budget; a normal code turn the standard one. The BROAD
+    escalation is gated on `is_code` so an ordinary NON-code turn whose words merely trip _BROAD_CODE_RX
+    ('give me a comprehensive summary') does NOT get the 60-turn/720s budget — under ALWAYS-AGENTIC every
+    turn calls this, so that gate matters."""
+    broad = is_code and bool(_BROAD_CODE_RX.search(last_user or ""))
+    if broad:
+        return (max(CODE_AGENT_MAX_TURNS, CODE_AGENT_MAX_TURNS_BROAD), CODE_AGENT_MAX_SEC_BROAD)
+    return (CODE_AGENT_MAX_TURNS, CODE_AGENT_MAX_SEC)
+
+
 _STRONG_CODE_MODELS = {"deepseek-v4-flash", "nemotron-3-ultra", "nemotron-3-super"}
 _WEAK_CODE_MODELS: set[str] = set()
 
@@ -10191,7 +10224,7 @@ def _stream_openrouter(spec, msgs):
                "Accept": "text/event-stream"}
     if not _fw:
         headers["HTTP-Referer"] = "https://atmosphor.local"
-        headers["X-Title"] = "Atmosphor"
+        headers["X-Title"] = "Vernais"
     _chatdbg(f"{_plabel.upper()} START id={spec['id']} max_tokens={spec['max_tokens']} "
              f"extra={spec.get('extra', {})} key_set={bool(_key)} msgs={len(msgs)}")
     retries = int(os.environ.get("OPENROUTER_RETRIES", "5"))
@@ -10728,7 +10761,7 @@ def _chat_fresh_lookup_stream(query, thread_id):
     answer = None
     verbatim = False   # the agent path returns a complete, already-reasoned answer → stream as-is
     try:
-        env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"}
+        env = brain_env({"BRAIN_DB": _active_kg_db_name(), "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"})
         if thread_id:
             env["READ_THREAD_ID"] = thread_id
         proc = subprocess.Popen(
@@ -11226,7 +11259,7 @@ def _route_chat_turn(msgs, last_user, thread_id):
             "do', 'show me the file that handles Y'), a bug in the code ('why is Z broken in the code', "
             "'trace this error to its source'), or 'search the codebase for X'. This is CODE in the explicitly "
             "provided repository — NOT the user's connected SaaS event/record data (that's lookup) and NOT "
-            "an external web fact (that's web). Do not claim access to Atmosphor's own server source and do not "
+            "an external web fact (that's web). Do not claim access to Vernais's own server source and do not "
             "clone a URL unless it was explicitly provided by the user in this message. CONTRAST: 'how many "
             "checkout events failed' = lookup (their data) | 'find the bug in the checkout BUTTON' plus a repo URL "
             "= agent (their source code); 'why are checkouts dropping' = investigation (causal over data) | 'what's "
@@ -11552,8 +11585,8 @@ def _kg_worker_url():
         symptom): if the fresh child exits fast AND /health still shows the OLD worker, escalate the
         kill (SIGTERM again → SIGKILL via the /health-pid), then respawn. Without this, a stuck-port
         respawn loop churns until AGENT_KG_WORKER_BOOT_SEC (90s) and the chat freezes."""
-        env = {**os.environ, "BRAIN_DB": want_db, "READ_SERVER_SPAWN": "1",
-               "PYTHONUNBUFFERED": "1", "AGENT_KG_WORKER_PORT": str(AGENT_KG_WORKER_PORT)}
+        env = brain_env({"BRAIN_DB": want_db, "READ_SERVER_SPAWN": "1",
+                         "PYTHONUNBUFFERED": "1", "AGENT_KG_WORKER_PORT": str(AGENT_KG_WORKER_PORT)})
         for _try in range(3):
             _kill_kg_worker()
             _KG_WORKER["kg_db"] = want_db
@@ -11910,8 +11943,8 @@ def _deep_investigate_handler(args, trace):
     # The tool name is an explicit promise of a full investigation. Without this
     # pin, the useful R0 router can classify a descriptive request as a lightweight
     # lookup and skip R1→R11 (jury, debate, cited synthesis, and the NLI gate).
-    env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(tid or ""),
-           "READ_SERVER_SPAWN": "1", "READ_FORCE_ROUTE": "investigation"}
+    env = brain_env({"BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(tid or ""),
+                     "READ_SERVER_SPAWN": "1", "READ_FORCE_ROUTE": "investigation"})
     for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
                "READ_FINAL_MODEL"):
@@ -12375,6 +12408,15 @@ def _build_agent_msgs(msgs, last_user, thread_id, forced_pref=None):
     # message looks like a CODE question — otherwise it bloats the prompt + fights "think briefly" on every
     # plain turn (a cheap heuristic for PROMPT COMPOSITION only; the loop still has all tools + decides).
     _is_code = bool(_CODE_INTENT_RX.search(last_user or ""))
+    if _is_code:
+        # [CODEBASE] snapshot note — WHICH repo + HOW OLD the checkout is, so the model qualifies every
+        # 'not found'/absence claim to the snapshot (never "missing from the repo" from a stale checkout).
+        try:
+            _cb = agentloop.tools_code.codebase_note()
+            if _cb:
+                extra_parts.append(_cb)
+        except Exception as e:
+            print("codebase note error:", e)
     sysp = agentloop.prompts.assemble(blocks=agentloop.prompts.agentic_blocks(_is_code),
                                       extra=("\n\n".join(extra_parts) or None))
     if _wants_visual(last_user):
@@ -12905,8 +12947,12 @@ def chat_complete(req: CompleteReq):
         # is exactly what tool-calling already does natively, and better — the model choosing a tool has the
         # full conversation and the tool schemas, where the router had a lossy restatement.
         # Result: ZERO pre-turn LLM calls. The generation API is hit as soon as the message arrives.
+        # is_code_turn: a cheap heuristic on the message (there is no router to decide it). It seeds the
+        # `start` event's is_code flag so the frontend labels a code turn "Analyzing the codebase…" and keeps
+        # its timeline LIVE from the FIRST token — without it, a code turn that narrates prose before its
+        # first code_* step wrongly settles to a past-tense header while still running (the timeline bug).
         route = {"intent": "agent", "query": last, "scope": "fresh", "reason": False,
-                 "confidence": "high", "thought": ""}
+                 "confidence": "high", "thought": "", "is_code_turn": bool(_CODE_INTENT_RX.search(last or ""))}
     else:
         route = _route_chat_turn(msgs, last, req.thread_id)
     # HARD OVERRIDE: an explicit VISUAL request ("build/show me a dashboard/chart/graph", incl. a
@@ -13260,6 +13306,14 @@ def chat_complete(req: CompleteReq):
             _fb_order = [req.model] + [k for k in CHAT_FALLBACK_CHAIN if k != req.model]
             _fb_order = [k for k in _fb_order if k in CHAT_MODELS]
             _a_msgs = None          # built lazily ONCE per turn, reused across fallback attempts
+            # DYNAMIC budget — computed ONCE per turn (constant in last_user + is_code), NOT per fallback
+            # attempt: otherwise each of the ≤3 models got a FRESH 720s clock (up to ~36 min per request).
+            # A single turn-total DEADLINE caps the wall-clock across ALL fallback attempts combined.
+            _is_code_turn = bool(route.get("is_code_turn")) or bool(_CODE_INTENT_RX.search(last_user or ""))
+            _code_budget, _code_sec = None, None
+            if (CHAT_ALWAYS_AGENTIC or _is_code_turn) and CODE_AGENT_MAX_TURNS:
+                _code_budget, _code_sec = _code_turn_budget(last_user, _is_code_turn)
+            _turn_deadline = (time.time() + _code_sec) if _code_sec else None
             try:
                 import agentloop
                 for _fb_i, _fb_key in enumerate(_fb_order):
@@ -13274,13 +13328,9 @@ def chat_complete(req: CompleteReq):
                     _code_spec = _code_lane_spec(route, _fb_key, _try_spec)
                     if _fb_i == 0 and _code_spec is not spec and _code_spec.get("id") != spec.get("id"):
                         print(f"[agent] code turn: model {req.model} -> {CODE_AGENT_MODEL} (stable code lane)", flush=True)
-                    # A code turn gets a DEEPER step budget (trace/explain needs more than a lookup). Under
-                    # ALWAYS-AGENTIC every turn is a potential multi-tool chain (data → web → investigate → code),
-                    # so give the loop that deeper budget by default — it stops the moment it has an answer, so a
-                    # higher cap never slows a simple turn, it only gives a complex one room. 0/None = loop default.
-                    _code_budget = (CODE_AGENT_MAX_TURNS
-                                    if (CHAT_ALWAYS_AGENTIC or bool(route.get("is_code_turn"))) and CODE_AGENT_MAX_TURNS
-                                    else None)
+                    # Budget was computed ONCE above the loop; each attempt gets the REMAINING wall-clock to
+                    # the turn deadline (so 3 fallbacks share one 720s budget, not 3×720s). None = loop default.
+                    _attempt_sec = max(1.0, _turn_deadline - time.time()) if _turn_deadline else None
                     errored, err_msg, a_trace = False, "", []      # reset per-attempt state (fresh trace + no leftover err)
                     # …and the CITATIONS, for the same reason. These were initialised ONCE outside this loop,
                     # so a model that web-searched and THEN failed left its sources behind: the next model's
@@ -13299,7 +13349,7 @@ def chat_complete(req: CompleteReq):
                     try:
                         agent_gen = agentloop.run(_code_spec, a_msgs, tool_names=_agent_tool_names(),
                                                   trace=a_trace, cancel_fn=cancel_ev.is_set,
-                                                  max_turns=_code_budget)
+                                                  max_turns=_code_budget, max_sec=_attempt_sec)
                         for ev in agent_gen:
                             if cancel_ev.is_set():
                                 stopped = True
@@ -14102,7 +14152,7 @@ def brain_run(ctx=Depends(_iam_authz.require("brain.run"))):
         subprocess.Popen(
             [BRAIN_PYTHON, "-u", "-m", "brain.run_all"],
             cwd=str(PROJECT_ROOT), stdout=logf, stderr=logf, start_new_session=True,
-            env={**os.environ, "BRAIN_DB": _active_kg_db_name()},
+            env=brain_env({"BRAIN_DB": _active_kg_db_name()}),
         )
     except Exception as e:
         # clear the optimistic running marker so a failed spawn doesn't brick future runs
@@ -15273,7 +15323,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             # empty streams / 429-no-fallback and STALL the whole investigation mid-run. Pin the read-path
             # models to the config.py defaults (gpt-oss stages + the ministral jury) so stale exports
             # can't win, regardless of how the server was launched.
-            _inv_env = {**os.environ, "BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(thread_id or "")}
+            _inv_env = brain_env({"BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(thread_id or "")})
             # API-contract lock: callers reached the Investigator resource, so they
             # receive the complete sequence. The internal R0 router still emits its
             # reasoning, but cannot downgrade a user-selected/manual investigation to
@@ -15590,7 +15640,7 @@ def _spawn_scrape_ingest(kg_db, scrape_file, scrape_id=None, query=None, status_
         if status_file:
             args += ["--status-file", str(status_file)]
         proc = subprocess.Popen(args, cwd=str(PROJECT_ROOT), stdout=logf, stderr=logf,
-                                start_new_session=True, env={**os.environ, "BRAIN_DB": kg_db})
+                                start_new_session=True, env=brain_env({"BRAIN_DB": kg_db}))
         print(f"[scrape→KG] ingest spawned for scrape={scrape_id} → BRAIN_DB={kg_db}")
         return proc
     except Exception as e:                                            # noqa: BLE001
@@ -16234,8 +16284,11 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                 "headless": _webscrape_headless(), "done_file": done_file,
             }), encoding="utf-8")
             Path(log_file).write_text("", encoding="utf-8")
-            _env = {**os.environ, "SCRAPE_LOG_FILE": log_file, "SCRAPE_STOP_FILE": stop_file,
-                    "SCRAPE_HEADLESS": "1" if _webscrape_headless() else "0"}
+            _env = untrusted_env(
+                allow_prefixes=("MISTRAL_API_KEY", "READ_WEB_SEARXNG", "SCRAPER_", "SCRAPE_", "PLAYWRIGHT_"),
+                allow_names=("NET_GUARD_ALLOW_PRIVATE", "ATMOS_ENV", "ENV", "ENVIRONMENT"),
+                extra={"SCRAPE_LOG_FILE": log_file, "SCRAPE_STOP_FILE": stop_file,
+                       "SCRAPE_HEADLESS": "1" if _webscrape_headless() else "0"})
             _py = os.environ.get("BRAIN_PYTHON", _sys.executable)
             _proc = subprocess.Popen(
                 [_py, str(_base / "ai_web_scraper.py"), "--args-file", args_file],

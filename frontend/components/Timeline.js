@@ -5,7 +5,7 @@ import { Icon } from '@/components/atmos-ui';
 const ROUTE_META = {
   chit_chat: { label: 'Chit-chat', kind: 'thought', tagKind: 'muted' },
   integration_lookup: { label: 'Integration data lookup', kind: 'records', tagKind: 'active' },
-  atmos_investigation: { label: 'Atmos investigation', kind: 'atmos', tagKind: 'active' },
+  atmos_investigation: { label: 'Vernais investigation', kind: 'atmos', tagKind: 'active' },
   web_search: { label: 'Web search', kind: 'web', tagKind: 'active' },
 };
 const TOOL_LABEL = {

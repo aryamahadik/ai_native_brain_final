@@ -983,7 +983,7 @@ def _workspace_telemetry(workspace):
 def integration_report():
     """Platform integration-health inventory without OAuth/configuration secrets.
 
-    Connections are global infrastructure in Atmos, but a connection can carry a workspace
+    Connections are global infrastructure in Vernais, but a connection can carry a workspace
     association.  This report resolves only a friendly workspace label and connection health
     metadata.  It intentionally never returns URLs, selected fields, tokens, webhook secrets, or
     source records.

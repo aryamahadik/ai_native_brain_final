@@ -301,7 +301,7 @@ export default function Composer({
               <span aria-hidden="true" className="faint" style={{ color: 'var(--accent)' }}><Icon name="target" size={19} /></span>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <span className="strong" style={{ fontSize: 'var(--t-body)' }}>Capture as a signal</span>
-                <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 2 }}>Attach this message to an initiative — Atmos analyzes it as a signal and routes it into the investigation.</div>
+                <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 2 }}>Attach this message to an initiative — Vernais analyzes it as a signal and routes it into the investigation.</div>
               </div>
               <button className="btn btn--icon btn--ghost btn--sm" onClick={closeTagModal} title="Close"><Icon name="x" size={16} /></button>
             </div>

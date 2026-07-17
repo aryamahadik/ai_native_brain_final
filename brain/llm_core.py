@@ -126,7 +126,7 @@ def _headers(model: str = "") -> dict:
     if not is_fireworks(model):
         # OpenRouter-only attribution headers (Fireworks ignores them; kept scoped to avoid noise).
         h["HTTP-Referer"] = "https://atmosphor.local"
-        h["X-Title"] = "Atmosphor"
+        h["X-Title"] = "Vernais"
     return h
 
 

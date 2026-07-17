@@ -185,7 +185,7 @@ def _require_technical_codebase():
         raise HTTPException(
             status_code=409,
             detail="Choose a GitHub repository in Settings → Codebase before creating technical tasks. "
-                   "Act will never analyze the Atmosphor server codebase.",
+                   "Act will never analyze the Vernais server codebase.",
         )
     return repo
 

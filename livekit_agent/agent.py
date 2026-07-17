@@ -1,5 +1,5 @@
-"""Atmos meeting transcription agent — a LiveKit Agent that auto-joins each meeting room, transcribes
-speech in real time (speaker-labelled), and on meeting end POSTs the transcript to the Atmos backend,
+"""Vernais meeting transcription agent — a LiveKit Agent that auto-joins each meeting room, transcribes
+speech in real time (speaker-labelled), and on meeting end POSTs the transcript to the Vernais backend,
 which routes it to the linked initiative (private to attendees) or to Pages › Transcripts.
 
 This is a SEPARATE deployable from the main app — it runs as a LiveKit Cloud agent (or your own worker).
@@ -29,7 +29,7 @@ MEETING_AGENT_TOKEN = os.environ.get("MEETING_AGENT_TOKEN", "")
 
 
 async def _post_transcript(room_name, title, segments):
-    """Ship the collected transcript to the Atmos ingest endpoint (idempotent server-side)."""
+    """Ship the collected transcript to the Vernais ingest endpoint (idempotent server-side)."""
     if not (ATMOS_BACKEND_URL and MEETING_AGENT_TOKEN and segments):
         print("[agent] transcript POST skipped (missing config or empty transcript)")
         return

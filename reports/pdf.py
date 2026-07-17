@@ -5,7 +5,7 @@ subprocess idiom the investigations / measure-recompute use — so the chat-serv
 (whose venv lacks Playwright/Chromium) doesn't need them and the event loop is never
 blocked by the sync Playwright API. Returns the PDF bytes, or None on failure.
 
-The Atmosphor cover logo is embedded once as a downscaled base64 data-URI (best-effort;
+The Vernais cover logo is embedded once as a downscaled base64 data-URI (best-effort;
 falls back to the full asset, then to a text wordmark in the template).
 """
 
@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import subprocess
+from security.subproc_env import untrusted_env
 import tempfile
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def render_pdf(report, timeout=None):
                 [BRAIN_PYTHON, "-m", "reports.pdf_render", inp, outp],
                 cwd=str(PROJECT_ROOT), capture_output=True, text=True,
                 timeout=timeout or _RENDER_TIMEOUT,
-                env={**os.environ, "PYTHONUNBUFFERED": "1"},
+                env=untrusted_env(allow_prefixes=("PLAYWRIGHT_",), extra={"PYTHONUNBUFFERED": "1"}),
             )
         except subprocess.TimeoutExpired:
             print("[reports.pdf] render timed out")

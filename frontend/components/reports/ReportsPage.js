@@ -36,7 +36,7 @@ function whenLabel(iso) {
   return d.toISOString().slice(0, 10);
 }
 
-export default function ReportsPage({ can = () => true }) {
+export default function ReportsPage({ openId = null, onConsumeOpen, onOpenChange, can = () => true }) {
   const canUpdate = can('reports.update');   // regenerate/update a report = ELEVATED; everyone can view + download
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -137,6 +137,18 @@ export default function ReportsPage({ can = () => true }) {
   }, []);
 
   const selected = selectedId ? items.find((r) => r.id === selectedId) : null;
+
+  // URL deep-link: open a report from /reports/:id (:id = the initiative id). Wait until the list has
+  // loaded, then resolve id→item and open it; consume the one-shot either way (found or not).
+  useEffect(() => {
+    if (!openId || loading) return;
+    const it = items.find((r) => r.id === openId);
+    if (it) openReport(it);
+    onConsumeOpen?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId, loading, items]);
+  // Report the open report UP so the shell keeps /reports/:id in the URL (both directions).
+  useEffect(() => { onOpenChange?.(selectedId || null); }, [selectedId, onOpenChange]);
 
   useEffect(() => {
     if (!selected) {

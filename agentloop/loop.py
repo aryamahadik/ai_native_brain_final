@@ -84,12 +84,15 @@ def _compress_gemini(contents):
 
 
 def _call_sig(name, raw_args):
-    """A stable signature for a tool call (name + normalized args) → detect a model looping on it."""
+    """A stable signature for a tool call (name + normalized args) → detect a model looping on it. HASHES the
+    full args (was a 240-char slice, which collided two DISTINCT large greps — long `a|b|c…` regexes or bash
+    commands share the first 240 chars — into one signature and wrongly loop-guarded a legit audit sweep)."""
     try:
         a = raw_args if isinstance(raw_args, dict) else json.loads(raw_args or "{}")
-        return name + "|" + json.dumps(a, sort_keys=True, default=str)[:240]
+        payload = json.dumps(a, sort_keys=True, default=str)
     except Exception:                                           # noqa: BLE001
-        return name + "|" + str(raw_args)[:240]
+        payload = str(raw_args)
+    return name + "|" + hashlib.sha1(payload.encode("utf-8", "ignore")).hexdigest()
 
 
 def _is_cycling(history, sig, max_len=6, reps=2):
@@ -365,11 +368,33 @@ _SYNTH_NUDGE = (
 # model then EITHER keeps investigating with the tools (loops deeper) OR re-states a verified answer.
 CODE_SELFCHECK = os.environ.get("CODE_SELFCHECK", "1") == "1"
 CODE_SELFCHECK_MAX = int(os.environ.get("CODE_SELFCHECK_MAX", "1"))   # verification rounds per code turn
+# The draft that SEEDS the self-check round must be visible to the model IN FULL — a fixed 2000-char cap
+# silently dropped findings 4-15 of a ranked security audit (the review round then re-composed from a
+# truncated memory of its own draft). Generous cap; the nudge tells the model to write a CORRECTED answer,
+# not echo the draft, so a full draft here is safe.
+CODE_SELFCHECK_DRAFT_CHARS = int(os.environ.get("CODE_SELFCHECK_DRAFT_CHARS", "16000"))
+# Forced-synthesis nudge for a CODE turn that hit the turn/time CAP mid-sweep (so it never skips the review
+# + completeness the natural-finish path runs): compose a COMPLETE, ranked answer and be honest about scope.
+_CODE_SYNTH_NUDGE = (
+    "Now write your FINAL answer from what the tools returned. If this was a broad review/audit, do a quick "
+    "COMPLETENESS check first — which classes/areas + which files did you actually inspect, and which did "
+    "you NOT reach — then present ALL your findings RANKED BY SEVERITY (critical→low), each with the exact "
+    "`path:line`, the concrete risk, and a specific fix. Do not silently drop findings. Cite ONLY code you "
+    "actually read; if a `path:line` isn't from a tool result this turn, leave it out. Be honest about any "
+    "area you ran out of budget to cover. No JSON, no tool-call descriptions — just the answer.")
 
 
 def _has_code(trace):
     return any(isinstance(t, (tuple, list)) and t and isinstance(t[0], str) and t[0].startswith("code_")
                for t in (trace or []))
+
+
+# idempotent read-only tools: a re-run is wasteful but sometimes LEGITIMATE (e.g. re-read a file whose
+# result was trimmed by context compaction), so they get a HIGHER identical-repeat threshold than the hard
+# STUCK_LIMIT — the ABABAB cycle guard still catches a genuine ping-pong loop on them.
+_READONLY_TOOLS = frozenset({
+    "read_file", "code_search", "codebase_search", "find_files", "list_dir", "code_outline", "repo_map",
+    "trace_calls", "find_definition", "find_references"})
 
 
 # IMPORTANT: this is an INSTRUCTION, never a query. It must NOT contain a quotable noun-phrase a literal
@@ -389,6 +414,23 @@ _SELFCHECK_NUDGE = (
     "sites with grep).\n"
     "3. CHASE WHAT YOU SKIPPED: a search that returned 0, or a file/symbol you named but never opened — open "
     "it now.\n"
+    "4. NEGATIVE CLAIMS — the biggest hallucination risk: does your draft state anything is MISSING, absent, "
+    "not present, not implemented, removed, or 'not in the repo'? If so, do NOT ship that from a single "
+    "failed lookup. Re-verify with 2+ DISTINCT searches first — find_files the bare name, code_search a "
+    "symbol it would contain, list_dir the parent directory — because a file named for what you sought often "
+    "EXISTS at a different path. If it turns up, fix the claim. If it genuinely stays empty, keep the claim "
+    "but SCOPE it to the snapshot ('not present in <repo>@<commit>; may exist in newer/local changes') — "
+    "never a bare 'X is missing from the repo'.\n"
+    "5. CLAIMS & SEVERITY — for EVERY bug/vulnerability/defect in your draft, cut the ones that don't "
+    "survive: (a) REACHABLE? Can you point at the REAL path from user/attacker-controlled input to the sink? "
+    "If the value reaching it is a hardcoded constant, an internal enum, or operator-only config, it is NOT "
+    "exploitable — drop it or demote it to a note (never write the disqualifier 'these are constants, not "
+    "user input' and still rate it HIGH). (b) IS IT ACTUALLY A CONTROL? A fail-closed guard, an allowlist, a "
+    "dev-only fallback gated on an env/loopback check, a token a worker REQUIRES to authenticate — that is a "
+    "DEFENSE, not a defect: remove it from the findings. (c) SEVERITY EARNED? CRITICAL/HIGH requires a "
+    "demonstrated reachable exploit; if it needs 'assume prior RCE / already admin', it is LOW hardening — "
+    "downgrade it. (d) FIX VALID? Would your fix actually work WITHOUT breaking what the code needs (read "
+    "it), and can the platform even express it? Correct it if not.\n"
     "If everything checks out, write your final corrected answer. If not, investigate further first, then "
     "answer. Keep it to a few targeted checks — don't loop.")
 
@@ -411,14 +453,16 @@ def _exec(name, args, trace):
 
 
 # ── the loop (structure lifted from webtool/agent.py::_run_single) ─────────────────────────────
-def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None):
+def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None, max_sec=None):
     """Generic agent loop. `spec` = a model spec ({provider,id,max_tokens,extra}); `msgs` = the
     OpenAI-style message list (system + conversation); `tool_names` = which registered tools to expose
-    (None = all); `cancel_fn` = optional callable → True to stop (a STOP button); `max_turns` = optional
-    per-call override of MAX_TURNS (e.g. a deeper budget for a code trace). Yields SSE event dicts."""
+    (None = all); `cancel_fn` = optional callable → True to stop (a STOP button); `max_turns`/`max_sec` =
+    optional per-call overrides of MAX_TURNS/MAX_SEC — a DYNAMIC, deeper budget for a broad task (a security
+    audit, 'check every file') vs a lean one for a narrow lookup. Yields SSE event dicts."""
     if trace is None:
         trace = []
     _max_turns = int(max_turns) if max_turns else MAX_TURNS
+    _max_sec = float(max_sec) if max_sec else MAX_SEC
     # Tool schemas are an authorization boundary, not just model UX.  A provider/model can emit an arbitrary
     # structured or leaked function name; never let a name registered elsewhere in-process become executable
     # merely because it exists in ``registry``.  This is especially important for the tenant-scoped code tools.
@@ -504,7 +548,7 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
             return
         # WALL-CLOCK GUARD (reliability): a runaway/slow loop can't spin forever — once over budget, stop
         # taking tool calls and go straight to the synthesis nudge below with what we already have.
-        if time.time() - t_start > MAX_SEC:
+        if time.time() - t_start > _max_sec:
             break
         # CODE-turn self-verification: when code tools were used and we still have a verification round
         # left, BUFFER the draft answer (don't stream it) so we can force a critical review first. Scoped
@@ -584,6 +628,11 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 # next (possibly side-effecting) tool runs — otherwise queued calls still fire post-STOP.
                 if _stop():
                     return
+                # WALL-CLOCK inside the batch too (not only at turn-top): a slow tool batch on a broad turn
+                # would otherwise overshoot the budget by a whole batch. Stop taking NEW tools; the results
+                # gathered so far are recorded below and the loop proceeds to synthesis.
+                if time.time() - t_start > _max_sec:
+                    break
                 _sid = f"{_turn}_{_ci}"                 # stable per-CALL id → its start+complete steps pair,
                 #                                          and DISTINCT calls never collapse onto one timeline row
                 _args = _parse_args(c["arguments"])
@@ -606,7 +655,8 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 call_history.append(sig)
                 if len(call_history) > 24:
                     call_history = call_history[-24:]
-                if seen_calls[sig] > STUCK_LIMIT or _cyc:
+                _repeat_limit = (STUCK_LIMIT + 3) if c["name"] in _READONLY_TOOLS else STUCK_LIMIT
+                if seen_calls[sig] > _repeat_limit or _cyc:
                     yield {"type": "step", "step": {
                         "kind": c["name"] if str(c["name"]).startswith("code_") else "tool",
                         "title": f"Skipped repeat · {c['name']}",
@@ -642,7 +692,7 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
                 # Record the draft as the model's OWN turn (so the conversation alternates model→user for
                 # the nudge — REQUIRED by Gemini, which rejects two consecutive user turns) then add the
                 # short review instruction. Capped so a giant draft can't be echoed back as prose.
-                draft_turn(final[:2000])
+                draft_turn(final[:CODE_SELFCHECK_DRAFT_CHARS])   # FULL draft (a 2000-cap dropped audit findings 4-15)
                 nudge(_SELFCHECK_NUDGE)
                 seen_calls.clear()                     # don't pre-poison the verification pass's re-searches
                 continue
@@ -676,13 +726,21 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None)
     # GUARANTEE a clean prose answer (RETRY once if the model returns EMPTY — reasoning ate the budget).
     if _stop():
         return
-    nudge(_SYNTH_NUDGE)
+    # A CODE turn that hit the turn/time CAP mid-sweep skips the natural-finish self-check, so give it a
+    # code-specific synthesis nudge (completeness + severity-ranked findings) instead of the generic one —
+    # else a capped audit ships an unranked partial dump.
+    _is_code_turn = _has_code(trace)
+    nudge(_CODE_SYNTH_NUDGE if _is_code_turn else _SYNTH_NUDGE)
     answered = False
     for _attempt in range(3):
         if _stop():
             return
         guard, slive = _LeakGuard(), []
-        for kind, data in stream("none", light=True):     # light = no thinking → model WRITES the answer
+        # A code audit forced to synthesize needs REASONING to rank/organize its findings (light=True gives a
+        # flat dump). Reason on the FIRST attempt; fall back to light on retry (the empty-retry safety —
+        # reasoning can eat the budget and return empty, which the retry loop already handles).
+        _synth_light = not (_is_code_turn and _attempt == 0)
+        for kind, data in stream("none", light=_synth_light):   # light = no thinking → model WRITES the answer
             if _stop():
                 return
             if kind == "reasoning":

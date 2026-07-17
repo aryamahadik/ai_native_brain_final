@@ -197,7 +197,7 @@ def _cover(data, theme, logo_data_uri):
     meta = data["meta"]
     art = artwork.art(theme, "executive-cover", 1600, 1200, motif=theme["cover_motif"], data={"signals": meta.get("signals") or 0})
     date = str(meta.get("regenerated_at") or meta.get("generated_at") or "")[:10]
-    logo = f'<img src="{_esc(logo_data_uri)}" class="ex-logo" alt="Atmosphor"/>' if logo_data_uri else '<span class="ex-wordmark">ATMOSPHOR</span>'
+    logo = f'<img src="{_esc(logo_data_uri)}" class="ex-logo" alt="Vernais"/>' if logo_data_uri else '<span class="ex-wordmark">VERNAIS</span>'
     return (
         '<section class="ex-cover"><div class="ex-cover-art">{}</div><div class="ex-cover-copy">'
         '<header>{}<span>RESEARCH BRIEF · INTERNAL</span></header><div class="ex-cover-main">'

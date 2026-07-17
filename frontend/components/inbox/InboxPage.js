@@ -77,7 +77,7 @@ function relTime(ts) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-// ── people: atmos Avatar (carries data-pname → PersonCard); system → Atmos mono medal
+// ── people: atmos Avatar (carries data-pname → PersonCard); system → Vernais mono medal
 function PersonAvatar({ person, size = 32 }) {
   const p = person || {};
   const seed = p.name || p.id || p.email || '?';
@@ -313,7 +313,7 @@ function fmtMeetingWhen(mt) {
   return `${dateStr} · ${timeStr}`;
 }
 
-function MeetingEventHero({ n, onJoin, onOpenCalendar }) {
+function MeetingEventHero({ n }) {
   const mt = n.meeting || {};
   const rawTitle = (mt.title || '').trim();
   const title = rawTitle && rawTitle.toLowerCase() !== '(no title)' ? rawTitle : 'Untitled meeting';
@@ -321,11 +321,11 @@ function MeetingEventHero({ n, onJoin, onOpenCalendar }) {
   const col = MEETING_TONE_COLOR[s.tone] || MEETING_TONE_COLOR.neutral;
   const when = fmtMeetingWhen(mt);
   const attendees = mt.attendees || [];
-  const hasActions = n.joinable || n.meeting_id;
 
+  // Actions live in the card footer now — this hero is a recessed content panel only.
   return (
-    <div className="card card--pad nhero nmeet">
-      <div className="row between" style={{ marginBottom: 14 }}>
+    <div className="nhero nmeet">
+      <div className="row between" style={{ marginBottom: 13 }}>
         <span className="eyebrow">MEETING</span>
         <span className="pill-flag" style={{ color: col, background: `color-mix(in srgb,${col} 14%,transparent)` }}>
           <span className="dot" style={{ background: col }} />{s.label}
@@ -341,7 +341,7 @@ function MeetingEventHero({ n, onJoin, onOpenCalendar }) {
         </div>
       </div>
       {attendees.length ? (
-        <div className="row" style={{ marginTop: 14, marginLeft: 2 }}>
+        <div className="row" style={{ marginTop: 13, marginLeft: 2 }}>
           {attendees.slice(0, 6).map((a, i) => (
             <RealAvatar
               key={a.id || a.name || i}
@@ -355,48 +355,23 @@ function MeetingEventHero({ n, onJoin, onOpenCalendar }) {
           ) : null}
         </div>
       ) : null}
-      {hasActions ? (
-        <div className="row gap2" style={{ marginTop: 16, flexWrap: 'wrap' }}>
-          {n.joinable ? <Button variant="accent" pill icon="video" onClick={onJoin}>Join now</Button> : null}
-          {n.meeting_id ? (
-            <>
-              <Button pill icon="file" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>
-              <Button pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>
-            </>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }
 
-function MentionHero({ n, reply, onReplyChange, onReplySend, replyBusy }) {
+function MentionHero({ n }) {
   const m = n.meta || {};
   const quote = m.quote || n.body;
+  // Just the quoted message — the reply composer docks in the card footer (see ReadingPane).
   return (
-    <>
-      <div className="card card--pad nhero nquote">
-        <div className="row gap2" style={{ marginBottom: 8 }}>
-          <ActorAvatar n={n} size={28} />
-          <div className="col gap1" style={{ gap: 1 }}>
-            <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{n.actor?.name || 'Someone'}</span>
-            <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>in #{m.thread || m.channel_name || 'thread'} · {relTime(n.created_at)} ago</span>
-          </div>
-        </div>
-        <p className="nquote__body">{quote}</p>
+    <div className="nxr__quote">
+      <div className="nxr__quote-head">
+        <ActorAvatar n={n} size={24} />
+        <span className="nxr__quote-name">{n.actor?.name || 'Someone'}</span>
+        <span className="nxr__quote-meta">in #{m.thread || m.channel_name || 'thread'} · {relTime(n.created_at)} ago</span>
       </div>
-      <div className="col gap2 inbox-reply">
-        <Textarea
-          rows={3}
-          placeholder="Write a reply…"
-          value={reply}
-          onChange={(e) => onReplyChange(e.target.value)}
-        />
-        <Button variant="accent" pill icon="share" disabled={!reply.trim() || replyBusy} onClick={onReplySend} style={{ alignSelf: 'flex-start' }}>
-          {replyBusy ? 'Sending…' : 'Send reply'}
-        </Button>
-      </div>
-    </>
+      <p className="nxr__quote-body">{quote}</p>
+    </div>
   );
 }
 
@@ -543,17 +518,16 @@ function DigestHero({ n }) {
   );
 }
 
-function RoutedCard({ initiativeId, initiativeName, onOpen }) {
+// A quiet hairline row inside the card body (not a nested card) — the card is the only lifted surface.
+function RoutedRow({ initiativeId, initiativeName, onOpen }) {
   if (!initiativeId) return null;
   return (
-    <div className="card card--fill card--pad nrouted">
-      <div className="row between">
-        <div className="col gap1">
-          <span className="eyebrow">ROUTED TO INITIATIVE</span>
-          <span className="strong">{initiativeName || initiativeId}</span>
-        </div>
-        <Button pill iconRight="arrowR" onClick={() => onOpen(initiativeId, 'Identify')}>Open</Button>
-      </div>
+    <div className="nxr__routed">
+      <span className="nxr__routed-main">
+        <span className="nxr__routed-k"><Icon name="target" size={12} />Routed to</span>
+        <span className="nxr__routed-v">{initiativeName || initiativeId}</span>
+      </span>
+      <Button variant="ghost" pill iconRight="arrowR" onClick={() => onOpen(initiativeId, 'Identify')}>Open</Button>
     </div>
   );
 }
@@ -565,7 +539,7 @@ function ReadingPane({
 }) {
   if (!n) {
     return (
-      <div className="nxr-empty fade-in">
+      <div className="nxr nxr--empty fade-in">
         <span className="nxr-empty__ring"><Icon name="inbox" size={22} /></span>
         <h3>Inbox zero</h3>
         <p>Nothing selected in this folder — signals, mentions, decisions and meeting notes land here as your workspace works.</p>
@@ -579,111 +553,117 @@ function ReadingPane({
   const cat = categoryOf(n.kind);
   const initId = m.initiative_id || m.initiative;
   const initName = m.initiative_name || '';
+  const isMention = cat === 'mention';
+  const isMeetingSummary = cat === 'meeting' && (n.kind === 'meeting' || m.action_items);
+  const isMeetingEvent = !isMeetingSummary && !!n.meeting;
 
+  // BODY hero — a recessed content panel; it never renders its own actions (those dock in the footer).
   let hero = null;
-  let heroOwnsMeetingActions = false;
-  if (cat === 'meeting' && (n.kind === 'meeting' || m.action_items)) hero = <MeetingHero n={n} />;
-  else if (cat === 'mention') hero = <MentionHero n={n} reply={reply} onReplyChange={onReplyChange} onReplySend={onReplySend} replyBusy={replyBusy} />;
+  if (isMeetingSummary) hero = <MeetingHero n={n} />;
+  else if (isMention) hero = <MentionHero n={n} />;
   else if (cat === 'signal') hero = <SignalHero n={n} />;
   else if (cat === 'decision') hero = <DecisionHero n={n} />;
   else if (cat === 'task') hero = <TaskHero n={n} />;
   else if (cat === 'launch') hero = <LaunchHero n={n} />;
   else if (cat === 'integration') hero = <IntegrationHero n={n} />;
   else if (cat === 'digest') hero = <DigestHero n={n} />;
-  else if (n.meeting) {
-    hero = <MeetingEventHero n={n} onJoin={onJoin} onOpenCalendar={onOpenCalendar} />;
-    heroOwnsMeetingActions = true;
+  else if (isMeetingEvent) hero = <MeetingEventHero n={n} />;
+
+  // FOOTER actions — exactly ONE accent primary + ghost secondaries, all in one place.
+  const actions = [];
+  const push = (el) => actions.push(el);
+  if (isMeetingSummary && m.page_id) push(<Button key="sum" variant="accent" pill icon="file" onClick={() => onOpenInitiative(initId, 'Identify')}>Open summary</Button>);
+  if (isMeetingSummary && n.meeting_id) {
+    push(<Button key="tr" variant="ghost" pill icon="file" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>);
+    push(<Button key="rec" variant="ghost" pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>);
   }
+  if (isMeetingEvent) {
+    if (n.joinable) push(<Button key="join" variant="accent" pill icon="video" onClick={onJoin}>Join now</Button>);
+    if (n.meeting_id) {
+      push(<Button key="mtr" variant="ghost" pill icon="file" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>);
+      push(<Button key="mrec" variant="ghost" pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>);
+    }
+  }
+  if (cat === 'decision' && initId) push(<Button key="dec" variant="accent" pill icon="check" onClick={() => onOpenInitiative(initId, 'Decide')}>Approve &amp; plan</Button>);
+  if (cat === 'signal' && initId) push(<Button key="sig" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Validate')}>Review evidence</Button>);
+  if (cat === 'task' && initId) push(<Button key="task" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Act')}>Open ticket</Button>);
+  if (cat === 'launch' && initId) push(<Button key="l" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Measure')}>Open in Measure</Button>);
+  if (cat === 'integration') push(<Button key="int" variant="accent" pill icon="plug" onClick={() => onNavigate && onNavigate('integrations')}>Reconnect</Button>);
+  if (isMention) push(<Button key="lc" variant="ghost" pill iconRight="arrowR" onClick={() => onOpenLiveChat({ scope: m.scope, parent_id: m.parent_id })}>Open in Live chat</Button>);
+  if (n.joinable && !isMeetingEvent && !isMeetingSummary) push(<Button key="jn" variant="accent" pill icon="video" onClick={onJoin}>Join meeting</Button>);
+
+  const hasFooter = isMention || actions.length > 0;
+  const hint = archivedView
+    ? 'Swipe a row left to restore, right to delete · Restore returns it to your inbox'
+    : 'Swipe a row left to archive, right to delete · Archive keeps it, Delete removes it';
 
   return (
-    <div className="fade-in nxr">
-      {/* toolbar — category crumb left, item actions right (email-client style) */}
-      <div className="nxr__bar">
-        <span className="nxr__crumb">
-          <span className={`nxr__crumb-medal nmedal nmedal--${t.tint}`}><Icon name={t.icon} size={12} /></span>
-          <span className="nxr__crumb-label">{t.label}</span>
-          <span className="nxr__crumb-sep" aria-hidden="true">·</span>
-          <span className="nxr__crumb-when">{relTime(n.created_at)} ago</span>
-        </span>
-        <div className="nxr__tools">
-          <IconButton variant="ghost" size="sm" title="Copy link" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>
-            <Icon name="copy" size={14} />
-          </IconButton>
-          {archivedView ? (
-            <IconButton variant="ghost" size="sm" title="Restore to inbox" onClick={onUnarchive}><Icon name="refresh" size={14} /></IconButton>
-          ) : (
-            <>
-              <IconButton variant="ghost" size="sm" title="Mark unread" onClick={onMarkUnread}><Icon name="mail" size={14} /></IconButton>
-              <IconButton variant="ghost" size="sm" title="Archive" onClick={onArchive}><Icon name="archive" size={14} /></IconButton>
-            </>
-          )}
-          <IconButton variant="ghost" size="sm" title="Delete" className="nxr__tool-danger" onClick={onDelete}><Icon name="trash" size={14} /></IconButton>
+    <>
+      <div className="nxr fade-in">
+        {/* HEADER band — crumb + tools · title · sender identity */}
+        <div className="nxr__header">
+          <div className="nxr__crumbrow">
+            <span className="nxr__crumb">
+              <span className={`nxr__crumb-medal nmedal nmedal--${t.tint}`}><Icon name={t.icon} size={12} /></span>
+              <span className="nxr__crumb-label">{t.label}</span>
+            </span>
+            <div className="nxr__tools">
+              <IconButton variant="ghost" size="sm" title="Copy link" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>
+                <Icon name="copy" size={14} />
+              </IconButton>
+              {archivedView ? (
+                <IconButton variant="ghost" size="sm" title="Restore to inbox" onClick={onUnarchive}><Icon name="refresh" size={14} /></IconButton>
+              ) : (
+                <>
+                  <IconButton variant="ghost" size="sm" title="Mark unread" onClick={onMarkUnread}><Icon name="mail" size={14} /></IconButton>
+                  <IconButton variant="ghost" size="sm" title="Archive" onClick={onArchive}><Icon name="archive" size={14} /></IconButton>
+                </>
+              )}
+              <IconButton variant="ghost" size="sm" title="Delete" className="nxr__tool-danger" onClick={onDelete}><Icon name="trash" size={14} /></IconButton>
+            </div>
+          </div>
+          <h1 className="nxr__title">{n.title || t.label}</h1>
+          <div className="nxr__meta">
+            <ActorAvatar n={n} size={30} />
+            <span className="nxr__actor">{hasPerson(n.actor) ? n.actor.name : 'Vernais'}</span>
+            {n.body ? (
+              <>
+                <span className="nxr__sep" aria-hidden="true">·</span>
+                <span className="nxr__srcline">{n.body}</span>
+              </>
+            ) : null}
+            <span className="nxr__when">{relTime(n.created_at)} ago</span>
+          </div>
         </div>
-      </div>
 
-      {/* header — title + who/where line */}
-      <div className="nxr__head">
-        <h1 className="nxr__title">{n.title || t.label}</h1>
-        <div className="nxr__meta">
-          <ActorAvatar n={n} size={22} />
-          <span className="nxr__actor">{hasPerson(n.actor) ? n.actor.name : 'Atmos'}</span>
-          {n.body ? (
-            <>
-              <span className="nxr__sep" aria-hidden="true">·</span>
-              <span className="nxr__srcline">{n.body}</span>
-            </>
+        {/* BODY band — the type panel, then a quiet routed row + tags */}
+        <div className="nxr__body">
+          {hero}
+          <RoutedRow initiativeId={initId} initiativeName={initName} onOpen={onOpenInitiative} />
+          {tags.length ? (
+            <div className="nxr__tags">
+              {tags.map((tg) => <span key={tg} className="chip chip--mono">{String(tg).toUpperCase()}</span>)}
+            </div>
           ) : null}
         </div>
-      </div>
 
-      {hero}
-      <RoutedCard initiativeId={initId} initiativeName={initName} onOpen={onOpenInitiative} />
-
-      {tags.length ? (
-        <div className="row gap2 nxr__tags">
-          {tags.map((tg) => <span key={tg} className="chip chip--mono">{String(tg).toUpperCase()}</span>)}
-        </div>
-      ) : null}
-
-      {/* primary next-step actions for this notification type */}
-      <div className="nxr__cta">
-        {cat === 'meeting' && m.page_id ? (
-          <Button variant="accent" pill icon="file" onClick={() => onOpenInitiative(initId, 'Identify')}>Open summary</Button>
-        ) : null}
-        {cat === 'meeting' && n.meeting_id && !heroOwnsMeetingActions ? (
-          <>
-            <Button pill icon="file" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>
-            <Button pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>
-          </>
-        ) : null}
-        {cat === 'mention' ? (
-          <Button variant="accent" pill iconRight="arrowR" onClick={() => onOpenLiveChat({ scope: m.scope, parent_id: m.parent_id })}>Open in Live chat</Button>
-        ) : null}
-        {cat === 'decision' && initId ? (
-          <Button variant="accent" pill icon="check" onClick={() => onOpenInitiative(initId, 'Decide')}>Approve &amp; plan</Button>
-        ) : null}
-        {cat === 'signal' && initId ? (
-          <Button variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Validate')}>Review evidence</Button>
-        ) : null}
-        {cat === 'task' && initId ? (
-          <Button variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Act')}>Open ticket</Button>
-        ) : null}
-        {cat === 'launch' && initId ? (
-          <Button variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Measure')}>Open in Measure</Button>
-        ) : null}
-        {cat === 'integration' ? (
-          <Button variant="accent" pill icon="plug" onClick={() => onNavigate && onNavigate('integrations')}>Reconnect</Button>
-        ) : null}
-        {n.joinable && !heroOwnsMeetingActions ? (
-          <Button variant="accent" pill icon="video" onClick={onJoin}>Join meeting</Button>
+        {/* FOOTER band — the reply composer (mentions) + the action row */}
+        {hasFooter ? (
+          <div className="nxr__footer">
+            {isMention ? (
+              <div className="nxr__reply">
+                <Textarea rows={2} placeholder="Write a reply…" value={reply} onChange={(e) => onReplyChange(e.target.value)} />
+                <Button variant="accent" pill icon="share" disabled={!reply.trim() || replyBusy} onClick={onReplySend} style={{ alignSelf: 'flex-end' }}>
+                  {replyBusy ? 'Sending…' : 'Send reply'}
+                </Button>
+              </div>
+            ) : null}
+            {actions.length ? <div className="nxr__cta">{actions}</div> : null}
+          </div>
         ) : null}
       </div>
-      <div className="nxr__hint">
-        {archivedView
-          ? 'Swipe a row left to restore, right to delete · Restore returns it to your inbox'
-          : 'Swipe a row left to archive, right to delete · Archive keeps it, Delete removes it'}
-      </div>
-    </div>
+      <div className="nxr__hint">{hint}</div>
+    </>
   );
 }
 

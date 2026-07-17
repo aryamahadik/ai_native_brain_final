@@ -113,7 +113,7 @@ function sigToAttached(sig) {
     label: sig.solution_kind === "solution" && sig.solution_statement
       ? sig.solution_statement
       : sig.label,
-    by: sig.by?.name || "Atmos",
+    by: sig.by?.name || "Vernais",
     when: relT(sig.time),
     summary: sig.summary || sig.why || "",
     target_hid: sig.target_hid,
@@ -138,7 +138,7 @@ function attLead(att) {
           : /mixpanel/i.test(att.label)
             ? "mixpanel"
             : null;
-  if (slug && att.by === "Atmos") return <BrandLogo slug={slug} name={att.label} size={22} />;
+  if (slug && att.by === "Vernais") return <BrandLogo slug={slug} name={att.label} size={22} />;
   return (
     <span aria-hidden="true" className="att-row__lead">
       {ATT_GLYPH[att.type] || "💬"}
@@ -245,7 +245,7 @@ function AttRow({ att, onOpen }) {
       <span className="att-row__t">{att.label}</span>
       <span className="att-row__tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
       <span className="att-row__by">
-        {att.by === "Atmos" ? `Atmos · ${att.when}` : `${att.by} · ${att.when}`}
+        {att.by === "Vernais" ? `Vernais · ${att.when}` : `${att.by} · ${att.when}`}
       </span>
       <span className="att-row__go" aria-hidden="true">
         <Icon name="chevRight" size={13} />
@@ -1299,12 +1299,13 @@ function HypDetail({
 }
 
 // ── Main export ────────────────────────────────────────────────────────────────
-export default function HypothesesView({ iid, data, canEdit = true, onNavigateDetail, onInitiativeUpdated }) {
+export default function HypothesesView({ iid, data, canEdit = true, onNavigateDetail, initialHypId = null, onOpenHypChange, onInitiativeUpdated }) {
   const [hypsData, setHypsData] = useState(null);
   const [evidData, setEvidData] = useState(null);
   const [err, setErr] = useState(null);
   const [hypDetail, setHypDetail] = useState(null);
   const mounted = useRef(true);
+  const openedHypRef = useRef(null);   // deep-link: open a hypothesis once (/initiative/:id/validate/:hid)
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -1344,6 +1345,16 @@ export default function HypothesesView({ iid, data, canEdit = true, onNavigateDe
     });
     return () => onNavigateDetail?.(null);
   }, [hypDetail?.id, hypDetail?.human_id, onNavigateDetail]);
+
+  // URL deep-link: open a hypothesis from /initiative/:id/validate/:hid once hypotheses have loaded
+  // (guarded so it doesn't re-open one the user has since closed).
+  useEffect(() => {
+    if (!initialHypId || openedHypRef.current === initialHypId) return;
+    const h = (hypsData?.hypotheses || []).find((x) => x.id === initialHypId);
+    if (h) { setHypDetail(h); openedHypRef.current = initialHypId; }
+  }, [initialHypId, hypsData]);
+  // Report the open hypothesis UP so the shell keeps /initiative/:id/validate/:hid in the URL.
+  useEffect(() => { onOpenHypChange?.(hypDetail?.id || null); }, [hypDetail?.id, onOpenHypChange]);
 
   if (err) {
     return (

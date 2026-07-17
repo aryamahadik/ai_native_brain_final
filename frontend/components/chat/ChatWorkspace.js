@@ -207,7 +207,8 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
                  citations: inv.citations || undefined,
                  trackingMetric: inv.trackingMetric || undefined,      // restore the in-loop deep_investigate metric
                  modelUsed: inv.modelUsed || undefined,                // restore fallback-model attribution note
-                 isCodeTurn: inv.isCodeTurn || undefined };            // restore the code-turn label flag
+                 isCodeTurn: inv.isCodeTurn || undefined,             // restore the code-turn label flag
+                 willRunTools: inv.willRunTools || inv.ranTools || undefined };  // restore the tool-work latch (settled turns render identically)
       }
       return base;
     });
@@ -464,7 +465,11 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
       onStart: (ev) => {   // the server's `start` event carries the router's is_code flag (agent lane) so the
         // UI labels a code-analysis turn "Analyzing the codebase…" from the FIRST token — no waiting for a
         // code_* step to stream (the old step-kind inference showed the wrong label early / for non-code tools).
-        if (ev && ev.is_code) patchMsg(tid, aMsg.id, (m) => ({ ...m, isCodeTurn: true }));
+        // startedAt anchors the LIVE elapsed timer in the timeline header from the first token; willRunTools
+        // is the MONOTONIC "this turn does tool work" latch that keeps the header LIVE (present-tense) for the
+        // whole stream — seeded here for a code turn so prose-before-first-step can never settle it early.
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, startedAt: m.startedAt || Date.now(),
+          ...(ev && ev.is_code ? { isCodeTurn: true, willRunTools: true } : {}) }));
       },
       onRoute: (r) => { routedTo = r; },
       // SINGLE-LLM: the agent decided ITSELF to investigate and called deep_investigate, which streams the
@@ -520,7 +525,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         // STICKY tool-turn latch: once ANY tool step arrives, this turn "runs tools" for the rest of the
         // stream — so the timeline stays LIVE ("Analyzing…") until the whole turn ends, even after the
         // model starts streaming prose between tool rounds (the "Reasoned across N while running" bug).
-        patchMsg(tid, aMsg.id, (m) => ({ ...m, lookupSteps: snapshot, flow: accFlow.map((x) => ({ ...x })), ranTools: true }));
+        patchMsg(tid, aMsg.id, (m) => ({ ...m, startedAt: m.startedAt || Date.now(), lookupSteps: snapshot, flow: accFlow.map((x) => ({ ...x })), ranTools: true, willRunTools: true }));
       },
       // model-authored dashboard — full payload, upsert by id (NOT a thinking event → don't touch thinkMs)
       onWidget: (w) => {
@@ -626,6 +631,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
               trackingMetric: accMetric || undefined,                // in-loop deep_investigate north-star metric
               modelUsed: _mu || undefined,                           // fallback-model attribution note
               isCodeTurn: aMsg.isCodeTurn || undefined,              // persist the code-turn label flag
+              willRunTools: (aMsg.willRunTools || accSteps.length || accFlow.some((x) => x.kind === 'step')) || undefined,  // sticky "does tool work" latch
               ranTools: (accSteps.length || accFlow.some((x) => x.kind === 'step')) || undefined }  // sticky tool-turn flag
           : null;
         const ares = await addMessage(tid, 'assistant', acc, render);

@@ -28,7 +28,7 @@ export default function Login({ onSignedIn, forbidden, note }) {
     <div className="login-wrap">
       <div className="login-art" aria-hidden="true">
         <div className="login-art-inner">
-          <div className="eyebrow" >Atmos · internal</div>
+          <div className="eyebrow" >Vernais · internal</div>
           <h1 className="display" >
             The control center<br />for the whole platform.
           </h1>
@@ -47,7 +47,7 @@ export default function Login({ onSignedIn, forbidden, note }) {
         <form className="login-card" onSubmit={submit}>
           <div className="side-brand" >
             <div className="mark" />
-            <div className="wm">Atmos<small>Control center</small></div>
+            <div className="wm">Vernais<small>Control center</small></div>
           </div>
           <h2 className="serif" >Admin sign in</h2>
           <p className="muted" >Sign in with your platform-admin account.</p>

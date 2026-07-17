@@ -1,4 +1,4 @@
-/* Global stylesheet for the Atmos React frontend.
+/* Global stylesheet for the Vernais React frontend.
    The design system CSS is REUSED VERBATIM from frontend_map/app/css/* — never
    rewrite it (that reintroduces drift). Tokens (:root) live inside atmosphor.css.
    styles/tokens.css is the standalone token reference (identical values). */

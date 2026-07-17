@@ -363,7 +363,7 @@ function CodebaseSettingsPane({ activeWorkspaceId, onNavigate, notify }) {
       <PaneHeader eyebrow="Workspace security" title="Codebase"
         desc="Choose the single GitHub repository Act may inspect when it grounds a technical task. Only members with this permission can change it." />
       <Section title="Approved repository"
-        desc="Technical tasks are never grounded against Atmosphor’s own server source. If no repository is selected, Act stops before creating a technical task.">
+        desc="Technical tasks are never grounded against Vernais’s own server source. If no repository is selected, Act stops before creating a technical task.">
         {status === null ? <Skeleton height={54} /> : !status?.connected ? (
           <EmptyState icon="layers" title="Connect GitHub first">
             Connect the workspace GitHub integration, then return here to choose a repository.
@@ -787,7 +787,7 @@ function NotificationsPane({ notify }) {
 
   return (
     <div className="col gap4">
-      <PaneHeader eyebrow="Account" title="Notifications" desc="Choose how and what Atmosphor alerts you about. Your status (set from your avatar) can mute these — see below. Saved on this device." />
+      <PaneHeader eyebrow="Account" title="Notifications" desc="Choose how and what Vernais alerts you about. Your status (set from your avatar) can mute these — see below. Saved on this device." />
 
       <Section title="Delivery">
         {delivery.map((o) => {
@@ -1143,8 +1143,8 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
   if (!enabled) {
     return (
       <div className="col gap4">
-        <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Atmos you're using." />
-        <PlanCard badge="CURRENT PLAN" name="Atmos · Self-hosted" price="$0"
+        <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Vernais you're using." />
+        <PlanCard badge="CURRENT PLAN" name="Vernais · Self-hosted" price="$0"
           desc="Billing is disabled on this deployment — all features are unlimited and unmetered." />
       </div>
     );
@@ -1183,15 +1183,15 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
 
   return (
     <div className="col gap4">
-      <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Atmos you're using." />
+      <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Vernais you're using." />
 
       <PlanCard
         badge={bypass ? 'TESTING ACCOUNT' : 'CURRENT PLAN'}
-        name={bypass ? 'Internal · unlimited (test)' : (plan ? `Atmos · ${plan.name}` : 'No plan selected')}
+        name={bypass ? 'Internal · unlimited (test)' : (plan ? `Vernais · ${plan.name}` : 'No plan selected')}
         price={`$${(plan?.platform_fee || 0).toLocaleString()}`}
         desc={bypass
           ? 'This account bypasses billing — every limit is waived and nothing is metered or charged.'
-          : (plan ? (plan.blurb || 'Your current plan.') : 'Choose a plan to start using Atmos.')}>
+          : (plan ? (plan.blurb || 'Your current plan.') : 'Choose a plan to start using Vernais.')}>
         {!bypass && canManageBilling && (
           <Button variant="primary" onClick={() => setShowPicker(true)}>{plan ? 'Change plan' : 'Choose a plan'}</Button>
         )}
@@ -1270,7 +1270,7 @@ function AppearancePane({ theme, setTheme, notify }) {
 
   return (
     <div className="col gap4">
-      <PaneHeader eyebrow="Preferences" title="Appearance" desc="How Atmos looks on this device." />
+      <PaneHeader eyebrow="Preferences" title="Appearance" desc="How Vernais looks on this device." />
       <Section title="Theme" desc="Switch between the warm light and dark palettes.">
         <SegmentedControl box value={theme}
           onChange={(v) => setTheme?.(v)}

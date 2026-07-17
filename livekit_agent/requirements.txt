@@ -1,4 +1,4 @@
-# Atmos transcription agent — pin before deploying.
+# Vernais transcription agent — pin before deploying.
 livekit-agents>=1.0,<2.0
 livekit-plugins-deepgram>=1.0,<2.0    # swap for livekit-plugins-openai / -assemblyai if you prefer
 httpx>=0.27

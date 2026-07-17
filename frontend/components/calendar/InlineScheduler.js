@@ -408,7 +408,7 @@ export default function InlineScheduler({
                   {!isNew ? (
                     <button type="button" className="cal-meet-join" onClick={() => openMeeting(ev.id)}><Icon name="video" size={14} />Join meeting now</button>
                   ) : (
-                    <div className="cal-meet-note">An Atmos Meet link is added when you save. Guests get the join link.</div>
+                    <div className="cal-meet-note">A Vernais Meet link is added when you save. Guests get the join link.</div>
                   )}
                 </div>
               ) : null}

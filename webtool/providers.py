@@ -238,7 +238,7 @@ def stream_turn_openrouter(spec, messages, tools=None, tool_choice="auto", effor
         body["tool_choice"] = tool_choice
     headers = {"Authorization": f"Bearer {config.OPENROUTER_API_KEY}",
                "Content-Type": "application/json", "Accept": "text/event-stream",
-               "HTTP-Referer": "https://atmosphor.local", "X-Title": "Atmosphor"}
+               "HTTP-Referer": "https://atmosphor.local", "X-Title": "Vernais"}
     timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
     with httpx.Client(timeout=timeout) as c:
         stream, r = _open_with_backoff(c, "POST", config.OPENROUTER_CHAT_URL, headers=headers, json=body)

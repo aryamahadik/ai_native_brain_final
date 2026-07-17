@@ -115,7 +115,7 @@ const SORTS = [
 ];
 const SORT_OPTS = SORTS.map((s) => ({ value: s.id, label: s.label }));
 
-export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can = () => true }) {
+export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onOpenChange, can = () => true }) {
   const [folders, setFolders] = useState([]);
   const [usage, setUsage] = useState(null);
   const [view, setView] = useState('home');        // 'home' | 'all' | 'recent' | 'starred' | <folderId>
@@ -130,6 +130,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, can
   const [layout, setLayout] = useState('grid');     // 'grid' | 'list'
   const [selected, setSelected] = useState(null);   // open item (inspector)
   const [viewing, setViewing] = useState(null);     // item shown in the Quick Look viewer
+  // Report the open file UP so the shell keeps /storage/:id in the URL (inbound is the openFileId prop).
+  useEffect(() => { onOpenChange?.(viewing?.id || null); }, [viewing, onOpenChange]);
   // {id, surface:'tree'|'tile'} — SURFACE-AWARE on purpose. A bare id was the rename bug: a root
   // folder renders in BOTH the tree rail and the tile grid at Home, so one id mounted TWO autoFocus
   // inputs in a single commit. React focuses them in tree order, the tile stole focus from the tree

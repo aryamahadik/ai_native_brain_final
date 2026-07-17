@@ -12,13 +12,13 @@ const MOCK_ITEMS = [
   {
     id: 'n1', kind: 'signal', read: false, title: 'Promo-code failures crossed the decision bar',
     body: 'PromoValidationError spiking on checkout since v2.2.1', created_at: new Date(Date.now() - 6 * 60000).toISOString(),
-    actor: { name: 'Atmos' },
+    actor: { name: 'Vernais' },
     meta: { conf: 0.82, threshold: 0.7, solution: 'Roll back v2.2.1 promo validation', ready: true, initiative: 'IN-14', initiative_name: 'Checkout promo failures', tags: ['checkout', 'v2.2.1', 'stripe'] },
   },
   {
     id: 'n2', kind: 'decision', read: false, title: 'Recommended: patch promo validator',
     body: 'A candidate cleared the confidence bar', created_at: new Date(Date.now() - 22 * 60000).toISOString(),
-    actor: { name: 'Atmos' },
+    actor: { name: 'Vernais' },
     meta: { conf: 0.78, options: 3, solution: 'Patch PromoValidationError guard in v2.2.2', initiative: 'IN-14', initiative_name: 'Checkout promo failures' },
   },
   {
@@ -43,25 +43,25 @@ const MOCK_ITEMS = [
   {
     id: 'n5', kind: 'task', read: true, title: 'AT-355 is at risk',
     body: 'Scheduled finish is past the committed date', created_at: new Date(Date.now() - 3 * 3600000).toISOString(),
-    actor: { name: 'Atmos' },
+    actor: { name: 'Vernais' },
     meta: { atrisk: true, status: 'In Progress', assignee: 'Dana Lee', due: 'Jul 3', blocker: { code: 'AT-352', name: 'Awaiting staging deploy' }, initiative: 'IN-14' },
   },
   {
     id: 'n6', kind: 'launch', read: true, title: 'Promo-validation fix is improving conversion',
     body: 'Post-ship metric trending up', created_at: new Date(Date.now() - 5 * 3600000).toISOString(),
-    actor: { name: 'Atmos' },
+    actor: { name: 'Vernais' },
     meta: { good: true, metric: 'Checkout success rate', delta: '+6.4%', series: [58, 60, 61, 63, 65], initiative: 'IN-14', initiative_name: 'Checkout promo failures' },
   },
   {
     id: 'n7', kind: 'integration', read: true, title: 'Datadog disconnected',
     body: 'Token expired 2h ago — metrics stalled', created_at: new Date(Date.now() - 8 * 3600000).toISOString(),
-    actor: { name: 'Atmos' },
+    actor: { name: 'Vernais' },
     meta: { status: 'error', tool: 'Datadog', detail: 'Re-authenticate to resume the metrics stream.', tags: ['monitoring'] },
   },
   {
     id: 'n8', kind: 'digest', read: true, title: 'Since you were away',
     body: 'A quick roundup of what changed', created_at: new Date(Date.now() - 20 * 3600000).toISOString(),
-    actor: { name: 'Atmos' },
+    actor: { name: 'Vernais' },
     meta: {
       stats: [
         { n: 12, label: 'New signals across initiatives', accent: true, route: '#/inbox' },

@@ -879,7 +879,7 @@ def register(app, q, cmd):
         wh = _dec_webhook(_jload(conn.get("webhook"), {})) if conn else {}
         if not (conn and wh.get("enabled") and wh.get("token")):
             return {"ok": False, "error": "enable the webhook first"}
-        sample = {"id": f"test-{uuid.uuid4().hex[:8]}", "_test": True, "message": "Atmos webhook test event", "at": _now()}
+        sample = {"id": f"test-{uuid.uuid4().hex[:8]}", "_test": True, "message": "Vernais webhook test event", "at": _now()}
         n = _ingest_webhook_events(slug, conn, wh, [sample], nbytes=len(json.dumps(sample)))
         return {"ok": True, "ingested": n, "sample": sample}
 

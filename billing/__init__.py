@@ -1,4 +1,4 @@
-"""Billing + feature-gating for Atmos.
+"""Billing + feature-gating for Vernais.
 
 Account-level billing (the plan lives on the OWNER user): the plan caps how many workspaces an
 account may OWN, how many seats it sponsors, signals/day, scraping, and Enterprise-only features.

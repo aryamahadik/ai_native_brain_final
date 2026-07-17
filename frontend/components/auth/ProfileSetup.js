@@ -49,13 +49,13 @@ export default function ProfileSetup({ user, onCompleted, onLogout }) {
         <div className="row gap2">
           <span
             className="atmosphor-mark atmosphor-mark--solo"
-            role="img" aria-label="Atmosphor"
+            role="img" aria-label="Vernais"
             style={{
               width: 28, height: 28, display: 'inline-block', backgroundImage: 'url(/atmosphor-mark.png)',
               backgroundSize: '158%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', filter: 'invert(1) brightness(2)',
             }}
           />
-          <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-.02em' }}>Atmosphor</span>
+          <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-.02em' }}>Vernais</span>
           <span className="eyebrow" style={{ color: 'var(--on-panel-2)' }}>Setup</span>
         </div>
         <div>

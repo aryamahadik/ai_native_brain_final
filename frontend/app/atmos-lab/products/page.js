@@ -22,7 +22,7 @@ export default function ProductsPreview() {
       <div >
         <ProductsPage
           workspaceId="lab"
-          workspaceName="Atmos Lab"
+          workspaceName="Vernais Lab"
           theme={theme}
           onToggleTheme={toggleTheme}
           onNavigate={() => {}}

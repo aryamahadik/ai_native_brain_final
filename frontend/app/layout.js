@@ -8,7 +8,7 @@ import { AtmosProvider } from '../components/atmos-ui';
 
 export const metadata = {
   title: 'AI Brain Chat',
-  description: 'Atmosphor — investigate your workspace data',
+  description: 'Vernais — investigate your workspace data',
 };
 
 const themeInit = `(function(){try{var t=localStorage.getItem('theme')||'dark';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`;

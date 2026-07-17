@@ -38,6 +38,18 @@ export function domainFor(k) {
 export default function BrandLogo({ name, slug, size = 18, className = '', style, title, ...rest }) {
   const logo = getLogo(slug || name);
   const label = title || logo?.name || name || '';
+  // Some marks (Jira, Confluence, Teams) are polychrome via <linearGradient> referenced by
+  // `fill="url(#id)"`. The bundled ids are STATIC, so two copies of the same logo on one page emit
+  // duplicate ids — the browser resolves `url(#id)` to the FIRST match, and when that instance is
+  // hidden/unmounted the gradient-filled paths vanish, leaving only literally-coloured paths (Jira showed
+  // "only one part"). Namespacing every id + url(#) per instance with useId makes the reference collision-
+  // proof. useId is SSR-stable, so no hydration mismatch. No-op for the single-fill/mono logos.
+  const rawId = React.useId();
+  const body = React.useMemo(() => {
+    if (!logo || logo.body.indexOf('url(#') === -1) return logo ? logo.body : '';
+    const uid = 'bl' + String(rawId).replace(/[^a-zA-Z0-9]/g, '');
+    return logo.body.replace(/id="/g, `id="${uid}-`).replace(/url\(#/g, `url(#${uid}-`);
+  }, [logo, rawId]);
 
   if (!logo) {
     // Not one of our integrations (a scraped source, an unknown tool). Never guess
@@ -74,7 +86,7 @@ export default function BrandLogo({ name, slug, size = 18, className = '', style
         aria-label={label}
         focusable="false"
         preserveAspectRatio="xMidYMid meet"
-        dangerouslySetInnerHTML={{ __html: logo.body }}
+        dangerouslySetInnerHTML={{ __html: body }}
       />
     </span>
   );

@@ -129,7 +129,7 @@ export default function AuthFlow({ onAuthed, initialResetToken = '', onResetCons
       <aside className={`auth-brand auth-brand--${mode}`} aria-hidden="true">
         <div className="auth-brand__inner">
           <div className="auth-brand__logo">
-            <span className="amark" role="img" aria-label="Atmosphor" />
+            <span className="amark" role="img" aria-label="Vernais" />
           </div>
 
           <div>

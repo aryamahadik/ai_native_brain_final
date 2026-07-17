@@ -45,7 +45,7 @@ function FilePreview({ name, ext }) {
     );
   }
   const paras = [
-    'This document was read by Atmos (PP-OCRv5) and judged as fresh evidence against the open hypotheses for this initiative.',
+    'This document was read by Vernais (PP-OCRv5) and judged as fresh evidence against the open hypotheses for this initiative.',
     'The extracted passages are linked to the knowledge graph, so every claim in a report can trace back to the exact line here.',
     'Coupon validation p99 reached 812ms during the 14:02 burst; 38% of mobile sessions exceeded the checkout budget. The cold-start penalty disappears once the rule set is edge-cached.',
   ];
