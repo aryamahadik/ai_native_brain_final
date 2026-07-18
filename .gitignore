@@ -58,3 +58,6 @@ _scrape_*.json
 # DB migration tarballs / large local artifacts — NEVER commit
 arcade_migrate.tar.gz
 *.tar.gz
+
+# LiveKit config carries the API secret — never commit (use deploy/livekit.yaml.example as the template)
+deploy/livekit.yaml
