@@ -16,7 +16,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import './calendar.css';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { IconButton, Icon } from '@/components/atmos-ui';
-import { setRecording as apiSetRecording, finalizeMeeting } from '@/lib/meetingsApi';
+import { setRecording as apiSetRecording, finalizeMeeting, postCaption } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
 
@@ -246,10 +246,12 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       onFinal: (text) => {
         publish(CAP_TOPIC, { name: myName, text }, false);   // live caption to everyone (display only)
         pushCaption(myName, text);                            // and to me (no self-echo on the channel)
-        // The SAVED transcript now comes from the server-side faster-whisper agent
-        // (meetings/transcribe_agent.py) — it transcribes ALL participants browser-independently. This
-        // browser Web-Speech path is kept ONLY for LIVE in-meeting captions, so it no longer POSTs to the
-        // transcript buffer (doing so would double-record every Chrome user's speech alongside the agent).
+        // SAVE it to the transcript buffer: each participant's browser transcribes its OWN speech (Web
+        // Speech API) and POSTs it; the server merges everyone's into the meeting transcript → a dated
+        // Pages page. Reliable + ZERO server load (runs in the browser), Chrome/Edge only. The server-side
+        // whisper agent is an OPTIONAL alternative for cross-browser transcription — run only ONE of the two
+        // (stop atmos-transcribe when using this path) or every Chrome user's speech would be double-recorded.
+        postCaption(eid, text).catch(() => {});   // fire-and-forget; server buffers only while recording is on
       },
     });
     if (!t) return undefined;
