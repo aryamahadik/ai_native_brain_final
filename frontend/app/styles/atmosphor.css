@@ -200,9 +200,10 @@ input,select,textarea{font-family:inherit;}
 .seg__item:hover{color:var(--text);}
 .seg__item--active{background:var(--accent); color:var(--on-accent);}
 .seg__item--active:hover{color:var(--on-panel);}
-/* box-style segment (for dense toolbars) */
+/* box-style segment (for dense toolbars) — inner radius = outer(--r 3px) − 2px padding so the
+   selected item nests CONCENTRICALLY inside the track (was --r-xs 2px, which looked off). */
 .seg--box{border-radius:var(--r);}
-.seg--box .seg__item{border-radius:var(--r-xs);}
+.seg--box .seg__item{border-radius:calc(var(--r) - 2px);}
 .seg--box .seg__item--active{background:var(--over); color:var(--text-strong); box-shadow:var(--shadow-sm);}
 
 /* --------------------------------------------------------------- fields ----- */

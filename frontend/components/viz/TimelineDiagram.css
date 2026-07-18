@@ -22,7 +22,7 @@
 .iviz-tlt-row:last-child { border-bottom: none; }
 .iviz-tlt-row--click { cursor: pointer; }
 .iviz-tlt-row--click:hover { background: var(--hairline-soft); }
-.iviz-tlt-row--on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.iviz-tlt-row--on { background: var(--accent-soft); }
 .iviz-tlt-table td { padding: var(--s-3) var(--s-3); vertical-align: top; line-height: 1.45; }
 .iviz-tlt-table td:first-child { padding-left: var(--s-4); }
 /* the timestamp is DATA, not an action — keep it quiet ink+tabular so the

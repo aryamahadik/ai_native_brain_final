@@ -12,8 +12,8 @@
 .nxl-head{ flex:none; display:flex; flex-direction:column; gap:9px; padding:14px 14px 11px; border-bottom:1px solid var(--hairline); background:var(--bg); }
 .nxl-titlerow{ display:flex; align-items:center; gap:8px; min-width:0; }
 .nxl-title{ font-size:16px; font-weight:600; letter-spacing:-.02em; color:var(--text-strong); margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.nxl-count{ font-family:var(--mono); font-size:10px; font-weight:600; letter-spacing:.04em; color:var(--accent); background:var(--accent-weak); border-radius:var(--r-pill); padding:2px 7px; flex:none; }
-.nxl-count--zero{ display:inline-flex; align-items:center; gap:4px; color:var(--success); background:var(--success-weak); }
+.nxl-count{ font-family:var(--sans); font-size:12px; font-weight:600; color:var(--accent); flex:none; font-variant-numeric:tabular-nums; }
+.nxl-count--zero{ display:inline-flex; align-items:center; gap:4px; color:var(--success); }
 
 .nxl-search{ display:flex; align-items:center; gap:8px; height:30px; padding:0 9px; border:1px solid var(--border); border-radius:var(--r); background:var(--field); color:var(--text-3); transition:border-color var(--d1), box-shadow var(--d1); }
 .nxl-search:focus-within{ border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-weak); color:var(--text-2); }
@@ -26,7 +26,7 @@
 .nxl-seg__item{ flex:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; height:24px; border:0; background:none; border-radius:var(--r-sm); font:inherit; font-size:var(--t-xs); font-weight:500; color:var(--text-2); cursor:pointer; transition:background var(--d1), color var(--d1); }
 .nxl-seg__item:hover{ color:var(--text); }
 .nxl-seg__item--on{ background:var(--bg); color:var(--text-strong); box-shadow:var(--shadow-sm); }
-.nxl-seg__n{ font-family:var(--mono); font-size:9.5px; color:var(--text-3); }
+.nxl-seg__n{ font-family:var(--sans); font-size:11px; font-variant-numeric:tabular-nums; line-height:1; color:var(--text-3); }
 .nxl-seg__n--accent{ color:var(--accent); font-weight:700; }
 
 /* ── day groups (sticky editorial dividers) ─────────────────────────────── */

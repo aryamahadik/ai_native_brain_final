@@ -231,18 +231,6 @@
 }
 .subnav--pages .doctree__item--active .subitem__t { font-weight: 550; }
 
-/* the active row gets a subtle left accent marker (Notion/Linear feel) */
-.subnav--pages .doctree__item--active::before {
-  content: '';
-  position: absolute;
-  left: 1px;
-  top: 5px;
-  bottom: 5px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-
 /* drop-target row */
 .subnav--pages .doctree__item--drop {
   background: var(--accent-weak);

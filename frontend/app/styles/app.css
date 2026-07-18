@@ -605,7 +605,6 @@
 .pset-item svg{ color:var(--text-3); flex:none; }
 .pset-item:hover{ background:var(--hover); color:var(--text); }
 .pset-item--active{ background:color-mix(in oklab, var(--canvas), var(--accent) 10%); color:var(--text-strong); font-weight:600; }
-.pset-item--active::before{ content:''; position:absolute; left:4px; top:50%; transform:translateY(-50%); width:3px; height:16px; border-radius:2px; background:var(--accent); }
 .pset-item--active svg{ color:var(--accent); }
 .pset-item--danger{ color:var(--danger); }
 .pset-item--danger svg{ color:var(--danger); }

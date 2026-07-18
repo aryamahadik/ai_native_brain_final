@@ -104,3 +104,23 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
    internal max-width at every viewport. Match .document's max-width so the
    toolbar (Update report / Download PDF) stays flush with the document edge. */
 .rpt-detail{ width:min(100%, 1040px); margin-left:auto; margin-right:auto; }
+
+/* ============ UI POLISH — universal overrides (2026-07-18) ============ */
+
+/* Icon-only buttons: on hover just RECOLOR the glyph — never a fill/border box.
+   Scoped to .btn--icon so labelled ghost/text buttons keep their hover fill; primary/
+   accent/danger icon buttons keep their fill. Higher specificity than the base .btn:hover,
+   .btn--ghost:hover and the Pages-route override, and additions.css loads last. */
+.btn--icon:not(.btn--primary):not(.btn--accent):not(.btn--danger):hover{
+  background:transparent; border-color:transparent; color:var(--text);
+}
+
+/* Micro-labels/eyebrows/metas → normal system sans (not the mono "instrument" font).
+   NUMBER classes (.mono/.num/.td-num) deliberately stay mono — those are tabular digits. */
+.eyebrow, .metric__label, .cw-metric__eyebrow, .trace__meta, .ro-msg__meta,
+.lc-file__meta, .fileviewer__sub, .bill__ov-head{ font-family:var(--sans); }
+
+/* Label-adjacent COUNTS/BADGES → normal sans tabular digits, vertically centered next to text. */
+.tab__count, .nav-item__badge, .subitem__badge, .ini-conf__n{
+  font-family:var(--sans); font-variant-numeric:tabular-nums; line-height:1;
+}

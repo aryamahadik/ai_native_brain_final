@@ -34,7 +34,7 @@
 
 /* ── chat context rail content (.ctxr-*) — live workspace intelligence ── */
 .ctxr-refresh{ display:grid; place-items:center; width:22px; height:22px; border:0; border-radius:var(--r-sm); background:none; color:var(--text-3); cursor:pointer; transition:background var(--d1),color var(--d1); }
-.ctxr-refresh:hover{ background:var(--fill-2); color:var(--text); }
+.ctxr-refresh:hover{ color:var(--text); }
 .ctxr-quiet{ font-size:var(--t-xs); color:var(--text-3); line-height:1.5; padding:2px 0 4px; }
 /* this conversation — case-file digest */
 .ctxr-case{ border:1px solid var(--border); border-radius:var(--r-lg); background:var(--bg-elev); padding:10px 11px; margin-bottom:9px; }
@@ -1569,10 +1569,10 @@
 .cal-today:hover{background:var(--pearl);}
 .cal-nav{display:flex;gap:2px;}
 .cal-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border:1px solid transparent;background:transparent;color:var(--ink-2);border-radius:var(--r-sm);}
-.cal-iconbtn:hover{background:var(--pearl);}
+.cal-iconbtn:hover{color:var(--ink);}
 .cal-range{font-family:var(--font-display);font-size:16px;font-weight:500;color:var(--ink);margin-left:2px;letter-spacing:-.01em;}
-.cal-bell{position:relative;width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--hairline);border-radius:var(--r-sm);background:var(--canvas);color:var(--ink-2);}
-.cal-bell:hover{background:var(--pearl);}
+.cal-bell{position:relative;width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:var(--r-sm);background:transparent;color:var(--ink-2);}
+.cal-bell:hover{color:var(--ink);}
 .cal-bell-dot{position:absolute;top:5px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--coral);border:1.5px solid var(--canvas);}
 .cal-viewseg{display:inline-flex;border:1px solid var(--hairline-strong);border-radius:var(--r-sm);overflow:hidden;}
 .cal-viewseg-btn{border:none;background:var(--canvas);color:var(--ink-3);font-weight:500;font-size:var(--t-sm);padding:7px 15px;border-right:1px solid var(--hairline);}

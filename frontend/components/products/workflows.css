@@ -33,10 +33,6 @@
 }
 .wfm-card:hover{ box-shadow:var(--shadow); }
 .wfm-card--active{ border-color:var(--accent-line); }
-.wfm-card--active::before{
-  content:""; position:absolute; left:0; top:var(--s4); bottom:var(--s4); width:3px;
-  background:var(--accent); border-radius:0 var(--r-xs) var(--r-xs) 0;
-}
 .wfm-card--locked{ background:linear-gradient(0deg, var(--fill), var(--fill)) padding-box, var(--bg); }
 
 .wfm-card__head{ display:flex; align-items:flex-start; gap:var(--s3); }
