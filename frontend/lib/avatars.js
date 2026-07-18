@@ -56,17 +56,17 @@ function hashStr(s) {
   return h >>> 0;
 }
 
-// Emoji-FORWARD premium set: lead with colorful emoji faces (the free, high-quality Apple-Genmoji-like
-// look — funEmoji + bigSmile) then a range of premium illustrated people so the picker stays varied.
+// REALISTIC-FORWARD premium set: lead with the most person-like modern illustrated styles (the closest
+// to a "real" avatar achievable procedurally — true photorealistic needs an external AI-face service).
+// funEmoji/bigSmile stay in the mix as the Genmoji-style option.
 const STYLES = [
-  { key: 'funEmoji',   style: funEmoji },     // colorful emoji faces — the Genmoji-like look
-  { key: 'bigSmile',   style: bigSmile },     // friendly modern faces
+  { key: 'avataaars',  style: avataaars },    // modern vector PEOPLE — the most "real person" look
+  { key: 'adventurer', style: adventurer },   // warm, detailed illustrated people
+  { key: 'micah',      style: micah },         // clean modern flat people
   { key: 'personas',   style: personas },
-  { key: 'notionists', style: notionists },
-  { key: 'adventurer', style: adventurer },
-  { key: 'micah',      style: micah },
-  { key: 'avataaars',  style: avataaars },
   { key: 'lorelei',    style: lorelei },
+  { key: 'notionists', style: notionists },
+  { key: 'funEmoji',   style: funEmoji },      // Genmoji-style emoji faces (kept as an option)
   { key: 'bigEars',    style: bigEars },
 ];
 
