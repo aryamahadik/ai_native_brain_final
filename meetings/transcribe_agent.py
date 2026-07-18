@@ -111,31 +111,42 @@ async def _post_caption(client: httpx.AsyncClient, eid, db, identity, speaker, t
     if not text:
         return
     try:
-        await client.post(
+        r = await client.post(
             f"{BACKEND}/api/meetings/agent-caption",
             headers={"X-Meeting-Agent-Token": AGENT_TOKEN},
             json={"eid": eid, "db": db or "", "identity": identity or "", "speaker": speaker or "Speaker", "text": text},
             timeout=10,
         )
+        body = {}
+        try:
+            body = r.json()
+        except Exception:
+            pass
+        if r.status_code != 200 or body.get("ok") is False:
+            log.warning("caption POST → %s %s", r.status_code, (r.text or "")[:200])
     except Exception as e:
         log.warning("caption POST failed: %s", e)
 
 
 async def entrypoint(ctx: JobContext):
-    db, eid = _parse_room(ctx.room.name)
+    # CONNECT FIRST — ctx.room.name is only populated AFTER connecting. Reading it before returned "" and
+    # the agent left every meeting immediately (the empty-transcript bug).
+    await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
+    room_name = ctx.room.name or ""
+    db, eid = _parse_room(room_name)
     if not eid:
-        log.info("room %s is not a meeting room — leaving", ctx.room.name)
+        log.info("not a meeting room: %r — leaving", room_name)
         return
-    log.info("transcribing meeting eid=%s db=%s room=%s", eid, db, ctx.room.name)
+    log.info("JOINED meeting eid=%s db=%s room=%s", eid, db, room_name)
 
     vad = ctx.proc.userdata["vad"]
     whisper = ctx.proc.userdata["stt"]
-    # Whisper isn't streaming → VAD-segment it into utterances
-    stt_impl = stt.StreamAdapter(stt=whisper, vad=vad)
+    stt_impl = stt.StreamAdapter(stt=whisper, vad=vad)   # VAD segments non-streaming whisper into utterances
     client = httpx.AsyncClient()
 
-    async def transcribe_track(participant: rtc.RemoteParticipant, track: rtc.Track):
-        speaker = participant.name or participant.identity or "Speaker"
+    async def transcribe_track(participant, track):
+        speaker = getattr(participant, "name", None) or participant.identity or "Speaker"
+        log.info("transcribing audio from %s (%s)", speaker, participant.identity)
         audio_stream = rtc.AudioStream(track)
         stt_stream = stt_impl.stream()
 
@@ -144,6 +155,7 @@ async def entrypoint(ctx: JobContext):
                 if ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT and ev.alternatives:
                     text = (ev.alternatives[0].text or "").strip()
                     if text:
+                        log.info("[%s] %s", speaker, text)
                         await _post_caption(client, eid, db, participant.identity, speaker, text)
 
         consumer = asyncio.create_task(_consume())
@@ -154,12 +166,23 @@ async def entrypoint(ctx: JobContext):
             stt_stream.end_input()
             await consumer
 
-    @ctx.room.on("track_subscribed")
-    def _on_track(track, publication, participant):
-        if track.kind == rtc.TrackKind.KIND_AUDIO:
+    def _maybe_track(participant, track):
+        if getattr(track, "kind", None) == rtc.TrackKind.KIND_AUDIO:
             asyncio.create_task(transcribe_track(participant, track))
 
-    await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
+    ctx.room.on("track_subscribed", lambda track, pub, participant: _maybe_track(participant, track))
+
+    # also handle audio tracks that were already subscribed during connect (before the handler attached)
+    try:
+        for p in ctx.room.remote_participants.values():
+            for pub in p.track_publications.values():
+                tr = getattr(pub, "track", None)
+                if tr is not None:
+                    _maybe_track(p, tr)
+    except Exception as e:
+        log.warning("existing-track scan failed: %s", e)
+
+    log.info("agent ready — waiting for audio…")
 
 
 if __name__ == "__main__":
