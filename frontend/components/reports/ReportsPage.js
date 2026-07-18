@@ -11,7 +11,7 @@ import { listInitiatives } from '@/lib/initiativesApi';
 import { getReport, regenerateReport, downloadReportPdf } from '@/lib/reportsApi';
 import ReportDocument from '@/components/reports/ReportDocument';
 import {
-  Icon, Button, IconButton, FileBadge, Chip, Spinner, EmptyState, useMenu,
+  Icon, Button, IconButton, FileBadge, Chip, Spinner, Skeleton, EmptyState, useMenu,
 } from '@/components/atmos-ui';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
@@ -208,8 +208,19 @@ export default function ReportsPage({ openId = null, onConsumeOpen, onOpenChange
           </div>
 
           {loading ? (
-            <div className="row gap2" style={{ padding: 'var(--s-6) 0', justifyContent: 'center' }}>
-              <Spinner size={16} /> <span className="muted">Loading reports…</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {[...Array(8)].map((_, i) => (
+                <div key={i} className="row gap3" style={{ alignItems: 'center', padding: '11px 12px', border: '1px solid var(--hairline)', borderRadius: 'var(--r-sm)' }}>
+                  <Skeleton width={30} height={30} style={{ flex: 'none', borderRadius: 4 }} />
+                  <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
+                    <Skeleton width="45%" height={13} />
+                    <Skeleton width="28%" height={9} />
+                  </div>
+                  <Skeleton width={44} height={14} style={{ flex: 'none' }} />
+                  <Skeleton width={92} height={20} style={{ flex: 'none' }} />
+                  <Skeleton width={70} height={12} style={{ flex: 'none' }} />
+                </div>
+              ))}
             </div>
           ) : err ? (
             <EmptyState icon="alert" title="Could not load reports">{err}</EmptyState>

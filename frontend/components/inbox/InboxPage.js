@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toast } from '@/lib/notify';
 import {
   listInbox, markInboxRead, markInboxUnread, archiveInbox, unarchiveInbox, deleteInbox,
-  openMeeting, openInCalendar,
+  openMeeting, openInCalendar, rsvpMeeting,
 } from '@/lib/meetingsApi';
 import * as livechatApi from '@/lib/livechatApi';
 import {
@@ -556,6 +556,23 @@ function ReadingPane({
   const isMention = cat === 'mention';
   const isMeetingSummary = cat === 'meeting' && (n.kind === 'meeting' || m.action_items);
   const isMeetingEvent = !isMeetingSummary && !!n.meeting;
+  const mt = n.meeting || {};
+  const myRsvp = mt.my_rsvp || null;               // the viewer's current answer (from the backend meeting ctx)
+  const transcriptPageId = mt.transcript_ref && mt.transcript_ref.target_id;
+
+  // Open a Pages page (the meeting transcript) — the app deep-links a page via this event,
+  // mirroring atmos-open-calendar-event / atmos-open-initiative (AppShell → setPageDeepLink).
+  const openPage = (pageId) => {
+    if (!pageId) return;
+    try { window.dispatchEvent(new CustomEvent('atmos-open-page', { detail: { id: pageId } })); } catch { /* noop */ }
+  };
+  const doRsvp = (e, status) => {
+    e.stopPropagation();
+    if (!n.meeting_id) return;
+    rsvpMeeting(n.meeting_id, status);
+    const label = status === 'accepted' ? 'Going' : status === 'declined' ? 'Not going' : 'Maybe';
+    toast(`RSVP sent · ${label}`, { kind: 'success' });
+  };
 
   // BODY hero — a recessed content panel; it never renders its own actions (those dock in the footer).
   let hero = null;
@@ -573,15 +590,18 @@ function ReadingPane({
   const actions = [];
   const push = (el) => actions.push(el);
   if (isMeetingSummary && m.page_id) push(<Button key="sum" variant="accent" pill icon="file" onClick={() => onOpenInitiative(initId, 'Identify')}>Open summary</Button>);
-  if (isMeetingSummary && n.meeting_id) {
-    push(<Button key="tr" variant="ghost" pill icon="file" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>);
-    push(<Button key="rec" variant="ghost" pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>);
+  // Transcript opens the transcript PAGE (not the calendar), and ONLY when a transcript exists.
+  if (isMeetingSummary && m.page_id) {
+    push(<Button key="tr" variant="ghost" pill icon="file" onClick={(e) => { e.stopPropagation(); openPage(m.page_id); }}>Transcript</Button>);
   }
   if (isMeetingEvent) {
     if (n.joinable) push(<Button key="join" variant="accent" pill icon="video" onClick={onJoin}>Join now</Button>);
-    if (n.meeting_id) {
-      push(<Button key="mtr" variant="ghost" pill icon="file" onClick={() => onOpenCalendar(n.meeting_id)}>Transcript</Button>);
-      push(<Button key="mrec" variant="ghost" pill icon="eye" onClick={() => onOpenCalendar(n.meeting_id)}>Recording</Button>);
+    // RSVP — reflects the viewer's current answer (primary = selected); a click sends the new answer.
+    push(<Button key="rsvp-y" size="sm" variant={myRsvp === 'accepted' ? 'primary' : 'ghost'} pill onClick={(e) => doRsvp(e, 'accepted')}>Yes</Button>);
+    push(<Button key="rsvp-n" size="sm" variant={myRsvp === 'declined' ? 'primary' : 'ghost'} pill onClick={(e) => doRsvp(e, 'declined')}>No</Button>);
+    push(<Button key="rsvp-m" size="sm" variant={myRsvp === 'maybe' ? 'primary' : 'ghost'} pill onClick={(e) => doRsvp(e, 'maybe')}>Maybe</Button>);
+    if (transcriptPageId) {
+      push(<Button key="mtr" variant="ghost" pill icon="file" onClick={(e) => { e.stopPropagation(); openPage(transcriptPageId); }}>Transcript</Button>);
     }
   }
   if (cat === 'decision' && initId) push(<Button key="dec" variant="accent" pill icon="check" onClick={() => onOpenInitiative(initId, 'Decide')}>Approve &amp; plan</Button>);
@@ -615,7 +635,7 @@ function ReadingPane({
                 <IconButton variant="ghost" size="sm" title="Restore to inbox" onClick={onUnarchive}><Icon name="refresh" size={14} /></IconButton>
               ) : (
                 <>
-                  <IconButton variant="ghost" size="sm" title="Mark unread" onClick={onMarkUnread}><Icon name="mail" size={14} /></IconButton>
+                  <IconButton variant="ghost" size="sm" title="Mark unread" onClick={onMarkUnread}><Icon name="dot" size={14} /></IconButton>
                   <IconButton variant="ghost" size="sm" title="Archive" onClick={onArchive}><Icon name="archive" size={14} /></IconButton>
                 </>
               )}

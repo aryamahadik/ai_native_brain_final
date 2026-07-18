@@ -60,7 +60,7 @@
 .nxi__title{ flex:1; min-width:0; font-size:var(--t-sm); font-weight:550; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .nxi--unread .nxi__title{ font-weight:700; color:var(--text-strong); }
 .nxi__when{ flex:none; font-family:var(--mono); font-size:9.5px; color:var(--text-2); }
-.nxi__preview{ font-size:var(--t-xs); color:var(--text); line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; }
+.nxi__preview{ font-size:var(--t-xs); color:var(--text); line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .nxi--unread .nxi__preview{ color:var(--text-strong); }
 .nxi__meta{ display:flex; align-items:center; gap:7px; min-width:0; margin-top:2px; }
 .nxi__tag{ font-family:var(--mono); font-size:8.5px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; padding:1.5px 6px; border-radius:var(--r-pill); background:var(--fill-2); color:var(--text); flex:none; }
@@ -126,7 +126,7 @@
 .nxr__meta{ display:flex; align-items:center; gap:8px; min-width:0; margin-top:9px; }
 .nxr__actor{ font-size:14px; font-weight:600; color:var(--text); flex:none; }
 .nxr__sep{ color:var(--text-3); flex:none; }
-.nxr__srcline{ font-size:14px; color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1; }
+.nxr__srcline{ font-size:14px; color:var(--text-2); min-width:0; flex:1; line-height:1.5; }
 .nxr__when{ margin-left:auto; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); flex:none; white-space:nowrap; }
 
 /* BODY — heroes become RECESSED insets (ink-washed, hairline, no shadow): the card

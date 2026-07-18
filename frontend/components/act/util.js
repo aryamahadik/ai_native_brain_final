@@ -35,6 +35,11 @@ export const PRI_TAG = { critical: 'P1', high: 'P2', medium: 'P3', low: 'P4' };
 export const TAG_PRI = { P1: 'critical', P2: 'high', P3: 'medium', P4: 'low' };
 export const priToTag = (p) => PRI_TAG[p] || 'P3';
 
+// TYPE_ICON — a DISTINCT glyph per task category (Engineering/Design/Non-tech/Bug), used as the
+// `icon:` field on Select/Menu items in place of a colored dot. `bug` has no FLOW_META entry (a bug
+// is always filed under an existing task), so its icon lives here alongside the three real flows.
+export const TYPE_ICON = { tech: 'bolt', design: 'grid', nontech: 'card', bug: 'flag' };
+
 // universal PHASE (the reference's board grouping colors + list groups). A stage/status maps to a phase.
 export const PHASE_META = {
   todo: { key: 'todo', label: 'To Do', color: '#9a948c' },

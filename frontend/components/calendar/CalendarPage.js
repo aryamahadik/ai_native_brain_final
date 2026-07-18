@@ -15,7 +15,7 @@ import CalendarSidebar from './CalendarSidebar';
 import CalendarBell from './CalendarBell';
 import EventPopover from './EventPopover';
 import Avatar from '@/lib/avatars';
-import { Icon, IconButton } from '@/components/atmos-ui';
+import { Icon, IconButton, Skeleton } from '@/components/atmos-ui';
 import { listEvents, createEvent, updateEvent, deleteEvent } from '@/lib/calendarApi';
 import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, declineProposal } from '@/lib/meetingsApi';
 import { listInitiatives } from '@/lib/initiativesApi';
@@ -519,7 +519,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
               <button type="button" className="cal-iconbtn" aria-label="Next" onClick={() => nav(1)}><Icon name="chevRight" size={15} /></button>
             </div>
             <span className="cal-range">{headerLabel}</span>
-            {loading ? <span className="cal-loading-dot" /> : null}
+            {loading ? <Skeleton width={84} height={12} style={{ borderRadius: 6 }} /> : null}
             <span className="cal-toolbar-sp" />
             <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
             <div className="cal-viewseg">

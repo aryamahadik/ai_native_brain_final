@@ -23,7 +23,7 @@
 import { useEffect, useState } from 'react';
 import api from '@/lib/actApi';
 import { toast } from '@/lib/notify';
-import { FLOW_META } from '@/components/act/util';
+import { FLOW_META, TYPE_ICON } from '@/components/act/util';
 import { Modal, Select, Button, Icon } from '@/components/atmos-ui';
 
 export default function CreateTaskModal({
@@ -46,7 +46,7 @@ export default function CreateTaskModal({
   }, [open]);
 
   const iniOpts = iniList.map((x) => ({ value: x.id, label: `${x.code} · ${x.name}`, dot: x.color }));
-  const typeOpts = Object.keys(FLOW_META).map((k) => ({ value: k, label: FLOW_META[k].label, dot: FLOW_META[k].color }));
+  const typeOpts = Object.keys(FLOW_META).map((k) => ({ value: k, label: FLOW_META[k].label, icon: TYPE_ICON[k] }));
   const memberOpts = members.map((m) => ({ value: m.id, label: m.name || m.email || m.id, avatarId: m.avatar, avatarSeed: m.email || m.name }));
 
   const create = async () => {

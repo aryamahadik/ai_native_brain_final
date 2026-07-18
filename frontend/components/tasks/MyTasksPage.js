@@ -4,10 +4,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMyTasks } from '@/lib/actApi';
 import { teamApi } from '@/lib/teamApi';
-import { FLOW_META, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate } from '@/components/act/util';
+import { FLOW_META, TYPE_ICON, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate } from '@/components/act/util';
 import {
   SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Icon,
-  Spinner, Button, EmptyState, useMenu,
+  Skeleton, Button, EmptyState, useMenu,
 } from '@/components/atmos-ui';
 import './mytasks.css';
 
@@ -21,7 +21,6 @@ const PHASE = {
 const PHASE_ORDER = ['todo', 'progress', 'review', 'done'];
 /* colorful column icon per phase (mirrors the initiative kanban's .kcol__ico chips). */
 const PHASE_ICON = { todo: 'clock', progress: 'spark', review: 'search', done: 'check' };
-const TYPE_ICON = { tech: 'db', design: 'grid', nontech: 'card', bug: 'flag' };
 const STATUS_PHASE = {
   todo: 'todo', in_progress: 'progress',
   in_review: 'review', merged: 'review', verifying: 'review', approved: 'review',
@@ -144,7 +143,7 @@ export default function MyTasksPage({ onOpenTask }) {
   ]);
   const openTypeMenu = (e) => openMenu(e.currentTarget, [
     { label: 'All types', selected: !f.type, onClick: () => setFilter({ type: '' }) }, { sep: true },
-    ...['tech', 'design', 'nontech', 'bug'].map((k) => ({ label: k === 'bug' ? 'Bug' : FLOW_META[k].label, dot: k === 'bug' ? BUG_COLOR : FLOW_META[k].color, selected: f.type === k, onClick: () => setFilter({ type: k }) })),
+    ...['tech', 'design', 'nontech', 'bug'].map((k) => ({ label: k === 'bug' ? 'Bug' : FLOW_META[k].label, icon: TYPE_ICON[k], selected: f.type === k, onClick: () => setFilter({ type: k }) })),
   ]);
   const openPriMenu = (e) => openMenu(e.currentTarget, [
     { label: 'All priorities', selected: !f.pri, onClick: () => setFilter({ pri: '' }) }, { sep: true },
@@ -297,7 +296,24 @@ export default function MyTasksPage({ onOpenTask }) {
   );
 
   /* ---------- render ---------- */
-  if (loading) return <div className="view__pad"><div className="row gap2 muted"><Spinner size={15} /> Loading your tasks…</div></div>;
+  if (loading) return (
+    <div className="view__pad view__pad--wide" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* header */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <Skeleton width={130} height={10} />
+        <Skeleton width={210} height={26} />
+        <Skeleton width={300} height={12} />
+      </div>
+      {/* view + filter toolbar */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {[...Array(4)].map((_, i) => <Skeleton key={i} width={94} height={30} />)}
+      </div>
+      {/* task rows */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+        {[...Array(8)].map((_, i) => <Skeleton key={i} height={46} />)}
+      </div>
+    </div>
+  );
   if (err) return (
     <div className="view__pad">
       <EmptyState icon="bolt" title="Couldn’t load your tasks">

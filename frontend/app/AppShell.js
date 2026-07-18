@@ -513,6 +513,18 @@ export default function AppShell() {
     return () => window.removeEventListener('atmos-open-initiative', h);
   }, []);
 
+  // Deep-link to a Pages page (e.g. the inbox meeting-card Transcript button opens the transcript page).
+  useEffect(() => {
+    const h = (e) => {
+      const d = (e && e.detail) || {};
+      if (!d.id) return;
+      setPageDeepLink(d.id);
+      setActiveSection('pages');
+    };
+    window.addEventListener('atmos-open-page', h);
+    return () => window.removeEventListener('atmos-open-page', h);
+  }, []);
+
   // ── URL ⇆ section sync ─────────────────────────────────────────────────────────────────────
   // The section state above stays the render source of truth; here we project it onto the browser
   // URL (so every section is a real, shareable, back/forward-able URL) and read the URL back on a

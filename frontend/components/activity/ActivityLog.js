@@ -19,7 +19,7 @@ import { getActivity } from '@/lib/activityApi';
 import { resolveSlug } from '@/lib/integrationLogos';
 import UserAvatar from '@/components/UserAvatar';
 import {
-  Button, IconButton, Chip, Icon, BrandLogo, Select, Spinner, EmptyState, Drawer,
+  Button, IconButton, Chip, Icon, BrandLogo, Select, Spinner, Skeleton, EmptyState, Drawer,
 } from '@/components/atmos-ui';
 
 // ── category & action presentation ───────────────────────────────────────────
@@ -347,11 +347,20 @@ export default function ActivityLog() {
           </div>
         </div>
 
-        {/* loading skeleton */}
+        {/* loading skeleton — mirrors the feed rows (medallion · avatar · action · when) */}
         {loading && (
-          <div className="row gap2" style={{ padding: '8px 30px', alignItems: 'center' }}>
-            <Spinner size={16} />
-            <span className="muted" style={{ fontSize: 'var(--t-sm)' }}>Loading activity…</span>
+          <div style={{ padding: '4px 30px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {[...Array(8)].map((_, i) => (
+              <div key={i} className="row gap2" style={{ alignItems: 'center' }}>
+                <Skeleton width={28} height={28} style={{ flex: 'none', borderRadius: 4 }} />
+                <Skeleton width={24} height={24} style={{ flex: 'none', borderRadius: '50%' }} />
+                <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
+                  <Skeleton width="40%" height={12} />
+                  <Skeleton width="22%" height={9} />
+                </div>
+                <Skeleton width={90} height={11} style={{ flex: 'none' }} />
+              </div>
+            ))}
           </div>
         )}
 
