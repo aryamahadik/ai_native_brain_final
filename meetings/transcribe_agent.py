@@ -71,6 +71,25 @@ def _parse_room(name: str):
     return db or None, eid or None
 
 
+# ── audio → 16 kHz mono float32 (faster-whisper's input), version-proof ──────────────────────────
+def _frame_to_16k_mono(frame):
+    """An AudioFrame's samples as 16 kHz mono float32 in [-1, 1]. Done in numpy — newer livekit-rtc
+    REMOVED AudioFrame.remix_and_resample(), and this needs no resampler API, so it works across rtc
+    versions. Downmixes multi-channel and linearly resamples to 16 kHz only if the frame isn't already
+    there (the AudioStream is configured to 16 kHz mono, so this is usually a no-op read)."""
+    data = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32) / 32768.0
+    ch = int(getattr(frame, "num_channels", 1) or 1)
+    if ch > 1 and data.size >= ch:
+        data = data.reshape(-1, ch).mean(axis=1)                      # downmix → mono
+    sr = int(getattr(frame, "sample_rate", 16000) or 16000)
+    if sr != 16000 and data.size:
+        n_out = int(round(data.size * 16000 / sr))
+        if n_out > 0:
+            data = np.interp(np.linspace(0, data.size, n_out, endpoint=False),
+                             np.arange(data.size), data).astype(np.float32)   # linear resample → 16 kHz
+    return np.ascontiguousarray(data, dtype=np.float32)
+
+
 # ── custom STT wrapping self-hosted faster-whisper (non-streaming; StreamAdapter+VAD segments it) ──
 class WhisperSTT(stt.STT):
     def __init__(self):
@@ -101,9 +120,9 @@ class WhisperSTT(stt.STT):
     async def _recognize_impl(self, buffer: AudioBuffer, *, language, conn_options: APIConnectOptions) -> stt.SpeechEvent:
         try:
             model = await self._ensure_model()
-            # merge the VAD-segmented frames → 16 kHz mono float32 (faster-whisper's expected input)
-            frame = rtc.combine_audio_frames(buffer).remix_and_resample(16000, 1)
-            audio = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32) / 32768.0
+            # merge the VAD-segmented frames → 16 kHz mono float32 (via _frame_to_16k_mono — version-proof,
+            # replaces the removed AudioFrame.remix_and_resample()).
+            audio = _frame_to_16k_mono(rtc.combine_audio_frames(buffer))
             lang = language or WHISPER_LANG
 
             def _run():
@@ -170,7 +189,12 @@ async def entrypoint(ctx: JobContext):
     async def transcribe_track(participant, track):
         speaker = getattr(participant, "name", None) or participant.identity or "Speaker"
         log.info("transcribing audio from %s (%s)", speaker, participant.identity)
-        audio_stream = rtc.AudioStream(track)
+        # Ask LiveKit for 16 kHz mono at the source (what the VAD + whisper want). Guard the ctor —
+        # older livekit-rtc AudioStream signatures don't accept these kwargs.
+        try:
+            audio_stream = rtc.AudioStream(track, sample_rate=16000, num_channels=1)
+        except TypeError:
+            audio_stream = rtc.AudioStream(track)
         stt_stream = stt_impl.stream()
 
         async def _consume():
@@ -184,9 +208,15 @@ async def entrypoint(ctx: JobContext):
         consumer = asyncio.create_task(_consume())
         try:
             async for ev in audio_stream:
-                stt_stream.push_frame(ev.frame)
+                try:
+                    stt_stream.push_frame(ev.frame)
+                except RuntimeError:
+                    break   # STT stream closed (participant left / prior error) — stop feeding it
         finally:
-            stt_stream.end_input()
+            try:
+                stt_stream.end_input()
+            except RuntimeError:
+                pass
             await consumer
 
     def _maybe_track(participant, track):
