@@ -1067,7 +1067,7 @@ export default function InboxPage({
           )}
         </div>
       </div>
-      <div className={`split__main nread-wrap${bg ? ' nread-wrap--wall' : ''}`}>
+      <div className={`split__main nread-wrap${bg ? ' nread-wrap--wall' : ''}${bg && bg.startsWith('art') ? ' nread-wrap--photo' : ''}`}>
         {bg ? (
           <div className="nread-bg" aria-hidden="true">
             <InboxBackground id={bg} className="nread-bg__art" />

@@ -196,6 +196,13 @@
   .nxr__header{ padding:14px 18px 13px; } .nxr__body{ padding:16px 18px 18px; } .nxr__footer{ padding:13px 18px 15px; } }
 html[data-theme='light'] .inbox-split .nread-bg::after{ background:color-mix(in srgb, var(--canvas) 88%, transparent); }
 
+/* PHOTO wallpapers (the user's art images) show BOLDLY — only a light blur for softness, near-full
+   opacity, and a MUCH thinner veil so the colour reads as a real background. The reading card (.nread)
+   stays opaque white, so its text is fully readable while the vivid art fills the margins around it. */
+.inbox-split .nread-wrap--photo .nread-bg__art{ filter:blur(2px) saturate(1.04); opacity:.92; transform:scale(1.06); }
+.inbox-split .nread-wrap--photo .nread-bg::after{ background:color-mix(in srgb, var(--canvas) 30%, transparent); }
+html[data-theme='light'] .inbox-split .nread-wrap--photo .nread-bg::after{ background:color-mix(in srgb, var(--canvas) 40%, transparent); }
+
 /* the pinned control */
 .ibx-wall{ position:absolute; top:12px; right:16px; z-index:3; }
 .ibx-wall__btn{ display:grid; place-items:center; width:30px; height:30px; border:1px solid var(--hairline); border-radius:var(--r-sm); background:color-mix(in srgb, var(--bg) 78%, transparent); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); color:var(--text-2); cursor:pointer; transition:border-color var(--d1), color var(--d1), background var(--d1); }
