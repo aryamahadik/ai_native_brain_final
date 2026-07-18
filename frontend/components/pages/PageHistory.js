@@ -5,6 +5,7 @@
    right, with a Restore button. Restoring re-saves the old blocks as a NEW current rev (itself
    undoable), then tells the editor to reload. Structurally mirrors PageComments.js. */
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { listPageHistory, getPageRevision, restorePageRevision } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import UserAvatar from '@/components/UserAvatar';
@@ -34,6 +35,13 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
     return () => { live = false; };
   }, [pid]);
 
+  // Esc closes the panel (a third way out, alongside the header ✕ and the scrim).
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose && onClose(); } };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   useEffect(() => {
     if (!sel) { setPreview(null); return undefined; }
     let live = true;
@@ -58,20 +66,28 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
     return 'same';
   };
 
-  return (
-    <aside
-      role="complementary"
-      aria-label="Version history"
-      className="card"
-      style={{
-        position: 'fixed', top: 0, right: 0, bottom: 0, width: 480, zIndex: 60,
-        display: 'flex', flexDirection: 'column', borderRadius: 0, borderTop: 0, borderRight: 0, borderBottom: 0,
-        background: 'var(--canvas)', boxShadow: '-8px 0 24px rgba(0,0,0,.08)',
-      }}
-    >
+  // Portal to <body> so the panel escapes the editor's zoomed `.app` ancestor (app.css `.app{zoom:…}`) —
+  // otherwise a `position:fixed` element is laid out in the ZOOMED coordinate space and its right edge
+  // (where the close button sits) is pushed off-screen (same fix as Floating.js).
+  return createPortal(
+    <div className="atmos-ui">
+      {/* click-outside scrim — closes the panel */}
+      <div aria-hidden="true" onClick={onClose}
+        style={{ position: 'fixed', inset: 0, zIndex: 59, background: 'rgba(0,0,0,.28)' }} />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Version history"
+        className="card"
+        style={{
+          position: 'fixed', top: 0, right: 0, bottom: 0, width: 480, maxWidth: '96vw', zIndex: 60,
+          display: 'flex', flexDirection: 'column', borderRadius: 0, borderTop: 0, borderRight: 0, borderBottom: 0,
+          background: 'var(--canvas)', boxShadow: '-8px 0 24px rgba(0,0,0,.18)',
+        }}
+      >
       <div className="row gap2 between" style={{ padding: '14px 16px', borderBottom: '1px solid var(--hairline)', flex: 'none' }}>
         <span className="strong">Version history</span>
-        <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></IconButton>
+        <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close version history" title="Close (Esc)"><Icon name="x" size={16} /></IconButton>
       </div>
 
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
@@ -114,6 +130,8 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
         <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Restoring saves this version as a new edit — the current one stays in history.</span>
         <Button variant="accent" size="sm" onClick={restore} disabled={!sel || busy}>{busy ? '…' : 'Restore this version'}</Button>
       </div>
-    </aside>
+      </aside>
+    </div>,
+    document.body
   );
 }

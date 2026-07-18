@@ -3,6 +3,7 @@
 /* PageComments — a slide-in right panel: discussion comments on a page (page-level + per-block),
    plus the page's backlinks ("Linked from"). Add / resolve / delete. */
 import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { listComments, addComment, updateComment, deleteComment, listBacklinks } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import MentionMenu from './MentionMenu';
@@ -54,6 +55,17 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
     return () => { live = false; };
   }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Esc closes the panel (or the mention picker first, if it's open).
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (mention) setMention(null); else onClose && onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mention, onClose]);
+
   // report the unresolved count to the parent AFTER render (never inside a setState updater)
   useEffect(() => { if (comments && onCount) onCount(comments.filter((x) => !x.resolved).length); }, [comments]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -80,20 +92,27 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
   const visible = all.filter((c) => showResolved || !c.resolved);
   const resolvedCount = all.filter((c) => c.resolved).length;
 
-  return (
-    <aside
-      role="complementary"
-      aria-label="Comments"
-      className="card"
-      style={{
-        position: 'fixed', top: 0, right: 0, bottom: 0, width: 340, zIndex: 60,
-        display: 'flex', flexDirection: 'column', borderRadius: 0, borderTop: 0, borderRight: 0, borderBottom: 0,
-        background: 'var(--canvas)', boxShadow: '-8px 0 24px rgba(0,0,0,.08)',
-      }}
-    >
+  // Portal to <body> so the panel escapes the editor's zoomed `.app` ancestor (app.css `.app{zoom:…}`),
+  // which would otherwise push its right edge (the close button) off-screen (same fix as Floating.js).
+  return createPortal(
+    <div className="atmos-ui">
+      {/* click-outside scrim — closes the panel */}
+      <div aria-hidden="true" onClick={onClose}
+        style={{ position: 'fixed', inset: 0, zIndex: 59, background: 'rgba(0,0,0,.28)' }} />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Comments"
+        className="card"
+        style={{
+          position: 'fixed', top: 0, right: 0, bottom: 0, width: 340, maxWidth: '96vw', zIndex: 60,
+          display: 'flex', flexDirection: 'column', borderRadius: 0, borderTop: 0, borderRight: 0, borderBottom: 0,
+          background: 'var(--canvas)', boxShadow: '-8px 0 24px rgba(0,0,0,.18)',
+        }}
+      >
       <div className="row gap2 between" style={{ padding: '14px 16px', borderBottom: '1px solid var(--hairline)', flex: 'none' }}>
         <span className="strong">Comments</span>
-        <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></IconButton>
+        <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close comments" title="Close (Esc)"><Icon name="x" size={16} /></IconButton>
       </div>
 
       <div className="col gap3" style={{ flex: 1, overflowY: 'auto', padding: '14px 16px' }}>
@@ -152,6 +171,8 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
         <Button variant="accent" size="sm" onClick={add} disabled={!draft.trim() || busy}>{busy ? '…' : 'Comment'}</Button>
       </div>
       {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
-    </aside>
+      </aside>
+    </div>,
+    document.body
   );
 }
