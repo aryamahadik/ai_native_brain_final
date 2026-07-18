@@ -188,4 +188,16 @@ async def entrypoint(ctx: JobContext):
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     # agent_name INTENTIONALLY UNSET → automatic dispatch: the worker auto-joins every new meeting room.
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm))
+    _kw = dict(
+        entrypoint_fnc=entrypoint, prewarm_fnc=prewarm,
+        # ONE warm subprocess. Each prewarmed subprocess loads the ~1.5GB whisper model; the default
+        # (several) makes them load CONCURRENTLY on CPU → memory/CPU contention → the loads time out and
+        # respawn → the endless "loading faster-whisper" loop. One process, one load.
+        num_idle_processes=int(os.environ.get("WHISPER_IDLE_PROCS", "1")),
+    )
+    try:
+        # generous init timeout so the model LOAD isn't killed mid-load (the other half of the loop)
+        wo = WorkerOptions(**_kw, initialize_process_timeout=float(os.environ.get("WHISPER_INIT_TIMEOUT", "300")))
+    except TypeError:
+        wo = WorkerOptions(**_kw)   # older livekit-agents may not accept initialize_process_timeout
+    cli.run_app(wo)
