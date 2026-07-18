@@ -92,7 +92,22 @@ def _ws_origin_ok(ws):
     origin = ws.headers.get("origin")
     if not origin:
         return True  # native/non-browser clients send no Origin; cookie auth still gates them
-    return origin in _WS_ORIGINS
+    if origin in _WS_ORIGINS:
+        return True
+    # SAME-ORIGIN is always safe (an attacker's cross-site page cannot forge its Origin to match our
+    # own Host). Behind Caddy the original Host header is preserved, so accepting Origin-host == Host
+    # makes the live-chat WS work in ANY deployment WITHOUT needing ATMOS_CORS_ORIGINS to be perfectly
+    # set — while still rejecting a genuine cross-site (CSWSH) upgrade. This is the operational safety net
+    # for the "not live / must switch sections" bug when the allowlist doesn't list the exact app origin.
+    try:
+        from urllib.parse import urlparse
+        o_host = (urlparse(origin).netloc or "").lower()
+        host = (ws.headers.get("host") or "").lower()
+        if o_host and host and o_host == host:
+            return True
+    except Exception:
+        pass
+    return False
 
 
 # content types a browser (or an embedding consumer) can execute as active markup/script — never
@@ -791,6 +806,9 @@ def register(app):
         realtime.set_loop(__import__("asyncio").get_running_loop())
         # CSWSH defense: reject a cross-site upgrade before doing anything else
         if not _ws_origin_ok(ws):
+            print("[livechat.ws] REJECTED handshake — origin=%r host=%r not allowed (allowlist=%r). "
+                  "Add the app origin to ATMOS_CORS_ORIGINS if this is legitimate." % (
+                      ws.headers.get("origin"), ws.headers.get("host"), sorted(_WS_ORIGINS)))
             await ws.close(code=4403)
             return
         # authenticate the handshake from the session cookie (the ASGI gate skips websockets)
