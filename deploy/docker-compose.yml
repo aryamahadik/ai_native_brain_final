@@ -11,9 +11,11 @@ services:
     ports:
       - "127.0.0.1:2480:2480"      # HTTP/SQL API (matches ARCADEDB_URL)
     environment:
-      # keep this in sync with ARCADEDB_PASSWORD in ../.env
+      # Password comes from the environment (default playwithdata) so this file is NEVER a local edit —
+      # git pull stays clean. Override by exporting ARCADEDB_PASSWORD before `docker compose up`, or add
+      # it to a deploy/.env. Must equal ARCADEDB_PASSWORD in ../.env (the app connects with that).
       JAVA_OPTS: >-
-        -Darcadedb.server.rootPassword=CHANGE_ME
+        -Darcadedb.server.rootPassword=${ARCADEDB_PASSWORD:-playwithdata}
         -Darcadedb.server.defaultDatabases=atmos[root]
     volumes:
       - arcadedb_data:/home/arcadedb/databases
