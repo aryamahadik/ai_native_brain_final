@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# placeholders only (CHANGE_ME) — safe template for the server
+!deploy/.env.production.example
 
 # ── Python ──
 .venv/
