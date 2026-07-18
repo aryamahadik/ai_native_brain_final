@@ -29,10 +29,18 @@ import { stripMarks } from './inlineText';
 import { Button, IconButton, Chip, Icon } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 
-// LIVE MULTIPLAYER flag (default OFF → byte-identical to today: the dynamic import below is never
-// reached, no WebSocket opens, no yjs is loaded, and the REST autosave path is unchanged). Turn on with
-// NEXT_PUBLIC_PAGES_COLLAB=1 (the backend PAGES_COLLAB=1 must ALSO be set to actually go live).
-const COLLAB_ON = process.env.NEXT_PUBLIC_PAGES_COLLAB === '1';
+// LIVE MULTIPLAYER — two gates. (1) COLLAB_AVAILABLE = a BUILD flag: is collaboration compiled into this
+// deployment? Default OFF → byte-identical to today (the dynamic import below is never reached, no
+// WebSocket opens, no yjs is loaded, the ⋯ toggle is hidden, and the REST autosave path is unchanged).
+// Turn on the BUILD with NEXT_PUBLIC_PAGES_COLLAB=1 (the backend PAGES_COLLAB=1 must ALSO be set to go
+// live). (2) collabPref = a per-user RUNTIME switch (the ⋯-menu "Live collaboration" toggle, localStorage)
+// that only exists when COLLAB_AVAILABLE. Effective `collabOn = COLLAB_AVAILABLE && collabPref`.
+const COLLAB_AVAILABLE = process.env.NEXT_PUBLIC_PAGES_COLLAB === '1';
+const COLLAB_PREF_KEY = 'atmos_pages_collab';
+function readCollabPref() {                       // default ON when the build supports it (they opted in)
+  if (typeof window === 'undefined') return true;
+  try { const v = localStorage.getItem(COLLAB_PREF_KEY); return v === null ? true : v === '1'; } catch { return true; }
+}
 
 // Give page-level AI the actual document, not only paragraph blocks. A summary or
 // action-item extraction must see simple tables, inline databases, equations and
@@ -470,12 +478,22 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const openTagRef = useRef(null); // bridges the '/initiatives' slash command (defined above) to openTagPicker (defined below)
   const metaTimer = useRef(null);
 
-  // ── live multiplayer (all inert unless COLLAB_ON) ──
+  // ── live multiplayer (all inert unless collabOn) ──
   const collabRef = useRef(null);        // the bound provider handle { applyLocalBlocks, setCursor, destroy, connected }
   const collabActiveRef = useRef(false); // true once the room is synced → collab (not REST) is the writer
   const applyRemoteRef = useRef(null);   // latest caret-preserving remote-apply closure (the mount effect calls this)
   const selfConnRef = useRef(null);      // this connection's server-assigned id (to exclude self from presence)
   const [presence, setPresence] = useState([]);   // [{conn,user,block,color}] of everyone in the page room
+  // the ⋯-menu on/off switch (per-user, persisted). Only meaningful when the build supports collab.
+  const [collabPref, setCollabPref] = useState(readCollabPref);
+  const collabOn = COLLAB_AVAILABLE && collabPref;   // the effective gate used everywhere below
+  const toggleCollab = useCallback(() => {
+    setCollabPref((v) => {
+      const nv = !v;
+      try { localStorage.setItem(COLLAB_PREF_KEY, nv ? '1' : '0'); } catch { /* ignore */ }
+      return nv;
+    });
+  }, []);
 
   useEffect(() => {
     let live = true; setPage(null); setErr(null); setSlash(null); setTb(null);
@@ -504,7 +522,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   // workspace members (for @mention chips) — loaded once, shared with the mention menu via the module cache
   useEffect(() => { let live = true; loadMembers().then((m) => { if (live && m && m.length) setMembers(m); }); return () => { live = false; }; }, []);
 
-  // ── live multiplayer wiring (all guarded by COLLAB_ON → completely inert when the flag is off) ──
+  // ── live multiplayer wiring (all guarded by collabOn → completely inert when the build flag or the ⋯ toggle is off) ──
   // Caret-preserving REMOTE apply: a peer's change replaces the block array, but the block the local user
   // is ACTIVELY typing in is never clobbered — we keep that block's local text. (EditableText's
   // activeElement guard already prevents its DOM being rewritten; this keeps React state consistent too.)
@@ -524,7 +542,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   // Bind / unbind the page collaboration room. The dynamic import means yjs + the provider load ONLY when
   // the flag is on AND this effect runs — when off, nothing is imported and no WebSocket opens.
   useEffect(() => {
-    if (!COLLAB_ON) return undefined;
+    if (!collabOn) return undefined;
     let handle = null; let disposed = false;
     import('@/lib/pagesCollab').then((mod) => {
       if (disposed) return;
@@ -532,6 +550,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         onBlocks: (rb) => { if (applyRemoteRef.current) applyRemoteRef.current(rb); },
         onPresence: (list, self) => { if (self) selfConnRef.current = self; setPresence(Array.isArray(list) ? list : []); },
         onStatus: (connected) => {
+          const wasActive = collabActiveRef.current;
           collabActiveRef.current = !!connected;
           if (connected) {
             // Edits made in the pre-sync window went to the REST path (React state), NOT the Y.Doc, and
@@ -543,6 +562,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               try { collabRef.current.applyLocalBlocks(pend); setBlocks(pend); } catch { /* ignore */ }
             }
           } else {
+            // Collab was the writer: the server room bumped `rev` on each materialize (save_blocks rev=None),
+            // but our revRef never followed. Drop it so the FIRST REST autosave after collab skips OCC instead
+            // of a stale-rev conflict that would adopt server blocks and silently discard the just-typed edit.
+            // Our local `blocks` are already current (remote applies kept them in sync), so a no-OCC write of
+            // them + the new edit is correct; flush then re-seeds revRef from the server's response.
+            if (wasActive) revRef.current = null;
             setPresence([]);
           }
         },
@@ -552,14 +577,18 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     return () => {
       disposed = true;
       try { handle && handle.destroy(); } catch { /* ignore */ }
+      // If collab was the active writer, the server rev has advanced past our revRef → drop it here too
+      // (synchronously, before the async WS onclose) so the next REST save skips OCC instead of a stale-rev
+      // conflict that would discard the edit the user types right after toggling collab off.
+      if (collabActiveRef.current) revRef.current = null;
       collabRef.current = null; collabActiveRef.current = false; selfConnRef.current = null; setPresence([]);
     };
-  }, [pid]);
+  }, [pid, collabOn]);   // toggling the ⋯ switch (collabOn) rebinds/unbinds the room
 
   // Report the local caret's block to the room (throttled inside the provider) so peers get a
-  // "someone is here" highlight. Listeners attach only when COLLAB_ON.
+  // "someone is here" highlight. Listeners attach only when collabOn.
   useEffect(() => {
-    if (!COLLAB_ON) return undefined;
+    if (!collabOn) return undefined;
     const report = () => {
       const h = collabRef.current; if (!h) return;
       const el = typeof document !== 'undefined' ? document.activeElement : null;
@@ -570,7 +599,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     document.addEventListener('selectionchange', report);
     window.addEventListener('focusin', report);
     return () => { document.removeEventListener('selectionchange', report); window.removeEventListener('focusin', report); };
-  }, []);
+  }, [collabOn]);
 
   const flush = useCallback(async () => {
     const toSave = pendingBlocks.current; if (!toSave) return true; pendingBlocks.current = null; setSaved('saving');
@@ -594,15 +623,16 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   }, [pid]);
   const queueSave = useCallback((next) => { pendingBlocks.current = next; setSaved('saving'); clearTimeout(saveTimer.current); saveTimer.current = setTimeout(flush, 350); }, [flush]);
   useEffect(() => () => { clearTimeout(saveTimer.current); if (pendingBlocks.current) flush(); }, [flush]);
-  // TWO-WRITER LOCKOUT: when collab is ON *and connected*, the server room materializes the block array
+  // TWO-WRITER LOCKOUT: when collab is connected, the server room materializes the block array
   // (save_blocks) — so the client must NOT also POST via the REST autosave, or the two fight on `rev`.
-  // `applyLocalBlocks` pushes the edit into the shared Y.Doc instead. When collab is off / not yet synced /
-  // WS down, `COLLAB_ON && collabActiveRef.current` is false → the exact original queueSave path runs
-  // (byte-identical). A diff-push failure falls back to REST so an edit is never lost.
+  // `applyLocalBlocks` pushes the edit into the shared Y.Doc instead. `collabActiveRef.current` is true
+  // ONLY after a successful WS sync (which only happens when collabOn is on) and is reset to false on
+  // toggle-off / disconnect / WS-down — so when collab is off / not yet synced / down, the exact original
+  // queueSave path runs (byte-identical). A diff-push failure falls back to REST so an edit is never lost.
   const commit = useCallback((updater) => {
     setBlocks((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
-      if (COLLAB_ON && collabActiveRef.current && collabRef.current) {
+      if (collabActiveRef.current && collabRef.current) {
         try { collabRef.current.applyLocalBlocks(next, prev); } catch { queueSave(next); }
       } else {
         queueSave(next);
@@ -1061,7 +1091,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     row.cols = cols;
   }
   // ── live-collab presence (empty/no-op when the flag is off) ──
-  const collabOthers = COLLAB_ON ? presence.filter((u) => u && u.conn && u.conn !== selfConnRef.current) : [];
+  const collabOthers = collabOn ? presence.filter((u) => u && u.conn && u.conn !== selfConnRef.current) : [];
   const blockCursors = new Map();                     // block id → the color of a peer whose caret is there
   for (const u of collabOthers) if (u.block) blockCursors.set(u.block, u.color || 'var(--accent)');
   const presenceAvatars = [];                         // distinct peers (deduped by user id) for the header stack
@@ -1095,7 +1125,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           ) : <span aria-hidden="true" />}
           <div className="row gap2" style={{ marginLeft: 'auto', flexWrap: 'wrap', alignItems: 'center' }}>
             {/* live collaborators currently in this page (presence avatars, colored to match their cursors) */}
-            {COLLAB_ON && presenceAvatars.length ? (
+            {collabOn && presenceAvatars.length ? (
               <span className="pg-collab-avatars" title={`${presenceAvatars.length} other${presenceAvatars.length === 1 ? '' : 's'} editing this page`}>
                 {presenceAvatars.slice(0, 5).map((u) => (
                   <span key={u.conn} className="pg-collab-av" style={{ boxShadow: `0 0 0 2px ${u.color || 'var(--accent)'}` }} title={(u.user && u.user.name) || 'Someone'}>
@@ -1126,6 +1156,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); openTagPicker(); }}><span>🎯</span><span className="menu__item-t">Tag to initiative</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
+                  {COLLAB_AVAILABLE ? (
+                    <div className="menu__item" role="button" title="Edit this page together in real time" onClick={() => { toggleCollab(); }}><span>👥</span><span className="menu__item-t">Live collaboration</span>{collabPref ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                  ) : null}
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleLocked(); }}><span>{locked ? '🔒' : '🔓'}</span><span className="menu__item-t">{locked ? 'Locked (read-only)' : 'Lock page'}</span>{locked ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
@@ -1215,7 +1248,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                 <div className="pg-col" data-colkey={col.key} style={row.cols.length > 1 ? { flex: 1, minWidth: 0 } : { width: '100%' }} key={col.key}>
                   {col.items.map(({ b, n }) => {
                     const dz = drop && drop.id === b.id ? drop.zone : null;
-                    const cur = COLLAB_ON ? blockCursors.get(b.id) : null;   // a peer's caret is in this block
+                    const cur = collabOn ? blockCursors.get(b.id) : null;   // a peer's caret is in this block
                     return (
                       <div className="pg-colitem" data-bid={b.id} key={b.id} style={{ position: 'relative' }}>
                         {cur ? <span aria-hidden="true" className="pg-collab-cursor" style={{ background: cur }} /> : null}
