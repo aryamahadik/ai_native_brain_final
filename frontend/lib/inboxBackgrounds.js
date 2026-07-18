@@ -55,6 +55,15 @@ export const INBOX_BG_COUNT = BGS.length;
 // PHOTO backgrounds — the user's own art images in public/art/artN.jpg. Listed FIRST in the picker.
 export const ART_COUNT = 9;
 const ART_IDS = Array.from({ length: ART_COUNT }, (_, i) => `art${i + 1}`);
+
+// A DETERMINISTIC art background per notification — each notification always maps to the same art,
+// and different notifications spread across art1..art9. No picker; the wallpaper just appears per card.
+export function inboxBgFor(n) {
+  if (!n) return '';
+  const key = String(n.id || n.kind || n.category || '');
+  let h = 5381; for (let i = 0; i < key.length; i++) { h = ((h << 5) + h + key.charCodeAt(i)) >>> 0; }  // djb2
+  return `art${(h % ART_COUNT) + 1}`;
+}
 export const INBOX_BG_IDS = [
   ...ART_IDS,
   ...Array.from({ length: INBOX_BG_COUNT }, (_, i) => `ib${i + 1}`),

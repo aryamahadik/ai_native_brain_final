@@ -13,7 +13,7 @@ import {
   Skeleton, Icon, Textarea,
 } from '@/components/atmos-ui';
 import { Avatar as RealAvatar } from '@/lib/avatars';
-import { InboxBackground, INBOX_BG_IDS, inboxBgName, getStoredInboxBg, storeInboxBg } from '@/lib/inboxBackgrounds';
+import { InboxBackground, INBOX_BG_IDS, inboxBgName, getStoredInboxBg, storeInboxBg, inboxBgFor } from '@/lib/inboxBackgrounds';
 import './inbox.css';
 
 // ── taxonomy (keep in sync with backend `kind` values) ───────────────────────
@@ -537,6 +537,9 @@ function ReadingPane({
   onOpenInitiative, onOpenCalendar, onOpenLiveChat, onNavigate, onJoin,
   onMarkUnread, onArchive, onUnarchive, onDelete, archivedView = false,
 }) {
+  // RSVP local state — MUST be ABOVE the early return below (rules of hooks). A click reflects instantly.
+  const [rsvp, setRsvp] = useState((n && n.meeting && n.meeting.my_rsvp) || null);
+  useEffect(() => { setRsvp((n && n.meeting && n.meeting.my_rsvp) || null); }, [n && n.id]);  // eslint-disable-line
   if (!n) {
     return (
       <div className="nxr nxr--empty fade-in">
@@ -557,10 +560,6 @@ function ReadingPane({
   const isMeetingSummary = cat === 'meeting' && (n.kind === 'meeting' || m.action_items);
   const isMeetingEvent = !isMeetingSummary && !!n.meeting;
   const mt = n.meeting || {};
-  // RSVP: local state so a click reflects INSTANTLY (backend meeting_ctx only refreshes on refetch);
-  // reset when a different notification opens.
-  const [rsvp, setRsvp] = useState(mt.my_rsvp || null);
-  useEffect(() => { setRsvp((n.meeting || {}).my_rsvp || null); }, [n.meeting_id]);  // eslint-disable-line
   const transcriptPageId = mt.transcript_ref && mt.transcript_ref.target_id;
 
   // Open a Pages page (the meeting transcript) — the app deep-links a page via this event,
@@ -759,12 +758,7 @@ export default function InboxPage({
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState('');
   const [replyBusy, setReplyBusy] = useState(false);
-  const [bg, setBg] = useState('');                    // reading-pane wallpaper (per-device)
   const aliveRef = useRef(true);
-
-  // Load the saved wallpaper on mount (localStorage — avoids an SSR hydration mismatch).
-  useEffect(() => { setBg(getStoredInboxBg()); }, []);
-  const applyBg = useCallback((id) => { setBg(id); storeInboxBg(id); }, []);
 
   const viewingArchived = filter === 'archived';
 
@@ -842,6 +836,7 @@ export default function InboxPage({
   }, [filtered, filter]);
 
   const selected = all.find((n) => n.id === selId) || null;
+  const bg = inboxBgFor(selected);   // per-notification art wallpaper — deterministic + automatic (no picker)
 
   useEffect(() => { setReply(''); }, [selId]);
 
@@ -1074,7 +1069,6 @@ export default function InboxPage({
             <InboxBackground id={bg} className="nread-bg__art" />
           </div>
         ) : null}
-        <InboxBgPicker value={bg} onChange={applyBg} />
         <div className="nread-col">
           <ReadingPane
             n={selected}

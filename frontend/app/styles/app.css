@@ -581,7 +581,7 @@
   }
   /* the left nav = a colored rail that cuts through the TopBar (the [data-route] rise pattern) */
   .app[data-route="settings"] .set .subnav, .app[data-route="billing"] .set .subnav{
-    flex:none; width:236px; gap:3px;
+    flex:none; width:236px;
     /* rise OVER the 52px TopBar. margin-top:-52 fails here — the rail is an oversized flex item
        under align-items:stretch, so a negative cross-axis margin feeds back into the flex line
        size and it lands BELOW the bar. A position:relative visual offset lifts it without
@@ -589,7 +589,10 @@
     position:relative; top:-52px; height:var(--vh100); min-height:0;
     z-index:calc(var(--z-sticky, 200) + 1);
     background:var(--bg); border-right:1px solid var(--hairline);
-    padding:12px 12px 16px; overflow-y:auto;
+    /* NO outer gap/padding — the interior spacing must come ONLY from the base .subnav__body
+       (padding:8px) + .subitem (padding:8px 9px), so Billing/Settings rows are byte-identical in
+       height + side padding to every other section (my-tasks/inbox/products/etc.). */
+    padding:0; overflow:hidden;
   }
   /* the panes take over the interior padding the (now flush) view__pad used to provide */
   .app[data-route="settings"] .set .set-main, .app[data-route="billing"] .set .set-main{
