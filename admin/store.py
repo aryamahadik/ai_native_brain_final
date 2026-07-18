@@ -329,8 +329,10 @@ def stamp_impersonation_session(session_token, *, admin_id, ttl_seconds):
     sid = sec.sha256_hex(session_token)
     exp = time.time() + int(ttl_seconds)
     try:
-        res = db.ac("UPDATE sessions SET impersonated_by=:by, is_impersonation=true, expires_at=:exp WHERE id=:id",
-                    {"by": admin_id or "", "exp": exp, "id": sid})
+        # NOTE: the param MUST NOT be named :by — ArcadeDB parses a bare :by as its BY keyword and 500s
+        # ("no viable alternative at input 'by'"), which broke EVERY impersonation. Use a neutral name.
+        res = db.ac("UPDATE sessions SET impersonated_by=:imp_actor, is_impersonation=true, expires_at=:exp WHERE id=:id",
+                    {"imp_actor": admin_id or "", "exp": exp, "id": sid})
         tightened = auth_store._affected(res) >= 1
     except Exception as e:
         # log the exception TYPE only (never the body — it can echo the failing SQL + params) (F099).
