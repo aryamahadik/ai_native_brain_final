@@ -1816,12 +1816,15 @@ def meeting_caption_ep(eid: str, req: CaptionIn):
         return {"ok": False, "error": "Not signed in."}
     ev = meetings.store.get_event_raw(eid)
     if not ev:
+        print(f"[transcript] caption DROP eid={eid}: meeting not found")
         return {"ok": False, "error": "Meeting not found."}
     if not ev.get("transcript_recording"):
+        print(f"[transcript] caption DROP eid={eid}: recording is OFF (turn on 'Record transcript')")
         return {"ok": False, "error": "recording-off"}          # tells the client to stop capturing
     audience = meetings.store.meeting_audience(ev)
     member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
     if member_guests and uid not in audience:
+        print(f"[transcript] caption DROP eid={eid}: uid {uid} not in meeting audience")
         return {"ok": False, "error": "not-invited"}
     text = (req.text or "").strip()
     if not text:
@@ -1829,6 +1832,11 @@ def meeting_caption_ep(eid: str, req: CaptionIn):
     me = _me()
     speaker = (me.get("name") or me.get("email") or "Speaker")
     meetings.store.append_caption(eid, uid, speaker, text)
+    try:
+        _db = _auth_ctx.active_db() if _auth_ctx else None
+        print(f"[transcript] caption SAVED eid={eid} db={_db} speaker={speaker!r} chars={len(text)}")
+    except Exception:
+        pass
     return {"ok": True}
 
 
@@ -1870,10 +1878,14 @@ def meeting_finalize_ep(eid: str):
     if (ev.get("transcript_ref") or {}).get("target_id"):
         return {"ok": True, "routed": "already"}
     db = _auth_ctx.active_db() or ARCADE_DB
+    _n = meetings.store.transcript_buffer_count(eid, target=db)
     # finalize if a transcript was actually captured — recording on now, OR captions already buffered (the
     # flag may have flipped off before the meeting ended). Empty-safe otherwise.
-    if not (ev.get("transcript_recording") or meetings.store.transcript_buffer_count(eid, target=db) > 0):
+    if not (ev.get("transcript_recording") or _n > 0):
+        print(f"[transcript] FINALIZE eid={eid} db={db}: NOTHING to route "
+              f"(recording={bool(ev.get('transcript_recording'))}, buffered_captions={_n})")
         return {"ok": True, "routed": "nothing"}
+    print(f"[transcript] FINALIZE eid={eid} db={db}: routing {_n} buffered captions → building page")
     threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
     return {"ok": True, "queued": True}
 
@@ -2675,7 +2687,9 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                 text = "\n\n".join(f"{u['speaker_name']}: {u['text']}" for u in buf)
             text = (text or "").strip()
             if not text:
+                print(f"[transcript] route eid={eid} db={db}: buffer EMPTY ({len(buf)} rows) → no page created")
                 return {"ok": True, "routed": "empty"}     # recording on but nobody spoke → nothing to file
+            print(f"[transcript] route eid={eid} db={db}: {len(buf)} caption rows, {len(text)} chars → creating page…")
             title = (title or ev.get("title") or "Meeting").strip()[:200]
             # audience = invited (organizer + member guests) ∪ anyone who actually spoke (open-meeting joiners)
             audience = set(meetings.store.meeting_audience(ev))
@@ -2757,8 +2771,10 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                 pid = (pg or {}).get("id")
                 if pid:
                     pages_store.save_blocks(pid, page_blocks, target=db)
+                print(f"[transcript] route eid={eid} db={db}: page CREATED pid={pid} "
+                      f"under folder {(folder or {}).get('id')} ({date_str})")
             except Exception as e:                                # noqa: BLE001
-                print("transcript page failed:", e)
+                print(f"[transcript] route eid={eid} db={db}: PAGE CREATION FAILED: {e!r}")
 
             # 3) stamp the receipt (idempotency) — initiative ref if linked, else the page
             ref_kind = "initiative" if iid else "page"

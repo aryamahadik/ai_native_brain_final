@@ -251,7 +251,11 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         // Pages page. Reliable + ZERO server load (runs in the browser), Chrome/Edge only. The server-side
         // whisper agent is an OPTIONAL alternative for cross-browser transcription — run only ONE of the two
         // (stop atmos-transcribe when using this path) or every Chrome user's speech would be double-recorded.
-        postCaption(eid, text).catch(() => {});   // fire-and-forget; server buffers only while recording is on
+        // fire-and-forget, but surface WHY a caption didn't save (recording off / auth / network) so an
+        // empty transcript is diagnosable from the browser console instead of failing silently.
+        postCaption(eid, text)
+          .then((r) => { if (r && r.ok === false) console.warn('[transcript] caption NOT saved:', r.error || r.status || r); })
+          .catch((e) => console.warn('[transcript] caption POST failed:', e));
       },
     });
     if (!t) return undefined;
@@ -375,11 +379,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     onClose && onClose();
   };
 
-  // tab-close fallback for the last participant
+  // tab-close fallback for the last participant. pagehide is added because beforeunload is unreliable on
+  // mobile Safari / bfcache — pagehide fires on the actual unload/navigation there. (Not visibilitychange:
+  // that also fires on a plain tab-switch and would finalize mid-meeting.)
   useEffect(() => {
     const onUnload = () => maybeFinalize(true);
     window.addEventListener('beforeunload', onUnload);
-    return () => window.removeEventListener('beforeunload', onUnload);
+    window.addEventListener('pagehide', onUnload);
+    return () => { window.removeEventListener('beforeunload', onUnload); window.removeEventListener('pagehide', onUnload); };
   }, [eid]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const handsCount = hands.size;
