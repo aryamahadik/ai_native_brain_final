@@ -348,6 +348,15 @@ export default function AppShell() {
   // before the section reports it back.
   const [detailId, setDetailId] = useState(() => stateFromPath(pathname)?.detailId || null);
   const [detailSub, setDetailSub] = useState(() => stateFromPath(pathname)?.sub || null);
+  // Live chat is kept MOUNTED across section switches (Discord/Slack-style: its WebSocket stays
+  // connected so new messages + notifications arrive from ANY section, and returning to it is instant).
+  // A hidden, kept-alive LiveChatPage must NOT rewrite another section's URL, so its open-conversation
+  // report is routed through this guard (only propagates to detailId while livechat is the active view).
+  const liveSectionRef = useRef(activeSection);
+  useEffect(() => { liveSectionRef.current = activeSection; }, [activeSection]);
+  const onLiveChatOpenChange = useCallback((id) => {
+    if (liveSectionRef.current === 'livechat') setDetailId(id);
+  }, []);
   const prevSectionRef = useRef(activeSection);
   // Set true right before WE change the URL, so the URL→state reader ignores that one change and we
   // don't fight our own write.
@@ -641,6 +650,7 @@ export default function AppShell() {
   const shell = (content) => {
     const self = SELF_LAYOUT.has(activeSection);
     const onChat = activeSection === 'chat' && canChat && can('chat.use');
+    const onLiveChat = activeSection === 'livechat' && !sectionBlocked('livechat');
     return (
       <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'} style={{ '--zoom': String(zoom) }}>
         <MasterPanel
@@ -683,7 +693,23 @@ export default function AppShell() {
                 <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
               </div>
             )}
-            {!self && !onChat && content}
+            {/* Live chat is ALSO kept mounted (hidden via display:none off-section) so its WebSocket stays
+                connected — new messages + notifications arrive from any section, exactly like Discord/Slack. */}
+            {entered && !sectionBlocked('livechat') && (
+              <div style={{ display: onLiveChat ? 'contents' : 'none' }}>
+                <LiveChatPage
+                  key={activeWorkspaceId}
+                  user={session.user}
+                  workspaceName={activeWorkspace?.name}
+                  openTarget={pendingLiveChat}
+                  onConsumeOpen={() => setPendingLiveChat(null)}
+                  openConversationId={liveChatOpenId}
+                  onConsumeConversation={() => setLiveChatOpenId(null)}
+                  onOpenChange={onLiveChatOpenChange}
+                />
+              </div>
+            )}
+            {!self && !onChat && !onLiveChat && content}
           </div>
         </main>
         {/* Self-layout sections render their own full-height layout — but now inside a `.main` with the
@@ -787,7 +813,9 @@ export default function AppShell() {
     else if (activeSection === 'help') content = <HelpPage onNavigate={setActiveSection} openId={helpDeepLink} onConsumeOpen={() => setHelpDeepLink(null)} onOpenChange={setDetailId} />;
     else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} openId={pageDeepLink} onConsumeOpen={() => setPageDeepLink(null)} onOpenChange={setDetailId} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} onOpenChange={setDetailId} />;
-    else if (activeSection === 'livechat') content = <LiveChatPage key={activeWorkspaceId} user={session.user} workspaceName={activeWorkspace?.name} openTarget={pendingLiveChat} onConsumeOpen={() => setPendingLiveChat(null)} openConversationId={liveChatOpenId} onConsumeConversation={() => setLiveChatOpenId(null)} onOpenChange={setDetailId} />;
+    // Live chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so its
+    // WebSocket stays connected — background delivery + notifications). content stays null here.
+    else if (activeSection === 'livechat') content = null;
     else if (activeSection === 'inbox') content = (
       <InboxPage
         key={activeWorkspaceId}

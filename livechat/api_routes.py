@@ -74,10 +74,18 @@ _WS_ORIGINS = {
     "http://localhost:3000", "http://127.0.0.1:3000",
     "http://localhost:3001", "http://127.0.0.1:3001",
 }
-for _o in (os.environ.get("LIVECHAT_WS_ORIGINS", "") or "").split(","):
-    _o = _o.strip()
-    if _o:
-        _WS_ORIGINS.add(_o)
+# Mirror the app-wide CORS allowlist (ATMOS_CORS_ORIGINS — the SAME source CORS + the CSRF gate use)
+# so the WS handshake accepts EXACTLY the origins every other request already accepts, with no separate
+# env var to remember. The old code read ONLY LIVECHAT_WS_ORIGINS, so in production the browser's real
+# Origin (e.g. https://app.vernais.com) was NOT in the set → _ws_origin_ok() returned False → the upgrade
+# was rejected with close(4403) BEFORE accept() → the WebSocket never connected → live chat silently fell
+# back to refetch-on-mount (the "delayed / only updates when I switch sections" bug). LIVECHAT_WS_ORIGINS
+# still works as an extra override on top.
+for _src in ("ATMOS_CORS_ORIGINS", "LIVECHAT_WS_ORIGINS"):
+    for _o in (os.environ.get(_src, "") or "").split(","):
+        _o = _o.strip()
+        if _o and _o != "*":
+            _WS_ORIGINS.add(_o)
 
 
 def _ws_origin_ok(ws):
