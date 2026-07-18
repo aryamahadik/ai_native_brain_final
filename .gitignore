@@ -54,3 +54,7 @@ $SP/
 scrape_ws*.json
 _webscrape*.json
 _scrape_*.json
+
+# DB migration tarballs / large local artifacts — NEVER commit
+arcade_migrate.tar.gz
+*.tar.gz

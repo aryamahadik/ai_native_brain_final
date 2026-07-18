@@ -207,6 +207,10 @@ class WebhookBody(BaseModel):
     stream: str | None = None                        # which stream inbound events land in
 
 
+class VisibilityBody(BaseModel):
+    private: bool                                    # True = restrict to my account only
+
+
 def register(app, q, cmd):
     """Attach all integration routes to `app`. q=arcade_query, cmd=arcade_command."""
 
@@ -218,21 +222,40 @@ def register(app, q, cmd):
         except Exception:
             return None
 
-    def _connection_for(slug):
-        """The connection row for ``slug``, strictly scoped to the active workspace.
+    def _active_user():
+        """Current request's user id (or None when unscoped). Best-effort — never raises."""
+        try:
+            from auth import context as _ctx
+            return _ctx.active_user()
+        except Exception:
+            return None
 
-        Legacy NULL-owned rows are intentionally invisible in a scoped request.
-        The one-workspace migration may bind them when ownership is unambiguous;
-        otherwise only an explicit admin migration may do so. Never treat an
-        unowned connection as a cross-tenant fallback.
+    def _connection_for(slug):
+        """The connection row for ``slug`` for the current requester.
+
+        PRIVACY MODEL (the per-account privacy toggle). A connection flagged ``owner_only`` is
+        visible ONLY to its owner account, from ANY of that owner's workspaces — never to other
+        accounts, even inside a shared workspace. A SHARED connection keeps the existing
+        per-workspace scoping (workspace_id == active workspace). A private connection owned by
+        another account is invisible here, so its detail / credentials / sync are all denied.
+        Legacy NULL-workspace rows stay invisible in a scoped request (unchanged).
         """
         wid = _active_wsid()
+        uid = _active_user()
         rows = q("SELECT FROM connections WHERE integration_slug = :s", {"s": slug})
         if not rows:
             return None
+        # the owner sees their OWN private connection from any workspace
+        for r in rows:
+            if r.get("owner_only") and r.get("owner_user_id") and r.get("owner_user_id") == uid:
+                return r
+        # otherwise only SHARED connections (never a private one owned by someone else)
+        shared = [r for r in rows if not r.get("owner_only")]
+        if not shared:
+            return None
         if wid is None:
-            return rows[0]
-        owned = [r for r in rows if r.get("workspace_id") == wid]
+            return shared[0]
+        owned = [r for r in shared if r.get("workspace_id") == wid]
         if owned:
             return owned[0]
         return None
@@ -285,11 +308,19 @@ def register(app, q, cmd):
             print("catalog raw_count (workspace KG) failed:", _e)
             raw = {}
         _wid = _active_wsid()
+        _uid = _active_user()
         _connection_rows = q(
-            "SELECT integration_slug, workspace_id, status, auth_config, last_sync_at, last_sync_status, "
-            "total_records FROM connections")
-        if _wid:
-            _connection_rows = [r for r in _connection_rows if r.get("workspace_id") == _wid]
+            "SELECT integration_slug, workspace_id, owner_user_id, owner_only, status, auth_config, "
+            "last_sync_at, last_sync_status, total_records FROM connections")
+
+        def _conn_visible(r):
+            # A private (owner_only) connection is visible ONLY to its owner, in any workspace;
+            # a shared connection keeps the per-workspace scoping.
+            if r.get("owner_only"):
+                return bool(_uid) and r.get("owner_user_id") == _uid
+            return (not _wid) or r.get("workspace_id") == _wid
+
+        _connection_rows = [r for r in _connection_rows if _conn_visible(r)]
         conns = {r["integration_slug"]: r for r in _connection_rows}
         strm = {}
         for r in q("SELECT integration_slug, count(*) as c FROM integration_streams GROUP BY integration_slug"):
@@ -361,7 +392,10 @@ def register(app, q, cmd):
                             # persisted settings (were previously cosmetic/local-only)
                             "auto_sync_interval": conn.get("auto_sync_interval") or "off",
                             "paused": bool(conn.get("paused")),
-                            "webhook_enabled": bool((_jload(conn.get("webhook"), {}) or {}).get("enabled"))} if conn else None),
+                            "webhook_enabled": bool((_jload(conn.get("webhook"), {}) or {}).get("enabled")),
+                            # per-account privacy toggle: owner_only + whether the current user owns it
+                            "owner_only": bool(conn.get("owner_only")),
+                            "is_owner": (not conn.get("owner_user_id")) or conn.get("owner_user_id") == _active_user()} if conn else None),
             "streams": summaries,
         }
 
@@ -544,20 +578,23 @@ def register(app, q, cmd):
         if conn:
             cid = conn["id"]
             _wid = _active_wsid()
+            _own = conn.get("owner_user_id") or ctx.get("user_id")   # claim ownership on (re)connect
             if _wid and not conn.get("workspace_id"):
                 # I054: a scoped workspace writing credentials CLAIMS a legacy (workspace_id-NULL)
                 # connection so two workspaces can never share one row's stored creds / webhook target.
                 cmd("UPDATE connections SET auth_config = :a, status = 'connected', workspace_id = :wid, "
-                    "updated_at = :u WHERE id = :id",
-                    {"a": creds_json, "wid": _wid, "u": _now(), "id": cid})
+                    "owner_user_id = :own, updated_at = :u WHERE id = :id",
+                    {"a": creds_json, "wid": _wid, "own": _own, "u": _now(), "id": cid})
             else:
-                cmd("UPDATE connections SET auth_config = :a, status = 'connected', updated_at = :u "
-                    "WHERE id = :id", {"a": creds_json, "u": _now(), "id": cid})
+                cmd("UPDATE connections SET auth_config = :a, status = 'connected', "
+                    "owner_user_id = :own, updated_at = :u WHERE id = :id",
+                    {"a": creds_json, "own": _own, "u": _now(), "id": cid})
         else:
             cid = str(uuid.uuid4())
             cmd("INSERT INTO connections CONTENT " + json.dumps({
                 "id": cid, "integration_slug": slug, "name": slug, "status": "connected",
                 "workspace_id": _active_wsid(),
+                "owner_user_id": ctx.get("user_id"), "owner_only": False,
                 "auth_config": enc_creds, "created_at": _now(), "updated_at": _now()}))
         # seed any missing streams from the catalog so there is something to sync
         existing = {r["stream"] for r in
@@ -614,6 +651,30 @@ def register(app, q, cmd):
              target_id=slug, target_label=_slug_label(slug))
         return {"ok": True, "slug": slug, "disconnected": True,
                 "streams_removed": (streams[0]["c"] if streams else 0)}
+
+    # ── visibility: per-account privacy toggle ──────────────────────────────────────────
+    @app.post("/api/integrations/{slug}/visibility")
+    def set_visibility(slug: str, request: Request, body: VisibilityBody):
+        """When `private` is True, restrict this integration to the OWNER account only — visible in
+        any of the owner's workspaces, hidden from every other account/workspace. When False it is
+        shared (today's per-workspace behavior). Only the owner (or the manager who claims an
+        unowned legacy connection) may change it."""
+        ctx = _require_manage_integrations(request)   # SEC-008b RBAC
+        _rl(ctx, "visibility")                         # SEC-030 rate limit
+        conn = _connection_for(slug)
+        if not conn:
+            return {"ok": False, "error": "not connected", "slug": slug}
+        uid = ctx.get("user_id")
+        owner = conn.get("owner_user_id")
+        if owner and uid and owner != uid:
+            return {"ok": False, "error": "Only the account that owns this integration can change its visibility."}
+        cmd("UPDATE connections SET owner_only = :p, owner_user_id = :o, updated_at = :u WHERE id = :id",
+            {"p": bool(body.private), "o": owner or uid, "u": _now(), "id": conn["id"]})
+        _act("integration.visibility",
+             title=f"{'Restricted' if body.private else 'Shared'} {_slug_label(slug)}", category="integration",
+             detail=("Made private to this account only" if body.private else "Shared across the workspace"),
+             target_type="integration", target_id=slug, target_label=_slug_label(slug))
+        return {"ok": True, "slug": slug, "private": bool(body.private)}
 
     # ── purge: delete this integration's DATA everywhere, keep the connection ───────────
     @app.post("/api/integrations/{slug}/purge")

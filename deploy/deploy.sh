@@ -10,9 +10,9 @@
 # automatically, without you having to remember which.
 #
 #   Backend (any *.py or requirements.txt) → pip (if reqs changed) + restart atmos-backend
-#   Product app (frontend/)                → npm ci + next build + restart atmos-app
-#   Marketing site (vernais_website/)      → npm ci + vite build   (Caddy serves dist/, no restart)
-#   Admin portal (admin-portal/)           → npm ci + vite build   (Caddy serves dist/, no restart)
+#   Product app (frontend/)                → npm install + next build + restart atmos-app
+#   Marketing site (vernais_website/)      → npm install + vite build   (Caddy serves dist/, no restart)
+#   Admin portal (admin-portal/)           → npm install + vite build   (Caddy serves dist/, no restart)
 #
 # DB schema migrations run automatically when the backend restarts (ensure_*_schema on boot).
 #
@@ -37,6 +37,11 @@ done
 say()  { printf '\n\033[1;36m▸ %s\033[0m\n' "$*"; }
 ok()   { printf '\033[1;32m✓ %s\033[0m\n' "$*"; }
 run()  { if [ -n "$DRY" ]; then echo "  [dry] $*"; else eval "$*"; fi; }
+
+# Production URLs baked into the frontend builds at BUILD time (Vite/Next inline these, so a plain
+# `npm run build` would otherwise ship the localhost defaults). Override by exporting before running.
+APP_URL="${APP_URL:-https://app.vernais.com}"     # the Next product host
+SITE_URL="${SITE_URL:-https://vernais.com}"       # the marketing site host
 
 # ── 1. pull ──────────────────────────────────────────────────────────────────
 say "Pulling latest from $(git rev-parse --abbrev-ref HEAD)…"
@@ -72,8 +77,8 @@ fi
 
 # ── 3. product app — Next.js (frontend/) ─────────────────────────────────────
 if changed '^frontend/'; then
-  say "Product app (frontend/) changed → npm ci + next build…"
-  run "cd '$REPO/frontend' && npm ci && npm run build"
+  say "Product app (frontend/) changed → npm install + next build…"
+  run "cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' npm run build"
   run "cd '$REPO'"
   say "Restarting atmos-app…"
   run "systemctl restart atmos-app"
@@ -82,16 +87,16 @@ fi
 
 # ── 4. marketing site — Vite static (vernais_website/) ───────────────────────
 if changed '^vernais_website/'; then
-  say "Marketing site (vernais_website/) changed → npm ci + vite build…"
-  run "cd '$REPO/vernais_website' && npm ci && npm run build"
+  say "Marketing site (vernais_website/) changed → npm install + vite build…"
+  run "cd '$REPO/vernais_website' && npm install && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' npm run build"
   run "cd '$REPO'"
   ok "Marketing site rebuilt (Caddy serves vernais_website/dist — no restart needed)."
 fi
 
 # ── 5. admin portal — Vite static (admin-portal/) ────────────────────────────
 if changed '^admin-portal/'; then
-  say "Admin portal (admin-portal/) changed → npm ci + vite build…"
-  run "cd '$REPO/admin-portal' && npm ci && npm run build"
+  say "Admin portal (admin-portal/) changed → npm install + vite build…"
+  run "cd '$REPO/admin-portal' && npm install && npm run build -- --base=/admin/"
   run "cd '$REPO'"
   ok "Admin portal rebuilt (Caddy serves admin-portal/dist — no restart needed)."
 fi

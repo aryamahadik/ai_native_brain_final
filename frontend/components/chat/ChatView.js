@@ -1993,6 +1993,15 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
   // the ~1-2s thread-create (AI-naming) gap, only to vanish when the messages appear.
   const [sent, setSent] = useState(false);
   useEffect(() => { if (messages.length > 0 && sent) setSent(false); }, [messages.length, sent]);
+  // Auto-grow the composer to fit its text (up to max-height); keeps overflow HIDDEN while short so
+  // no scrollbar shows on the empty/one-line input, then switches to a scrollbar past the cap.
+  const growComposer = (el) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
+  };
+  useEffect(() => { growComposer(taRef.current); }, [draft]);
   // time-of-day greeting — computed SYNCHRONOUSLY in a lazy initializer so it's right on the FIRST
   // paint (no "Hello → Good evening" flash on reload). Same TZ on server+client (local app).
   const [greeting] = useState(() => {
@@ -2188,7 +2197,7 @@ export default function ChatView({ thread, loading, busy, model, onModelChange, 
                 rows={1}
                 value={draft}
                 placeholder={cmdChip ? (chipText ? 'Press Enter to send, or type to refine…' : 'Ask your question…') : 'Message Vernais…  (type / for commands)'}
-                onChange={(e) => { setDraft(e.target.value); setSlashIdx(0); }}
+                onChange={(e) => { setDraft(e.target.value); setSlashIdx(0); growComposer(e.target); }}
                 onKeyDown={onKeyDown}
                 aria-label="Message"
               />

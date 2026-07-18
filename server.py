@@ -982,6 +982,29 @@ def _kg_prewarm_async():
 
 
 # ── Thread endpoints ─────────────────────────────────────────────────────────
+def _chat_uid():
+    """Current user id for per-user chat ownership (None when unscoped/global)."""
+    try:
+        return _auth_ctx.active_user()
+    except Exception:
+        return None
+
+
+def _thread_owned(tid):
+    """Whether the CURRENT user may access thread `tid`. Chat is isolated per USER — a thread belongs
+    to the account that created it (like memory). Fail-closed. Unscoped (no active user) = no gate."""
+    uid = _chat_uid()
+    if uid is None:
+        return True
+    try:
+        rows = arcade_query("SELECT user_id FROM chat_conversations WHERE id=:id LIMIT 1", {"id": tid})
+    except Exception:
+        return False
+    if not rows:
+        return True   # message-only / drift thread (rare); the id is a UUID, nothing on the row to gate
+    return rows[0].get("user_id") == uid
+
+
 @app.get("/api/chat/threads")
 def list_threads():
     # PRE-WARM THE KG WORKER HERE — the moment the chat UI opens, not when the user hits send.
@@ -1003,7 +1026,7 @@ def list_threads():
     # (now-dropped) updated_at index, which once threw "infinite loop while iterating index …" → [] →
     # the sidebar looked WIPED. A plain bucket scan + in-memory sort can't hit that.
     try:
-        rows = arcade_query("SELECT id, title, created_at, updated_at FROM chat_conversations")
+        rows = arcade_query("SELECT id, title, created_at, updated_at, user_id FROM chat_conversations")
     except Exception as e:
         print("list_threads failed:", e)
         rows = []
@@ -1018,13 +1041,19 @@ def list_threads():
         if not rows and not msg_cids:
             if _restore_chat_from_backup():
                 heal_chat_threads()
-                rows = arcade_query("SELECT id, title, created_at, updated_at FROM chat_conversations")
+                rows = arcade_query("SELECT id, title, created_at, updated_at, user_id FROM chat_conversations")
         elif msg_cids - {r.get("id") for r in rows if r.get("id")}:
             heal_chat_threads()
-            rows = arcade_query("SELECT id, title, created_at, updated_at FROM chat_conversations")
+            rows = arcade_query("SELECT id, title, created_at, updated_at, user_id FROM chat_conversations")
     except Exception as e:
         print("list_threads drift-guard:", e)
     rows.sort(key=lambda r: _norm_ts(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
+    # PER-USER ISOLATION: return only the caller's OWN threads. Chat is private per account (like
+    # memory) — a workspace's members must never see each other's conversations. Legacy pre-fix
+    # threads (no user_id) are hidden here rather than leaked. Only applies when scoped to a user.
+    _uid = _chat_uid()
+    if _uid is not None:
+        rows = [r for r in rows if r.get("user_id") == _uid]
     return rows
 
 
@@ -1051,7 +1080,8 @@ def create_thread(req: ThreadCreate = ThreadCreate()):
             arcade_command("DELETE FROM chat_conversations WHERE id=:id", {"id": tid})
         except Exception:
             pass
-    arcade_command("INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c", {"id": tid, "t": title, "c": ts})
+    arcade_command("INSERT INTO chat_conversations SET id=:id, title=:t, user_id=:u, created_at=:c, updated_at=:c",
+                   {"id": tid, "t": title, "u": _chat_uid(), "c": ts})
     _backup_conv(tid, title, ts, ts)
     # AI chat section is not logged to the activity feed (per product decision).
     return {"id": tid, "title": title, "created_at": ts, "updated_at": ts}
@@ -1059,6 +1089,8 @@ def create_thread(req: ThreadCreate = ThreadCreate()):
 
 @app.get("/api/chat/threads/{tid}/messages")
 def thread_messages(tid: str):
+    if not _thread_owned(tid):
+        return []
     try:
         return arcade_query(
             "SELECT id, conversation_id, role, text, investigation, attachments, token_count, created_at, seq "
@@ -1077,6 +1109,8 @@ def add_message(tid: str, req: MessageCreate):
     AI responder is NOT wired yet; this is purely the chat-persistence foundation, so
     in practice only role='user' messages arrive for now (assistant is schema-ready)."""
     role = req.role if req.role in ("user", "assistant") else "user"
+    if not _thread_owned(tid):
+        return {"ok": False, "error": "not found"}
     try:
         mid = save_message(tid, role, req.text or "", investigation=req.render or None,
                            attachments=req.attachments or None)
@@ -1095,6 +1129,8 @@ def rename_thread(tid: str, req: ThreadRename):
     title = re.sub(r"\s+", " ", (req.title or "").strip())[:120]
     if not title:
         return {"ok": False, "error": "empty title"}
+    if not _thread_owned(tid):
+        return {"ok": False, "error": "not found"}
     try:
         arcade_command("UPDATE chat_conversations SET title=:t WHERE id=:cid", {"t": title, "cid": tid})
         rows = arcade_query("SELECT created_at, updated_at FROM chat_conversations WHERE id=:cid", {"cid": tid})
@@ -1108,6 +1144,8 @@ def rename_thread(tid: str, req: ThreadRename):
 
 @app.delete("/api/chat/threads/{tid}")
 def delete_thread(tid: str):
+    if not _thread_owned(tid):
+        return {"ok": True}   # no-op; never reveal another user's thread exists
     try:
         arcade_command("DELETE FROM chat_messages WHERE conversation_id=:cid", {"cid": tid})
         arcade_command("DELETE FROM chat_conversations WHERE id=:cid", {"cid": tid})
@@ -1121,6 +1159,8 @@ def delete_thread(tid: str):
 def delete_messages(tid: str, req: DeleteMessagesReq):
     """Delete specific messages by id (edit/regenerate drops the superseded turns). Tombstones each
     in the file backup so a restore never brings them back."""
+    if not _thread_owned(tid):
+        return {"ok": True, "deleted": 0}
     n = 0
     for mid in (req.ids or []):
         if not mid:
@@ -16249,7 +16289,18 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
     aws.clear_stop()
     _attach_scraper_log_capture(aws)
     sid = "ws" + datetime.now().strftime("%Y%m%d%H%M%S")
-    out = f"scrape_{sid}.json"
+    # PER-WORKSPACE ISOLATION: write the scrape's output (+ its _status sibling) into a per-workspace
+    # directory keyed by the OWNING workspace, not the shared repo root — so one tenant's scraped data
+    # can never sit beside (or be read as) another's. The absolute path makes every existing reader
+    # (_webscrape_items, webscrape_result, the KG ingest) resolve into this dir via pathlib
+    # absolute-join, so no other write-path edit is needed. Individual account = its own workspace;
+    # company account = the shared workspace its members belong to.
+    try:
+        _scrape_dir = Path(os.path.expanduser("~/.cache/atmos_kg/scrapes")) / (str(_scrape_owner_ws(request)) or "shared")
+        _scrape_dir.mkdir(parents=True, exist_ok=True)
+        out = str(_scrape_dir / f"scrape_{sid}.json")
+    except Exception:
+        out = f"scrape_{sid}.json"   # fail-safe: never break a scrape over a mkdir hiccup
     # SEC-030: clamp pagination to a sane cap so a runaway "all"/huge value can't exhaust the host.
     # "all" (or "infinite") → cap at SCRAPE_MAX_PAGES instead of truly unlimited; an int → bounded.
     _MAX_PAGES = int(os.environ.get("SCRAPE_MAX_PAGES", "50"))
@@ -16561,6 +16612,12 @@ def webscrape_trace(request: Request):
 def _webscrape_items() -> list:
     """Flat list of every scraped item (the external_scrape_sources corpus) from the latest scrape file,
     each tagged with its source _url. This is what the chat agent searches for external (web-scraped) data."""
+    # PER-WORKSPACE ISOLATION: the process-global _WEBSCRAPE points at the LATEST scrape regardless of
+    # tenant, so gate it to the OWNING workspace — else an investigation/agent in workspace A could read
+    # workspace B's live scrape corpus (the previously-ungated _external_mention_count read hole).
+    _sw = _WEBSCRAPE.get("workspace")
+    if _sw and _sw != _auth_ctx.active_workspace_id():
+        return []
     out = _WEBSCRAPE.get("output")
     path = (Path(__file__).parent / out) if out else None
     if not path or not path.exists():

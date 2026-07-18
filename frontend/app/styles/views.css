@@ -125,7 +125,7 @@
 .composer{ max-width:640px; margin:0 auto; padding:0 28px; }
 .composer__box{ position:relative; border:1px solid var(--border); border-radius:16px; background:var(--fill); padding:12px 14px; transition:border-color var(--d1),box-shadow var(--d1); }
 .composer__box:focus-within{ border-color:var(--frame); box-shadow:none; }
-.composer textarea{ width:100%; border:0; background:transparent; resize:none; color:var(--text); font-size:14.5px; line-height:1.5; outline:none; max-height:160px; }
+.composer textarea{ width:100%; border:0; background:transparent; resize:none; color:var(--text); font-size:14.5px; line-height:1.5; outline:none; max-height:160px; overflow-y:hidden; }
 .composer__bar{ display:flex; align-items:center; gap:6px; margin-top:8px; }
 
 /* ── model picker dropdown — clean 2-line rows (name + description), with the ctx tag + check

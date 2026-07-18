@@ -68,7 +68,10 @@ def _mock_checkout_allowed():
     working; set BILLING_MOCK_CHECKOUT=0 to disable). Real checkout must go through a Stripe Checkout
     session + a signature-verified webhook that calls store.set_plan (the Phase-3 swap)."""
     if _is_production():
-        return False
+        # Pre-Stripe testing on a real (production) deploy: explicit, off-by-default opt-in so the
+        # plan picker applies immediately with NO payment. Turn OFF (unset / =0) the moment real
+        # Stripe checkout is wired — while on, any billing.manage holder can self-assign any tier.
+        return os.environ.get("BILLING_MOCK_CHECKOUT_PROD", "0") == "1"
     return os.environ.get("BILLING_MOCK_CHECKOUT", "1") == "1"
 
 

@@ -37,6 +37,7 @@ beautifulsoup4==4.14.3
 trafilatura==2.0.0
 lxml==6.0.2
 ddgs==9.10.0
+selenium-driverless==1.9.4        # the AI web scraper drives real headless Chrome (needs Chrome on the host)
 
 # ── media (character avatars, inline email logos) ──
 pillow==12.2.0

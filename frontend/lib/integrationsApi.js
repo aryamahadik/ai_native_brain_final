@@ -31,6 +31,9 @@ export const connectIntegration = (slug, credentials, baseUrl) =>
 export const testConnection = (slug) => postJSON(`/api/integrations/${slug}/test`, {});
 export const disconnectIntegration = (slug) => postJSON(`/api/integrations/${slug}/disconnect`, {});
 export const purgeIntegrationData = (slug) => postJSON(`/api/integrations/${slug}/purge`, {});
+// per-account privacy toggle: true = restrict this integration to my account only
+export const setIntegrationVisibility = (slug, isPrivate) =>
+  postJSON(`/api/integrations/${slug}/visibility`, { private: isPrivate });
 
 // ── ETL detail tabs: Events · Settings · Permissions · Webhooks ──
 export const getIntegrationEvents = (slug, { stream = '', search = '', page = 1, pageSize = 40 } = {}) =>

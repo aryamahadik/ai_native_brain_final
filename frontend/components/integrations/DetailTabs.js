@@ -8,6 +8,7 @@ import { Button, Chip, Icon, Spinner, Skeleton, Select, Switch, Input, StatusPil
 import {
   getIntegrationEvents, saveIntegrationSettings, getIntegrationPermissions,
   getIntegrationWebhook, configIntegrationWebhook, testIntegrationWebhook, saveStreamSelection,
+  setIntegrationVisibility,
 } from '@/lib/integrationsApi';
 
 // ── formatters ──────────────────────────────────────────────────────────────
@@ -370,6 +371,20 @@ export function SettingsTab({ slug, detail, streams, onSaved, onDisconnect, onPu
   const [saving, setSaving] = useState(false);
   const [modes, setModes] = useState(() => Object.fromEntries((streams || []).map((s) => [s.stream, s.selection?.sync_mode || s.default_sync_mode || 'full_refresh'])));
   const dirty = name !== base || interval !== (conn.auto_sync_interval || 'off') || paused !== !!conn.paused;
+  // per-account privacy toggle — restrict this integration to the owner account only
+  const [ownerOnly, setOwnerOnly] = useState(!!conn.owner_only);
+  const [visBusy, setVisBusy] = useState(false);
+  const toggleVisibility = async () => {
+    const next = !ownerOnly;
+    setVisBusy(true);
+    try {
+      await setIntegrationVisibility(slug, next);
+      setOwnerOnly(next);
+      toast && toast(next ? 'Restricted to your account' : 'Shared across the workspace', 'ok');
+      onSaved && onSaved();
+    } catch { toast && toast('Could not update visibility', 'err'); }
+    finally { setVisBusy(false); }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -410,6 +425,25 @@ export function SettingsTab({ slug, detail, streams, onSaved, onDisconnect, onPu
           <Button variant="accent" size="sm" icon={saving ? <Spinner size={13} /> : 'check'} onClick={save} disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save changes'}</Button>
         </div>
       </div>
+
+      {conn.is_owner && (
+        <div>
+          <Head label="ACCESS" />
+          <div className="tk-props">
+            <Fact k="Private to my account">
+              <span className="row gap2" style={{ alignItems: 'center' }}>
+                <Switch checked={ownerOnly} onChange={toggleVisibility} disabled={visBusy} />
+                <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>
+                  {ownerOnly ? 'Only you can see & use this integration' : 'Shared with this workspace'}
+                </span>
+              </span>
+            </Fact>
+          </div>
+          <span className="faint" style={{ fontSize: 'var(--t-xs)', display: 'block', marginTop: 6 }}>
+            When on, this integration is visible only to your account across all your workspaces, and hidden from every other account and workspace.
+          </span>
+        </div>
+      )}
 
       {!!(streams || []).length && (
         <div>

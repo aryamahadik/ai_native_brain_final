@@ -43,9 +43,9 @@ echo "▸ Installing the rest of requirements.txt…"
 "$PY" -m pip install -r requirements.txt
 
 # ── 2. Frontends ─────────────────────────────────────────────────────────────
-echo "▸ Building product app (frontend/)…";      ( cd frontend        && npm ci && npm run build )
-echo "▸ Building marketing site (vernais_website/)…"; ( cd vernais_website && npm ci && npm run build )
-echo "▸ Building admin portal (admin-portal/)…";  ( cd admin-portal    && npm ci && npm run build )
+echo "▸ Building product app (frontend/)…";      ( cd frontend        && npm install && npm run build )
+echo "▸ Building marketing site (vernais_website/)…"; ( cd vernais_website && npm install && npm run build )
+echo "▸ Building admin portal (admin-portal/)…";  ( cd admin-portal    && npm install && npm run build )
 
 # ── 3. systemd units (rendered for THIS repo path/user) ──────────────────────
 render() {  # $1 template → $2 dest
