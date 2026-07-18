@@ -75,34 +75,57 @@ def _parse_room(name: str):
 class WhisperSTT(stt.STT):
     def __init__(self):
         super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
-        from faster_whisper import WhisperModel
-        log.info("loading faster-whisper %s (%s, %d threads)…", WHISPER_MODEL, WHISPER_COMPUTE, WHISPER_THREADS)
-        self._model = WhisperModel(
-            WHISPER_MODEL, device="cpu", compute_type=WHISPER_COMPUTE,
-            cpu_threads=WHISPER_THREADS, num_workers=1, download_root=WHISPER_DOWNLOAD_ROOT,
-        )
+        # LAZY: do NOT load the ~1.5GB model here. __init__ runs inside the worker's process-INIT path,
+        # which livekit-agents wraps in a SHORT timeout (initialize_process_timeout is not honored by all
+        # versions). On CPU the load overran that timeout → livekit killed + respawned the process → the
+        # endless "loading faster-whisper" storm (multiple 1.5GB loads at once → CPU/mem contention →
+        # slower loads → more timeouts). Loading it on the first utterance keeps init instant.
+        self._model = None
+        self._load_lock = asyncio.Lock()
+
+    async def _ensure_model(self):
+        if self._model is not None:
+            return self._model
+        async with self._load_lock:
+            if self._model is None:
+                from faster_whisper import WhisperModel
+                log.info("loading faster-whisper %s (%s, %d threads) — first utterance…",
+                         WHISPER_MODEL, WHISPER_COMPUTE, WHISPER_THREADS)
+                self._model = await asyncio.to_thread(
+                    lambda: WhisperModel(WHISPER_MODEL, device="cpu", compute_type=WHISPER_COMPUTE,
+                                         cpu_threads=WHISPER_THREADS, num_workers=1,
+                                         download_root=WHISPER_DOWNLOAD_ROOT))
+                log.info("faster-whisper ready")
+        return self._model
 
     async def _recognize_impl(self, buffer: AudioBuffer, *, language, conn_options: APIConnectOptions) -> stt.SpeechEvent:
         try:
+            model = await self._ensure_model()
             # merge the VAD-segmented frames → 16 kHz mono float32 (faster-whisper's expected input)
             frame = rtc.combine_audio_frames(buffer).remix_and_resample(16000, 1)
             audio = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32) / 32768.0
             lang = language or WHISPER_LANG
-            segments, _info = await asyncio.to_thread(
-                self._model.transcribe, audio, language=lang, beam_size=1,
-                condition_on_previous_text=False,
-            )
-            text = " ".join(s.text.strip() for s in segments).strip()
+
+            def _run():
+                # transcribe() returns a LAZY generator; iterating it does the real work — so run the
+                # transcription AND the iteration inside the thread, never on the event loop.
+                segs, _info = model.transcribe(audio, language=lang, beam_size=1,
+                                               condition_on_previous_text=False)
+                return " ".join(s.text.strip() for s in segs).strip()
+
+            text = await asyncio.to_thread(_run)
             return stt.SpeechEvent(
                 type=stt.SpeechEventType.FINAL_TRANSCRIPT,
                 alternatives=[stt.SpeechData(text=text, language=lang or "")],
             )
         except Exception as e:
+            log.warning("transcribe failed: %s", e)
             raise APIConnectionError() from e
 
 
 def prewarm(proc):
-    # load VAD + the whisper model ONCE per worker subprocess (not per meeting)
+    # Process init must be FAST (short timeout) → load ONLY the small Silero VAD here (~2s). The heavy
+    # whisper model loads lazily on the first utterance (WhisperSTT._ensure_model) — never in init.
     proc.userdata["vad"] = silero.VAD.load()
     proc.userdata["stt"] = WhisperSTT()
 
