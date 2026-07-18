@@ -557,7 +557,10 @@ function ReadingPane({
   const isMeetingSummary = cat === 'meeting' && (n.kind === 'meeting' || m.action_items);
   const isMeetingEvent = !isMeetingSummary && !!n.meeting;
   const mt = n.meeting || {};
-  const myRsvp = mt.my_rsvp || null;               // the viewer's current answer (from the backend meeting ctx)
+  // RSVP: local state so a click reflects INSTANTLY (backend meeting_ctx only refreshes on refetch);
+  // reset when a different notification opens.
+  const [rsvp, setRsvp] = useState(mt.my_rsvp || null);
+  useEffect(() => { setRsvp((n.meeting || {}).my_rsvp || null); }, [n.meeting_id]);  // eslint-disable-line
   const transcriptPageId = mt.transcript_ref && mt.transcript_ref.target_id;
 
   // Open a Pages page (the meeting transcript) — the app deep-links a page via this event,
@@ -569,6 +572,7 @@ function ReadingPane({
   const doRsvp = (e, status) => {
     e.stopPropagation();
     if (!n.meeting_id) return;
+    setRsvp(status);                 // reflect the choice immediately
     rsvpMeeting(n.meeting_id, status);
     const label = status === 'accepted' ? 'Going' : status === 'declined' ? 'Not going' : 'Maybe';
     toast(`RSVP sent · ${label}`, { kind: 'success' });
@@ -596,10 +600,10 @@ function ReadingPane({
   }
   if (isMeetingEvent) {
     if (n.joinable) push(<Button key="join" variant="accent" pill icon="video" onClick={onJoin}>Join now</Button>);
-    // RSVP — reflects the viewer's current answer (primary = selected); a click sends the new answer.
-    push(<Button key="rsvp-y" size="sm" variant={myRsvp === 'accepted' ? 'primary' : 'ghost'} pill onClick={(e) => doRsvp(e, 'accepted')}>Yes</Button>);
-    push(<Button key="rsvp-n" size="sm" variant={myRsvp === 'declined' ? 'primary' : 'ghost'} pill onClick={(e) => doRsvp(e, 'declined')}>No</Button>);
-    push(<Button key="rsvp-m" size="sm" variant={myRsvp === 'maybe' ? 'primary' : 'ghost'} pill onClick={(e) => doRsvp(e, 'maybe')}>Maybe</Button>);
+    // RSVP — neutral by default; green(Yes)/red(No)/yellow(Maybe) only on HOVER or when SELECTED.
+    push(<Button key="rsvp-y" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--yes${rsvp === 'accepted' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'accepted')}>Yes</Button>);
+    push(<Button key="rsvp-n" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--no${rsvp === 'declined' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'declined')}>No</Button>);
+    push(<Button key="rsvp-m" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--maybe${rsvp === 'maybe' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'maybe')}>Maybe</Button>);
     if (transcriptPageId) {
       push(<Button key="mtr" variant="ghost" pill icon="file" onClick={(e) => { e.stopPropagation(); openPage(transcriptPageId); }}>Transcript</Button>);
     }

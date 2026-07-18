@@ -225,3 +225,12 @@ html[data-theme='light'] .inbox-split .nread-wrap--photo .nread-bg::after{ backg
 .ibx-cell--none{ display:grid; place-items:center; background:var(--fill); color:var(--text-3); }
 .ibx-cell--on{ border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
 .ibx-cell__check{ position:absolute; top:3px; right:3px; width:16px; height:16px; display:grid; place-items:center; border-radius:50%; background:var(--accent); color:var(--on-accent); box-shadow:0 1px 3px rgba(0,0,0,.3); }
+
+/* RSVP buttons (meeting card): neutral by default; colour only on HOVER or when SELECTED (--on).
+   Yes = green · No = red · Maybe = yellow. */
+.rsvp-btn--yes:hover{ background:var(--success-weak); color:var(--success); border-color:var(--success); }
+.rsvp-btn--yes.rsvp-btn--on{ background:var(--success); color:#fff; border-color:var(--success); }
+.rsvp-btn--no:hover{ background:var(--danger-weak); color:var(--danger); border-color:var(--danger); }
+.rsvp-btn--no.rsvp-btn--on{ background:var(--danger); color:#fff; border-color:var(--danger); }
+.rsvp-btn--maybe:hover{ background:var(--warn-weak); color:var(--warn); border-color:var(--warn); }
+.rsvp-btn--maybe.rsvp-btn--on{ background:var(--warn); color:#fff; border-color:var(--warn); }
