@@ -49,6 +49,10 @@ INVITE_TTL_SECONDS = int(os.environ.get("AUTH_INVITE_TTL", str(7 * 24 * 3600))) 
 # so this does not weaken CSRF. The OAuth state cookie is Lax for the same reason (google.py).
 COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "1") == "1"
 COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "lax")
+# Share the session cookie across subdomains so the marketing site (vernais.com) sees the user logged
+# into the app (app.vernais.com) and shows their avatar. Set AUTH_COOKIE_DOMAIN=.vernais.com in prod;
+# leave UNSET on localhost (a Domain of 'localhost' breaks the cookie).
+COOKIE_DOMAIN = (os.environ.get("AUTH_COOKIE_DOMAIN", "").strip() or None)
 
 # Rate limit: N failed-able attempts per window per (email, ip).
 RL_MAX = int(os.environ.get("AUTH_RL_MAX", "10"))
@@ -242,13 +246,14 @@ def set_session_cookie(response, token, request=None):
         secure=cookie_secure_for_request(request),
         samesite=COOKIE_SAMESITE,
         path="/",
+        domain=COOKIE_DOMAIN,   # shared across *.vernais.com in prod (None on localhost)
     )
 
 
 def clear_session_cookie(response, request=None):
     # Attributes must MATCH set_session_cookie or the browser won't delete the right cookie.
     response.delete_cookie(key=SESSION_COOKIE, path="/", samesite=COOKIE_SAMESITE,
-                           secure=cookie_secure_for_request(request), httponly=True)
+                           secure=cookie_secure_for_request(request), httponly=True, domain=COOKIE_DOMAIN)
 
 
 # ── tiny in-process rate limiter ─────────────────────────────────────────────
