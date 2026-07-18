@@ -183,6 +183,13 @@ async def _send_json(send, status, payload):
 # CSRF: methods that never change state (also covers the CORS preflight).
 _CSRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
 
+# CSRF-EXEMPT paths (the Origin allowlist check is skipped for these). LOGOUT: only clears the caller's
+# OWN cookie (a forced logout is a trivial annoyance, and blocking it strands stale sessions). IMPERSONATE
+# BEGIN (POST): its body carries a one-time, short-TTL, issuing-admin-BOUND token — a stronger anti-CSRF
+# secret than Origin (an attacker can't forge it), and the page that POSTs it is served same-origin from
+# this API, whose origin is not in the first-party (frontend) allowlist.
+_CSRF_EXEMPT = {"/api/auth/logout", "/api/admin/impersonate/begin"}
+
 
 def _origin_header(scope):
     for name, value in scope.get("headers", []):
@@ -230,7 +237,7 @@ class AuthMiddleware:
         # able to sign out. Blocking it here is how a stale session survives (the 403 stops the cookie
         # clear), so the exemption is a correctness fix, not a weakening.
         if (token and method not in _CSRF_SAFE_METHODS and self._origins
-                and path != "/api/auth/logout"):
+                and path not in _CSRF_EXEMPT):
             origin = _origin_header(scope)
             if origin and origin not in self._origins:
                 return await _send_json(send, 403, {"detail": "Cross-origin request blocked", "code": "csrf"})

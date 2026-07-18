@@ -10,7 +10,7 @@ import secrets
 import time
 
 from fastapi import APIRouter, Request, Depends
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse
 from pydantic import BaseModel
 
 from auth import deps as auth_deps, store as auth_store, security as auth_sec, email as auth_email, access_codes as acodes
@@ -571,26 +571,21 @@ def impersonate(user_id: str, request: Request,
     base = os.environ.get("ADMIN_API_URL", "http://localhost:8000").rstrip("/")
     _audit(admin, request, "user.impersonated", target_type="user", target_id=user_id,
            target_label=u.get("email"), title="Issued an impersonation link")
-    return {"ok": True, "begin_url": f"{base}/api/admin/impersonate/begin?token={ott}", "sensitive": True}
+    # SEC: the token is delivered in the URL FRAGMENT (#…), NOT the query string — the fragment is never
+    # sent to the server or written to access logs (mirrors SEC-026 for reset/invite links). The begin
+    # page's JS reads it and POSTs it to the exchange (token in the body, also not logged).
+    return {"ok": True, "begin_url": f"{base}/api/admin/impersonate/begin#token={ott}", "sensitive": True}
 
 
-@router.get("/api/admin/impersonate/begin")
-def impersonate_begin(token: str, request: Request):
-    """Single-use: sets the session cookie to the impersonated session and redirects to the app.
-    Open in a SEPARATE browser profile/incognito — it replaces the shared API session cookie.
-
-    SEC-017: the one-time token is bound to the ISSUING admin's session — the same admin (same session
-    cookie) must open it. This stops a leaked link/token (URL in logs/history) being redeemed by anyone
-    else. SEC-016: the begin (session-assumed) event is audited with the admin as actor."""
+def _redeem_impersonation(token, request):
+    """Validate + single-use-consume a one-time impersonation token. Returns (rec, None) on success or
+    (None, error_response) on failure. SEC-017: bound to the ISSUING admin's session — a DIFFERENT
+    authenticated session is refused (blocks a leaked token being redeemed by anyone else). SEC-016: the
+    session-assumption is audited with the issuing admin as actor."""
     from auth import security as sec
     rec = _IMPERSONATE.pop(token, None)
     if not rec or rec["expires"] < time.time():
-        return _err(400, "This impersonation link has expired.")
-    # SEC-017 re-check: the link is BOUND to the issuing admin's session. The documented flow opens it
-    # in a separate/incognito profile that carries NO session cookie — that is allowed (the token is the
-    # only secret there). What we REFUSE is redemption by a DIFFERENT authenticated session: if the
-    # caller presents a session cookie that is neither the issuing admin's session nor the impersonation
-    # session it would set, reject — this blocks another logged-in admin/user redeeming a leaked token.
+        return None, _err(400, "This impersonation link has expired.")
     bound_sid = rec.get("admin_sid")
     if bound_sid:
         ctx = auth_deps.get_auth(request)
@@ -601,20 +596,69 @@ def impersonate_begin(token: str, request: Request):
             except Exception:
                 caller_sid = None
             if caller_sid and caller_sid != bound_sid:
-                # Re-arm within the original short TTL so the issuing admin can still redeem it correctly.
                 if rec["expires"] >= time.time():
-                    _IMPERSONATE[token] = rec
-                return _err(403, "This impersonation link is bound to the admin who created it. "
-                                 "Open it in a clean/incognito profile, or while signed in as that admin.")
-    # Audit the assumption with the issuing admin as the actor (SEC-016 attribution).
+                    _IMPERSONATE[token] = rec   # re-arm within TTL so the correct admin can still redeem
+                return None, _err(403, "This impersonation link is bound to the admin who created it. "
+                                       "Open it while signed in as that admin.")
     ip, ua = deps.client_meta(request)
     audit.record("user.impersonation_begin",
                  actor={"id": rec.get("admin_id"), "admin_role": ""},
                  target_type="user", target_id=rec.get("target_id"),
                  target_label=rec.get("target_email"), title="Assumed impersonation session",
                  category="user", ip=ip, ua=ua)
+    return rec, None
+
+
+# Tiny self-contained page: reads the one-time token from the URL FRAGMENT and POSTs it to the exchange
+# (so the token never appears in the server access log / browser address bar as a query param).
+_IMPERSONATE_BEGIN_PAGE = (
+    "<!doctype html><html><head><meta charset='utf-8'><title>Starting impersonation…</title>"
+    "<style>body{font-family:system-ui,-apple-system,sans-serif;padding:48px;color:#333}</style></head>"
+    "<body><p id='m'>Starting impersonation…</p><script>(function(){"
+    "var h=(location.hash||'').replace(/^#/,'');var t=new URLSearchParams(h).get('token');"
+    "var m=document.getElementById('m');if(!t){m.textContent='Missing impersonation token.';return;}"
+    "fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},"
+    "credentials:'include',body:JSON.stringify({token:t})}).then(function(r){return r.json();})"
+    ".then(function(d){if(d&&d.ok&&d.redirect){location.replace(d.redirect);}"
+    "else{m.textContent=(d&&d.detail)||'Impersonation failed.';}})"
+    ".catch(function(){m.textContent='Impersonation failed.';});})();</script></body></html>"
+)
+
+
+@router.get("/api/admin/impersonate/begin")
+def impersonate_begin(request: Request, token: str = ""):
+    """Redeem an impersonation link. Open it in the SAME browser signed in as the issuing admin — it swaps
+    this browser's session cookie for the impersonated one (SEC-017). The token now arrives in the URL
+    FRAGMENT, so this GET (no token) just serves a page whose JS POSTs the token to the exchange below. A
+    legacy ?token= query is still honored (backward compatible) for any old link."""
+    from auth import security as sec
+    if not token:
+        return HTMLResponse(_IMPERSONATE_BEGIN_PAGE)   # token is in the fragment → JS will POST it
+    rec, err = _redeem_impersonation(token, request)    # legacy query-token path
+    if err:
+        return err
     app_url = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
     resp = RedirectResponse(url=app_url, status_code=302)
+    sec.set_session_cookie(resp, rec["session_token"], request=request)
+    return resp
+
+
+class _ImpersonateBeginReq(BaseModel):
+    token: str
+
+
+@router.post("/api/admin/impersonate/begin")
+def impersonate_begin_exchange(req: _ImpersonateBeginReq, request: Request):
+    """Exchange the fragment-delivered one-time token for the impersonated session cookie. The token is in
+    the POST BODY, never the URL → never in access logs. CSRF-exempt in the middleware because the
+    one-time, short-TTL, issuing-admin-bound token is itself a stronger anti-CSRF secret than the Origin
+    check (an attacker can't forge it, so a cross-site POST can't succeed without already holding it)."""
+    from auth import security as sec
+    rec, err = _redeem_impersonation(req.token, request)
+    if err:
+        return err
+    app_url = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
+    resp = JSONResponse({"ok": True, "redirect": app_url})
     sec.set_session_cookie(resp, rec["session_token"], request=request)
     return resp
 

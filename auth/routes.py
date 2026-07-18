@@ -408,19 +408,28 @@ def login(req: LoginReq, request: Request):
     rl_key = f"login:{email}:{ip}"
     if sec.rate_limited(rl_key):
         return _err(429, "Too many attempts. Please wait a few minutes and try again.")
+    # SEC: per-ACCOUNT (email-only) cap so IP-rotation can't make single-account guessing unbounded.
+    # Soft/window-based + cleared on success (never a permanent lock).
+    if sec.login_acct_blocked(email):
+        return _err(429, "Too many attempts. Please wait a few minutes and try again.")
     user = store.get_user_by_email(email)
     ok = False
     new_hash = None
-    if user:
+    if user and user.get("password_hash"):
         ok, new_hash = sec.verify_password(user.get("password_hash"), req.password)
     else:
-        sec.dummy_verify(req.password)   # equalize timing so a missing email isn't faster
+        # Equalize Argon2 timing for BOTH a missing email AND an existing-but-PASSWORDLESS (Google-only)
+        # account — verify_password short-circuits on an empty hash with NO Argon2 work, so without this
+        # a fast response would enumerate which addresses are registered Google-SSO accounts (SEC).
+        sec.dummy_verify(req.password)
     if not ok:
+        sec.login_acct_record_fail(email)   # SEC: count toward the per-account cross-IP cap
         # SOC2 audit trail: record the failed authentication (bounded by the rate limiter above) so
         # targeted brute-force is visible. Best-effort; no actor is asserted (the attempt may be forged).
         _act("account.login_failed", title="Failed sign-in attempt", category="account",
              detail=email, meta={"ip": ip, "ua": ua})
         return _err(401, GENERIC_LOGIN_ERR)
+    sec.login_acct_clear(email)   # SEC: a correct password clears the failure counter (no lockout buildup)
     # SEC (V022): a banned or actively-suspended account must not be able to authenticate at all.
     # deps.resolve rejects its session on every subsequent request, but the MINT step must ALSO refuse
     # so no real session cookie / session payload is ever issued to a banned principal. Fail closed
@@ -763,14 +772,10 @@ def change_password(req: ChangePasswordReq, request: Request, ctx=Depends(deps.r
     ok, _ = sec.verify_password(user.get("password_hash"), req.current_password)
     if not ok:
         return _err(401, "Current password is incorrect.")
-    # The verified company owner is the billing/root authority for the domain. Letting that owner
-    # silently move to a different domain would leave the company record orphaned and could free a
-    # live billing boundary for takeover. Ownership transfer is intentionally an explicit future
-    # admin workflow, never an email-change side effect.
-    owned_company = store.get_company_for_user(user)
-    if owned_company and owned_company.get("owner_id") == user.get("id") and \
-            sec.email_domain(new_email) != owned_company.get("domain"):
-        return _err(403, "Transfer company ownership before changing the verified owner email domain.")
+    # (Removed a copy-paste block that referenced an undefined `new_email` here — it belongs only to the
+    # email-change handlers. Changing a PASSWORD never touches the email/domain, so no company-domain
+    # guard applies; the stray reference 500'd every owner password rotation. See request_email_change /
+    # confirm_email_change for the real domain guard.)
     store.set_password(user["id"], sec.hash_password(req.new_password))
     # revoke all sessions, then re-issue one for THIS device (rotation)
     store.delete_user_sessions(user["id"])

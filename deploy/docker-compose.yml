@@ -1,0 +1,32 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Infra services (run once, they stay up): the graph DB + the search backend.
+#   cd deploy && docker compose up -d
+# Both bind to 127.0.0.1 only — the backend reaches them on localhost; the public
+# never touches them directly (Caddy proxies only the app).
+# ═══════════════════════════════════════════════════════════════════════════════
+services:
+  arcadedb:
+    image: arcadedata/arcadedb:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:2480:2480"      # HTTP/SQL API (matches ARCADEDB_URL)
+    environment:
+      # keep this in sync with ARCADEDB_PASSWORD in ../.env
+      JAVA_OPTS: >-
+        -Darcadedb.server.rootPassword=CHANGE_ME
+        -Darcadedb.server.defaultDatabases=atmos[root]
+    volumes:
+      - arcadedb_data:/home/arcadedb/databases
+
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"      # matches READ_WEB_SEARXNG_URL
+    environment:
+      SEARXNG_BASE_URL: "http://localhost:8080/"
+    volumes:
+      - ./searxng:/etc/searxng     # drop a settings.yml here to enable JSON format + engines
+
+volumes:
+  arcadedb_data:

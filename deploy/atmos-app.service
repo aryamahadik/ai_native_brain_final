@@ -1,0 +1,19 @@
+# Rendered into /etc/systemd/system/atmos-app.service by deploy/setup.sh
+# (__REPO__ / __USER__ / __NPM__ are substituted with real values).
+[Unit]
+Description=Atmos/Vernais product (Next.js, next start)
+After=network.target atmos-backend.service
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO__/frontend
+Environment=NODE_ENV=production
+Environment=PORT=3000
+# next start serves the pre-built .next/ on 127.0.0.1:3000 (Caddy proxies to it).
+ExecStart=__NPM__ run start
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

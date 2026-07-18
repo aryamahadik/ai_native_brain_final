@@ -31,11 +31,22 @@ try:
 except Exception:
     pass
 
+import base64
+import hashlib
+import secrets
+
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/calendar.events"
 PORT = int(os.environ.get("GCAL_OAUTH_PORT", "8765"))
 REDIRECT = os.environ.get("GCAL_OAUTH_REDIRECT", f"http://localhost:{PORT}/")
+
+# CSRF/code-injection defense for the loopback flow (RFC 8252): a random `state` the callback must echo,
+# plus PKCE (S256) so an authorization code captured by another local process is useless without the
+# per-run verifier. Generated once per invocation.
+_STATE = secrets.token_urlsafe(24)
+_VERIFIER = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode("ascii")
+_CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(_VERIFIER.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
 
 _result = {}
 
@@ -45,6 +56,7 @@ class _Handler(BaseHTTPRequestHandler):
         qs = urllib.parse.urlparse(self.path).query
         params = urllib.parse.parse_qs(qs)
         _result["code"] = (params.get("code") or [None])[0]
+        _result["state"] = (params.get("state") or [None])[0]
         _result["error"] = (params.get("error") or [None])[0]
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -81,6 +93,9 @@ def main():
         "scope": SCOPE,
         "access_type": "offline",           # REQUIRED to receive a refresh token
         "prompt": "consent select_account",  # force the refresh token AND let you pick the HOST account
+        "state": _STATE,                     # callback must echo this (CSRF / code-injection defense)
+        "code_challenge": _CHALLENGE,        # PKCE S256 — a captured code is useless without _VERIFIER
+        "code_challenge_method": "S256",
     }
     host_hint = os.environ.get("DEMO_HOST_EMAIL", "").strip()
     if host_hint:
@@ -121,6 +136,11 @@ def main():
     if not code:
         print("\nTimed out waiting for authorization (5 min). Re-run and complete the consent.")
         sys.exit(1)
+    # Reject a callback whose state doesn't match ours — defeats a local process racing an injected
+    # ?code=… to the loopback listener (RFC 8252 §8.9). constant-time compare.
+    if not secrets.compare_digest(_result.get("state") or "", _STATE):
+        print("\nState mismatch — the authorization response did not originate from this run. Aborting.")
+        sys.exit(1)
 
     r = httpx.post(TOKEN_ENDPOINT, data={
         "grant_type": "authorization_code",
@@ -128,6 +148,7 @@ def main():
         "redirect_uri": REDIRECT,
         "client_id": cid,
         "client_secret": csec,
+        "code_verifier": _VERIFIER,   # PKCE: prove we started this flow
     }, timeout=20)
     if r.status_code >= 400:
         print(f"\nToken exchange failed: HTTP {r.status_code} {r.text[:300]}")

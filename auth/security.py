@@ -275,3 +275,45 @@ def rate_limited(key):
 def rate_reset(key):
     with _rl_lock:
         _rl_hits.pop(key, None)
+
+
+# ── per-ACCOUNT (email-only, cross-IP) failed-login throttle ──────────────────────────────────────
+# SEC: the per-(email,ip) limiter above is reset by rotating source IPs, so distributed guessing of ONE
+# account is otherwise unbounded. This adds a soft, WINDOW-BASED cap on FAILURES per email across all
+# IPs (not a hard lock — it auto-expires, and a successful login clears it, so it can't permanently lock
+# anyone out; NIST 800-63B favors rate-limiting over hard lockout). Generous threshold so a legit user
+# never trips it. In-process (same single-worker model as rate_limited; a multi-worker deploy needs a
+# shared store — see SEC-027). Knobs AUTH_LOGIN_ACCT_MAX / AUTH_LOGIN_ACCT_WINDOW.
+LOGIN_ACCT_MAX = int(os.environ.get("AUTH_LOGIN_ACCT_MAX", "50"))
+LOGIN_ACCT_WINDOW = int(os.environ.get("AUTH_LOGIN_ACCT_WINDOW", "900"))   # 50 failures / 15 min / account
+
+
+def _acct_fail_key(email):
+    return f"login-acct-fail:{(email or '').strip().lower()}"
+
+
+def login_acct_blocked(email):
+    """True if this account has hit LOGIN_ACCT_MAX failed logins within the window (across ALL IPs).
+    Read-only (does NOT itself record an attempt); prunes expired hits."""
+    now = time.monotonic()
+    k = _acct_fail_key(email)
+    with _rl_lock:
+        hits = [t for t in _rl_hits.get(k, []) if now - t < LOGIN_ACCT_WINDOW]
+        _rl_hits[k] = hits
+        return len(hits) >= LOGIN_ACCT_MAX
+
+
+def login_acct_record_fail(email):
+    """Record one failed login for the account (email-only, any IP)."""
+    now = time.monotonic()
+    k = _acct_fail_key(email)
+    with _rl_lock:
+        hits = [t for t in _rl_hits.get(k, []) if now - t < LOGIN_ACCT_WINDOW]
+        hits.append(now)
+        _rl_hits[k] = hits
+
+
+def login_acct_clear(email):
+    """Clear the account's failure counter — called on a SUCCESSFUL login so it can't accumulate/lock."""
+    with _rl_lock:
+        _rl_hits.pop(_acct_fail_key(email), None)

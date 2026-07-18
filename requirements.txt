@@ -1,30 +1,56 @@
-# core API server
+# ═══════════════════════════════════════════════════════════════════════════════
+# Vernais / Atmos — Python dependencies (backend server.py + brain + read path).
+# Runs under system Python 3.12. Pins match the verified working environment.
+#
+# ⚠️ torch on a NO-GPU VPS: install the CPU wheel FIRST so it doesn't pull the ~2GB
+#    CUDA build. deploy/setup.sh does exactly this:
+#        pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+#    then:  pip install -r requirements.txt   (torch is then already satisfied)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# ── core API server ──
 fastapi==0.128.0
 uvicorn[standard]==0.34.0
-# FastAPI multipart file uploads (UploadFile) — hard requirement, else uploads fail
-python-multipart==0.0.22
-# HTTP client used across server.py + web tools
-httpx==0.28.1
-# security — Argon2id password hashing (auth/security.py)
-argon2-cffi==25.1.0
-# security — at-rest secret/PII encryption (security/secretbox.py, livechat/crypto.py); if undeclared, secrets/credentials are stored as PLAINTEXT
-cryptography==46.0.4
-# LiveKit access-token signing (meetings/livekit.py)
-PyJWT==2.12.1
-mistralai>=1.0,<2
-# real token counting for the context meter (offline Mistral/tekken tokenizer)
-mistral-common==1.11.1
+python-multipart==0.0.22          # UploadFile — else file uploads fail
+httpx==0.28.1                     # HTTP client across server.py + web tools + Google Calendar
+anyio==4.13.0                     # raw ASGI middleware (auth/middleware.py)
+pydantic==2.13.3
+requests==2.33.1
+
+# ── auth / security ──
+argon2-cffi==25.1.0               # Argon2id password hashing (auth/security.py)
+cryptography==46.0.4              # at-rest secret/PII encryption (secretbox, livechat) — else PLAINTEXT
+PyJWT==2.12.1                     # LiveKit access-token signing (meetings)
+itsdangerous==2.2.0               # signed tokens
 python-dotenv==1.0.1
 
-# write-path brain — §0 drift
-genson==1.3.0
-# write-path brain — §1.1 exact dedup
-xxhash==3.7.0
-# write-path brain — §1.2/§1.3 near-dup (MinHash-LSH)
-datasketch==1.10.0
-# write-path brain — §1.4 semantic dedup + §2 embed (run in system python3, has torch)
-torch==2.11.0
-sentence-transformers==5.5.1
-hnswlib==0.8.0
-# write-path brain — §2.T Lane T extraction (NER + relation extraction)
-gliner2==1.3.1
+# ── Google (OAuth sign-in + Calendar/Meet for demo bookings) ──
+google-auth==2.48.0
+google-api-python-client==2.193.0
+
+# ── LLMs / tokenizing ──
+mistralai>=1.0,<2                 # jury (read path)
+mistral-common==1.11.1            # offline token counting for the context meter
+
+# ── web scraping / search (external scraper + web tool) ──
+beautifulsoup4==4.14.3
+trafilatura==2.0.0
+lxml==6.0.2
+ddgs==9.10.0
+
+# ── media (character avatars, inline email logos) ──
+pillow==12.2.0
+
+# ── write-path brain: dedup → embed → extract → KG (needs torch) ──
+genson==1.3.0                     # §0 schema drift
+xxhash==3.7.0                     # §1.1 exact dedup
+datasketch==1.10.0                # §1.2/§1.3 MinHash-LSH near-dup
+torch==2.11.0                     # §1.4 semantic dedup + embeddings (install CPU wheel on the VPS)
+sentence-transformers==5.5.1      # EmbeddingGemma (the shared 768-d encoder)
+transformers==4.57.6
+hnswlib==0.8.0                    # §1.4 semantic HNSW
+gliner2==1.3.1                    # §2.T NER + schema-guided relation extraction
+
+# ── read path (investigation) ──
+numpy==2.3.5
+networkx==3.4.2                   # Personalized PageRank over the KG

@@ -1,0 +1,27 @@
+# Rendered into /etc/systemd/system/atmos-backend.service by deploy/setup.sh
+# (__REPO__ / __USER__ / __PY__ are substituted with real values).
+[Unit]
+Description=Atmos/Vernais backend (FastAPI, single uvicorn worker + brain + kg_worker)
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO__
+# server.py loads ./.env itself (python-dotenv). ATMOS_ENV=production forces reload OFF
+# and binds 127.0.0.1:8000 (public traffic comes through Caddy over HTTPS).
+Environment=ATMOS_ENV=production
+Environment=PYTHONUNBUFFERED=1
+# BRAIN_PYTHON = the SAME venv interpreter, so spawned subprocesses (investigations,
+# kg_worker, brain runs) have torch/EmbeddingGemma too. Its default is a Mac path.
+Environment=BRAIN_PYTHON=__PY__
+ExecStart=__PY__ __REPO__/server.py
+Restart=always
+RestartSec=3
+# First boot loads torch + EmbeddingGemma (~1GB) — give it headroom.
+TimeoutStartSec=180
+# Single worker is REQUIRED (livechat WebSockets + in-process KG worker manager).
+
+[Install]
+WantedBy=multi-user.target

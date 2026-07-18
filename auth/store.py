@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 from . import db
 from . import security as sec
+from security import secretbox as _sb   # at-rest encryption for transient OAuth secrets (verifier/nonce)
 
 
 def _uuid():
@@ -676,12 +677,14 @@ def consume_email_change_token(token):
 # ── OAuth (Google) flow state ────────────────────────────────────────────────
 def create_oauth_state(state, code_verifier, nonce):
     """Persist one Google-flow's transient secrets, keyed by sha256(state) (single-use, time-boxed).
-    The `code_verifier`/`nonce` are short-lived (≤10 min) and consumed exactly once on callback."""
+    The `code_verifier`/`nonce` are short-lived (≤10 min) and consumed exactly once on callback. SEC:
+    the state is a HASH lookup key, but PKCE needs the RAW verifier for the token exchange, so it (and
+    the nonce) can't be hashed — they are ENCRYPTED at rest instead so a DB read alone can't harvest them."""
     db.ac(
         "INSERT INTO oauth_states SET state_hash=:sh, code_verifier=:cv, nonce=:n, "
         "created_at=:ts, expires_at=:exp, used=false",
-        {"sh": sec.sha256_hex(state), "cv": code_verifier, "n": nonce, "ts": now_iso(),
-         "exp": _now() + sec.OAUTH_STATE_TTL_SECONDS},
+        {"sh": sec.sha256_hex(state), "cv": _sb.encrypt(code_verifier), "n": _sb.encrypt(nonce),
+         "ts": now_iso(), "exp": _now() + sec.OAUTH_STATE_TTL_SECONDS},
     )
 
 
@@ -700,7 +703,8 @@ def consume_oauth_state(state):
     res = db.ac("UPDATE oauth_states SET used=true WHERE state_hash=:sh AND used=false", {"sh": sh})
     if _affected(res) < 1:
         return None, None
-    return row.get("code_verifier"), row.get("nonce")
+    # decrypt() passes legacy plaintext rows through unchanged → backward-compatible with pre-encryption rows.
+    return _sb.decrypt(row.get("code_verifier")), _sb.decrypt(row.get("nonce"))
 
 
 # ── team invitations (email) ─────────────────────────────────────────────────

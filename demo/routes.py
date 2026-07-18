@@ -57,6 +57,10 @@ def demo_request(req: DemoReq, request: Request):
     when = (req.when_display or "").strip()[:120]
     if not name or not _EMAIL_RE.match(email):
         return _err(400, "Please enter your name and a valid email.")
+    # Anti-abuse: this endpoint sends an email TO `email` FROM a trusted, SPF/DKIM-aligned domain, so an
+    # attacker could weaponize it to spam/phish a chosen victim. The per-IP cap above is bypassable via
+    # proxies, so ALSO cap per RECIPIENT across all IPs — 3/day/recipient (raises 429).
+    _rl_check(f"demo-email:{email.lower()}", 3, 86400)
 
     # parse the absolute instant for the calendar invite (skip the invite if it can't be parsed)
     start = None

@@ -59,12 +59,18 @@ def delivery_mode():
 
 
 def _is_production():
-    # Fail closed: treat the instance as production if EITHER canonical env var says so. ATMOS_ENV is
-    # the project-wide production flag (enforced for the ArcadeDB password); ENV is the legacy one. A
-    # cloud deploy that sets only ATMOS_ENV must NOT be able to hand out dev reset/invite/email-change
-    # tokens in the API response (that would be an unauthenticated account-takeover path).
-    return (os.environ.get("ATMOS_ENV", "").strip().lower() in ("production", "prod")
-            or os.environ.get("ENV", "").strip().lower() in ("production", "prod"))
+    # Fail CLOSED: an instance is PRODUCTION unless it EXPLICITLY declares a dev/test environment. An
+    # unset/unknown ENV is treated as production so a real deploy (that never set ENV, or set it to
+    # 'staging'/'live'/NODE_ENV, etc.) can NEVER surface a reset/invite/email-change token via
+    # dev_links_enabled()/dev_surface_codes() — that would be an unauthenticated account-takeover path.
+    # Mirrors security/secretbox.py::_is_production(). Dev opt-in: a recognized dev ENV, or AUTH_DEV_LINKS=1.
+    env = (os.environ.get("ENV") or os.environ.get("ATMOS_ENV")
+           or os.environ.get("ENVIRONMENT") or "").strip().lower()
+    if env in ("dev", "development", "local", "test", "testing", "ci"):
+        return False
+    if os.environ.get("AUTH_DEV_LINKS", "").strip().lower() in ("1", "true", "yes", "on"):
+        return False   # explicit dev escape hatch for reset/verify dev links (scoped to email only)
+    return True
 
 
 def dev_links_enabled():
@@ -184,12 +190,11 @@ def send_email(to_addr, subject, text, html=None, ics=None, from_addr=None):
     if _is_production():
         # Production with no mail transport: the email cannot be delivered. Log a token-free, PII-free
         # marker only — never the recipient, the link, or the body.
-        print(f"[auth.email] no mail transport configured — email NOT delivered (subject={subject!r}).")
+        print("[auth.email] no mail transport configured — email NOT delivered.")
     else:
         # Dev: token-free, recipient-free line only (no body/link); the authenticated/local UI
         # receives the single-use link directly.
-        print(f"[auth.email] development delivery unavailable (subject={subject!r}; "
-              "body withheld; dev link via API response)")
+        print("[auth.email] development delivery unavailable (body withheld; dev link via API response)")
     return False, text
 
 

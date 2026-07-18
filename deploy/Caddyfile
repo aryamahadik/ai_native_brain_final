@@ -1,0 +1,79 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Caddyfile — rendered into /etc/caddy/Caddyfile by setup.sh / deploy.sh
+# (__REPO__ is substituted with the real repo path). Caddy auto-issues + renews
+# HTTPS certs via Let's Encrypt for every domain listed below.
+#
+# Layout:
+#   vernais.com    → marketing SPA (static)  ·  /dashboard → Next product  ·  /api → backend
+#   atmosphor.com  → company static site     ·  /admin     → admin portal  ·  /api → backend
+#
+# ⚠️ Two things to finalize when you flip domains on:
+#   1. /dashboard mounting the Next app needs `basePath: '/dashboard'` in
+#      frontend/next.config.mjs — OR host the product on app.vernais.com (a
+#      subdomain, no basePath needed; the commented block at the bottom does this).
+#   2. The admin portal's session cookie is issued on vernais.com; served from
+#      atmosphor.com/admin it is cross-site. Simplest fix: serve admin from
+#      admin.vernais.com so it shares the vernais.com cookie domain.
+# ═══════════════════════════════════════════════════════════════════════════════
+
+vernais.com, www.vernais.com {
+	encode gzip zstd
+
+	# backend API (FastAPI on loopback)
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# product app — Next.js (needs basePath:'/dashboard' in next.config.mjs, see note above)
+	handle /dashboard* {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	# marketing SPA (Vite static build) — SPA fallback to index.html
+	handle {
+		root * __REPO__/vernais_website/dist
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+atmosphor.com, www.atmosphor.com {
+	encode gzip zstd
+
+	# backend API (shared) — the admin portal calls /api/admin/*
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# admin portal (Vite static) — needs `base:'/admin/'` in admin-portal/vite.config.ts
+	handle_path /admin/* {
+		root * __REPO__/admin-portal/dist
+		try_files {path} /index.html
+		file_server
+	}
+
+	# company static site (plain HTML). Point root at wherever the atmosphor pages live.
+	handle {
+		root * __REPO__/sites/atmosphor
+		file_server
+	}
+}
+
+# ── OPTIONAL cleaner alternative: product + admin on their own subdomains ──
+# (no Next basePath, no cross-site cookie headaches). Add A records
+# app.vernais.com and admin.vernais.com → your server IP, then uncomment:
+#
+# app.vernais.com {
+# 	encode gzip zstd
+# 	handle /api/* { reverse_proxy 127.0.0.1:8000 }
+# 	handle       { reverse_proxy 127.0.0.1:3000 }
+# }
+# admin.vernais.com {
+# 	encode gzip zstd
+# 	handle /api/* { reverse_proxy 127.0.0.1:8000 }
+# 	handle {
+# 		root * __REPO__/admin-portal/dist
+# 		try_files {path} /index.html
+# 		file_server
+# 	}
+# }
