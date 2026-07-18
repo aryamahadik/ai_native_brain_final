@@ -61,4 +61,5 @@ networkx==3.4.2                   # Personalized PageRank over the KG
 # transcription agent process imports these; the main backend does not. faster-whisper pulls ctranslate2.
 livekit-agents>=1.6,<2
 livekit-plugins-silero>=1.6,<2
-faster-whisper>=1.0
+livekit-plugins-deepgram>=1.6,<2       # cloud STT engine (Deepgram Nova-3) — the accurate + low-compute path
+faster-whisper>=1.0                    # self-hosted fallback STT (used only when no DEEPGRAM_API_KEY)

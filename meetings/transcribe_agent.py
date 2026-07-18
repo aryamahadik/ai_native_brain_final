@@ -63,9 +63,13 @@ WHISPER_DOWNLOAD_ROOT = os.environ.get("WHISPER_DOWNLOAD_ROOT") or None
 # compute is worth the fidelity. Lower to 1-2 on a very weak box if it can't keep up.
 WHISPER_BEAM = max(1, int(os.environ.get("WHISPER_BEAM", "5")))
 
-# OPTIONAL cloud STT (Deepgram) — only if you ever set a key. Default is fully SELF-HOSTED whisper.
+# Cloud STT (Deepgram) — most accurate + near-ZERO local compute + scales to many concurrent meetings
+# (the box only streams audio; Deepgram's cloud does the STT). Used whenever DEEPGRAM_API_KEY is set;
+# otherwise falls back to self-hosted whisper. nova-3 = newest/most accurate; language 'multi' auto-handles
+# code-switching (Hindi+English in one meeting) — set 'hi'/'en' to pin a single language.
 DEEPGRAM_API_KEY = os.environ.get("DEEPGRAM_API_KEY", "").strip()
 DEEPGRAM_MODEL = os.environ.get("DEEPGRAM_MODEL", "nova-3").strip() or "nova-3"
+DEEPGRAM_LANG = os.environ.get("DEEPGRAM_LANG", "multi").strip() or "multi"
 USE_DEEPGRAM = bool(DEEPGRAM_API_KEY)
 
 
@@ -165,8 +169,9 @@ def _make_stt(proc):
     if USE_DEEPGRAM:
         try:
             from livekit.plugins import deepgram
-            log.info("STT engine: Deepgram %s (cloud)", DEEPGRAM_MODEL)
-            return deepgram.STT(model=DEEPGRAM_MODEL, language=(WHISPER_LANG or "en"),
+            log.info("STT engine: Deepgram %s (lang=%s, cloud)", DEEPGRAM_MODEL, DEEPGRAM_LANG)
+            # smart_format = punctuation/capitalisation/numbers; interim_results streams partials→finals.
+            return deepgram.STT(model=DEEPGRAM_MODEL, language=DEEPGRAM_LANG,
                                 api_key=DEEPGRAM_API_KEY, smart_format=True, interim_results=True)
         except Exception as e:                                    # noqa: BLE001
             log.warning("Deepgram unavailable (%s) — falling back to self-hosted whisper", e)
