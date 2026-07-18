@@ -2774,7 +2774,10 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                                              target=db)
                 pid = (pg or {}).get("id")
                 if pid:
-                    pages_store.save_blocks(pid, page_blocks, target=db)
+                    # system=True: trusted server-side write. This finalize runs in a background thread
+                    # with no request user, so without the bypass save_blocks' _can_see gate fails CLOSED
+                    # in production for the restricted transcript page and the blocks silently don't save.
+                    pages_store.save_blocks(pid, page_blocks, target=db, system=True)
                 print(f"[transcript] route eid={eid} db={db}: page CREATED pid={pid} "
                       f"under folder {(folder or {}).get('id')} ({date_str})")
             except Exception as e:                                # noqa: BLE001

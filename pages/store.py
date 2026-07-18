@@ -641,21 +641,25 @@ def update_page_meta(pid, patch, target=None):
     return _shape_page(rows[0]) if rows else None
 
 
-def save_blocks(pid, blocks, rev=None, target=None):
+def save_blocks(pid, blocks, rev=None, target=None, system=False):
     """Persist the whole block array (the autosave target). OPTIMISTIC CONCURRENCY: if `rev` is given and
     doesn't match the stored rev, REJECT (return {"conflict":True, ...current...}) so a slow flush can't
-    clobber a newer edit. On success the rev increments. Returns {ok, rev, blocks} | {conflict, rev, blocks}."""
+    clobber a newer edit. On success the rev increments. Returns {ok, rev, blocks} | {conflict, rev, blocks}.
+    `system=True` marks a TRUSTED server-side write (e.g. the meeting-transcript finalize, which runs in a
+    background thread with no request user) and skips the per-user _can_see / locked gate — WITHOUT it a
+    restricted transcript page's blocks silently fail to save in production (_can_see fails closed with no uid)."""
     target = ensure_schema(target)
     # SECURITY: refuse to write a private page the current user doesn't own; a locked page is fully
     # read-only, including for its owner, until that owner explicitly unlocks it via metadata.
-    try:
-        prows = _arcade(f"SELECT visibility, owner, locked FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
-        if prows and not _can_see(prows[0]):
-            return {"ok": False, "error": "forbidden"}
-        if prows and bool(prows[0].get("locked")):
-            return {"ok": False, "error": "locked"}
-    except Exception:
-        pass
+    if not system:
+        try:
+            prows = _arcade(f"SELECT visibility, owner, locked FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+            if prows and not _can_see(prows[0]):
+                return {"ok": False, "error": "forbidden"}
+            if prows and bool(prows[0].get("locked")):
+                return {"ok": False, "error": "locked"}
+        except Exception:
+            pass
     with _save_lock:
         try:
             brows = _arcade(f"SELECT blocks, rev FROM {_BLOCKS} WHERE page_id=:id LIMIT 1", {"id": pid}, target)
