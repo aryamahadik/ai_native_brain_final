@@ -20,7 +20,7 @@
 /* padding-bottom drops the divider a little below the Board/List/Table toolbar (was flush) */
 .actx-head{ padding:14px 22px 12px; border-bottom:1px solid var(--hairline); flex:none; }
 .actx-top{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-.actx-views{ display:inline-flex; background:var(--fill); border:1px solid var(--border); border-radius:9px; padding:2px; }
+.actx-views{ display:inline-flex; background:var(--fill); border:1px solid var(--border); border-radius:var(--r); padding:2px; }
 .actx-seg{ display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 11px; border:0; background:transparent; color:var(--text-2); font:inherit; font-size:12px; border-radius:7px; cursor:pointer; }
 .actx-seg svg{ opacity:.65; }
 .actx-seg.is-on{ background:var(--over); color:var(--text-strong); box-shadow:0 1px 2px rgba(20,14,4,.06); }
@@ -266,7 +266,7 @@
 .ntm-f{ display:flex; flex-direction:column; gap:6px; }
 .ntm-k{ font-size:10.5px; letter-spacing:.05em; text-transform:uppercase; color:var(--text-3); font-family:var(--mono); }
 .ntm-grid{ display:grid; grid-template-columns:1fr 1fr; gap:13px; }
-.ntm-pick{ display:inline-flex; align-items:center; gap:7px; height:36px; padding:0 11px; border:1px solid var(--border); border-radius:8px; background:var(--bg); font:inherit; font-size:12.5px; color:var(--text); cursor:pointer; }
+.ntm-pick{ display:inline-flex; align-items:center; gap:7px; height:36px; padding:0 11px; border:1px solid var(--border); border-radius:var(--r-lg); background:var(--bg); font:inherit; font-size:12.5px; color:var(--text); cursor:pointer; }
 .ntm-pick:hover{ border-color:var(--frame); }
 .ntm-pick > span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ntm-pick svg{ opacity:.6; margin-left:auto; flex:none; }
@@ -503,7 +503,7 @@ a.dev-row__main:hover .dev-row__label, button.dev-row__main:hover .dev-row__labe
 
 /* create-branch dialog */
 .dev-dlg-back{ position:fixed; inset:0; z-index:120; background:rgba(0,0,0,.42); display:flex; align-items:center; justify-content:center; padding:20px; }
-.dev-dlg{ width:min(440px,100%); background:var(--bg-elev, var(--bg)); border:1px solid var(--border); border-radius:12px; padding:18px; box-shadow:0 20px 60px rgba(0,0,0,.3); }
+.dev-dlg{ width:min(440px,100%); background:var(--bg-elev, var(--bg)); border:1px solid var(--border); border-radius:var(--r-xl); padding:18px; box-shadow:0 20px 60px rgba(0,0,0,.3); }
 .dev-dlg__h{ display:flex; align-items:center; gap:8px; font-size:15px; font-weight:650; color:var(--text); margin-bottom:14px; }
 .dev-dlg__h svg{ color:var(--accent); }
 .dev-dlg__l{ display:block; font-family:var(--mono); font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--text-3); margin:10px 0 5px; }
@@ -514,7 +514,7 @@ a.dev-row__main:hover .dev-row__label, button.dev-row__main:hover .dev-row__labe
 .dev-dlg__acts{ display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
 
 /* ---- create modal: Task/Bug segment, textareas, inline AI button ---- */
-.ntm-seg{ display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; align-self:flex-start; }
+.ntm-seg{ display:inline-flex; border:1px solid var(--border); border-radius:var(--r); overflow:hidden; align-self:flex-start; }
 .ntm-seg button{ display:inline-flex; align-items:center; gap:5px; border:0; background:var(--bg); color:var(--text-2); font:inherit; font-size:12px; padding:6px 14px; cursor:pointer; border-right:1px solid var(--border); }
 .ntm-seg button:last-child{ border-right:0; }
 .ntm-seg button.is-on{ background:var(--text-strong); color:#fff; }

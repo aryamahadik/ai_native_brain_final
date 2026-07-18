@@ -490,7 +490,7 @@ input,select,textarea{font-family:inherit;}
 /* ---------------------------------------------------------- choice ---------- */
 .choice{ display:flex; align-items:center; gap:13px; width:100%; text-align:left; padding:13px 15px; border:1px solid var(--border); border-radius:var(--r); background:var(--over); cursor:pointer; transition:border-color var(--d1), background var(--d1); }
 .choice:hover{ border-color:var(--accent-line); background:var(--accent-weak); }
-.choice__i{ width:36px; height:36px; border-radius:9px; flex:none; display:flex; align-items:center; justify-content:center; background:var(--fill); color:var(--text-2); }
+.choice__i{ width:36px; height:36px; border-radius:var(--r-lg); flex:none; display:flex; align-items:center; justify-content:center; background:var(--fill); color:var(--text-2); }
 .choice:hover .choice__i{ color:var(--accent); }
 .choice__b{ flex:1; display:flex; flex-direction:column; gap:2px; min-width:0; }
 .choice__t{ font-size:var(--t-body); font-weight:500; color:var(--text-strong); }

@@ -44,7 +44,7 @@
 /* logo slot centres the mark ONLY — never a tile/plate/border behind it (BrandLogo
    renders a backgroundless inline svg; an unknown source falls back to its own chip) */
 .nxi-logo{ display:inline-flex; align-items:center; justify-content:center; width:100%; height:100%; }
-.nxi-typemedal{ width:100%; height:100%; border-radius:10px; }
+.nxi-typemedal{ width:100%; height:100%; border-radius:var(--r-lg); }
 .nxi-badge{ position:absolute; right:-4px; bottom:-4px; width:15px; height:15px; border-radius:5px; display:grid; place-items:center; background:var(--fill-2); color:var(--text-2); box-shadow:0 0 0 2px var(--bg); }
 .nxi-badge--accent{ background:var(--accent); color:var(--on-accent); }
 .nxi-badge--warn{ background:var(--warn); color:#fff; }
