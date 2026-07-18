@@ -87,8 +87,10 @@ _PUBLIC_EXACT = {
     # the LiveKit-signed JWT (verified against LIVEKIT_API_SECRET in the handler), not by our session.
     "/api/meetings/webhook",
     # The transcription agent → our transcript ingest: server-to-server, authenticated by a shared
-    # X-Agent-Token (== MEETING_AGENT_TOKEN), not a session.
-    "/api/meetings/transcript",
+    # X-Meeting-Agent-Token (== MEETING_AGENT_TOKEN), verified in the handler — NOT by a session cookie.
+    # (agent-caption is where the whisper agent actually POSTs each utterance; without it the session gate
+    # rejects every caption with 401 "Not authenticated" and the transcript never saves.)
+    "/api/meetings/transcript", "/api/meetings/agent-caption",
 }
 
 # OpenAPI schema + Swagger/ReDoc UI. These enumerate the ENTIRE route/param/schema surface (admin,
