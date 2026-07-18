@@ -1,0 +1,26 @@
+# Rendered into /etc/systemd/system/atmos-transcribe.service by deploy/setup.sh.
+# The self-hosted meeting transcription agent: a long-lived LiveKit Agents worker that auto-joins every
+# meeting room and transcribes with faster-whisper (server-side, browser-independent, free/unlimited).
+[Unit]
+Description=Atmos meeting transcription agent (LiveKit + faster-whisper self-hosted STT)
+After=network.target atmos-backend.service
+Wants=atmos-backend.service
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO__
+# The agent loads ./.env itself (LIVEKIT_API_KEY/SECRET, MEETING_AGENT_TOKEN, WHISPER_*). We override
+# LIVEKIT_URL to the loopback ws (the LiveKit container is network_mode:host) — faster + no TLS/Caddy hop.
+Environment=ATMOS_ENV=production
+Environment=PYTHONUNBUFFERED=1
+Environment=LIVEKIT_URL=ws://127.0.0.1:7880
+ExecStart=__PY__ -m meetings.transcribe_agent start
+Restart=always
+RestartSec=5
+# First boot loads faster-whisper (~1.5GB) — give it room; and let a live meeting DRAIN on stop.
+TimeoutStartSec=300
+TimeoutStopSec=600
+
+[Install]
+WantedBy=multi-user.target

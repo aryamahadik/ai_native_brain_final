@@ -53,11 +53,14 @@ render() {  # $1 template → $2 dest
       -e "s#__PY__#$PY#g"     -e "s#__NPM__#$NPM#g"       "$1" > "$2"
 }
 echo "▸ Installing systemd services…"
-render "$REPO/deploy/atmos-backend.service" /etc/systemd/system/atmos-backend.service
-render "$REPO/deploy/atmos-app.service"     /etc/systemd/system/atmos-app.service
+render "$REPO/deploy/atmos-backend.service"    /etc/systemd/system/atmos-backend.service
+render "$REPO/deploy/atmos-app.service"        /etc/systemd/system/atmos-app.service
+render "$REPO/deploy/atmos-transcribe.service" /etc/systemd/system/atmos-transcribe.service
 systemctl daemon-reload
-systemctl enable atmos-backend atmos-app
+systemctl enable atmos-backend atmos-app atmos-transcribe
 systemctl restart atmos-backend atmos-app
+# atmos-transcribe is enabled but NOT started here — it needs a one-time ~1.5GB faster-whisper download.
+# Pre-download then start it:  __PY__ -m meetings.transcribe_agent download-files; systemctl start atmos-transcribe
 
 # ── 4. Caddy ─────────────────────────────────────────────────────────────────
 echo "▸ Installing Caddyfile (rendering __REPO__ → $REPO)…"

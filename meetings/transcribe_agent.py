@@ -1,0 +1,168 @@
+"""Self-hosted LiveKit transcription agent — server-side, browser-independent, FREE speech-to-text.
+
+A long-lived LiveKit Agents worker (targets livekit-agents 1.6.x). It opens an OUTBOUND WebSocket to the
+self-hosted LiveKit server (LIVEKIT_URL, same key/secret as the backend), AUTO-joins every meeting room
+(automatic dispatch — agent_name is intentionally UNSET), subscribes to each participant's audio, and
+transcribes it with a SELF-HOSTED faster-whisper model (CTranslate2, int8 on CPU — no per-minute cost,
+unlimited). Each finalized utterance is POSTed to the backend's agent-caption endpoint, which appends it
+to the SAME transcript buffer the browser Web-Speech captions use → the existing finalize → Pages flow.
+
+Whisper is NOT a streaming model, so we wrap it in stt.StreamAdapter(vad=silero) — Silero VAD segments
+speech into utterances and calls the model once per utterance (low latency, no wasted compute on silence).
+
+Run:
+    python -m meetings.transcribe_agent download-files   # pre-download the model at deploy time
+    python -m meetings.transcribe_agent start            # production (systemd)
+    python -m meetings.transcribe_agent dev               # hot-reload dev
+
+Env:
+    LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET  — same as the backend (worker self-authenticates)
+    TRANSCRIBE_BACKEND    — backend base URL for the caption POST (default http://127.0.0.1:8000)
+    MEETING_AGENT_TOKEN   — shared secret; authenticates the agent → backend caption POST
+    WHISPER_MODEL         — faster-whisper model id (default 'distil-large-v3'; 'small.en' for lower-spec)
+    WHISPER_COMPUTE       — CTranslate2 compute type (default 'int8'; 'int8_float32' = a touch more accuracy)
+    WHISPER_THREADS       — CPU threads (default 8; benchmark 4 vs 8 on the real VPS)
+    WHISPER_LANG          — language (default 'en'; distil-large-v3 is ENGLISH-ONLY — use 'medium' for multilingual)
+    WHISPER_DOWNLOAD_ROOT — persistent model cache (default ~/.cache/huggingface)
+"""
+import asyncio
+import json
+import logging
+import os
+
+import httpx
+import numpy as np
+
+from livekit import rtc
+from livekit.agents import (
+    AutoSubscribe, JobContext, WorkerOptions, cli, stt,
+    APIConnectOptions, APIConnectionError,
+)
+from livekit.agents.utils import AudioBuffer
+from livekit.plugins import silero
+
+log = logging.getLogger("atmos.transcribe")
+
+# Load the repo .env (LIVEKIT_*, MEETING_AGENT_TOKEN, WHISPER_*) — systemd runs us with the repo as CWD.
+# Never overrides an already-set env var, so systemd's Environment=LIVEKIT_URL=ws://127.0.0.1:7880 wins.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
+
+BACKEND = os.environ.get("TRANSCRIBE_BACKEND", "http://127.0.0.1:8000").rstrip("/")
+AGENT_TOKEN = os.environ.get("MEETING_AGENT_TOKEN", "")
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "distil-large-v3")
+WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE", "int8")
+WHISPER_THREADS = int(os.environ.get("WHISPER_THREADS", "8"))
+WHISPER_LANG = os.environ.get("WHISPER_LANG", "en").strip() or None
+WHISPER_DOWNLOAD_ROOT = os.environ.get("WHISPER_DOWNLOAD_ROOT") or None
+
+
+# ── the room name mtg_<workspaceDB>__<eid> carries both the workspace + the meeting (see server._meeting_room) ──
+def _parse_room(name: str):
+    if not name or not name.startswith("mtg_"):
+        return None, None
+    rest = name[len("mtg_"):]
+    if "__" not in rest:
+        return None, None
+    db, eid = rest.split("__", 1)
+    return db or None, eid or None
+
+
+# ── custom STT wrapping self-hosted faster-whisper (non-streaming; StreamAdapter+VAD segments it) ──
+class WhisperSTT(stt.STT):
+    def __init__(self):
+        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
+        from faster_whisper import WhisperModel
+        log.info("loading faster-whisper %s (%s, %d threads)…", WHISPER_MODEL, WHISPER_COMPUTE, WHISPER_THREADS)
+        self._model = WhisperModel(
+            WHISPER_MODEL, device="cpu", compute_type=WHISPER_COMPUTE,
+            cpu_threads=WHISPER_THREADS, num_workers=1, download_root=WHISPER_DOWNLOAD_ROOT,
+        )
+
+    async def _recognize_impl(self, buffer: AudioBuffer, *, language, conn_options: APIConnectOptions) -> stt.SpeechEvent:
+        try:
+            # merge the VAD-segmented frames → 16 kHz mono float32 (faster-whisper's expected input)
+            frame = rtc.combine_audio_frames(buffer).remix_and_resample(16000, 1)
+            audio = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32) / 32768.0
+            lang = language or WHISPER_LANG
+            segments, _info = await asyncio.to_thread(
+                self._model.transcribe, audio, language=lang, beam_size=1,
+                condition_on_previous_text=False,
+            )
+            text = " ".join(s.text.strip() for s in segments).strip()
+            return stt.SpeechEvent(
+                type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+                alternatives=[stt.SpeechData(text=text, language=lang or "")],
+            )
+        except Exception as e:
+            raise APIConnectionError() from e
+
+
+def prewarm(proc):
+    # load VAD + the whisper model ONCE per worker subprocess (not per meeting)
+    proc.userdata["vad"] = silero.VAD.load()
+    proc.userdata["stt"] = WhisperSTT()
+
+
+async def _post_caption(client: httpx.AsyncClient, eid, db, identity, speaker, text):
+    if not text:
+        return
+    try:
+        await client.post(
+            f"{BACKEND}/api/meetings/agent-caption",
+            headers={"X-Meeting-Agent-Token": AGENT_TOKEN},
+            json={"eid": eid, "db": db or "", "identity": identity or "", "speaker": speaker or "Speaker", "text": text},
+            timeout=10,
+        )
+    except Exception as e:
+        log.warning("caption POST failed: %s", e)
+
+
+async def entrypoint(ctx: JobContext):
+    db, eid = _parse_room(ctx.room.name)
+    if not eid:
+        log.info("room %s is not a meeting room — leaving", ctx.room.name)
+        return
+    log.info("transcribing meeting eid=%s db=%s room=%s", eid, db, ctx.room.name)
+
+    vad = ctx.proc.userdata["vad"]
+    whisper = ctx.proc.userdata["stt"]
+    # Whisper isn't streaming → VAD-segment it into utterances
+    stt_impl = stt.StreamAdapter(stt=whisper, vad=vad)
+    client = httpx.AsyncClient()
+
+    async def transcribe_track(participant: rtc.RemoteParticipant, track: rtc.Track):
+        speaker = participant.name or participant.identity or "Speaker"
+        audio_stream = rtc.AudioStream(track)
+        stt_stream = stt_impl.stream()
+
+        async def _consume():
+            async for ev in stt_stream:
+                if ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT and ev.alternatives:
+                    text = (ev.alternatives[0].text or "").strip()
+                    if text:
+                        await _post_caption(client, eid, db, participant.identity, speaker, text)
+
+        consumer = asyncio.create_task(_consume())
+        try:
+            async for ev in audio_stream:
+                stt_stream.push_frame(ev.frame)
+        finally:
+            stt_stream.end_input()
+            await consumer
+
+    @ctx.room.on("track_subscribed")
+    def _on_track(track, publication, participant):
+        if track.kind == rtc.TrackKind.KIND_AUDIO:
+            asyncio.create_task(transcribe_track(participant, track))
+
+    await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    # agent_name INTENTIONALLY UNSET → automatic dispatch: the worker auto-joins every new meeting room.
+    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm))

@@ -1797,6 +1797,14 @@ class CaptionIn(BaseModel):
     text: str = ""
 
 
+class AgentCaptionIn(BaseModel):
+    eid: str = ""
+    db: str = ""
+    identity: str = ""
+    speaker: str = "Speaker"
+    text: str = ""
+
+
 @app.post("/api/meetings/{eid}/captions")
 def meeting_caption_ep(eid: str, req: CaptionIn):
     """A participant's browser POSTs one finalized speech utterance (its OWN speech). Buffered for the
@@ -1821,6 +1829,27 @@ def meeting_caption_ep(eid: str, req: CaptionIn):
     me = _me()
     speaker = (me.get("name") or me.get("email") or "Speaker")
     meetings.store.append_caption(eid, uid, speaker, text)
+    return {"ok": True}
+
+
+@app.post("/api/meetings/agent-caption")
+def meeting_agent_caption_ep(req: AgentCaptionIn, request: Request):
+    """The self-hosted transcription agent (meetings/transcribe_agent.py) POSTs finalized utterances here.
+    It has NO browser session, so it authenticates with MEETING_AGENT_TOKEN instead of a cookie. Appends to
+    the SAME transcript buffer the browser captions use — gated on recording being ON, scoped to the
+    meeting's workspace DB (both carried in the room name mtg_<db>__<eid> the agent parsed)."""
+    if not MEETING_AGENT_TOKEN or (request.headers.get("X-Meeting-Agent-Token", "") != MEETING_AGENT_TOKEN):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    db = (req.db or "").strip() or None
+    ev = meetings.store.get_event_raw(req.eid, target=db)
+    if not ev:
+        return {"ok": False, "error": "not-found"}
+    if not ev.get("transcript_recording"):
+        return {"ok": False, "error": "recording-off"}   # organizer hasn't turned on Record transcript
+    text = (req.text or "").strip()
+    if text:
+        meetings.store.append_caption(req.eid, f"agent:{(req.identity or '')[:60]}",
+                                      (req.speaker or "Speaker")[:80], text, target=db)
     return {"ok": True}
 
 

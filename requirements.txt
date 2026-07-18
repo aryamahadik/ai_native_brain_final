@@ -55,3 +55,10 @@ gliner2==1.3.1                    # §2.T NER + schema-guided relation extractio
 # ── read path (investigation) ──
 numpy==2.3.5
 networkx==3.4.2                   # Personalized PageRank over the KG
+
+# ── meeting transcription agent (meetings/transcribe_agent.py — a SEPARATE LiveKit worker process) ──
+# Self-hosted speech-to-text: LiveKit Agents worker + faster-whisper (CTranslate2, int8 on CPU). Only the
+# transcription agent process imports these; the main backend does not. faster-whisper pulls ctranslate2.
+livekit-agents>=1.6,<2
+livekit-plugins-silero>=1.6,<2
+faster-whisper>=1.0
