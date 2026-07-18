@@ -124,6 +124,12 @@ def set_code_verified(uid):
           {"ts": now_iso(), "id": uid})
 
 
+def clear_password(uid):
+    """Drop the password on an account (Google takes over an UNVERIFIED local account — kills a
+    pre-registration attacker's password; the real owner can re-set one via 'forgot password')."""
+    db.ac("UPDATE users SET password_hash=null, updated_at=:ts WHERE id=:id", {"ts": now_iso(), "id": uid})
+
+
 def set_name(uid, name):
     db.ac("UPDATE users SET name=:name, updated_at=:ts WHERE id=:id",
           {"name": name, "ts": now_iso(), "id": uid})
@@ -160,6 +166,15 @@ def delete_user(uid):
     pair.  The optional billing/admin tables are cleaned best-effort so the core auth package still
     works in installations where those schemas have not yet been provisioned.
     """
+    # Capture the email BEFORE the identity row goes: team invitations are keyed by EMAIL, not by
+    # user_id, so a user_id-scoped cascade never reaches them (see the invitations sweep below).
+    email = None
+    try:
+        _u = db.aq("SELECT email FROM users WHERE id = :id LIMIT 1", {"id": uid})
+        if _u:
+            email = (_u[0] or {}).get("email")
+    except Exception:
+        pass
     db.ac("DELETE FROM sessions WHERE user_id = :id", {"id": uid})
     db.ac("DELETE FROM workspace_members WHERE user_id = :id", {"id": uid})
     db.ac("DELETE FROM password_reset_tokens WHERE user_id = :id", {"id": uid})
@@ -191,6 +206,14 @@ def delete_user(uid):
     ):
         try:
             db.ac(statement, {"id": uid})
+        except Exception:
+            pass
+    # Email team invitations outlive a user_id cascade because they are keyed by EMAIL. Left behind,
+    # a re-created account with the SAME email would find its old pending invitation (a still-valid
+    # join token) and rejoin the workspace — exactly the access the deletion was meant to sever.
+    if email:
+        try:
+            db.ac("DELETE FROM invitations WHERE email = :email", {"email": email})
         except Exception:
             pass
     db.ac("DELETE FROM users WHERE id = :id", {"id": uid})
@@ -358,6 +381,53 @@ def consume_email_verification_token(token):
     user_id = row.get("user_id")
     db.ac("UPDATE users SET email_verified=true, updated_at=:ts WHERE id=:id", {"ts": now_iso(), "id": user_id})
     return get_user_by_id(user_id)
+
+
+# ── email verification via a 6-digit OTP CODE (entered in the platform) ────────
+import secrets as _secrets  # noqa: E402
+
+EMAIL_CODE_TTL = 900              # 15 minutes
+EMAIL_CODE_MAX_ATTEMPTS = 5       # brute-force cap: 5 wrong tries → the code is burned, request a new one
+
+
+def create_email_verification_code(user_id):
+    """Mint a single-use 6-digit email-verification OTP. Only the sha256 HASH is persisted (SOC2 — the
+    raw code never touches the DB). One active code per user (a new code invalidates the old). Returns
+    the raw 6-digit code for the caller to email."""
+    code = f"{_secrets.randbelow(1_000_000):06d}"
+    db.ac("DELETE FROM email_verification_tokens WHERE user_id=:uid", {"uid": user_id})
+    db.ac(
+        "INSERT INTO email_verification_tokens SET code_hash=:ch, user_id=:uid, created_at=:ts, "
+        "expires_at=:exp, used=false, attempts=0",
+        {"ch": sec.sha256_hex(code), "uid": user_id, "ts": now_iso(), "exp": _now() + EMAIL_CODE_TTL},
+    )
+    return code
+
+
+def verify_email_code(user_id, code):
+    """Verify a 6-digit OTP for THIS user. Returns (ok: bool, error: str|None). Brute-force safe: a
+    per-code attempt counter burns the code after EMAIL_CODE_MAX_ATTEMPTS wrong tries (constant work,
+    hashed compare). On success the code is consumed and users.email_verified is set."""
+    code = (code or "").strip()
+    if not (code.isdigit() and len(code) == 6):
+        return False, "Enter the 6-digit code from your email."
+    rows = db.aq("SELECT FROM email_verification_tokens WHERE user_id=:uid LIMIT 1", {"uid": user_id}) or []
+    row = rows[0] if rows else None
+    if not row or row.get("used") or not row.get("code_hash"):
+        return False, "No active code. Request a new one."
+    if float(row.get("expires_at") or 0) < _now():
+        db.ac("DELETE FROM email_verification_tokens WHERE user_id=:uid", {"uid": user_id})
+        return False, "That code has expired. Request a new one."
+    if int(row.get("attempts") or 0) >= EMAIL_CODE_MAX_ATTEMPTS:
+        db.ac("DELETE FROM email_verification_tokens WHERE user_id=:uid", {"uid": user_id})
+        return False, "Too many attempts. Request a new code."
+    if sec.sha256_hex(code) != row.get("code_hash"):
+        db.ac("UPDATE email_verification_tokens SET attempts=:n WHERE user_id=:uid",
+              {"n": int(row.get("attempts") or 0) + 1, "uid": user_id})
+        return False, "That code is incorrect."
+    db.ac("DELETE FROM email_verification_tokens WHERE user_id=:uid", {"uid": user_id})
+    db.ac("UPDATE users SET email_verified=true, updated_at=:ts WHERE id=:id", {"ts": now_iso(), "id": user_id})
+    return True, None
 
 
 # ── presence (account-level status + heartbeat) ───────────────────────────────
@@ -718,6 +788,12 @@ def get_workspace_by_invite(code):
 def delete_workspace_row(wid):
     db.ac("DELETE FROM workspaces WHERE id = :id", {"id": wid})
     db.ac("DELETE FROM workspace_members WHERE workspace_id = :id", {"id": wid})
+    # Email invitations to this workspace die with it — otherwise a dangling invite token points at
+    # a freed slug that a later, unrelated tenant could rebind.
+    try:
+        db.ac("DELETE FROM invitations WHERE workspace_id = :id", {"id": wid})
+    except Exception:
+        pass
 
 
 def update_workspace_meta(workspace_id, name=None, description=None, logo=None):

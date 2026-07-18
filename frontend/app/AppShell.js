@@ -33,6 +33,7 @@ const HelpPage = dynamic(() => import('@/components/help/HelpPage'), { ssr: fals
 import StoragePage from '@/components/storage/StoragePage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
+import EmailVerify from '@/components/auth/EmailVerify';
 import CodeVerify from '@/components/auth/CodeVerify';
 import Onboarding from '@/components/auth/Onboarding';
 import ProfileSetup from '@/components/auth/ProfileSetup';
@@ -124,6 +125,8 @@ export default function AppShell() {
           try { window.history.replaceState({}, '', window.location.pathname + window.location.search); } catch { /* ignore */ }
           setSession(null);
           setIam(null);
+          setAuthLoading(false);   // CRITICAL: this early return skips the try/finally below, so clear
+                                   // the boot loader here — otherwise the reset UI is stuck behind the spinner.
           return;
         }
         const ect = params.get('email_change_token');
@@ -277,10 +280,14 @@ export default function AppShell() {
 
   // login / signup success → land on the workspace PICKER (don't auto-enter); the user chooses which
   // workspace to open, or creates / joins one.
+  const [signupDevCode, setSignupDevCode] = useState('');   // dev-surfaced 6-digit verify code (non-prod)
   const onAuthed = useCallback((payload) => {
     applyPayload(payload);
     setEntered(false);
     setCreating(false);
+    // Dev: a configured relay can silently spam-drop the verification email, so the backend surfaces
+    // the 6-digit code (AUTH_DEV_SURFACE_CODES, non-prod only). Show it on the verify screen at once.
+    if (payload?.dev_verify_email_code) setSignupDevCode(String(payload.dev_verify_email_code));
   }, [applyPayload]);
 
   // pick an existing workspace from the picker → enter it (with the transition animation)
@@ -843,6 +850,11 @@ export default function AppShell() {
   } else if (!session || !session.user) {
     // Open signup / login — anyone can create an account (exactly as the app always did).
     gate = <AuthFlow onAuthed={onAuthed} />;
+  } else if (!session.user.email_verified && !pendingInvite) {
+    // Step 1 — EMAIL VERIFICATION (hard gate): a new email/password account must enter the 6-digit code
+    // emailed to it before anything else. Google accounts arrive email_verified and skip this; an
+    // email-invited teammate (pendingInvite) is trusted via the invite. Refreshed payload advances.
+    gate = <EmailVerify user={session.user} initialDevCode={signupDevCode} onVerified={applyPayload} onLogout={onLogout} />;
   } else if (!session.user.code_verified && !pendingInvite) {
     // Invite-only ACTIVATION: a freshly-created account is LOCKED until it redeems a single-use access
     // code once (which permanently authorizes the email). An email-invited teammate (pendingInvite) is

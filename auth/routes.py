@@ -167,6 +167,10 @@ class VerifyCodeReq(BaseModel):
     code: str
 
 
+class VerifyEmailCodeReq(BaseModel):
+    code: str
+
+
 class ChangePasswordReq(BaseModel):
     current_password: str
     new_password: str
@@ -332,6 +336,24 @@ def _err(status, detail):
     return JSONResponse({"detail": detail}, status_code=status)
 
 
+def _revoke_incoming_session(request):
+    """Invalidate the session token the browser was carrying when it starts a FRESH login.
+
+    Account-switch hardening: a fresh sign-in mints a new session and overwrites the cookie, but the
+    PRIOR session row stays valid in the DB. If a stale cookie for that prior session is ever replayed
+    (a different host like 127.0.0.1 vs localhost, a browser that kept an old cookie, a cross-site
+    navigation), it would still resolve to the OLD account — i.e. "signed in, but it opens the previous
+    account". Deleting the incoming token here makes the prior session unusable the moment a new login
+    succeeds. It affects ONLY the one token this browser presented (other devices keep their own
+    sessions). Best-effort; a missing/invalid cookie is a no-op."""
+    try:
+        old = request.cookies.get(sec.SESSION_COOKIE)
+        if old:
+            store.delete_session(old)
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
 def _require_code_verified(ctx):
     """Invite-only enforcement (server side, mirrors the frontend CodeVerify gate): an account that has
     not redeemed a single-use access code cannot enter the product (create/join a workspace). Returns an
@@ -358,19 +380,21 @@ def signup(req: SignupReq, request: Request):
         return _err(409, "An account with that email already exists.")
     user = store.create_user(email, sec.hash_password(req.password), name=req.name)
     ip, ua = _client(request)
+    _revoke_incoming_session(request)   # kill any prior/other-account session the browser carried
     token = store.create_session(user["id"], workspace_id=None, ip=ip, ua=ua)
     store.touch_login(user["id"])
     payload = _session_payload(user["id"], None)
-    # SOFT email verification for EVERY email/password signup (Google accounts arrive already verified,
-    # so they skip). It confirms the mailbox and does not gate product access — the invite-code gate
-    # already controls who gets in. (A corporate domain additionally needs this before its first plan
-    # can establish a company; that check lives in the plan-purchase path.)
+    # Email verification via a 6-digit OTP CODE the user enters in the platform (hard gate — the
+    # frontend blocks the product until email_verified). Google accounts arrive already verified and
+    # skip this. Dev (no mailer) surfaces the code in the response so the flow is testable.
     if not user.get("email_verified"):
-        verify_token = store.create_email_verification_token(user["id"])
-        delivered, _ = mailer.send_email_verification(email, verify_token)
+        code = store.create_email_verification_code(user["id"])
+        delivered, _ = mailer.send_email_verification_code(email, code)
         payload["email_verification_sent"] = bool(delivered)
-        if not delivered and mailer.dev_links_enabled():
-            payload["dev_verify_email_link"] = f"{mailer.APP_URL}/#verify_email_token={verify_token}"
+        # Surface the code to the local tester when there is no mailer OR a configured relay accepted
+        # but may silently spam-drop it (AUTH_DEV_SURFACE_CODES) — both double-gated to non-prod.
+        if mailer.dev_surface_codes() or (not delivered and mailer.dev_links_enabled()):
+            payload["dev_verify_email_code"] = code
     return _ok(payload, token=token, request=request)
 
 
@@ -410,6 +434,7 @@ def login(req: LoginReq, request: Request):
     if new_hash:
         store.set_password(user["id"], new_hash)
     sec.rate_reset(rl_key)
+    _revoke_incoming_session(request)   # kill any prior/other-account session the browser carried
     active = _default_workspace_id(user["id"])
     token = store.create_session(user["id"], workspace_id=active, ip=ip, ua=ua)
     store.touch_login(user["id"])
@@ -541,16 +566,19 @@ def google_callback(request: Request):
             if existing is not None:
                 if existing.get("google_sub") and existing.get("google_sub") != sub:
                     return _google_fail("google", request=request)   # never rebind to a different Google identity
-                # SEC (F004 — OAuth pre-hijacking guard): only auto-merge Google into a pre-existing
-                # LOCAL account when that account already PROVED ownership of this email. A password
-                # signup starts email_verified=false (no verification gate), so an attacker who
-                # pre-registered the victim's email must NOT have the victim's Google login silently
-                # merged into (and thus grant them access to) that unverified account. Fail CLOSED —
-                # the user signs in with their password (or verifies their email) to link Google.
-                if not existing.get("email_verified"):
-                    return _google_fail("google_link_verify", request=request)
+                # Google has VERIFIED this email, so the Google user IS the legitimate owner. Link Google
+                # to the existing local account (link_google also sets email_verified=true). If that
+                # local account was UNVERIFIED (signed up with email+pass but never verified — OR an
+                # attacker who pre-registered the victim's email, SEC F004), the verified owner RECLAIMS
+                # it: we additionally CLEAR the unverified password so a pre-registration attacker's
+                # password can no longer reach the account. The owner keeps Google access and can set a
+                # fresh password later via "forgot password". This lets a real user use BOTH email+pass
+                # and Google on the same email, while staying safe against the pre-hijacking attack.
+                was_unverified = not existing.get("email_verified")
                 if not store.link_google(existing["id"], sub, picture=claims.get("picture")):
                     return _google_fail("google", request=request)   # lost a concurrent link race → fail closed
+                if was_unverified:
+                    store.clear_password(existing["id"])
                 user = store.get_user_by_id(existing["id"])
             else:
                 user = store.create_google_user(email, sub, name=claims.get("name"),
@@ -564,6 +592,7 @@ def google_callback(request: Request):
             return _google_fail("account_unavailable", request=request)
 
         ip, ua = _client(request)
+        _revoke_incoming_session(request)   # kill any prior/other-account session the browser carried
         active = _default_workspace_id(user["id"])
         token = store.create_session(user["id"], workspace_id=active, ip=ip, ua=ua)
         store.touch_login(user["id"])
@@ -592,9 +621,9 @@ def forgot(req: ForgotReq, request: Request):
     if user:
         token = store.create_reset_token(user["id"])
         delivered, _ = mailer.send_password_reset(email, token)
-        if not delivered and mailer.dev_links_enabled():
+        if mailer.dev_surface_codes() or (not delivered and mailer.dev_links_enabled()):
             # SEC-026: token in the URL FRAGMENT (#…) — kept out of Referer / logs; frontend reads the hash.
-            dev_link = f"{mailer.APP_URL}/#reset_token={token}"   # dev-only surface (no SMTP, non-prod)
+            dev_link = f"{mailer.APP_URL}/#reset_token={token}"   # dev surface: no SMTP OR spam-drop (AUTH_DEV_SURFACE_CODES)
     # ALWAYS generic — never reveal whether the account exists.
     out = {"ok": True, "message": "If that email is registered, a reset link has been sent."}
     if dev_link:
@@ -653,6 +682,41 @@ def reset(req: ResetReq, request: Request):
     except Exception:
         pass
     return JSONResponse({"ok": True, "message": "Password updated. Please sign in."})
+
+
+# ── email verification via a 6-digit OTP CODE (entered in the platform, hard gate) ────────────
+@router.post("/api/auth/verify-email-code")
+def verify_email_code(req: VerifyEmailCodeReq, request: Request, ctx=Depends(deps.require_user)):
+    """Verify the signed-in user's email with the 6-digit code they received. Rate-limited (bounds
+    brute force on top of the per-code attempt cap). Idempotent if already verified. Returns the
+    refreshed session payload (email_verified=true) so the frontend gate advances."""
+    _auth_rl(request, "verify_email_code")
+    user = store.get_user_by_id(ctx["user_id"])
+    if not user:
+        return _err(401, "Not authenticated.")
+    if user.get("email_verified"):
+        return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
+    ok, err = store.verify_email_code(user["id"], req.code)
+    if not ok:
+        return _err(400, err or "That code is invalid or has expired.")
+    return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
+
+
+@router.post("/api/auth/resend-verification-code")
+def resend_verification_code(request: Request, ctx=Depends(deps.require_user)):
+    """Re-send the email-verification OTP to the signed-in user (rate-limited so it can't be spammed)."""
+    _auth_rl(request, "resend_verification")
+    user = store.get_user_by_id(ctx["user_id"])
+    if not user:
+        return _err(401, "Not authenticated.")
+    if user.get("email_verified"):
+        return JSONResponse({"ok": True, "already_verified": True})
+    code = store.create_email_verification_code(user["id"])
+    delivered, _ = mailer.send_email_verification_code(user.get("email"), code)
+    out = {"ok": True, "sent": bool(delivered)}
+    if mailer.dev_surface_codes() or (not delivered and mailer.dev_links_enabled()):
+        out["dev_verify_email_code"] = code   # dev surface: no mailer OR spam-drop (AUTH_DEV_SURFACE_CODES)
+    return JSONResponse(out)
 
 
 # ── access-code gate: redeem a single-use code to authorize the SIGNED-IN user's email ────────

@@ -298,7 +298,15 @@ def delete_user(user_id: str, req: DeleteReq, request: Request,
         return _err(404, "User not found")
     if (req.confirm or "").strip().lower() != (u.get("email") or "").strip().lower():
         return _err(400, "Type the user's email to confirm deletion.")
-    result = store.delete_user(user_id)
+    try:
+        result = store.delete_user(user_id)
+    except Exception as e:
+        # A workspace DB that can't be dropped right now (e.g. an open KG-worker handle) fails
+        # CLOSED — nothing half-deletes and no slug is freed over surviving data. Surface a clean,
+        # retryable message (type only — the DB error body can echo statements/params, F099).
+        print(f"[admin.delete_user] aborted for {user_id}: {type(e).__name__}: {e}")
+        return _err(409, "Could not fully delete this account right now (a workspace database is "
+                         "busy). Nothing was partially removed — please retry in a moment.")
     _audit(admin, request, "user.deleted", target_type="user", target_id=user_id,
            target_label=u.get("email"), title="Deleted account", reason=req.reason,
            before={"email": u.get("email")}, after=result)

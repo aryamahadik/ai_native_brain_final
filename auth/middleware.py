@@ -225,15 +225,25 @@ class AuthMiddleware:
         # Origin must come from an allowlisted first-party origin. Server-to-server callers (webhooks)
         # send no Origin and carry no victim cookie; loopback self-calls are cookie-less — both are
         # unaffected. Fails open only if no allowlist is configured (matches CORS).
-        if token and method not in _CSRF_SAFE_METHODS and self._origins:
+        # LOGOUT is exempt: it only clears the caller's OWN session cookie (idempotent, no data touched),
+        # so a cross-site "forced logout" is a trivial annoyance, not a breach — and a user must ALWAYS be
+        # able to sign out. Blocking it here is how a stale session survives (the 403 stops the cookie
+        # clear), so the exemption is a correctness fix, not a weakening.
+        if (token and method not in _CSRF_SAFE_METHODS and self._origins
+                and path != "/api/auth/logout"):
             origin = _origin_header(scope)
             if origin and origin not in self._origins:
                 return await _send_json(send, 403, {"detail": "Cross-origin request blocked", "code": "csrf"})
 
         # 2) bind request context + DB routing
         scope.setdefault("state", {})["auth"] = ctx
-        if ctx and ctx.get("db_name"):
-            ctxmod.set_active(ctx["db_name"], ctx["kg_db_name"], ctx.get("workspace_id"), ctx.get("user"))
+        if ctx:
+            # Always bind the request's USER (for activity attribution / who-did-it), even when the
+            # session has no active workspace yet (onboarding) — db_name is then None, so DB routing
+            # correctly falls back to the global default, exactly as before. Previously a
+            # workspace-less authed request reset the user to None.
+            ctxmod.set_active(ctx.get("db_name"), ctx.get("kg_db_name"),
+                              ctx.get("workspace_id"), ctx.get("user"))
         else:
             ctxmod.reset_active()
 

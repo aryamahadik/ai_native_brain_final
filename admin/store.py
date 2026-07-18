@@ -411,23 +411,22 @@ def _load_tags(user):
 
 # ── deletion (the full-forget) ───────────────────────────────────────────────
 def delete_user(user_id):
-    """Hard-delete the account + drop every workspace DB it owns + its billing/notes/credits."""
+    """Hard-delete the account — a FULL forget. Every workspace it owns is deleted through the
+    owner-safe `auth.workspaces.delete_workspace`, which (unlike a bare drop) FAILS CLOSED if a
+    tenant DB can't be dropped (so the slug is never freed over surviving data) AND purges that
+    workspace's connections/credentials in the global `atmos` DB. Then billing/notes/credits, then
+    the identity (which also removes the user's email team-invitations). A stuck DB raises here so
+    the admin retries rather than leaving a half-deleted account that leaks a live tenant DB.
+    """
+    from auth import workspaces as auth_ws  # lazy: avoids any import-order coupling
     owned = []
-    try:
-        for wid in bstore.owned_workspace_ids(user_id):
-            ws_row = auth_store.get_workspace_by_id(wid)
-            if ws_row:
-                owned.append(ws_row.get("slug") or wid)
-                try:
-                    db.drop_database(ws_row.get("db_name"))
-                    db.drop_database(ws_row.get("kg_db_name"))
-                except Exception as e:
-                    # exception TYPE only — the DB error body can echo statements/params (F099).
-                    print(f"[admin.delete_user] drop DB warning {wid}: {type(e).__name__}")
-                auth_store.clear_workspace_from_sessions(wid)
-                auth_store.delete_workspace_row(wid)
-    except Exception as e:
-        print(f"[admin.delete_user] workspace cleanup warning: {type(e).__name__}")
+    for wid in bstore.owned_workspace_ids(user_id):
+        ws_row = auth_store.get_workspace_by_id(wid)
+        if not ws_row:
+            continue
+        # owner_id == user_id here, so the owner-only guard inside delete_workspace passes.
+        auth_ws.delete_workspace(user_id, wid)  # drops both DBs (fail-closed) + purges global config
+        owned.append(ws_row.get("slug") or wid)
     db.ac("DELETE FROM subscriptions WHERE user_id=:u", {"u": user_id})
     db.ac("DELETE FROM usage_events WHERE account_id=:u", {"u": user_id})
     db.ac("DELETE FROM admin_notes WHERE user_id=:u", {"u": user_id})

@@ -29,13 +29,22 @@ def _esc(s):
 
 
 def layout(*, preheader, heading, paragraphs, button_label=None, button_url=None,
-           after_button=None, footer_reason=""):
-    """The one branded shell. `paragraphs` is a list of already-escaped-or-safe strings."""
+           after_button=None, footer_reason="", code=None):
+    """The one branded shell. `paragraphs` is a list of already-escaped-or-safe strings. `code` (if set)
+    renders a big, spaced OTP block (for the email-verification code)."""
     year = datetime.date.today().year
     body = "".join(
         f'<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:{_INK};">{p}</p>'
         for p in paragraphs
     )
+    code_block = ""
+    if code:
+        code_block = (
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 18px;">'
+            '<tr><td align="center" style="padding:18px 12px;background:#f4f5f7;border-radius:12px;'
+            f"font-family:'SF Mono',ui-monospace,Menlo,Consolas,monospace;font-size:34px;font-weight:700;"
+            f'letter-spacing:.26em;color:{_INK};">{_esc(code)}</td></tr></table>'
+        )
     button = ""
     if button_label and button_url:
         button = (
@@ -49,33 +58,39 @@ def layout(*, preheader, heading, paragraphs, button_label=None, button_url=None
              if after_button else "")
     addr = f'<div style="margin-top:6px;">{_esc(COMPANY_ADDR)}</div>' if COMPANY_ADDR else ""
     reason = f'<div style="margin-top:12px;">{_esc(footer_reason)}</div>' if footer_reason else ""
+    # Design: a RICH DARK gradient ground (like the Vernais pricing hero) with a clean WHITE card
+    # floating on top. Logos are inline CID images (cid:…) so they always render. The dark-ground +
+    # locked-white-card reads consistently in BOTH light and dark email clients (no fragile inversion).
     return f"""<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f4f4f5;-webkit-font-smoothing:antialiased;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
+</head>
+<body style="margin:0;padding:0;background:#0e0e12;-webkit-font-smoothing:antialiased;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">{_esc(preheader)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:32px 12px;">
-<tr><td align="center">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5e7eb;">
-    <tr><td style="background:#0b0b0d;padding:22px 32px;">
-      <img src="{ASSET_BASE}/assets/brand/vernais-logo.png" alt="Vernais" height="22" style="height:22px;width:auto;display:block;border:0;outline:none;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0e0e12;background-image:radial-gradient(ellipse 78% 55% at 50% -8%,rgba(91,155,213,.20),transparent 68%);">
+<tr><td align="center" style="padding:44px 16px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:512px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 24px 64px -20px rgba(0,0,0,.55);">
+    <tr><td style="padding:34px 36px 4px;">
+      <img src="cid:vernais-logo" alt="Vernais" height="24" style="height:24px;width:auto;display:block;border:0;outline:none;">
     </td></tr>
-    <tr><td style="padding:32px 32px 24px;">
-      <h1 style="margin:0 0 16px;font-size:20px;font-weight:650;color:{_INK};letter-spacing:-.01em;">{_esc(heading)}</h1>
-      {body}{button}{after}
+    <tr><td style="padding:20px 36px 30px;">
+      <h1 style="margin:0 0 14px;font-size:22px;line-height:1.25;font-weight:660;color:{_INK};letter-spacing:-.02em;">{_esc(heading)}</h1>
+      {body}{code_block}{button}{after}
     </td></tr>
-    <tr><td style="background:#0b0b0d;padding:22px 32px;">
-      <img src="{ASSET_BASE}/assets/brand/atmosphor-logo.png" alt="Atmosphor" height="16" style="height:16px;width:auto;display:block;border:0;outline:none;opacity:.9;margin-bottom:12px;">
-      <div style="font-size:12px;line-height:1.6;color:#8a8a92;">
+    <tr><td style="padding:22px 36px 30px;border-top:1px solid #eeeeee;">
+      <img src="cid:atmosphor-logo" alt="Atmosphor" height="15" style="height:15px;width:auto;display:block;border:0;outline:none;opacity:.7;margin-bottom:12px;">
+      <div style="font-size:12px;line-height:1.6;color:{_MUTED};">
         Vernais is a product of {_esc(COMPANY)}.{addr}{reason}
         <div style="margin-top:12px;">
-          <a href="{SITE_URL}" style="color:{_LINK};text-decoration:none;">vernais.com</a> &nbsp;&middot;&nbsp;
-          <a href="{SITE_URL}/privacy" style="color:{_LINK};text-decoration:none;">Privacy</a> &nbsp;&middot;&nbsp;
-          <a href="{SITE_URL}/terms" style="color:{_LINK};text-decoration:none;">Terms</a>
+          <a href="{SITE_URL}" style="color:{_ACCENT};text-decoration:none;">vernais.com</a> &nbsp;&middot;&nbsp;
+          <a href="{SITE_URL}/privacy" style="color:{_ACCENT};text-decoration:none;">Privacy</a> &nbsp;&middot;&nbsp;
+          <a href="{SITE_URL}/terms" style="color:{_ACCENT};text-decoration:none;">Terms</a>
         </div>
       </div>
     </td></tr>
   </table>
-  <div style="max-width:520px;margin:14px auto 0;font-size:11px;color:#9ca3af;text-align:center;">&copy; {year} {_esc(COMPANY)} &middot; A transactional message about your Vernais account.</div>
+  <div style="max-width:512px;margin:16px auto 0;font-size:11px;color:rgba(255,255,255,.42);text-align:center;">&copy; {year} {_esc(COMPANY)} &middot; A transactional message about your Vernais account.</div>
 </td></tr>
 </table>
 </body></html>"""
@@ -113,6 +128,22 @@ def verify(link):
     text = ("Verify your email for Vernais\n\n"
             f"Verify email: {link}\n\n"
             "This link expires in 1 hour. If you didn't create this account, ignore it.")
+    return subject, html, text
+
+
+def verify_code(code):
+    subject = "Your Vernais verification code"
+    html = layout(
+        preheader=f"Your Vernais verification code is {code}. It expires in 15 minutes.",
+        heading="Verify your email",
+        paragraphs=["Welcome to Vernais. Enter this code to verify your email address:"],
+        code=code,
+        after_button="This code expires in 15 minutes. If you didn&rsquo;t create a Vernais account, ignore this email.",
+        footer_reason="You received this because this email was used to create a Vernais account.",
+    )
+    text = (f"Your Vernais verification code: {code}\n\n"
+            "Enter it in Vernais to verify your email address. This code expires in 15 minutes.\n"
+            "If you didn't create this account, ignore this email.")
     return subject, html, text
 
 

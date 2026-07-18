@@ -18,12 +18,16 @@ from auth import store as authstore
 from auth import email as mailer
 from security.ratelimit import check as _rl_check
 from . import ics as icsmod
+from . import gcal
 
 router = APIRouter()
 
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-_TO = os.environ.get("DEMO_REQUEST_TO", "sales@atmosphor.com")
-_FROM = os.environ.get("AUTH_EMAIL_FROM", "no-reply@atmos.local")
+_TO = os.environ.get("DEMO_REQUEST_TO", "sales@atmosphor.com")        # sales copy lands here (self)
+# Demo mail is sent FROM sales@ (not the global noreply@) so a prospect reply reaches sales. Falls back
+# to AUTH_EMAIL_FROM if DEMO_EMAIL_FROM is unset.
+_DEMO_FROM = (os.environ.get("DEMO_EMAIL_FROM", "").strip()
+              or os.environ.get("AUTH_EMAIL_FROM", "no-reply@atmos.local"))
 _MEETING_URL = os.environ.get("DEMO_MEETING_URL", "").strip()
 _DURATION = int(os.environ.get("DEMO_DURATION_MIN", "30"))
 
@@ -65,37 +69,52 @@ def demo_request(req: DemoReq, request: Request):
             start = None
 
     rid = authstore._uuid()
+
+    # Mint a UNIQUE Google Meet link for this booking (when the Calendar host is configured). Google
+    # emails BOTH parties a native calendar invite with the Meet button (sendUpdates=all); we read the
+    # Meet URL back for our branded confirmation. Fails soft → meet is None → static/.ics fallback below.
+    meet = gcal.create_meet_event(
+        request_id=rid, start=start, duration_min=_DURATION,
+        prospect_name=name, prospect_email=email, company=company,
+    ) if start else None
+    meet_url = (meet or {}).get("meet_url")
+    meeting_url = meet_url or (_MEETING_URL or None)
+
     try:
         authdb.ac(
             "INSERT INTO demo_requests SET id=:id, name=:n, email=:e, company=:c, start_iso=:s, "
-            "when_display=:w, message=:m, ip=:ip, created_at=:ts",
+            "when_display=:w, message=:m, ip=:ip, created_at=:ts, meet_url=:mu, event_id=:ev",
             {"id": rid, "n": name, "e": email, "c": company, "s": req.start_iso or "",
-             "w": when, "m": message, "ip": ip, "ts": authstore.now_iso()},
+             "w": when, "m": message, "ip": ip, "ts": authstore.now_iso(),
+             "mu": meet_url or "", "ev": (meet or {}).get("event_id") or ""},
         )
     except Exception as ex:
         print(f"[demo] store failed: {type(ex).__name__}")
 
+    # Attach OUR .ics ONLY when Google did NOT create the event — otherwise the prospect gets Google's
+    # native invite AND ours (a duplicate calendar entry). Google's invite already carries the Meet link.
     ics_text = None
-    if start:
+    if start and not meet:
         try:
             ics_text = icsmod.build(
                 uid=f"{rid}@vernais.com", start=start, duration_min=_DURATION,
                 summary="Vernais demo",
-                description="Your Vernais product demo." + (f"\nJoin: {_MEETING_URL}" if _MEETING_URL else ""),
-                location=(_MEETING_URL or "Vernais"),
-                organizer_email=_FROM, attendee_email=email,
+                description="Your Vernais product demo." + (f"\nJoin: {meeting_url}" if meeting_url else ""),
+                location=(meeting_url or "Vernais"),
+                organizer_email=_DEMO_FROM, attendee_email=email,
             )
         except Exception as ex:
             print(f"[demo] ics build failed: {type(ex).__name__}")
 
     # Notify sales + confirm to the prospect. Best-effort: a mail hiccup must never fail the booking.
     try:
-        mailer.send_demo_notification(_TO, name, email, company, when or (req.start_iso or "soon"), message)
+        mailer.send_demo_notification(_TO, name, email, company, when or (req.start_iso or "soon"),
+                                      message, from_addr=_DEMO_FROM)
     except Exception as ex:
         print(f"[demo] sales notify failed: {type(ex).__name__}")
     try:
-        mailer.send_demo_confirmation(email, name, when or "your selected time",
-                                      _MEETING_URL or None, ics=ics_text)
+        mailer.send_demo_confirmation(email, name, when or "your selected time", meeting_url,
+                                      ics=ics_text, from_addr=_DEMO_FROM)
     except Exception as ex:
         print(f"[demo] confirm failed: {type(ex).__name__}")
 

@@ -11,6 +11,20 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
+// CANONICAL HOST. The API base and the Google OAuth return redirect (AUTH_APP_URL) are all wired for
+// `localhost`. Opening the app on `127.0.0.1` (a DIFFERENT site) makes every API call cross-site, so
+// the SameSite session cookie is never sent and auth silently breaks — you appear logged out, or a
+// stale cookie from the other host bleeds through. Send the browser to the canonical host so there is
+// ONE cookie jar and everything is same-site. Runs once, before any auth call; harmless on localhost
+// or a real deployed domain (only rewrites the literal loopback IP, and never loops).
+if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
+  try {
+    const canonical = new URL(window.location.href);
+    canonical.hostname = 'localhost';
+    window.location.replace(canonical.href);
+  } catch { /* ignore */ }
+}
+
 function urlOf(input) {
   try {
     if (typeof input === 'string') return input;

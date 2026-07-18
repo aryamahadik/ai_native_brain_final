@@ -38,11 +38,17 @@ INVITE_TTL_SECONDS = int(os.environ.get("AUTH_INVITE_TTL", str(7 * 24 * 3600))) 
 # local Vite/control-centre workflow impossible to sign into.  This is deliberately host *and*
 # scheme constrained (not a broad development-mode switch), so every non-loopback deployment keeps
 # Secure cookies even if it is accidentally served over HTTP.  AUTH_COOKIE_SECURE=0 remains an
-# explicit operator override for unusual local test rigs.  SameSite defaults to Strict (CSRF
-# hardening); the Google OAuth state cookie still uses Lax explicitly (google.py) because it must
-# survive the cross-site return redirect.
+# explicit operator override for unusual local test rigs.
+#
+# SameSite = LAX (not Strict). The app is a cross-ORIGIN split (frontend :3000/:3007 → API :8000)
+# and uses an OAuth return redirect: with Strict the SESSION cookie is dropped on any cross-site
+# top-level navigation that lands on the app (the OAuth return, an emailed link, an external link),
+# which silently strands the user on whatever session the browser last had — the "signed in as the
+# wrong account after Google login" class of bug. Lax still blocks the dangerous cross-site POST,
+# and CSRF is independently enforced by the middleware's Origin allowlist check (auth/middleware.py),
+# so this does not weaken CSRF. The OAuth state cookie is Lax for the same reason (google.py).
 COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "1") == "1"
-COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "strict")
+COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "lax")
 
 # Rate limit: N failed-able attempts per window per (email, ip).
 RL_MAX = int(os.environ.get("AUTH_RL_MAX", "10"))

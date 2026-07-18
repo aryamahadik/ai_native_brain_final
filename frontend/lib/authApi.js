@@ -70,6 +70,13 @@ export const authApi = {
   reset(token, password) {
     return call('/api/auth/reset', { method: 'POST', body: { token, password } });
   },
+  // Email verification via 6-digit OTP → returns the refreshed session payload (email_verified: true).
+  verifyEmailCode(code) {
+    return call('/api/auth/verify-email-code', { method: 'POST', body: { code } });
+  },
+  resendEmailCode() {
+    return call('/api/auth/resend-verification-code', { method: 'POST' });
+  },
   changePassword(current_password, new_password) {
     return call('/api/auth/change-password', { method: 'POST', body: { current_password, new_password } });
   },

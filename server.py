@@ -703,9 +703,14 @@ def _start_meeting_scheduler():
 # same-site protection). Computed HERE (before the middleware adds) so BOTH the CSRF Origin-check inside
 # the AuthMiddleware and the CORSMiddleware below share the ONE allowlist.
 _cors_default = (
-    "http://localhost:3007,http://127.0.0.1:3007,"
-    "http://localhost:3000,http://localhost:3001,"
-    "http://localhost:3011,http://127.0.0.1:3011,"
+    # NB: list EVERY host alias for each dev port — localhost, 127.0.0.1 AND [::1]. An asymmetry here
+    # (e.g. localhost:3000 present but 127.0.0.1:3000 missing) means a state-changing POST from the
+    # missing alias is CSRF-blocked (403) inside AuthMiddleware — so LOGOUT can't clear the cookie and
+    # the browser stays signed in on that host. The main app on :3000 is the one users hit directly.
+    "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000,"
+    "http://localhost:3001,http://127.0.0.1:3001,http://[::1]:3001,"
+    "http://localhost:3007,http://127.0.0.1:3007,http://[::1]:3007,"
+    "http://localhost:3011,http://127.0.0.1:3011,http://[::1]:3011,"
     "http://localhost:5173,http://127.0.0.1:5173,http://[::1]:5173,"      # Vernais marketing site
     "http://localhost:5174,http://127.0.0.1:5174,http://[::1]:5174,"      # admin panel (also uses a same-origin proxy)
     "http://localhost:4173,http://127.0.0.1:4173,http://[::1]:4173"
