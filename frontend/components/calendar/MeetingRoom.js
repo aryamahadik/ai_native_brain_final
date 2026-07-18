@@ -16,7 +16,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import './calendar.css';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { IconButton, Icon } from '@/components/atmos-ui';
-import { setRecording as apiSetRecording, finalizeMeeting, postCaption } from '@/lib/meetingsApi';
+import { setRecording as apiSetRecording, finalizeMeeting } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
 
@@ -246,16 +246,10 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       onFinal: (text) => {
         publish(CAP_TOPIC, { name: myName, text }, false);   // live caption to everyone (display only)
         pushCaption(myName, text);                            // and to me (no self-echo on the channel)
-        // SAVE it to the transcript buffer: each participant's browser transcribes its OWN speech (Web
-        // Speech API) and POSTs it; the server merges everyone's into the meeting transcript → a dated
-        // Pages page. Reliable + ZERO server load (runs in the browser), Chrome/Edge only. The server-side
-        // whisper agent is an OPTIONAL alternative for cross-browser transcription — run only ONE of the two
-        // (stop atmos-transcribe when using this path) or every Chrome user's speech would be double-recorded.
-        // fire-and-forget, but surface WHY a caption didn't save (recording off / auth / network) so an
-        // empty transcript is diagnosable from the browser console instead of failing silently.
-        postCaption(eid, text)
-          .then((r) => { if (r && r.ok === false) console.warn('[transcript] caption NOT saved:', r.error || r.status || r); })
-          .catch((e) => console.warn('[transcript] caption POST failed:', e));
+        // The SAVED transcript comes from the SELF-HOSTED faster-whisper agent (meetings/transcribe_agent.py):
+        // it hears the whole ROOM server-side, so it captures ALL participants (not just Chrome users) and is
+        // far more accurate than Web Speech. This browser path is LIVE captions ONLY — it does NOT POST, so it
+        // never double-records against the agent. (If you disable the agent, re-enable postCaption here.)
       },
     });
     if (!t) return undefined;

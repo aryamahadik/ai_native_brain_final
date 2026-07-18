@@ -58,6 +58,15 @@ WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE", "int8")
 WHISPER_THREADS = int(os.environ.get("WHISPER_THREADS", "8"))
 WHISPER_LANG = os.environ.get("WHISPER_LANG", "en").strip() or None
 WHISPER_DOWNLOAD_ROOT = os.environ.get("WHISPER_DOWNLOAD_ROOT") or None
+# ACCURACY knob: beam search width. 1 = greedy (fastest, least accurate); 5 = the accuracy standard.
+# We default to 5 — a meeting transcript is finalized at the end, so a little extra per-utterance
+# compute is worth the fidelity. Lower to 1-2 on a very weak box if it can't keep up.
+WHISPER_BEAM = max(1, int(os.environ.get("WHISPER_BEAM", "5")))
+
+# OPTIONAL cloud STT (Deepgram) — only if you ever set a key. Default is fully SELF-HOSTED whisper.
+DEEPGRAM_API_KEY = os.environ.get("DEEPGRAM_API_KEY", "").strip()
+DEEPGRAM_MODEL = os.environ.get("DEEPGRAM_MODEL", "nova-3").strip() or "nova-3"
+USE_DEEPGRAM = bool(DEEPGRAM_API_KEY)
 
 
 # ── the room name mtg_<workspaceDB>__<eid> carries both the workspace + the meeting (see server._meeting_room) ──
@@ -128,8 +137,8 @@ class WhisperSTT(stt.STT):
             def _run():
                 # transcribe() returns a LAZY generator; iterating it does the real work — so run the
                 # transcription AND the iteration inside the thread, never on the event loop.
-                segs, _info = model.transcribe(audio, language=lang, beam_size=1,
-                                               condition_on_previous_text=False)
+                segs, _info = model.transcribe(audio, language=lang, beam_size=WHISPER_BEAM,
+                                               temperature=0, condition_on_previous_text=False)
                 return " ".join(s.text.strip() for s in segs).strip()
 
             text = await asyncio.to_thread(_run)
@@ -145,8 +154,25 @@ class WhisperSTT(stt.STT):
 def prewarm(proc):
     # Process init must be FAST (short timeout) → load ONLY the small Silero VAD here (~2s). The heavy
     # whisper model loads lazily on the first utterance (WhisperSTT._ensure_model) — never in init.
+    # When Deepgram is the engine we DON'T create the whisper fallback at all (saves the ~1.5GB model).
     proc.userdata["vad"] = silero.VAD.load()
-    proc.userdata["stt"] = WhisperSTT()
+    proc.userdata["stt"] = None if USE_DEEPGRAM else WhisperSTT()
+
+
+def _make_stt(proc):
+    """Return the per-meeting STT engine. Deepgram (cloud, streaming, most accurate, ~zero local compute)
+    when a key is set; otherwise self-hosted faster-whisper wrapped in a VAD StreamAdapter (free)."""
+    if USE_DEEPGRAM:
+        try:
+            from livekit.plugins import deepgram
+            log.info("STT engine: Deepgram %s (cloud)", DEEPGRAM_MODEL)
+            return deepgram.STT(model=DEEPGRAM_MODEL, language=(WHISPER_LANG or "en"),
+                                api_key=DEEPGRAM_API_KEY, smart_format=True, interim_results=True)
+        except Exception as e:                                    # noqa: BLE001
+            log.warning("Deepgram unavailable (%s) — falling back to self-hosted whisper", e)
+    log.info("STT engine: self-hosted faster-whisper %s (beam=%d, CPU)", WHISPER_MODEL, WHISPER_BEAM)
+    whisper = proc.userdata.get("stt") or WhisperSTT()
+    return stt.StreamAdapter(stt=whisper, vad=proc.userdata["vad"])
 
 
 async def _post_caption(client: httpx.AsyncClient, eid, db, identity, speaker, text):
@@ -181,9 +207,7 @@ async def entrypoint(ctx: JobContext):
         return
     log.info("JOINED meeting eid=%s db=%s room=%s", eid, db, room_name)
 
-    vad = ctx.proc.userdata["vad"]
-    whisper = ctx.proc.userdata["stt"]
-    stt_impl = stt.StreamAdapter(stt=whisper, vad=vad)   # VAD segments non-streaming whisper into utterances
+    stt_impl = _make_stt(ctx.proc)   # Deepgram (cloud, most accurate) if keyed, else faster-whisper (free)
     client = httpx.AsyncClient()
 
     async def transcribe_track(participant, track):
