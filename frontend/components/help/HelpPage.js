@@ -26,7 +26,7 @@
 // click handler.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '@/lib/notify';
-import { ATMOS_ICONS, SubnavShell, Button, Icon } from '@/components/atmos-ui';
+import { ATMOS_ICONS, SubnavShell, Button, IconButton, Icon } from '@/components/atmos-ui';
 import { CATS, DOCS, ORDER, GROUP_OF } from './docsContent';
 
 /* ── atmos icon → SVG string ────────────────────────────────────────────── */
@@ -444,6 +444,7 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
   const [tocCur, setTocCur] = useState(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [query, setQuery] = useState('');   // inline live search over the left nav
   const articleRef = useRef(null);
   const scrollRef = useRef(null);
   const navRef = useRef(null);
@@ -474,6 +475,17 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
       };
     });
   }, []);
+
+  /* Inline live search: reuse the INDEX match logic (title/lede/body includes the
+     lowercased query) to build the set of doc ids the left nav should show. null =
+     empty query → no filter, show everything. */
+  const matchIds = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    const s = new Set();
+    INDEX.forEach((e) => { if (e.title.includes(q) || e.lede.includes(q) || e.body.includes(q)) s.add(e.id); });
+    return s;
+  }, [query, INDEX]);
 
   const go = useCallback((id) => {
     if (id !== '__home' && !DOCS[id]) { toast('That page is coming soon'); return; }
@@ -598,15 +610,17 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
         className="dx-subnav"
         actions={null}
       >
-        {/* The search TRIGGER is pinned here, above the scrolling tree — an input
-            inside the body scrolls away with 50 items, and search-dominant readers
-            are the majority. It opens the palette rather than filtering in place. */}
+        {/* Inline live search — a native text input (blinking caret for free) pinned
+            above the tree. Typing filters the nav in place; the ⌘K/'/' palette stays
+            as a secondary global entry point. */}
         <div style={{ margin: '0 0 6px' }}>
-          <button type="button" className="dx-srch" onClick={() => setCmdOpen(true)}>
-            <Icon name="search" size={14} />
-            Search docs…
-            <span className="dx-srch__kbd">⌘K</span>
-          </button>
+          <input
+            className="dx-srch-input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search docs…"
+            aria-label="Search docs"
+          />
         </div>
 
         <div ref={navRef}>
@@ -622,29 +636,33 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
             Overview
           </div>
 
-          {CATS.map((c) => (
-            <React.Fragment key={c.id}>
-              <div className="dx-nav-cat">
-                <Icon name={c.icon} size={12} />
-                {c.label}
-              </div>
-              <div className="dx-nav-grp">
-                {c.items.filter((id) => DOCS[id]).map((id) => (
-                  <div
-                    key={id}
-                    className="dx-nav-item"
-                    role="link"
-                    tabIndex={0}
-                    aria-current={sel === id ? 'page' : undefined}
-                    onClick={() => go(id)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(id); } }}
-                  >
-                    {DOCS[id].title}
-                  </div>
-                ))}
-              </div>
-            </React.Fragment>
-          ))}
+          {CATS.map((c) => {
+            const items = c.items.filter((id) => DOCS[id] && (!matchIds || matchIds.has(id)));
+            if (!items.length) return null;   // hide a category whose items all filtered out
+            return (
+              <React.Fragment key={c.id}>
+                <div className="dx-nav-cat">
+                  <Icon name={c.icon} size={12} />
+                  {c.label}
+                </div>
+                <div className="dx-nav-grp">
+                  {items.map((id) => (
+                    <div
+                      key={id}
+                      className="dx-nav-item"
+                      role="link"
+                      tabIndex={0}
+                      aria-current={sel === id ? 'page' : undefined}
+                      onClick={() => go(id)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(id); } }}
+                    >
+                      {DOCS[id].title}
+                    </div>
+                  ))}
+                </div>
+              </React.Fragment>
+            );
+          })}
         </div>
       </SubnavShell>
 
@@ -701,14 +719,21 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
 
           {noteOpen && !isHome ? (
             <div className="dx-hf">
-              <input
-                autoFocus
-                placeholder="What was missing or wrong on this page? (optional)"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') { setNoteOpen(false); toast('Thanks — we’ll fix this page.', { type: 'success' }); }
-                }}
-              />
-              <Button size="sm" onClick={() => { setNoteOpen(false); toast('Thanks — we’ll fix this page.', { type: 'success' }); }}>Send</Button>
+              <div className="dx-hf__row">
+                <input
+                  autoFocus
+                  placeholder="What was missing or wrong on this page? (optional)"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') { setNoteOpen(false); toast('Thanks — we’ll fix this page.', { type: 'success' }); }
+                  }}
+                />
+                <IconButton
+                  icon="arrowR"
+                  aria-label="Send feedback"
+                  title="Send"
+                  onClick={() => { setNoteOpen(false); toast('Thanks — we’ll fix this page.', { type: 'success' }); }}
+                />
+              </div>
             </div>
           ) : null}
         </div>
