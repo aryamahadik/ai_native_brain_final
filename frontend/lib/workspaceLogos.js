@@ -94,18 +94,32 @@ function flowPath(kind, rnd) {
 
 // ── catalog ──────────────────────────────────────────────────────────────────
 export const LOGO_COUNT = 100;
-export const LOGO_IDS = Array.from({ length: LOGO_COUNT }, (_, i) => `w${i + 1}`);
+// Photo ART logos (public/art/artN.jpg — the user's art images). These are the DEFAULT workspace image
+// now, and appear FIRST in the picker. Existing workspaces with a stored w-id keep their water-art.
+export const ART_COUNT = 9;
+const ART_IDS = Array.from({ length: ART_COUNT }, (_, i) => `wa${i + 1}`);
+export const LOGO_IDS = [
+  ...ART_IDS,
+  ...Array.from({ length: LOGO_COUNT }, (_, i) => `w${i + 1}`),
+];
 
 function indexOfId(id) {
-  const m = /^w(\d+)$/.exec(String(id || ''));
+  const m = /^w(\d+)$/.exec(String(id || ''));   // matches w1..w100 only (NOT wa1 — 'a' isn't a digit)
   if (!m) return -1;
   const n = parseInt(m[1], 10) - 1;
   return n >= 0 && n < LOGO_COUNT ? n : -1;
 }
+function artIdx(id) {
+  const m = /^wa(\d+)$/.exec(String(id || ''));
+  if (!m) return -1;
+  const n = parseInt(m[1], 10);
+  return (n >= 1 && n <= ART_COUNT) ? n : -1;
+}
 
-export function logoIdForSeed(seed) { return `w${(hashStr(seed) % LOGO_COUNT) + 1}`; }
+export function logoIdForSeed(seed) { return `wa${(hashStr(seed) % ART_COUNT) + 1}`; }   // default = art photo
 export function resolveLogoId(id, seed) {
-  return indexOfId(id) >= 0 ? id : logoIdForSeed(seed || id || 'workspace');
+  if (artIdx(id) >= 1 || indexOfId(id) >= 0) return id;
+  return logoIdForSeed(seed || id || 'workspace');
 }
 
 // ── the art: one deterministic spec per id (cached — this is the maths) ──────
@@ -150,6 +164,15 @@ function specFor(id) {
  *  `id` = w1…w100; falls back to a seed-derived id — never renders nothing. */
 export function WorkspaceLogo({ id, seed, size = 40, rounded = true, className, style, title }) {
   const real = resolveLogoId(id, seed);
+  // Photo art logo — the user's art image, rendered as a rounded cover tile.
+  const a = artIdx(real);
+  if (a >= 1) {
+    return (
+      <div className={className} role="img" aria-label={title || 'Workspace'}
+        style={{ ...style, width: size, height: size, borderRadius: rounded ? '22%' : 0, flex: 'none',
+                 backgroundImage: `url(/art/art${a}.jpg)`, backgroundSize: 'cover', backgroundPosition: 'center' }} />
+    );
+  }
   const s = specFor(real);
   const radius = rounded ? R : 0;
   const P = `wl-${real}`;
