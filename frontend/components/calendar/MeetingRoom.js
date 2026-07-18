@@ -16,7 +16,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import './calendar.css';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { IconButton, Icon } from '@/components/atmos-ui';
-import { setRecording as apiSetRecording, postCaption, finalizeMeeting } from '@/lib/meetingsApi';
+import { setRecording as apiSetRecording, finalizeMeeting } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
 
@@ -244,11 +244,12 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     if (!speechSupported()) return undefined;
     const t = createTranscriber({
       onFinal: (text) => {
-        publish(CAP_TOPIC, { name: myName, text }, false);   // live caption to everyone
+        publish(CAP_TOPIC, { name: myName, text }, false);   // live caption to everyone (display only)
         pushCaption(myName, text);                            // and to me (no self-echo on the channel)
-        postCaption(eid, text).then((r) => {                  // persist to the transcript buffer
-          if (r && r.ok === false && r.error === 'recording-off') setRecording(false);
-        });
+        // The SAVED transcript now comes from the server-side faster-whisper agent
+        // (meetings/transcribe_agent.py) — it transcribes ALL participants browser-independently. This
+        // browser Web-Speech path is kept ONLY for LIVE in-meeting captions, so it no longer POSTs to the
+        // transcript buffer (doing so would double-record every Chrome user's speech alongside the agent).
       },
     });
     if (!t) return undefined;
