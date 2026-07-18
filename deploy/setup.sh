@@ -59,8 +59,8 @@ render "$REPO/deploy/atmos-transcribe.service" /etc/systemd/system/atmos-transcr
 systemctl daemon-reload
 systemctl enable atmos-backend atmos-app atmos-transcribe
 systemctl restart atmos-backend atmos-app
-# atmos-transcribe is enabled but NOT started here — it needs a one-time ~1.5GB faster-whisper download.
-# Pre-download then start it:  __PY__ -m meetings.transcribe_agent download-files; systemctl start atmos-transcribe
+# atmos-transcribe is enabled but NOT started here — it needs DEEPGRAM_API_KEY in ./.env first.
+# Set the key, then:  systemctl start atmos-transcribe
 
 # ── 4. Caddy ─────────────────────────────────────────────────────────────────
 echo "▸ Installing Caddyfile (rendering __REPO__ → $REPO)…"
