@@ -2217,7 +2217,11 @@ def _enrich_inbox_items(items):
                    "starts_at": ev.get("starts_at") or "", "ends_at": ev.get("ends_at") or "",
                    "all_day": bool(ev.get("all_day")), "meeting_state": ev.get("meeting_state") or "scheduled",
                    "is_meeting": bool(ev.get("is_meeting")), "ended_reason": ev.get("ended_reason") or "",
-                   "organizer": org, "attendees": atts[:12], "joinable": _meeting_joinable(ev)}
+                   "organizer": org, "attendees": atts[:12], "joinable": _meeting_joinable(ev),
+                   # transcript_ref lets the inbox card show a Transcript button ONLY when a transcript
+                   # exists; my_rsvp lets the Yes/No/Maybe buttons reflect the viewer's current answer.
+                   "transcript_ref": ev.get("transcript_ref") if isinstance(ev.get("transcript_ref"), dict) else None,
+                   "my_rsvp": rsvps.get(str(_my_id() or "")) or None}
         mcache[mid] = ctx
         return ctx
 
