@@ -17,4 +17,7 @@ from .store import (  # noqa: F401
     update_comment,
     delete_comment,
     list_backlinks,
+    list_revisions,
+    get_revision,
+    restore_revision,
 )

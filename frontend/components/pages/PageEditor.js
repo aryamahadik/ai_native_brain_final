@@ -20,6 +20,7 @@ import StorageFileBlock from './StorageFileBlock';
 import EquationBlock from './EquationBlock';
 import TocBlock from './TocBlock';
 import PageComments from './PageComments';
+import PageHistory from './PageHistory';
 import EmojiPicker from './EmojiPicker';
 import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
@@ -449,6 +450,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [verified, setVerified] = useState(false);
   const [aiBusy, setAiBusy] = useState(null);     // block id currently being AI-processed
   const [showComments, setShowComments] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
   const [importing, setImporting] = useState(false);
   const overId = useRef(null);
@@ -473,7 +475,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       setLocked(!!p.locked); setVerified(!!p.verified);
       revRef.current = p.rev || 0; setSaved('saved');
     }).catch((e) => { if (live) setErr(e.message || 'Could not load the page'); });
-    setShowComments(false);
+    setShowComments(false); setShowHistory(false);
     listComments(pid).then((c) => { if (live) setCommentCount(c.filter((x) => !x.resolved).length); }).catch(() => {});
     return () => { live = false; };
   }, [pid]);
@@ -513,6 +515,16 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const queueSave = useCallback((next) => { pendingBlocks.current = next; setSaved('saving'); clearTimeout(saveTimer.current); saveTimer.current = setTimeout(flush, 350); }, [flush]);
   useEffect(() => () => { clearTimeout(saveTimer.current); if (pendingBlocks.current) flush(); }, [flush]);
   const commit = useCallback((updater) => { setBlocks((prev) => { const next = typeof updater === 'function' ? updater(prev) : updater; queueSave(next); return next; }); }, [queueSave]);
+
+  // Restore a version → adopt the restore's fresh blocks + rev (drop any in-flight autosave so it can't
+  // clobber the restore with a stale rev). Mirrors the uploadPageDoc adopt path.
+  const onRestoreVersion = useCallback((res) => {
+    pendingBlocks.current = null; clearTimeout(saveTimer.current);
+    if (res?.blocks) setBlocks(res.blocks);
+    if (res?.rev != null) revRef.current = res.rev;
+    setSaved('saved'); setShowHistory(false);
+    toast('Version restored', { type: 'success' });
+  }, []);
 
   const blocksRef = useRef(null);
   const [drop, setDrop] = useState(null);          // { id, zone:'left'|'right'|'top'|'bottom' }
@@ -997,6 +1009,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); openTagPicker(); }}><span>🎯</span><span className="menu__item-t">Tag to initiative</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleLocked(); }}><span>{locked ? '🔒' : '🔓'}</span><span className="menu__item-t">{locked ? 'Locked (read-only)' : 'Lock page'}</span>{locked ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
@@ -1120,6 +1133,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       {mention && <MentionMenu state={mention} onPick={onMentionPick} onClose={() => setMention(null)} />}
       <SelToolbar tb={tb} onMark={onMark} />
       {showComments ? <PageComments pid={pid} onClose={() => setShowComments(false)} onCount={setCommentCount} onOpenPage={onOpenCrumb} /> : null}
+      {showHistory ? <PageHistory pid={pid} currentBlocks={blocks} onClose={() => setShowHistory(false)} onRestore={onRestoreVersion} /> : null}
     </div>
   );
 }

@@ -1,0 +1,71 @@
+'use client';
+
+/* ReadonlyBlocks — a compact, read-only renderer for the flat `{id, type, text, …}` block array.
+   Extracted from the initiatives FilesView `Blocks` renderer so a version-history preview looks like
+   the real page. Optional `diffStatus(block) → 'same'|'changed'|'removed'` marks each block against the
+   live document for a Word-like diff (a left accent bar for changed, muted/struck for removed). */
+
+// inline markdown → react nodes (**bold**, *italic*, `code`)
+function inline(text) {
+  const t = String(text == null ? '' : text);
+  const parts = [];
+  const re = /(\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*)/g;
+  let last = 0, m, i = 0;
+  while ((m = re.exec(t))) {
+    if (m.index > last) parts.push(t.slice(last, m.index));
+    if (m[2] != null) parts.push(<strong key={i++}>{m[2]}</strong>);
+    else if (m[3] != null) parts.push(<code key={i++} className="mono">{m[3]}</code>);
+    else if (m[4] != null) parts.push(<em key={i++}>{m[4]}</em>);
+    last = m.index + m[0].length;
+  }
+  if (last < t.length) parts.push(t.slice(last));
+  return parts;
+}
+
+const DIFF_CLASS = { changed: 'pg-vh-diff pg-vh-diff--changed', removed: 'pg-vh-diff pg-vh-diff--removed', same: '' };
+
+export default function ReadonlyBlocks({ blocks, diffStatus }) {
+  const out = [];
+  let i = 0;
+  const arr = blocks || [];
+  const wrap = (key, node, block) => {
+    const cls = (diffStatus && block) ? DIFF_CLASS[diffStatus(block)] : '';
+    return cls ? <div key={key} className={cls}>{node}</div> : node;
+  };
+  while (i < arr.length) {
+    const b = arr[i];
+    const t = b?.type;
+    if (t === 'bulleted_list_item' || t === 'numbered_list_item') {
+      const ordered = t === 'numbered_list_item';
+      const items = [];
+      const start = i;
+      while (i < arr.length && arr[i].type === t) { items.push(arr[i].text); i++; }
+      const Tag = ordered ? 'ol' : 'ul';
+      out.push(<Tag key={`l${start}`} style={{ paddingLeft: 20, fontSize: 'var(--t-sm)' }}>{items.map((x, j) => <li key={j}>{inline(x)}</li>)}</Tag>);
+      continue;
+    }
+    let node;
+    if (t === 'heading_1') node = <h2 key={i} style={{ marginTop: 18 }}>{inline(b.text)}</h2>;
+    else if (t === 'heading_2') node = <h3 key={i} style={{ marginTop: 16 }}>{inline(b.text)}</h3>;
+    else if (t === 'heading_3') node = <h4 key={i} style={{ marginTop: 14 }}>{inline(b.text)}</h4>;
+    else if (t === 'quote') node = <blockquote key={i} style={{ borderLeft: '2px solid var(--hairline)', paddingLeft: 12, color: 'var(--text-2)' }}>{inline(b.text)}</blockquote>;
+    else if (t === 'code') node = <pre key={i} className="mono" style={{ background: 'var(--bg-elev)', padding: 10, borderRadius: 6, overflowX: 'auto' }}><code>{b.text}</code></pre>;
+    else if (t === 'divider') node = <hr key={i} style={{ border: 0, borderTop: '1px solid var(--hairline)', margin: '14px 0' }} />;
+    else if (t === 'to_do') node = <p key={i} style={{ fontSize: 'var(--t-sm)' }}><span style={{ marginRight: 6 }}>{b.checked ? '☑' : '☐'}</span>{inline(b.text)}</p>;
+    else if (t === 'callout') node = <div key={i} className="row gap2" style={{ background: 'var(--bg-elev)', padding: 10, borderRadius: 6, fontSize: 'var(--t-sm)' }}><span>{b.icon || '💡'}</span><span>{inline(b.text)}</span></div>;
+    else if (t === 'image') node = b.url ? <figure key={i} style={{ margin: '10px 0' }}><img src={b.url} alt={b.caption || ''} style={{ maxWidth: '100%', borderRadius: 6 }} />{b.caption ? <figcaption className="faint" style={{ fontSize: 'var(--t-xs)' }}>{b.caption}</figcaption> : null}</figure> : null;
+    else if (t === 'equation') node = <pre key={i} className="mono" style={{ fontSize: 'var(--t-sm)' }}>{b.latex}</pre>;
+    else if (t === 'table') {
+      node = (
+        <div key={i} style={{ overflowX: 'auto', margin: '10px 0' }}>
+          <table className="tbl">
+            {b.header?.length > 0 && <thead><tr>{b.header.map((h, j) => <th key={j}>{inline(h)}</th>)}</tr></thead>}
+            <tbody>{(b.rows || []).map((r, ri) => <tr key={ri}>{(r || []).map((c, ci) => <td key={ci}>{inline(c)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>);
+    } else node = <p key={i} style={{ fontSize: 'var(--t-sm)' }}>{inline(b.text)}</p>;
+    if (node) out.push(wrap(i, node, b));
+    i++;
+  }
+  return <div className="col gap1">{out}</div>;
+}

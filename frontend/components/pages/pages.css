@@ -296,3 +296,30 @@
   flex: none;
 }
 .pg-mc-nm { font-weight: 550; color: var(--accent, #ff6300); }
+
+/* ── version history (PageHistory / ReadonlyBlocks) ── */
+.pg-vh-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+}
+.pg-vh-row:hover { background: color-mix(in oklab, var(--canvas), var(--text) 5%); }
+.pg-vh-row--sel { background: color-mix(in oklab, var(--canvas), var(--accent, #ff6300) 12%); }
+.pg-vh-cur {
+  font-size: var(--t-2xs);
+  color: var(--accent, #ff6300);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.pg-vh-diff { position: relative; }
+.pg-vh-diff--changed { border-left: 2px solid var(--accent, #ff6300); padding-left: 8px; margin-left: -2px; }
+.pg-vh-diff--removed { opacity: .5; }
+.pg-vh-diff--removed > * { text-decoration: line-through; }

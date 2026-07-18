@@ -8817,6 +8817,49 @@ def save_page_blocks_ep(pid: str, req: BlocksSave):
     return res
 
 
+@app.get("/api/pages/{pid}/history")
+def page_history_ep(pid: str):
+    """Version history — metadata only (rev, author, ts, size), NOT the block bodies."""
+    if pages_store.get_page(pid) is None:              # SEC: reuse the page visibility gate (404 like the blocks EP)
+        raise HTTPException(status_code=404, detail="not_found")
+    try:
+        return {"ok": True, "revisions": pages_store.list_revisions(pid)}
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": "internal error", "ref": _log_exc(e, "page_history"), "revisions": []}
+
+
+@app.get("/api/pages/{pid}/history/{rev}")
+def page_revision_ep(pid: str, rev: str):
+    """One revision's full block array (read-only preview). `{rev}` = the revision doc id (pr_…) or numeric rev."""
+    if pages_store.get_page(pid) is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    try:
+        r = pages_store.get_revision(pid, rev)
+    except Exception as e:                                    # noqa: BLE001
+        return _err(e)
+    return {"ok": True, "revision": r} if r else {"ok": False, "error": "not found"}
+
+
+@app.post("/api/pages/{pid}/restore/{rev}")
+def page_restore_ep(pid: str, rev: str):
+    """Restore a revision = save its blocks as a NEW current rev (itself undoable). No body (rev is in the path)."""
+    page = pages_store.get_page(pid)
+    if page is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    try:
+        res = pages_store.restore_revision(pid, rev)         # save_blocks inside enforces _can_see + locked
+    except Exception as e:                                    # noqa: BLE001
+        return _err(e)
+    if res.get("ok"):
+        _record_public_page_edit(page)                       # reuse the coalesced public-edit receipt
+        if page.get("visibility") == "public":
+            activity.record("page.restored", title="Restored a page version",
+                            detail=page.get("title") or "Untitled", target_type="page", target_id=pid,
+                            target_label=page.get("title") or "Untitled",
+                            meta={"page_visibility": "public", "restored_rev": res.get("restored_rev")})
+    return res
+
+
 @app.post("/api/pages/{pid}/tag-initiatives")
 def tag_page_initiatives_ep(pid: str, req: PageTagInitiatives):
     """Tag a PAGE to one or more initiatives → the WHOLE page is sent to EACH as an initiative SIGNAL (correlated,

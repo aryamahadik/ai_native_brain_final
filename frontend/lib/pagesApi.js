@@ -86,6 +86,22 @@ export async function saveBlocks(pid, blocks, rev) {
   return call(`/api/pages/${encodeURIComponent(pid)}/blocks`, { method: 'POST', body: { blocks, rev } });
 }
 
+// ── version history ──
+export async function listPageHistory(pid) {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/history`);
+  return (d && d.revisions) || [];
+}
+export async function getPageRevision(pid, rev) {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/history/${encodeURIComponent(rev)}`);
+  if (!d?.ok || !d.revision) throw new Error(d?.error || 'Could not load this version');
+  return d.revision;
+}
+export async function restorePageRevision(pid, rev) {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/restore/${encodeURIComponent(rev)}`, { method: 'POST' });
+  if (!d?.ok) throw new Error(d?.error || 'Could not restore this version');
+  return d;   // { ok, rev, blocks, restored_from, restored_rev }
+}
+
 // AI Autofill a database column from each row's other cells. Returns string[] (one per row).
 export async function dbAutofill({ rows, target, instruction = '' }) {
   const d = await call('/api/pages/db/autofill', { method: 'POST', body: { rows, target, instruction } });

@@ -13,6 +13,7 @@ so a slow autosave flush can't clobber a newer edit. All writes are INSERT CONTE
 NEUTRAL param names (avoid ArcadeDB reserved words / the `:name`,`order` SET traps).
 """
 import os
+import json
 import uuid
 import threading
 from pathlib import Path
@@ -39,6 +40,7 @@ except Exception:  # pragma: no cover
 _PAGES = "pages"
 _BLOCKS = "page_blocks"
 _COMMENTS = "page_comments"
+_REVISIONS = "page_revisions"
 
 # block types the editor + renderer support
 BLOCK_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
@@ -52,6 +54,12 @@ _EMBED_KINDS = ("initiative", "report", "chat", "teammate", "product", "launch",
 _TEXT_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_list_item",
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code")
 _MAX_BLOCKS = 5000
+
+# version-history knobs — history is BOUNDED so the doc type stays small (project no-index rule).
+REV_COALESCE_SEC = int(os.environ.get("PAGES_REV_COALESCE_SEC", "45"))  # same-author edits within this span collapse into 1 entry
+REV_KEEP_MAX = int(os.environ.get("PAGES_REV_KEEP_MAX", "200"))         # keep at most N revisions/page
+REV_KEEP_DAYS = int(os.environ.get("PAGES_REV_KEEP_DAYS", "30"))        # drop older than this…
+REV_KEEP_MIN = int(os.environ.get("PAGES_REV_KEEP_MIN", "10"))         # …but always keep at least this many newest
 
 
 def _active_db():
@@ -112,6 +120,7 @@ def ensure_schema(target=None):
             _arcade(f"CREATE DOCUMENT TYPE {_PAGES} IF NOT EXISTS", None, target, kind="command")
             _arcade(f"CREATE DOCUMENT TYPE {_BLOCKS} IF NOT EXISTS", None, target, kind="command")
             _arcade(f"CREATE DOCUMENT TYPE {_COMMENTS} IF NOT EXISTS", None, target, kind="command")
+            _arcade(f"CREATE DOCUMENT TYPE {_REVISIONS} IF NOT EXISTS", None, target, kind="command")
             _ready.add(target)
         except Exception as e:  # pragma: no cover
             print("[pages] ensure_schema failed:", e)
@@ -641,6 +650,90 @@ def update_page_meta(pid, patch, target=None):
     return _shape_page(rows[0]) if rows else None
 
 
+# ── version history: best-effort snapshot engine (a DERIVED layer over save_blocks) ──────────────────
+def _rev_bytes(blocks):
+    try:
+        return len(json.dumps(blocks, ensure_ascii=False).encode("utf-8"))
+    except Exception:
+        return 0
+
+
+def _parse_ts(s):
+    try:
+        return datetime.strptime(str(s), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _insert_revision(pid, blocks, rev, author, target, now=None):
+    now = now or _now()
+    doc = {"id": f"pr_{uuid.uuid4().hex[:12]}", "page_id": pid,
+           "workspace_id": _active_workspace_id(), "rev": _int(rev),
+           "blocks": blocks, "author": author or _owner_fields(),
+           "size_bytes": _rev_bytes(blocks), "block_count": len(blocks or []),
+           "created_at": now, "updated_at": now}   # created_at = checkpoint-session start; updated_at = latest edit in it
+    _arcade(f"INSERT INTO {_REVISIONS} CONTENT :doc", {"doc": doc}, target, kind="command")
+    return doc
+
+
+def _prune_revisions(pid, target):
+    """Bound growth: keep the newest REV_KEEP_MIN always; beyond that drop by count cap AND by age."""
+    try:
+        rows = _arcade(f"SELECT id, rev, created_at FROM {_REVISIONS} WHERE page_id=:id ORDER BY rev DESC", {"id": pid}, target)
+    except Exception:
+        return
+    if len(rows) <= REV_KEEP_MIN:
+        return
+    cutoff = datetime.now(timezone.utc).timestamp() - REV_KEEP_DAYS * 86400
+    drop = []
+    for idx, r in enumerate(rows):
+        if idx < REV_KEEP_MIN:
+            continue                                   # always keep newest REV_KEEP_MIN
+        if idx >= REV_KEEP_MAX:
+            drop.append(r.get("id")); continue         # count cap
+        ts = _parse_ts(r.get("created_at"))
+        if ts and ts.timestamp() < cutoff:
+            drop.append(r.get("id"))                   # age cap
+    drop = [d for d in drop if d]
+    if drop:                                           # reuse the proven `IN :ids` delete (see _descendant_ids cascade)
+        _arcade(f"DELETE FROM {_REVISIONS} WHERE id IN :ids", {"ids": drop}, target, kind="command")
+
+
+def _maybe_snapshot(pid, new_blocks, new_rev, old_blocks, target, author=None):
+    """Snapshot policy. Best-effort; never raises into save_blocks.
+    - MEANINGFUL-CHANGE gate: identical block array → no snapshot.
+    - COALESCE rapid same-author edits: same author AND (now - entry.created_at) < REV_COALESCE_SEC →
+      UPDATE the open entry in place (advances rev/blocks/updated_at, KEEPS created_at so a nonstop
+      session still checkpoints every ~45s).
+    - Else (author changed OR window elapsed) → new revision + prune.
+    - BASELINE: a page created before this feature has no history → capture its PRIOR state first."""
+    if old_blocks is not None and new_blocks == old_blocks:
+        return
+    author = author or _owner_fields()
+    now = _now()
+    try:
+        last = _arcade(f"SELECT id, rev, author, created_at FROM {_REVISIONS} WHERE page_id=:id ORDER BY rev DESC LIMIT 1", {"id": pid}, target)
+    except Exception:
+        last = []
+    last = last[0] if last else None
+    if last is None and old_blocks:                    # origin point for a pre-existing page
+        _insert_revision(pid, old_blocks, max(0, _int(new_rev) - 1), None, target, now)
+        last = None
+    if last is not None:
+        la = last.get("author") if isinstance(last.get("author"), dict) else {}
+        same_author = bool(author.get("id")) and author.get("id") == la.get("id")
+        ts = _parse_ts(last.get("created_at"))
+        age = (datetime.now(timezone.utc).timestamp() - ts.timestamp()) if ts else 1e9
+        if same_author and age < REV_COALESCE_SEC:     # collapse the burst — neutral rv-prefixed params
+            _arcade(f"UPDATE {_REVISIONS} SET blocks=:rvblk, rev=:rvrev, size_bytes=:rvsz, "
+                    f"block_count=:rvbc, updated_at=:rvts WHERE id=:rvid",
+                    {"rvblk": new_blocks, "rvrev": _int(new_rev), "rvsz": _rev_bytes(new_blocks),
+                     "rvbc": len(new_blocks or []), "rvts": now, "rvid": last.get("id")}, target, kind="command")
+            return
+    _insert_revision(pid, new_blocks, new_rev, author, target, now)
+    _prune_revisions(pid, target)
+
+
 def save_blocks(pid, blocks, rev=None, target=None, system=False):
     """Persist the whole block array (the autosave target). OPTIMISTIC CONCURRENCY: if `rev` is given and
     doesn't match the stored rev, REJECT (return {"conflict":True, ...current...}) so a slow flush can't
@@ -687,7 +780,74 @@ def save_blocks(pid, blocks, rev=None, target=None, system=False):
         except Exception as e:
             print("[pages] save_blocks failed:", e)
             return {"ok": False, "error": "save failed"}   # generic to client; full error logged above
+        # ── version history: best-effort snapshot (never fails the save; history is a DERIVED layer) ──
+        try:
+            _old = brows[0].get("blocks") if (brows and isinstance(brows[0].get("blocks"), list)) else None
+            _maybe_snapshot(pid, clean, new_rev, _old, target)
+        except Exception as e:
+            print("[pages] snapshot failed:", e)
         return {"ok": True, "rev": new_rev, "blocks": clean, "updated_at": now}
+
+
+def _shape_revision(r, with_blocks=False):
+    out = {"id": r.get("id"), "page_id": r.get("page_id"), "rev": _int(r.get("rev")),
+           "author": r.get("author") if isinstance(r.get("author"), dict) else {},
+           "size_bytes": _int(r.get("size_bytes")), "block_count": _int(r.get("block_count")),
+           "created_at": r.get("created_at"), "updated_at": r.get("updated_at") or r.get("created_at")}
+    if with_blocks:
+        out["blocks"] = r.get("blocks") if isinstance(r.get("blocks"), list) else []
+    return out
+
+
+def list_revisions(pid, target=None, limit=200):
+    target = ensure_schema(target)
+    try:
+        prows = _arcade(f"SELECT visibility, owner, audience FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+        if prows and not _can_see(prows[0]):           # SECURITY: same gate as list_comments
+            return []
+        rows = _arcade(f"SELECT id, page_id, rev, author, size_bytes, block_count, created_at, updated_at "
+                       f"FROM {_REVISIONS} WHERE page_id=:id ORDER BY rev DESC LIMIT {int(limit)}",
+                       {"id": pid}, target)             # NOTE: no `blocks` — metadata only
+        return [_shape_revision(r) for r in rows]
+    except Exception as e:
+        print("[pages] list_revisions failed:", e)
+        return []
+
+
+def get_revision(pid, rev, target=None):
+    """Accepts EITHER the revision doc id (pr_…) OR the numeric rev — robust to coalescing."""
+    target = ensure_schema(target)
+    try:
+        prows = _arcade(f"SELECT visibility, owner, audience FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+        if prows and not _can_see(prows[0]):
+            return None
+        rows = _arcade(f"SELECT FROM {_REVISIONS} WHERE page_id=:id AND id=:rid LIMIT 1", {"id": pid, "rid": str(rev)}, target)
+        if not rows:
+            rn = _int(rev, -1)
+            if rn >= 0:
+                rows = _arcade(f"SELECT FROM {_REVISIONS} WHERE page_id=:id AND rev=:rn ORDER BY rev DESC LIMIT 1", {"id": pid, "rn": rn}, target)
+        return _shape_revision(rows[0], with_blocks=True) if rows else None
+    except Exception as e:
+        print("[pages] get_revision failed:", e)
+        return None
+
+
+def restore_revision(pid, rev, target=None, system=False):
+    """Restore = re-save an old revision's blocks as the NEW current rev → the restore is itself a
+    revision (undoable). Reuses save_blocks' _can_see / locked / OCC gate (current rev read fresh inside)."""
+    target = ensure_schema(target)
+    snap = get_revision(pid, rev, target=target)       # _can_see enforced here
+    if not snap:
+        return {"ok": False, "error": "revision not found"}
+    try:
+        cur = _arcade(f"SELECT rev FROM {_BLOCKS} WHERE page_id=:id LIMIT 1", {"id": pid}, target)
+        cur_rev = _int(cur[0].get("rev")) if cur else None
+    except Exception:
+        cur_rev = None
+    res = save_blocks(pid, snap.get("blocks") or [], rev=cur_rev, target=target, system=system)
+    if res.get("ok"):
+        res["restored_from"] = snap.get("id"); res["restored_rev"] = snap.get("rev")
+    return res
 
 
 def delete_page(pid, target=None):
@@ -703,6 +863,7 @@ def delete_page(pid, target=None):
         _arcade(f"DELETE FROM {_PAGES} WHERE id=:id", {"id": pid}, target, kind="command")
         _arcade(f"DELETE FROM {_BLOCKS} WHERE page_id=:id", {"id": pid}, target, kind="command")
         _arcade(f"DELETE FROM {_COMMENTS} WHERE page_id=:id", {"id": pid}, target, kind="command")
+        _arcade(f"DELETE FROM {_REVISIONS} WHERE page_id=:id", {"id": pid}, target, kind="command")
         return True
     except Exception as e:
         print("[pages] delete failed:", e)
