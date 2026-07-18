@@ -18,3 +18,6 @@ docs/design-system.md
 docs/website-content.md
 docs/motion-graphics.md
 design/motion-card-briefs/
+
+# generated docs section index (hand-formatting fights the generator)
+src/pages/docs/sections.generated.ts

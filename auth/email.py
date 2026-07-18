@@ -11,11 +11,14 @@ To go live: set RESEND_API_KEY + a verified AUTH_EMAIL_FROM, or SMTP_HOST / SMTP
 SMTP_USER / SMTP_PASSWORD / AUTH_EMAIL_FROM.  The sender is intentionally pluggable so a later
 Firebase/ESP migration only replaces this one seam.
 """
+import base64
 import os
 import smtplib
 from email.message import EmailMessage
 
 import httpx
+
+from . import email_templates as templates
 
 FROM_ADDR = os.environ.get("AUTH_EMAIL_FROM", "no-reply@atmos.local")
 APP_URL = os.environ.get("AUTH_APP_URL", "http://localhost:3000")
@@ -65,12 +68,17 @@ def dev_links_enabled():
     return True
 
 
-def _send_smtp(to_addr, subject, body):
+def _send_smtp(to_addr, subject, text, html=None, ics=None):
     msg = EmailMessage()
     msg["From"] = FROM_ADDR
     msg["To"] = to_addr
     msg["Subject"] = subject
-    msg.set_content(body)
+    msg.set_content(text)
+    if html:
+        msg.add_alternative(html, subtype="html")
+    if ics:
+        raw = ics.encode("utf-8") if isinstance(ics, str) else ics
+        msg.add_attachment(raw, maintype="text", subtype="calendar", filename="vernais-demo.ics")
     host = os.environ["SMTP_HOST"]
     port = int(os.environ.get("SMTP_PORT", "587"))
     user = os.environ.get("SMTP_USER")
@@ -82,36 +90,44 @@ def _send_smtp(to_addr, subject, body):
         s.send_message(msg)
 
 
-def _send_resend(to_addr, subject, body):
-    """Send a plaintext transactional email through Resend's HTTPS API.
+def _send_resend(to_addr, subject, text, html=None, ics=None):
+    """Send a transactional email (plain + optional branded HTML + optional .ics) through Resend's API.
 
     We deliberately use a tiny direct request rather than binding account recovery to a provider SDK.
     The API key stays only in the server environment; response bodies are never logged because a
     provider may reflect delivery metadata that is not useful to a client.
     """
+    payload = {"from": FROM_ADDR, "to": [to_addr], "subject": subject, "text": text}
+    if html:
+        payload["html"] = html
+    if ics:
+        raw = ics.encode("utf-8") if isinstance(ics, str) else ics
+        payload["attachments"] = [{"filename": "vernais-demo.ics", "content": base64.b64encode(raw).decode()}]
     response = httpx.post(
         "https://api.resend.com/emails",
         headers={"Authorization": f"Bearer {os.environ['RESEND_API_KEY']}", "Content-Type": "application/json"},
-        json={"from": FROM_ADDR, "to": [to_addr], "subject": subject, "text": body},
+        json=payload,
         timeout=20,
     )
     if response.status_code >= 400:
         raise RuntimeError(f"Resend returned HTTP {response.status_code}")
 
 
-def send_email(to_addr, subject, body):
-    """Return (delivered, dev_body). delivered=False → caller may surface dev_body."""
+def send_email(to_addr, subject, text, html=None, ics=None):
+    """Return (delivered, dev_body). delivered=False → caller may surface dev_body. `text` is the
+    plain-text body (always sent); `html` is the branded HTML alternative; `ics` an optional calendar
+    invite attached to the message."""
     if _resend_configured() or _smtp_configured():
         try:
             if _resend_configured():
-                _send_resend(to_addr, subject, body)
+                _send_resend(to_addr, subject, text, html=html, ics=ics)
             else:
-                _send_smtp(to_addr, subject, body)
+                _send_smtp(to_addr, subject, text, html=html, ics=ics)
             return True, None
         except Exception as e:
             # A delivery exception must not disclose recipient/token/message content in logs.
             print(f"[auth.email] {delivery_mode()} send failed: {type(e).__name__}")
-            return False, body
+            return False, text
     # dev fallback — no mailer configured. NEVER log the body: it carries a single-use
     # account-takeover token (reset/invite/email-change link). The token-bearing dev_body is
     # returned to the caller and surfaced ONLY via dev_links_enabled() in non-production.
@@ -124,7 +140,7 @@ def send_email(to_addr, subject, body):
         # receives the single-use link directly.
         print(f"[auth.email] development delivery unavailable (subject={subject!r}; "
               "body withheld; dev link via API response)")
-    return False, body
+    return False, text
 
 
 def send_password_reset(to_addr, token):
@@ -132,12 +148,8 @@ def send_password_reset(to_addr, token):
     # never sent in the Referer header or written to server access logs. The frontend reads it from
     # window.location.hash. (Same rationale for invite + email-change links below.)
     link = f"{APP_URL}/#reset_token={token}"
-    body = (
-        "You (or someone) requested a password reset for your Vernais account.\n\n"
-        f"Reset your password: {link}\n\n"
-        "This link expires in 1 hour and can be used once. If you didn't request this, ignore it."
-    )
-    return send_email(to_addr, "Reset your Vernais password", body)
+    subject, html, text = templates.reset(link)
+    return send_email(to_addr, subject, text, html=html)
 
 
 def send_invitation(to_addr, token, workspace_name, inviter=None, seat_type=None):
@@ -163,11 +175,19 @@ def send_email_change(to_addr, token):
 
 
 def send_email_verification(to_addr, token):
-    """Verify control of the mailbox before its first plan may establish a company account."""
+    """Verify control of the mailbox (soft: confirms the email; does not gate product access)."""
     link = f"{APP_URL}/#verify_email_token={token}"
-    body = (
-        "Verify your work email before purchasing the first Vernais plan for your company domain.\n\n"
-        f"Verify email: {link}\n\n"
-        "This link expires in 1 hour and can be used once. If you did not create this account, ignore it."
-    )
-    return send_email(to_addr, "Verify your Vernais work email", body)
+    subject, html, text = templates.verify(link)
+    return send_email(to_addr, subject, text, html=html)
+
+
+def send_demo_confirmation(to_addr, name, when_str, meeting_url=None, ics=None):
+    """Branded confirmation to the prospect who booked a demo, with the calendar invite attached."""
+    subject, html, text = templates.demo_user(name, when_str, meeting_url)
+    return send_email(to_addr, subject, text, html=html, ics=ics)
+
+
+def send_demo_notification(to_addr, name, email, company, when_str, message=None):
+    """Internal notification to the sales inbox that a demo was booked."""
+    subject, html, text = templates.demo_sales(name, email, company, when_str, message)
+    return send_email(to_addr, subject, text, html=html)

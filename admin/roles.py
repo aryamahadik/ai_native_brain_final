@@ -40,6 +40,7 @@ ADMIN_PERMISSIONS = [
     {"key": "export_data",        "label": "Export reports & data",        "group": "Insights"},
     {"key": "manage_workspaces",  "label": "Manage workspaces & orgs",     "group": "Platform"},
     {"key": "manage_flags",       "label": "Feature flags & rollouts",     "group": "Platform"},
+    {"key": "manage_access_codes","label": "Generate access codes",        "group": "Platform"},
     {"key": "broadcast",          "label": "Announcements & broadcasts",   "group": "Platform"},
     {"key": "view_audit",         "label": "View the audit log",           "group": "Platform"},
     {"key": "manage_admins",      "label": "Grant / revoke admin access",  "group": "Platform"},

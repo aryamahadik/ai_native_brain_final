@@ -18,6 +18,7 @@ from . import workspaces as ws
 from . import roles as roles_mod
 from . import deps
 from . import google as goog
+from . import access_codes as acodes
 
 # SEC-027 / SEC-030-auth: route signup/login/forgot through the consistent process-wide limiter
 # (in addition to the existing per-(email,ip) brute-force limiter + account locks) to bound the
@@ -160,6 +161,10 @@ class ForgotReq(BaseModel):
 class ResetReq(BaseModel):
     token: str
     password: str
+
+
+class VerifyCodeReq(BaseModel):
+    code: str
 
 
 class ChangePasswordReq(BaseModel):
@@ -327,6 +332,17 @@ def _err(status, detail):
     return JSONResponse({"detail": detail}, status_code=status)
 
 
+def _require_code_verified(ctx):
+    """Invite-only enforcement (server side, mirrors the frontend CodeVerify gate): an account that has
+    not redeemed a single-use access code cannot enter the product (create/join a workspace). Returns an
+    error response if blocked, else None. Email-invited teammates are authorized by the invitation itself
+    and are marked verified on accept — they never hit this."""
+    user = store.get_user_by_id(ctx["user_id"])
+    if user and not user.get("code_verified"):
+        return _err(403, "Activate your account with your access code first.")
+    return None
+
+
 # ── auth ─────────────────────────────────────────────────────────────────────
 @router.post("/api/auth/signup")
 def signup(req: SignupReq, request: Request):
@@ -345,9 +361,11 @@ def signup(req: SignupReq, request: Request):
     token = store.create_session(user["id"], workspace_id=None, ip=ip, ua=ua)
     store.touch_login(user["id"])
     payload = _session_payload(user["id"], None)
-    # Work email proof is required before the first corporate plan can establish a company. It does
-    # not itself claim the domain; that happens only inside the successful plan-purchase path.
-    if store.corporate_domain_for_user(user) and not user.get("email_verified"):
+    # SOFT email verification for EVERY email/password signup (Google accounts arrive already verified,
+    # so they skip). It confirms the mailbox and does not gate product access — the invite-code gate
+    # already controls who gets in. (A corporate domain additionally needs this before its first plan
+    # can establish a company; that check lives in the plan-purchase path.)
+    if not user.get("email_verified"):
         verify_token = store.create_email_verification_token(user["id"])
         delivered, _ = mailer.send_email_verification(email, verify_token)
         payload["email_verification_sent"] = bool(delivered)
@@ -374,6 +392,10 @@ def login(req: LoginReq, request: Request):
     else:
         sec.dummy_verify(req.password)   # equalize timing so a missing email isn't faster
     if not ok:
+        # SOC2 audit trail: record the failed authentication (bounded by the rate limiter above) so
+        # targeted brute-force is visible. Best-effort; no actor is asserted (the attempt may be forged).
+        _act("account.login_failed", title="Failed sign-in attempt", category="account",
+             detail=email, meta={"ip": ip, "ua": ua})
         return _err(401, GENERIC_LOGIN_ERR)
     # SEC (V022): a banned or actively-suspended account must not be able to authenticate at all.
     # deps.resolve rejects its session on every subsequent request, but the MINT step must ALSO refuse
@@ -393,7 +415,7 @@ def login(req: LoginReq, request: Request):
     store.touch_login(user["id"])
     if active:
         _act("account.login", title="Signed in", category="account", actor=user,
-             db=_ws_db(active), workspace_id=active)
+             db=_ws_db(active), workspace_id=active, meta={"ip": ip, "ua": ua})
     return _ok(_session_payload(user["id"], active), token=token, request=request)
 
 
@@ -401,8 +423,10 @@ def login(req: LoginReq, request: Request):
 def logout(request: Request, ctx=Depends(deps.optional_user)):
     if ctx:
         if ctx.get("workspace_id"):
+            _lip, _lua = _client(request)
             _act("account.logout", title="Signed out", category="account", actor=ctx.get("user"),
-                 db=_ws_db(ctx["workspace_id"]), workspace_id=ctx["workspace_id"])
+                 db=_ws_db(ctx["workspace_id"]), workspace_id=ctx["workspace_id"],
+                 meta={"ip": _lip, "ua": _lua})
         store.delete_session(ctx["token"])
     resp = JSONResponse({"ok": True})
     sec.clear_session_cookie(resp, request=request)
@@ -416,6 +440,23 @@ def me(ctx=Depends(deps.require_user)):
     return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")), headers={
         "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache",
     })
+
+
+@router.get("/api/auth/me/public")
+def me_public(ctx=Depends(deps.require_user)):
+    """A MINIMAL identity view for a first-party surface that only renders who-you-are (the marketing
+    site's nav avatar + activation state). Returns ONLY {email, name, avatar, code_verified} — never a
+    workspace invite_code (a join credential), db_name, is_admin/admin_role, iam permissions, or billing.
+    Data minimization (SOC 2 CC6.1): the full _session_payload must not be readable by the marketing
+    cross-origin allowlist; only the product's own origin reads GET /api/auth/me."""
+    u = store.get_user_by_id(ctx["user_id"]) or {}
+    return JSONResponse(
+        {"user": {
+            "email": u.get("email"), "name": u.get("name"),
+            "avatar": u.get("avatar"), "code_verified": bool(u.get("code_verified")),
+        }},
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+    )
 
 
 # ── Google Sign-In (OAuth 2.0 Authorization Code + PKCE) ──────────────────────
@@ -601,7 +642,48 @@ def reset(req: ResetReq, request: Request):
         return _err(400, "This reset link is invalid or has expired.")
     store.set_password(user_id, sec.hash_password(req.password))
     store.delete_user_sessions(user_id)   # revoke everything on a reset
+    # SOC2 audit trail: completing a password reset is a security-material event (an account-takeover
+    # vector) and must be recorded with the actor + source IP/UA, mirroring account.password_changed.
+    try:
+        _ip, _ua = _client(request)
+        _rst_ws = _default_workspace_id(user_id)
+        _act("account.password_reset", title="Reset account password via recovery link", category="account",
+             actor=store.get_user_by_id(user_id), db=_ws_db(_rst_ws), workspace_id=_rst_ws,
+             meta={"ip": _ip, "ua": _ua})
+    except Exception:
+        pass
     return JSONResponse({"ok": True, "message": "Password updated. Please sign in."})
+
+
+# ── access-code gate: redeem a single-use code to authorize the SIGNED-IN user's email ────────
+@router.post("/api/access/verify-code")
+def access_verify_code(req: VerifyCodeReq, request: Request, ctx=Depends(deps.require_user)):
+    """Redeem an admin-generated single-use code → permanently mark the current account code_verified.
+    Authenticated: the user has already created an account (open signup) and is locked until they enter a
+    valid code once. Idempotent if already verified. Returns the refreshed session payload so the frontend
+    gate advances. Rate-limited (ip-keyed) to bound guessing."""
+    _auth_rl(request, "access_verify")
+    user = store.get_user_by_id(ctx["user_id"])
+    if not user:
+        return _err(401, "Not authenticated.")
+    if user.get("code_verified"):   # already authorized → no-op, just return the current session
+        return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
+    ip, ua = _client(request)
+    ok, err = acodes.redeem_for_user(req.code, user_id=user["id"], user_email=user.get("email"), ip=ip, ua=ua)
+    if not ok:
+        # RECOVER, don't strand: a concurrent double-submit (another request already verified this
+        # account) or a prior partial failure (the code was consumed for THIS user but the flag write
+        # didn't land) both leave the code spent for this user. In either case, converge to verified
+        # instead of returning a spurious "already used".
+        fresh = store.get_user_by_id(user["id"])
+        if fresh and fresh.get("code_verified"):
+            return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
+        if acodes.consumed_by_user(req.code, user["id"]):
+            store.set_code_verified(user["id"])
+            return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
+        return _err(400, err or "This access code is invalid, expired, or already used.")
+    store.set_code_verified(user["id"])
+    return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
 
 
 @router.post("/api/auth/change-password")
@@ -973,6 +1055,10 @@ _LOGO_RX = _re.compile(r"^w\d{1,3}$")       # workspace-logo ids are 'w1'…'w10
 
 @router.post("/api/workspaces")
 def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
+    # Invite-only: a not-yet-activated account cannot enter the product via the API (mirrors the UI gate).
+    blocked = _require_code_verified(ctx)
+    if blocked:
+        return blocked
     # SEC (F091): throttle workspace-creation DDL per user BEFORE any heavy work, unconditional of
     # billing — a create→drop→create loop stays under the plan COUNT cap but churns CREATE/DROP
     # DATABASE. Raises 429 when the per-user budget is exceeded.
@@ -1021,6 +1107,10 @@ def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
 
 @router.post("/api/workspaces/join")
 def join_workspace(req: JoinWsReq, ctx=Depends(deps.require_user)):
+    # Invite-only: a not-yet-activated account cannot join a workspace via the API either.
+    blocked = _require_code_verified(ctx)
+    if blocked:
+        return blocked
     # Resolve the target workspace first so we can lock on its OWNER + check the OWNER's seat budget.
     # `by_invite` records whether the target was resolved by the SECRET invite code (vs an enumerable
     # slug) — a NEW join requires the code (F092).
@@ -1589,6 +1679,7 @@ def accept_invite(req: AcceptInviteReq, ctx=Depends(deps.require_user)):
         store.accept_invitation(req.token)
         store.set_session_workspace(ctx["token"], wid)
         store.mark_onboarded(ctx["user_id"])
+        store.set_code_verified(ctx["user_id"])   # invited teammate is authorized by the invitation
         return JSONResponse(_session_payload(ctx["user_id"], wid))
     # A personal account must select its own plan before a new email invitation can consume a
     # workspace seat.  Company seats remain company-funded, as determined centrally by billing.
@@ -1621,6 +1712,7 @@ def accept_invite(req: AcceptInviteReq, ctx=Depends(deps.require_user)):
         _bstore.set_seat_type(ctx["user_id"], wid, (row.get("seat_type") or "chat"))
     store.set_session_workspace(ctx["token"], wid)
     store.mark_onboarded(ctx["user_id"])   # a joiner already has name+avatar → don't show ProfileSetup
+    store.set_code_verified(ctx["user_id"])   # invited teammate is authorized by the invitation
     _act("workspace.joined", title="Joined this workspace", category="workspace",
          detail=ws_row.get("name"), actor=deps._public_user(me), db=ws_row.get("db_name"),
          workspace_id=wid, target_type="workspace", target_id=wid, target_label=ws_row.get("name"))

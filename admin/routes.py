@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from auth import deps as auth_deps, store as auth_store, security as auth_sec, email as auth_email
+from auth import deps as auth_deps, store as auth_store, security as auth_sec, email as auth_email, access_codes as acodes
 from billing import plans as plans_mod
 from security.ratelimit import rate_limit
 from . import deps, store, metrics, audit, operations, roles as admin_roles
@@ -720,3 +720,36 @@ def set_setting(req: SettingReq, request: Request, admin=Depends(deps.require_pe
            target_id=req.key, target_label=req.key, title=f"Changed setting: {req.key}",
            after={req.key: req.value})
     return {"settings": settings}
+
+
+# ── access codes (gate the sign-in page) ──────────────────────────────────────
+class AccessCodeReq(BaseModel):
+    email: str | None = None
+    ttl_days: int | None = None
+    label: str | None = None
+
+
+@router.get("/api/admin/access-codes")
+def list_access_codes(admin=Depends(deps.require_perm("manage_access_codes"))):
+    return acodes.list_codes()
+
+
+@router.post("/api/admin/access-codes")
+def create_access_code(req: AccessCodeReq, request: Request,
+                       admin=Depends(deps.require_perm("manage_access_codes")), _rl=_ADMIN_MUTATE_RL):
+    ttl = int(req.ttl_days) * 24 * 3600 if req.ttl_days else None
+    raw, row = acodes.generate_code(admin, email=req.email, ttl_seconds=ttl, label=req.label)
+    _audit(admin, request, "access.code_generated", category="platform", target_type="access_code",
+           target_id=row["id"], title="Generated an access code",
+           detail=f"email={row.get('email') or 'anyone'}")   # records the id/email, NEVER the raw code
+    return {"ok": True, "code": raw, "id": row["id"], **acodes.list_codes()}
+
+
+@router.delete("/api/admin/access-codes/{code_id}")
+def revoke_access_code(code_id: str, req: DeleteReq, request: Request,
+                       admin=Depends(deps.require_perm("manage_access_codes")), _rl=_ADMIN_MUTATE_RL):
+    if not acodes.revoke_code(code_id):
+        return _err(404, "Access code not found.")
+    _audit(admin, request, "access.code_revoked", category="platform", target_type="access_code",
+           target_id=code_id, title="Revoked an access code", reason=(req.reason if req else None))
+    return {"ok": True, **acodes.list_codes()}

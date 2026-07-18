@@ -62,6 +62,9 @@ function formatDateLong(d: Date): string {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// The backend that records the booking + sends the confirmation/invite. Overridable per env.
+const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8000';
+
 /** Book a demo — /book-a-demo · pick a date + time, three fields, done. */
 export function BookADemoPage() {
   useBodyBackground('#000000');
@@ -79,6 +82,7 @@ export function BookADemoPage() {
 
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const firstOfMonth = new Date(viewYear, viewMonth, 1);
   const leadingBlanks = firstOfMonth.getDay();
@@ -123,7 +127,7 @@ export function BookADemoPage() {
   const canSubmit =
     !!selectedDate && !!selectedTime && name.trim() !== '' && company.trim() !== '' && emailValid;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDate || !selectedTime) {
       setError('Please pick a date and a time.');
@@ -138,7 +142,35 @@ export function BookADemoPage() {
       return;
     }
     setError('');
-    setSubmitted(true);
+    setBusy(true);
+    try {
+      // Combine the picked date + time into an absolute instant so the calendar invite localizes for
+      // everyone; also send the exact human string the user saw, for the email copy.
+      const start = new Date(selectedDate);
+      const [h, m] = selectedTime.split(':').map(Number);
+      start.setHours(h, m, 0, 0);
+      const res = await fetch(`${API_BASE}/api/demo/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          company: company.trim(),
+          email: email.trim(),
+          start_iso: start.toISOString(),
+          when_display: `${formatDateLong(selectedDate)} at ${formatTime(selectedTime)}`,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.detail || 'Something went wrong. Please email sales@atmosphor.com.');
+        return;
+      }
+      setSubmitted(true);
+    } catch {
+      setError('Could not reach the server. Please try again, or email sales@atmosphor.com.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const reset = () => {
@@ -427,9 +459,9 @@ export function BookADemoPage() {
                         <button
                           type="submit"
                           className="book-a-demo-btn book-a-demo-btn--blue bd-submit"
-                          disabled={!canSubmit}
+                          disabled={!canSubmit || busy}
                         >
-                          Confirm booking
+                          {busy ? 'Booking' : 'Confirm booking'}
                         </button>
                       </div>
                     </form>

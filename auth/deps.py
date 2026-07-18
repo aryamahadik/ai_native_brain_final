@@ -92,6 +92,9 @@ def _public_user(user):
         "title": user.get("title") or "",        # self-described role/job title (profile)
         "bio": user.get("bio") or "",            # short about line (profile)
         "onboarded": bool(user.get("onboarded")),  # completed the post-plan profile-setup step?
+        # Invite-only access: has this email redeemed a single-use access code? Set once, permanently.
+        # Until true, the product gate shows the "enter your access code" step (see AppShell CodeVerify).
+        "code_verified": bool(user.get("code_verified")),
         "email_verified": bool(user.get("email_verified")),
         "has_password": bool(user.get("password_hash")),  # False for a Google-only account
         "auth_provider": user.get("auth_provider") or ("password" if user.get("password_hash") else None),

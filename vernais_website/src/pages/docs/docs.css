@@ -11,8 +11,11 @@
   --muted-59:rgba(3,3,2,.59); --muted-41:rgba(4,3,1,.41); --faint:rgba(4,3,1,.3);
   --hairline:rgba(34,23,11,.09); --hairline-2:rgba(34,23,11,.14); --grid-line:#e8e6e4;
   --accent:#5b9bd5; --accent-ink:#3f7fb8; --accent-light:#a7d0ef; --accent-soft:rgba(91,155,213,.1);
-  --nav-h:57px; --stick:94px;
-  --container:1320px; --side-w:232px; --toc-w:204px; --measure:768px;
+  --nav-h:57px; --stick:90px;
+  /* Align the docs body with the navbar. `.site-nav__inner` is content-box
+     (max-width 1336 + 48 padding = 1384 total); `.docs-container` is border-box,
+     so its TOTAL must be 1384 to center on the same line and share content edges. */
+  --container:1384px; --side-w:222px; --toc-w:198px; --measure:720px;
   --ease:cubic-bezier(.22,.61,.36,1); --spring:cubic-bezier(.34,1.4,.5,1);
   --serif:"Instrument Serif",Georgia,"Times New Roman",serif;
   --display:"Instrument Serif",Georgia,"Times New Roman",serif;
@@ -51,11 +54,11 @@
 }
 .docs-root .docs-h2 {
   font-family:var(--display);font-weight:400;
-  font-size:clamp(30px,3.6vw,42px);line-height:1.08;letter-spacing:-.02em;color:var(--heading);
+  font-size:clamp(25px,2.6vw,31px);line-height:1.12;letter-spacing:-.02em;color:var(--heading);
 }
 .docs-root .docs-h3 {
   font-family:var(--display);font-weight:400;
-  font-size:clamp(21px,2.2vw,25px);line-height:1.18;letter-spacing:-.015em;color:var(--heading);
+  font-size:clamp(18px,1.9vw,21px);line-height:1.2;letter-spacing:-.015em;color:var(--heading);
 }
 .docs-root .docs-eyebrow {
   display:flex;align-items:baseline;gap:2px;margin:0 0 18px;font-family:var(--sans);font-weight:500;
@@ -64,12 +67,12 @@
 .docs-root .docs-eyebrow--light {color:rgba(255,255,255,.5)}
 .docs-root .docs-eyebrow-num {font-family:var(--mono);font-weight:500;letter-spacing:.02em;color:var(--muted-59);margin-right:6px}
 .docs-root .docs-lead {
-  font-family:var(--display);font-weight:400;font-size:clamp(21px,2.3vw,26px);
-  line-height:1.3;letter-spacing:-.015em;color:var(--heading);margin-top:16px;max-width:60ch;
+  font-family:var(--display);font-weight:400;font-size:clamp(17px,1.7vw,20px);
+  line-height:1.36;letter-spacing:-.015em;color:var(--heading);margin-top:14px;max-width:62ch;
 }
 .docs-root .docs-body {
-  font-family:var(--sans);font-weight:400;font-size:16px;line-height:1.62;
-  letter-spacing:-.1px;color:var(--muted-59);margin-top:14px;max-width:66ch;
+  font-family:var(--sans);font-weight:400;font-size:14.5px;line-height:1.6;
+  letter-spacing:-.1px;color:var(--muted-59);margin-top:12px;max-width:68ch;
 }
 .docs-root .docs-body:first-child {margin-top:0}
 .docs-root .docs-body b {color:var(--ink)}
@@ -105,7 +108,7 @@
 .docs-root .docs-white {background:#fff;color:var(--ink)}
 .docs-root .docs-hero {
   position:relative;overflow:hidden;display:flex;align-items:center;text-align:center;
-  min-height:clamp(500px,62vh,660px);padding:120px 0 96px;
+  min-height:clamp(360px,44vh,460px);padding:92px 0 72px;
   background-image:
     linear-gradient(180deg, rgba(10,8,14,.4) 0%, rgba(10,8,14,.52) 48%, rgba(8,6,10,.82) 100%),
     url('/assets/hero-bg/docs.jpg');
@@ -131,33 +134,37 @@
 .docs-root .docs-shell {position:relative;padding:0}
 .docs-root .docs-layout {
   display:grid;grid-template-columns:var(--side-w) minmax(0,1fr) var(--toc-w);
-  gap:0 clamp(36px,4vw,68px);align-items:start;
+  gap:0 clamp(36px,3vw,52px);align-items:start;
 }
 
 /* ---------- left navigation ---------- */
 .docs-root .docs-side {
   position:sticky;top:var(--stick);align-self:start;
-  max-height:calc(100vh - var(--stick) - 24px);overflow-y:auto;
-  padding:56px 24px 56px 0;border-right:1px solid var(--hairline);scrollbar-width:thin;
+  max-height:calc(100vh - var(--stick) - 20px);overflow-y:auto;
+  padding:46px 22px 56px 0;
+  /* premium: no divider rail, no visible scrollbar */
+  scrollbar-width:none;-ms-overflow-style:none;
 }
+.docs-root .docs-side::-webkit-scrollbar {width:0;height:0;display:none}
 .docs-root .docs-nav {display:flex;flex-direction:column;gap:26px}
 .docs-root .docs-nav-group {display:flex;flex-direction:column;gap:2px}
 .docs-root .docs-nav-heading {
-  margin:0 0 10px;font-family:var(--sans);font-weight:600;font-size:10.5px;
+  margin:0 0 9px;font-family:var(--sans);font-weight:600;font-size:10.5px;
   letter-spacing:.12em;text-transform:uppercase;color:var(--muted-41);
 }
+/* clean text nav (Cursor-style): active = accent text + weight, no vertical bar */
 .docs-root .docs-nav-link {
-  display:block;padding:5px 0 5px 15px;margin-left:-1px;border-left:1.5px solid transparent;
-  font-family:var(--sans);font-size:13.5px;font-weight:450;line-height:1.4;color:var(--muted-59);
-  transition:color .16s var(--ease),border-color .16s var(--ease);
+  display:block;padding:5px 0;
+  font-family:var(--sans);font-size:13px;font-weight:450;line-height:1.4;color:var(--muted-59);
+  transition:color .16s var(--ease);
 }
 .docs-root .docs-nav-link:hover {color:var(--ink)}
-.docs-root .docs-nav-link.is-active {color:var(--accent-ink);border-left-color:var(--accent);font-weight:500}
+.docs-root .docs-nav-link.is-active {color:var(--accent-ink);font-weight:550}
 
 /* ---------- center article ---------- */
 .docs-root .docs-main {min-width:0;max-width:var(--measure);margin:0 auto;padding:64px 0 96px}
 .docs-root .docs-section {
-  margin-top:0;padding:56px 0;border-top:1px solid var(--hairline);scroll-margin-top:var(--stick);
+  margin-top:0;padding:44px 0;border-top:1px solid var(--hairline);scroll-margin-top:var(--stick);
 }
 .docs-root .docs-section--first {padding-top:8px;border-top:0}
 
@@ -302,21 +309,25 @@
 
 /* ---------- right "on this page" ---------- */
 .docs-root .docs-toc {
-  position:sticky;top:var(--stick);align-self:start;max-height:calc(100vh - var(--stick) - 24px);
-  overflow-y:auto;padding:64px 0;
+  position:sticky;top:var(--stick);align-self:start;max-height:calc(100vh - var(--stick) - 20px);
+  overflow-y:auto;padding:52px 0;
+  /* premium: no visible scrollbar */
+  scrollbar-width:none;-ms-overflow-style:none;
 }
+.docs-root .docs-toc::-webkit-scrollbar {width:0;height:0;display:none}
 .docs-root .docs-toc-heading {
   margin:0 0 12px;font-family:var(--sans);font-weight:600;font-size:10.5px;letter-spacing:.12em;
   text-transform:uppercase;color:var(--muted-41);
 }
-.docs-root .docs-toc-list {display:flex;flex-direction:column;gap:2px;border-left:1px solid var(--hairline)}
+/* clean list, NO left rail / accent bar */
+.docs-root .docs-toc-list {display:flex;flex-direction:column;gap:1px}
 .docs-root .docs-toc-link {
-  display:block;padding:5px 0 5px 15px;margin-left:-1px;border-left:1.5px solid transparent;
-  font-family:var(--sans);font-size:13px;line-height:1.4;color:var(--muted-59);
-  transition:color .16s var(--ease),border-color .16s var(--ease);
+  display:block;padding:5px 0;
+  font-family:var(--sans);font-size:12.5px;line-height:1.4;color:var(--muted-59);
+  transition:color .16s var(--ease);
 }
 .docs-root .docs-toc-link:hover {color:var(--ink)}
-.docs-root .docs-toc-link.is-active {color:var(--accent-ink);border-left-color:var(--accent);font-weight:500}
+.docs-root .docs-toc-link.is-active {color:var(--accent-ink);font-weight:550}
 
 /* ---------- mobile nav disclosure ---------- */
 .docs-root .docs-mobnav {display:none;position:sticky;top:var(--nav-h);z-index:5;margin:0 -24px;background:#fff;border-bottom:1px solid var(--hairline)}
@@ -336,7 +347,8 @@
 }
 .docs-root .docs-mobnav-chev {transition:transform .2s var(--ease);color:var(--muted-41);font-size:18px;line-height:1}
 .docs-root .docs-mobnav[open] .docs-mobnav-chev {transform:rotate(90deg)}
-.docs-root .docs-mobnav .docs-nav {padding:4px 24px 20px;max-height:calc(100dvh - var(--nav-h) - 56px);overflow-y:auto;-webkit-overflow-scrolling:touch}
+.docs-root .docs-mobnav .docs-nav {padding:4px 24px 20px;max-height:calc(100dvh - var(--nav-h) - 56px);overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none}
+.docs-root .docs-mobnav .docs-nav::-webkit-scrollbar {width:0;height:0;display:none}
 
 /* ============================================================= */
 /* reveal-on-scroll                                               */
@@ -421,9 +433,9 @@
 .docs-root .docs-cat-why {margin-top:12px;max-width:60ch;font-size:16.5px;color:var(--muted-59)}
 
 /* a single doc article */
-.docs-root .docs-doc {padding:44px 0}
+.docs-root .docs-doc {padding:38px 0}
 .docs-root .docs-doc .docs-eyebrow {margin-bottom:12px}
-.docs-root .docs-doc .docs-lead {margin-top:10px;font-size:clamp(19px,2vw,23px)}
+.docs-root .docs-doc .docs-lead {margin-top:10px;font-size:clamp(16px,1.6vw,19px)}
 .docs-root .docs-doc-meta {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px}
 .docs-root .docs-kind {
   font-family:var(--mono);font-size:10px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;
@@ -443,8 +455,8 @@
 /* horizontal rule + block quote */
 .docs-root .docs-rule {margin:30px 0;border:0;border-top:1px solid var(--hairline)}
 .docs-root .docs-quote {
-  margin-top:22px;padding:4px 0 4px 20px;border-left:2px solid var(--accent-light);
-  font-family:var(--display);font-size:20px;line-height:1.42;letter-spacing:-.015em;color:var(--heading);
+  margin-top:24px;padding:0;
+  font-family:var(--display);font-size:22px;line-height:1.4;letter-spacing:-.015em;color:var(--heading);
 }
 .docs-root .docs-quote code {font-family:var(--mono);font-size:.8em}
 
@@ -457,10 +469,10 @@
 .docs-root .docs-col-t {font-family:var(--sans);font-weight:600;font-size:14px;color:var(--ink);letter-spacing:-.1px}
 .docs-root .docs-col-b {margin-top:4px;font-size:14.5px;line-height:1.55;color:var(--muted-59)}
 
-/* callout variants (base .docs-callout exists; add the rail colours) */
-.docs-root .docs-callout--tip {border-left:3px solid var(--accent)}
-.docs-root .docs-callout--accent {border-left:3px solid var(--heading);background:#fbfaf9}
-.docs-root .docs-callout--warn {border-left:3px solid #c9603f;background:#fdf7f4}
+/* callout variants — NO vertical rail; a soft full tint carries the meaning */
+.docs-root .docs-callout--tip {background:var(--accent-soft);border-color:rgba(91,155,213,.2)}
+.docs-root .docs-callout--accent {background:#fbfaf9}
+.docs-root .docs-callout--warn {background:#fdf7f4;border-color:rgba(201,96,63,.2)}
 .docs-root .docs-callout--warn .docs-callout-title {color:#b5502f}
 .docs-root .docs-callout--tip .docs-callout-title {color:var(--accent-ink)}
 
@@ -495,7 +507,7 @@
 .docs-root .docs-pair-name {font-family:var(--sans);font-weight:600;font-size:14px;color:var(--ink);margin-bottom:10px}
 .docs-root .docs-pair-row {display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
 .docs-root .docs-pair-col {padding:16px 18px;border:1px solid var(--hairline);border-radius:12px;background:var(--card-bg)}
-.docs-root .docs-pair-col--more {border-color:var(--accent-light);background:var(--accent-soft)}
+.docs-root .docs-pair-col--more {border-color:rgba(91,155,213,.2);background:var(--accent-soft)}
 .docs-root .docs-pair-lbl {font-family:var(--mono);font-size:10px;font-weight:500;letter-spacing:.07em;text-transform:uppercase;color:var(--muted-41);margin-bottom:8px}
 .docs-root .docs-pair-col--more .docs-pair-lbl {color:var(--accent-ink)}
 .docs-root .docs-pair-q {font-family:var(--sans);font-size:14.5px;line-height:1.5;color:var(--ink)}
@@ -519,10 +531,9 @@
 
 /* limits */
 .docs-root .docs-limit {margin-top:22px;display:flex;flex-direction:column;gap:12px}
-.docs-root .docs-limit-i {display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid var(--hairline);border-radius:12px;overflow:hidden}
-.docs-root .docs-limit-c {padding:14px 16px;border-right:1px solid var(--hairline)}
-.docs-root .docs-limit-c:last-child {border-right:0}
-.docs-root .docs-limit-c--do {background:var(--accent-soft)}
+.docs-root .docs-limit-i {display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.docs-root .docs-limit-c {padding:14px 16px;border:1px solid var(--hairline);border-radius:10px;background:#fff}
+.docs-root .docs-limit-c--do {background:var(--accent-soft);border-color:rgba(91,155,213,.2)}
 .docs-root .docs-limit-k {font-family:var(--mono);font-size:9.5px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-41);margin-bottom:6px}
 .docs-root .docs-limit-c--do .docs-limit-k {color:var(--accent-ink)}
 .docs-root .docs-limit-v {font-size:13.5px;line-height:1.5;color:var(--ink)}
@@ -570,8 +581,6 @@
 @media (max-width:600px) {
   .docs-root .docs-cols, .docs-root .docs-pair-row, .docs-root .docs-related {grid-template-columns:1fr}
   .docs-root .docs-limit-i {grid-template-columns:1fr}
-  .docs-root .docs-limit-c {border-right:0;border-bottom:1px solid var(--hairline)}
-  .docs-root .docs-limit-c:last-child {border-bottom:0}
   .docs-root .docs-thumb-r {grid-template-columns:1fr;gap:4px;text-align:left}
   .docs-root .docs-thumb-v {text-align:left}
 }
@@ -591,4 +600,67 @@
 @keyframes docs-reveal-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .docs-root .docs-reveal { animation: none; opacity: 1; transform: none; }
+}
+
+/* ============================================================= */
+/* SECTION-PAGE additions · each of the 8 sections is its OWN     */
+/* route (/docs/<id>). The full-bleed hero is replaced by a       */
+/* compact per-section header; the sidebar + right outline are    */
+/* React-rendered but reuse the .docs-nav / .docs-toc classes.    */
+/* ============================================================= */
+/* no hero now → the docs body starts right under the sticky 56px */
+/* site nav; give the three rails a consistent top so they align. */
+.docs-root .docs-side  { padding-top: 54px; }
+.docs-root .docs-toc   { padding-top: 54px; }
+.docs-root .docs-main  { padding-top: 52px; }
+
+/* compact per-section header */
+.docs-root .docs-pagehead { padding-bottom: 4px; }
+.docs-root .docs-pagehead-title { margin-top: 8px; font-size: clamp(30px, 3.2vw, 40px); }
+.docs-root .docs-pagehead-why { margin-top: 12px; max-width: 56ch; }
+
+/* first guide sits under the header — a hairline separates them */
+.docs-root .docs-doc-list > .docs-section--first {
+  border-top: 1px solid var(--hairline); padding-top: 44px; margin-top: 30px;
+}
+
+/* the sidebar section heading is now a clickable link */
+.docs-root .docs-nav-sec { cursor: pointer; transition: color .16s var(--ease); }
+.docs-root a.docs-nav-sec { color: var(--muted-41); }
+.docs-root .docs-nav-sec:hover { color: var(--ink); }
+.docs-root .docs-nav-sec.is-current, .docs-root a.docs-nav-sec.is-current { color: var(--heading); }
+
+/* prev / next section pager */
+.docs-root .docs-pager {
+  display: flex; justify-content: space-between; gap: 16px;
+  margin-top: 60px; padding-top: 30px; border-top: 1px solid var(--hairline);
+}
+.docs-root .docs-pager-a {
+  display: flex; flex-direction: column; gap: 5px; padding: 16px 20px;
+  border: 1px solid var(--hairline); border-radius: 12px; background: #fff; max-width: 48%;
+  transition: border-color .18s var(--ease), transform .18s var(--ease), box-shadow .18s var(--ease);
+}
+.docs-root .docs-pager-a:hover {
+  border-color: var(--hairline-2); transform: translateY(-2px);
+  box-shadow: 0 12px 30px -22px rgba(20, 14, 6, .4);
+}
+.docs-root .docs-pager-next { text-align: right; margin-left: auto; }
+.docs-root .docs-pager-dir {
+  font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--muted-41);
+}
+.docs-root a.docs-pager-t, .docs-root .docs-pager-t {
+  font-family: var(--display); font-size: 18px; letter-spacing: -.015em; color: var(--heading);
+}
+
+/* "N guides · N sections" under the outline */
+.docs-root .docs-toc-count {
+  margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hairline);
+  font-family: var(--mono); font-size: 11px; color: var(--faint); letter-spacing: .02em;
+}
+
+@media (max-width: 600px) {
+  .docs-root .docs-pager { flex-direction: column; }
+  .docs-root .docs-pager-a { max-width: none; }
+  .docs-root .docs-pager-next { text-align: left; margin-left: 0; }
 }

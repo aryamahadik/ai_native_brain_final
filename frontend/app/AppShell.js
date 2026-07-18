@@ -33,6 +33,7 @@ const HelpPage = dynamic(() => import('@/components/help/HelpPage'), { ssr: fals
 import StoragePage from '@/components/storage/StoragePage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
+import CodeVerify from '@/components/auth/CodeVerify';
 import Onboarding from '@/components/auth/Onboarding';
 import ProfileSetup from '@/components/auth/ProfileSetup';
 import DomainVerification from '@/components/auth/DomainVerification';
@@ -145,6 +146,8 @@ export default function AppShell() {
         const payload = await authApi.me();
         setSession(payload);   // null when not signed in
         setIam(iamFromSession(payload));
+        // Invite-only access is carried on the session itself (user.code_verified) and gated in the
+        // ladder below (the CodeVerify step) — nothing to resolve here.
         // Always land on the workspace PICKER after sign-in / app-open — do NOT auto-enter the last
         // workspace; the user explicitly chooses which workspace to open (WorkspaceSelect).
       } catch {
@@ -838,7 +841,14 @@ export default function AppShell() {
     gate = <AuthFlow onAuthed={onAuthed} initialResetToken={pendingPasswordReset}
       onResetConsumed={() => setPendingPasswordReset('')} />;
   } else if (!session || !session.user) {
+    // Open signup / login — anyone can create an account (exactly as the app always did).
     gate = <AuthFlow onAuthed={onAuthed} />;
+  } else if (!session.user.code_verified && !pendingInvite) {
+    // Invite-only ACTIVATION: a freshly-created account is LOCKED until it redeems a single-use access
+    // code once (which permanently authorizes the email). An email-invited teammate (pendingInvite) is
+    // already authorized and skips this. verify-code returns the refreshed payload (code_verified=true),
+    // applyPayload updates the session, and the gate advances.
+    gate = <CodeVerify user={session.user} onVerified={applyPayload} onLogout={onLogout} />;
   } else if (session.billing?.company?.requires_email_verification && !pendingInvite) {
     gate = <DomainVerification user={session.user} onVerified={applyPayload} onLogout={onLogout} />;
   } else if (session.billing?.enabled && session.billing?.needs_plan) {

@@ -21,6 +21,8 @@ TYPES = [
     "workspace_members",
     "companies",                # one verified company account per non-free email domain
     "user_presence",         # account-level status (online/away/dnd/invisible + custom text) + heartbeat
+    "access_codes",          # admin-generated codes gating the sign-in page (code_hash → grant_hash)
+    "demo_requests",         # book-a-demo submissions from the marketing site (name/email/company/time)
 ]
 
 # (type, column) — UNIQUE single-column indexes (the identity / lookup keys).
@@ -42,6 +44,9 @@ UNIQUE_KEYS = [
     ("companies", "domain"),
     ("workspace_members", "member_id"),
     ("user_presence", "user_id"),            # one presence row per user (the upsert key)
+    ("access_codes", "id"),                  # admin list/revoke key
+    ("access_codes", "code_hash"),           # = sha256(access code); single-use lookup key
+    ("access_codes", "grant_hash"),          # = sha256(grant token); post-consume key (nullable → many NULLs OK)
 ]
 
 # (type, column) — NON-UNIQUE indexes for the hot lookups.
@@ -56,6 +61,8 @@ NONUNIQUE_KEYS = [
     ("workspace_members", "workspace_id"),
     ("invitations", "workspace_id"),
     ("invitations", "email"),
+    ("access_codes", "created_by"),
+    ("access_codes", "status"),
 ]
 
 # Composite UNIQUE — one membership per (user, workspace). (Small table; the no-composite-index
@@ -121,6 +128,16 @@ def ensure_auth_schema():
             stats["indexes"] += 1
         except Exception:
             stats["errors"] += 1
+
+    # 5) Grandfather pre-gate accounts. Users created BEFORE the invite-only `code_verified` field
+    # existed have the property ABSENT; mark them verified so an existing user (incl. admins and
+    # Google-only accounts) is never trapped at the CodeVerify gate after this build deploys. Idempotent
+    # + SAFE: matches ONLY `IS NULL` (absent). A NEW signup writes code_verified=false EXPLICITLY, so this
+    # never re-grandfathers a genuinely-unverified new account — do NOT broaden this to `= false`.
+    try:
+        db.ac("UPDATE users SET code_verified = true WHERE code_verified IS NULL")
+    except Exception:
+        stats["errors"] += 1
 
     return stats
 

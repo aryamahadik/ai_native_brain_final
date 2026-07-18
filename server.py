@@ -698,6 +698,23 @@ def _start_meeting_scheduler():
         print("[secretbox] availability check failed:", _sbe)
 
 
+# SEC-036: CORS origins are env-driven (comma-separated ATMOS_CORS_ORIGINS) with localhost dev defaults.
+# Never combine a wildcard '*' with credentials (the browser rejects it AND it would defeat the cookie
+# same-site protection). Computed HERE (before the middleware adds) so BOTH the CSRF Origin-check inside
+# the AuthMiddleware and the CORSMiddleware below share the ONE allowlist.
+_cors_default = (
+    "http://localhost:3007,http://127.0.0.1:3007,"
+    "http://localhost:3000,http://localhost:3001,"
+    "http://localhost:3011,http://127.0.0.1:3011,"
+    "http://localhost:5173,http://127.0.0.1:5173,http://[::1]:5173,"      # Vernais marketing site
+    "http://localhost:5174,http://127.0.0.1:5174,http://[::1]:5174,"      # admin panel (also uses a same-origin proxy)
+    "http://localhost:4173,http://127.0.0.1:4173,http://[::1]:4173"
+)
+_cors_origins = [o.strip() for o in os.environ.get("ATMOS_CORS_ORIGINS", _cors_default).split(",") if o.strip()]
+if "*" in _cors_origins:
+    raise RuntimeError("ATMOS_CORS_ORIGINS must not contain '*' with credentials enabled")
+
+
 # ── Auth + per-workspace isolation ───────────────────────────────────────────
 # Provision the global auth DB, mount /api/auth/* + /api/workspaces*, and add the session/
 # workspace middleware. The middleware is added BEFORE CORS so CORSMiddleware stays OUTERMOST
@@ -732,7 +749,17 @@ try:
         import traceback as _tb3
         _tb3.print_exc()
         print("admin NOT mounted:", _ade)
-    app.add_middleware(_AuthMiddleware)
+    # Book-a-demo (public, from the marketing site). Mounted BEFORE the middleware add so it sits inside
+    # the same gate/CORS order; the endpoint itself is whitelisted public in auth/middleware.py.
+    try:
+        from demo.routes import register as _register_demo
+        _register_demo(app)
+        print("demo: book-a-demo route mounted (/api/demo/request)")
+    except Exception as _de:
+        import traceback as _tbd
+        _tbd.print_exc()
+        print("demo NOT mounted:", _de)
+    app.add_middleware(_AuthMiddleware, allowed_origins=_cors_origins)
     print("auth: routes + middleware mounted (AUTH_REQUIRED=%s)" % os.environ.get("AUTH_REQUIRED", "1"))
 except Exception as _ae:
     import traceback as _tb
@@ -743,20 +770,6 @@ except Exception as _ae:
     # Abort startup instead of serving an unprotected app (unless auth is explicitly disabled for dev).
     if os.environ.get("AUTH_REQUIRED", "1") not in ("0", "false", "False", ""):
         raise RuntimeError("auth middleware failed to mount; refusing to start with AUTH_REQUIRED") from _ae
-
-# SEC-036: CORS origins are env-driven (comma-separated ATMOS_CORS_ORIGINS) with localhost dev defaults.
-# Never combine a wildcard '*' with credentials (the browser rejects it AND it would defeat the cookie
-# same-site protection).
-_cors_default = (
-    "http://localhost:3007,http://127.0.0.1:3007,"
-    "http://localhost:3000,http://localhost:3001,"
-    "http://localhost:3011,http://127.0.0.1:3011,"
-    "http://localhost:5173,http://127.0.0.1:5173,http://[::1]:5173,"
-    "http://localhost:4173,http://127.0.0.1:4173,http://[::1]:4173"
-)
-_cors_origins = [o.strip() for o in os.environ.get("ATMOS_CORS_ORIGINS", _cors_default).split(",") if o.strip()]
-if "*" in _cors_origins:
-    raise RuntimeError("ATMOS_CORS_ORIGINS must not contain '*' with credentials enabled")
 
 app.add_middleware(
     CORSMiddleware,

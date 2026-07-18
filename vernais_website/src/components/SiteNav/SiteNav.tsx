@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { PAGES } from '@/pages/registry';
+import { NavAccount } from './NavAccount';
 import './SiteNav.css';
 
 /**
@@ -127,9 +128,7 @@ export function SiteNav() {
           </nav>
 
           <div className="site-nav__right" onMouseEnter={() => setOpen(false)}>
-            <Link className="site-nav__signin" to="/sign-in">
-              Sign in
-            </Link>
+            <NavAccount />
             <Link to="/book-a-demo" className="site-nav__cta">
               Book a demo
             </Link>
@@ -245,9 +244,7 @@ export function SiteNav() {
           </div>
 
           <div className="site-nav__mobile-actions">
-            <Link className="site-nav__mobile-signin" to="/sign-in" tabIndex={menuOpen ? 0 : -1}>
-              Sign in
-            </Link>
+            <NavAccount mobile />
             <Link to="/book-a-demo" className="site-nav__mobile-cta" tabIndex={menuOpen ? 0 : -1}>
               Book a demo
             </Link>

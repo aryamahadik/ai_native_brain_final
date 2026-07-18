@@ -101,6 +101,11 @@ export const api = {
   toggleAnnouncement: (id) => req('POST', `/api/admin/announcements/${id}/toggle`),
   deleteAnnouncement: (id) => req('DELETE', `/api/admin/announcements/${id}`),
 
+  // ── access codes (gate the sign-in page) ──
+  accessCodes: () => req('GET', '/api/admin/access-codes'),
+  createAccessCode: (body) => req('POST', '/api/admin/access-codes', body),
+  revokeAccessCode: (id, reason) => req('DELETE', `/api/admin/access-codes/${id}`, { reason }),
+
   // ── settings ──
   settings: () => req('GET', '/api/admin/settings'),
   setSetting: (key, value) => req('POST', '/api/admin/settings', { key, value }),

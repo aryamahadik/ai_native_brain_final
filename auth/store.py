@@ -56,6 +56,7 @@ def create_user(email, password_hash, name=None):
     uid = _uuid()
     db.ac(
         "INSERT INTO users SET id=:id, email=:email, name=:name, email_verified=false, "
+        "code_verified=false, "
         "password_hash=:ph, onboarded=false, created_at=:ts, updated_at=:ts, last_login_at=null",
         {"id": uid, "email": email, "name": name or email.split("@")[0], "ph": password_hash, "ts": now_iso()},
     )
@@ -85,6 +86,7 @@ def create_google_user(email, sub, name=None, picture=None):
     uid = _uuid()
     db.ac(
         "INSERT INTO users SET id=:id, email=:email, name=:name, email_verified=true, "
+        "code_verified=false, "
         "password_hash=null, google_sub=:sub, picture=:pic, auth_provider='google', "
         "onboarded=false, created_at=:ts, updated_at=:ts, last_login_at=null",
         {"id": uid, "email": email, "name": name or email.split("@")[0], "sub": sub,
@@ -114,6 +116,12 @@ def link_google(uid, sub, picture=None):
 def set_password(uid, password_hash):
     db.ac("UPDATE users SET password_hash=:ph, updated_at=:ts WHERE id=:id",
           {"ph": password_hash, "ts": now_iso(), "id": uid})
+
+
+def set_code_verified(uid):
+    """Permanently mark an account as access-code verified (invite-only gate passed). Idempotent."""
+    db.ac("UPDATE users SET code_verified=true, code_verified_at=:ts, updated_at=:ts WHERE id=:id",
+          {"ts": now_iso(), "id": uid})
 
 
 def set_name(uid, name):

@@ -1,14 +1,15 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// Local development is deliberately same-origin: the browser talks to localhost:5173 and Vite
+// Local development is deliberately same-origin: the browser talks to localhost:5174 and Vite
 // proxies /api to the loopback FastAPI server. This makes `npm run dev` work without CORS/cookie
 // surprises, while a deployment can set VITE_ADMIN_API to an explicit HTTPS API origin.
+// The admin panel lives on 5174 — 5173 is owned by the Vernais marketing site.
 export default defineConfig({
   plugins: [react()],
   server: {
     host: 'localhost',
-    port: 5173,
+    port: 5174,
     strictPort: true,
     proxy: {
       '/api': {

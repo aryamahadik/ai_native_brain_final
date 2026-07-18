@@ -8,6 +8,7 @@ import Overview from '../pages/Overview.jsx'
 import Workspaces from '../pages/Workspaces.jsx'
 import Plans from '../pages/Plans.jsx'
 import Access from '../pages/Access.jsx'
+import Codes from '../pages/Codes.jsx'
 import Audit from '../pages/Audit.jsx'
 import Announcements from '../pages/Announcements.jsx'
 import Settings from '../pages/Settings.jsx'
@@ -29,14 +30,15 @@ const NAV = [
   ] },
   { group: 'Govern', items: [
     { key: 'access', label: 'Admins & roles', icon: 'shield', perm: 'view_users' },
+    { key: 'codes', label: 'Access codes', icon: 'key', perm: 'manage_access_codes' },
     { key: 'audit', label: 'Audit log', icon: 'history', perm: 'view_audit' },
     { key: 'announce', label: 'Announcements', icon: 'megaphone', perm: 'view_users' },
     { key: 'settings', label: 'Settings', icon: 'sliders', perm: null },
   ] },
 ]
 
-const PAGES = { overview: Overview, workspaces: Workspaces, usage: Usage, integrations: Integrations, system: System, plans: Plans, access: Access, audit: Audit, announce: Announcements, settings: Settings }
-const TITLES = { overview: 'Overview', workspaces: 'Workspaces', usage: 'Usage & quotas', 'user-detail': 'Account', integrations: 'Integration health', system: 'System health', plans: 'Plans & catalog', access: 'Admins & roles', audit: 'Audit log', announce: 'Announcements', settings: 'Settings' }
+const PAGES = { overview: Overview, workspaces: Workspaces, usage: Usage, integrations: Integrations, system: System, plans: Plans, access: Access, codes: Codes, audit: Audit, announce: Announcements, settings: Settings }
+const TITLES = { overview: 'Overview', workspaces: 'Workspaces', usage: 'Usage & quotas', 'user-detail': 'Account', integrations: 'Integration health', system: 'System health', plans: 'Plans & catalog', access: 'Admins & roles', codes: 'Access codes', audit: 'Audit log', announce: 'Announcements', settings: 'Settings' }
 
 export default function Shell({ admin, meta, onReload }) {
   const toast = useToast()

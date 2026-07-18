@@ -162,6 +162,16 @@ export const PAGES: PageDef[] = [
       'Vernais documentation: a five-step Quickstart from connecting a tool to a shipped, measured initiative, plus guides by area and a concepts glossary.',
     Component: page(() => import('./docs/DocsPage'), 'DocsPage'),
   },
+  // Per-section docs route (each of the 8 sections is its own page). No nav/footer
+  // placement — it is reached from the /docs sidebar and links, not the top nav.
+  {
+    path: '/docs/:section',
+    label: 'Docs',
+    title: 'Docs | Vernais',
+    description:
+      'Vernais documentation, by section: connect and sync tools, ask questions that work, read the evidence, and ship a measured initiative.',
+    Component: page(() => import('./docs/DocsPage'), 'DocsPage'),
+  },
 
   // ---- Company (footer only) ----
   {

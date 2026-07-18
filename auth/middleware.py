@@ -78,6 +78,8 @@ _PUBLIC_EXACT = {
     "/", "/health",
     "/api/auth/signup", "/api/auth/login", "/api/auth/forgot", "/api/auth/reset",
     "/api/auth/confirm-email-change",
+    # Book-a-demo from the (static, unauthenticated) marketing site — no session, no workspace.
+    "/api/demo/request",
     # Google Sign-In: the flow STARTS unauthenticated, so login/callback + the providers probe
     # must be reachable without a session. They only ever MINT a session — they never read data.
     "/api/auth/providers", "/api/auth/google/login", "/api/auth/google/callback",
@@ -122,7 +124,9 @@ def _allowed_without_workspace(path):
     would silently bypass the fail-closed no-workspace gate and read/write the GLOBAL atmos fallback."""
     if path.startswith("/api/auth/"):
         return True
-    for base in ("/api/workspaces", "/api/billing", "/api/admin"):
+    # /api/access/verify-code is redeemed by a freshly-signed-up user who has no workspace yet (the
+    # invite-only gate runs BEFORE workspace selection). It is authenticated but workspace-independent.
+    for base in ("/api/workspaces", "/api/billing", "/api/admin", "/api/access"):
         if path == base or path.startswith(base + "/"):
             return True
     return False
@@ -176,9 +180,25 @@ async def _send_json(send, status, payload):
     await send({"type": "http.response.body", "body": body})
 
 
+# CSRF: methods that never change state (also covers the CORS preflight).
+_CSRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
+
+
+def _origin_header(scope):
+    for name, value in scope.get("headers", []):
+        if name == b"origin":
+            try:
+                return value.decode("latin-1")
+            except Exception:
+                return None
+    return None
+
+
 class AuthMiddleware:
-    def __init__(self, app):
+    def __init__(self, app, allowed_origins=None):
         self.app = app
+        # First-party origin allowlist (shared with CORS) for the CSRF Origin-check below.
+        self._origins = set(allowed_origins or [])
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -199,6 +219,16 @@ class AuthMiddleware:
             except Exception as e:
                 print(f"[auth.middleware] session resolve error: {e}")
                 ctx = None
+
+        # 1b) CSRF defense-in-depth (does NOT rely on SameSite alone — survives a future SameSite=None
+        # cross-domain deploy): a STATE-CHANGING request that carries a SESSION COOKIE and a browser
+        # Origin must come from an allowlisted first-party origin. Server-to-server callers (webhooks)
+        # send no Origin and carry no victim cookie; loopback self-calls are cookie-less — both are
+        # unaffected. Fails open only if no allowlist is configured (matches CORS).
+        if token and method not in _CSRF_SAFE_METHODS and self._origins:
+            origin = _origin_header(scope)
+            if origin and origin not in self._origins:
+                return await _send_json(send, 403, {"detail": "Cross-origin request blocked", "code": "csrf"})
 
         # 2) bind request context + DB routing
         scope.setdefault("state", {})["auth"] = ctx

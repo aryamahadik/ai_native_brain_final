@@ -14,6 +14,9 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // One instance on a known port. A second `npm run dev` now fails loudly ("port in use") instead of
+    // silently spawning a duplicate on 5174 — the port the admin panel owns.
+    strictPort: true,
     open: true,
   },
   test: {
