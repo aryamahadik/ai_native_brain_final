@@ -52,7 +52,13 @@ const BGS = [
 ];
 
 export const INBOX_BG_COUNT = BGS.length;
-export const INBOX_BG_IDS = Array.from({ length: INBOX_BG_COUNT }, (_, i) => `ib${i + 1}`);
+// PHOTO backgrounds — the user's own art images in public/art/artN.jpg. Listed FIRST in the picker.
+export const ART_COUNT = 9;
+const ART_IDS = Array.from({ length: ART_COUNT }, (_, i) => `art${i + 1}`);
+export const INBOX_BG_IDS = [
+  ...ART_IDS,
+  ...Array.from({ length: INBOX_BG_COUNT }, (_, i) => `ib${i + 1}`),
+];
 
 function idxOfId(id) {
   const m = /^ib(\d+)$/.exec(String(id || ''));
@@ -60,8 +66,14 @@ function idxOfId(id) {
   const n = parseInt(m[1], 10) - 1;
   return n >= 0 && n < INBOX_BG_COUNT ? n : -1;
 }
-export function isInboxBgId(id) { return idxOfId(id) >= 0; }
-export function inboxBgName(id) { const i = idxOfId(id); return i < 0 ? '' : BGS[i].name; }
+function artIdx(id) {
+  const m = /^art(\d+)$/.exec(String(id || ''));
+  if (!m) return -1;
+  const n = parseInt(m[1], 10);
+  return (n >= 1 && n <= ART_COUNT) ? n : -1;
+}
+export function isInboxBgId(id) { return artIdx(id) >= 1 || idxOfId(id) >= 0; }
+export function inboxBgName(id) { const a = artIdx(id); if (a >= 1) return `Art ${a}`; const i = idxOfId(id); return i < 0 ? '' : BGS[i].name; }
 
 // deterministic PRNG (mulberry-ish) for organic-but-stable orb placement
 function _lcg(seed) {
@@ -98,6 +110,16 @@ function bgOrbs(i) {
 /** An ambient inbox wallpaper (transparent soft aurora) as an <svg>.
  *  `id` = ib1…ibN. Fills its container; renders over whatever is behind it. */
 export function InboxBackground({ id, className, style, title }) {
+  // Photo art background — the user's own images (public/art/artN.jpg). The .nread-bg::after canvas
+  // overlay softens it to a readable ambient wash, same as the SVG washes.
+  const a = artIdx(id);
+  if (a >= 1) {
+    return (
+      <div className={className} role="img" aria-label={title || `Art ${a}`}
+        style={{ ...style, backgroundImage: `url(/art/art${a}.jpg)`, backgroundSize: 'cover',
+                 backgroundPosition: 'center', backgroundRepeat: 'no-repeat', width: '100%', height: '100%' }} />
+    );
+  }
   const i = idxOfId(id);
   if (i < 0) return null;
   const pal = BGS[i];
@@ -136,11 +158,17 @@ export function InboxBackground({ id, className, style, title }) {
 
 // ── per-device persistence (localStorage), mirroring lib accent helpers ──────
 const BG_KEY = 'atmos_inbox_bg';
+const DEFAULT_BG = 'art1';   // the inbox is colorful out of the box (the user's art); pick 'none' to turn off
 export function getStoredInboxBg() {
-  try { const v = localStorage.getItem(BG_KEY) || ''; return isInboxBgId(v) ? v : ''; } catch { return ''; }
+  try {
+    const v = localStorage.getItem(BG_KEY);
+    if (v === null) return DEFAULT_BG;   // never chosen → default to a colorful art background
+    if (v === 'none') return '';          // explicitly turned off
+    return isInboxBgId(v) ? v : DEFAULT_BG;
+  } catch { return DEFAULT_BG; }
 }
 export function storeInboxBg(id) {
-  try { if (id && isInboxBgId(id)) localStorage.setItem(BG_KEY, id); else localStorage.removeItem(BG_KEY); } catch { /* ignore */ }
+  try { localStorage.setItem(BG_KEY, (id && isInboxBgId(id)) ? id : 'none'); } catch { /* ignore */ }
 }
 
 export default InboxBackground;
