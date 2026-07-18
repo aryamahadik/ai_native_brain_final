@@ -8898,6 +8898,132 @@ def tag_page_initiatives_ep(pid: str, req: PageTagInitiatives):
             "error": "Could not store this page as an initiative signal" if not tagged else ""}
 
 
+# ── LIVE MULTIPLAYER for the Pages block editor (flag-gated PAGES_COLLAB, default OFF) ────────────────
+# When OFF, EVERYTHING below is inert: the flag short-circuits before any collab/pycrdt import, the WS
+# route is NOT registered, and the pages editor behaves byte-identically to today. Turn it on with
+# PAGES_COLLAB=1 (the server + the frontend NEXT_PUBLIC_PAGES_COLLAB=1 must BOTH be set to go live).
+PAGES_COLLAB = os.environ.get("PAGES_COLLAB", "0") == "1"
+
+if PAGES_COLLAB:
+    try:
+        from fastapi import WebSocket, WebSocketDisconnect
+        from auth import context as _pc_actx, deps as _pc_adeps, security as _pc_asec
+        from livechat.api_routes import _ws_origin_ok as _pc_origin_ok   # reuse the CSWSH origin gate
+        from pages import collab as _pages_collab
+    except Exception as _pc_imp_e:                                       # pragma: no cover
+        _pages_collab = None
+        print("[pages.collab] NOT registered — import failed:", _pc_imp_e)
+
+    if PAGES_COLLAB and _pages_collab is not None and _pages_collab.available():
+        _pc_mgr = _pages_collab.manager
+
+        async def _pages_ws_frame(room, conn, msg):
+            """One inbound JSON frame from a client (Phase 1 = base64 Yjs blobs in JSON)."""
+            if not isinstance(msg, dict):
+                return
+            t = msg.get("t")
+            if t == "ping":
+                await conn.enqueue({"t": "pong", "ts": msg.get("ts")})
+            elif t == "sync_step1":
+                # the client's state vector → reply with the update it is MISSING (the seed / backfill).
+                sv = msg.get("sv")
+                if sv:
+                    await conn.enqueue({"t": "update", "u": room.diff_since_b64(sv)})
+            elif t == "update":
+                # a locked page is read-only server-side too (defense in depth; the editor also blocks it).
+                if conn.read_only or room.locked:
+                    return
+                u = msg.get("u")
+                if not u:
+                    return
+                try:
+                    relay = room.apply_update_b64(u)          # apply to the authoritative Doc
+                except Exception as _e:                       # oversized / malformed → drop, never crash the room
+                    return
+                _pages_collab.mark_dirty(room)                # schedule the debounced materialize
+                await _pc_mgr.broadcast(room, {"t": "update", "u": relay}, exclude=conn)  # relay to peers
+            elif t == "cursor":
+                now = time.monotonic()
+                if now - conn._last_cursor < _pages_collab.CURSOR_MIN_INTERVAL:
+                    return
+                conn._last_cursor = now
+                blk = msg.get("block")
+                conn.block = str(blk)[:64] if blk else None
+                await _pc_mgr.broadcast(room, room.presence_payload())
+
+        @app.websocket("/api/pages/ws")
+        async def pages_ws(ws: WebSocket):
+            """Per-page collaboration socket. Reuses the lc_ws handshake VERBATIM in structure: CSWSH origin
+            gate → session cookie → adeps.resolve in a threadpool → set_active → per-page _can_see gate →
+            accept → join the (workspace_id, page_id) room. The ASGI AuthMiddleware skips websocket scopes,
+            so this authenticates its own handshake, exactly like the livechat WS."""
+            # CSWSH defense: reject a cross-site upgrade before anything else
+            if not _pc_origin_ok(ws):
+                await ws.close(code=4403)
+                return
+            token = ws.cookies.get(_pc_asec.SESSION_COOKIE) if _pc_asec else None
+            ctx = None
+            if token:
+                try:
+                    ctx = await run_in_threadpool(_pc_adeps.resolve, token)
+                except Exception as _e:                       # pragma: no cover
+                    print("[pages.ws] resolve error:", _e)
+            if not ctx or not ctx.get("workspace_id"):
+                await ws.close(code=4401)
+                return
+            page_id = (ws.query_params.get("page") or "").strip()
+            if not page_id:
+                await ws.close(code=4400)
+                return
+            # bind the workspace context for this connection's lifetime (propagates into run_in_threadpool)
+            _pc_actx.set_active(ctx["db_name"], ctx["kg_db_name"], ctx["workspace_id"], ctx["user"])
+            # per-page visibility gate + seed (reuses get_page → _can_see); None/absent → 4404
+            blocks, locked, ok = await run_in_threadpool(_pages_collab.load_seed, page_id)
+            if not ok:
+                await ws.close(code=4404)
+                return
+            room = await _pc_mgr.ensure(ctx["workspace_id"], page_id, ctx["db_name"], blocks, locked=locked)
+            conn = _pages_collab.Conn(ws, ctx["user"], read_only=bool(room.locked))
+            await ws.accept()
+            room.conns.add(conn)
+            room.last_activity = time.monotonic()
+            # initial sync + presence
+            await conn.enqueue({"t": "ready", "conn": conn.id,
+                                "you": {"id": conn.user_id,
+                                        "color": _pages_collab._color_for(conn.user_id or conn.id)},
+                                "locked": conn.read_only})
+            await conn.enqueue({"t": "sync_step1", "sv": room.state_vector_b64()})
+            await conn.enqueue(room.presence_payload())
+            await _pc_mgr.broadcast(room, room.presence_payload(), exclude=conn)
+
+            async def _writer():
+                try:
+                    while conn.alive:
+                        payload = await conn.queue.get()
+                        await ws.send_json(payload)
+                except Exception:                             # pragma: no cover
+                    conn.alive = False
+
+            writer = asyncio.create_task(_writer())
+            try:
+                while True:
+                    msg = await ws.receive_json()
+                    await _pages_ws_frame(room, conn, msg)
+            except WebSocketDisconnect:
+                pass
+            except Exception as _e:                           # pragma: no cover
+                print("[pages.ws] loop error:", _e)
+            finally:
+                conn.alive = False
+                writer.cancel()
+                try:
+                    await _pc_mgr.leave(room, conn)
+                except Exception as _e:                       # pragma: no cover
+                    print("[pages.ws] leave error:", _e)
+
+        print("pages collab WebSocket registered (PAGES_COLLAB=1)")
+
+
 class PageCommentReq(BaseModel):
     text: str = ""
     block_id: str = ""

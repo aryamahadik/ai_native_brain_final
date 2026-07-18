@@ -24,6 +24,13 @@ PyJWT==2.12.1                     # LiveKit access-token signing (meetings)
 itsdangerous==2.2.0               # signed tokens
 python-dotenv==1.0.1
 
+# ── live multiplayer collaboration (Pages block editor — flag-gated PAGES_COLLAB, default OFF) ──
+# Server-authoritative Yjs-compatible CRDT (Rust/yrs-backed) for /api/pages/ws. Wire-compatible with
+# the frontend `yjs` package (verified round-trip). NOTE: a prebuilt wheel exists for common platforms;
+# a source build needs a Rust toolchain. Only imported when PAGES_COLLAB is enabled (server.py gates it),
+# so a missing wheel does NOT affect the flag-off / default deployment.
+pycrdt>=0.9
+
 # ── Google (OAuth sign-in + Calendar/Meet for demo bookings) ──
 google-auth==2.48.0
 google-api-python-client==2.193.0
