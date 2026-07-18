@@ -33,6 +33,7 @@
 import { createAvatar } from '@dicebear/core';
 import {
   personas, notionists, adventurer, lorelei, micah, openPeeps, avataaars, bigEars, dylan,
+  funEmoji, bigSmile,
 } from '@dicebear/collection';
 
 export const CREDITS = [
@@ -55,18 +56,18 @@ function hashStr(s) {
   return h >>> 0;
 }
 
-// Interleave the 9 premium illustration styles so neighbours in the picker look
-// distinct. (No robots / emoji / kiddie styles — professional & premium only.)
+// Emoji-FORWARD premium set: lead with colorful emoji faces (the free, high-quality Apple-Genmoji-like
+// look — funEmoji + bigSmile) then a range of premium illustrated people so the picker stays varied.
 const STYLES = [
+  { key: 'funEmoji',   style: funEmoji },     // colorful emoji faces — the Genmoji-like look
+  { key: 'bigSmile',   style: bigSmile },     // friendly modern faces
   { key: 'personas',   style: personas },
   { key: 'notionists', style: notionists },
   { key: 'adventurer', style: adventurer },
   { key: 'micah',      style: micah },
-  { key: 'openPeeps',  style: openPeeps },
-  { key: 'lorelei',    style: lorelei },
   { key: 'avataaars',  style: avataaars },
+  { key: 'lorelei',    style: lorelei },
   { key: 'bigEars',    style: bigEars },
-  { key: 'dylan',      style: dylan },
 ];
 
 // Full, evenly-spaced human skin-tone range (hex without '#'), light → deep.
