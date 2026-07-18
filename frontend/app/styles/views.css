@@ -2314,8 +2314,9 @@
 .dx-nav-grp{ margin-left:9px; border-left:1px solid var(--hairline); display:flex; flex-direction:column; }
 .dx-nav-cat{ font-family:var(--sans); font-size:var(--dx-t-label); letter-spacing:var(--dx-ls-label);
   text-transform:uppercase; color:var(--text-3); display:flex; align-items:center; gap:7px;
-  /* pull the heading left so its ICON centers on the group's vertical line (was shifted right) */
-  margin-left:-6px; padding:16px 8px 6px 0; }
+  /* left padding = 3px so the 12px icon's CENTER (3+6=9) sits on the group's vertical line
+     (.dx-nav-grp border-left is at margin-left:9px). No negative margin (that overshot left). */
+  padding:16px 8px 6px 3px; }
 .dx-nav-item{
   margin-left:-1px;
   border-left:1px solid transparent;

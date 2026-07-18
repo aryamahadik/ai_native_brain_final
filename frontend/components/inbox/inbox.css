@@ -12,8 +12,10 @@
 .nxl-head{ flex:none; display:flex; flex-direction:column; gap:9px; padding:14px 14px 11px; border-bottom:1px solid var(--hairline); background:var(--bg); }
 .nxl-titlerow{ display:flex; align-items:center; gap:8px; min-width:0; }
 .nxl-title{ font-size:16px; font-weight:600; letter-spacing:-.02em; color:var(--text-strong); margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.nxl-count{ font-family:var(--sans); font-size:12px; font-weight:600; color:var(--accent); flex:none; font-variant-numeric:tabular-nums; }
-.nxl-count--zero{ display:inline-flex; align-items:center; gap:4px; color:var(--success); }
+/* identical box for BOTH states (new / archived / caught-up) so height + font never shift when you
+   switch Inbox↔Archived — only the colour changes. */
+.nxl-count{ display:inline-flex; align-items:center; gap:4px; height:20px; line-height:1; font-family:var(--sans); font-size:12px; font-weight:600; color:var(--accent); flex:none; font-variant-numeric:tabular-nums; }
+.nxl-count--zero{ color:var(--success); }
 
 .nxl-search{ display:flex; align-items:center; gap:8px; height:30px; padding:0 9px; border:1px solid var(--border); border-radius:var(--r); background:var(--field); color:var(--text-3); transition:border-color var(--d1), box-shadow var(--d1); }
 .nxl-search:focus-within{ border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-weak); color:var(--text-2); }

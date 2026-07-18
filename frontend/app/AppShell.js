@@ -86,7 +86,7 @@ export default function AppShell() {
   // ── Theme ──
   const [theme, setTheme] = useState('dark');
   useEffect(() => {
-    try { setTheme(localStorage.getItem('theme') || 'dark'); } catch { /* ignore */ }
+    try { setTheme(localStorage.getItem('theme') || 'light'); } catch { /* ignore */ }
   }, []);
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);

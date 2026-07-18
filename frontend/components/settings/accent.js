@@ -11,12 +11,12 @@
 // is auto-picked (near-white text vs near-black text) for contrast on solid accent fills.
 
 export const ACCENT_COLORS = [
-  { name: 'Orange', hex: '#ff6300', def: true },
+  { name: 'Orange', hex: '#ff6300' },
   { name: 'Amber', hex: '#f59e0b' }, { name: 'Gold', hex: '#d4a017' },
   { name: 'Yellow', hex: '#eab308' }, { name: 'Lime', hex: '#84cc16' },
   { name: 'Green', hex: '#22a55a' }, { name: 'Emerald', hex: '#10b981' },
   { name: 'Teal', hex: '#14b8a6' }, { name: 'Cyan', hex: '#06b6d4' },
-  { name: 'Sky', hex: '#0ea5e9' }, { name: 'Blue', hex: '#2f74e0' },
+  { name: 'Sky', hex: '#0ea5e9' }, { name: 'Blue', hex: '#2f74e0', def: true },
   { name: 'Indigo', hex: '#4f46e5' }, { name: 'Violet', hex: '#7c3aed' },
   { name: 'Purple', hex: '#9333ea' }, { name: 'Magenta', hex: '#c026d3' },
   { name: 'Pink', hex: '#ec4899' }, { name: 'Rose', hex: '#f43f5e' },
@@ -31,7 +31,7 @@ export const ACCENT_COLORS = [
   { name: 'Charcoal', hex: '#3c3a37' },
 ];
 
-export const DEFAULT_ACCENT = ACCENT_COLORS.find((c) => c.def)?.hex || '#ff6300';
+export const DEFAULT_ACCENT = ACCENT_COLORS.find((c) => c.def)?.hex || '#2f74e0';
 const STORAGE_KEY = 'atmos_accent';
 
 function hexToRgb(hex) {

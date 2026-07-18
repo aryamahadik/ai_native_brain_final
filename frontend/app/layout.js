@@ -11,7 +11,7 @@ export const metadata = {
   description: 'Vernais — investigate your workspace data',
 };
 
-const themeInit = `(function(){try{var t=localStorage.getItem('theme')||'dark';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`;
+const themeInit = `(function(){try{var t=localStorage.getItem('theme')||'light';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','light');}})();`;
 
 // Re-apply the persisted accent colour BEFORE paint (same pattern as themeInit) so a custom
 // accent survives a page reload with NO flash — the accent vars are set by JS on <html>, so

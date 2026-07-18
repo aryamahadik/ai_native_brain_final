@@ -634,10 +634,7 @@ function ReadingPane({
               {archivedView ? (
                 <IconButton variant="ghost" size="sm" title="Restore to inbox" onClick={onUnarchive}><Icon name="refresh" size={14} /></IconButton>
               ) : (
-                <>
-                  <IconButton variant="ghost" size="sm" title="Mark unread" onClick={onMarkUnread}><Icon name="dot" size={14} /></IconButton>
-                  <IconButton variant="ghost" size="sm" title="Archive" onClick={onArchive}><Icon name="archive" size={14} /></IconButton>
-                </>
+                <IconButton variant="ghost" size="sm" title="Archive" onClick={onArchive}><Icon name="archive" size={14} /></IconButton>
               )}
               <IconButton variant="ghost" size="sm" title="Delete" className="nxr__tool-danger" onClick={onDelete}><Icon name="trash" size={14} /></IconButton>
             </div>
