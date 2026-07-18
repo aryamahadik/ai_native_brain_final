@@ -1,0 +1,17 @@
+# LiveKit server config (self-hosted). Mounted into the livekit container by docker-compose.
+# Generate a real key/secret with:  docker run --rm livekit/livekit-server generate-keys
+# then put the SAME key:secret here AND in ../.env as LIVEKIT_API_KEY / LIVEKIT_API_SECRET.
+
+port: 7880                      # signaling WebSocket (Caddy proxies wss://livekit.vernais.com → here)
+rtc:
+  tcp_port: 7881                # ICE/TCP fallback for clients that can't do UDP
+  port_range_start: 50000       # WebRTC media (UDP) — open 50000-60000/udp on the firewall
+  port_range_end: 60000
+  use_external_ip: true         # CRITICAL on a VPS: advertise the public IP for WebRTC
+
+keys:
+  # APIkey: secret  — REPLACE both with the generate-keys output; must match ../.env
+  APIvernais: CHANGE_ME_LIVEKIT_SECRET
+
+logging:
+  level: info

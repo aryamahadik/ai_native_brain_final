@@ -28,5 +28,17 @@ services:
     volumes:
       - ./searxng:/etc/searxng     # drop a settings.yml here to enable JSON format + engines
 
+  # Self-hosted LiveKit SFU (video meetings). network_mode:host is REQUIRED — the WebRTC media
+  # UDP range (50000-60000) + the SFU need the host network directly (a bridged port-map won't work
+  # for RTC). Caddy terminates TLS for the SIGNALING WebSocket (wss://livekit.vernais.com → :7880);
+  # the media (UDP) goes straight to the server's public IP, so open those ports on the firewall.
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    network_mode: host
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+
 volumes:
   arcadedb_data:

@@ -60,3 +60,9 @@ atmosphor.com, www.atmosphor.com {
 		file_server
 	}
 }
+
+# Self-hosted LiveKit — terminates TLS for the SIGNALING WebSocket (the media/UDP goes straight to
+# the public IP, not through Caddy). Needs an A record livekit.vernais.com -> your server IP.
+livekit.vernais.com {
+	reverse_proxy 127.0.0.1:7880
+}
