@@ -21,6 +21,7 @@ import { ACCENT_COLORS, DEFAULT_ACCENT, applyAccent, getStoredAccent } from '@/c
 import {
   Button, IconButton, Chip, SegmentedControl, Switch, Select, Modal,
   Field, EmptyState, Skeleton, Spinner, Icon,
+  SubnavShell, SubnavGroup, SubItem,
 } from '@/components/atmos-ui';
 
 // Render the generated art inside an existing avatar box: drop the color fallback + clip to its radius.
@@ -156,34 +157,22 @@ export default function SettingsPage({
   return (
     <div className="view__pad set">
       <div className="psettings">
-        <nav className="pset-nav">
-          {visibleNav.map((g) => (
-            <div key={g.group}>
-              <div className="pset-nav__group">{g.group}</div>
-              {g.items.map((it) => {
-                const active = cat === it.id;
-                return (
-                  <button
-                    key={it.id}
-                    type="button"
-                    className={`pset-item ${active ? 'pset-item--active' : ''}`}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setCat(it.id)}
-                  >
-                    <Icon name={it.icon} size={15} />
-                    <span className="pset-item__t">{it.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-          <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
-            <button type="button" className="pset-item pset-item--danger" onClick={onLogout}>
-              <Icon name="share" size={15} />
-              <span className="pset-item__t">Sign out</span>
-            </button>
-          </div>
-        </nav>
+        <SubnavShell title="Settings">
+          {visibleNav.flatMap((g) => [
+            <SubnavGroup key={g.group}>{g.group}</SubnavGroup>,
+            ...g.items.map((it) => (
+              <SubItem
+                key={it.id}
+                label={it.label}
+                icon={it.icon}
+                active={cat === it.id}
+                aria-current={cat === it.id ? 'page' : undefined}
+                onClick={() => setCat(it.id)}
+              />
+            )),
+          ])}
+          <SubItem label="Sign out" icon="share" className="subitem--danger" onClick={onLogout} />
+        </SubnavShell>
 
         <main className="set-main">
           <div className="phead">
