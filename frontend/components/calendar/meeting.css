@@ -159,7 +159,12 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-ctlactions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .mtg-overlay .mtg-control {
   display: inline-flex; flex-direction: column; align-items: center; gap: 3px;
-  min-width: 62px; padding: 5px 8px; border: 0; border-radius: 10px; line-height: 1.2;
+  /* HEIGHT MUST BE AUTO. calendar.css pins `.mtg-control{height:38px}` for its old ROW layout (icon beside
+     label). This redesign stacks the icon OVER the label, which needs ~44px — at a fixed 38px the label
+     overflows its own button box and is clipped by the bar. This single declaration is the whole "labels
+     cut off at the bottom" bug. */
+  min-width: 62px; height: auto; min-height: 44px;
+  padding: 5px 8px; border: 0; border-radius: 10px; line-height: 1.2;
   /* --text is the one foreground token PROVEN theme-aware on this portaled surface (headless-measured);
      the ink and text-2 bridge tokens did NOT flip here, so muted tones come from opacity, not a token. */
   background: none; opacity: .72; cursor: pointer; font: inherit;
