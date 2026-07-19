@@ -476,7 +476,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                 </button>
                 <button type="button" className="mtg-winbtn" onClick={win.toggleFullscreen}
                         title={win.isFull ? 'Exit full screen' : 'Full screen'} aria-label={win.isFull ? 'Exit full screen' : 'Enter full screen'}>
-                  <span className={`mtg-gl ${win.isFull ? 'mtg-gl--fsx' : 'mtg-gl--fs'}`} />
+                  <Icon name={win.isFull ? 'shrink' : 'expand'} size={14} />
                 </button>
               </>
             )}

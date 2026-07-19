@@ -8,6 +8,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { Icon } from '@/components/atmos-ui';
 import MeetingRoom from './MeetingRoom';
 import MeetingPreJoin from './MeetingPreJoin';
 import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
@@ -80,8 +81,9 @@ export default function MeetingHost() {
                       title={win.mode === 'max' ? 'Restore' : 'Maximize'} aria-label="Toggle maximize">
                 <span className={`mtg-gl ${win.mode === 'max' ? 'mtg-gl--restore' : 'mtg-gl--max'}`} />
               </button>
-              <button type="button" className="mtg-winbtn mtg-winbtn--x" onClick={() => setPre(null)} aria-label="Cancel">
-                <span className="mtg-gl mtg-gl--fsx" />
+              <button type="button" className="mtg-winbtn mtg-winbtn--x" onClick={() => setPre(null)}
+                      title="Cancel" aria-label="Cancel joining the meeting">
+                <Icon name="x" size={14} />
               </button>
             </div>
           </header>

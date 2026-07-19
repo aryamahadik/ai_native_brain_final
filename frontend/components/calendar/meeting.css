@@ -122,13 +122,8 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-gl--max::after { content: ''; position: absolute; inset: 1px; border: 1.5px solid currentColor; border-radius: 2px; }
 .mtg-gl--restore::before { content: ''; position: absolute; left: 3px; top: 0; right: 0; height: 8px; border: 1.5px solid currentColor; border-radius: 2px; opacity: .55; }
 .mtg-gl--restore::after  { content: ''; position: absolute; left: 0; bottom: 0; width: 9px; height: 8px; border: 1.5px solid currentColor; border-radius: 2px; background: var(--pearl); }
-/* fullscreen: four corner brackets */
-.mtg-gl--fs::before, .mtg-gl--fs::after,
-.mtg-gl--fsx::before, .mtg-gl--fsx::after { content: ''; position: absolute; width: 5px; height: 5px; border: 1.5px solid currentColor; }
-.mtg-gl--fs::before { top: 0; left: 0; border-right: 0; border-bottom: 0; }
-.mtg-gl--fs::after  { bottom: 0; right: 0; border-left: 0; border-top: 0; }
-.mtg-gl--fsx::before { top: 0; left: 0; border-left: 0; border-top: 0; }
-.mtg-gl--fsx::after  { bottom: 0; right: 0; border-right: 0; border-bottom: 0; }
+/* Fullscreen enter/exit are real icons (atmos-ui `expand` / `shrink`), NOT CSS corner brackets: two 5px
+   inward brackets inside a 12px glyph meet in the middle and render as a crosshair "+". */
 
 /* ── body / stage ─────────────────────────────────────────────────────────── */
 .mtg-overlay .mtg-body { display: flex; flex: 1; min-height: 0; }
