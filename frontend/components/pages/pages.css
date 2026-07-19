@@ -168,6 +168,14 @@
 .pg-collab-more { margin-left: 5px; font-size: var(--t-xs); color: var(--text-3); }
 .pg-collab-cursor { position: absolute; left: -12px; top: 1px; bottom: 1px; width: 2px; border-radius: 2px; z-index: 4; opacity: .9; }
 
+/* ── precise remote CARETS (Google-Docs style): a thin overlay layer inside the position:relative blocks
+   container; each caret = a colored line + a name label, moved via transform (never injected into the
+   editable DOM, so it can never interfere with typing/selection). ── */
+.pg-remote-cursor-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 6; }
+.pg-remote-caret { position: absolute; top: 0; left: 0; pointer-events: none; will-change: transform; transition: transform .08s linear; }
+.pg-remote-caret__line { width: 2px; height: 100%; background: var(--c); border-radius: 1px; }
+.pg-remote-caret__label { position: absolute; top: -1.4em; left: -1px; white-space: nowrap; font-size: 11px; font-weight: 600; line-height: 1; padding: 1px 5px; border-radius: 4px 4px 4px 0; color: #fff; background: var(--c); pointer-events: none; }
+
 /* ── the "add an initiative" rail-picker popover (wraps .menu.menu--search) ── */
 .piv-railpick { width: 284px; max-height: 344px; }
 .piv-railpick .menu__list { max-height: 280px; }

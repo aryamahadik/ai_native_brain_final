@@ -1,17 +1,23 @@
 // pagesCollab — live multiplayer provider for the Pages block editor (flag-gated NEXT_PUBLIC_PAGES_COLLAB).
 //
 // Binds the editor's block ARRAY to a Yjs `Y.Array<Y.Map>` synced through the server-authoritative
-// /api/pages/ws room. Wire-compatible with the backend pycrdt Doc (verified round-trip). Phase 1:
-// each block is a Y.Map whose keys are the block's fields; `text` is a plain-string field → concurrent
-// edits to DIFFERENT blocks merge perfectly, concurrent edits to the SAME block are whole-text LWW.
+// /api/pages/ws room. Wire-compatible with the backend pycrdt Doc (verified round-trip). Each block is a
+// Y.Map whose keys are the block's fields; `text` is now a nested **Y.Text** (not a plain string) → concurrent
+// edits to the SAME block merge CHARACTER-BY-CHARACTER (a plain string was whole-text last-writer-wins), and
+// edits to DIFFERENT blocks still merge perfectly.
+//
+// It also drives Google-Docs-style REMOTE CURSORS via a Yjs Awareness channel (relative caret positions in
+// each block's Y.Text, robust to concurrent edits) transported over a `t:"awareness"` WS frame the server
+// relays verbatim to peers.
 //
 // This module is loaded ONLY via a dynamic import() from PageEditor, and only when the flag is on — so
 // when the flag is off, `yjs` is never imported/executed and the editor is byte-identical to today.
 //
-// Public API: bindPageCollab(pid, { onBlocks, onPresence, onStatus }) → { applyLocalBlocks, setCursor,
-//   destroy, connected }.
+// Public API: bindPageCollab(pid, { onBlocks, onPresence, onStatus, onAwareness, user }) →
+//   { applyLocalBlocks, setCursor, getText, destroy, connected }.
 
 import * as Y from 'yjs';
+import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 const ROOT = 'blocks';                 // MUST match the backend Y root name (pages/collab.py _ROOT)
@@ -53,9 +59,42 @@ function valEq(a, b) {
 // state, NOT the passed `prev`, so it is IDEMPOTENT — re-running with the same `next` is a no-op (React
 // StrictMode double-invokes updaters; a prev→next diff would double-apply and duplicate). All ops run in
 // ONE Y transaction tagged LOCAL so the observer knows not to echo it back into React.
+// ── the Y.Text minimal-delta (what makes same-block edits merge char-by-char) ──
+// Diff old→new by COMMON PREFIX + COMMON SUFFIX, then delete just the changed middle and insert the new
+// middle. For ordinary typing this is a 1-char delta at the exact caret, so two clients' concurrent inserts
+// interleave instead of one clobbering the whole string. (A whole-string replace would be last-writer-wins.)
+function diffStrings(oldStr, newStr) {
+  const o = oldStr == null ? '' : String(oldStr);
+  const s = newStr == null ? '' : String(newStr);
+  const oLen = o.length, sLen = s.length;
+  let prefix = 0; const maxPre = Math.min(oLen, sLen);
+  while (prefix < maxPre && o.charCodeAt(prefix) === s.charCodeAt(prefix)) prefix += 1;
+  let suffix = 0; const maxSuf = Math.min(oLen - prefix, sLen - prefix);
+  while (suffix < maxSuf && o.charCodeAt(oLen - 1 - suffix) === s.charCodeAt(sLen - 1 - suffix)) suffix += 1;
+  return { prefix, delCount: oLen - prefix - suffix, insStr: s.slice(prefix, sLen - suffix) };
+}
+// Reconcile a block map's `text` field to `nextStr`. Applies a MINIMAL delta to the existing Y.Text (merge-
+// safe). Also handles the field appearing (a non-text block turned into a text block → make a fresh Y.Text)
+// and disappearing (text block turned into e.g. a divider → drop the field).
+function setYText(ymap, nextStr) {
+  const existing = ymap.get('text');
+  const isY = existing instanceof Y.Text;
+  if (nextStr === undefined) { if (ymap.has('text')) ymap.delete('text'); return; }
+  const next = nextStr == null ? '' : String(nextStr);
+  if (!isY) { const t = new Y.Text(); if (next) t.insert(0, next); ymap.set('text', t); return; }
+  const cur = existing.toString();
+  if (cur === next) return;
+  const { prefix, delCount, insStr } = diffStrings(cur, next);
+  if (delCount > 0) existing.delete(prefix, delCount);
+  if (insStr) existing.insert(prefix, insStr);
+}
 function newMap(block) {
   const m = new Y.Map();
-  Object.entries(block).forEach(([k, v]) => { if (v !== undefined) m.set(k, cloneVal(v)); });
+  Object.entries(block).forEach(([k, v]) => {
+    if (v === undefined) return;
+    if (k === 'text') { const t = new Y.Text(); if (v) t.insert(0, String(v)); m.set('text', t); }  // Y.Text, not a string
+    else m.set(k, cloneVal(v));
+  });
   return m;
 }
 function updateMapFields(ymap, block) {
@@ -65,6 +104,7 @@ function updateMapFields(ymap, block) {
   keys.forEach((k) => {
     if (k === 'id') return;              // id is the identity — never mutated on a matched map
     const nv = block[k];
+    if (k === 'text') { setYText(ymap, nv); return; }   // minimal Y.Text delta (never a whole-string clobber)
     if (nv === undefined) {
       if (ymap.has(k)) ymap.delete(k);
     } else if (!valEq(ymap.get(k), nv)) {
@@ -101,9 +141,10 @@ function reconcile(doc, yblocks, next) {
   }, LOCAL);
 }
 
-export function bindPageCollab(pid, { onBlocks, onPresence, onStatus } = {}) {
+export function bindPageCollab(pid, { onBlocks, onPresence, onStatus, onAwareness, user } = {}) {
   const doc = new Y.Doc();
   const yblocks = doc.getArray(ROOT);
+  const awareness = new Awareness(doc);        // Google-Docs-style remote cursors (relative caret positions)
   let ws = null;
   let closedByUser = false;
   let retries = 0;
@@ -115,6 +156,43 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus } = {}) {
   let lastCursorSent = 0;
   let myBlock = null;
   let selfConn = null;       // this connection's server-assigned id (from the `ready` frame) — for self-exclusion
+  // our OWN awareness user field (name + color) so PEERS can render our labelled caret. The color comes from
+  // the server (`ready.you.color` == the same _color_for used for the presence avatars, so a peer's cursor
+  // color matches their avatar); the name comes from the server's trusted presence self-entry. An explicit
+  // `user` override wins if the caller passed one.
+  const myUser = { name: (user && user.name) || '', color: (user && user.color) || '' };
+  const pushUser = () => {
+    try { awareness.setLocalStateField('user', { name: myUser.name || '', color: myUser.color || 'var(--accent)' }); }
+    catch { /* ignore */ }
+  };
+  pushUser();
+
+  // find a block's live Y.Text by its app id (the cursor layer needs it to build/resolve caret positions)
+  const getText = (blockId) => {
+    if (!blockId) return null;
+    for (let i = 0; i < yblocks.length; i++) {
+      const m = yblocks.get(i);
+      if (m && m.get('id') === blockId) { const t = m.get('text'); return t instanceof Y.Text ? t : null; }
+    }
+    return null;
+  };
+
+  // The LOCAL caret as a STABLE relative position on a block's Y.Text: capture it (caretRel) while the
+  // user types, and after a concurrent REMOTE merge into the same block, resolve it (caretIndex) back to
+  // the correct new offset so the caret stays glued to its character (no drift, no data loss).
+  const caretRel = (blockId, index) => {
+    const yt = getText(blockId);
+    if (!yt) return null;
+    try { return Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(yt, Math.min(index, yt.length))); }
+    catch { return null; }
+  };
+  const caretIndex = (blockId, relJson) => {
+    if (!relJson) return null;
+    try {
+      const abs = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(relJson), doc);
+      return abs ? abs.index : null;
+    } catch { return null; }
+  };
 
   const raw = (frame) => {
     try {
@@ -131,12 +209,59 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus } = {}) {
   doc.on('update', onDocUpdate);
 
   // ── remote changes drive React: fire onBlocks ONLY for REMOTE-origin transactions ──
+  // (yblocks.toJSON() serializes each block's Y.Text back to a plain string, so React state is unchanged.)
   const onYChange = (_events, txn) => {
     if (txn && txn.origin === REMOTE) {
       try { onBlocks && onBlocks(yblocks.toJSON()); } catch { /* swallow */ }
     }
   };
   yblocks.observeDeep(onYChange);
+
+  // ── awareness (remote cursors) ──
+  // BROADCAST: on a LOCAL awareness change, encode the changed clients + send. Skip origin 'remote' so an
+  // applied peer update is never echoed back (the server relays it to everyone else already).
+  const onAwarenessUpdate = ({ added, updated, removed }, origin) => {
+    if (origin === 'remote') return;
+    const changed = added.concat(updated, removed);
+    if (!changed.length) return;
+    try { raw({ t: 'awareness', a: b64encode(encodeAwarenessUpdate(awareness, changed)) }); } catch { /* ignore */ }
+  };
+  awareness.on('update', onAwarenessUpdate);
+  // RENDER: on a change TOUCHING A PEER, hand the caller the OTHER clients' {clientID, user, cursor:{blockId,
+  // pos}} where pos is resolved from the stored relative position to an ABSOLUTE char index (null = block-
+  // level). Purely-LOCAL caret moves are skipped (no needless React re-render) — the overlay already
+  // re-measures existing peer carets when local blocks change (its layoutTick), and a peer's own index
+  // refreshes when that peer next moves.
+  const emitAwareness = (change) => {
+    if (!onAwareness) return;
+    if (change) {
+      const ids = (change.added || []).concat(change.updated || [], change.removed || []);
+      if (ids.length && !ids.some((id) => id !== doc.clientID)) return;   // self-only change → skip
+    }
+    const out = [];
+    try {
+      awareness.getStates().forEach((state, clientID) => {
+        if (clientID === doc.clientID) return;             // skip self
+        const u = (state && state.user) || {};
+        const cur = state && state.cursor;
+        let resolved = null;
+        if (cur && cur.blockId) {
+          let absIndex = null;
+          if (cur.pos) {
+            try {
+              const rel = Y.createRelativePositionFromJSON(cur.pos);
+              const abs = Y.createAbsolutePositionFromRelativePosition(rel, doc);
+              if (abs) absIndex = abs.index;               // null (unresolvable) → fall back to block-level
+            } catch { /* ignore */ }
+          }
+          resolved = { blockId: cur.blockId, pos: absIndex };
+        }
+        out.push({ clientID, user: { name: u.name || '', color: u.color || 'var(--accent)' }, cursor: resolved });
+      });
+    } catch { /* ignore */ }
+    try { onAwareness(out); } catch { /* ignore */ }
+  };
+  awareness.on('change', emitAwareness);
 
   const markSynced = () => {
     if (synced) return;
@@ -147,7 +272,16 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus } = {}) {
   const handle = (msg) => {
     if (!msg || !msg.t) return;
     if (msg.t === 'pong') { if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; } return; }
-    if (msg.t === 'ready') { selfConn = msg.conn || null; return; }
+    if (msg.t === 'ready') {
+      selfConn = msg.conn || null;
+      // adopt the server-assigned color for our own cursor (unless the caller passed an explicit one)
+      if (msg.you && msg.you.color && !myUser.color) { myUser.color = msg.you.color; pushUser(); }
+      return;
+    }
+    if (msg.t === 'awareness') {
+      try { applyAwarenessUpdate(awareness, b64decode(msg.a), 'remote'); } catch { /* ignore */ }
+      return;
+    }
     if (msg.t === 'sync_step1') {
       // the server's state vector → reply with everything the server is MISSING (our offline edits, if
       // any) + our own state vector (so the server sends back what WE are missing — the seed / backfill).
@@ -164,7 +298,19 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus } = {}) {
       return;
     }
     if (msg.t === 'presence') {
-      try { onPresence && onPresence(Array.isArray(msg.users) ? msg.users : [], selfConn); } catch { /* swallow */ }
+      const users = Array.isArray(msg.users) ? msg.users : [];
+      // learn our OWN trusted name/color from the server's self entry so peers can label our caret
+      if (selfConn) {
+        const me = users.find((u) => u && u.conn === selfConn);
+        if (me) {
+          let changed = false;
+          const nm = (me.user && me.user.name) || '';
+          if (nm && myUser.name !== nm) { myUser.name = nm; changed = true; }
+          if (me.color && !myUser.color) { myUser.color = me.color; changed = true; }
+          if (changed) pushUser();
+        }
+      }
+      try { onPresence && onPresence(users, selfConn); } catch { /* swallow */ }
     }
   };
 
@@ -200,6 +346,9 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus } = {}) {
       startHeartbeat();
       // re-announce our cursor after a reconnect; the server replies with sync_step1 to drive the sync
       if (myBlock !== undefined) raw({ t: 'cursor', block: myBlock });
+      // re-broadcast our FULL local awareness (user + caret) so peers — including any that joined while we
+      // were briefly disconnected — rebuild our labelled cursor (the server keeps no awareness doc).
+      try { raw({ t: 'awareness', a: b64encode(encodeAwarenessUpdate(awareness, [doc.clientID])) }); } catch { /* ignore */ }
     };
     sock.onmessage = (ev) => { let m = null; try { m = JSON.parse(ev.data); } catch { return; } handle(m); };
     sock.onclose = () => {
@@ -226,8 +375,8 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus } = {}) {
     lastCursorSent = Date.now();
     raw({ t: 'cursor', block: blk });
   };
-  const setCursor = (blockId) => {
-    const blk = blockId || null;
+  // the throttled SERVER block-level presence (drives the avatar stack + the "someone is here" block bar)
+  const setServerCursor = (blk) => {
     if (blk === myBlock && pendingCursor === undefined) return;   // no change
     const now = Date.now();
     if (now - lastCursorSent >= CURSOR_INTERVAL && !cursorTimer) {
@@ -237,23 +386,50 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus } = {}) {
     pendingCursor = blk;                                          // throttle: trailing flush
     if (!cursorTimer) cursorTimer = setTimeout(flushCursor, CURSOR_INTERVAL);
   };
+  // setCursor(blockId, index): set the EXACT caret via awareness (a relative position in the block's Y.Text,
+  // so it stays anchored as other people type) AND keep the coarse server presence for avatars/highlight.
+  const setCursor = (blockId, index) => {
+    const blk = blockId || null;
+    try {
+      if (blk && typeof index === 'number' && index >= 0) {
+        const ytext = getText(blk);
+        if (ytext) {
+          const rel = Y.createRelativePositionFromTypeIndex(ytext, Math.min(index, ytext.length));
+          awareness.setLocalStateField('cursor', { blockId: blk, pos: Y.relativePositionToJSON(rel) });
+        } else {
+          awareness.setLocalStateField('cursor', { blockId: blk, pos: null });   // no Y.Text (non-text block)
+        }
+      } else if (blk) {
+        awareness.setLocalStateField('cursor', { blockId: blk, pos: null });
+      } else {
+        awareness.setLocalStateField('cursor', null);                            // caret left the editor
+      }
+    } catch { /* ignore */ }
+    setServerCursor(blk);
+  };
 
   const destroy = () => {
     closedByUser = true;
     stopHeartbeat();
     if (cursorTimer) { clearTimeout(cursorTimer); cursorTimer = null; }
+    // tell peers our caret is gone (this fires onAwarenessUpdate with origin 'local' → broadcasts the removal
+    // while the socket is still open, so peers drop our cursor immediately instead of waiting for a timeout)
+    try { removeAwarenessStates(awareness, [doc.clientID], 'local'); } catch { /* ignore */ }
+    try { awareness.off('update', onAwarenessUpdate); } catch { /* ignore */ }
+    try { awareness.off('change', emitAwareness); } catch { /* ignore */ }
     try { doc.off('update', onDocUpdate); } catch { /* ignore */ }
     try { yblocks.unobserveDeep(onYChange); } catch { /* ignore */ }
     try { ws && ws.close(); } catch { /* ignore */ }
+    try { awareness.destroy(); } catch { /* ignore */ }
     try { doc.destroy(); } catch { /* ignore */ }
     ws = null;
   };
 
-  return { applyLocalBlocks, setCursor, destroy, connected: () => synced };
+  return { applyLocalBlocks, setCursor, getText, caretRel, caretIndex, destroy, connected: () => synced };
 }
 
 export default bindPageCollab;
 
 // test-only hook (the pure CRDT diff internals) — imported by the collab convergence tests; unused by
 // the app, so it tree-shakes out of the production bundle.
-export const __internal = { reconcile, newMap, updateMapFields, indexOfId, b64encode, b64decode };
+export const __internal = { reconcile, newMap, updateMapFields, indexOfId, b64encode, b64decode, diffStrings, setYText };

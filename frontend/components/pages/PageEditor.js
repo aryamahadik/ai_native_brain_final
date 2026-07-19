@@ -8,7 +8,7 @@
   reorder, callout / toggle / image / bookmark / table blocks, cover + icon. Debounced, OCC-guarded autosave.
 */
 
-import { useState, useEffect, useRef, useCallback, useLayoutEffect, memo } from 'react';
+import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo, memo, createContext, useContext } from 'react';
 import Floating from './Floating';
 import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, pageAi, listComments, tagPageToInitiatives } from '@/lib/pagesApi';
 import { listInitiatives } from '@/lib/initiativesApi';
@@ -127,6 +127,94 @@ function caretRect(el) {
   return { top: er.top, bottom: er.bottom, left: er.left, x: er.left };
 }
 
+// ── remote-cursor geometry (Google-Docs-style overlay) ──
+// The block's DOM text is 1:1 with its raw Y.Text string — mention chips render their literal "@Name" text,
+// inline marks (**bold** / `code`) render literally in the editable — so a Y.Text char index maps EXACTLY to
+// a visible-text-node char offset. This mirrors setCaret's TreeWalker so forward (caret→index) and reverse
+// (index→DOM) agree.
+function domPointAtOffset(el, index) {
+  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null); let acc = 0; let tn; let lastTn = null;
+  while ((tn = tw.nextNode())) {
+    const len = tn.nodeValue.length;
+    if (acc + len >= index) return { node: tn, offset: Math.max(0, Math.min(len, index - acc)) };
+    acc += len; lastTn = tn;
+  }
+  if (lastTn) return { node: lastTn, offset: lastTn.nodeValue.length };
+  return { node: el, offset: 0 };                 // empty block → measure the block box
+}
+// On-screen rect of a caret at char `index` inside a block element. Probes an adjacent char when a collapsed
+// range yields a zero rect (common at node boundaries), and falls back to the block's own box for an empty
+// block or a non-text position.
+function caretRectAt(el, index) {
+  try {
+    const idx = index == null ? (el.textContent || '').length : index;
+    const { node, offset } = domPointAtOffset(el, idx);
+    if (!node || node.nodeType !== Node.TEXT_NODE) {
+      const br = el.getBoundingClientRect();
+      return { left: br.left, top: br.top + 2, height: Math.max(14, Math.min((br.height || 20) - 4, 22)) };
+    }
+    const range = document.createRange();
+    range.setStart(node, offset); range.setEnd(node, offset);
+    let rect = range.getBoundingClientRect();
+    if (!rect || (!rect.height && !rect.top && !rect.left)) {   // collapsed-zero-rect → probe a neighbour char
+      const len = node.nodeValue.length;
+      if (offset < len) { range.setEnd(node, offset + 1); const r2 = range.getBoundingClientRect(); if (r2 && r2.height) rect = { left: r2.left, top: r2.top, height: r2.height }; }
+      else if (offset > 0) { range.setStart(node, offset - 1); const r3 = range.getBoundingClientRect(); if (r3 && r3.height) rect = { left: r3.right, top: r3.top, height: r3.height }; }
+    }
+    if (!rect || !rect.height) { const br = el.getBoundingClientRect(); return { left: br.left, top: br.top + 2, height: 18 }; }
+    return { left: rect.left, top: rect.top, height: rect.height };
+  } catch { return null; }
+}
+
+// A thin, pointer-events:none OVERLAY of every peer's caret (a colored line + a name label). It NEVER touches
+// the editable DOM — carets are absolutely positioned via transform inside the blocks container. Elements are
+// keyed+reused by clientID (created on first sight, removed when the client drops out of the awareness set).
+function RemoteCursorsLayer({ cursors, blockEls, containerRef, layoutTick }) {
+  const layerRef = useRef(null);
+  const caretsRef = useRef(new Map());   // clientID -> { wrap, line, label }
+  const [resizeN, setResizeN] = useState(0);
+  useEffect(() => {
+    const on = () => setResizeN((n) => n + 1);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  useLayoutEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const layer = layerRef.current; const cont = containerRef.current;
+      if (!layer || !cont) return;
+      const contRect = cont.getBoundingClientRect();
+      const carets = caretsRef.current; const seen = new Set();
+      for (const c of (cursors || [])) {
+        if (!c || c.clientID == null || !c.cursor || !c.cursor.blockId) continue;
+        const el = blockEls.current.get(c.cursor.blockId);
+        if (!el) continue;
+        const rect = caretRectAt(el, c.cursor.pos);
+        if (!rect) continue;
+        seen.add(c.clientID);
+        let node = carets.get(c.clientID);
+        if (!node) {
+          const wrap = document.createElement('div'); wrap.className = 'pg-remote-caret';
+          const line = document.createElement('div'); line.className = 'pg-remote-caret__line';
+          const label = document.createElement('div'); label.className = 'pg-remote-caret__label';
+          wrap.appendChild(line); wrap.appendChild(label); layer.appendChild(wrap);
+          node = { wrap, line, label }; carets.set(c.clientID, node);
+        }
+        node.wrap.style.setProperty('--c', (c.user && c.user.color) || 'var(--accent)');
+        const name = (c.user && c.user.name) || 'Someone';
+        if (node.label.textContent !== name) node.label.textContent = name;
+        node.wrap.style.transform = `translate(${Math.round(rect.left - contRect.left)}px, ${Math.round(rect.top - contRect.top)}px)`;
+        node.wrap.style.height = `${Math.round(rect.height)}px`;
+      }
+      for (const [cid, node] of carets) {
+        if (!seen.has(cid)) { try { node.wrap.remove(); } catch { /* ignore */ } carets.delete(cid); }
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [cursors, layoutTick, resizeN, containerRef, blockEls]);
+  useEffect(() => () => { const c = caretsRef.current; for (const [, node] of c) { try { node.wrap.remove(); } catch { /* ignore */ } } c.clear(); }, []);
+  return <div ref={layerRef} className="pg-remote-cursor-layer" aria-hidden="true" />;
+}
+
 // ── block-type registry (slash menu + turn-into) ──
 const TYPES = [
   { type: 'paragraph', label: 'Text', hint: 'Plain paragraph', icon: '¶' },
@@ -194,17 +282,46 @@ function mdShortcut(text) {
   return null;
 }
 
+// Collab caret helpers ({ rel, idx } → stable relative-position on a block's Y.Text) or null when live
+// collaboration is off. Provided by PageEditor; consumed by every EditableText island. null value ⇒ the
+// focused-block remote-merge branch below is inert, so the flag-off editing path is byte-identical.
+const CollabCaretCtx = createContext(null);
+
 // ── one editable text island per block ──
 const EditableText = memo(function EditableText({ block, n, ph, locked, members, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, registerEl }) {
   const ref = useRef(null);
   const last = useRef(block.text || '');
+  const collabCaret = useContext(CollabCaretCtx);
+  const caretRel = useRef(null);   // the local caret as a Y.Text relative position, captured while typing
+  // Snapshot the local caret as a CRDT relative position so it can survive a concurrent remote merge into
+  // this same block (relpos re-resolves to the right offset even after a peer inserts/deletes before it).
+  const snapCaret = () => {
+    if (collabCaret && ref.current && document.activeElement === ref.current) {
+      try { caretRel.current = collabCaret.rel(block.id, caretOffset(ref.current)); } catch { /* ignore */ }
+    }
+  };
   useEffect(() => {
     if (ref.current) { renderInto(ref.current, block.text || '', members); last.current = block.text || ''; registerEl(block.id, ref.current); }
     return () => registerEl(block.id, null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (ref.current && (block.text || '') !== last.current && document.activeElement !== ref.current) {
+  // LIVE REMOTE REPAINT (the fix for "a peer's edit only shows after switching pages and back"): this island's
+  // DOM is contentEditable — React never rewrites its text; only these effects do. A LOCAL edit already sets
+  // `last.current` in onInput, so this effect never fires for it. It fires ONLY when block.text changed from a
+  // REMOTE source (the CRDT merge), so:
+  //   • block NOT focused → repaint (a peer's edit appears live). `renderInto` keeps mention chips.
+  //   • block IS focused + collab on → a peer merged into the block the local user is typing in. ADOPT the
+  //     merged text (so the next keystroke can't overwrite the peer's chars — the old data-loss bug) and
+  //     re-anchor the caret to its character via the relative position (zero drift).
+  //   • block IS focused + collab off → leave the DOM (no remote source can reach a focused block).
+  useLayoutEffect(() => {
+    if (!ref.current || (block.text || '') === last.current) return;
+    const focused = document.activeElement === ref.current;
+    if (!focused) {
       renderInto(ref.current, block.text || '', members); last.current = block.text || '';
+    } else if (collabCaret) {
+      const off = collabCaret.idx(block.id, caretRel.current);
+      renderInto(ref.current, block.text || '', members); last.current = block.text || '';
+      if (off != null) { try { setCaret(ref.current, off); caretRel.current = collabCaret.rel(block.id, off); } catch { /* ignore */ } }
     }
   }, [block.text]); // eslint-disable-line react-hooks/exhaustive-deps
   // re-render mention chips once the member list loads (only when this block isn't being edited)
@@ -223,7 +340,7 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
     const t = ref.current.textContent;
     const sc = mdShortcut(t);
     if (sc) { onMd(block.id, sc); onSlash(null); return; }   // markdown auto-format
-    last.current = t; onChange(block.id, { text: t });
+    last.current = t; onChange(block.id, { text: t }); snapCaret();
     onSlash(t.startsWith('/') ? { id: block.id, el: ref.current, q: t.slice(1), rect: caretRect(ref.current) } : null);
     // @-mention detection: an @ at the start or after whitespace, followed by an in-progress name
     if (onMention) {
@@ -252,7 +369,9 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
     <div ref={ref} className="doc-editable" contentEditable={!locked} suppressContentEditableWarning spellCheck
       data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} data-btype={block.type} role="textbox"
       style={{ outline: 'none', color: color || undefined }}
-      onInput={locked ? undefined : onInput} onKeyDown={locked ? undefined : onKeyDown} onMouseUp={locked ? undefined : () => onSelToolbar(block.id, ref.current)}
+      onInput={locked ? undefined : onInput} onKeyDown={locked ? undefined : onKeyDown}
+      onKeyUp={locked ? undefined : snapCaret}
+      onMouseUp={locked ? undefined : () => { onSelToolbar(block.id, ref.current); snapCaret(); }}
       onBlur={() => { onSlash(null); if (onMention) setTimeout(() => onMention(null), 120); }} />
   );
 });
@@ -481,6 +600,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const applyRemoteRef = useRef(null);   // latest caret-preserving remote-apply closure (the mount effect calls this)
   const selfConnRef = useRef(null);      // this connection's server-assigned id (to exclude self from presence)
   const [presence, setPresence] = useState([]);   // [{conn,user,block,color}] of everyone in the page room
+  const [remoteCursors, setRemoteCursors] = useState([]);   // [{clientID,user:{name,color},cursor:{blockId,pos}}] peers' exact carets
   // ── SHARING model (page-level, owner-controlled) — the single source of the confusion the ⋯ menu now
   // resolves. A page is one of three levels: Private (only you) · Workspace can view (read-only for
   // others) · Workspace can edit (live collaboration). `collab` is the "can edit" flag for a public page.
@@ -492,6 +612,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const collabOn = COLLAB_AVAILABLE && visibility === 'public' && collab;
   const canEditShare = canManage || (visibility === 'public' && collab);
   const locked = lockField || !canEditShare;
+  // Caret helpers handed to every EditableText island via context so a focused block can re-anchor its caret
+  // after a concurrent remote merge. Stable identity (recreated only when collabOn flips) → no per-keystroke
+  // re-renders; null when collab is off → the flag-off editing path stays byte-identical.
+  const collabCaretValue = useMemo(() => (collabOn ? {
+    rel: (id, i) => (collabRef.current ? collabRef.current.caretRel(id, i) : null),
+    idx: (id, r) => (collabRef.current ? collabRef.current.caretIndex(id, r) : null),
+  } : null), [collabOn]);
   // the current share level (drives the ⋯ Share control); 'restricted' pages (meeting transcripts) are shown
   // as a read-only note rather than the 3-way picker.
   const shareLevel = visibility === 'private' ? 'private'
@@ -526,21 +653,14 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   useEffect(() => { let live = true; loadMembers().then((m) => { if (live && m && m.length) setMembers(m); }); return () => { live = false; }; }, []);
 
   // ── live multiplayer wiring (all guarded by collabOn → completely inert when the build flag or the ⋯ toggle is off) ──
-  // Caret-preserving REMOTE apply: a peer's change replaces the block array, but the block the local user
-  // is ACTIVELY typing in is never clobbered — we keep that block's local text. (EditableText's
-  // activeElement guard already prevents its DOM being rewritten; this keeps React state consistent too.)
+  // REMOTE apply: adopt the merged block array WHOLESALE — including the block the local user is typing in.
+  // The CRDT merge is authoritative (it already contains the local edits, applied to the Y.Text on every
+  // keystroke), so adopting it can never drop a peer's characters. EditableText's repaint effect re-renders
+  // the focused block's DOM to the merged text and re-anchors the caret via a relative position, so the
+  // local caret stays glued to its character with zero drift and zero lost text (was: keep-local-for-focused,
+  // which stranded the peer's merged chars in the DOM and let the next keystroke overwrite them).
   // Reassigned every render so the once-bound provider always calls the latest closure.
-  applyRemoteRef.current = (remoteBlocks) => {
-    setBlocks((prev) => {
-      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-      let focusedId = null;
-      if (activeEl) { for (const [bid, node] of blockEls.current) { if (node === activeEl) { focusedId = bid; break; } } }
-      if (!focusedId) return remoteBlocks;
-      const keep = prev.find((b) => b.id === focusedId);
-      if (!keep) return remoteBlocks;
-      return remoteBlocks.map((rb) => (rb.id === focusedId ? { ...rb, text: keep.text != null ? keep.text : rb.text } : rb));
-    });
-  };
+  applyRemoteRef.current = (remoteBlocks) => { setBlocks(remoteBlocks); };
 
   // Bind / unbind the page collaboration room. The dynamic import means yjs + the provider load ONLY when
   // the flag is on AND this effect runs — when off, nothing is imported and no WebSocket opens.
@@ -552,6 +672,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       handle = mod.bindPageCollab(pid, {
         onBlocks: (rb) => { if (applyRemoteRef.current) applyRemoteRef.current(rb); },
         onPresence: (list, self) => { if (self) selfConnRef.current = self; setPresence(Array.isArray(list) ? list : []); },
+        onAwareness: (list) => setRemoteCursors(Array.isArray(list) ? list : []),
         onStatus: (connected) => {
           const wasActive = collabActiveRef.current;
           collabActiveRef.current = !!connected;
@@ -584,24 +705,36 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       // (synchronously, before the async WS onclose) so the next REST save skips OCC instead of a stale-rev
       // conflict that would discard the edit the user types right after toggling collab off.
       if (collabActiveRef.current) revRef.current = null;
-      collabRef.current = null; collabActiveRef.current = false; selfConnRef.current = null; setPresence([]);
+      collabRef.current = null; collabActiveRef.current = false; selfConnRef.current = null; setPresence([]); setRemoteCursors([]);
     };
   }, [pid, collabOn]);   // toggling the ⋯ switch (collabOn) rebinds/unbinds the room
 
-  // Report the local caret's block to the room (throttled inside the provider) so peers get a
-  // "someone is here" highlight. Listeners attach only when collabOn.
+  // Report the local caret's block + CHARACTER OFFSET to the room so peers get a precise remote cursor
+  // (plus the coarse "someone is here" block highlight). The offset is the visible-text char count (== the
+  // raw Y.Text index, see caretRectAt). Throttled ~60ms — awareness fires on every keystroke/arrow otherwise.
   useEffect(() => {
     if (!collabOn) return undefined;
-    const report = () => {
+    let lastT = 0; let timer = null;
+    const doReport = () => {
       const h = collabRef.current; if (!h) return;
       const el = typeof document !== 'undefined' ? document.activeElement : null;
       let bid = null;
       if (el) { for (const [id, node] of blockEls.current) { if (node === el) { bid = id; break; } } }
-      h.setCursor(bid);
+      let off = null;
+      if (bid && el) { try { off = caretOffset(el); } catch { off = null; } }
+      try { h.setCursor(bid, off); } catch { /* ignore */ }
+    };
+    const report = () => {
+      const now = Date.now();
+      if (now - lastT >= 60) { lastT = now; doReport(); }
+      else if (!timer) { timer = setTimeout(() => { timer = null; lastT = Date.now(); doReport(); }, 60 - (now - lastT)); }
     };
     document.addEventListener('selectionchange', report);
     window.addEventListener('focusin', report);
-    return () => { document.removeEventListener('selectionchange', report); window.removeEventListener('focusin', report); };
+    return () => {
+      document.removeEventListener('selectionchange', report); window.removeEventListener('focusin', report);
+      if (timer) clearTimeout(timer);
+    };
   }, [collabOn]);
 
   const flush = useCallback(async () => {
@@ -1269,7 +1402,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
 
-        <div style={{ marginTop: 10 }} ref={blocksRef}>
+        <CollabCaretCtx.Provider value={collabCaretValue}>
+        <div style={{ marginTop: 10, position: 'relative' }} ref={blocksRef}>
+          {collabOn ? <RemoteCursorsLayer cursors={remoteCursors} blockEls={blockEls} containerRef={blocksRef} layoutTick={blocks} /> : null}
           {rows.map((row) => (
             <div className={`pg-row row${row.cols.length > 1 ? ' pg-row--cols wrap' : ''}`} key={row.rid} style={row.cols.length > 1 ? { gap: 18, alignItems: 'flex-start' } : undefined}>
               {row.cols.map((col) => (
@@ -1301,6 +1436,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             </div>
           ))}
         </div>
+        </CollabCaretCtx.Provider>
         {!locked ? (
           <div className="doc__row row gap2 faint" style={{ marginTop: 10, fontSize: 'var(--t-sm)', cursor: 'text' }} onClick={addAtEnd}>
             <span style={{ opacity: 0.6, display: 'flex' }}><Icon name="plus" size={14} /></span>

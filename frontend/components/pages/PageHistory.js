@@ -28,11 +28,21 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
   const [preview, setPreview] = useState(null);  // { blocks, … }
   const [busy, setBusy] = useState(false);
 
+  // LIVE history: poll every ~4s while the panel is open so new versions from collab materializes appear
+  // without a page switch. The selected revision stays STABLE across refreshes — we only auto-select the
+  // newest on the FIRST load (or if the current selection vanished), never yank the user off what they're
+  // previewing (a revision row keeps its id when newer ones are added).
   useEffect(() => {
     let live = true;
-    listPageHistory(pid).then((r) => { if (live) { setRevs(r); if (r[0]) setSel(r[0].id); } })
-      .catch(() => live && setRevs([]));
-    return () => { live = false; };
+    const load = () => listPageHistory(pid).then((r) => {
+      if (!live) return;
+      const rows = Array.isArray(r) ? r : [];
+      setRevs(rows);
+      setSel((cur) => (cur && rows.some((x) => x.id === cur)) ? cur : (rows[0] ? rows[0].id : null));
+    }).catch(() => { if (live) setRevs((cur) => (cur === null ? [] : cur)); });
+    load();
+    const iv = setInterval(load, 4000);
+    return () => { live = false; clearInterval(iv); };
   }, [pid]);
 
   // Esc closes the panel (a third way out, alongside the header ✕ and the scrim).

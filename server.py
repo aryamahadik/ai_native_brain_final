@@ -8954,6 +8954,14 @@ if PAGES_COLLAB:
                     return
                 _pages_collab.mark_dirty(room)                # schedule the debounced materialize
                 await _pc_mgr.broadcast(room, {"t": "update", "u": relay}, exclude=conn)  # relay to peers
+            elif t == "awareness":
+                # Precise remote-cursor presence (Yjs Awareness). The server keeps NO awareness doc — it just
+                # rebroadcasts the opaque binary blob to peers verbatim, exactly like it relays `update` frames
+                # (the blob is base64 of a y-protocols encodeAwarenessUpdate; peers applyAwarenessUpdate it).
+                a = msg.get("a")
+                if not a or not isinstance(a, str) or len(a) > _pages_collab.MAX_AWARENESS_BYTES:
+                    return
+                await _pc_mgr.broadcast(room, {"t": "awareness", "a": a}, exclude=conn)
             elif t == "cursor":
                 now = time.monotonic()
                 if now - conn._last_cursor < _pages_collab.CURSOR_MIN_INTERVAL:

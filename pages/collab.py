@@ -34,10 +34,10 @@ import base64
 import asyncio
 
 try:                                   # pycrdt is only needed when PAGES_COLLAB is on
-    from pycrdt import Doc, Array, Map
+    from pycrdt import Doc, Array, Map, Text
     _HAVE_CRDT = True
 except Exception:                      # pragma: no cover — flag-off / wheel-absent path never uses these
-    Doc = Array = Map = None
+    Doc = Array = Map = Text = None
     _HAVE_CRDT = False
 
 from anyio import to_thread
@@ -54,6 +54,7 @@ EVICT_GRACE_SEC = float(os.environ.get("PAGES_COLLAB_EVICT_GRACE", "30"))    # k
 #     which the client's persisted doc re-merges → duplicated blocks. See the reconnect note in the header.
 MAX_AWARENESS = int(os.environ.get("PAGES_COLLAB_MAX_AWARENESS", "80"))     # cap presence entries / room
 MAX_UPDATE_BYTES = int(os.environ.get("PAGES_COLLAB_MAX_UPDATE_BYTES", str(512 * 1024)))  # per-frame cap
+MAX_AWARENESS_BYTES = int(os.environ.get("PAGES_COLLAB_MAX_AWARENESS_BYTES", str(64 * 1024)))  # awareness relay cap
 CURSOR_MIN_INTERVAL = float(os.environ.get("PAGES_COLLAB_CURSOR_INTERVAL", "0.05"))  # per-conn cursor throttle
 
 _ROOT = "blocks"   # the Y.Array root name — MUST match the frontend (pagesCollab.js)
@@ -122,13 +123,24 @@ class Room:
 
     # ── CRDT helpers ──
     def seed(self, blocks):
-        """Populate the (empty) Doc from the page's persisted block array. Called once at room birth."""
+        """Populate the (empty) Doc from the page's persisted block array. Called once at room birth.
+        The `text` field is a nested Y.Text (not a plain string) so two people editing the SAME block merge
+        character-by-character (the frontend applies minimal text deltas; a plain string was whole-text LWW).
+        `to_py()` serializes the Y.Text back to a plain string on materialize, so save_blocks is unaffected."""
         yarr = self.doc[_ROOT]
         try:
             with self.doc.transaction():
                 for b in (blocks or []):
                     if isinstance(b, dict):
-                        yarr.append(Map({k: v for k, v in b.items() if v is not None}))
+                        fields = {}
+                        for k, v in b.items():
+                            if v is None:
+                                continue
+                            if k == "text":
+                                fields["text"] = Text(v if isinstance(v, str) else str(v))
+                            else:
+                                fields[k] = v
+                        yarr.append(Map(fields))
         except Exception as e:                       # pragma: no cover
             print("[pages.collab] seed failed:", e)
 
