@@ -14,6 +14,11 @@
       minimize / maximize / native-fullscreen, plus a picture-in-picture mode.
       In floating + PiP mode the overlay does NOT block the app (pointer-events
       pass through), so you can keep working while on a call.
+   TOKENS: this sheet styles a surface PORTALED TO <body> (outside `.app`). --canvas and --ink are NOT
+   defined out there — only inside the app subtree — so they resolved EMPTY and the room rendered with a
+   transparent background and unset text (the "light mode is broken / buttons gone" bug). Use --over
+   (panel surface) and --text (foreground); both are theme-aware at :root. --ink-2/-3/-4, --pearl,
+   --hairline, --accent, --danger, --on-accent all resolve correctly here — verified by headless render.
    ============================================================================ */
 
 /* ── the layer ────────────────────────────────────────────────────────────── */
@@ -35,11 +40,11 @@
   position: absolute; pointer-events: auto;
   display: flex; flex-direction: column; overflow: hidden;
   width: auto; height: auto;                              /* driven by inline style */
-  background: var(--canvas);
+  background: var(--over);
   border: 1px solid var(--hairline);
   border-radius: 16px;
   box-shadow: 0 24px 70px rgba(0, 0, 0, .34), 0 2px 8px rgba(0, 0, 0, .16);
-  color: var(--ink);
+  color: var(--text);
   /* only animate the discrete mode flips — never while dragging (jank) */
   transition: box-shadow var(--d1, .16s) ease;
 }
@@ -54,22 +59,23 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   min-height: 46px; padding: 0 8px 0 12px;
   background: var(--pearl);
   border-bottom: 1px solid var(--hairline);
+  color: var(--text);            /* window buttons inherit this */
   cursor: grab; touch-action: none;
 }
 .mtg-overlay .mtg-hd:active { cursor: grabbing; }
 .mtg-overlay.mtg-overlay--max .mtg-hd { cursor: default; }
-.mtg-hd-dotgrip { display: inline-flex; color: var(--ink-4); opacity: .7; flex: none; }
+.mtg-hd-dotgrip { display: inline-flex; color: var(--text); opacity: .45; flex: none; }
 .mtg-overlay--max .mtg-hd-dotgrip { display: none; }
 .mtg-hd-title {
   font-family: var(--font-display, inherit); font-weight: 650; font-size: var(--t-sm);
-  color: var(--ink); letter-spacing: -.01em;
+  color: var(--text); letter-spacing: -.01em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%;
 }
-.mtg-hd-count { color: var(--ink-4); font-size: var(--t-2xs); white-space: nowrap; }
+.mtg-hd-count { color: var(--text); opacity: .6; font-size: var(--t-2xs); white-space: nowrap; }
 .mtg-rec-pill, .mtg-share-pill {
   display: inline-flex; align-items: center; gap: 5px; flex: none;
   font-size: var(--t-2xs); padding: 2px 8px; border-radius: 999px;
-  background: color-mix(in srgb, var(--canvas) 70%, transparent);
+  background: color-mix(in srgb, var(--over) 70%, transparent);
   border: 1px solid var(--hairline);
 }
 .mtg-rec-pill { color: var(--danger); }
@@ -79,11 +85,11 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-win { display: flex; align-items: center; gap: 2px; flex: none; }
 .mtg-winbtn {
   width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
-  border: 0; background: none; border-radius: 7px; color: var(--ink-3); cursor: pointer;
+  border: 0; background: none; border-radius: 7px; opacity: .68; cursor: pointer;
   transition: background var(--d1, .16s) ease, color var(--d1, .16s) ease;
 }
-.mtg-winbtn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
-.mtg-winbtn--x:hover { background: var(--danger); color: #fff; }
+.mtg-winbtn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: inherit; opacity: 1; }
+.mtg-winbtn--x:hover { background: var(--danger); color: #fff; opacity: 1; }
 .mtg-gl { display: block; position: relative; width: 12px; height: 12px; }
 .mtg-gl--min::after { content: ''; position: absolute; left: 1px; right: 1px; bottom: 2px; height: 1.5px; background: currentColor; border-radius: 1px; }
 .mtg-gl--max::after { content: ''; position: absolute; inset: 1px; border: 1.5px solid currentColor; border-radius: 2px; }
@@ -104,12 +110,13 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   background:
     radial-gradient(120% 90% at 50% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%),
     #0d0f14;                                   /* video reads best on a deep neutral */
-  display: flex; align-items: center; justify-content: center;
+  display: grid;                 /* NOT a centering flex: the tile grid must STRETCH to fill the stage */
+  grid-template: 1fr / 1fr; min-height: 0;
 }
 /* adaptive grid — 1 up to 9+ participants, always filling the stage */
 .mtg-overlay .mtg-grid {
-  display: grid; gap: 10px; width: 100%; height: 100%;
-  grid-template-columns: 1fr; align-content: center;
+  display: grid; gap: 10px; width: 100%; height: 100%; min-height: 0;
+  grid-template-columns: 1fr; grid-auto-rows: 1fr;   /* equal rows so tiles fill, never collapse */
 }
 .mtg-grid:has(> *:nth-child(2))  { grid-template-columns: repeat(2, 1fr); }
 .mtg-grid:has(> *:nth-child(5))  { grid-template-columns: repeat(3, 1fr); }
@@ -145,23 +152,26 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 /* ── control bar ──────────────────────────────────────────────────────────── */
 .mtg-overlay .mtg-ctlbar {
   flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 10px 14px; background: var(--pearl); border-top: 1px solid var(--hairline);
+  padding: 8px 14px; min-height: 64px; background: var(--pearl); border-top: 1px solid var(--hairline);
+  color: var(--text);            /* children inherit this — see the .mtg-control note */
 }
 .mtg-ctlgroup { display: flex; align-items: center; gap: 6px; }
 .mtg-ctlactions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .mtg-overlay .mtg-control {
   display: inline-flex; flex-direction: column; align-items: center; gap: 3px;
-  min-width: 62px; padding: 6px 8px; border: 0; border-radius: 10px;
-  background: none; color: var(--ink-2); cursor: pointer; font: inherit;
+  min-width: 62px; padding: 5px 8px; border: 0; border-radius: 10px; line-height: 1.2;
+  /* --text is the one foreground token PROVEN theme-aware on this portaled surface (headless-measured);
+     the ink and text-2 bridge tokens did NOT flip here, so muted tones come from opacity, not a token. */
+  background: none; opacity: .72; cursor: pointer; font: inherit;
   transition: background var(--d1, .16s) ease, color var(--d1, .16s) ease;
 }
-.mtg-control:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.mtg-control:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
 .mtg-control:disabled { opacity: .4; cursor: default; }
 .mtg-control__icon { position: relative; display: inline-flex; }
 .mtg-control__label { font-size: var(--t-2xs); white-space: nowrap; }
-.mtg-control--off { color: var(--danger); }
-.mtg-control--active { color: var(--accent); }
-.mtg-control--rec { color: var(--danger); }
+.mtg-control--off { color: var(--danger); opacity: 1; }
+.mtg-control--active { color: var(--accent); opacity: 1; }
+.mtg-control--rec { color: var(--danger); opacity: 1; }
 
 /* ── minimized: picture-in-picture ────────────────────────────────────────── */
 .mtg-overlay--min .mtg-room { border-radius: 12px; box-shadow: 0 16px 44px rgba(0, 0, 0, .4); }
@@ -192,7 +202,7 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-rz--sw { bottom: -4px; left: -4px; width: 16px; height: 16px; cursor: nesw-resize; }
 
 /* ── pre-join (green room) ────────────────────────────────────────────────── */
-.mtg-pre { display: flex; flex: 1; min-height: 0; gap: 18px; padding: 18px; background: var(--canvas); }
+.mtg-pre { display: flex; flex: 1; min-height: 0; gap: 18px; padding: 18px; background: var(--over); }
 .mtg-pre-stage { flex: 1.4; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .mtg-pre-video {
   position: relative; flex: 1; min-height: 200px; border-radius: 14px; overflow: hidden;
@@ -209,15 +219,15 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 }
 .mtg-pre-quick { display: flex; align-items: center; justify-content: center; gap: 12px; }
 .mtg-pre-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; justify-content: center; }
-.mtg-pre-ttl { font-family: var(--font-display, inherit); font-size: var(--t-h3, 20px); font-weight: 650; color: var(--ink); }
-.mtg-pre-sub { margin: 0; color: var(--ink-3); font-size: var(--t-sm); }
-.mtg-pre-meter { display: flex; align-items: center; gap: 8px; color: var(--ink-3); }
-.mtg-pre-meter-track { flex: 1; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; }
+.mtg-pre-ttl { font-family: var(--font-display, inherit); font-size: var(--t-h3, 20px); font-weight: 650; color: var(--text); }
+.mtg-pre-sub { margin: 0; color: var(--text-2); font-size: var(--t-sm); }
+.mtg-pre-meter { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.mtg-pre-meter-track { flex: 1; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--text) 12%, transparent); overflow: hidden; }
 .mtg-pre-meter-track i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .08s linear; }
-.mtg-pre-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--t-xs); color: var(--ink-3); }
+.mtg-pre-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--t-xs); color: var(--text-2); }
 .mtg-pre-field select {
   height: 34px; padding: 0 9px; border-radius: 8px; font: inherit; font-size: var(--t-sm);
-  background: var(--canvas); color: var(--ink); border: 1px solid var(--hairline);
+  background: var(--over); color: var(--text); border: 1px solid var(--hairline);
 }
 .mtg-pre-err { font-size: var(--t-xs); color: var(--danger); line-height: 1.5; }
 .mtg-pre-actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
@@ -227,8 +237,8 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   font: inherit; font-weight: 600; cursor: pointer;
 }
 .mtg-pre-join:disabled { opacity: .55; cursor: default; }
-.mtg-pre-cancel { border: 0; background: none; color: var(--ink-3); font: inherit; cursor: pointer; padding: 0 6px; }
-.mtg-pre-cancel:hover { color: var(--ink); }
+.mtg-pre-cancel { border: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; padding: 0 6px; }
+.mtg-pre-cancel:hover { color: var(--text); }
 
 /* ── narrow screens ───────────────────────────────────────────────────────── */
 @media (max-width: 760px) {
@@ -237,3 +247,16 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   .mtg-rz { display: none; }
   .mtg-pre { flex-direction: column; }
 }
+
+/* ── foreground, stated explicitly ────────────────────────────────────────────
+   calendar.css sets `.mtg-control { color: rgb(232,235,243) }` — a hardcoded near-white for the old
+   always-dark room. On the themed window that is invisible in light mode. Buttons also don't inherit
+   `color`, so it must be declared, not left to the parent. `html …` (0,2,1) out-specifies every legacy
+   rule in both sheets; --text is theme-aware and measured correct on these elements. Muted tone comes
+   from opacity above, so one declaration serves both themes. */
+html .mtg-overlay .mtg-control,
+html .mtg-overlay .mtg-winbtn { color: var(--text); }
+html .mtg-overlay .mtg-control--off  { color: var(--danger); }
+html .mtg-overlay .mtg-control--active { color: var(--accent); }
+html .mtg-overlay .mtg-control--rec  { color: var(--danger); }
+html .mtg-overlay .mtg-winbtn--x:hover { color: #fff; }

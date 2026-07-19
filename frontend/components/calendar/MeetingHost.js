@@ -10,6 +10,7 @@ import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import MeetingRoom from './MeetingRoom';
 import MeetingPreJoin from './MeetingPreJoin';
+import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
 import './meeting.css';
 import { joinMeeting, endMeeting } from '@/lib/meetingsApi';
 import { getPresence, setPresence } from '@/lib/presence';
@@ -19,6 +20,10 @@ export default function MeetingHost() {
   const [active, setActive] = useState(null);   // { eid, join, prefs } — connected room
   const [pre, setPre] = useState(null);         // { eid, join } — green room, not connected yet
   const busyRef = useRef(false);
+  // The green room uses the SAME window manager as the call, so it opens at the SAME size/position the
+  // room will (both read the same persisted rect) — previously the pre-join was hardcoded full-screen and
+  // then visibly SHRANK into the floating window on join.
+  const win = useCallWindow();
   const prevPresenceRef = useRef(null);          // the status to restore when the meeting ends
 
   // While in a meeting, auto-switch the status to "In a call" — but ONLY from online/away/in_call. A user
@@ -63,12 +68,18 @@ export default function MeetingHost() {
   // ── green room (portaled to <body> so it escapes the `.app{zoom}` coordinate space, like the room) ──
   if (pre && !active) {
     return createPortal(
-      <div className="atmos-ui mtg-overlay mtg-overlay--max" role="dialog" aria-modal="true" aria-label="Join meeting">
-        <div className="mtg-room" style={{ inset: 0, width: '100%', height: '100%' }}>
-          <header className="mtg-hd">
+      <div className={`atmos-ui mtg-overlay${win.mode === 'max' || win.isFull ? ' mtg-overlay--max' : ''}`}
+           role="dialog" aria-modal="true" aria-label="Join meeting">
+        <div className="mtg-room" ref={win.rootRef} style={win.frameStyle}>
+          <header className="mtg-hd" onPointerDown={win.startMove}>
+            <span className="mtg-hd-dotgrip" aria-hidden="true">···</span>
             <span className="mtg-hd-title">{pre.join.title || 'Meeting'}</span>
             <span className="grow" />
-            <div className="mtg-win">
+            <div className="mtg-win" onPointerDown={(e) => e.stopPropagation()}>
+              <button type="button" className="mtg-winbtn" onClick={win.toggleMax}
+                      title={win.mode === 'max' ? 'Restore' : 'Maximize'} aria-label="Toggle maximize">
+                <span className={`mtg-gl ${win.mode === 'max' ? 'mtg-gl--restore' : 'mtg-gl--max'}`} />
+              </button>
               <button type="button" className="mtg-winbtn mtg-winbtn--x" onClick={() => setPre(null)} aria-label="Cancel">
                 <span className="mtg-gl mtg-gl--fsx" />
               </button>
@@ -81,6 +92,9 @@ export default function MeetingHost() {
             onCancel={() => setPre(null)}
             onJoin={(prefs) => { setActive({ eid: pre.eid, join: pre.join, prefs }); setPre(null); }}
           />
+          {win.mode === 'normal' && !win.isFull && RESIZE_EDGES.map((edge) => (
+            <span key={edge} className={`mtg-rz mtg-rz--${edge}`} onPointerDown={win.startResize(edge)} aria-hidden="true" />
+          ))}
         </div>
       </div>,
       document.body
