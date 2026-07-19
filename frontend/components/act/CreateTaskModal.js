@@ -193,7 +193,7 @@ export default function CreateTaskModal({
     const row = {
       title,
       flow,
-      kind: isBug ? 'subbug' : 'task',
+      kind: isBug ? 'subbug' : (parentId ? 'subtask' : 'task'),
       priority,
       dev_hours: Math.max(1, Number(d.est) || 1),
       assignee: assigneeObj

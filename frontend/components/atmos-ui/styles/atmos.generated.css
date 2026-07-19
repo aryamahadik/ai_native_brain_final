@@ -2917,7 +2917,7 @@
 .atmos-ui .prio__dot{ width:7px; height:7px; border-radius:2px; display:inline-block; flex:none; }
 .atmos-ui .spill{ display:inline-flex; align-items:center; gap:6px; height:21px; padding:0 9px; border-radius:99px; font-size:11px; background:var(--fill); border:1px solid var(--border); color:var(--text); white-space:nowrap; }
 .atmos-ui .spill__dot{ width:6px; height:6px; border-radius:99px; display:inline-block; flex:none; }
-.atmos-ui .lbl{ display:inline-flex; align-items:center; height:16px; padding:0 7px; border-radius:99px; font-size:9.5px; background:var(--fill-2); color:var(--text-2); white-space:nowrap; }
+.atmos-ui .lbl{ display:inline-flex; align-items:center; height:16px; padding:0 7px; border-radius:3px; font-size:9.5px; background:var(--fill-2); color:var(--text-2); white-space:nowrap; }
 
 /* ============================ BOARD (rounded board box, sharp tickets inside) ============================ */
 .atmos-ui .kb-cap{ display:flex; align-items:center; gap:9px; padding:10px 0 11px; }

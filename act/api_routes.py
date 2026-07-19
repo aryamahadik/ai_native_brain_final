@@ -846,6 +846,7 @@ class TaskIn(BaseModel):
     cross_flags: list | None = None
     rationale: str | None = None
     position: float | None = None
+    due: str | None = None
 
 
 class BulkTasksIn(BaseModel):
@@ -895,6 +896,7 @@ class MergeIn(BaseModel):
 
 class CommentIn(BaseModel):
     body: str = ""
+    parent_id: str | None = None
 
 
 class RankIn(BaseModel):
@@ -1532,6 +1534,8 @@ def register(app):
             t["rationale"] = patch["rationale"][:600]
         if patch.get("position") is not None:
             t["position"] = patch["position"]
+        if patch.get("due") is not None:
+            t["due"] = patch["due"].strip()[:20]
         assignee_changed = patch.get("assignee") is not None and (patch.get("assignee") or {}).get("id") != old_assignee
         window_changed = patch.get("dev_hours") is not None
         store.persist_task(t)
@@ -1832,6 +1836,62 @@ def register(app):
              target_id=(parent or {}).get("initiative_id", ""))
         return {"ok": True, "bug": bug, "parent": parent}
 
+    # ── regenerate (AI-generated overview from title) ────────────────────────────
+    _REGENERATE_SYS = ("You are a product manager writing a concise task overview. Given the task title alone, "
+                       "write a 2-3 sentence overview describing what needs to be done, why it matters, and "
+                       "how success is measured. Be specific and actionable.")
+
+    @app.post("/api/act/tasks/{tid}/regenerate")
+    def act_regenerate(tid: str):
+        _require_act_perm()
+        t = store.get_task(tid)
+        if not t:
+            return {"ok": False, "error": "not_found"}
+        title = (t.get("title") or "").strip()
+        if not title:
+            return {"ok": False, "error": "title_empty"}
+        try:
+            out = _llm([{"role": "system", "content": _REGENERATE_SYS},
+                        {"role": "user", "content": f"Write an overview for this task: {title}"}],
+                       max_tokens=500, reasoning=None)
+            overview = out.strip()[:3000]
+        except Exception:
+            overview = f"Task work on: {title}. Define the goal, execution plan, and verification criteria."
+        t["overview"] = overview
+        store.persist_task(t)
+        return {"ok": True, "overview": overview, "task": store.get_task(tid)}
+
+    # ── task activity ─────────────────────────────────────────────────────────────
+    @app.get("/api/act/tasks/{tid}/activity")
+    def act_task_activity(tid: str):
+        t = store.get_task(tid)
+        if not t:
+            return {"ok": False, "error": "not_found"}
+        try:
+            from activity import store as _act_store
+            db = store._active_db()
+            raw = store._arcade(
+                "SELECT FROM activity_events WHERE target_id=:tid ORDER BY seq DESC LIMIT 100",
+                {"tid": tid}, db) if db else []
+            events = []
+            for r in raw:
+                actor = {"id": r.get("actor_id"), "name": r.get("actor_name"), "email": "", "avatar": r.get("actor_avatar") or ""}
+                events.append({"id": r.get("id"), "ts": r.get("ts"), "actor": actor,
+                               "category": r.get("category") or "other", "action": r.get("action"),
+                               "title": r.get("title"), "detail": r.get("detail") or "",
+                               "target": {"type": r.get("target_type") or "", "id": r.get("target_id") or "",
+                                          "label": r.get("target_label") or ""}})
+        except Exception:
+            events = []
+        return {"ok": True, "events": events}
+
+    # ── workflow list for the initiative ──────────────────────────────────────────
+    @app.get("/api/act/{iid}/workflows")
+    def act_workflows(iid: str):
+        _require_act_perm()
+        all_wfs, active_wfs = workflow_resolve.resolve_board(iid)
+        return {"ok": True, "all": all_wfs or [], "active": active_wfs or []}
+
     # ── comments ──────────────────────────────────────────────────────────────────
     @app.get("/api/act/tasks/{tid}/comments")
     def act_list_comments(tid: str):
@@ -1843,7 +1903,7 @@ def register(app):
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
-        c = store.add_comment(tid, req.body, system=False, initiative_id=t["initiative_id"])
+        c = store.add_comment(tid, req.body, system=False, initiative_id=t["initiative_id"], parent_id=req.parent_id)
         return {"ok": bool(c), "comment": c}
 
     # ── people / scheduling ───────────────────────────────────────────────────────

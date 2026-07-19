@@ -120,8 +120,10 @@ export async function listComments(tid) {
   return call(`/api/act/tasks/${encodeURIComponent(tid)}/comments`);
 }
 
-export async function addComment(tid, body) {
-  return call(`/api/act/tasks/${encodeURIComponent(tid)}/comments`, { method: 'POST', body: { body } });
+export async function addComment(tid, body, parentId) {
+  const p = { body };
+  if (parentId) p.parent_id = parentId;
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/comments`, { method: 'POST', body: p });
 }
 
 // Skill-rank workspace members for a task (role-fit + earliest-start). members = the team list.
@@ -157,6 +159,18 @@ export async function moveToAct(iid, body = {}) {
 // Poll a single Act task (watch a technical task whose code_analysis.status is 'analyzing'). Returns { ok, task }.
 export async function getTask(tid) {
   return call(`/api/act/tasks/${encodeURIComponent(tid)}`);
+}
+
+export async function regenerateTask(tid) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/regenerate`, { method: 'POST' });
+}
+
+export async function getTaskActivity(tid) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/activity`);
+}
+
+export async function getWorkflows(iid) {
+  return call(`/api/act/${encodeURIComponent(iid)}/workflows`);
 }
 
 // New-signal proposals: signals attached to the chosen solution that the AI proposes as tasks (deduped).
@@ -217,4 +231,5 @@ export default {
   listRepos, createBranch, refreshGithub, linkBranch, mergeBranch,
   schedule, getGantt, getTriage, getMyTasks, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,
   moveToAct, getTask, getPersonAvailability, getOverallocation, mirrorEvent,
+  regenerateTask, getTaskActivity, getWorkflows,
 };

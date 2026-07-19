@@ -679,15 +679,27 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     };
   }, [workspaceId]);
 
+  const ownerAvatarMap = useMemo(() => {
+    const m = new Map();
+    (members || []).forEach((u) => {
+      const id = u.user_id || u.id;
+      if (id) m.set(id, { avatar: u.avatar || "", email: u.email || u.name || "" });
+    });
+    return m;
+  }, [members]);
+
   const owners = useMemo(() => {
     const m = new Map();
     (items || []).forEach((it) => {
       const o = it.owner || {};
       const id = o.id || o.name;
-      if (id && !m.has(id)) m.set(id, o.name || "Someone");
+      if (id && !m.has(id)) {
+        const av = ownerAvatarMap.get(id) || {};
+        m.set(id, { name: o.name || "Someone", avatar: av.avatar, email: av.email });
+      }
     });
-    return [...m.entries()];
-  }, [items]);
+    return [...m.entries()].map(([id, v]) => ({ value: id, label: v.name, avatarSeed: v.email || v.name, avatarId: v.avatar }));
+  }, [items, ownerAvatarMap]);
 
   // member options the owner-reassign picker offers, deduped by user id
   const memberOpts = useMemo(() => {
@@ -1019,7 +1031,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
               onChange={setFOwner}
               options={[
                 { value: "all", label: "All owners" },
-                ...owners.map(([id, name]) => ({ value: id, label: name })),
+                ...owners,
               ]}
             />
             <Select
@@ -2078,6 +2090,8 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   // The open leaf-entity id (task / solution / hypothesis) within the CURRENT tab, fed up from the
   // panes, so the shell can keep /initiative/:id/:tab/:entityId in the URL.
   const [openEntityId, setOpenEntityId] = useState(null);
+  // Dynamic navigation to a hypothesis from another tab (e.g. Decide → Validate)
+  const [dynamicInitHypId, setDynamicInitHypId] = useState(null);
   // Can the CURRENT user edit this initiative's workflow (generate/mark/decide/act/measure buttons)?
   // Owner/reporter of THIS initiative (data.is_owner) OR an elevated editor (initiative.edit_any).
   // Members without it should not SEE those mutating buttons (they 403 on click).
@@ -2108,6 +2122,18 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     setOpenEntityId(null);   // leaving a tab drops its open entity → the URL entity segment clears
     setTab(nextTab);
   }, []);
+
+  const handleGoToValidate = useCallback((hypId) => {
+    setDynamicInitHypId(hypId);
+    onTabChange("Validate");
+  }, [onTabChange]);
+
+  // Clear the dynamic navigation target after the ValidateTab has had a chance to consume it
+  useEffect(() => {
+    if (!dynamicInitHypId) return;
+    const id = setTimeout(() => setDynamicInitHypId(null), 150);
+    return () => clearTimeout(id);
+  }, [dynamicInitHypId]);
 
   // Report the current sub-path (tab + optional open entity) UP so the shell keeps
   // /initiative/:id/:tab[/:entityId] in the URL. Tabs are lowercased for the URL.
@@ -2222,7 +2248,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                 {tab === "Identify" && (
                   <IdentifyTab data={data} onOpenCluster={setOpenCluster} canEdit={canEdit} />
                 )}
-                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} initialHypId={initialHypId} onOpenHypChange={setOpenEntityId} onInitiativeUpdated={publishInitiative} />}
+                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} initialHypId={dynamicInitHypId || initialHypId} onOpenHypChange={setOpenEntityId} onInitiativeUpdated={publishInitiative} />}
                 {tab === "Decide" && (
                   <DecideView
                     iid={id}
@@ -2233,6 +2259,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                     initialSolutionId={initialSolutionId}
                     onOpenSolutionChange={setOpenEntityId}
                     onInitiativeUpdated={publishInitiative}
+                    onGoToValidate={handleGoToValidate}
                   />
                 )}
                 {tab === "Act" && (

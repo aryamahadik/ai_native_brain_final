@@ -384,6 +384,7 @@ def new_task_doc(iid, fields, target=None):
         "earliest_start": (fields.get("earliest_start") or "").strip(),                      # owner-approved "don't start before D" (replaces plan-as-floor)
         "original_done_day": (fields.get("original_done_day") or "").strip(),                # frozen at FIRST valid Done (§9)
         "done_day": (fields.get("done_day") or "").strip(),
+        "due": (fields.get("due") or "").strip()[:20],
         # calendar_event_id = the mirrored busy event on the assignee's calendar (act.calendar_sync). "" = none.
         "calendar_event_id": (fields.get("calendar_event_id") or "").strip(),
         "position": fields.get("position") or _seq(),
@@ -661,13 +662,14 @@ def list_comments(tid, target=None):
         return []
 
 
-def add_comment(tid, body, *, system=False, author=None, initiative_id="", target=None):
+def add_comment(tid, body, *, system=False, author=None, initiative_id="", parent_id=None, target=None):
     target = ensure_schema(target)
     doc = {
         "id": "cmt_" + uuid.uuid4().hex[:12], "workspace_id": _active_workspace_id(),
         "task_id": tid, "initiative_id": initiative_id,
         "author": author if isinstance(author, dict) else ({"id": "system", "name": "Act"} if system else owner_fields()),
         "body": (body or "").strip()[:6000], "system": bool(system),
+        "parent_id": (parent_id or "").strip()[:40],
         "seq": _seq(), "created_at": _now(),
     }
     try:

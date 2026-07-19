@@ -2356,53 +2356,7 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 
 /* Decide: a strict four-column decision receipt.  It deliberately uses one type scale per role so
    a ledger link, a percentage and the evidence state cannot visually compete or jump out of alignment. */
-.iv-page .dc-math__head { display: block; margin-bottom: 10px; }
-.iv-page .dc-math__grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1px;
-    background: var(--hairline);
-    border: 1px solid var(--hairline);
-}
-.iv-page .dc-math__cell {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-start;
-    gap: 4px;
-    min-width: 0;
-    padding: 10px 11px;
-    background: var(--canvas);
-}
-.iv-page .dc-math__label {
-    font-family: var(--mono);
-    font-size: var(--t-micro);
-    font-weight: 500;
-    line-height: 1.25;
-    letter-spacing: .075em;
-    text-transform: uppercase;
-    color: var(--text-3);
-}
-.iv-page .dc-math__value {
-    font-family: var(--mono);
-    font-size: var(--t-body);
-    font-weight: 600;
-    line-height: 1.2;
-    color: var(--text-strong);
-    font-variant-numeric: tabular-nums;
-}
-.iv-page .dc-math__value--accent { color: var(--accent); }
-.iv-page .dc-math__value--muted { color: var(--text-3); }
-.iv-page .dc-math__sub,
-.iv-page .dc-math__note {
-    font-size: var(--t-xs);
-    line-height: 1.45;
-    color: var(--text-3);
-}
-.iv-page .dc-math__note { margin: 10px 0 0; }
-@media (max-width: 520px) {
-    .iv-page .dc-math__grid { grid-template-columns: 1fr; }
-}
+
 
 /* editorial tab rail */
 .iv-tabs2 {
@@ -10454,6 +10408,47 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     color: var(--ink-4);
     margin-top: 6px;
 }
+
+/* ── Tag group — vertical dividers between child tags ── */
+.tag-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  flex-wrap: wrap;
+}
+.tag-group > * {
+  display: inline-flex;
+  align-items: center;
+  border-right: 1px solid var(--line, var(--hairline));
+  padding-right: 8px;
+  margin-right: 8px;
+}
+.tag-group > *:last-child {
+  border-right: none;
+  padding-right: 0;
+  margin-right: 0;
+}
+.tag-group > .grow,
+.tag-group > [style*="grow"] {
+  border-right: none;
+  padding-right: 0;
+  margin-right: 0;
+}
+
+/* per-category tag colors */
+.tag--anchored { color: var(--accent); border-color: var(--accent-line); }
+.tag--current { color: var(--accent); }
+.tag--candidate { color: var(--text-2); }
+.tag--proposal { color: var(--accent); }
+.tag--live { color: var(--accent); }
+.tag--evidence { color: var(--text-3); }
+.tag--success { color: var(--success); }
+.tag--warn { color: var(--warn); }
+.tag--danger { color: var(--danger); }
+
+/* all interactive stat items (both datalink + navProps) get accent hover on value */
+.iv-ov-stat[role="button"]:hover .iv-ov-stat-v,
+.iv-ov-stat.iv-datalink:hover .iv-ov-stat-v { color: var(--accent); }
 
 /* stats grid */
 .iv-ov-stats {

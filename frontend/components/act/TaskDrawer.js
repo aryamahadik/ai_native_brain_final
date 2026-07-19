@@ -31,6 +31,7 @@
    ============================================================================ */
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { toast, confirmDialog } from '@/lib/notify';
+
 import { Ic } from './icons';
 import api from '@/lib/actApi';
 import {
@@ -73,7 +74,7 @@ const descriptionForEditor = (value) => String(value || '')
   .trim();
 
 /* --------------------------------------------------------------------------- */
-export default function TaskDrawer({ iid, task, tasks, members, workflow, onClose, onOpen, onChanged }) {
+export default function TaskDrawer({ iid, task, tasks, members, workflow, workflows, onClose, onOpen, onChanged }) {
   const t = task;
   const wf = workflow || null;   // the WORKFLOW governing this task (its states = the stage ladder)
   const fm = FLOW_META[t.flow] || FLOW_META.tech;
@@ -107,6 +108,7 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
   const [est, setEst] = useState(String(t.dev_hours || 0));
   const [labels, setLabels] = useState(t.labels || []);
   const [bugOpen, setBugOpen] = useState(false);   // the "File a bug" create-modal (a real form popup)
+  const [subtaskOpen, setSubtaskOpen] = useState(false);
   const [fitMap, setFitMap] = useState({});         // uid -> { fit, reason, basis }: AI profile-fit for THIS task
   // Code analysis runs off-request. Keep its latest task document locally so the ticket can expose real progress
   // without waiting for the whole Act cockpit to refresh or making the user close/reopen the task.
@@ -279,13 +281,17 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
       onPick: (v) => { save({ due: v }); toast(v ? 'Due ' + v : 'Due date cleared', v ? { kind: 'accent' } : undefined); },
     });
 
-  /* ---- AI overview (grounded, local — no invented backend call) ------------- */
-  const genOverview = () => {
-    const first = (desc || '').split('. ')[0];
-    const v = `${done ? 'Shipped' : 'Active'} work on the ${wfName} workflow.${first ? ' ' + first + '.' : ''}`;
-    setOverview(v);
-    save({ overview: v });
-    toast('AI overview generated', { kind: 'accent' });
+  /* ---- AI overview (server-generated via LLM) ------------------------------- */
+  const [genBusy, setGenBusy] = useState(false);
+  const genOverview = async () => {
+    if (genBusy) return;
+    setGenBusy(true);
+    try {
+      const r = await api.regenerateTask(t.id);
+      if (r?.overview) { setOverview(r.overview); toast('AI overview generated', { kind: 'accent' }); }
+      else { toast('Could not generate overview', { kind: 'warn' }); }
+    } catch (e) { toast(e.message); }
+    finally { setGenBusy(false); }
   };
 
   /* ---- section field commit (on blur) --------------------------------------- */
@@ -366,27 +372,54 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
 
             {techy && <CodeAnalysisPanel analysis={(analysisTask || t).code_analysis || {}} />}
 
-            {/* attachments */}
+            {/* attachments with drag-drop */}
             <div className="tkt-sec">
               <div className="row between" style={{ alignItems: 'center' }}>
                 <div className="eyebrow">ATTACHMENTS{attachments.length ? ` · ${attachments.length}` : ''}</div>
               </div>
-              {attachments.length ? (
-                <div className="tkt-atts">
-                  {attachments.map((a, i) => (
-                    <div key={i} className="tkt-att">
-                      <span className="tkt-sub__ic"><Ic k="file" size={16} /></span>
-                      <span className="tkt-att__n">{a.name}</span>
-                      <span className="tkt-att__m mono">{a.size || ''}</span>
-                      <Icon name="arrowR" size={12} />
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>
-                  No attachments — a screenshot, log, spec or mockup can be linked here.
-                </p>
-              )}
+              <div className="tkt-dropzone"
+                onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add('tkt-dropzone--over'); }}
+                onDragLeave={(e) => { e.currentTarget.classList.remove('tkt-dropzone--over'); }}
+                onDrop={(e) => {
+                  e.preventDefault(); e.currentTarget.classList.remove('tkt-dropzone--over');
+                  const files = Array.from(e.dataTransfer.files || []);
+                  if (files.length) { const next = files.map((f) => ({ name: f.name, size: f.size > 1024 ? Math.round(f.size / 1024) + ' KB' : f.size + ' B', ext: (f.name.split('.').pop() || '').toLowerCase() }));
+                    save({ attachments: [...attachments, ...next] }); toast(`${files.length} file(s) attached`); }
+                }}>
+                <input type="file" multiple style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files || []);
+                    if (files.length) { const next = files.map((f) => ({ name: f.name, size: f.size > 1024 ? Math.round(f.size / 1024) + ' KB' : f.size + ' B', ext: (f.name.split('.').pop() || '').toLowerCase() }));
+                      save({ attachments: [...attachments, ...next] }); toast(`${files.length} file(s) attached`); }
+                    e.target.value = '';
+                  }}
+                  ref={(el) => { if (el) { el._fileBtn = el; } }} />
+                {attachments.length ? (
+                  <div className="tkt-atts">
+                    {attachments.map((a, i) => (
+                      <div key={i} className="tkt-att">
+                        <span className="tkt-sub__ic"><Ic k="file" size={16} /></span>
+                        <span className="tkt-att__n">{a.name}</span>
+                        <span className="tkt-att__m mono">{a.size || ''}</span>
+                        <button className="btn btn--icon btn--ghost" style={{ marginLeft: 'auto', padding: 2 }}
+                          onClick={() => {
+                            const next = attachments.filter((_, k) => k !== i);
+                            save({ attachments: next });
+                          }}><Icon name="x" size={11} /></button>
+                      </div>
+                    ))}
+                    <button className="btn btn--sm btn--ghost" style={{ marginTop: 6 }}
+                      onClick={() => { const el = document.querySelector('.tkt-dropzone input[type=file]'); if (el) el.click(); }}>
+                      <Icon name="plus" size={12} />Add file
+                    </button>
+                  </div>
+                ) : (
+                  <div className="tkt-dropzone__empty" style={{ textAlign: 'center', padding: '16px 0', cursor: 'pointer' }}
+                    onClick={() => { const el = document.querySelector('.tkt-dropzone input[type=file]'); if (el) el.click(); }}>
+                    <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>Drop files here, or click to browse</p>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -395,13 +428,18 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
             <div className="tkt-sec">
               <div className="row between" style={{ alignItems: 'center' }}>
                 <div className="eyebrow">SUB-TASKS &amp; BUGS{kids.length ? ` · ${subDone}/${kids.length}` : ''}</div>
-                <button className="btn btn--sm btn--ghost" onClick={() => setBugOpen(true)}>
-                  <Ic k="bug" size={12} />File a bug
-                </button>
+                <div className="row gap1">
+                  <button className="btn btn--sm btn--ghost" onClick={() => setSubtaskOpen(true)}>
+                    <Ic k="plus" size={12} />Sub-task
+                  </button>
+                  <button className="btn btn--sm btn--ghost" onClick={() => setBugOpen(true)}>
+                    <Ic k="bug" size={12} />File a bug
+                  </button>
+                </div>
               </div>
               {kids.length === 0 && (
                 <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>
-                  No sub-bugs. A regression in Verifying auto-files one here.
+                  No sub-items. Add a sub-task to break down work, or file a bug for a regression.
                 </p>
               )}
               {kids.map((c) => <SubBugRow key={c.id} node={c} tasks={tasks} depth={0} onOpen={onOpen} />)}
@@ -444,12 +482,22 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
                 : <span className="faint">—</span>
             } />
 
-            {/* Workflow · type — read-only (fixed on this board) */}
+            {/* Workflow · type — editable via menu (swap between workflows) */}
             <Prop icon="layers" label="Workflow · type" value={
-              <span className="row gap2">
+              <button className="tkt-edit" onClick={(e) => {
+                if (!wf || !workflows || workflows.length < 2) return;
+                openMenu(e.currentTarget, workflows.map((w) => ({
+                  label: w.name || w.type || 'Workflow',
+                  sub: w.type,
+                  dot: w.active ? 'var(--success)' : 'var(--text-3)',
+                  selected: (wf.id || wf.type) === (w.id || w.type),
+                  onClick: () => save({ workflow_id: w.id }),
+                })));
+              }}>
                 <span className="tchip" style={{ ['--tc']: fm.color }}>{fm.label}</span>
                 <span style={{ fontSize: 'var(--t-sm)' }}>{wfName}</span>
-              </span>
+                {workflows && workflows.length > 1 && <Icon name="chevDown" size={11} />}
+              </button>
             } />
 
             {/* Priority — read-only (inherited from the initiative) */}
@@ -567,6 +615,20 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, onClos
           members={members}
           tasks={tasks}
           onCreated={() => { setBugOpen(false); onChanged && onChanged(); }}
+        />
+      )}
+      {subtaskOpen && (
+        <CreateTaskModal
+          open={subtaskOpen}
+          onClose={() => setSubtaskOpen(false)}
+          iid={iid}
+          kind="task"
+          parentId={t.id}
+          members={members}
+          tasks={tasks}
+          workflow={wf}
+          workflows={workflows}
+          onCreated={() => { setSubtaskOpen(false); onChanged && onChanged(); }}
         />
       )}
     </div>
@@ -1199,30 +1261,85 @@ function DemoSeam({ t, onChanged }) {
   );
 }
 
-/* Activity — comment thread + add (listComments / addComment). */
+/* Activity — comment thread with reply + activity log tab. */
 function Comments({ t }) {
+  const [tab, setTab] = useState('comments');
   const [list, setList] = useState(null);
   const [v, setV] = useState('');
+  const [rv, setRv] = useState('');
+  const [replyTo, setReplyTo] = useState('');
+  const [activities, setActivities] = useState(null);
   const load = useCallback(() => { api.listComments(t.id).then((r) => setList(r.comments || [])).catch(() => setList([])); }, [t.id]);
+  const loadAct = useCallback(() => { api.getTaskActivity(t.id).then((r) => setActivities((r && (r.events || r.activity)) || [])).catch(() => setActivities([])); }, [t.id]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (tab === 'activity') loadAct(); }, [tab, loadAct]);
   const add = async () => { if (!v.trim()) return; try { await api.addComment(t.id, v); setV(''); load(); } catch (e) { toast(e.message); } };
+  const addReply = async () => { if (!rv.trim() || !replyTo) return; try { await api.addComment(t.id, rv, replyTo); setRv(''); setReplyTo(''); load(); } catch (e) { toast(e.message); } };
+  const childrenOf = (parentId) => (list || []).filter((c) => c.parent_id === parentId);
   return (
     <>
-      <div className="eyebrow">ACTIVITY</div>
-      {list && list.length === 0 && (
-        <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>No comments yet — start the thread.</p>
-      )}
-      {(list || []).map((c) => (
-        <div key={c.id} className="tkt-act">
-          <span className="tkt-act__a">{c.author?.name ? <ActAvatar person={c.author} size={22} /> : <ActAvatar person={{ name: 'Act' }} size={22} />}</span>
-          <div className="tkt-act__b"><b className="strong">{c.author?.name || 'Act'}</b> {c.body}</div>
-        </div>
-      ))}
-      <div className="tkt-cbar">
-        <input className="tkt-input grow" value={v} onChange={(e) => setV(e.target.value)} placeholder="Add a comment…"
-          onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
-        <button className="btn btn--sm btn--accent" onClick={add}><Icon name="share" size={12} />Send</button>
+      <div className="row gap1" style={{ marginBottom: 8 }}>
+        <button className={`btn btn--sm ${tab === 'comments' ? 'btn--accent' : 'btn--ghost'}`} onClick={() => setTab('comments')}>Comments ({list ? list.length : '…'})</button>
+        <button className={`btn btn--sm ${tab === 'activity' ? 'btn--accent' : 'btn--ghost'}`} onClick={() => setTab('activity')}>Activity</button>
       </div>
+      {tab === 'activity' ? (
+        <>
+          {activities && activities.length === 0 && (
+            <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>No activity yet.</p>
+          )}
+          {(activities || []).map((a, i) => (
+            <div key={a.id || i} className="tkt-act" style={{ opacity: 0.85 }}>
+              <span className="tkt-act__a">{a.actor?.name ? <ActAvatar person={a.actor} size={20} /> : <ActAvatar person={{ name: 'System' }} size={20} />}</span>
+              <div className="tkt-act__b" style={{ fontSize: 'var(--t-sm)' }}>
+                <b className="strong">{a.actor?.name || 'System'}</b> {a.title}{a.detail ? <span className="faint"> — {a.detail}</span> : ''}
+                <span className="mono faint" style={{ fontSize: 'var(--t-xs)', marginLeft: 6 }}>{a.ts ? fmtDateTime(a.ts) : ''}</span>
+              </div>
+            </div>
+          ))}
+        </>
+      ) : (
+        <>
+          {list && list.length === 0 && (
+            <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>No comments yet — start the thread.</p>
+          )}
+          {(list || []).filter((c) => !c.parent_id).map((c) => (
+            <div key={c.id}>
+              <div className="tkt-act">
+                <span className="tkt-act__a">{c.author?.name ? <ActAvatar person={c.author} size={22} /> : <ActAvatar person={{ name: 'Act' }} size={22} />}</span>
+                <div className="tkt-act__b">
+                  <b className="strong">{c.author?.name || 'Act'}</b> {c.body}
+                  <button className="btn btn--icon btn--ghost" style={{ padding: '2px 6px', fontSize: 'var(--t-xs)', marginLeft: 6 }}
+                    onClick={() => setReplyTo(replyTo === c.id ? '' : c.id)}>
+                    <Icon name="reply" size={11} />
+                  </button>
+                </div>
+              </div>
+              {childrenOf(c.id).map((r) => (
+                <div key={r.id} className="tkt-act" style={{ marginLeft: 36 }}>
+                  <span className="tkt-act__a">{r.author?.name ? <ActAvatar person={r.author} size={20} /> : <ActAvatar person={{ name: 'Act' }} size={20} />}</span>
+                  <div className="tkt-act__b" style={{ fontSize: 'var(--t-sm)' }}>
+                    <b className="strong">{r.author?.name || 'Act'}</b> {r.body}
+                  </div>
+                </div>
+              ))}
+              {replyTo === c.id && (
+                <div className="tkt-cbar" style={{ marginLeft: 36, marginTop: 4 }}>
+                  <input className="tkt-input grow" value={rv} onChange={(e) => setRv(e.target.value)}
+                    placeholder="Write a reply…" autoFocus
+                    onKeyDown={(e) => { if (e.key === 'Enter') addReply(); if (e.key === 'Escape') { setReplyTo(''); setRv(''); } }} />
+                  <button className="btn btn--sm btn--accent" onClick={addReply}><Icon name="share" size={12} />Reply</button>
+                  <button className="btn btn--sm btn--ghost" onClick={() => { setReplyTo(''); setRv(''); }}>Cancel</button>
+                </div>
+              )}
+            </div>
+          ))}
+          <div className="tkt-cbar">
+            <input className="tkt-input grow" value={v} onChange={(e) => setV(e.target.value)} placeholder="Add a comment…"
+              onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
+            <button className="btn btn--sm btn--accent" onClick={add} disabled={!v.trim()}><Icon name="share" size={12} />Send</button>
+          </div>
+        </>
+      )}
     </>
   );
 }

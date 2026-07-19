@@ -29,6 +29,7 @@ import {
   EmptyState,
   Skeleton,
 } from "@/components/atmos-ui";
+import UserAvatar from "@/components/UserAvatar";
 import { dataLinkProps, hasDataFilter, allSignalIds, kgSignalIds } from "./dataLink";
 
 const xs = { fontSize: "var(--t-xs)" };
@@ -173,11 +174,20 @@ function AttDetail({ att, pair, iid, onClose }) {
     att._sig?.why ||
     att._sig?.summary ||
     "";
+  const integration = att._sig?.integration || pair?.integration || "";
+  const stream = att._sig?.stream || pair?.stream || "";
+  const person = att._sig?.by || null;
+  const sourceUrl = att._sig?.source_url || att._sig?.url || "";
+  const tags = att._sig?.tags || att._sig?.labels || [];
+  const relatedRecords = att._sig?.related_records || pair?.records || 0;
 
   return (
     <div className="att-detail">
       <div className="row between" style={{ marginBottom: 8 }}>
-        <span className="chip chip--mono">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+        <span className="row gap2" style={{ alignItems: "center" }}>
+          <span className="chip chip--mono">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+          {integration && <BrandLogo slug={integration} name={integration} size={16} />}
+        </span>
         <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
           Close
         </Button>
@@ -185,7 +195,12 @@ function AttDetail({ att, pair, iid, onClose }) {
       {att.type === "message" && (
         <div className="att-bubble">
           <div className="att-bubble__head">
-            <span className="strong">{att.by}</span>
+            <span className="row gap1" style={{ alignItems: "center" }}>
+              {person?.name ? (
+                <UserAvatar user={{ name: person.name, email: person.email, avatar: person.avatar, id: person.id }} size={20} />
+              ) : null}
+              <span className="strong">{att.by}</span>
+            </span>
             <span className="att-bubble__time">{att.when}</span>
           </div>
           <div className="att-bubble__txt">{excerpt || att.label}</div>
@@ -207,15 +222,47 @@ function AttDetail({ att, pair, iid, onClose }) {
           </div>
           <div className="att-state__row">
             <span className="att-state__k">Source</span>
-            <span>{pair?.src || att.source || "Initiative evidence"}</span>
+            <span className="row gap1" style={{ alignItems: "center" }}>
+              {integration && <BrandLogo slug={integration} name={integration} size={14} />}
+              {pair?.src || att.source || "Initiative evidence"}
+              {stream ? ` / ${stream}` : ""}
+            </span>
           </div>
           <div className="att-state__row">
             <span className="att-state__k">Observed</span>
             <span className="num">
               {att.when}
-              {pair?.records ? ` · across ${pair.records} records` : ""}
+              {relatedRecords > 0 ? ` · across ${relatedRecords} records` : ""}
             </span>
           </div>
+          {person?.name && (
+            <div className="att-state__row">
+              <span className="att-state__k">By</span>
+              <span className="row gap1" style={{ alignItems: "center" }}>
+                <UserAvatar user={{ name: person.name, email: person.email, avatar: person.avatar, id: person.id }} size={18} />
+                {person.name}
+              </span>
+            </div>
+          )}
+          {sourceUrl && (
+            <div className="att-state__row">
+              <span className="att-state__k">Link</span>
+              <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="faint" style={{ ...xs, textDecoration: "underline" }}
+                onClick={(e) => e.stopPropagation()}>
+                {sourceUrl.length > 50 ? sourceUrl.slice(0, 50) + "…" : sourceUrl}
+              </a>
+            </div>
+          )}
+          {tags.length > 0 && (
+            <div className="att-state__row">
+              <span className="att-state__k">Tags</span>
+              <span className="row gap1" style={{ flexWrap: "wrap" }}>
+                {tags.slice(0, 6).map((t, i) => (
+                  <span key={i} className="chip chip--mono" style={xs}>{typeof t === "string" ? t : t.name || t.label || t}</span>
+                ))}
+              </span>
+            </div>
+          )}
         </div>
       )}
       {loading && (
@@ -234,18 +281,46 @@ function AttDetail({ att, pair, iid, onClose }) {
           )}
         </div>
       )}
+      {excerpt && att.type !== "message" && att.type !== "transcript" && (
+        <div className="col gap1" style={{ marginTop: 12 }}>
+          <span className="metric__label" style={xs}>Full excerpt</span>
+          <p style={{ fontSize: "var(--t-sm)", lineHeight: 1.5 }}>{excerpt}</p>
+        </div>
+      )}
     </div>
   );
 }
 
 function AttRow({ att, onOpen }) {
+  const person = att._sig?.by || null;
+  const sourceUrl = att._sig?.source_url || att._sig?.url || "";
+  const isFile = att.type === "file";
+  const isPage = att.type === "page";
+  const isStatement = att.type === "statement" || att.type === "message" || att.type === "transcript";
   return (
     <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(att)}>
       <span className="att-row__lead">{attLead(att)}</span>
       <span className="att-row__t">{att.label}</span>
       <span className="att-row__tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
       <span className="att-row__by">
-        {att.by === "Vernais" ? `Vernais · ${att.when}` : `${att.by} · ${att.when}`}
+        <span className="row gap1" style={{ alignItems: "center", display: "inline-flex" }}>
+          {person?.name ? (
+            <UserAvatar user={{ name: person.name, email: person.email, avatar: person.avatar, id: person.id }} size={16} />
+          ) : isStatement ? (
+            <UserAvatar user={{ name: att.by }} size={16} />
+          ) : null}
+          {isFile ? (
+            <>
+              <FileBadge ext={(att.label.split(".").pop() || "file").toLowerCase()} size={14} />
+              <span>{att.by}</span>
+            </>
+          ) : isPage ? (
+            <><span className="chip chip--mono" style={{ ...xs, lineHeight: "14px" }}>PAGE</span><span>{att.by}</span></>
+          ) : (
+            <span>{att.by}</span>
+          )}
+          <span className="faint">· {att.when}</span>
+        </span>
       </span>
       <span className="att-row__go" aria-hidden="true">
         <Icon name="chevRight" size={13} />
@@ -344,6 +419,9 @@ function InvEvidenceRow({ item, onOpen }) {
 function InvEvidenceDetail({ item, onClose }) {
   if (!item) return null;
   const slug = item.integration_slug || item.integration;
+  const person = item.by || item.author || null;
+  const sourceUrl = item.source_url || item.url || "";
+  const tags = item.tags || item.labels || [];
   return (
     <div className="att-detail">
       <div className="row between" style={{ marginBottom: 8 }}>
@@ -355,18 +433,78 @@ function InvEvidenceDetail({ item, onClose }) {
           Close
         </Button>
       </div>
-      <p style={{ fontSize: "var(--t-sm)" }}>{item.claim}</p>
-      {(item.integration || item.time) && (
-        <div className="row gap3 faint" style={{ ...xs, marginTop: 8 }}>
-          {item.integration && (
+      <p style={{ fontSize: "var(--t-sm)", lineHeight: 1.5 }}>{item.claim}</p>
+      <div className="att-state" style={{ marginTop: 10 }}>
+        {(item.integration || item.stream) && (
+          <div className="att-state__row">
+            <span className="att-state__k">Source</span>
             <span>
-              {item.integration}
-              {item.stream ? ` / ${item.stream}` : ""}
+              {slug && <BrandLogo slug={slug} name={item.integration} size={14} />}
+              {" "}{item.integration}{item.stream ? ` / ${item.stream}` : ""}
             </span>
-          )}
-          {item.time && <span>{relT(item.time)}</span>}
-        </div>
-      )}
+          </div>
+        )}
+        {item.time && (
+          <div className="att-state__row">
+            <span className="att-state__k">Observed</span>
+            <span>{relT(item.time)}</span>
+          </div>
+        )}
+        {item.type_label && (
+          <div className="att-state__row">
+            <span className="att-state__k">Type</span>
+            <span className="chip chip--mono" style={xs}>{item.type_label}</span>
+          </div>
+        )}
+        {item.confidence != null && (
+          <div className="att-state__row">
+            <span className="att-state__k">Confidence</span>
+            <span>{Math.round(item.confidence * 100)}%</span>
+          </div>
+        )}
+        {person?.name && (
+          <div className="att-state__row">
+            <span className="att-state__k">By</span>
+            <span className="row gap1" style={{ alignItems: "center" }}>
+              {person.avatar || person.name ? (
+                <UserAvatar user={{ name: person.name, email: person.email, avatar: person.avatar, id: person.id }} size={18} />
+              ) : null}
+              {person.name}
+            </span>
+          </div>
+        )}
+        {sourceUrl && (
+          <div className="att-state__row">
+            <span className="att-state__k">Link</span>
+            <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="faint" style={{ ...xs, textDecoration: "underline" }}
+              onClick={(e) => e.stopPropagation()}>
+              {sourceUrl.length > 50 ? sourceUrl.slice(0, 50) + "…" : sourceUrl}
+            </a>
+          </div>
+        )}
+        {item.stream && (
+          <div className="att-state__row">
+            <span className="att-state__k">Stream</span>
+            <span className="mono faint" style={xs}>{item.stream}</span>
+          </div>
+        )}
+        {item.source && (
+          <div className="att-state__row">
+            <span className="att-state__k">Origin</span>
+            <span>{item.source}</span>
+          </div>
+        )}
+        {tags.length > 0 && (
+          <div className="att-state__row">
+            <span className="att-state__k">Tags</span>
+            <span className="row gap1" style={{ flexWrap: "wrap" }}>
+              {tags.slice(0, 8).map((t, i) => (
+                <span key={i} className="chip chip--mono" style={xs}>{typeof t === "string" ? t : t.name || t.label || t}</span>
+              ))}
+            </span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -442,7 +580,15 @@ function proposalTotals(items) {
 }
 
 function PostProposalRowList({ items, iid }) {
-  const [openItem, setOpenItem] = useState(null);
+  const [openSources, setOpenSources] = useState(new Set());
+  const toggleSource = (key) => {
+    setOpenSources((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   // Collapse repeated, same-intervention proposals into one compact row. The
   // count includes a signal's own deduplicated cluster count, so ×3 means three
   // captured records—not an arbitrary UI counter.
@@ -467,14 +613,7 @@ function PostProposalRowList({ items, iid }) {
     return [...groups.values()];
   }, [items]);
   if (!proposals.length) return <p className="faint" style={xs}>No proposed solutions linked yet.</p>;
-  return openItem ? (
-    <AttDetail
-      att={openItem}
-      pair={{ src: POST_SRC_LABEL[openItem.source] }}
-      iid={iid}
-      onClose={() => setOpenItem(null)}
-    />
-  ) : (
+  return (
     <div>
       {proposals.map(({ key, sig, att, receipt, alignment, signalCount, records }) => {
         const completed = records.filter(({ sig: item }) => item.solution_review?.status === "accepted");
@@ -482,26 +621,43 @@ function PostProposalRowList({ items, iid }) {
         const review = completed[0]?.sig?.solution_review || sig.solution_review || {};
         const matchedSolution = alignment.matched_solution_human_id || receipt.solution_id || "linked solution";
         const matchedHypothesis = alignment.matched_hypothesis_human_id || receipt.hypothesis_id || "this hypothesis";
+        const sourceOpen = openSources.has(key);
         return (
-          <div key={key} className="row" style={{ padding: "11px 0", gap: 10, alignItems: "flex-start", borderTop: "1px solid var(--line)" }}>
-            <span className="chip chip--mono" style={{ ...xs, color: "var(--accent)", marginTop: 1 }}>PROPOSAL</span>
-            <div className="col" style={{ gap: 4, minWidth: 0, flex: 1 }}>
-              <div className="strong" style={{ fontSize: "var(--t-sm)", lineHeight: 1.4 }}>{sig.solution_statement || sig.label}</div>
-              <div className="faint" style={{ ...xs, lineHeight: 1.4 }}>
-                Matches <b className="strong" style={{ color: "var(--text)" }}>{matchedSolution}</b>
-                {matchedHypothesis ? <> · {matchedHypothesis}</> : null}
-                {alignment.match_score != null ? ` · ${Math.round(Number(alignment.match_score) * 100)}% fit` : ""}
-                {` · ×${signalCount} signal${signalCount === 1 ? "" : "s"}`}
+          <div key={key} style={{ borderTop: "1px solid var(--line)" }}>
+            <div className="row" style={{ padding: "11px 0", gap: 10, alignItems: "flex-start" }}>
+              <span className="chip chip--mono" style={{ ...xs, color: "var(--accent)", marginTop: 1 }}>PROPOSAL</span>
+              <div className="col" style={{ gap: 4, minWidth: 0, flex: 1 }}>
+                <div className="strong" style={{ fontSize: "var(--t-sm)", lineHeight: 1.4 }}>{sig.solution_statement || sig.label}</div>
+                <div className="faint" style={{ ...xs, lineHeight: 1.4 }}>
+                  Matches <b className="strong" style={{ color: "var(--text)" }}>{matchedSolution}</b>
+                  {matchedHypothesis ? <> · {matchedHypothesis}</> : null}
+                  {alignment.match_score != null ? ` · ${Math.round(Number(alignment.match_score) * 100)}% fit` : ""}
+                  {` · ×${signalCount} signal${signalCount === 1 ? "" : "s"}`}
+                </div>
+              </div>
+              <div className="col" style={{ alignItems: "flex-end", gap: 5, flexShrink: 0 }}>
+                {pending > 0 ? (
+                  <span className="chip chip--mono" style={{ ...xs, color: "var(--warn)" }}>{pending} TO REVIEW</span>
+                ) : (
+                  <span className="chip chip--mono" style={{ ...xs, color: "var(--success)" }}>TASK CREATED{review.task_ref ? ` · ${review.task_ref}` : ""}</span>
+                )}
+                <Button variant="ghost" size="sm"
+                  iconRight={sourceOpen ? "chevDown" : "chevRight"}
+                  onClick={() => toggleSource(key)}>
+                  {sourceOpen ? "Hide source" : "Source"}
+                </Button>
               </div>
             </div>
-            <div className="col" style={{ alignItems: "flex-end", gap: 5, flexShrink: 0 }}>
-              {pending > 0 ? (
-                <span className="chip chip--mono" style={{ ...xs, color: "var(--warn)" }}>{pending} TO REVIEW</span>
-              ) : (
-                <span className="chip chip--mono" style={{ ...xs, color: "var(--success)" }}>TASK CREATED{review.task_ref ? ` · ${review.task_ref}` : ""}</span>
-              )}
-              <Button variant="ghost" size="sm" iconRight="chevRight" onClick={() => setOpenItem(att)}>Source</Button>
-            </div>
+            {sourceOpen && (
+              <div style={{ padding: "0 0 12px 0" }}>
+                <AttDetail
+                  att={att}
+                  pair={{ src: POST_SRC_LABEL[att.source] }}
+                  iid={iid}
+                  onClose={() => toggleSource(key)}
+                />
+              </div>
+            )}
           </div>
         );
       })}
@@ -1159,7 +1315,7 @@ function HypDetail({
         <div className="col" style={{ gap: 0 }}>
           {/* hypothesis header */}
           <div className="detail-hero">
-            <div className="row gap2" style={{ marginBottom: 11 }}>
+            <div className="tag-group" style={{ marginBottom: 11 }}>
               <Chip mono>{h.human_id || h.id}</Chip>
               <span className="chip chip--mono" style={{ color: statusBadge.color, borderColor: statusBadge.color }}>
                 <span className="dot" style={{ background: statusBadge.color }} />

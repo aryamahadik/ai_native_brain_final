@@ -228,7 +228,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   // ── expanded task drawer (full-pane ticket page, .tkt — reference opens it in place) ─────────
   if (sel) return (
     <TaskDrawer iid={iid} task={sel} tasks={tasks} members={members} canEdit={canEdit}
-      workflow={taskWorkflow(sel, wfBy, workflows)} onClose={() => setOpen(null)}
+      workflow={taskWorkflow(sel, wfBy, workflows)} workflows={workflows} onClose={() => setOpen(null)}
       onOpen={(id) => setOpen(id)}
       onChanged={(closed) => {
         if (closed) setOpen(null);
@@ -250,7 +250,6 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
             {[
               { value: 'board', label: <><Icon name="grid" size={13} />Board</> },
               { value: 'list', label: <><Icon name="card" size={13} />List</> },
-              { value: 'table', label: <><Icon name="db" size={13} />Table</> },
             ].map((it) => (
               <button key={it.value} type="button" className={`actx-seg ${view === it.value ? 'is-on' : ''}`}
                 onClick={() => setViewX(it.value)}>{it.label}</button>
@@ -310,9 +309,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
           ? <PlanTable iid={iid} view="plan" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} canEdit={canEdit} onChanged={load} onOpen={(id) => setOpen(id)} />
           : view === 'list'
             ? <PlanTable iid={iid} view="list" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} canEdit={canEdit} onChanged={load} onOpen={(id) => setOpen(id)} />
-            : view === 'table'
-              ? <PlanTable iid={iid} view="table" tasks={visible} allTasks={tasks} members={members} workflows={workflows} wfBy={wfBy} canEdit={canEdit} onChanged={load} onOpen={(id) => setOpen(id)} />
-              : <BoardView tasks={visible} allTasks={tasks} workflow={selectedWf} wfBy={wfBy} workflows={workflows} canEdit={canEdit} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
+            : <BoardView tasks={visible} allTasks={tasks} workflow={selectedWf} wfBy={wfBy} workflows={workflows} canEdit={canEdit} onOpen={(t) => setOpen(t.id)} onTransition={transition} />}
       </div>
 
     </div>

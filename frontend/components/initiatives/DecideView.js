@@ -85,53 +85,33 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
         <span className="att-row__lead" aria-hidden="true">{src.icon}</span>
         <div className="att-row__main">
           <div className="att-row__t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
-          <div className="att-row__by" style={{ ...xs, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 6px' }}>
+          <div className="tag-group" style={{ ...xs, flexWrap: 'wrap' }}>
             <span style={{ color: rel.color }}>{rel.label}</span>
-            <span>·</span>
             <span style={{ color: w.color }}>{w.label}</span>
             {worthScore && (
-              <>
-                <span>·</span>
-                <span className="mono">{worthScore}</span>
-              </>
+              <span className="mono">{worthScore}</span>
             )}
             {routing && !routing.hideTarget && (
-              <>
-                <span><Icon name="arrowR" size={11} /></span>
-                <span style={{ color: routing.color }}>{routing.label}</span>
-              </>
+              <span style={{ color: routing.color }}><Icon name="arrowR" size={11} /> {routing.label}</span>
             )}
             {isLive && (
-              <>
-                <span>·</span>
-                <span className="chip chip--mono" style={{ ...xs, color: 'var(--accent)' }}>LIVE</span>
-              </>
+              <span className="chip chip--mono" style={{ ...xs, color: 'var(--accent)' }}>LIVE</span>
             )}
             {a.review_origin === 'post_initiative_solution' && (
               <>
-                <span>·</span>
                 <span className="chip chip--mono" style={{ ...xs, color: reviewAccepted ? 'var(--success)' : undefined }}>
                   {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'POST-CREATION PROPOSAL'}
                 </span>
                 {a.match_reason && (
-                  <>
-                    <span>·</span>
-                    <span title={a.match_reason}>{a.alignment_status === 'matched' ? 'same intervention' : 'not auto-attached'}</span>
-                  </>
+                  <span title={a.match_reason} style={{ color: 'var(--text-2)' }}>{a.alignment_status === 'matched' ? 'same intervention' : 'not auto-attached'}</span>
                 )}
               </>
             )}
             {a.count > 0 && (
-              <>
-                <span>·</span>
-                <span>{a.count} record{a.count > 1 ? 's' : ''}</span>
-              </>
+              <span>{a.count} record{a.count > 1 ? 's' : ''}</span>
             )}
             {memberCount > 0 && (
-              <>
-                <span>·</span>
-                <span>{memberCount} attached</span>
-              </>
+              <span>{memberCount} attached</span>
             )}
           </div>
           {a.review_origin === 'post_initiative_solution' && a.alignment_status !== 'matched' && a.match_reason && (
@@ -166,7 +146,7 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
             onClick={() => onAccept && onAccept(a)}>
             {acceptBusy ? 'Adding…' : 'Accept · create task'}
           </Button>
-          <Button variant="ghost" size="sm" disabled={rejectBusy}
+          <Button variant="ghost" size="sm" className="btn--ghost-danger" disabled={rejectBusy}
             onClick={() => onReject && onReject(a)}>Reject</Button>
           <span className="faint" style={xs}>{a.worth === 'green' ? 'recommended' : 'review first'}</span>
         </div>
@@ -178,7 +158,7 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
 // ── Alignment panel — every hypothesis this solution is scored against (server-computed embedding-cosine
 // fit, sol.hyp_fit), the best fit highlighted, sorted anchored-first so the PM can see at a glance whether
 // a solution actually addresses the ANCHORED hypothesis (not just whichever one it fits best). ──────────
-function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId }) {
+function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick }) {
   const isAnchored = (h) => !!h.anchored || (anchoredId != null && h.id === anchoredId);
   const fitById = {};
   for (const f of (sol.hyp_fit || [])) fitById[f.id] = f.score;
@@ -219,14 +199,17 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId }) {
             const aligned = sol.best_fit_hyp_id != null && h.id === sol.best_fit_hyp_id;
             const score = fitById[h.id];
             return (
-              <div key={h.id} className="hcard">
-                <div className="row gap2" style={{ marginBottom: 6 }}>
+              <div key={h.id} className="hcard" style={{ cursor: 'pointer' }}
+                role="button" tabIndex={0}
+                onClick={() => onHypClick?.(h)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onHypClick?.(h); } }}>
+                <div className="tag-group" style={{ marginBottom: 6, flexWrap: 'wrap', width: '100%' }}>
                   <Chip mono accent={isAnchored(h)}>
-                    {isAnchored(h) ? `ANCHORED · ${h.human_id || h.id}` : (h.human_id || h.id)}
+                    {isAnchored(h) ? 'ANCHORED · ' : ''}{h.human_id || h.id}
                   </Chip>
                   {aligned && <Chip mono accent>BEST FIT</Chip>}
                   <span className="grow" />
-                  {h.confidence_pct != null && <span className="mono faint" style={xs}>hypothesis {h.confidence_pct}%</span>}
+                  {h.confidence_pct != null && <span className="mono faint" style={{ ...xs, borderRight: 'none' }}>hypothesis {h.confidence_pct}%</span>}
                 </div>
                 <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{h.statement}</div>
                 {score != null && (
@@ -280,7 +263,7 @@ function chainMath(sol, hyps = []) {
   };
 }
 
-function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId, canEdit = true }) {
+function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId, canEdit = true, onHypClick }) {
   const effort = deriveEffort(sol);
   // Direct attachments are already accepted evidence.  The review control is
   // intentionally reserved for post-creation solution/task proposals; statements
@@ -303,17 +286,13 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
           {/* Minimal, readable meta: the ID, which HYPOTHESIS this solution addresses (the mapping), effort,
               and the one actionable count. The full confidence math (Hypothesis %, Fit %, evidence, chain) lives
               in the solution detail + the Alignment panel — it made this row an unreadable wall of badges. */}
-          <div className="hyprow__m">
+          <div className="hyprow__m tag-group">
             <span className="ent-code">{sol.human_id || sol.id}</span>
             {sol.is_current && <Chip mono accent>CURRENT</Chip>}
             <AlignChip sol={sol} hyps={hyps} />
-            <span>·</span>
-            <span>Effort {effort}</span>
+            <span style={{ color: 'var(--text-2)' }}>Effort {effort}</span>
             {openReviews.length > 0 && (
-              <>
-                <span>·</span>
-                <span style={{ color: 'var(--accent)' }}>{openReviews.length} to review</span>
-              </>
+              <span style={{ color: 'var(--accent)' }}>{openReviews.length} to review</span>
             )}
           </div>
         </div>
@@ -350,7 +329,7 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
         </div>
       )}
       {alignOpen && hyps.length > 0 && (
-        <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} anchoredId={anchoredId} />
+        <HypAlignPanel sol={sol} hyps={hyps} filter={alignFilter} onSetFilter={onSetAlignFilter} anchoredId={anchoredId} onHypClick={onHypClick} />
       )}
     </div>
   );
@@ -460,22 +439,21 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
             {tm?.metric_name && (
               <div className="block block--box">
                 <div className="block__head"><span className="eyebrow">NORTH STAR · WHAT WE'RE TARGETING</span></div>
-                <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{tm.metric_name}</div>
-                <div className="row gap5" style={{ marginTop: 8 }}>
-                  <div className="col gap1">
-                    <span className="metric__label">At investigation</span>
-                    <span className="num strong">{tm.value_display || tm.value || ''}</span>
+                <div className="row gap4" style={{ marginTop: 6 }}>
+                  <div className="col" style={{ flex: 1, minWidth: 0 }}>
+                    <div className="strong" style={{ fontSize: 17, lineHeight: 1.3, marginBottom: 4 }}>{tm.metric_name}</div>
+                    {tm.definition && (
+                      <p className="faint" style={{ ...xs, lineHeight: 1.5, wordBreak: 'break-word' }}>{tm.definition}</p>
+                    )}
+                    {tm.formula && (
+                      <p className="mono" style={{ ...xs, color: 'var(--text-2)', marginTop: 6 }}>{tm.formula}</p>
+                    )}
                   </div>
-                  {tm.definition && (
-                    <div className="col gap1">
-                      <span className="metric__label">Definition</span>
-                      <span className="faint" style={xs}>
-                        {tm.definition.length > 48 ? `${tm.definition.slice(0, 48)}…` : tm.definition}
-                      </span>
-                    </div>
-                  )}
+                  <div className="col" style={{ alignItems: 'flex-end', flexShrink: 0 }}>
+                    <span className="metric__label">At investigation</span>
+                    <span className="num strong" style={{ fontSize: 28, lineHeight: 1 }}>{tm.value_display || tm.value || ''}</span>
+                  </div>
                 </div>
-                {tm.formula && <p className="mono faint" style={{ ...xs, marginTop: 8 }}>{tm.formula}</p>}
               </div>
             )}
 
@@ -570,36 +548,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
                 </div>
               </div>
             </div>
-            <div className="drail__card dc-math">
-              <span className="eyebrow dc-math__head">EVIDENCE MATH · DECISION CHAIN</span>
-              <div className="dc-math__grid">
-                <div className="dc-math__cell">
-                  <span className="dc-math__label">Hypothesis confidence</span>
-                  <span className="dc-math__value">{math.hypothesisPct != null ? `${math.hypothesisPct}%` : '—'}</span>
-                </div>
-                <div className="dc-math__cell">
-                  <span className="dc-math__label">Hypothesis → solution fit</span>
-                  <span className="dc-math__value">{math.alignmentPct != null ? `${math.alignmentPct}%` : 'Unlinked'}</span>
-                  <span className="dc-math__sub">{math.linkageLabel}{math.semanticPct != null ? ` · semantic ${math.semanticPct}%` : math.lexicalPct != null ? ` · target overlap ${math.lexicalPct}%` : ''}</span>
-                </div>
-                <div className="dc-math__cell">
-                  <span className="dc-math__label">Direct solution evidence</span>
-                  <span className="dc-math__value">{math.evidenceReady ? `${math.directEvidencePct}%` : 'Awaiting'}</span>
-                  <span className="dc-math__sub">{math.cc.direct_attachments || 0} supporting · {math.cc.counter_attachments || 0} counter</span>
-                </div>
-                <div className="dc-math__cell">
-                  <span className="dc-math__label">Whole-chain confidence</span>
-                  <span className={`dc-math__value ${math.evidenceReady ? 'dc-math__value--accent' : 'dc-math__value--muted'}`}>
-                    {math.evidenceReady ? `${math.chainPct}%` : 'Unscored'}
-                  </span>
-                </div>
-              </div>
-              <p className="dc-math__note">
-                {math.evidenceReady
-                  ? `${math.cc.hypothesis_context_contribution_pct || 0} pts of hypothesis context + ${math.cc.direct_solution_contribution_pct || 0} pts of direct solution evidence${math.cc.counter_evidence_penalty_pct ? ` − ${math.cc.counter_evidence_penalty_pct} pts counter-evidence` : ''}.`
-                  : 'Fit measures whether the action addresses this hypothesis; it is not proof the action works. No direct signal supports this intervention yet, so it remains a candidate.'}
-              </p>
-            </div>
+
             {hyp?.statement && (() => {
               const pct = hyp.confidence_pct != null
                 ? hyp.confidence_pct
@@ -683,7 +632,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
   );
 }
 
-export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail, initialSolutionId = null, onOpenSolutionChange, onInitiativeUpdated }) {
+export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail, initialSolutionId = null, onOpenSolutionChange, onInitiativeUpdated, onGoToValidate }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [detailId, setDetailId] = useState(null);
@@ -927,7 +876,8 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                   alignFilter={alignFilter}
                   onSetAlignFilter={setAlignFilter}
                   anchoredId={anchoredId}
-                  canEdit={canEdit} />
+                  canEdit={canEdit}
+                  onHypClick={(h) => onGoToValidate?.(h.id)} />
               ))}
             </div>
           ) : (
