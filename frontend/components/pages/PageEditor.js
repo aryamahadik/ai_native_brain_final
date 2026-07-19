@@ -613,6 +613,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const collabRef = useRef(null);        // the bound provider handle { applyLocalBlocks, setCursor, destroy, connected }
   const collabActiveRef = useRef(false); // true once the room is synced → collab (not REST) is the writer
   const applyRemoteRef = useRef(null);   // latest caret-preserving remote-apply closure (the mount effect calls this)
+  const applyRemoteMetaRef = useRef(null);   // latest remote page-metadata apply closure (title/icon/cover/visibility)
   const selfConnRef = useRef(null);      // this connection's server-assigned id (to exclude self from presence)
   const [presence, setPresence] = useState([]);   // [{conn,user,block,color}] of everyone in the page room
   const [remoteCursors, setRemoteCursors] = useState([]);   // [{clientID,user:{name,color},cursor:{blockId,pos}}] peers' exact carets
@@ -675,7 +676,30 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   // local caret stays glued to its character with zero drift and zero lost text (was: keep-local-for-focused,
   // which stranded the peer's merged chars in the DOM and let the next keystroke overwrite them).
   // Reassigned every render so the once-bound provider always calls the latest closure.
-  applyRemoteRef.current = (remoteBlocks) => { setBlocks(remoteBlocks); };
+  applyRemoteRef.current = (remoteBlocks) => {
+    // Mirror the server's persist-time dedupe-by-id (pages/collab.py Room.blocks): a >grace reconnect that
+    // re-merges an evicted client's old CRDT lineage can transiently carry duplicate block ids in the LIVE
+    // Doc; keep the FIRST occurrence so React doesn't hit duplicate-key collisions and the view matches the
+    // persisted page. Deterministic (same rule as the server) → all peers converge to the same deduped view.
+    // A no-op in the normal (no-dup) case.
+    if (Array.isArray(remoteBlocks)) {
+      const seen = new Set(); const out = [];
+      for (const b of remoteBlocks) { const k = b && b.id; if (k != null && seen.has(k)) continue; if (k != null) seen.add(k); out.push(b); }
+      setBlocks(out);
+    } else { setBlocks(remoteBlocks); }
+  };
+
+  // REMOTE meta apply: a peer changed page title / icon / cover. Meta lives OUTSIDE the shared Y.Doc, so it
+  // arrives as a plain relayed 't:meta' frame (not a CRDT update). ONLY title/icon/cover are adopted —
+  // owner-only settings (visibility/collab/locked/verified) are intentionally NOT live-relayed (the server
+  // drops them; they carry no authorization over the socket) and propagate via the authoritative REST path.
+  // Reassigned every render so the once-bound provider calls the latest closure. Inert when collab is off.
+  applyRemoteMetaRef.current = (m) => {
+    if (!m || typeof m !== 'object') return;
+    if (typeof m.title === 'string') setTitle(m.title);
+    if (typeof m.icon === 'string') setIcon(m.icon);
+    if (typeof m.cover === 'string') setCover(m.cover);
+  };
 
   // Bind / unbind the page collaboration room. The dynamic import means yjs + the provider load ONLY when
   // the flag is on AND this effect runs — when off, nothing is imported and no WebSocket opens.
@@ -688,6 +712,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         onBlocks: (rb) => { if (applyRemoteRef.current) applyRemoteRef.current(rb); },
         onPresence: (list, self) => { if (self) selfConnRef.current = self; setPresence(Array.isArray(list) ? list : []); },
         onAwareness: (list) => setRemoteCursors(Array.isArray(list) ? list : []),
+        onMeta: (m) => { if (applyRemoteMetaRef.current) applyRemoteMetaRef.current(m); },
         onStatus: (connected) => {
           const wasActive = collabActiveRef.current;
           collabActiveRef.current = !!connected;
@@ -796,7 +821,17 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   // clobber the restore with a stale rev). Mirrors the uploadPageDoc adopt path.
   const onRestoreVersion = useCallback((res) => {
     pendingBlocks.current = null; clearTimeout(saveTimer.current);
-    if (res?.blocks) setBlocks(res.blocks);
+    if (res?.blocks) {
+      setBlocks(res.blocks);
+      // COLLAB: a restore adopts a WHOLESALE new block array. When the room is synced, push it into the
+      // shared Y.Doc so every collaborator converges IMMEDIATELY (and a rejoin re-seeds from the updated
+      // room) without the local user having to type — AND so the room's now-current Doc can't overwrite the
+      // restored DB on its next materialize. Inert when collab is off/not-synced (the REST rev below owns
+      // that path, byte-identical). reconcile() handles an all-ids-changed wholesale replace.
+      if (collabActiveRef.current && collabRef.current) {
+        try { collabRef.current.applyLocalBlocks(res.blocks); } catch { /* stays on REST */ }
+      }
+    }
     if (res?.rev != null) revRef.current = res.rev;
     setSaved('saved'); setShowHistory(false);
     toast('Version restored', { type: 'success' });
@@ -1063,7 +1098,19 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     },
   };
 
-  const saveMeta = useCallback((patch) => { clearTimeout(metaTimer.current); metaTimer.current = setTimeout(() => { updatePageMeta(pid, patch).then((p) => onMeta && onMeta(p)).catch(() => {}); }, 400); }, [pid, onMeta]);
+  const saveMeta = useCallback((patch) => {
+    clearTimeout(metaTimer.current);
+    metaTimer.current = setTimeout(() => {
+      // Broadcast the metadata change to live collaborators (title/icon/cover/visibility) — meta is NOT in
+      // the shared Y.Doc, so without this a peer wouldn't see it until they reload. Guarded on collab, so
+      // this is completely INERT when collaboration is off / not synced (byte-identical to before). Debounced
+      // inside the same metaTimer as the REST persist so per-keystroke title edits don't flood the socket.
+      if (collabActiveRef.current && collabRef.current) {
+        try { collabRef.current.sendMeta(patch); } catch { /* ignore */ }
+      }
+      updatePageMeta(pid, patch).then((p) => onMeta && onMeta(p)).catch(() => {});
+    }, 400);
+  }, [pid, onMeta]);
 
   // ── Tag this page to initiative(s): the whole page is sent to each as a signal (correlate + classify + attach) ──
   const [tagOpen, setTagOpen] = useState(false);
@@ -1210,7 +1257,15 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setImporting(true);
     try {
       const res = await uploadPageDoc(pid, f);
-      if (res.blocks) { pendingBlocks.current = null; clearTimeout(saveTimer.current); revRef.current = res.rev || revRef.current; setBlocks(res.blocks); setSaved('saved'); }
+      if (res.blocks) {
+        pendingBlocks.current = null; clearTimeout(saveTimer.current); revRef.current = res.rev || revRef.current; setBlocks(res.blocks); setSaved('saved');
+        // COLLAB: an import REPLACES the whole block array. When the room is synced, push it into the shared
+        // Y.Doc so collaborators converge immediately (and a rejoin sees it) without the local user typing,
+        // and the room can't overwrite the import on materialize. Inert when collab is off/not-synced.
+        if (collabActiveRef.current && collabRef.current) {
+          try { collabRef.current.applyLocalBlocks(res.blocks); } catch { /* stays on REST */ }
+        }
+      }
       toast(`Imported ${res.name || 'document'}`, { type: 'success' });
     } catch (err2) { toast(err2.message || 'Could not import the document', { type: 'error' }); }
     setImporting(false);

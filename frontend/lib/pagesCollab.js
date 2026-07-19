@@ -141,7 +141,7 @@ function reconcile(doc, yblocks, next) {
   }, LOCAL);
 }
 
-export function bindPageCollab(pid, { onBlocks, onPresence, onStatus, onAwareness, user } = {}) {
+export function bindPageCollab(pid, { onBlocks, onPresence, onStatus, onAwareness, onMeta, user } = {}) {
   const doc = new Y.Doc();
   const yblocks = doc.getArray(ROOT);
   const awareness = new Awareness(doc);        // Google-Docs-style remote cursors (relative caret positions)
@@ -282,6 +282,13 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus, onAwarenes
       try { applyAwarenessUpdate(awareness, b64decode(msg.a), 'remote'); } catch { /* ignore */ }
       return;
     }
+    if (msg.t === 'meta') {
+      // A peer changed page metadata (title/icon/cover/visibility/…) — NOT a Y.Doc field, so it arrives as a
+      // plain relayed frame (like awareness/cursor). Hand the patch to the editor to update its local
+      // title/icon/cover state. The change is already persisted by the sender via the REST updatePageMeta.
+      try { onMeta && onMeta(msg.meta || {}); } catch { /* swallow */ }
+      return;
+    }
     if (msg.t === 'sync_step1') {
       // the server's state vector → reply with everything the server is MISSING (our offline edits, if
       // any) + our own state vector (so the server sends back what WE are missing — the seed / backfill).
@@ -367,6 +374,14 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus, onAwarenes
     try { reconcile(doc, yblocks, next); } catch { /* never break the editor on a diff error */ }
   };
 
+  // Broadcast a page-metadata patch (title/icon/cover/visibility/…) to peers over the existing socket. Meta
+  // lives OUTSIDE the Y.Doc (it is page-level, not a block), so it is relayed as a plain frame, not a CRDT
+  // update. No-op when the socket isn't open — the REST persist (updatePageMeta) is the source of truth.
+  const sendMeta = (patch) => {
+    if (!patch || typeof patch !== 'object') return;
+    try { raw({ t: 'meta', meta: patch }); } catch { /* ignore */ }
+  };
+
   const flushCursor = () => {
     cursorTimer = null;
     if (pendingCursor === undefined) return;
@@ -425,7 +440,7 @@ export function bindPageCollab(pid, { onBlocks, onPresence, onStatus, onAwarenes
     ws = null;
   };
 
-  return { applyLocalBlocks, setCursor, getText, caretRel, caretIndex, destroy, connected: () => synced };
+  return { applyLocalBlocks, sendMeta, setCursor, getText, caretRel, caretIndex, destroy, connected: () => synced };
 }
 
 export default bindPageCollab;

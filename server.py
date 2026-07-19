@@ -8962,6 +8962,22 @@ if PAGES_COLLAB:
                 if not a or not isinstance(a, str) or len(a) > _pages_collab.MAX_AWARENESS_BYTES:
                     return
                 await _pc_mgr.broadcast(room, {"t": "awareness", "a": a}, exclude=conn)
+            elif t == "meta":
+                # A page-metadata change relayed to peers so they see it live (meta is page-level, NOT in the
+                # Y.Doc). The sender already PERSISTED it via the REST updatePageMeta route; this is a cosmetic
+                # live nudge. ONLY relay fields any collaborative EDITOR may legitimately change — title / icon
+                # / cover. Owner-only SETTINGS (visibility / collab / locked / verified) are DELIBERATELY NOT
+                # relayed: this frame carries no authorization (any member on a can-edit page can open the
+                # socket), so relaying them would let a non-owner transiently flip a peer's sharing/lock state
+                # (e.g. collab:false kicks the owner out of the live room). Those settings already propagate via
+                # the authoritative REST update_page route (peers pick them up on reload / next load).
+                m = msg.get("meta")
+                if not isinstance(m, dict):
+                    return
+                safe = {k: m[k] for k in ("title", "icon", "cover") if k in m}
+                if not safe:
+                    return
+                await _pc_mgr.broadcast(room, {"t": "meta", "meta": safe}, exclude=conn)
             elif t == "cursor":
                 now = time.monotonic()
                 if now - conn._last_cursor < _pages_collab.CURSOR_MIN_INTERVAL:
