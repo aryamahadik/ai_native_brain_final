@@ -23,37 +23,28 @@ from . import flows, store
 
 
 def _product_workflows(iid, target=None):
-    """All workflows (active + inactive) governing this initiative's Act board — the bound product's set,
-    else the WORKSPACE's product (so an initiative that was never explicitly bound to a product still gets
-    the user's edited workflows instead of the hardcoded built-in flows). None only when the workspace has
-    no product at all. `product_id` is an OPTIONAL create arg, so unbound is the common case — this fallback
-    is what actually makes the Act board dynamically adaptive to the workflows the user edits."""
+    """All workflows (active + inactive) governing this initiative's Act board = its BOUND product's set.
+    An initiative NOT bound to a product returns None → resolve_board uses the workspace's built-in DEFAULT
+    boards, independent of any product.
+
+    Why NOT the old "first product" fallback: it returned list_products()[0].workflows for every unbound
+    initiative, collapsing them all onto the most-recent product — so editing THAT product's workflow in
+    Settings changed EVERY unbound initiative ("changing one workflow changes all"). Now editing a product
+    only affects the initiatives actually assigned to it. To give an initiative a product's CUSTOM workflow,
+    assign it to that product (Initiatives → ⋯ → Add to product)."""
     try:
         rows = store._arcade("SELECT product_id FROM initiatives WHERE id=:id LIMIT 1",
                              {"id": iid}, target)
     except Exception:
         rows = []
     pid = (rows[0].get("product_id") if rows else "") or ""
+    if not pid:
+        return None
     try:
         import products
+        return (products.get_product(pid, target) or {}).get("workflows") or None
     except Exception:
         return None
-    if pid:
-        try:
-            wfs = (products.get_product(pid, target) or {}).get("workflows") or []
-        except Exception:
-            wfs = []
-        if wfs:
-            return wfs
-    # FALLBACK — unbound (or the bound product vanished): use the workspace's product (sole/most-recent).
-    try:
-        for p in (products.list_products(target) or []):
-            wfs = p.get("workflows") or []
-            if wfs:
-                return wfs
-    except Exception:
-        pass
-    return None
 
 
 def _active(wfs):

@@ -269,7 +269,7 @@ function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate }) {
   return (
     <div className="col gap4">
       <PaneHeader eyebrow="Workspace" title="Workflows"
-        desc="The states each initiative's work moves through — a state can branch to multiple next states. Workflows are set per product; every initiative's Act board follows what you set here." />
+        desc="The states work moves through — a state can branch to multiple next states. Workflows are set per product: only the initiatives assigned to a product follow its workflow, so editing one product never changes another's board. Assign an initiative to a product (Initiatives → ⋯ → Add to product) to put it on that workflow." />
       {products === null ? (
         <Section><Spinner size={16} /> <span className="muted" style={{ fontSize: 'var(--t-sm)' }}>Loading products…</span></Section>
       ) : products.length === 0 ? (
