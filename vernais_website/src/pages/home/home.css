@@ -145,14 +145,14 @@
 .home-root .home-hero-trust {position:absolute;left:0;right:0;bottom:34px;z-index:2;display:flex;flex-direction:column;align-items:center;gap:14px;padding:0 22px;pointer-events:none}
 .home-root .home-hero-trust-label {font-family:var(--sans);font-weight:500;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.6)}
 .home-root .home-hero-trust-logos {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px 46px}
-.home-root .home-hero-trust .home-logo-svg {display:block;width:auto;opacity:.92;filter:drop-shadow(0 1px 12px rgba(4,8,14,.5))}
-.home-root .home-hero-trust .home-logo-svg--ms {height:26px}
-.home-root .home-hero-trust .home-logo-svg--amzn {height:38px}
+.home-root .home-hero-trust .home-logo-svg {display:block;width:auto;color:rgba(255,255,255,.62);filter:drop-shadow(0 1px 10px rgba(4,8,14,.45))}
+.home-root .home-hero-trust .home-logo-svg--ms {height:23px}
+.home-root .home-hero-trust .home-logo-svg--amzn {height:25px}
 @media(max-width:560px){
   .home-root .home-hero-trust {bottom:26px;gap:11px}
   .home-root .home-hero-trust-logos {gap:14px 30px}
-  .home-root .home-hero-trust .home-logo-svg--ms {height:22px}
-  .home-root .home-hero-trust .home-logo-svg--amzn {height:32px}
+  .home-root .home-hero-trust .home-logo-svg--ms {height:19px}
+  .home-root .home-hero-trust .home-logo-svg--amzn {height:23px}
 }
 @media(max-height:620px){
   .home-root .home-hero-trust {display:none}
