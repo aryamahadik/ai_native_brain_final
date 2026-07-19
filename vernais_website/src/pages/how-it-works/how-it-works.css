@@ -915,10 +915,17 @@
   color: rgba(255,255,255,.82);
   margin-left: auto;
   margin-right: auto;
+  text-align: center;
 }
 .how-it-works-root .how-it-works-hero .how-it-works-h1 {
   color: #fff;
   text-shadow: 0 2px 34px rgba(0,0,0,.4);
+  /* Self-constrain + centre so the headline never depends on the inner wrapper
+     alone (bulletproofs the alignment even if an older cached stylesheet loads). */
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
 }
 .how-it-works-root .how-it-works-hero-sub {
   margin-left: auto;
@@ -940,8 +947,16 @@
   line-height: 1.62;
   letter-spacing: -.1px;
   font-style: normal;
+  text-align: center;
   color: rgba(255,255,255,.82);
 }
 
 /* full-viewport hero: fill the screen below the 56px sticky nav */
 .how-it-works-root .how-it-works-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }
+
+/* The global `.how-it-works p {margin:0}` reset (specificity 0,2,1) out-ranked the
+   hero centering (0,2,0), pinning the max-width subtitle box to margin:0 so it
+   left-aligned (only its text centered) — a ~56px drift off centre. Re-centre the
+   subtitle + eyebrow from the hero context so they out-specify the reset. */
+.how-it-works-root .how-it-works-hero .how-it-works-hero-sub { margin: 30px auto 0; }
+.how-it-works-root .how-it-works-hero .how-it-works-hero-eyebrow { margin: 0 auto 22px; }
