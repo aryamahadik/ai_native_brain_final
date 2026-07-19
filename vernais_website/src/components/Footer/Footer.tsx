@@ -30,10 +30,10 @@ export function Footer() {
         <div className="ft-brandmark-clip">
           <img
             className="ft-brandmark-img"
-            src="/assets/brand/vernais-logo.png"
+            src="/assets/brand/vernais-wordmark.png"
             alt=""
-            width={1194}
-            height={329}
+            width={875}
+            height={193}
           />
         </div>
       </div>

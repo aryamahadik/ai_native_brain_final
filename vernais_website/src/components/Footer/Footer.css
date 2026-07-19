@@ -134,11 +134,11 @@
   pointer-events: none;
   user-select: none;
 }
-/* 1194/205 is shorter than the mark's own 1194/329, so the bottom ~38% is cut —
+/* 875/120 is shorter than the wordmark's own 875/193, so the bottom ~38% is cut —
    the same point the fade below reaches full transparency. */
 .site-footer .ft-brandmark-clip {
   width: min(1060px, 92%);
-  aspect-ratio: 1194 / 205;
+  aspect-ratio: 875 / 120;
   overflow: hidden;
 }
 .site-footer .ft-brandmark-img {
