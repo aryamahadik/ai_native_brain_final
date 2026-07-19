@@ -9,13 +9,14 @@ import MeetWith from './MeetWith';
 import InlineScheduler from './InlineScheduler';
 import ProposalPanel from './ProposalPanel';
 import { Button, IconButton } from '@/components/atmos-ui';
-import { EVENT_COLORS } from './calUtils';
+import { EVENT_COLORS, DEFAULT_EVENT_COLOR } from './calUtils';
 
 // swatch colors are the intentional categorical event palette (kept), sourced from EVENT_COLORS so
 // they stay in sync with the rest of the calendar — NOT chrome accents, do not convert to var(--accent).
 const paletteHex = (name) => EVENT_COLORS.find((c) => c.name === name).hex;
 const CREATE_OPTS = [
-  ['event', paletteHex('Steel'), 'Event'],
+  // a plain event carries no preset color, so its dot shows the seed the scheduler will apply
+  ['event', DEFAULT_EVENT_COLOR, 'Event'],
   ['meeting', paletteHex('Teal'), 'Video meeting'],
   ['focus', paletteHex('Plum'), 'Focus time'],
   ['ooo', paletteHex('Brick'), 'Out of office'],

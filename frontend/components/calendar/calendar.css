@@ -319,6 +319,10 @@
 .cal-sched-field-body{ flex:1; min-width:0; display:flex; flex-direction:column; gap:8px; }
 .cal-sched-ico{ color:var(--ink-3); flex:0 0 18px; width:18px; height:18px; }
 .cal-field--top .cal-sched-ico{ margin-top:2px; }
+/* the initiative row's first child is a full 32px `.dd` Select (not a textarea), so its icon
+   centres on that control: (32 − 18) / 2 = 7px. Scoped — the shared 2px is right for the
+   description textarea, where the icon tracks the first line of text. */
+.cal-field--init .cal-sched-ico{ margin-top:7px; }
 .cal-loc-input{ flex:1; border:none; border-bottom:1px solid var(--hairline); background:transparent;
   color:var(--ink); font-size:var(--t-sm); padding:5px 2px; }
 .cal-loc-input:focus{ outline:none; border-bottom-color:var(--accent); }
@@ -432,10 +436,6 @@
   border-radius:var(--r-pill); cursor:pointer; }
 .cal-avail-ai-refresh:hover:not(:disabled){ background:var(--pearl); color:var(--ink); }
 .cal-avail-ai-refresh:disabled{ opacity:.55; cursor:default; }
-.cal-avail-ai-skel-chip{ width:96px; height:30px; border-radius:var(--r-pill);
-  background:linear-gradient(90deg,var(--fill),var(--fill-2),var(--fill));
-  background-size:200% 100%; animation:cal-shimmer 1.1s linear infinite; }
-@keyframes cal-shimmer{ 0%{ background-position:200% 0; } 100%{ background-position:-200% 0; } }
 .cal-avail-ai-slot{ display:inline-flex; flex-direction:column; align-items:flex-start; gap:1px;
   height:auto; min-height:23px; padding:6px 12px; white-space:normal;
   border:1px solid var(--accent-weak-line,var(--accent)); background:var(--accent-weak);
@@ -453,6 +453,17 @@
 .cal-avail-slot-main{ display:flex; flex-direction:column; gap:1px; min-width:0; }
 .cal-avail-slot-main b{ font-size:var(--t-sm); font-weight:600; }
 .cal-avail-slot-main small{ font-size:10px; }
+/* loading placeholder — shares the box + row so the panel does not jump when results land.
+   Height mirrors ONE line of `.cal-avail-slot-main b` (12.5px × 1.5), the real row's content. */
+.cal-avail-slotrow--skel{ cursor:default; }
+.cal-avail-slotrow--skel:hover{ background:transparent; }
+.cal-avail-slotrow--skel .cal-avail-slot-main{ height:calc(var(--t-sm) * 1.5); justify-content:center; }
+/* scoped so `border-radius:50%` beats the global `.skel` radius whatever the sheet order is */
+.cal-avail-slotrow--skel .cal-avail-skel-radio{ flex:none; width:13px; height:13px;
+  margin:0 3px 0 5px; border-radius:50%; }
+.cal-avail-skel-bar{ height:9px; width:112px; }
+.cal-avail-slotrow--skel:nth-child(2) .cal-avail-skel-bar{ width:96px; }
+.cal-avail-slotrow--skel:nth-child(3) .cal-avail-skel-bar{ width:120px; }
 
 /* ============================================================================
    MeetingRoom — video call (a real product upgrade). Base mtg-overlay / -window / -head /

@@ -213,13 +213,13 @@ export default function SettingsPage({
               </div>
             )}
             {cat === 'workflows' && (
-              <WorkflowsSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} />
+              <WorkflowsSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} can={can} />
             )}
             {cat === 'codebase' && (
-              <CodebaseSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} notify={notify} />
+              <CodebaseSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} notify={notify} can={can} />
             )}
             {cat === 'invitations' && (
-              <InvitationsPane activeWorkspaceId={activeWorkspaceId} notify={notify} onNavigate={onNavigate} />
+              <InvitationsPane activeWorkspaceId={activeWorkspaceId} notify={notify} onNavigate={onNavigate} can={can} />
             )}
             {cat === 'billing' && (
               <BillingPane session={session} activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} applyPayload={applyPayload} />
@@ -253,7 +253,7 @@ function PaneHeader({ eyebrow, title, desc }) {
       Workflows live ON a product, so the pane leads with a product picker; the editor
       itself (Workflows | Templates | Official + persistence) is the shared
       components/products/WorkflowsEditor. ── */
-function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate }) {
+function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate, can = () => false }) {
   const [products, setProducts] = useState(null);   // null = loading
   const [selId, setSelId] = useState(null);
   useEffect(() => {
@@ -277,9 +277,13 @@ function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate }) {
           <EmptyState icon="layers" title="No products yet">
             Workflows are configured per product. Create one in the Products section first.
           </EmptyState>
-          <div className="row" style={{ justifyContent: 'center', marginTop: 12 }}>
-            <Button onClick={() => onNavigate && onNavigate('products')}>Go to Products</Button>
-          </div>
+          {/* Same gate the Products section itself is behind — a jump the shell will refuse is a
+              button that does nothing, which is exactly what used to read as "it went nowhere". */}
+          {can('products.view') ? (
+            <div className="row" style={{ justifyContent: 'center', marginTop: 12 }}>
+              <Button onClick={() => onNavigate && onNavigate('products')}>Go to Products</Button>
+            </div>
+          ) : null}
         </Section>
       ) : (
         <>
@@ -303,7 +307,7 @@ function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate }) {
 }
 
 /* ── Codebase — the ONE approved GitHub repo Act may inspect ───────────────── */
-function CodebaseSettingsPane({ activeWorkspaceId, onNavigate, notify }) {
+function CodebaseSettingsPane({ activeWorkspaceId, onNavigate, notify, can = () => false }) {
   const [status, setStatus] = useState(null);
   const [repos, setRepos] = useState(null);
   const [selected, setSelected] = useState('');
@@ -356,7 +360,11 @@ function CodebaseSettingsPane({ activeWorkspaceId, onNavigate, notify }) {
         {status === null ? <Skeleton height={54} /> : !status?.connected ? (
           <EmptyState icon="layers" title="Connect GitHub first">
             Connect the workspace GitHub integration, then return here to choose a repository.
-            <div style={{ marginTop: 12 }}><Button onClick={() => onNavigate?.('integrations')}>Open Integrations</Button></div>
+            {/* Same gate the Integrations section itself is behind — otherwise this offers a jump the
+                shell will refuse, which used to read as "it just went to the dashboard". */}
+            {can('integrations.manage') ? (
+              <div style={{ marginTop: 12 }}><Button onClick={() => onNavigate?.('integrations')}>Open Integrations</Button></div>
+            ) : null}
           </EmptyState>
         ) : (
           <div className="col gap3">
@@ -991,7 +999,7 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
 }
 
 /* ── Invitations ───────────────────────────────────────────────────────────── */
-function InvitationsPane({ activeWorkspaceId, notify, onNavigate }) {
+function InvitationsPane({ activeWorkspaceId, notify, onNavigate, can = () => false }) {
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -1027,7 +1035,10 @@ function InvitationsPane({ activeWorkspaceId, notify, onNavigate }) {
             footer={(
               <div className="row gap2">
                 <Button variant="ghost" icon="refresh" disabled={regenBusy} onClick={regen}>{regenBusy ? 'Generating…' : 'Regenerate code'}</Button>
-                <Button variant="ghost" icon="users" onClick={() => onNavigate?.('team')}>Manage members</Button>
+                {/* Same gate the Team section itself is behind — see WorkflowsSettingsPane. */}
+                {can('team.view_members') ? (
+                  <Button variant="ghost" icon="users" onClick={() => onNavigate?.('team')}>Manage members</Button>
+                ) : null}
               </div>
             )}>
             <div className="row gap2" style={{ alignItems: 'center' }}>

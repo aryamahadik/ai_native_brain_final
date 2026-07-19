@@ -1597,8 +1597,10 @@ def suggest_slots_ep(req: SuggestSlotsIn):
     cands = sorted(set(cands))[:16]
     if not cands:
         return {"ok": True, "slots": [], "note": "No open slot fits everyone on this day — try another date or a shorter meeting."}
+    # every candidate is BY CONSTRUCTION a slot where everyone is free, so an "everyone is free"
+    # reason repeated under each row says nothing — leave it blank (the UI hides an empty reason).
     det = [{"start_min": t, "end_min": t + dur, "label": f"{_fmt_min(t)} – {_fmt_min(t + dur)}",
-            "reason": "Everyone is free"} for t in cands]
+            "reason": ""} for t in cands]
     # short AI rank/label of the top 3 (grounded — it can only choose from `cands`)
     try:
         names = ", ".join([str(n)[:40] for n in (req.attendees or [])][:12]) or "the attendees"
@@ -1626,7 +1628,7 @@ def suggest_slots_ep(req: SuggestSlotsIn):
                 t = cands[i]
                 slots.append({"start_min": t, "end_min": t + dur,
                               "label": f"{_fmt_min(t)} – {_fmt_min(t + dur)}",
-                              "reason": (str(p.get("reason") or "").strip()[:60] or "Everyone is free")})
+                              "reason": str(p.get("reason") or "").strip()[:60]})
             if len(slots) >= 3:
                 break
         if slots:

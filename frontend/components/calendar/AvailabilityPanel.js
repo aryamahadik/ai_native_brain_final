@@ -150,10 +150,11 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
             <IconButton variant="ghost" size="sm" icon="chevRight" onClick={() => setViewDate(addDays(viewDate, 1))} aria-label="Next day" />
             {!isToday ? <Button variant="ghost" size="sm" onClick={() => setViewDate(startOfDay(new Date()))}>Today</Button> : null}
           </div>
-          {showSlot ? (
-            <span className={`status ${anyConflict ? 'status--danger' : 'status--success'}`}>
-              <span className={`dot ${anyConflict ? 'dot--danger' : 'dot--success'}`} />
-              {anyConflict ? `${conflictIds.size} conflict${conflictIds.size > 1 ? 's' : ''}` : 'Everyone free'}
+          {/* only ever surface a PROBLEM — an all-clear pill on a slot the user just picked is noise */}
+          {showSlot && anyConflict ? (
+            <span className="status status--danger">
+              <span className="dot dot--danger" />
+              {`${conflictIds.size} conflict${conflictIds.size > 1 ? 's' : ''}`}
             </span>
           ) : null}
         </div>
@@ -213,13 +214,20 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
           </button>
         </div>
         {aiLoading ? (
-          <div className="row gap2 cal-avail-ai-skel">
-            {[0, 1, 2].map((i) => <span key={i} className="cal-avail-ai-skel-chip" />)}
+          /* the same box + row geometry as the loaded state, so the panel never reflows
+             when the suggestions land — placeholders only, never interactive */
+          <div className="cal-avail-slotbox" aria-hidden="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="cal-avail-slotrow cal-avail-slotrow--skel">
+                <span className="skel cal-avail-skel-radio" />
+                <span className="cal-avail-slot-main"><span className="skel cal-avail-skel-bar" /></span>
+              </div>
+            ))}
           </div>
         ) : aiSlots.length ? (
           <div className="cal-avail-slotbox" role="radiogroup" aria-label="Suggested times">
             {aiSlots.map((s, i) => (
-              <label key={i} className={`cal-avail-slotrow${pickedSlot === i ? ' is-picked' : ''}`} title={s.reason || 'Everyone free'}>
+              <label key={i} className={`cal-avail-slotrow${pickedSlot === i ? ' is-picked' : ''}`} title={s.reason || undefined}>
                 <input type="radio" name="cal-avail-slot" className="cal-avail-radio" checked={pickedSlot === i}
                   onChange={() => { setPickedSlot(i); applySlot(s); }} />
                 <span className="cal-avail-slot-main">

@@ -1880,9 +1880,11 @@ function ContextRail({ onAsk, onNavigate, thread }) {
               <div className="ctxr-kg__cell"><b>{fmtK(totals.edges)}</b><span>links</span></div>
             </div>
             <div className="ctxr-actions">
-              <button type="button" className="ctxr-act" onClick={() => onNavigate && onNavigate('graph')}>
-                <Icon name="node" size={12} />Explore graph
-              </button>
+              {/* ONE action, not two. 'graph' is NOT a nav section — the validation graph is a tab of
+                  Data, so "Explore graph" fell through the shell's section switch and stranded the
+                  caller. Its only honest destination is the Data section, which the neighbouring
+                  button already opened; two identical affordances is worse than one. Restore a
+                  separate graph entry only once DataPage accepts a `tab: 'graph'` deep-link. */}
               <button type="button" className="ctxr-act" onClick={() => onNavigate && onNavigate('data')}>
                 <Icon name="db" size={12} />Browse data
               </button>

@@ -12,8 +12,8 @@ import { confirmDialog } from '@/lib/notify';
 import { openMeeting } from '@/lib/meetingsApi';
 import AvailabilityPanel from './AvailabilityPanel';
 import {
-  WEEKDAYS, MONTHS, MONTHS_SHORT, EVENT_COLORS, pad2, sameDay, addDays, addMonths,
-  startOfMonth, startOfDay, dateKey, fmtTime,
+  WEEKDAYS, MONTHS, MONTHS_SHORT, EVENT_COLORS, PICKABLE_EVENT_COLORS, DEFAULT_EVENT_COLOR,
+  pad2, sameDay, addDays, addMonths, startOfMonth, startOfDay, dateKey, fmtTime,
 } from './calUtils';
 
 function DateField({ value, onChange }) {
@@ -113,7 +113,7 @@ function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveIn
     return out;
   };
   return (
-    <div className="cal-sched-field cal-field--top">
+    <div className="cal-sched-field cal-field--top cal-field--init">
       <Icon name="star" size={16} className="cal-sched-ico" />
       <div className="cal-initwrap">
         <Select className="cal-grow-dd" value="" search placeholder={addedIds.length ? 'Add another initiative…' : 'Link to initiative…'}
@@ -192,7 +192,7 @@ export default function InlineScheduler({
   const [title, setTitle] = useState(ev.title || '');
   const [allDay, setAllDay] = useState(!!ev.all_day);
   const [recurrence, setRecurrence] = useState(ev.recurrence || 'none');
-  const [color, setColor] = useState(ev.color || (EVENT_COLORS.find((c) => c.name !== 'Steel') || EVENT_COLORS[0]).hex);
+  const [color, setColor] = useState(ev.color || DEFAULT_EVENT_COLOR);
   const [location, setLocation] = useState(ev.location || '');
   const [description, setDescription] = useState(ev.description || '');
   const [busy, setBusy] = useState(ev.busy === false ? 'free' : 'busy');
@@ -252,7 +252,9 @@ export default function InlineScheduler({
     };
   };
 
-  const colorName = EVENT_COLORS.find((c) => c.hex === color)?.name || 'Color';
+  // resolved against the PICKABLE set: a legacy event saved as Steel keeps its swatch but reads
+  // the generic "Color", so the pill never names a swatch the picker below does not offer.
+  const colorName = PICKABLE_EVENT_COLORS.find((c) => c.hex === color)?.name || 'Color';
   // Progressive disclosure (dummy parity): a fresh, guest-less event shows a compact form
   // (title · date · time · all-day · repeat · availability) + a "More options" button. The
   // video/location/color/reminders/description reveal once you expand, add a guest, or edit.
@@ -434,7 +436,7 @@ export default function InlineScheduler({
                 </button>
                 {colorOpen ? (
                   <div className="cal-pop cal-color-pop" role="menu">
-                    {EVENT_COLORS.filter((c) => c.name !== 'Steel').map((c) => (
+                    {PICKABLE_EVENT_COLORS.map((c) => (
                       <button type="button" key={c.hex} className="cal-color-opt" title={c.name} style={{ background: c.hex }}
                         onClick={() => { setColor(c.hex); setColorOpen(false); }} aria-label={c.name}>
                         {c.hex === color ? <Icon name="check" size={12} /> : null}
