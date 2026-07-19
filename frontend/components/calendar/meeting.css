@@ -21,6 +21,33 @@
    --hairline, --accent, --danger, --on-accent all resolve correctly here — verified by headless render.
    ============================================================================ */
 
+
+/* ── the call's own palette — THEME-AWARE ─────────────────────────────────────
+   The stage/tiles were hardcoded dark ("video reads better on dark"), but that ignored the product theme:
+   in light mode the cards stayed black. These locals drive every call surface, so light mode is genuinely
+   light and dark stays deep. The NAME PILL keeps a dark translucent scrim in BOTH themes on purpose — it
+   overlays live VIDEO (arbitrary content), where white-on-scrim is the only reliably legible combination. */
+.atmos-ui.mtg-overlay {
+  --mtg-stage: #e9ecf1;                 /* stage behind the tiles */
+  --mtg-tile: #ffffff;                  /* a participant card */
+  --mtg-tile-edge: var(--hairline);
+  --mtg-tile-fg: var(--text);           /* the camera-off initial */
+  --mtg-ph-a: #e2e6ee;                  /* camera-off gradient */
+  --mtg-ph-b: #c8cedb;
+  --mtg-scrim: rgba(18, 20, 26, .58);   /* name pill over video */
+  --mtg-btn: color-mix(in srgb, var(--text) 9%, transparent);
+}
+[data-theme="dark"] .atmos-ui.mtg-overlay {
+  --mtg-stage: #0d0f14;
+  --mtg-tile: #171a22;
+  --mtg-tile-edge: rgba(255, 255, 255, .08);
+  --mtg-tile-fg: #ffffff;
+  --mtg-ph-a: #454e6b;
+  --mtg-ph-b: #1b1f2a;
+  --mtg-scrim: rgba(0, 0, 0, .58);
+  --mtg-btn: color-mix(in srgb, #ffffff 12%, transparent);
+}
+
 /* ── the layer ────────────────────────────────────────────────────────────── */
 .atmos-ui.mtg-overlay {
   position: fixed; inset: 0; z-index: 1200;
@@ -108,8 +135,8 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay .mtg-stage {
   position: relative; flex: 1; min-width: 0; padding: 12px;
   background:
-    radial-gradient(120% 90% at 50% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%),
-    #0d0f14;                                   /* video reads best on a deep neutral */
+    radial-gradient(120% 90% at 50% -10%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
+    var(--mtg-stage);
   display: grid;                 /* NOT a centering flex: the tile grid must STRETCH to fill the stage */
   grid-template: 1fr / 1fr; min-height: 0;
 }
@@ -124,8 +151,8 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 
 .mtg-overlay .mtg-tile {
   position: relative; overflow: hidden; min-height: 0;
-  background: #171a22;
-  border: 1px solid rgba(255, 255, 255, .07);
+  background: var(--mtg-tile);
+  border: 1px solid var(--mtg-tile-edge);
   border-radius: 12px;
   display: flex; align-items: center; justify-content: center;
 }
@@ -136,14 +163,15 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-tile-video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mtg-overlay .mtg-tile-fallback {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-size: 34px; font-weight: 600; color: #fff;
-  background: radial-gradient(circle at 38% 26%, #454e6b, #1b1f2a 66%);
+  font-size: 34px; font-weight: 600; color: var(--mtg-tile-fg);
+  background: radial-gradient(circle at 38% 26%, var(--mtg-ph-a), var(--mtg-ph-b) 66%);
 }
-.mtg-overlay .mtg-tile-fallback--avatar { background: radial-gradient(circle at 38% 26%, #3a4257, #1b1f2a 66%); }
+.mtg-overlay .mtg-tile-fallback--avatar { background: radial-gradient(circle at 38% 26%, var(--mtg-ph-a), var(--mtg-ph-b) 66%); }
 .mtg-overlay .mtg-tile-bar {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
-  display: flex; align-items: center; gap: 6px; padding: 16px 10px 8px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, .72));
+  position: absolute; left: 10px; right: auto; top: auto; bottom: 10px; z-index: 2;
+  width: auto; max-width: calc(100% - 20px);   /* beats calendar.css `.mtg-tile-bar{width:100%}` */
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+  background: var(--mtg-scrim); backdrop-filter: blur(6px);
   color: #fff; font-size: var(--t-2xs);
 }
 .mtg-tile-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
@@ -265,3 +293,15 @@ html .mtg-overlay .mtg-control--off  { color: var(--danger); }
 html .mtg-overlay .mtg-control--active { color: var(--accent); }
 html .mtg-overlay .mtg-control--rec  { color: var(--danger); }
 html .mtg-overlay .mtg-winbtn--x:hover { color: #fff; }
+
+/* the round icon buttons (pre-join toggles + chat panel) — calendar.css hardcodes
+   `.mtg-ctl{background:#2a2a30;color:#fff}`, a dark pill that looks wrong on a light surface. */
+html .mtg-overlay .mtg-ctl { background: var(--mtg-btn); color: var(--text); border: 0; }
+html .mtg-overlay .mtg-ctl:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 16%, transparent); }
+html .mtg-overlay .mtg-ctl--off { background: var(--danger); color: #fff; }
+html .mtg-overlay .mtg-ctl--accent { background: var(--accent); color: var(--on-accent); }
+html .mtg-overlay .mtg-ctl--ghost { background: transparent; border: 1px solid var(--hairline); color: var(--text); }
+/* pre-join surfaces */
+html .mtg-overlay .mtg-pre-video { background: var(--mtg-stage); }
+html .mtg-overlay .mtg-pre-off { color: var(--text); opacity: .72; }
+html .mtg-overlay .mtg-pre-selfnm { background: var(--mtg-scrim); color: #fff; }
