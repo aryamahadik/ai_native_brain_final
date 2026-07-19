@@ -128,8 +128,7 @@ function pmSourcesToSlugs(names, slugByName) {
   return Array.from(new Set((names || []).map((name) => slugByName?.[name]).filter(Boolean)));
 }
 
-export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId = null, onConsumeNode, onOpenChange, can = () => true } = {}) {
-  const canAddNode = can('data.add_node');   // create KG nodes = ELEVATED (admin); everyone can browse + export
+export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId = null, onConsumeNode, onOpenChange } = {}) {
   const openExportMenu = useMenu();
   const [facets, setFacets] = useState(null);
   const [sectionTab, setSectionTab] = useState('nodes');
@@ -401,19 +400,15 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
               nodeIds={nodeIds}
               corpusTotal={nodesTotal}
               graphLimit={graphLimit}
-              onGraphLimitChange={setGraphLimit}
-              showToolbar
-              toolbarNodeTotal={nodesTotal}
               toolbarSourceTotal={sourceCount}
               toolbarSearchValue={searchInput}
               onToolbarSearchChange={setSearchInput}
               onToolbarClearSearch={() => setSearchInput('')}
-              canAddNode={canAddNode}
               embedDetail
             />
           </div>
         ) : (
-        <div className={`view__pad view__pad--wide${isGraphView ? ' data-pad' : ''}`} style={{ paddingBottom: 0 }}>
+        <div className="view__pad view__pad--wide" style={{ paddingBottom: 0 }}>
           {scopeLabel && isNodeSection && (
             <div className="ctxbar" style={{ marginBottom: 10 }}>
               <span className="row gap2">
@@ -446,7 +441,9 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
               {isNodeSection ? (
                 <div className="phead__sub">
                   <span className="num">{fmtNum(nodesTotal)}</span>
-                  <span>validated nodes</span>
+                  {/* "nodes", not "validated nodes" — the KG has no validated/unvalidated
+                      distinction, so the old label named a property this number never carried. */}
+                  <span>nodes</span>
                   <span>·</span>
                   <span>{fmtNum(sourceCount)} sources</span>
                 </div>
@@ -526,55 +523,41 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
             </div>
           )}
 
-          <div className={isGraphView ? 'data-viewbody--graph' : undefined}>
-            {isGraphView ? (
-              // embedDetail = the graph's OWN non-modal side panel (no modal Drawer scrim over the
-              // graph), so it stays un-blurred, clickable and draggable while a node is open.
-              <DataGraphView
-                integrations={graphIntegrations}
-                nodeTypes={graphNodeTypes}
-                search={searchQ}
-                nodeIds={nodeIds}
-                corpusTotal={nodesTotal}
-                embedDetail
-              />
-            ) : (
-              <>
-                <div>
-                  {sectionTab === 'nodes' ? (
-                    <RichNodesTable
-                      rows={tableRows}
-                      loading={tableLoading}
-                      selected={selected}
-                      onOpen={openRow}
-                      empty={!tableLoading && filteredNodes.length === 0}
-                      hasFilters={pmActiveCount > 0 || !!searchQ}
-                    />
-                  ) : (
-                    <ScrapedTable
-                      rows={scrapedRows}
-                      loading={scrapedLoading}
-                      selected={scrapedSel}
-                      onOpen={(it) => { setScrapedSel(it); setSelected(null); }}
-                      empty={!scrapedLoading && scrapedFiltered.length === 0}
-                      hasFilters={!!scrapeTarget || !!searchQ}
-                      hasAny={(scraped?.items?.length || 0) > 0}
-                    />
-                  )}
-                </div>
+          {/* table view only — the graph is rendered full-bleed in the isGraphView branch above */}
+          <div>
+            <div>
+              {sectionTab === 'nodes' ? (
+                <RichNodesTable
+                  rows={tableRows}
+                  loading={tableLoading}
+                  selected={selected}
+                  onOpen={openRow}
+                  empty={!tableLoading && filteredNodes.length === 0}
+                  hasFilters={pmActiveCount > 0 || !!searchQ}
+                />
+              ) : (
+                <ScrapedTable
+                  rows={scrapedRows}
+                  loading={scrapedLoading}
+                  selected={scrapedSel}
+                  onOpen={(it) => { setScrapedSel(it); setSelected(null); }}
+                  empty={!scrapedLoading && scrapedFiltered.length === 0}
+                  hasFilters={!!scrapeTarget || !!searchQ}
+                  hasAny={(scraped?.items?.length || 0) > 0}
+                />
+              )}
+            </div>
 
-                <footer className="row between" style={{ padding: '12px 2px', borderTop: '1px solid var(--hairline)' }}>
-                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>
-                    {total === 0 ? 'No records' : <>Showing <b>{fmtNum(startN)}–{fmtNum(endN)}</b> of <b>{fmtNum(total)}</b></>}
-                  </span>
-                  <div className="row gap2" style={{ alignItems: 'center' }}>
-                    <Button size="sm" variant="ghost" icon="chevLeft" disabled={page <= 1 || tableLoading} onClick={() => setPage((p) => Math.max(1, p - 1))}>Prev</Button>
-                    <span className="mono" style={{ fontSize: 'var(--t-xs)' }}>Page {fmtNum(page)} <i className="faint">/ {fmtNum(totalPages)}</i></span>
-                    <Button size="sm" variant="ghost" iconRight="chevRight" disabled={page >= totalPages || tableLoading} onClick={() => setPage((p) => p + 1)}>Next</Button>
-                  </div>
-                </footer>
-              </>
-            )}
+            <footer className="row between" style={{ padding: '12px 2px', borderTop: '1px solid var(--hairline)' }}>
+              <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>
+                {total === 0 ? 'No records' : <>Showing <b>{fmtNum(startN)}–{fmtNum(endN)}</b> of <b>{fmtNum(total)}</b></>}
+              </span>
+              <div className="row gap2" style={{ alignItems: 'center' }}>
+                <Button size="sm" variant="ghost" icon="chevLeft" disabled={page <= 1 || tableLoading} onClick={() => setPage((p) => Math.max(1, p - 1))}>Prev</Button>
+                <span className="mono" style={{ fontSize: 'var(--t-xs)' }}>Page {fmtNum(page)} <i className="faint">/ {fmtNum(totalPages)}</i></span>
+                <Button size="sm" variant="ghost" iconRight="chevRight" disabled={page >= totalPages || tableLoading} onClick={() => setPage((p) => p + 1)}>Next</Button>
+              </div>
+            </footer>
           </div>
         </div>
         )}

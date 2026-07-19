@@ -13,6 +13,14 @@ export const EVENT_COLORS = [
   { name: 'Brick', hex: '#a8443a' },
 ];
 
+// Index 0 (Steel) is STRUCTURALLY reserved as the "You" lane — CalendarPage slices it off to build
+// the attendee palette so no guest ever wears your color. It must therefore stay in EVENT_COLORS
+// (legacy events store its hex, and the create-menu resolves by name), but it is never offered as a
+// pickable event color. These two constants are the single expression of that rule — use them for
+// the picker grid, the new-event seed and any color default, so it stops being restated per call site.
+export const PICKABLE_EVENT_COLORS = EVENT_COLORS.filter((c) => c.name !== 'Steel');
+export const DEFAULT_EVENT_COLOR = PICKABLE_EVENT_COLORS[0].hex;   // Sage
+
 // Does an event/occurrence belong to user `uid` — i.e. they organize it or are a guest? The single
 // source of truth for "whose calendar is this" (the teams overlay + the availability timeline share it).
 export const eventOwnedBy = (ev, uid) => !!uid && (

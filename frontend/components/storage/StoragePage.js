@@ -645,7 +645,15 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
       )}
 
       {/* ── QUICK LOOK VIEWER ── */}
-      {viewing && <FileViewer item={viewing} onClose={() => setViewing(null)} />}
+      {viewing && (
+        <FileViewer
+          item={viewing}
+          /* the viewer is full-screen at z-index 500, so the TopBar back (z-index 200) is
+             painted under it — it carries its own Back, labelled with where it returns to. */
+          backLabel={currentFolder?.name || SMART_VIEWS.find((s) => s.id === view)?.label || 'Storage'}
+          onClose={() => setViewing(null)}
+        />
+      )}
 
       {/* full-window drop overlay */}
       {dragOver && (

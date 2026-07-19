@@ -10,26 +10,84 @@
 
   IMPORTANT: the preview stream is fully STOPPED before onJoin fires — some OSes/browsers give a
   camera to only one consumer, so a live preview track would make the room's own capture fail.
+
+  DEVICE PICKERS ARE ALWAYS SHOWN, AND ALWAYS USABLE. They used to appear only when a second
+  camera/mic existed, so on a single-camera laptop there was no way to see WHICH device would be used
+  — the exact thing the green room is for. They are also never disabled by the on/off toggles: people
+  routinely join muted, and a mic picker you cannot open in that state answers nothing. The SPEAKER
+  picker is rendered only when the browser can actually switch audio output (`setSinkId`);
+  Firefox/Safari cannot, and a dead picker would be a promise the app can't keep.
+
+  Everything shown here is real join-token data (title / scheduled end / linked initiative / transcript
+  state). The token carries NO participant roster, so this screen does NOT claim who is already in.
 */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 
-export default function MeetingPreJoin({ title, name, avatar, onJoin, onCancel }) {
+const METER_SEGMENTS = 14;
+
+// one device row: an icon'd label over a native <select>. Native on purpose — this surface is portaled
+// outside `.app`, where the atmos-ui Select's anchored Menu would have to re-derive the zoom transform
+// the portal exists to escape. A <select> is the browser's own overlay and is always correctly placed.
+function DeviceField({ icon, label, value, onChange, options, fallback }) {
+  return (
+    <label className="mtg-pre-field">
+      <span><Icon name={icon} size={12} />{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">System default</option>
+        {options.map((d, i) => (
+          <option key={d.deviceId || i} value={d.deviceId}>{d.label || `${fallback} ${i + 1}`}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function clockTime(iso) {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (!t) return '';
+  return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+export default function MeetingPreJoin({
+  title, name, avatar, endsAt, initiativeName, recording, isOrganizer, onJoin, onCancel,
+}) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const rafRef = useRef(0);
   const audioCtxRef = useRef(null);
+  const joinRef = useRef(null);
 
   const [camOn, setCamOn] = useState(true);
   const [micOn, setMicOn] = useState(true);
-  const [devices, setDevices] = useState({ cams: [], mics: [] });
+  const [devices, setDevices] = useState({ cams: [], mics: [], spks: [] });
   const [camId, setCamId] = useState('');
   const [micId, setMicId] = useState('');
+  const [spkId, setSpkId] = useState('');
   const [level, setLevel] = useState(0);          // 0..1 mic level for the meter
   const [err, setErr] = useState('');
   const [ready, setReady] = useState(false);
+  // output switching is a browser capability, not a preference — probe it instead of assuming
+  const [canPickSpeaker, setCanPickSpeaker] = useState(false);
+
+  useEffect(() => {
+    try { setCanPickSpeaker(typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype); }
+    catch { /* ignore */ }
+  }, []);
+
+  const readDevices = useCallback(async () => {
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      setDevices({
+        cams: list.filter((d) => d.kind === 'videoinput'),
+        mics: list.filter((d) => d.kind === 'audioinput'),
+        spks: list.filter((d) => d.kind === 'audiooutput'),
+      });
+    } catch { /* ignore — the pickers fall back to "System default" */ }
+  }, []);
 
   const stop = useCallback(() => {
     if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0; }
@@ -40,6 +98,16 @@ export default function MeetingPreJoin({ title, name, avatar, onJoin, onCancel }
     streamRef.current = null;
     if (s) { try { s.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ } }
   }, []);
+
+  // list what's plugged in up front (labels stay blank until permission) and keep it live — plugging in
+  // a headset mid-check is the single most common reason to reopen this screen
+  useEffect(() => {
+    readDevices();
+    const md = navigator.mediaDevices;
+    if (!md || !md.addEventListener) return undefined;
+    md.addEventListener('devicechange', readDevices);
+    return () => md.removeEventListener('devicechange', readDevices);
+  }, [readDevices]);
 
   // (re)open the preview whenever the chosen device or the on/off toggles change
   useEffect(() => {
@@ -58,15 +126,7 @@ export default function MeetingPreJoin({ title, name, avatar, onJoin, onCancel }
         setReady(true);
         if (videoRef.current && camOn) { videoRef.current.srcObject = s; try { await videoRef.current.play(); } catch { /* autoplay guard */ } }
         // enumerate only AFTER permission so the labels are populated
-        try {
-          const list = await navigator.mediaDevices.enumerateDevices();
-          if (!dead) {
-            setDevices({
-              cams: list.filter((d) => d.kind === 'videoinput'),
-              mics: list.filter((d) => d.kind === 'audioinput'),
-            });
-          }
-        } catch { /* ignore */ }
+        if (!dead) readDevices();
         // live mic meter
         if (!dead && micOn && s.getAudioTracks().length) {
           try {
@@ -97,11 +157,26 @@ export default function MeetingPreJoin({ title, name, avatar, onJoin, onCancel }
       }
     })();
     return () => { dead = true; };
-  }, [camOn, micOn, camId, micId, stop]);
+  }, [camOn, micOn, camId, micId, stop, readDevices]);
 
   useEffect(() => stop, [stop]);
 
-  const join = () => { stop(); onJoin({ micOn, camOn, camId, micId }); };
+  // Join is the one action this screen exists for — put the keyboard on it as soon as it's usable, so
+  // Enter joins without a hunt through the device pickers.
+  useEffect(() => { if (ready) { try { joinRef.current?.focus(); } catch { /* ignore */ } } }, [ready]);
+
+  const join = () => { stop(); onJoin({ micOn, camOn, camId, micId, spkId }); };
+
+  const lit = Math.round(Math.min(1, level * 1.4) * METER_SEGMENTS);
+  const endLabel = clockTime(endsAt);
+  const meta = useMemo(() => {
+    const rows = [];
+    if (endLabel) rows.push({ icon: 'clock', text: `Ends at ${endLabel}` });
+    if (initiativeName) rows.push({ icon: 'target', text: initiativeName });
+    if (recording) rows.push({ icon: 'captions', text: 'Transcript is being recorded', tone: 'warn' });
+    if (isOrganizer) rows.push({ icon: 'star', text: 'You’re the organizer' });
+    return rows;
+  }, [endLabel, initiativeName, recording, isOrganizer]);
 
   return (
     <div className="mtg-pre">
@@ -110,61 +185,83 @@ export default function MeetingPreJoin({ title, name, avatar, onJoin, onCancel }
           <video ref={videoRef} autoPlay playsInline muted className="mtg-tile-video" />
           {(!camOn || err) && (
             <div className="mtg-pre-off">
-              <Avatar id={avatar} seed={name || 'me'} size={92} rounded />
+              <Avatar id={avatar} seed={name || 'me'} size={84} rounded />
               <span>{camOn ? 'Camera unavailable' : 'Camera is off'}</span>
             </div>
           )}
           <div className="mtg-pre-selfnm">{name || 'You'}</div>
+
+          {/* toggles sit ON the preview (Meet/Zoom pattern) so the thing you change and the thing you
+              check are the same object */}
+          <div className="mtg-pre-quick">
+            <button type="button" className={`mtg-ctl${micOn ? '' : ' mtg-ctl--off'}`} onClick={() => setMicOn((v) => !v)}
+                    aria-label={micOn ? 'Turn off microphone' : 'Turn on microphone'} aria-pressed={!micOn}
+                    title={micOn ? 'Mute' : 'Unmute'}>
+              <Icon name={micOn ? 'mic' : 'micOff'} size={17} />
+            </button>
+            <button type="button" className={`mtg-ctl${camOn ? '' : ' mtg-ctl--off'}`} onClick={() => setCamOn((v) => !v)}
+                    aria-label={camOn ? 'Turn off camera' : 'Turn on camera'} aria-pressed={!camOn}
+                    title={camOn ? 'Camera off' : 'Camera on'}>
+              <Icon name={camOn ? 'video' : 'videoOff'} size={17} />
+            </button>
+          </div>
         </div>
 
-        <div className="mtg-pre-quick">
-          <button type="button" className={`mtg-ctl${micOn ? '' : ' mtg-ctl--off'}`} onClick={() => setMicOn((v) => !v)}
-                  aria-label={micOn ? 'Turn off microphone' : 'Turn on microphone'} title={micOn ? 'Mute' : 'Unmute'}>
-            <Icon name="mic" size={18} />
-          </button>
-          <button type="button" className={`mtg-ctl${camOn ? '' : ' mtg-ctl--off'}`} onClick={() => setCamOn((v) => !v)}
-                  aria-label={camOn ? 'Turn off camera' : 'Turn on camera'} title={camOn ? 'Camera off' : 'Camera on'}>
-            <Icon name="video" size={18} />
-          </button>
+        <div className="mtg-pre-meter" aria-hidden="true" title="Microphone level">
+          <Icon name={micOn ? 'mic' : 'micOff'} size={13} />
+          <span className="mtg-pre-meter-track">
+            {Array.from({ length: METER_SEGMENTS }, (_, i) => (
+              <i key={i} className={i < lit ? 'is-lit' : ''} />
+            ))}
+          </span>
+          <span className="mtg-pre-meter-lbl">{micOn ? 'Say something to test' : 'Muted'}</span>
         </div>
       </div>
 
       <div className="mtg-pre-side">
-        <div className="mtg-pre-ttl">{title || 'Meeting'}</div>
-        <p className="mtg-pre-sub">Check your camera and mic, then join.</p>
-
-        <div className="mtg-pre-meter" aria-hidden="true">
-          <Icon name="mic" size={13} />
-          <span className="mtg-pre-meter-track"><i style={{ width: `${Math.min(100, Math.round(level * 140))}%` }} /></span>
+        <div className="mtg-pre-head">
+          <span className="mtg-pre-eyebrow">Ready to join</span>
+          <h2 className="mtg-pre-ttl">{title || 'Meeting'}</h2>
+          {meta.length > 0 && (
+            <ul className="mtg-pre-meta">
+              {meta.map((m) => (
+                <li key={m.text} className={m.tone ? `is-${m.tone}` : undefined}>
+                  <Icon name={m.icon} size={13} /><span>{m.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
-        {devices.cams.length > 1 && (
-          <label className="mtg-pre-field">
-            <span>Camera</span>
-            <select value={camId} onChange={(e) => setCamId(e.target.value)}>
-              <option value="">Default</option>
-              {devices.cams.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Camera ${i + 1}`}</option>)}
-            </select>
-          </label>
-        )}
-        {devices.mics.length > 1 && (
-          <label className="mtg-pre-field">
-            <span>Microphone</span>
-            <select value={micId} onChange={(e) => setMicId(e.target.value)}>
-              <option value="">Default</option>
-              {devices.mics.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Mic ${i + 1}`}</option>)}
-            </select>
-          </label>
-        )}
+        <div className="mtg-pre-devices">
+          {/* NEVER disabled by the on/off toggles. Joining muted is the common case, and disabling
+              the picker there left micId empty — so the room fell back to the system default on the
+              later unmute, which is precisely the "which device will I actually use?" question this
+              screen exists to answer. Choosing while off is already handled end to end: camId/micId
+              are in the preview effect's deps and are passed to onJoin regardless of toggle state. */}
+          <DeviceField icon="video" label="Camera" value={camId} onChange={setCamId}
+                       options={devices.cams} fallback="Camera" />
+          <DeviceField icon="mic" label="Microphone" value={micId} onChange={setMicId}
+                       options={devices.mics} fallback="Microphone" />
+          {canPickSpeaker && (
+            <DeviceField icon="speaker" label="Speaker" value={spkId} onChange={setSpkId}
+                         options={devices.spks} fallback="Speaker" />
+          )}
+        </div>
 
         {err ? <div className="mtg-pre-err">{err}</div> : null}
 
         <div className="mtg-pre-actions">
-          <button type="button" className="mtg-pre-join" onClick={join} disabled={!ready}>
-            <Icon name="video" size={16} /> Join now
+          <button ref={joinRef} type="button" className="mtg-pre-join" onClick={join} disabled={!ready}>
+            <Icon name="video" size={15} /> {ready ? 'Join now' : 'Checking devices…'}
           </button>
           <button type="button" className="mtg-pre-cancel" onClick={() => { stop(); onCancel(); }}>Cancel</button>
         </div>
+
+        <p className="mtg-pre-note">
+          You’ll join with your microphone {micOn ? 'on' : 'off'} and camera {camOn ? 'on' : 'off'}.
+          You can change both once you’re in.
+        </p>
       </div>
     </div>
   );

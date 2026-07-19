@@ -10,14 +10,14 @@
    product name, health · owner, description, a "New initiative" button, and
    TWO tabs — Overview (banner art + Active initiatives / Captured signals /
    Avg confidence / Decision-ready KPIs + the initiatives table) and Settings
-   (General · Signal sources · Members · Danger zone). The per-product
-   WORKFLOWS editor lives in the main Settings hub (Settings → Workspace →
-   Workflows — components/products/WorkflowsEditor.js).
+   (General · Signal sources · Danger zone). The per-product WORKFLOWS editor
+   lives in the main Settings hub (Settings → Workspace → Workflows —
+   components/products/WorkflowsEditor.js).
 
    Everything is REAL: products CRUD via /api/products (incl. the `health`
    field), stats + the table from the product's real initiatives
-   (listInitiatives), members from /api/team, sources from the product's
-   integrations coverage map.
+   (listInitiatives), the owner picker from /api/team, sources from the
+   product's integrations coverage map.
 
    ATMOSPHOR PORT: static surfaces use real atmosphor classes
    (.view/.phead/.ptile-grid/.ptile/.kpis/.tbl/.ladder/.pset-x/.set-x); the
@@ -82,7 +82,6 @@ const PRODUCT_STATUS = {
 const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
 const pad2 = (n) => String(n).padStart(2, '0');
 const fmtSig = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-const roleLabel = (r) => (r ? r.charAt(0).toUpperCase() + r.slice(1) : 'Member');
 const confPct = (it) => (it.confidence_pct != null ? it.confidence_pct : Math.round((it.confidence || 0) * 100));
 const healthOf = (p) => HEALTH[p.health] || HEALTH.healthy;
 
@@ -446,7 +445,11 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavi
             <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 8, maxWidth: 560 }}>{product.description}</p>
           ) : null}
         </div>
-        <Button variant="accent" pill icon="plus" onClick={() => onNavigate && onNavigate('initiatives')}>New initiative</Button>
+        {/* Gated by the Initiatives section's own permission — offering a jump the shell will refuse
+            is what used to read as "it just went somewhere else". */}
+        {can('initiative.view') ? (
+          <Button variant="accent" pill icon="plus" onClick={() => onNavigate && onNavigate('initiatives')}>New initiative</Button>
+        ) : null}
       </div>
 
       <Tabs
@@ -538,11 +541,12 @@ function PaneHead({ title, sub }) {
 
 function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdated, can = () => false }) {
   const [pane, setPane] = useState('general');
-  const memberCount = (team ? team.length : 0) + ((product.owner && !(team || []).some((m) => (m.name || '').trim().toLowerCase() === product.owner.trim().toLowerCase())) ? 1 : 0);
+  // No Members pane: a product has no membership of its own — `owner` is a single free-text name and
+  // there is no product-scoped roster anywhere in the API. The pane used to mirror the whole workspace
+  // team, which read as product access it never was. Membership is managed in Team / Settings.
   const PANES = [
     { value: 'general', label: 'General',        icon: 'settings' },
     { value: 'sources', label: 'Signal sources', icon: 'bolt',     badge: Object.keys(product.integrations || {}).length || undefined },
-    { value: 'members', label: 'Members',        icon: 'users',    badge: memberCount || undefined },
     { value: 'danger',  label: 'Danger zone',    icon: 'flag',     danger: true },
   ];
   return (
@@ -564,7 +568,6 @@ function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdat
       <div className="pset-main">
         {pane === 'general'   && <GeneralPane product={product} code={code} team={team} onProductUpdated={onProductUpdated} />}
         {pane === 'sources'   && <SourcesPane product={product} onNavigate={onNavigate} can={can} />}
-        {pane === 'members'   && <MembersPane product={product} team={team} onNavigate={onNavigate} />}
         {pane === 'danger'    && <DangerPane product={product} onDelete={onDelete} />}
       </div>
     </div>
@@ -677,48 +680,6 @@ function SourcesPane({ product, onNavigate, can = () => false }) {
             <Button pill icon="plus" onClick={() => onNavigate && onNavigate('integrations')}>Connect source</Button>
           </div>
         ) : null}
-      </div>
-    </div>
-  );
-}
-
-function MembersPane({ product, team, onNavigate }) {
-  const ownerName = (product.owner || '').trim().toLowerCase();
-  const rest = (team || []).filter((m) => (m.name || '').trim().toLowerCase() !== ownerName);
-  return (
-    <div className="col gap4">
-      <PaneHead title="Members" sub="People with access to this product — its owner and the workspace team." />
-      <div className="set-sec">
-        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Team</h3></div>
-        {product.owner ? (
-          <div className="set-row">
-            <div className="row gap3" style={{ minWidth: 0 }}>
-              <Avatar name={product.owner} avatar={ownerAvatarFor(product.owner, team)} size={30} />
-              <div className="col gap1" style={{ minWidth: 0 }}>
-                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{product.owner}</span>
-                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Product owner</span>
-              </div>
-            </div>
-            <span className="chip">Owner</span>
-          </div>
-        ) : null}
-        {team === null ? (
-          <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '10px 0' }}>Loading team…</div>
-        ) : rest.map((m) => (
-          <div key={m.user_id} className="set-row">
-            <div className="row gap3" style={{ minWidth: 0 }}>
-              <Avatar name={m.name} avatar={m.avatar} size={30} />
-              <div className="col gap1" style={{ minWidth: 0 }}>
-                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{m.name}{m.is_me ? ' (you)' : ''}</span>
-                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{m.email}</span>
-              </div>
-            </div>
-            <span className="chip">{roleLabel(m.role)}</span>
-          </div>
-        ))}
-        <div style={{ marginTop: 14 }}>
-          <Button pill icon="users" onClick={() => onNavigate && onNavigate('team')}>Add member</Button>
-        </div>
       </div>
     </div>
   );

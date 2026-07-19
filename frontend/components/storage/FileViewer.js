@@ -1,14 +1,23 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { storageDownloadUrl } from '@/lib/storageApi';
-import { Button, IconButton, Icon } from '@/components/atmos-ui';
+import { Button, IconButton, Icon, useAtmos } from '@/components/atmos-ui';
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   FileViewer — a Quick Look modal that renders ANY attached document type inline:
+   FileViewer — a FULL-SCREEN Quick Look that renders ANY attached document type:
    image · pdf (browser viewer) · video · audio · text/markdown/code/csv/json.
    Office + unviewable types fall back to the extracted text preview + a download.
    Shared by the Storage section and the Pages storage-file block.
+
+   It is PORTALED into the un-zoomed `#atmos-overlay-root` and self-zoomed to the
+   app density — the same trick every atmos-ui overlay uses. Rendered inline it
+   inherited `.app{zoom}`, and because its `100vw/100vh` size ignored that zoom the
+   panel overflowed ~25% on wide monitors and pushed Close / Open-in-new-tab off
+   the right edge. Sizing is now `inset:0` (see storage.css), which IS zoom-safe.
+   The header carries its own Back + Close: the TopBar back button lives at
+   z-index 200 and can never surface under this z-index-500 surface.
    ──────────────────────────────────────────────────────────────────────────── */
 
 function classify(it) {
@@ -25,10 +34,43 @@ function classify(it) {
   return 'fallback';
 }
 
-export default function FileViewer({ item, onClose, onOpenInStorage }) {
+/* Mirrors `storage/api_routes.py::_inline_mode` — whether the RAW file URL renders in a browser tab
+   at all. Types outside it come back `Content-Disposition: attachment`, so "Open in new tab" would
+   silently start a download instead of showing the file; we hide the action for those and leave
+   Download (which is what actually happens) as the only offer. html/svg are attachment-only BY
+   DESIGN (SEC-019 stored-XSS) — that is a backend guarantee to respect here, not to work around. */
+const _INLINE_EXT = ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'yaml', 'yml',
+  'xml', 'js', 'py', 'css', 'ini', 'conf', 'sql', 'sh'];
+/* EXACT mime values, mirroring the server's `_INLINE_AS_TEXT_MIME`. Deliberately not a substring
+   test: every OOXML type (docx/xlsx/pptx) contains "openxml", so an `includes('xml')` check would
+   wrongly offer the action for Office files the server always sends as an attachment. */
+const _INLINE_MIME = new Set([
+  'text/plain', 'text/markdown', 'text/x-markdown', 'text/csv', 'text/tab-separated-values',
+  'application/json', 'text/json', 'application/x-ndjson',
+  'application/x-yaml', 'application/yaml', 'text/yaml', 'text/x-yaml',
+  'text/javascript', 'application/javascript', 'text/css',
+  'text/x-python', 'application/xml', 'text/xml', 'text/x-log',
+]);
+
+function canOpenInline(it) {
+  const ext = (it.ext || '').toLowerCase();
+  const mime = (it.mime || '').toLowerCase().split(';')[0].trim();
+  const name = (it.name || '').toLowerCase();
+  if (mime === 'image/svg+xml' || mime.startsWith('text/html')
+      || ['html', 'htm', 'xhtml', 'svg'].includes(ext)
+      || /\.(html|htm|xhtml|svg)$/.test(name)) return false;   // never inline (SEC-019)
+  if (!it.has_content) return true;                            // no bytes → served as the text preview
+  if (mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/')) return true;
+  if (mime === 'application/pdf') return true;
+  return _INLINE_MIME.has(mime) || _INLINE_EXT.includes(ext);
+}
+
+export default function FileViewer({ item, onClose, onOpenInStorage, backLabel = 'Back' }) {
+  const { host, density } = useAtmos();
   const [text, setText] = useState(null);
   const [textErr, setTextErr] = useState(false);
   const kind = classify(item);
+  const inlineOk = canOpenInline(item);
   const inlineUrl = storageDownloadUrl(item.id, true);
   const dlUrl = storageDownloadUrl(item.id, false);
 
@@ -77,20 +119,31 @@ export default function FileViewer({ item, onClose, onOpenInStorage }) {
     );
   }
 
-  return (
-    <div className="scrim stg-fv-scrim" onClick={onClose}>
-      <div className="modal stg-fv" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-        <header className="modal__head stg-fv__head">
-          <div className="strong" style={{ fontSize: 'var(--t-md)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.name}>{item.name}</div>
-          <div className="row gap2">
-            {onOpenInStorage ? <Button size="sm" variant="ghost" onClick={() => onOpenInStorage(item)} title="Open in Storage">Open in Storage</Button> : null}
-            <Button size="sm" variant="ghost" onClick={() => window.open(inlineUrl, '_blank', 'noopener')} title="Open in new tab"><Icon name="link" size={14} /> Open in new tab</Button>
-            <a className="btn btn--sm" href={dlUrl} download={item.name}><Icon name="upload" size={14} /> Download</a>
-            <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
-          </div>
-        </header>
-        <div className="stg-fv__body">{body}</div>
-      </div>
-    </div>
+  if (!host) return null;
+
+  return createPortal(
+    <div className="stg-fv" role="dialog" aria-modal="true" aria-label={`Preview of ${item.name}`} style={{ zoom: density }}>
+      <header className="stg-fv__head">
+        <div className="stg-fv__lead">
+          <Button size="sm" variant="ghost" onClick={onClose} title={`Back to ${backLabel}`}>
+            <Icon name="chevLeft" size={14} /> {backLabel}
+          </Button>
+          <span className="stg-fv__sep" aria-hidden="true" />
+          <div className="stg-fv__name strong" title={item.name}>{item.name}</div>
+        </div>
+        <div className="row gap2 stg-fv__acts">
+          {onOpenInStorage ? <Button size="sm" variant="ghost" onClick={() => onOpenInStorage(item)} title="Open in Storage">Open in Storage</Button> : null}
+          {/* opens the RAW file URL so the browser renders it full-page in its own tab. Hidden for
+              types the server may only send as an attachment — the button would just download. */}
+          {inlineOk ? (
+            <Button size="sm" variant="ghost" onClick={() => window.open(inlineUrl, '_blank', 'noopener')} title="Open the raw file in a new browser tab"><Icon name="expand" size={14} /> Open in new tab</Button>
+          ) : null}
+          <a className="btn btn--sm" href={dlUrl} download={item.name}><Icon name="upload" size={14} /> Download</a>
+          <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close preview" />
+        </div>
+      </header>
+      <div className="stg-fv__body">{body}</div>
+    </div>,
+    host,
   );
 }

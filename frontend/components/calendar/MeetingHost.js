@@ -21,6 +21,7 @@ export default function MeetingHost() {
   const [active, setActive] = useState(null);   // { eid, join, prefs } — connected room
   const [pre, setPre] = useState(null);         // { eid, join } — green room, not connected yet
   const busyRef = useRef(false);
+  const overlayRef = useRef(null);               // green-room root — scopes the Escape handler below
   // The green room uses the SAME window manager as the call, so it opens at the SAME size/position the
   // room will (both read the same persisted rect) — previously the pre-join was hardcoded full-screen and
   // then visibly SHRANK into the floating window on join.
@@ -66,15 +67,42 @@ export default function MeetingHost() {
     return () => window.removeEventListener('atmos-join-meeting', onJoin);
   }, [active, pre]);
 
+  // Escape backs out of the GREEN ROOM only (nothing is connected yet, so there is nothing to lose).
+  // It never closes a live call — leaving a meeting must stay a deliberate click. If the window is in
+  // native fullscreen the browser owns that first Escape, so we let it exit fullscreen instead.
+  //
+  // SCOPED TO THE OVERLAY when the window is FLOATING. In `normal` mode the overlay is
+  // pointer-events:none (meeting.css) so the whole app stays live underneath — an unscoped window
+  // listener meant an Escape aimed at an unrelated dropdown, modal or input silently discarded the
+  // green room. That is not a cheap mistake: /join already minted the token, which flips the meeting
+  // to `live` and notifies the audience, so the user has to rejoin after everyone was told it started.
+  // Maximized / fullscreen IS genuinely modal (pointer-events:auto + dim), so Escape works from
+  // anywhere there — including when focus has fallen back to <body> and contains() would say no.
+  useEffect(() => {
+    if (!pre || active) return undefined;
+    const modal = win.mode === 'max' || win.isFull;
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || document.fullscreenElement) return;
+      if (!modal && !overlayRef.current?.contains(e.target)) return;
+      setPre(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pre, active, win.mode, win.isFull]);
+
   // ── green room (portaled to <body> so it escapes the `.app{zoom}` coordinate space, like the room) ──
   if (pre && !active) {
     return createPortal(
-      <div className={`atmos-ui mtg-overlay${win.mode === 'max' || win.isFull ? ' mtg-overlay--max' : ''}`}
-           role="dialog" aria-modal="true" aria-label="Join meeting">
+      <div ref={overlayRef}
+           className={`atmos-ui mtg-overlay${win.mode === 'max' || win.isFull ? ' mtg-overlay--max' : ''}`}
+           role="dialog" aria-modal={win.mode === 'max' || win.isFull} aria-label="Join meeting">
         <div className="mtg-room" ref={win.rootRef} style={win.frameStyle}>
           <header className="mtg-hd" onPointerDown={win.startMove}>
-            <span className="mtg-hd-dotgrip" aria-hidden="true">···</span>
+            <span className="mtg-hd-dotgrip" aria-hidden="true"><Icon name="dots" size={14} /></span>
             <span className="mtg-hd-title">{pre.join.title || 'Meeting'}</span>
+            {/* say plainly that nothing is connected yet — the green room looks enough like the call
+                that people otherwise assume they are already in it */}
+            <span className="mtg-hd-state">Not joined yet</span>
             <span className="grow" />
             <div className="mtg-win" onPointerDown={(e) => e.stopPropagation()}>
               <button type="button" className="mtg-winbtn" onClick={win.toggleMax}
@@ -91,6 +119,10 @@ export default function MeetingHost() {
             title={pre.join.title}
             name={pre.join.name}
             avatar={pre.join.avatar}
+            endsAt={pre.join.ends_at}
+            initiativeName={pre.join.initiative_name}
+            recording={!!pre.join.recording}
+            isOrganizer={!!pre.join.is_organizer}
             onCancel={() => setPre(null)}
             onJoin={(prefs) => { setActive({ eid: pre.eid, join: pre.join, prefs }); setPre(null); }}
           />

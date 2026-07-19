@@ -276,6 +276,13 @@ const AI_ACTIONS = [
   { id: 'summarize', label: 'Summarize', icon: '≣' }, { id: 'simplify', label: 'Simplify', icon: '◎' },
   { id: 'continue', label: 'Continue writing', icon: '⟶' },
 ];
+// What the running-AI placeholder says. 6 of the 7 actions rewrite the block IN PLACE — only
+// `continue` adds a new paragraph below — so the wording must not imply new content below.
+const AI_BUSY_LABEL = {
+  improve: 'Improving this text…', fix: 'Fixing the grammar…', shorten: 'Making this shorter…',
+  lengthen: 'Making this longer…', summarize: 'Summarizing this text…', simplify: 'Simplifying this text…',
+  continue: 'Continuing — the new paragraph lands here…',
+};
 const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'storage_file', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage'];
 const isNonText = (t) => NON_TEXT_TYPES.includes(t) || (typeof t === 'string' && t.startsWith('embed:'));
 const PLACEHOLDER = {
@@ -525,7 +532,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
       </>)}
       {menu === 'ai' && (<>
         <div className="menu__group" style={{ fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.1em', color: 'var(--text-3)', padding: '6px 9px 2px' }}>✦ AI assistant</div>
-        {AI_ACTIONS.map((a) => (<div key={a.id} className="menu__item" role="button" aria-disabled={aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span>{a.icon}</span><span className="menu__item-t">{a.label}</span></div>))}
+        {AI_ACTIONS.map((a) => (<div key={a.id} className="menu__item" role="button" aria-disabled={!!aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span>{a.icon}</span><span className="menu__item-t">{a.label}</span></div>))}
       </>)}
       {menu === 'turn' && TYPES.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span>{t.icon}</span><span className="menu__item-t">{t.label}</span></div>))}
       {menu === 'color' && COLORS.map((c) => (<div key={c.key} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: c.sw, display: 'inline-block' }} /><span className="menu__item-t">{c.label}</span></div>))}
@@ -541,16 +548,14 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
           onClick={(e) => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } setMenuRect(e.currentTarget.getBoundingClientRect()); setMenu((m) => (m ? null : 'main')); }}
           onBlur={() => setTimeout(() => setMenu(null), 160)}><Icon name="dots" size={14} /></button>
         {blockMenu}
-        {aiBusy ? <span className="thinking" title="AI is writing…"><i /><i /><i /></span> : null}
         </>}
       </span>
       <div style={{ minWidth: 0 }}>
         {body}
         {aiBusy ? (
           <div className="pg-ai-ph" role="status" aria-live="polite">
-            <span className="pg-ai-ph__spark">✦</span>
-            <span className="pg-ai-ph__label">AI is writing here…</span>
-            <span className="pg-ai-ph__bar" aria-hidden="true"><i /></span>
+            <span className="pg-ai-ph__spark" aria-hidden="true"><Icon name="ai" size={13} /></span>
+            <span className="pg-ai-ph__label">{AI_BUSY_LABEL[aiBusy] || 'Rewriting this text…'}</span>
           </div>
         ) : null}
       </div>
@@ -609,7 +614,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [lockField, setLockField] = useState(false);  // the owner's "Lock page" freeze (read-only for all)
   const [collab, setCollab] = useState(false);        // public page: the workspace may EDIT together (live)
   const [verified, setVerified] = useState(false);
-  const [aiBusy, setAiBusy] = useState(null);     // block id currently being AI-processed
+  const [aiBusy, setAiBusy] = useState(null);     // { id, action } of the block currently being AI-processed
   const [showComments, setShowComments] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
@@ -1193,7 +1198,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const onAi = useCallback(async (id, action) => {
     if (locked || aiBusy) return;
     const b = blocks.find((x) => x.id === id); if (!b || !String(b.text || '').trim()) { toast('Write some text first', { type: 'info' }); return; }
-    setAiBusy(id);
+    setAiBusy({ id, action });
     try {
       const ctx = nearbyPageAiText(blocks, id);
       const out = await pageAi({ action, text: b.text || '', context: ctx });
@@ -1323,6 +1328,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     }
     row.cols = cols;
   }
+  // a drag is in flight → EVERY droppable block paints its area (not just the hovered one)
+  const dragging = dragId != null;
   // ── live-collab presence (empty/no-op when the flag is off) ──
   const collabOthers = collabOn ? presence.filter((u) => u && u.conn && u.conn !== selfConnRef.current) : [];
   // (coarse per-block presence bar removed — the precise remote caret already shows where a peer is)
@@ -1378,8 +1385,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             ) : null}
             {/* all page actions folded into a ⋯ menu */}
             <div style={{ position: 'relative' }} ref={moreRef}>
-              <IconButton variant="ghost" size="sm" title="Page actions" aria-label="Page actions" onClick={() => setMoreMenu((v) => !v)}>
-                {pageAiBusy ? <span style={{ fontSize: 12 }}>…</span> : <Icon name="dots" size={16} />}
+              <IconButton variant="ghost" size="sm" title={pageAiBusy ? 'AI is working…' : 'Page actions'} aria-label="Page actions" onClick={() => setMoreMenu((v) => !v)}>
+                {/* keep the glyph MOUNTED while the page AI runs (just dimmed) — swapping in a text
+                    ellipsis changed the button's intrinsic size and made the toolbar jump */}
+                <Icon name="dots" size={16} style={pageAiBusy ? { opacity: 0.45 } : undefined} />
               </IconButton>
               {moreMenu ? (
                 <div className="menu pg-more-menu" role="menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 220, zIndex: 60 }}>
@@ -1498,9 +1507,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           {collabOn ? <RemoteCursorsLayer cursors={remoteCursors} blockEls={blockEls} containerRef={blocksRef} layoutTick={blocks} /> : null}
           {pageAiBusy === 'summarize' ? (
             <div className="pg-ai-ph pg-ai-ph--page" role="status" aria-live="polite" style={{ marginBottom: 10 }}>
-              <span className="pg-ai-ph__spark">✦</span>
+              <span className="pg-ai-ph__spark" aria-hidden="true"><Icon name="ai" size={13} /></span>
               <span className="pg-ai-ph__label">Summarizing the page — the summary will appear here…</span>
-              <span className="pg-ai-ph__bar" aria-hidden="true"><i /></span>
             </div>
           ) : null}
           {rows.map((row) => (
@@ -1509,30 +1517,30 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                 <div className="pg-col" data-colkey={col.key} style={row.cols.length > 1 ? { flex: 1, minWidth: 0 } : { width: '100%' }} key={col.key}>
                   {col.items.map(({ b, n }) => {
                     const dz = drop && drop.id === b.id ? drop.zone : null;
+                    const isSrc = dragId === b.id;
+                    // Live SIZE preview: a left/right drop normally ADDS a column to this row, so the dragged
+                    // block ends up with 1/(nCols+1) of the ROW — i.e. nCols/(nCols+1) of THIS item's width,
+                    // and the ghost visibly narrows as the row gains columns (50% beside a full-width block,
+                    // 67% of a half-width one, …). EXCEPTION: applyDrop splices the source OUT before it
+                    // re-inserts, so when the source is already a LONE column of THIS row the row loses a
+                    // column and immediately regains one — the count is unchanged and the block keeps the
+                    // target's current width (a pure within-row rearrange). top/bottom never changes width.
+                    const srcColGone = dragging
+                      && row.cols.some((c) => c.items.length === 1 && c.items[0].b.id === dragId);
+                    const nAfter = row.cols.length + (srcColGone ? 0 : 1);
+                    const ghostW = dz === 'left' || dz === 'right'
+                      ? `${(100 * row.cols.length) / nAfter}%` : undefined;
                     return (
-                      <div className="pg-colitem" data-bid={b.id} key={b.id} style={{ position: 'relative', ...(dz ? { outline: '1.5px solid color-mix(in srgb, var(--accent) 40%, transparent)', outlineOffset: 3, borderRadius: 'var(--r-sm)' } : null) }}>
-                        {dz ? <span aria-hidden="true" style={{
-                          position: 'absolute', zIndex: 4, pointerEvents: 'none', borderRadius: 'var(--r-sm)',
-                          background: 'color-mix(in srgb, var(--accent) 14%, transparent)',
-                          border: '1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent)',
-                          ...(dz === 'left' ? { left: -14, top: 0, bottom: 0, width: 12 }
-                            : dz === 'right' ? { right: -14, top: 0, bottom: 0, width: 12 }
-                            : dz === 'top' ? { left: 0, right: 0, top: -16, height: 13 }
-                            : { left: 0, right: 0, bottom: -16, height: 13 }),
-                        }} /> : null}
-                        {dz ? <span aria-hidden="true" style={{
-                          position: 'absolute', background: 'var(--accent)', zIndex: 5, borderRadius: 3,
-                          ...(dz === 'left' ? { left: -10, top: 0, bottom: 0, width: 3 }
-                            : dz === 'right' ? { right: -10, top: 0, bottom: 0, width: 3 }
-                            : dz === 'top' ? { left: 0, right: 0, top: -3, height: 3 }
-                            : { left: 0, right: 0, bottom: -3, height: 3 }),
-                        }} /> : null}
-                        <BlockRow block={b} n={n} drag={dragApi} dragging={dragId === b.id}
+                      <div className={`pg-colitem${dz ? ' pg-colitem--target' : ''}`} data-bid={b.id} key={b.id}>
+                        {dragging && !isSrc ? <span className="pg-dropzone" aria-hidden="true" /> : null}
+                        {dz ? <span className={`pg-dropghost pg-dropghost--${dz}`} aria-hidden="true" style={ghostW ? { width: ghostW } : undefined} /> : null}
+                        {dz ? <span className={`pg-dropline pg-dropline--${dz}`} aria-hidden="true" /> : null}
+                        <BlockRow block={b} n={n} drag={dragApi} dragging={isSrc}
                           onMoveStart={(e) => startColMove(e, b)} dragMovedRef={dragMovedRef}
                           onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
                           onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
                           onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
-                          headings={headings} onJump={onJump} onAi={onAi} aiBusy={aiBusy === b.id} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} />
+                          headings={headings} onJump={onJump} onAi={onAi} aiBusy={aiBusy && aiBusy.id === b.id ? (aiBusy.action || 'improve') : null} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} />
                       </div>
                     );
                   })}
@@ -1542,9 +1550,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           ))}
           {pageAiBusy === 'actions' ? (
             <div className="pg-ai-ph pg-ai-ph--page" role="status" aria-live="polite" style={{ marginTop: 10 }}>
-              <span className="pg-ai-ph__spark">✦</span>
+              <span className="pg-ai-ph__spark" aria-hidden="true"><Icon name="ai" size={13} /></span>
               <span className="pg-ai-ph__label">Extracting action items — they'll be added here…</span>
-              <span className="pg-ai-ph__bar" aria-hidden="true"><i /></span>
             </div>
           ) : null}
         </div>

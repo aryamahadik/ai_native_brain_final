@@ -48,7 +48,7 @@ import workspaceApi from '@/lib/workspaceApi';
 import { inboxUnread } from '@/lib/meetingsApi';
 import iamApi from '@/lib/iamApi';
 import { clearShellNav } from '@/lib/shellNav';
-import { pathForState, stateFromPath } from '@/lib/appRoutes';
+import { pathForState, stateFromPath, SECTIONS } from '@/lib/appRoutes';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
@@ -450,6 +450,32 @@ export default function AppShell() {
   // AI. While verification is in progress the full workspace is replaced by the access gate below.
   const sectionBlocked = (id) => (iamReady && !!SECTION_PERM[id] && !perms.has(SECTION_PERM[id])) || (id === 'chat' && !canChat);
   const hiddenSections = Object.keys(SECTION_PERM).filter(sectionBlocked);
+
+  // ── The ONE way one section jumps to another ──
+  // Every in-app "go to X" button is handed this as `onNavigate`, so they all pass the same guards:
+  //   • the target must be a REAL section — SECTIONS and SECTION_PERM are two hand-maintained lists,
+  //     and a typo'd id (e.g. 'graph') used to fall through to the "Coming soon" terminal else and
+  //     strand the caller in whatever pathForState defaulted to;
+  //   • a section the caller can't reach is a SILENT no-op (the button should not have been offered);
+  //   • detailId/detailSub are cleared in the SAME batch as the section flip. The URL WRITE effect
+  //     below runs before the :598 clear-on-section-change effect, so without this the URL was written
+  //     with the PREVIOUS section's open id — e.g. leaving a product for Integrations wrote
+  //     /integrations/<productId>/settings, which the READ effect then re-opened as an integration
+  //     detail for a slug that does not exist.
+  // The :598 effect stays as the fallback: the URL-READ and window-event paths set activeSection
+  // directly and deliberately bypass this helper (they carry their own deep-link state).
+  // The ref keeps `navigateTo` referentially STABLE (it is a prop on the keep-alive chat) while still
+  // reading the CURRENT permission set at click time.
+  const navBlockedRef = useRef(() => false);
+  useEffect(() => { navBlockedRef.current = sectionBlocked; });
+  const navigateTo = useCallback((id) => {
+    if (!id || !SECTIONS.includes(id)) return;
+    if (navBlockedRef.current(id)) return;
+    setDetailId(null);
+    setDetailSub(null);
+    setActiveSection(id);
+  }, []);
+
   // Creating a workspace requires the account's OWN plan (billing off / bypass / a chosen plan).
   // A member with no plan can JOIN but never CREATE — so the create card is hidden for them.
   const bill = session?.billing || {};
@@ -613,8 +639,11 @@ export default function AppShell() {
     if (sec === 'calendar') { setPendingCalEvent(deep.eid || null); setActiveSection('calendar'); return; }
     if (sec === 'data') { setPendingDataFilter(deep.node_id ? { node_ids: [deep.node_id] } : null); setActiveSection('data'); return; }
     if (sec === 'livechat') { setPendingLiveChat(deep || null); setActiveSection('livechat'); return; }
-    // products · pages · team · storage · integrations · reports — jump to the section
-    setActiveSection(sec || 'dashboard');
+    // products · pages · team · storage · integrations · reports — jump to the section.
+    // These carry NO deep-link state of their own, so they go through navigateTo like every other
+    // in-app jump: without it the stale detailId of the section being LEFT is still set when the URL
+    // WRITE effect runs, and the READ effect re-opens it as a detail of the section being ENTERED.
+    navigateTo(sec || 'dashboard');
   };
 
   // A profile card's "Edit profile" (your own avatar) jumps to Settings → Profile.
@@ -667,7 +696,7 @@ export default function AppShell() {
       <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'} style={{ '--zoom': String(zoom) }}>
         <MasterPanel
           activeSection={activeSection}
-          onSectionChange={setActiveSection}
+          onSectionChange={navigateTo}
           reviewCount={inboxCount}
           workspaces={workspaces}
           activeWorkspaceId={activeWorkspaceId}
@@ -691,7 +720,7 @@ export default function AppShell() {
             <TopBar
               section={activeSection}
               workspaceName={activeWorkspace?.name || 'Workspace'}
-              onNavigate={setActiveSection}
+              onNavigate={navigateTo}
               onOpenEntity={openEntity}
               theme={theme}
               onToggleTheme={toggleTheme}
@@ -702,7 +731,7 @@ export default function AppShell() {
           <div className="view" key={activeWorkspaceId || 'none'}>
             {entered && canChat && can('chat.use') && (
               <div style={{ display: onChat ? 'contents' : 'none' }}>
-                <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={setActiveSection} />
+                <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={navigateTo} />
               </div>
             )}
             {/* Live chat is ALSO kept mounted (hidden via display:none off-section) so its WebSocket stays
@@ -733,7 +762,7 @@ export default function AppShell() {
             <TopBar
               section={activeSection}
               workspaceName={activeWorkspace?.name || 'Workspace'}
-              onNavigate={setActiveSection}
+              onNavigate={navigateTo}
               onOpenEntity={openEntity}
               theme={theme}
               onToggleTheme={toggleTheme}
@@ -760,7 +789,7 @@ export default function AppShell() {
       <DashboardPage
         key={activeWorkspaceId}
         user={session?.user}
-        onNavigate={setActiveSection}
+        onNavigate={navigateTo}
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
       />
     );
@@ -784,7 +813,7 @@ export default function AppShell() {
         workspaceName={activeWorkspace?.name}
         theme={theme}
         onToggleTheme={toggleTheme}
-        onNavigate={setActiveSection}
+        onNavigate={navigateTo}
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
         openId={productDeepLink}
         onConsumeOpen={() => setProductDeepLink(null)}
@@ -796,7 +825,7 @@ export default function AppShell() {
     else if (activeSection === 'initiatives') content = (
       <InitiativesPage
         workspaceId={activeWorkspaceId}
-        onNavigate={setActiveSection}
+        onNavigate={navigateTo}
         deepLink={initiativeDeepLink}
         onDeepLinkConsumed={() => setInitiativeDeepLink(null)}
         onOpenChange={setDetailId}
@@ -822,8 +851,8 @@ export default function AppShell() {
       />
     );
     else if (activeSection === 'reports') content = <ReportsPage openId={reportDeepLink} onConsumeOpen={() => setReportDeepLink(null)} onOpenChange={setDetailId} can={can} />;
-    else if (activeSection === 'help') content = <HelpPage onNavigate={setActiveSection} openId={helpDeepLink} onConsumeOpen={() => setHelpDeepLink(null)} onOpenChange={setDetailId} />;
-    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); setActiveSection(section); }} openId={pageDeepLink} onConsumeOpen={() => setPageDeepLink(null)} onOpenChange={setDetailId} />;
+    else if (activeSection === 'help') content = <HelpPage onNavigate={navigateTo} openId={helpDeepLink} onConsumeOpen={() => setHelpDeepLink(null)} onOpenChange={setDetailId} />;
+    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); navigateTo(section); }} openId={pageDeepLink} onConsumeOpen={() => setPageDeepLink(null)} onOpenChange={setDetailId} />;
     else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} onOpenChange={setDetailId} />;
     // Live chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so its
     // WebSocket stays connected — background delivery + notifications). content stays null here.
@@ -834,11 +863,11 @@ export default function AppShell() {
         onOpenInitiative={(id, tab) => { setInitiativeDeepLink({ id, tab }); setActiveSection('initiatives'); }}
         onOpenCalendar={(eid) => { setPendingCalEvent(eid); setActiveSection('calendar'); }}
         onOpenLiveChat={(target) => { setPendingLiveChat(target); setActiveSection('livechat'); }}
-        onNavigate={setActiveSection}
+        onNavigate={navigateTo}
       />
     );
     else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} openNodeId={dataOpenNode} onConsumeNode={() => setDataOpenNode(null)} onOpenChange={setDetailId} can={can} />;
-    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={setActiveSection} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} onOpenChange={setDetailId} can={can} />;
+    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={navigateTo} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} onOpenChange={setDetailId} can={can} />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage
         initialCategory={activeSection === 'billing' ? 'billing' : settingsCategory}
@@ -851,7 +880,7 @@ export default function AppShell() {
         onAddWorkspace={() => setShowAddWorkspace(true)}
         onDeleteWorkspace={onDeleteWorkspace}
         onLeaveWorkspace={onLeaveWorkspace}
-        onNavigate={setActiveSection}
+        onNavigate={navigateTo}
         can={can}
       />
     );

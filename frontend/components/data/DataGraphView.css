@@ -12,26 +12,16 @@
 
 /* ── graph view fills the remaining pane height (no bottom gap) ─────────────────
    The Data pane's .view__pad is normally a block, so the graph's flex:1 never had a
-   sized parent to fill → it rendered short, leaving space below. In GRAPH view only
-   (classes gated by isGraphView), make the pad + body wrapper flex-fill .split__main. */
-.data-pad { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+   sized parent to fill → it rendered short, leaving space below. The graph view is
+   its own full-bleed branch of DataPage, so it flex-fills .split__main directly. */
 .data-graph-fullscreen { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
 .data-graph-fullscreen > .data-graph { flex: 1 1 auto; min-width: 0; min-height: 0; }
-.data-viewbody--graph {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  /* The graph is the primary surface in its own left-rail section. Let it use
-     the full main-column width instead of inheriting table-page gutters. */
-  margin-inline: calc(var(--s-7, 28px) * -1);
-}
 
 /* ── wrapper + canvas ─────────────────────────────────────────────────────── */
 .data-graph { position: relative; flex: 1; min-height: 0; display: flex; }
 .data-graph-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; }
-.graph-stage { position: absolute; inset: 54px 0 0; min-width: 0; min-height: 0; overflow: hidden; }
-.data-graph-canvas--bare .graph-stage { inset: 0; }
+/* the canvas owns the whole pane — the chrome floats over it, nothing is inset off the top */
+.graph-stage { position: absolute; inset: 0; min-width: 0; min-height: 0; overflow: hidden; }
 .graph-zoomfix { transform-origin: 0 0; }
 .data-graph-canvas.graph-canvas {
   background:
@@ -41,134 +31,128 @@
 }
 .graph-canvas { flex: 1; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas); display: flex; flex-direction: column; }
 
-/* ── toolbar band — near-black strip framing the canvas top ─────────────────── */
-.graph-canvas-bar {
+/* ── floating canvas chrome — replaces the old full-width toolbar band ────────
+   Two overlays modelled on .graph-legend below: the node count + search sit
+   top-right, a small read-only metadata table bottom-right. The WRAPPER is
+   pointer-transparent so the graph keeps every pan / zoom / click gesture
+   underneath it; only the search opts back in. */
+.graph-hud {
   position: absolute;
-  top: 0; left: 0; right: 0;
+  right: var(--s-4);
   z-index: 5;
+  pointer-events: none;
+}
+.graph-hud--top {
+  top: var(--s-4);
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: var(--s-3);
-  height: 54px;
-  padding: 0 var(--s-5);
-  background: var(--canvas);
-  border-bottom: 1px solid var(--hairline);
-  color: var(--ink);
-  overflow: hidden;
-  white-space: nowrap;
-  --on-dark: var(--ink); --on-dark-muted: var(--ink-3); --accent-on-dark: var(--accent);
+  gap: var(--s-2);
 }
-.gcb-title { flex: none; display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-size: var(--t-sm); font-weight: 500; }
-.gcb-title svg { color: var(--accent); }
-.gcb-corpus { flex: none; display: inline-flex; align-items: center; gap: var(--s-2); color: var(--on-dark-muted); font-family: var(--font-mono); font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: .045em; }
-.gcb-corpus span + span { padding-left: var(--s-2); border-left: 1px solid var(--hairline); }
-.gcb-corpus b { color: var(--on-dark); font-family: var(--font-display); font-size: var(--t-sm); font-weight: 500; letter-spacing: -0.02em; }
-.gcb-search { flex: 1 1 180px; min-width: 120px; max-width: 300px; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--on-dark-muted); background: var(--fill); border: 1px solid var(--hairline); border-radius: var(--r-sm); }
-.gcb-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--on-dark); font: inherit; font-size: var(--t-xs); }
-.gcb-search input::placeholder { color: var(--on-dark-muted); }
-.gcb-search button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--on-dark-muted); cursor: pointer; }
-.gcb-search button:hover { color: var(--on-dark); }
-.gcb-live { flex: none; display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; }
-.gcb-eyebrow {
-  font-family: var(--font-mono);
-  font-size: var(--t-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--on-dark-muted);
+/* the node-detail sheet is an opaque 408px panel on the same edge (z-index 20) —
+   step clear of it so the search stays reachable while a node is open */
+.graph-hud--shifted { right: calc(408px + var(--s-4)); }
+
+/* shared glass surface, matching the legend so the four corners read as one system */
+.ghud-count,
+.ghud-search,
+.graph-hud--meta {
+  background: color-mix(in srgb, var(--canvas) 92%, transparent);
+  backdrop-filter: saturate(180%) blur(14px);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-pop);
+}
+
+.ghud-count {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.gcb-eyebrow::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent-on-dark);
-  flex: none;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-on-dark) 22%, transparent);
-}
-.gcb-count { display: inline-flex; align-items: baseline; gap: 5px; color: var(--on-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.gcb-num {
+.ghud-count b {
   font-family: var(--font-display);
   font-weight: 500;
   font-optical-sizing: auto;
-  font-size: var(--t-subtitle);
-  letter-spacing: -0.026em;
+  font-size: var(--t-sm);
+  letter-spacing: -0.02em;
   line-height: 1;
-  color: var(--on-dark);
+  color: var(--ink);
 }
-.gcb-unit { font-family: var(--font-mono); font-size: var(--t-2xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--on-dark-muted); }
-.gcb-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.16); align-self: center; margin: 0 4px; }
-.gcb-loading { font-size: var(--t-sm); color: var(--on-dark-muted); align-self: center; }
-.gcb-trunc {
-  font-size: var(--t-2xs);
+.ghud-unit {
   font-family: var(--font-mono);
+  font-size: var(--t-2xs);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--accent-on-dark);
-  border: 1px solid rgba(111, 147, 238, 0.4);
-  border-radius: var(--r-pill);
-  padding: 2px 6px;
-  white-space: nowrap;
+  letter-spacing: 0.05em;
+  color: var(--ink-3);
 }
-/* the shared .spin loader, inverted to sit on the dark band */
-.gcb-spin {
-  width: 12px; height: 12px; border-width: 1.5px;
-  border-color: rgba(255, 255, 255, 0.28);
-  border-top-color: var(--on-dark);
-  align-self: center;
-}
+/* the atmos-ui Spinner glyph, toned down to sit quietly on the count pill */
+.ghud-spin { color: var(--ink-3); }
 
-.gcb-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; }
-.gcb-actions button {
-  display: inline-flex;
+.ghud-search {
+  pointer-events: auto;
+  width: 230px;
+  height: 30px;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 var(--s-3);
-  font-size: var(--t-xs);
-  font-weight: 500;
-  color: var(--on-dark);
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: var(--r-sm);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  cursor: pointer;
-  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  color: var(--ink-3);
+  transition: border-color var(--dur-1) var(--ease);
 }
-.gcb-actions button svg { width: 14px; height: 14px; color: var(--on-dark-muted); transition: color var(--dur-1) var(--ease); }
-.gcb-actions button:hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.26); }
-.gcb-actions button:hover svg { color: var(--accent-on-dark); }
-.gcb-actions button:active { transform: scale(0.97); }
-.gcb-actions button:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-sm); }
-.gcb-actions .gcb-action--primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
-.gcb-actions .gcb-action--primary svg { color: currentColor; }
-.gcb-actions .gcb-action--primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--canvas)); border-color: var(--accent); }
-.gcb-actions .dd { min-width: 86px; justify-content: space-between; }
+.ghud-search:focus-within { border-color: color-mix(in oklab, var(--accent) 45%, var(--hairline)); }
+.ghud-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--t-xs); }
+.ghud-search input::placeholder { color: var(--ink-4); }
+.ghud-search button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--ink-3); cursor: pointer; }
+.ghud-search button:hover { color: var(--ink); }
+.ghud-search button:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-sm); }
 
-/* ── max-nodes limit control ──────────────────────────────────────────────── */
-.data-graph-limit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-xs); color: var(--on-dark-muted, var(--ink-3)); }
-.data-graph-limit select {
-  appearance: none; -webkit-appearance: none; font-family: inherit; font-size: var(--t-xs); font-weight: 600;
-  color: inherit; background: transparent; border: 1px solid currentColor; border-radius: var(--r-xs);
-  padding: 3px 8px; cursor: pointer; opacity: .85;
+/* ── metadata table — real measured counts only, never a claim the KG can't back ── */
+.graph-hud--meta {
+  bottom: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  max-width: 260px;
 }
-
-@media (max-width: 1260px) {
-  .gcb-corpus span:last-child { display: none; }
-  .gcb-search { max-width: 220px; }
+.ghud-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ghud-cap {
+  caption-side: top;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-4);
+  padding-bottom: 5px;
+}
+.ghud-table th,
+.ghud-table td { padding: 2px 0; text-align: left; font-weight: 400; line-height: 1.5; white-space: nowrap; }
+.ghud-table th {
+  padding-right: var(--s-4);
+  font-family: var(--font-mono);
+  font-size: var(--t-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-4);
+}
+.ghud-table td { font-size: var(--t-xs); color: var(--ink); }
+.ghud-of { color: var(--ink-4); }
+.ghud-note {
+  margin: 7px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--t-2xs);
+  line-height: 1.45;
+  color: var(--ink-3);
+  white-space: normal;
 }
 
 @media (max-width: 1024px) {
-  .gcb-title span { display: none; }
-  .gcb-corpus { display: none; }
-  .gcb-search { max-width: none; }
-  .gcb-eyebrow { display: none; }
-  .gcb-actions button:not(.dd) span { display: none; }
-  .gcb-actions button:not(.dd) { width: 32px; justify-content: center; padding: 0; }
-  .gcb-actions .dd { width: 76px; }
+  .ghud-search { width: 170px; }
 }
 
 /* ── empty state ──────────────────────────────────────────────────────────── */
@@ -284,7 +268,6 @@
 }
 
 @media (max-width: 900px) {
-  .data-viewbody--graph { margin-inline: 0; }
   .node-detail { width: min(408px, 100%); }
 }
 
@@ -458,4 +441,7 @@
 /* ── responsive ───────────────────────────────────────────────────────────── */
 @media (max-width: 980px) {
   .node-detail { width: min(380px, 86vw); }
+  /* the sheet is up to 86vw here — there is no room to step aside, so stay put
+     and let it cover the chrome rather than push it off the left edge */
+  .graph-hud--shifted { right: var(--s-4); }
 }

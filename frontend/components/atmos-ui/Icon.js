@@ -77,6 +77,12 @@ export const ATMOS_ICONS = {
   screen: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6M12 17v4M8 8h8M12 6v4M10 8h4"/>',
   captions: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h3M14 10h3M7 14h10"/>',
   hand: '<path d="M8 12V6a1.5 1.5 0 0 1 3 0v4V4.5a1.5 1.5 0 0 1 3 0V10V6a1.5 1.5 0 0 1 3 0v5V8.5a1.5 1.5 0 0 1 3 0V14c0 4-3 7-7 7h-1c-2.4 0-4.5-1.2-5.7-3.2L4 14.4a1.5 1.5 0 0 1 2.4-1.8L8 14"/>',
+  /* "off" variants — the same glyph as its `on` twin plus one strike, so a muted control reads as the
+     SAME device rather than a different icon. Used by the call controls + participant tiles. */
+  micOff: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M8.5 21h7"/><path d="M3.6 3.2 20.4 20.8"/>',
+  videoOff: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/><path d="M3.6 3.2 20.4 20.8"/>',
+  speaker: '<path d="M4 9.5h3.4L12 5.6v12.8L7.4 14.5H4z"/><path d="M15.4 9.3a4 4 0 0 1 0 5.4M18.1 6.8a7.6 7.6 0 0 1 0 10.4"/>',
+  callEnd: '<path d="M6.4 3.4 9 7.9l-2 1.6a12 12 0 0 0 5.5 5.5l1.6-2 4.5 2.6-1.2 3.1a2 2 0 0 1-2.2 1.2A16.6 16.6 0 0 1 2.7 6.8a2 2 0 0 1 1.2-2.2z"/><path d="M3.6 3.2 20.4 20.8"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.4 2.5 14.6 0 17M12 3.5c-2.5 2.4-2.5 14.6 0 17"/>',
   node: '<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 7 3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/>',

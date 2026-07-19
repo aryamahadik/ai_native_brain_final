@@ -65,7 +65,7 @@ function displayName(p) {
   return id;
 }
 
-function Tile({ participant, track, isLocal, speaking, handUp, selfName, selfAvatar }) {
+function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfName, selfAvatar }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
@@ -78,18 +78,22 @@ function Tile({ participant, track, isLocal, speaking, handUp, selfName, selfAva
   const name = isLocal ? (selfName || 'You') : displayName(participant);
   const micOn = participant ? participant.isMicrophoneEnabled : false;
   return (
-    <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}`}>
+    <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}${isScreen ? ' mtg-tile--screen' : ''}`}>
       {track ? (
-        <video ref={ref} autoPlay playsInline muted={isLocal} className="mtg-tile-video" />
+        // a shared SCREEN is `contain`, not `cover`: cropping a slide/terminal to fill the tile is how you
+        // lose the line someone is pointing at. Camera video stays `cover` (a letterboxed face looks broken).
+        <video ref={ref} autoPlay playsInline muted={isLocal}
+               className={`mtg-tile-video${isScreen ? ' mtg-tile-video--screen' : ''}`} />
       ) : isLocal ? (
-        <div className="mtg-tile-fallback mtg-tile-fallback--avatar"><Avatar id={selfAvatar} seed={selfName || 'me'} size={92} rounded /></div>
+        <div className="mtg-tile-fallback mtg-tile-fallback--avatar"><Avatar id={selfAvatar} seed={selfName || 'me'} size={84} rounded /></div>
       ) : (
         <div className="mtg-tile-fallback">{(name[0] || '?').toUpperCase()}</div>
       )}
-      {handUp && <span className="mtg-tile-hand" title={`${name} raised their hand`}>✋</span>}
+      {handUp && <span className="mtg-tile-hand" title={`${name} raised their hand`}><Icon name="hand" size={14} /></span>}
+      {isScreen && <span className="mtg-tile-tag"><Icon name="screen" size={11} /> Presenting</span>}
       <div className="mtg-tile-bar">
         <span className="mtg-tile-nm">{name}{isLocal ? ' (you)' : ''}</span>
-        {!micOn && <span className="mtg-tile-muted"><Icon name="x" size={11} /></span>}
+        {!micOn && <span className="mtg-tile-muted" title={`${name} is muted`}><Icon name="micOff" size={12} /></span>}
       </div>
     </div>
   );
@@ -107,7 +111,7 @@ function ChatPanel({ messages, draft, setDraft, onSend, onClose }) {
       <div className="mtg-chat-body">
         {messages.length === 0 && <div className="muted faint mtg-chat-empty">Messages can be seen by everyone in the call.</div>}
         {messages.map((m) => (
-          <div key={m.id} className="mtg-chat-msg">
+          <div key={m.id} className={`mtg-chat-msg${m.self ? ' mtg-chat-msg--self' : ''}`}>
             <div className="row gap1 mtg-chat-msg-hd"><span className="strong">{m.self ? 'You' : m.name}</span><span className="muted faint mono">{m.time}</span></div>
             <div className="mtg-chat-msg-text">{m.text}</div>
           </div>
@@ -210,7 +214,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         if (pub.source === Track.Source.ScreenShare) screen = pub.track;
         else if (pub.source === Track.Source.Camera) vid = pub.track;
       });
-      list.push({ id: p.identity + (isLocal ? ':l' : ''), participant: p, track: screen || vid, isLocal });
+      list.push({ id: p.identity + (isLocal ? ':l' : ''), participant: p, track: screen || vid, isScreen: !!screen, isLocal });
     };
     room.remoteParticipants.forEach((p) => add(p, false));
     add(room.localParticipant, true);   // self LAST so the PiP (:first-child) shows a remote participant
@@ -285,6 +289,8 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         const wantCam = prefs ? prefs.camOn !== false : true;
         try { await room.localParticipant.setMicrophoneEnabled(wantMic, prefs?.micId ? { deviceId: prefs.micId } : undefined); } catch { /* denied */ }
         try { await room.localParticipant.setCameraEnabled(wantCam, prefs?.camId ? { deviceId: prefs.camId } : undefined); } catch { /* denied */ }
+        // the green room's SPEAKER pick (only offered where setSinkId exists — see MeetingPreJoin)
+        if (prefs?.spkId) { try { await room.switchActiveDevice('audiooutput', prefs.spkId); } catch { /* output switching refused */ } }
         if (alive) rebuild(room);
       } catch (e) {
         if (alive) { setError(e?.message || 'Could not connect to the meeting.'); setStatus('error'); }
@@ -458,7 +464,11 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
           <span className="mtg-hd-title">{join.title || 'Meeting'}</span>
           {recording && <span className="mtg-rec-pill" title="This meeting is being transcribed"><span className="dot dot--danger" /> Transcript recording</span>}
           {sharing && <span className="mtg-share-pill"><Icon name="screen" size={13} /> Screen sharing</span>}
-          <span className="muted faint mtg-hd-count">{status === 'connected' ? `${tiles.length} in call` : ''}</span>
+          {status === 'connected' && (
+            <span className="mtg-hd-count" title={`${tiles.length} ${tiles.length === 1 ? 'person' : 'people'} in this call`}>
+              <Icon name="users" size={13} />{tiles.length}
+            </span>
+          )}
           <span className="grow" />
           <div className="mtg-win" onPointerDown={(e) => e.stopPropagation()}>
             {minimized ? (
@@ -494,24 +504,31 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                 <button type="button" className="mtg-banner-x" onClick={() => setOtDismissed(true)} aria-label="Dismiss"><Icon name="x" size={13} /></button>
               </div>
             )}
-            {status === 'connecting' && <div className="mtg-state"><span className="mtg-spin" /> Connecting…</div>}
+            {status === 'connecting' && (
+              <div className="mtg-state">
+                <span className="mtg-spin" aria-hidden="true" />
+                <div className="mtg-state-ttl">Connecting…</div>
+                <div className="mtg-state-sub">Setting up your audio and video</div>
+              </div>
+            )}
             {status === 'error' && (
               <div className="mtg-state mtg-state--error">
-                <div>Couldn't connect to the meeting.</div>
-                <div className="muted faint">{error}</div>
-                <button type="button" className="btn btn--ghost" onClick={leave}>Close</button>
+                <div className="mtg-state-ttl">Couldn’t connect to the meeting</div>
+                {error ? <div className="mtg-state-sub">{error}</div> : null}
+                <button type="button" className="btn btn--ghost btn--sm" onClick={leave}>Close</button>
               </div>
             )}
             {status === 'ended' && (
               <div className="mtg-state">
-                <div>The meeting has ended.</div>
-                <button type="button" className="btn btn--ghost" onClick={leave}>Close</button>
+                <div className="mtg-state-ttl">The meeting has ended</div>
+                <div className="mtg-state-sub">Everyone has left the call.</div>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={leave}>Close</button>
               </div>
             )}
             {status === 'connected' && (
               <div className="mtg-grid">
                 {tiles.map((t) => (
-                  <Tile key={t.id} participant={t.participant} track={t.track} isLocal={t.isLocal}
+                  <Tile key={t.id} participant={t.participant} track={t.track} isScreen={t.isScreen} isLocal={t.isLocal}
                         selfName={myName} selfAvatar={join.avatar}
                         speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)} />
                 ))}
@@ -542,8 +559,8 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
 
         <footer className="mtg-ctlbar">
           <div className="mtg-ctlgroup" aria-label="Audio and screen controls">
-            <MeetingControl label={micOn ? 'Mute' : 'Unmute'} off={!micOn} onClick={toggleMic} disabled={status !== 'connected'}><Icon name="mic" size={17} /></MeetingControl>
-            <MeetingControl label="Camera" title={camOn ? 'Turn camera off' : 'Turn camera on'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}><Icon name="video" size={17} /></MeetingControl>
+            <MeetingControl label={micOn ? 'Mute' : 'Unmute'} off={!micOn} onClick={toggleMic} disabled={status !== 'connected'}><Icon name={micOn ? 'mic' : 'micOff'} size={17} /></MeetingControl>
+            <MeetingControl label="Camera" title={camOn ? 'Turn camera off' : 'Turn camera on'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}><Icon name={camOn ? 'video' : 'videoOff'} size={17} /></MeetingControl>
             <MeetingControl label="Share" title={sharing ? 'Stop sharing your screen' : 'Share your screen'} active={sharing} onClick={toggleShare} disabled={status !== 'connected'}><Icon name="screen" size={17} /></MeetingControl>
             <MeetingControl label="Capture" title={screenRecording ? 'Stop recording your screen' : 'Record your shared screen locally as a WebM file'} recording={screenRecording} onClick={toggleScreenCapture} disabled={status !== 'connected' || (!sharing && !screenRecording)}><Icon name="capture" size={17} /></MeetingControl>
           </div>
@@ -564,8 +581,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
           </div>
 
           <div className="mtg-ctlactions">
-            {isOrganizer && status === 'connected' && <button type="button" className="btn btn--danger btn--sm" onClick={endAll} title="End for everyone">End everyone</button>}
-            <button type="button" className="btn btn--danger btn--sm mtg-leave" onClick={leave}><Icon name="x" size={15} /> Leave</button>
+            {/* NEW class names on purpose: `.mtg-leave` is hardcoded `#b93333 !important` in calendar.css
+                (which this cluster may not edit), so the actions are styled cleanly from scratch here. */}
+            {isOrganizer && status === 'connected' && (
+              <button type="button" className="btn btn--sm mtg-act mtg-act--end" onClick={endAll} title="End the meeting for everyone">End for all</button>
+            )}
+            <button type="button" className="btn btn--sm mtg-act mtg-act--leave" onClick={leave} title="Leave the meeting">
+              <Icon name="callEnd" size={15} /> Leave
+            </button>
           </div>
         </footer>
         {/* 8 resize handles — only while the window is floating (not maximized / fullscreen / PiP) */}

@@ -10277,11 +10277,11 @@ export const DOCS = {
      ],
      [
       "Read the grid",
-      "Their events overlay the grid in their color, and in Day view each person gets a column. The composer shows a one-line verdict on your chosen slot: `Everyone is free at this time`, or `2 conflicts at this time`."
+      "Their events overlay the grid in their color, and in Day view each person gets a column. The composer stays quiet while your chosen slot is clear, and warns you the moment it is not: `2 conflicts at this time`."
      ],
      [
       "Take a suggested time",
-      "Under `Suggested times`, Vernais offers up to three open slots, each labelled with a short reason. Click one to apply it to the event you are composing, or `Refresh` to ask again."
+      "Under `Suggested times`, Vernais offers up to three open slots, with a short reason when it has one worth adding. Click one to apply it to the event you are composing, or `Refresh` to ask again."
      ]
     ]
    ],

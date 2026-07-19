@@ -21,7 +21,7 @@ import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, decline
 import { listInitiatives } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import {
-  WEEKDAYS, WEEKDAYS_FULL, MONTHS, MONTHS_SHORT, EVENT_COLORS,
+  WEEKDAYS, WEEKDAYS_FULL, MONTHS, MONTHS_SHORT, EVENT_COLORS, DEFAULT_EVENT_COLOR,
   startOfDay, addDays, addMonths, startOfWeek, startOfMonth, sameDay,
   dateKey, localISO, fmtTime, fmtTimeRange, fmtMonthYear, expandEvents, parseDT, eventOwnedBy,
 } from './calUtils';
@@ -276,7 +276,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
       focus: { title: 'Focus time', color: '#6f5388', busy: true },
       ooo: { title: 'Out of office', color: '#a8443a', busy: true, all_day: true, out_of_office: true },
     };
-    setScheduling({ __new: true, is_meeting: false, color: EVENT_COLORS[0].hex, recurrence: 'none', busy: true, all_day: false,
+    setScheduling({ __new: true, is_meeting: false, color: DEFAULT_EVENT_COLOR, recurrence: 'none', busy: true, all_day: false,
       notifications: [{ method: 'notification', minutes: 30 }], ...(PRESETS[kind] || {}) });
     setSchedStart(s); setSchedEnd(e); setSchedSeq((n) => n + 1);
     if (startDate) setCursor(startOfDay(startDate));

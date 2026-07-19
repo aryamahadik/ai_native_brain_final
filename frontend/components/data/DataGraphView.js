@@ -9,7 +9,7 @@ import { drawKgNode, kgNodeRadius, shouldDrawKgLabel, resetLabelFrame } from '@/
 import { kgGraphLayout } from '@/lib/kgGraphLayout';
 import { glyphSlugFor, glyphUrl, preloadGlyph, glyphTint, TYPE_GLYPH, SIGNAL_GLYPH } from '@/lib/kgGraphIcons';
 import DataBrandLogo from './DataBrandLogo';
-import { Icon, Select, useAtmos } from '@/components/atmos-ui';
+import { Icon, Spinner, useAtmos } from '@/components/atmos-ui';
 import NodeDetailBody from './NodeDetailBody';
 import { detailKind } from '@/lib/kgNode';
 import './DataGraphView.css';
@@ -67,7 +67,6 @@ const ENTITY_LEGEND = [
   'feature', 'bug', 'incident', 'version', 'service', 'product',
   'metric', 'event', 'person', 'customer', 'company', 'file', 'commit',
 ].map((t) => ({ key: t, color: ENTITY_COLORS[t] || '#9aa0a6', slug: TYPE_GLYPH[t] }));
-const GRAPH_TOOLBAR_HEIGHT = 54;
 
 function KgCompactLegend({ integrations = [], themeName = 'dark', className = '' }) {
   const [open, setOpen] = useState(null);   // 'types' | 'sources' | null
@@ -137,15 +136,10 @@ export default function DataGraphView({
   nodeIds = [],
   corpusTotal = 0,
   graphLimit = null,
-  onGraphLimitChange,
-  showToolbar = true,
-  toolbarTitle = 'Validation graph',
-  toolbarNodeTotal = 0,
   toolbarSourceTotal = 0,
   toolbarSearchValue = '',
   onToolbarSearchChange,
   onToolbarClearSearch,
-  canAddNode = false,
   selectedId = null,
   onNodeSelect,
   onBackgroundClick,
@@ -159,12 +153,6 @@ export default function DataGraphView({
   const [fallbackLimit, setFallbackLimit] = useState(() => corpusTotal > 0 ? corpusTotal : 2000);
   const controlledLimit = Number.isFinite(graphLimit) && graphLimit > 0;
   const limit = controlledLimit ? graphLimit : fallbackLimit;
-  const setLimit = useCallback((next) => {
-    const value = Number(next);
-    if (!Number.isFinite(value) || value <= 0) return;
-    if (controlledLimit) onGraphLimitChange?.(value);
-    else setFallbackLimit(value);
-  }, [controlledLimit, onGraphLimitChange]);
 
   useEffect(() => {
     if (corpusTotal > 0 && !controlledLimit) setFallbackLimit((prev) => (prev <= 2000 ? corpusTotal : prev));
@@ -227,10 +215,9 @@ export default function DataGraphView({
     if (!v || x == null || y == null) return true;   // pre-first-frame → draw (never hide by accident)
     return x >= v.x0 && x <= v.x1 && y >= v.y0 && y <= v.y1;
   }, []);
-  // The stage deliberately excludes the floating graph toolbar. Previously the
-  // force canvas measured the entire wrapper, so fit could place nodes behind the
-  // toolbar and a later resize retained stale pan/zoom coordinates.
-  const canvasHeight = Math.max(1, dims.h - (showToolbar ? GRAPH_TOOLBAR_HEIGHT : 0));
+  // The canvas now owns the whole pane — the old 54px toolbar band is gone and the
+  // chrome that replaced it floats over the graph, so nothing is reserved off the top.
+  const canvasHeight = Math.max(1, dims.h);
 
   const fitGraph = useCallback((duration = 260) => {
     const fg = fgRef.current;
@@ -441,34 +428,33 @@ export default function DataGraphView({
     else { setSelected(null); setDetail(null); }
   };
 
-  const limitOptions = useMemo(() => {
-    const base = [350, 500, 1000, 2000, 3000];
-    // The API is bounded at 5k. Present the real corpus total as "full"
-    // instead of a deceptive 100k option that silently becomes a cap.
-    if (corpusTotal > 0 && !base.includes(corpusTotal)) base.push(corpusTotal);
-    if (corpusTotal > 5000) base.push(5000);
-    return [...new Set(base)].sort((a, b) => a - b);
-  }, [corpusTotal]);
-
   const integrationsPresent = useMemo(() => {
     const s = new Set();
     for (const n of data.nodes) if (n.integration) s.add(n.integration);
     return [...s];
   }, [data.nodes]);
 
+  // The node-detail sheet is 408px of opaque panel pinned to the right edge, so the
+  // floating chrome slides clear of it while a node is open (otherwise the search
+  // — the only way back out of a query that matched nothing — would be buried).
+  const detailOpen = embedDetail && !!selected;
+  const hudClass = (variant) => `graph-hud graph-hud--${variant}${detailOpen ? ' graph-hud--shifted' : ''}`;
+
   return (
     <div className="data-graph">
-      <div className={`graph-canvas data-graph-canvas${showToolbar ? '' : ' data-graph-canvas--bare'}`} ref={wrapRef}>
-        {showToolbar && <div className="graph-canvas-bar">
-          <div className="gcb-title">
-            <Icon name="share" size={15} />
-            <span>{toolbarTitle}</span>
-          </div>
-          <div className="gcb-corpus">
-            <span><b>{Number(toolbarNodeTotal || 0).toLocaleString()}</b> validated</span>
-            <span><b>{Number(toolbarSourceTotal || 0).toLocaleString()}</b> sources</span>
-          </div>
-          <div className="gcb-search">
+      <div className="graph-canvas data-graph-canvas" ref={wrapRef}>
+        {/* TOP-RIGHT chrome — how many nodes are on screen, and the graph search. These float over the
+            canvas instead of the old full-width toolbar band, so the graph owns the whole pane. The
+            wrapper is pointer-transparent (see .graph-hud): only the search takes pointer events, so
+            pan / zoom / click still work everywhere underneath it. */}
+        <div className={hudClass('top')}>
+          <span className="ghud-count">
+            {loading
+              ? <Spinner size={13} className="ghud-spin" />
+              : <b>{data.nodes.length.toLocaleString()}</b>}
+            <span className="ghud-unit">nodes</span>
+          </span>
+          <div className="ghud-search">
             <Icon name="search" size={14} />
             <input
               value={toolbarSearchValue}
@@ -480,39 +466,7 @@ export default function DataGraphView({
               <button type="button" onClick={onToolbarClearSearch} aria-label="Clear graph search"><Icon name="x" size={13} /></button>
             )}
           </div>
-          <div className="gcb-live">
-            <span className="gcb-eyebrow">{loading ? 'Loading' : 'Live view'}</span>
-            {loading ? <span className="spin spin--sm gcb-spin" aria-hidden="true" /> : (
-              <span className="gcb-count">
-                <b className="gcb-num">{data.nodes.length.toLocaleString()}</b><span className="gcb-unit">{corpusTotal > data.nodes.length ? `of ${corpusTotal.toLocaleString()} nodes` : 'nodes'}</span>
-                <b className="gcb-num">{data.links.length.toLocaleString()}</b><span className="gcb-unit">edges</span>
-              </span>
-            )}
-            {data.truncated ? <span className="gcb-trunc">Capped</span> : null}
-          </div>
-          <div className="gcb-actions">
-            {canAddNode && <button type="button" title="Export (coming soon)"><Icon name="upload" size={14} /><span>Export</span></button>}
-            {canAddNode && <button type="button" className="gcb-action--primary" title="New node (coming soon)"><Icon name="plus" size={14} /><span>New node</span></button>}
-            <div className="data-graph-limit" title="Max nodes to render">
-              <span>Max</span>
-              <Select
-                sm
-                value={String(limit)}
-                onChange={(v) => setLimit(Number(v))}
-                width={92}
-                options={limitOptions.map((n) => ({
-                  value: String(n),
-                  label: `${n.toLocaleString()}${corpusTotal > 0 && n === corpusTotal ? ' (full)' : ''}`,
-                }))}
-                aria-label="Max nodes to render"
-              />
-            </div>
-            <button type="button" onClick={() => fitGraph(300)} title="Fit to view">
-              <Icon name="target" size={14} />
-              <span>Fit</span>
-            </button>
-          </div>
-        </div>}
+        </div>
         {/* HIDDEN, NOT UNMOUNTED, until the layout is solved. The canvas must stay mounted so ForceGraph
             ingests the data and the pre-layout can pin it — but showing it mid-solve is exactly the
             "watch it wobble" the user is done with. visibility:hidden keeps it out of sight while the
@@ -638,6 +592,43 @@ export default function DataGraphView({
           <div className="data-graph-empty">
             <div className="data-graph-empty-title">Nothing to visualize</div>
             <p>No knowledge-graph nodes match the current filters. Clear a filter or run the AI Brain to build this workspace’s graph.</p>
+          </div>
+        )}
+        {/* BOTTOM-RIGHT metadata — everything here is a real measured count: nodes and edges actually
+            rendered, the corpus totals they are drawn from, and the distinct integrations present in
+            THIS view. The knowledge graph has no validated/unvalidated distinction, so nothing here
+            claims one. Non-interactive, and pointer-transparent so you can still pan through it. */}
+        {!loading && data.nodes.length > 0 && (
+          <div className={hudClass('meta')}>
+            <table className="ghud-table">
+              <caption className="ghud-cap">In view</caption>
+              <tbody>
+                <tr>
+                  <th scope="row">Nodes</th>
+                  <td>
+                    {data.nodes.length.toLocaleString()}
+                    {corpusTotal > data.nodes.length ? <span className="ghud-of"> of {corpusTotal.toLocaleString()}</span> : null}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Edges</th>
+                  <td>{data.links.length.toLocaleString()}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Sources</th>
+                  <td>
+                    {integrationsPresent.length.toLocaleString()}
+                    {toolbarSourceTotal > integrationsPresent.length ? <span className="ghud-of"> of {Number(toolbarSourceTotal).toLocaleString()}</span> : null}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            {/* Report what was actually drawn, NOT `limit` — `limit` is only the REQUESTED cap
+                (DataPage raises it to the whole corpus) and the server clamps it further, so a
+                large graph would contradict the Nodes row above. data.nodes.length is always true. */}
+            {data.truncated && (
+              <p className="ghud-note">Capped at {data.nodes.length.toLocaleString()} nodes — some matching records are not drawn.</p>
+            )}
           </div>
         )}
         <KgCompactLegend integrations={integrationsPresent} themeName={themeName} />
