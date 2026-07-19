@@ -128,42 +128,221 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
 
 /* ============ UI POLISH v2 — universal font + no-box sweep (2026-07-19) ============ */
 
-/* P1 — the mono "instrument" font is gone from LABELS everywhere (device/session lines, role/status
-   chips, counts, slugs, eyebrows). It stays ONLY on real preformatted code. --mono the TOKEN is
-   untouched (code/OTP/report ids still use it via var(--mono) directly). */
-.mono, .num, .td-num, .label, .chip--mono,
-.set-cur-tag, .set-id__chip, .set-dev-meta, .role-pill,
-.ws-menu__head, .ws-menu__slug, .ws-menu__tag,
-.nav-group__title, .subnav__sub, .subnav__group{
-  font-family:var(--sans); font-variant-numeric:tabular-nums;
-}
-/* the Act board is a Jira-style surface with dozens of small mono labels/ids — remap the token there
-   so all of them (ids, estimates, column metas, ticket refs) read in the normal sans. */
-.app[data-route="act"]{ --mono:var(--sans); }
-/* …but REAL preformatted code keeps the monospace font. */
-pre.mono, code.mono, pre code, .hljs, .rb-mono{ font-family:var(--mono) !important; }
-
-/* P2 — colored text loses its same-hue tinted BOX: keep the colored glyph/text, drop the fill + border.
-   NO !important: additions.css loads last, so an equal-specificity strip wins the tie AND a genuinely
-   more-specific intentional rule (a selected/active variant) still wins over these flat classes.
-   (Notice surfaces — banners, callouts, danger cards, selection/active states, calendar events — are
-   deliberately NOT listed: their tint is the surface, not "colored text".) */
-.set-cur-tag, .tbadge, .tconfirm,
-.status-pill, .pill-flag,
-.chip--accent, .bill__pop, .gbar__impact--ok, .gbar__impact--bad,
-.nmedal--accent, .nmedal--warn, .nmedal--success, .nmedal--danger,
-.app[data-route="act"] .tchip{
-  background:transparent; border-color:transparent; box-shadow:none;
+/* P1 — ROOT FONT FIX. The "weird" IBM Plex Mono was applied to ~200+ LABELS across the app via
+   font-family:var(--mono) directly. Rather than list them all, flip the --mono TOKEN itself to the normal
+   sans stack → every mono label (device/session lines, role/status chips, counts, slugs, eyebrows, ids,
+   Act board, workflow badges, everything) reads in normal sans in ONE change. --font-mono (=var(--mono))
+   flips with it. TRUE monospace is re-asserted just below on genuine CODE only. */
+:root, [data-theme="dark"]{ --mono:var(--sans); }
+.num, .td-num, .mono{ font-variant-numeric:tabular-nums; }   /* keep number columns aligned in sans */
+/* re-assert TRUE monospace on genuine CODE content ONLY (never *-lang labels / id chips / timestamps).
+   !important so it also beats a syntax-highlighter's inline font. */
+pre, code, kbd, samp, .hljs, .hljs *,
+.cw-code-plain, .cw-code pre, .cw-code code, .dx-code code, .dx-code pre, .dx-pair__q,
+.ro-code__b, .ro-match__c, .ro-bash, .ro-tree__row code,
+.rb-mono, .rb-mono-sm, .tcode, .ent-code, .ms__code{
+  font-family:'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
 }
 
-/* P3b — decorative icon TILES: no background box behind the glyph (keep the icon's own color). No
-   !important, so the SOLID intentional tiles keep their fill via higher specificity (.dkpi--hero
-   .dkpi__ico is 0,2,0 and wins over the flat .dkpi__ico here). Avatars + presence dots aren't listed —
-   their fill is the element itself. */
-.set-dev, .ctxr-metric__ico, .inbox-item__icon, .meet-row__icon,
-.dkpi__ico, .dchart-empty__ico, .brandlogo--init{
-  background:transparent; border-color:transparent; box-shadow:none;
+/* P2+P3 — EXHAUSTIVE no-colored-box sweep (829-rule CSS scan, 2026-07-19). Strip the tinted
+   FILL + colored border from every colored-text label/badge/pill/tag/status AND every icon tile;
+   keep the colored TEXT / icon glyph. !important + the EXACT scanned selectors (never broad
+   families) so it always wins yet can't touch anything not on the list. Kept out: search-hit
+   highlight (.lc__hit), reactions (.react--me), impact bars (.gbar__impact*), avatars. */
+.chip--accent,
+.tbadge,
+.tbadge--good,
+.tbadge--warn,
+.tbadge--bad,
+.tconfirm,
+.tchoice--sel,
+.set-cur-tag,
+.bill__pop,
+.bill__rate,
+.bill__over-tag,
+.seat-person__extra,
+.cal-role-chip.added,
+.cal-gchip--host,
+.cal-avail-chip,
+.cal-prop-view, .cal-prop-open,
+.tchip,
+.wfo-badge,
+.dev-pill--strong,
+.dev-pill--review,
+.dev-row__badge--merged,
+.dev-row__badge--open,
+.dev-row__badge--fail,
+.dev-row__fix,
+.ro-hyp__c--good,
+.ro-hyp__c--warn,
+.pill-flag--accent,
+.chip--ok,
+.bill__cap-tag--all,
+.cal-avail-status.ok,
+.cal-avail-status.bad,
+.iv-chip--accent,
+.iv-chip--ok,
+.iv-pill--cobalt,
+.iv-tsx-upd,
+.iv-route--s,
+.iv-cor-ent,
+.iv-vh-anchbadge,
+.iv-vh-row-abadge,
+.iv-vh-det-anchored,
+.iv-vh-inv-ref--fact,
+.iv-vh-inv-ref--telemetry,
+.iv-vh-live-badge,
+.iv-vh-post-badge,
+.iv-vh-inv-badge,
+.iv-hyp-badge,
+.iv-hyp-ev-pill--for,
+.iv-hyp-ev-pill--against,
+.iv-hyp-flow-sol-x,
+.iv-hyp-flow-rel,
+.iv-hyp-flow-rel.is-new,
+.iv-hyp-boost,
+.iv-hyp-sol-tag,
+.iv-hyp-sol-tag.is-new,
+.iv-hyp-sol-count,
+.iv-fz-tag--up,
+.iv-fz-tag--fresh,
+.iv-hyp-badge--ai,
+.iv-cor-solpill.is-sol,
+.iv-cor-mark,
+.iv-cor-unmark,
+.iv-rc-sol-badge--yes,
+.iv-rc-sol-dupe,
+.iv-dec-chip--accent,
+.iv-dec-chip--ok,
+.iv-dec-route-live,
+.iv-dec-badge--cur,
+.iv-dec-badge--sig,
+.iv-dec-hero-chip--cur,
+.iv-dec-hyp-conf,
+.iv-cor-solrow-cur,
+.iv-cor-solrow-sig,
+.iv-cor-solcount,
+.iv-ms-status,
+.iv-ms-badge,
+.iv-ms-tag--warn,
+.iv-page .iv-live-cor .iv-cor__live,
+.wfm-badge--ai,
+.wfm-status,
+.wfc-node__badge,
+.bill-plans__badge--current,
+.pe-ai,
+.pex-you,
+.tm-page .tm-chip.is-active,
+.nxi__tag--accent,
+.nxi__tag--warn,
+.nxi__tag--success,
+.nxi__tag--danger,
+.cal-bell-status--ok,
+.cal-bell-status--no,
+.cal-bell-status--maybe,
+.cal-avail-ai-slot,
+.mtg-share-pill,
+.lc-mention,
+.gcb-trunc,
+.gl-compact-toggle,
+.pg-mc,
+.stg .chip,
+.iviz-tag--causal,
+.iviz-tag--impact,
+.iviz-tag--pre_trigger,
+.iviz-tag--falsifier,
+.cw-rec-badge,
+html[data-theme="dark"] .cw-rec-badge,
+.brandlogo--init,
+.choice__i,
+.ctxr-metric__ico,
+.inbox-item__icon,
+.nmedal,
+.nmedal--neutral,
+.nmedal--accent,
+.nmedal--warn,
+.nmedal--success,
+.nmedal--danger,
+.meet-row__icon,
+.dkpi__ico,
+.dkpi--danger .dkpi__ico,
+.dchart-empty__ico,
+.set-dev,
+.ig-tick,
+.chat__hero-card-ico,
+.hyprow__rank,
+.wfm-ic,
+.actx-empty__i,
+.seat-banner__i,
+.dx-ic,
+.iv-empty-ic,
+.iv-logo--init,
+.iv-cor-logo--init,
+.iv-cor-empty-ic,
+.iv-vh-row-icon,
+.iv-vh-row--anchored .iv-vh-row-icon,
+.iv-vh-att-logo--init,
+.iv-hyp-empty-ic,
+.iv-fz-drop-ic,
+.iv-fz-empty-ic,
+.iv-vlive-ic,
+.iv-dec-locked-ic,
+.iv-dec-empty-ic,
+.iv-ov-kpi-ico,
+.iv-choice__ic,
+.wfm-ico,
+.wfm-card--active .wfm-ico,
+.tm-page .tm-invite__sec-ico,
+.nxl-empty__ring,
+.nxr-empty__ring,
+.cal-bell-row-ico--live,
+.cal-bell-empty-ico,
+.mtg-control__icon,
+.lc-tag__ic,
+.ob-note__i{
+  background:transparent !important; border-color:transparent !important; box-shadow:none !important;
 }
+
+/* icon-only buttons: hover RECOLORS the glyph (their own :hover color stays) — never a fill box. */
+.chip__x:hover,
+.cal__nav:hover,
+.x-btn:hover,
+.secpop__step:hover,
+.act-card__move:hover,
+.cal-mw-add:hover,
+.cal-mw-x:hover,
+.cal-mw-eye:hover,
+.cal-gchip-x:hover,
+.seat-person__x:hover,
+.cal-iconbtn:hover,
+.cal-bell:hover,
+.cal-more:hover,
+.cal-morebtn:hover,
+.dx-code__copy:hover,
+.iv-iconbtn:hover,
+.iv-fz-card-del:hover,
+.iv-rec-del:hover:not(:disabled),
+.iv-dec-att-del:hover:not(:disabled),
+.wfm-iact:hover,
+.wfm-iact--danger:hover,
+.wfm-iact--edit:hover,
+.nxl-search__clear:hover,
+.nxi__qbtn:hover,
+.nxi__qbtn--danger:hover,
+.nxr__tool-danger:hover,
+.lc-tag__x:hover,
+.nd-close:hover,
+.pg-gutter-btn:hover,
+.subnav--pages .doctree__item > span[role="button"]:nth-last-of-type(-n+2):hover,
+.subnav--pages .doctree__item--active > span[role="button"]:nth-last-of-type(-n+2):hover,
+.stg-tree__caret:hover,
+.stg-tree__act:hover,
+.stg-ptile__star:hover,
+.stg-tbl__acts button:hover, .stg-tbl__acts a:hover,
+.gf-search-clear:hover{
+  background:transparent !important; border-color:transparent !important; box-shadow:none !important;
+}
+
 /* P3a — collapsed sidebar nav: hover recolors the icon, no square fill box. */
 .side[data-collapsed="1"] .nav-item:hover{ background:transparent; }
 .side[data-collapsed="1"] .nav-item:hover .nav-item__icon{ color:var(--accent); }
