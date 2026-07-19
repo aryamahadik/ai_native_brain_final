@@ -144,22 +144,25 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
 pre.mono, code.mono, pre code, .hljs, .rb-mono{ font-family:var(--mono) !important; }
 
 /* P2 — colored text loses its same-hue tinted BOX: keep the colored glyph/text, drop the fill + border.
+   NO !important: additions.css loads last, so an equal-specificity strip wins the tie AND a genuinely
+   more-specific intentional rule (a selected/active variant) still wins over these flat classes.
    (Notice surfaces — banners, callouts, danger cards, selection/active states, calendar events — are
    deliberately NOT listed: their tint is the surface, not "colored text".) */
-.set-cur-tag, .tbadge, .tbadge--good, .tbadge--warn, .tbadge--bad, .tconfirm,
-.status-pill, .status-pill--ok, .status-pill--off, .pill-flag, .pill-flag--accent,
+.set-cur-tag, .tbadge, .tconfirm,
+.status-pill, .pill-flag,
 .chip--accent, .bill__pop, .gbar__impact--ok, .gbar__impact--bad,
 .nmedal--accent, .nmedal--warn, .nmedal--success, .nmedal--danger,
 .app[data-route="act"] .tchip{
-  background:transparent !important; border-color:transparent !important; box-shadow:none !important;
+  background:transparent; border-color:transparent; box-shadow:none;
 }
 
-/* P3b — decorative icon TILES: no background box behind the glyph (keep the icon's own color).
-   Solid intentional tiles (.dkpi--hero .dkpi__ico, active segments, accent badges), avatars and
-   presence dots are NOT here — their fill is the element itself. */
+/* P3b — decorative icon TILES: no background box behind the glyph (keep the icon's own color). No
+   !important, so the SOLID intentional tiles keep their fill via higher specificity (.dkpi--hero
+   .dkpi__ico is 0,2,0 and wins over the flat .dkpi__ico here). Avatars + presence dots aren't listed —
+   their fill is the element itself. */
 .set-dev, .ctxr-metric__ico, .inbox-item__icon, .meet-row__icon,
-.dkpi__ico, .dkpi__ico--danger, .dchart-empty__ico, .brandlogo--init{
-  background:transparent !important; border-color:transparent !important; box-shadow:none !important;
+.dkpi__ico, .dchart-empty__ico, .brandlogo--init{
+  background:transparent; border-color:transparent; box-shadow:none;
 }
 /* P3a — collapsed sidebar nav: hover recolors the icon, no square fill box. */
 .side[data-collapsed="1"] .nav-item:hover{ background:transparent; }
