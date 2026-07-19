@@ -142,14 +142,14 @@
 .home-root .home-spine-sep {opacity:.4}
 
 /* ========== 1b · TRUSTED BY — logo row pinned to the bottom of the hero photo ========== */
-.home-root .home-hero-trust {position:absolute;left:0;right:0;bottom:58px;z-index:2;display:flex;flex-direction:column;align-items:center;gap:20px;padding:0 22px;pointer-events:none}
+.home-root .home-hero-trust {position:absolute;left:0;right:0;bottom:38px;z-index:2;display:flex;flex-direction:column;align-items:center;gap:30px;padding:0 22px;pointer-events:none}
 .home-root .home-hero-trust-label {font-family:var(--sans);font-weight:500;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.6)}
 .home-root .home-hero-trust-logos {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px 46px}
 .home-root .home-hero-trust .home-logo-svg {display:block;width:auto;color:rgba(255,255,255,.62);filter:drop-shadow(0 1px 10px rgba(4,8,14,.45))}
 .home-root .home-hero-trust .home-logo-svg--ms {height:35px}
 .home-root .home-hero-trust .home-logo-svg--amzn {height:37px}
 @media(max-width:560px){
-  .home-root .home-hero-trust {bottom:44px;gap:15px}
+  .home-root .home-hero-trust {bottom:28px;gap:22px}
   .home-root .home-hero-trust-logos {gap:14px 30px}
   .home-root .home-hero-trust .home-logo-svg--ms {height:26px}
   .home-root .home-hero-trust .home-logo-svg--amzn {height:29px}
