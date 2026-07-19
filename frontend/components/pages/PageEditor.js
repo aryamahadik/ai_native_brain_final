@@ -147,7 +147,7 @@ function domPointAtOffset(el, index) {
 // block or a non-text position.
 function caretRectAt(el, index) {
   try {
-    const idx = index == null ? (el.textContent || '').length : index;
+    const idx = index == null ? (el.textContent || '').length : Math.max(0, index);
     const { node, offset } = domPointAtOffset(el, idx);
     if (!node || node.nodeType !== Node.TEXT_NODE) {
       const br = el.getBoundingClientRect();
@@ -155,13 +155,21 @@ function caretRectAt(el, index) {
     }
     const range = document.createRange();
     range.setStart(node, offset); range.setEnd(node, offset);
+    // A COLLAPSED range's rect is engine-inconsistent: some return all-zero, others a VALID left/top with
+    // height:0. Keep whatever real column the collapsed rect DID give us (so the caret stays exactly at the
+    // typing position) and probe a neighbour char only to recover a missing HEIGHT — never discard a good
+    // left by falling back to the block box (that was the 'remote caret stuck at the left edge' bug).
     let rect = range.getBoundingClientRect();
-    if (!rect || (!rect.height && !rect.top && !rect.left)) {   // collapsed-zero-rect → probe a neighbour char
+    const cLeft = rect && (rect.left || rect.top) ? rect.left : null;   // real caret column, if the engine gave one
+    const cTop = rect && (rect.left || rect.top) ? rect.top : null;
+    if (!rect || !rect.height) {                                       // no usable height → probe for one
       const len = node.nodeValue.length;
-      if (offset < len) { range.setEnd(node, offset + 1); const r2 = range.getBoundingClientRect(); if (r2 && r2.height) rect = { left: r2.left, top: r2.top, height: r2.height }; }
-      else if (offset > 0) { range.setStart(node, offset - 1); const r3 = range.getBoundingClientRect(); if (r3 && r3.height) rect = { left: r3.right, top: r3.top, height: r3.height }; }
+      let p = null;
+      if (offset < len) { range.setStart(node, offset); range.setEnd(node, offset + 1); const r2 = range.getBoundingClientRect(); if (r2 && r2.height) p = { left: r2.left, top: r2.top, height: r2.height }; }
+      if (!p && offset > 0) { range.setStart(node, offset - 1); range.setEnd(node, offset); const r3 = range.getBoundingClientRect(); if (r3 && r3.height) p = { left: r3.right, top: r3.top, height: r3.height }; }
+      if (p) rect = { left: cLeft != null ? cLeft : p.left, top: cTop != null ? cTop : p.top, height: p.height };
     }
-    if (!rect || !rect.height) { const br = el.getBoundingClientRect(); return { left: br.left, top: br.top + 2, height: 18 }; }
+    if (!rect || !rect.height) { const br = el.getBoundingClientRect(); return { left: cLeft != null ? cLeft : br.left, top: cTop != null ? cTop : br.top + 2, height: 18 }; }
     return { left: rect.left, top: rect.top, height: rect.height };
   } catch { return null; }
 }
@@ -202,8 +210,15 @@ function RemoteCursorsLayer({ cursors, blockEls, containerRef, layoutTick }) {
         node.wrap.style.setProperty('--c', (c.user && c.user.color) || 'var(--accent)');
         const name = (c.user && c.user.name) || 'Someone';
         if (node.label.textContent !== name) node.label.textContent = name;
-        node.wrap.style.transform = `translate(${Math.round(rect.left - contRect.left)}px, ${Math.round(rect.top - contRect.top)}px)`;
+        const localLeft = rect.left - contRect.left;
+        const localTop = rect.top - contRect.top;
+        node.wrap.style.transform = `translate(${Math.round(localLeft)}px, ${Math.round(localTop)}px)`;
         node.wrap.style.height = `${Math.round(rect.height)}px`;
+        // keep the name label fully on-screen: flip it BELOW the caret when there isn't room above
+        // (top row), and RIGHT-ALIGN it when it would overflow the container's right edge.
+        node.wrap.classList.toggle('pg-remote-caret--below', localTop < 18);
+        const lw = node.label.offsetWidth || 0;
+        node.wrap.classList.toggle('pg-remote-caret--left', (localLeft + lw) > (cont.clientWidth - 2));
       }
       for (const [cid, node] of carets) {
         if (!seen.has(cid)) { try { node.wrap.remove(); } catch { /* ignore */ } carets.delete(cid); }
@@ -472,7 +487,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else if (block.type === 'toggle') body = <details className="doc__toggle" open={!block.collapsed}><summary onClick={(e) => { if (locked) return; e.preventDefault(); onToggleCollapse(block.id); }}><Icon name="chevRight" size={14} />{text}</summary><div className="doc__inner">{block.body}</div></details>;
   else if (block.type === 'callout') body = <div className={`callout${block.color === 'blue' || block.color === 'accent' ? ' callout--accent' : ''}`}><button type="button" disabled={locked} className="callout__i" style={{ border: 0, background: 'none', cursor: locked ? 'default' : 'pointer', padding: 0 }} onClick={() => onChange(block.id, { icon: nextIcon(block.icon) })} title="Change icon">{block.icon || '💡'}</button><div className="grow">{text}</div></div>;
   else if (block.type === 'bulleted_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="faint" style={{ marginTop: 2 }}>•</span><div className="grow">{text}</div></div>;
-  else if (block.type === 'numbered_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="mono faint" style={{ marginTop: 2, fontSize: 'var(--t-sm)' }}>{n}.</span><div className="grow">{text}</div></div>;
+  else if (block.type === 'numbered_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="mono faint" style={{ marginTop: 2 }}>{n}.</span><div className="grow">{text}</div></div>;
   else if (block.type === 'quote') body = <div className="doc__quote">{text}</div>;
   else if (block.type === 'code') body = <div className="mono" style={{ background: 'var(--fill)', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', padding: '10px 13px', fontSize: 'var(--t-sm)', whiteSpace: 'pre-wrap' }}>{text}</div>;
   else body = text;
@@ -509,7 +524,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
     </Floating>
   ) : null;
   return (
-    <div className="doc__row" style={{ paddingLeft: pad }}>
+    <div className="doc__row" style={{ paddingLeft: pad, opacity: dragging ? 0.4 : undefined, transition: 'opacity var(--d1)' }}>
       <span className="doc__handle pg-gutter">
         {!locked && <>
         <button type="button" className="pg-gutter-btn" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}><Icon name="plus" size={14} /></button>
@@ -741,7 +756,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     const toSave = pendingBlocks.current; if (!toSave) return true; pendingBlocks.current = null; setSaved('saving');
     try {
       const res = await saveBlocks(pid, toSave, revRef.current);
-      if (res?.conflict) { revRef.current = res.rev; setBlocks(res.blocks || []); setSaved('saved'); saveRetry.current = 0; return false; }
+      if (res?.conflict) { revRef.current = res.rev; saveRetry.current = 0; if (!pendingBlocks.current) { pendingBlocks.current = toSave; clearTimeout(saveTimer.current); saveTimer.current = setTimeout(flush, 350); setSaved('saving'); } return false; }
       if (res?.ok) { revRef.current = res.rev; setSaved('saved'); saveRetry.current = 0; return true; }
       setSaved('error');   // backend REJECTED (e.g. forbidden) — a real, non-transient error; don't retry-loop
       return false;
@@ -873,12 +888,18 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       if (d < best) { best = d; blkEl = bel; blkR = br; }
     }
     if (!blkEl) { dropRef.current = null; setDrop(null); return; }
-    const rx = (e.clientX - colR.left) / colR.width;          // X relative to the COLUMN → left/right = new column
-    const ry = blkR.height > 0 ? (e.clientY - blkR.top) / blkR.height : 0.5;   // Y relative to the BLOCK → top/bottom = stack
-    const zone = e.clientX > colR.right ? 'right' : e.clientX < colR.left ? 'left'
-      : ry < 0.3 ? 'top' : ry > 0.7 ? 'bottom'
-      : rx < 0.18 ? 'left' : rx > 0.82 ? 'right'
-      : (ry < 0.5 ? 'top' : 'bottom');
+    // ZONE: reorder (top/bottom) is the DEFAULT across the WHOLE width of the row, so even a short block gets a
+    // clear full-width line wherever the cursor is along its row; top vs bottom is decided by the block's vertical
+    // MIDPOINT (robust for tiny blocks + when the cursor sits just outside the box). A NEW COLUMN (left/right) is
+    // only the deliberate gesture of dragging to the column's TRUE left/right edge — a small fixed margin, capped
+    // for narrow (already multi-column) columns so reorder-within-column still works. (Fixes: short block only
+    // showed a line when dragging far right, because the old wide rx 0.18/0.82 bands mapped the vertical-middle
+    // band to left/right new-column.)
+    const edge = Math.min(48, colR.width * 0.25);
+    const mid = blkR.top + blkR.height / 2;
+    const zone = e.clientX > colR.right - edge ? 'right'
+      : e.clientX < colR.left + edge ? 'left'
+      : (e.clientY < mid ? 'top' : 'bottom');
     const d = { id: blkEl.dataset.bid, zone }; dropRef.current = d; setDrop(d);
   }, []);
   const endColMove = useCallback(() => {
@@ -1174,8 +1195,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         const out = await pageAi({ action: 'custom', instruction: 'Extract the concrete action items as a plain list, one item per line, no numbering or bullet characters.', text });
         const items = out.split('\n').map((l) => l.replace(/^[-*\d.)\s]+/, '').trim()).filter(Boolean).slice(0, 20);
         if (!items.length) { toast('No action items found', { type: 'info' }); }
-        else commit((prev) => [...prev, { id: uid(), type: 'heading_3', text: 'Action items' }, ...items.map((t) => ({ id: uid(), type: 'to_do', text: t, checked: false }))]);
-        toast(`${items.length} action item${items.length === 1 ? '' : 's'} added`, { type: 'success' });
+        else { commit((prev) => [...prev, { id: uid(), type: 'heading_3', text: 'Action items' }, ...items.map((t) => ({ id: uid(), type: 'to_do', text: t, checked: false }))]); toast(`${items.length} action item${items.length === 1 ? '' : 's'} added`, { type: 'success' }); }
       }
     } catch (e) { toast(e.message || 'AI is unavailable', { type: 'error' }); }
     setPageAiBusy(false);
@@ -1190,7 +1210,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setImporting(true);
     try {
       const res = await uploadPageDoc(pid, f);
-      if (res.blocks) { revRef.current = res.rev || revRef.current; setBlocks(res.blocks); }
+      if (res.blocks) { pendingBlocks.current = null; clearTimeout(saveTimer.current); revRef.current = res.rev || revRef.current; setBlocks(res.blocks); setSaved('saved'); }
       toast(`Imported ${res.name || 'document'}`, { type: 'success' });
     } catch (err2) { toast(err2.message || 'Could not import the document', { type: 'error' }); }
     setImporting(false);
@@ -1233,8 +1253,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   }
   // ── live-collab presence (empty/no-op when the flag is off) ──
   const collabOthers = collabOn ? presence.filter((u) => u && u.conn && u.conn !== selfConnRef.current) : [];
-  const blockCursors = new Map();                     // block id → the color of a peer whose caret is there
-  for (const u of collabOthers) if (u.block) blockCursors.set(u.block, u.color || 'var(--accent)');
+  // (coarse per-block presence bar removed — the precise remote caret already shows where a peer is)
   const presenceAvatars = [];                         // distinct peers (deduped by user id) for the header stack
   const seenPresence = new Set();
   for (const u of collabOthers) {
@@ -1411,10 +1430,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                 <div className="pg-col" data-colkey={col.key} style={row.cols.length > 1 ? { flex: 1, minWidth: 0 } : { width: '100%' }} key={col.key}>
                   {col.items.map(({ b, n }) => {
                     const dz = drop && drop.id === b.id ? drop.zone : null;
-                    const cur = collabOn ? blockCursors.get(b.id) : null;   // a peer's caret is in this block
                     return (
                       <div className="pg-colitem" data-bid={b.id} key={b.id} style={{ position: 'relative' }}>
-                        {cur ? <span aria-hidden="true" className="pg-collab-cursor" style={{ background: cur }} /> : null}
                         {dz ? <span aria-hidden="true" style={{
                           position: 'absolute', background: 'var(--accent)', zIndex: 5,
                           ...(dz === 'left' ? { left: -10, top: 0, bottom: 0, width: 3 }

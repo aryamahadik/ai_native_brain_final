@@ -9286,7 +9286,7 @@ class PageAiReq(BaseModel):
 
 _PAGE_AI_PROMPTS = {
     "improve": "Rewrite the text to be clearer, more polished, and well-structured. Keep the meaning and roughly the length.",
-    "summarize": "Summarize the text concisely, capturing the key points.",
+    "summarize": "Write a SHORT summary that captures only the key points — a few sentences or a handful of bullet points. Do NOT reproduce, restate, or lightly reword the whole document; the summary MUST be substantially shorter than the source text.",
     "shorten": "Make the text shorter and punchier without losing the core meaning.",
     "lengthen": "Expand the text with more detail and elaboration, staying on topic.",
     "fix": "Fix spelling, grammar, and punctuation. Keep the wording and meaning otherwise unchanged.",
@@ -9314,8 +9314,12 @@ def _page_ai_response(req: PageAiReq):
            "that follows the supplied text; do not repeat it.")
     ctx = f"\n\nSURROUNDING CONTEXT (reference only; do not repeat):\n{(req.context or '')[:PAGES_AI_CONTEXT_LIMIT]}" if req.context else ""
     usr = f"TASK:\n{task}\n\nDOCUMENT TEXT:\n{text[:PAGES_AI_TEXT_LIMIT]}{ctx}"
+    # A summary must be materially shorter than the source: cap ITS budget so the assistant can't return a
+    # near-verbatim, full-length "summary" that lands as a whole-page duplicate callout. Other actions
+    # (fix/lengthen/continue/improve/…) can legitimately match or exceed the source length, so keep 1800.
+    out_cap = 600 if action == "summarize" else 1800
     try:
-        out = _pages_ai_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}], max_tokens=1800, seed=11)
+        out = _pages_ai_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}], max_tokens=out_cap, seed=11)
         out = (out or "").strip().strip('"').strip()
         if out.startswith("```"):
             out = re.sub(r"^```[a-zA-Z]*\n?|\n?```$", "", out).strip()

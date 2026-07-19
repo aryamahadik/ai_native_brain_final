@@ -12,7 +12,7 @@ export default function EquationBlock({ block, onChange, inline, locked = false 
 
   let html = '';
   let error = '';
-  try { html = katex.renderToString(block.latex || '', { displayMode: !inline, throwOnError: false, errorColor: '#c0492b' }); }
+  try { html = katex.renderToString((editing ? val : block.latex) || '', { displayMode: !inline, throwOnError: false, errorColor: '#c0492b' }); }
   catch (e) { error = e.message; }
 
   if (editing) {
