@@ -7,7 +7,7 @@ import { AtmosphorLogo, AtmosphorMark } from '@/components/AtmosphorLogo';
 import { Icon, useAtmos } from '@/components/atmos-ui';
 import StatusDot from '@/components/StatusDot';
 import { confirmDialog } from '@/lib/notify';
-import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS,
+import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS, suggestEmoji,
   getCustomStatus, setCustomStatus, clearCustomStatus, subscribePresence } from '@/lib/presence';
 
 // Render the generated art inside a fixed avatar box: the container clips to the app's radius,
@@ -389,8 +389,8 @@ export default function MasterPanel({
               <button key={o.id} type="button" className={'menu__item' + (presence === o.id ? ' menu__item--on' : '')}
                       style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
                       onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
-                {/* the actual Discord-style status badge (its shape IS the status) */}
-                <StatusDot status={o.id} size={15} inline ring="var(--over)" />
+                {/* the status emoji (its glyph conveys the status) */}
+                <span style={{ fontSize: 15, lineHeight: 1, width: 18, textAlign: 'center' }}>{o.emoji}</span>
                 <span className="menu__item-t">{o.label}</span>
                 {presence === o.id && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}
               </button>
@@ -399,10 +399,10 @@ export default function MasterPanel({
             <div className="eyebrow" style={{ padding: '0 11px 5px' }}>Custom status</div>
             <div className="row gap1" style={{ padding: '0 11px 8px' }}>
               <input className="input" style={{ width: 44, textAlign: 'center', flex: 'none' }} value={draft.emoji} maxLength={8}
-                     onChange={(e) => setDraft((d) => ({ ...d, emoji: e.target.value }))}
+                     onChange={(e) => setDraft((d) => ({ ...d, emoji: e.target.value, _manual: !!e.target.value }))}
                      placeholder="😀" aria-label="Status emoji" />
               <input className="input grow" value={draft.text} maxLength={120}
-                     onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))}
+                     onChange={(e) => setDraft((d) => { const text = e.target.value; return { ...d, text, emoji: d._manual ? d.emoji : suggestEmoji(text) }; })}
                      onKeyDown={(e) => { if (e.key === 'Enter') saveCustom(); }}
                      placeholder="What's happening?" aria-label="Custom status" />
             </div>

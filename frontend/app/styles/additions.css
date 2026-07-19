@@ -112,8 +112,9 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
    accent/danger icon buttons keep their fill. Higher specificity than the base .btn:hover,
    .btn--ghost:hover and the Pages-route override, and additions.css loads last. */
 .btn--icon:not(.btn--primary):not(.btn--accent):not(.btn--danger):hover{
-  background:transparent; border-color:transparent; color:var(--text);
+  background:transparent; border-color:transparent; color:var(--accent);
 }
+.btn--icon:not(.btn--primary):not(.btn--accent):not(.btn--danger):hover svg{ color:var(--accent); stroke:var(--accent); }
 
 /* Micro-labels/eyebrows/metas → normal system sans (not the mono "instrument" font).
    NUMBER classes (.mono/.num/.td-num) deliberately stay mono — those are tabular digits. */
@@ -124,3 +125,42 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
 .tab__count, .nav-item__badge, .subitem__badge, .ini-conf__n{
   font-family:var(--sans); font-variant-numeric:tabular-nums; line-height:1;
 }
+
+/* ============ UI POLISH v2 — universal font + no-box sweep (2026-07-19) ============ */
+
+/* P1 — the mono "instrument" font is gone from LABELS everywhere (device/session lines, role/status
+   chips, counts, slugs, eyebrows). It stays ONLY on real preformatted code. --mono the TOKEN is
+   untouched (code/OTP/report ids still use it via var(--mono) directly). */
+.mono, .num, .td-num, .label, .chip--mono,
+.set-cur-tag, .set-id__chip, .set-dev-meta, .role-pill,
+.ws-menu__head, .ws-menu__slug, .ws-menu__tag,
+.nav-group__title, .subnav__sub, .subnav__group{
+  font-family:var(--sans); font-variant-numeric:tabular-nums;
+}
+/* the Act board is a Jira-style surface with dozens of small mono labels/ids — remap the token there
+   so all of them (ids, estimates, column metas, ticket refs) read in the normal sans. */
+.app[data-route="act"]{ --mono:var(--sans); }
+/* …but REAL preformatted code keeps the monospace font. */
+pre.mono, code.mono, pre code, .hljs, .rb-mono{ font-family:var(--mono) !important; }
+
+/* P2 — colored text loses its same-hue tinted BOX: keep the colored glyph/text, drop the fill + border.
+   (Notice surfaces — banners, callouts, danger cards, selection/active states, calendar events — are
+   deliberately NOT listed: their tint is the surface, not "colored text".) */
+.set-cur-tag, .tbadge, .tbadge--good, .tbadge--warn, .tbadge--bad, .tconfirm,
+.status-pill, .status-pill--ok, .status-pill--off, .pill-flag, .pill-flag--accent,
+.chip--accent, .bill__pop, .gbar__impact--ok, .gbar__impact--bad,
+.nmedal--accent, .nmedal--warn, .nmedal--success, .nmedal--danger,
+.app[data-route="act"] .tchip{
+  background:transparent !important; border-color:transparent !important; box-shadow:none !important;
+}
+
+/* P3b — decorative icon TILES: no background box behind the glyph (keep the icon's own color).
+   Solid intentional tiles (.dkpi--hero .dkpi__ico, active segments, accent badges), avatars and
+   presence dots are NOT here — their fill is the element itself. */
+.set-dev, .ctxr-metric__ico, .inbox-item__icon, .meet-row__icon,
+.dkpi__ico, .dkpi__ico--danger, .dchart-empty__ico, .brandlogo--init{
+  background:transparent !important; border-color:transparent !important; box-shadow:none !important;
+}
+/* P3a — collapsed sidebar nav: hover recolors the icon, no square fill box. */
+.side[data-collapsed="1"] .nav-item:hover{ background:transparent; }
+.side[data-collapsed="1"] .nav-item:hover .nav-item__icon{ color:var(--accent); }

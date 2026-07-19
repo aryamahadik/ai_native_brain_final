@@ -600,6 +600,10 @@
   }
   /* the TopBar starts AFTER the rail (236px + 20px gap) */
   .app[data-route="settings"] .topbar, .app[data-route="billing"] .topbar{ padding-left:256px; }
+  /* center each pane at a comfortable measure (vacant space on both sides) instead of stretching
+     edge-to-edge across the whole post-rail area. */
+  .app[data-route="settings"] .set .set-main > *,
+  .app[data-route="billing"]  .set .set-main > *{ width:100%; max-width:880px; margin-inline:auto; }
 }
 .pset-nav__group{ font-size:var(--t-2xs); letter-spacing:.14em; text-transform:uppercase; color:var(--text-3); padding:14px 12px 7px; font-weight:600; }
 .pset-nav__group:first-child{ padding-top:2px; }

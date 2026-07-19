@@ -10,7 +10,7 @@
 
 /* ── list column header ─────────────────────────────────────────────────── */
 .nxl-head{ flex:none; display:flex; flex-direction:column; gap:9px; padding:14px 14px 11px; border-bottom:1px solid var(--hairline); background:var(--bg); }
-.nxl-titlerow{ display:flex; align-items:center; gap:8px; min-width:0; }
+.nxl-titlerow{ display:flex; align-items:center; gap:8px; min-width:0; min-height:26px; }
 .nxl-title{ font-size:16px; font-weight:600; letter-spacing:-.02em; color:var(--text-strong); margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* identical box for BOTH states (new / archived / caught-up) so height + font never shift when you
    switch Inbox↔Archived — only the colour changes. */

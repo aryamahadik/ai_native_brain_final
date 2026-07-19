@@ -153,11 +153,12 @@ export function wfDoneStates(wf) {
 }
 export const wfHasState = (wf, sid) => !!wfStateMap(wf)[sid];
 
-// a column that advances automatically from git/Sentry (locked on the board) — only built-in tech's
-// role-tagged states carry auto behavior; custom workflows are fully manual.
+// a column that advances automatically from git/Sentry (locked on the board). ONLY the tech (Engineering)
+// workflow has a git→PR→merge→Verifying engine, so only its role-tagged states are auto. Design/Bug/etc.
+// are fully manual — their review/approved states are ordinary draggable columns.
 const AUTO_ROLES = new Set(['review', 'merged', 'verifying']);
 export function wfAutoStates(wf) {
-  if (!wf?.builtin && wf?.type !== 'tech') return new Set();
+  if (wf?.type !== 'tech') return new Set();
   return new Set((wf?.stages || []).filter((s) => AUTO_ROLES.has(s.role)).map((s) => s.id));
 }
 

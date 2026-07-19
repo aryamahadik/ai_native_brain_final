@@ -94,6 +94,10 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
 
   const move = (id, to) => {
     const t = tree.find((x) => x.id === id); if (!t || t.status === to) return;
+    // Engineering (tech) tasks are NOT hand-movable — the git → PR → merge → Verifying → Sentry engine owns
+    // their transitions. Reject any drag/drop or move-menu call on them (belt-and-suspenders; they are also
+    // rendered non-draggable below).
+    if (t.flow === 'tech') { toast('Engineering tasks advance from the git → PR → merge → Verifying engine.'); return; }
     if (auto.has(to)) { toast(`“${wfLabel(wf, to)}” advances automatically from git.`); return; }
     if (auto.has(t.status) && to !== 'canceled' && !wfIsLegal(wf, t.status, to)) {
       toast('This column advances from git — move only along an allowed path.'); return;
@@ -163,7 +167,7 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
                 {items.length
                   ? items.map((t) => (
                     <ActBoardCard key={t.id} t={t} tree={tree} onOpen={onOpen}
-                      draggable={!auto.has(t.status)}
+                      draggable={t.flow !== 'tech' && !auto.has(t.status)}
                       dragging={!!drag && drag.id === t.id}
                       onDragStart={() => setDrag(t)}
                       onDragEnd={endDrag}
@@ -184,7 +188,8 @@ export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart
   const openBugs = childrenOf(t.id, tree).filter((k) => k.kind === 'subbug' && !isClosed(k)).length;
   return (
     <div className={`kcard act-card ${dragging ? 'is-drag' : ''}`} data-card={t.id} draggable={draggable}
-      onDragStart={onDragStart} onDragEnd={onDragEnd}
+      onDragStart={(e) => { try { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* ignore */ } onDragStart && onDragStart(); }}
+      onDragEnd={onDragEnd}
       onClick={(e) => { if (e.target.closest('button')) return; onOpen(t); }} role="button" tabIndex={0}>
       <div className="act-card__top">
         <span className="act-card__id">{t.human_id || t.task_ref || t.id}</span>
@@ -200,10 +205,12 @@ export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart
         {openBugs > 0 && <span className="lbl"><Icon name="flag" size={10} /> {openBugs}</span>}
         <GateBadge t={t} />
         <span className="grow" />
-        <button className="act-card__move" title="Move to…"
-          onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>
-          <Icon name="move" size={12} />
-        </button>
+        {t.flow !== 'tech' ? (
+          <button className="act-card__move" title="Move to…"
+            onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>
+            <Icon name="move" size={12} />
+          </button>
+        ) : null}
       </div>
     </div>
   );

@@ -171,7 +171,9 @@ export default function SettingsPage({
               />
             )),
           ])}
-          <SubItem label="Sign out" icon="share" className="subitem--danger" onClick={onLogout} />
+          <SubItem label="Sign out" icon="share" className="subitem--danger" onClick={async () => {
+            if (await confirmDialog('You’ll need to sign in again to get back in.', { title: 'Sign out?', confirmLabel: 'Sign out' })) onLogout();
+          }} />
         </SubnavShell>
 
         <main className="set-main">
@@ -206,7 +208,6 @@ export default function SettingsPage({
               <div className="col" style={{ gap: 14 }}>
                 <div className="row between" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <h2 style={{ fontSize: 'var(--t-h3)', fontWeight: 600, letterSpacing: '-.02em', margin: 0 }}>Members &amp; permissions</h2>
-                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Flip any permission on/off · ⚡ AI needs a Max seat · owner has full access</span>
                 </div>
                 <PermissionEditor />
               </div>
@@ -349,8 +350,7 @@ function CodebaseSettingsPane({ activeWorkspaceId, onNavigate, notify }) {
   const active = status?.repo;
   return (
     <div className="col gap4">
-      <PaneHeader eyebrow="Workspace security" title="Codebase"
-        desc="Choose the single GitHub repository Act may inspect when it grounds a technical task. Only members with this permission can change it." />
+      <PaneHeader eyebrow="Workspace security" title="Codebase" />
       <Section title="Approved repository"
         desc="Technical tasks are never grounded against Vernais’s own server source. If no repository is selected, Act stops before creating a technical task.">
         {status === null ? <Skeleton height={54} /> : !status?.connected ? (
@@ -505,7 +505,7 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
           <input id="set-title" className="input" value={title} maxLength={120}
             onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Product Manager" />
         </Row>
-        <Row label="About you" htmlFor="set-bio" help="A short line about what you do — up to 300 characters.">
+        <Row label="About you" htmlFor="set-bio" stack help="A short line about what you do — up to 300 characters.">
           <textarea id="set-bio" className="textarea" value={bio} maxLength={300} rows={4}
             style={{ width: '100%', minHeight: 96, resize: 'vertical' }}
             onChange={(e) => setBio(e.target.value)} placeholder="A short line about what you do — shown on your profile." />
@@ -807,11 +807,11 @@ function NotificationsPane({ notify }) {
         {PRESENCE_OPTIONS.map((s) => (
           <Row key={s.id} label={(
             <span className="row gap2" style={{ alignItems: 'center' }}>
-              <span className="dot" style={{ background: s.color }} />
+              <span style={{ fontSize: 15, lineHeight: 1 }}>{s.emoji}</span>
               {s.label}
             </span>
           )} help={s.desc}>
-            <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{POLICY_LABEL[s.notify]}</span>
+            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{POLICY_LABEL[s.notify]}</span>
           </Row>
         ))}
       </Section>

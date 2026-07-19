@@ -296,7 +296,6 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
 
       {sub === 'official' && (
         <>
-          <p className="wfm-lead">Workflows <b>officially published by your company</b> — vetted, standard flows any team can adopt. <b>Use</b> one and it becomes a fully editable copy on the canvas.</p>
           <div className="wfm-list">
             {WF_OFFICIAL.map((tp) => (
               <WfCard key={tp.id} wf={tp} action={<Button size="sm" icon="plus" onClick={() => addLibrary(tp)}>Use</Button>} />
@@ -307,9 +306,6 @@ export default function WorkflowsEditor({ product, onProductUpdated }) {
 
       {sub === 'flows' && (
         <>
-          <p className="wfm-lead">
-            A workflow is the set of rules a task’s status flows through — its states become the board columns, its arrows the allowed moves. <b>Engineering is fixed</b> (its git → Sentry → auto-bug engine can’t change). <b>Design, Content and Bug</b> can be replaced with a custom workflow — <b>Set active</b> and the Act board follows its flow, with the AI routing generated tasks there. A <b>custom tag</b> is a manual board — you add tasks yourself.
-          </p>
           <div className="wfm-list">
             {wfs.map((wf) => {
               const locked = isLocked(wf);

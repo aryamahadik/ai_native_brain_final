@@ -1095,9 +1095,12 @@
 .set-sec__head{ padding-bottom:16px; margin-bottom:20px; border-bottom:1px solid var(--hairline); }
 .set-sec__head h3{ font-size:var(--t-subtitle); letter-spacing:-.02em; }
 .set-sec__desc{ font-size:var(--t-sm); color:var(--text-2); margin-top:4px; line-height:1.5; }
-.set-2col{ display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px; }
+.set-2col{ display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px; align-items:start; }
 .set-2col + .field{ margin-top:0; }
 .set-sec .field + .field, .set-sec .field + .set-2col{ margin-top:14px; }
+/* inside the 2-col grid the two fields are ADJACENT siblings — kill the stacked-field top margin so
+   "New email" and "Current password" sit on the same line, not one nudged ~14px lower. */
+.set-2col .field + .field{ margin-top:0; }
 .set-photo{ display:flex; align-items:center; gap:14px; margin-bottom:18px; }
 .set-seg{ width:max-content; }
 .set-seg .seg__item{ min-width:78px; }
@@ -2280,9 +2283,12 @@
 
 .dx-helpful{ display:flex; align-items:center; gap:11px; margin-top:44px; padding-top:22px;
   border-top:1px solid var(--hairline); font-size:var(--dx-t-ui); color:var(--text-2); }
-.dx-hf{ margin-top:12px; max-width:var(--dx-column); display:flex; flex-direction:column; gap:8px; }
+/* The feedback box renders OUTSIDE the centred .dx-grid band, so center it on the SAME band
+   (max-width:--dx-band; margin-inline:auto) and cap the row at the article measure (--dx-column)
+   so it lines up exactly with where the doc content starts — not pinned to the far left. */
+.dx-hf{ margin-top:12px; max-width:var(--dx-band); margin-inline:auto; display:flex; flex-direction:column; gap:8px; }
 /* feedback input + icon send button, same height, sitting in the content column */
-.dx-hf__row{ display:flex; gap:8px; align-items:stretch; }
+.dx-hf__row{ display:flex; gap:8px; align-items:stretch; max-width:var(--dx-column); }
 .dx-hf input{ flex:1; height:32px; background:var(--bg); border:1px solid var(--hairline); border-radius:var(--r);
   padding:0 12px; font-size:var(--dx-t-ui); color:var(--text); font-family:var(--sans); }
 .dx-hf input:focus{ outline:none; border-color:var(--accent-line); }

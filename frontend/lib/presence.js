@@ -14,20 +14,47 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 const KEY = 'atmos_presence';
 const CKEY = 'atmos_presence_custom';
 
-// `notify` = the per-status notification policy the dispatcher enforces.
+// `notify` = the per-status notification policy the dispatcher enforces. `emoji` = the status glyph.
 export const PRESENCE_OPTIONS = [
-  { id: 'online', label: 'Online', color: '#2fb867', dot: 'online', icon: 'check',
+  { id: 'online', label: 'Online', color: '#2fb867', dot: 'online', icon: 'check', emoji: '🟢',
     desc: 'Available — you get all notifications', notify: 'all' },
-  { id: 'away', label: 'Away', color: '#e3a91f', dot: 'idle', icon: 'clock',
+  { id: 'away', label: 'Away', color: '#e3a91f', dot: 'idle', icon: 'clock', emoji: '🌙',
     desc: 'Idle — only mentions & direct messages', notify: 'mentions' },
-  { id: 'dnd', label: 'Do Not Disturb', color: '#e0484d', dot: 'dnd', icon: 'minus',
+  { id: 'dnd', label: 'Do Not Disturb', color: '#e0484d', dot: 'dnd', icon: 'minus', emoji: '⛔',
     desc: 'No notifications at all', notify: 'none' },
-  { id: 'in_call', label: 'In a call', color: '#9b6ef5', dot: 'dnd', icon: 'video',
+  { id: 'in_call', label: 'In a call', color: '#9b6ef5', dot: 'dnd', icon: 'video', emoji: '📞',
     desc: 'Busy — only an urgent meeting alert', notify: 'urgent' },
-  { id: 'invisible', label: 'Invisible', color: '#8a8a93', dot: 'offline', icon: 'moon',
+  { id: 'invisible', label: 'Invisible', color: '#8a8a93', dot: 'offline', icon: 'moon', emoji: '👻',
     desc: 'Appear offline to everyone — you still get your notifications', notify: 'all' },
 ];
 const BY_ID = Object.fromEntries(PRESENCE_OPTIONS.map((o) => [o.id, o]));
+
+// Suggest an emoji that matches a typed CUSTOM status (so "out for lunch" auto-picks 🍔). Ordered
+// keyword→emoji; returns '' when nothing matches confidently (the caller keeps any hand-picked emoji).
+const EMOJI_HINTS = [
+  [/lunch|food|eat|meal|hungry|dinner|breakfast/i, '🍔'],
+  [/coffee|tea|brew|caffeine/i, '☕'],
+  [/break|afk|back soon|brb/i, '⏳'],
+  [/meet|call|zoom|standup|stand-up|sync|1:1|huddle/i, '📞'],
+  [/sick|ill|unwell|flu|cold|fever/i, '🤒'],
+  [/vacation|holiday|ooo|out of office|pto|leave|away|off/i, '🌴'],
+  [/home|wfh|remote/i, '🏠'],
+  [/focus|deep work|heads?\s?down|do not disturb|busy|concentrat/i, '🎯'],
+  [/travel|commut|flight|driving|on the road|train/i, '✈️'],
+  [/sleep|bed|nap|tired|resting|zzz/i, '😴'],
+  [/gym|workout|exercise|running|fitness/i, '🏋️'],
+  [/celebrat|party|birthday|congrats/i, '🎉'],
+  [/cod(e|ing)|dev|build|shipping|debug|pairing/i, '💻'],
+  [/read|learn|study|research/i, '📚'],
+  [/music|listening|playlist/i, '🎧'],
+  [/happy|great|good vibes|excited/i, '😄'],
+  [/writing|docs|notes/i, '✍️'],
+];
+export function suggestEmoji(text) {
+  if (!text) return '';
+  for (const [rx, em] of EMOJI_HINTS) if (rx.test(text)) return em;
+  return '';
+}
 
 // ── current user's own status (local, instant) ────────────────────────────────
 export function getPresence() {
