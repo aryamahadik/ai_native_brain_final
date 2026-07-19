@@ -133,7 +133,7 @@
 .home-root .home-hero--photo .home-hero-inner {position:relative;z-index:2;max-width:1000px;display:flex;flex-direction:column;align-items:center;text-align:center}
 .home-root .home-hero-eyebrow {display:inline-flex;align-items:center;gap:8px;margin:0 0 26px;padding:7px 15px 7px 13px;border-radius:160px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);font-family:var(--sans);font-weight:500;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.86)}
 .home-root .home-hero-eyebrow::before {content:"";width:6px;height:6px;border-radius:50%;background:#a7d0ef;box-shadow:0 0 10px rgba(167,208,239,.85);flex:0 0 auto}
-.home-root .home-hero--photo .home-hero-h1 {color:#fff;font-size:clamp(40px,6.2vw,82px);line-height:1.02;max-width:15ch;text-shadow:0 2px 44px rgba(4,8,14,.32)}
+.home-root .home-hero--photo .home-hero-h1 {color:#fff;font-size:clamp(46px,7vw,94px);line-height:1.02;max-width:15ch;text-shadow:0 2px 44px rgba(4,8,14,.32)}
 .home-root .home-hero--photo .home-hero-sub {margin-top:22px;max-width:560px;font-family:var(--sans);font-weight:400;font-size:clamp(16px,1.5vw,20px);line-height:1.5;letter-spacing:-.2px;color:rgba(255,255,255,.85);text-shadow:0 1px 22px rgba(4,8,14,.4)}
 .home-root .home-hero-ctas {display:flex;flex-wrap:wrap;gap:14px;margin-top:36px}
 .home-root .home-hero--photo .home-hero-ctas {margin-top:34px;justify-content:center}
@@ -146,13 +146,13 @@
 .home-root .home-hero-trust-label {font-family:var(--sans);font-weight:500;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.6)}
 .home-root .home-hero-trust-logos {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px 46px}
 .home-root .home-hero-trust .home-logo-svg {display:block;width:auto;color:rgba(255,255,255,.62);filter:drop-shadow(0 1px 10px rgba(4,8,14,.45))}
-.home-root .home-hero-trust .home-logo-svg--ms {height:23px}
-.home-root .home-hero-trust .home-logo-svg--amzn {height:25px}
+.home-root .home-hero-trust .home-logo-svg--ms {height:27px}
+.home-root .home-hero-trust .home-logo-svg--amzn {height:29px}
 @media(max-width:560px){
   .home-root .home-hero-trust {bottom:26px;gap:11px}
   .home-root .home-hero-trust-logos {gap:14px 30px}
-  .home-root .home-hero-trust .home-logo-svg--ms {height:19px}
-  .home-root .home-hero-trust .home-logo-svg--amzn {height:23px}
+  .home-root .home-hero-trust .home-logo-svg--ms {height:22px}
+  .home-root .home-hero-trust .home-logo-svg--amzn {height:26px}
 }
 @media(max-height:620px){
   .home-root .home-hero-trust {display:none}
