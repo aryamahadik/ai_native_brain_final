@@ -191,11 +191,11 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
      label). This redesign stacks the icon OVER the label, which needs ~44px — at a fixed 38px the label
      overflows its own button box and is clipped by the bar. This single declaration is the whole "labels
      cut off at the bottom" bug. */
-  min-width: 62px; height: auto; min-height: 44px;
-  padding: 5px 8px; border: 0; border-radius: 10px; line-height: 1.2;
+  width: 78px; height: auto; min-height: 58px;      /* FIXED width => a symmetric row, whatever the label */
+  padding: 4px 2px; border: 0; border-radius: 12px; line-height: 1.2;
   /* --text is the one foreground token PROVEN theme-aware on this portaled surface (headless-measured);
      the ink and text-2 bridge tokens did NOT flip here, so muted tones come from opacity, not a token. */
-  background: none; opacity: .72; cursor: pointer; font: inherit;
+  background: none; cursor: pointer; font: inherit;
   transition: background var(--d1, .16s) ease, color var(--d1, .16s) ease;
 }
 .mtg-control:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
@@ -242,7 +242,7 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   background: #12151c; border: 1px solid var(--hairline);
   display: flex; align-items: center; justify-content: center;
 }
-.mtg-pre-video video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }  /* mirror self-view */
+.mtg-pre-video video { width: 100%; height: 100%; object-fit: cover; }   /* NOT mirrored — true camera image */
 .mtg-pre-video.is-off video { display: none; }
 .mtg-pre-off { display: flex; flex-direction: column; align-items: center; gap: 10px; color: #c9cfd8; font-size: var(--t-sm); }
 .mtg-pre-selfnm {
@@ -305,3 +305,34 @@ html .mtg-overlay .mtg-ctl--ghost { background: transparent; border: 1px solid v
 html .mtg-overlay .mtg-pre-video { background: var(--mtg-stage); }
 html .mtg-overlay .mtg-pre-off { color: var(--text); opacity: .72; }
 html .mtg-overlay .mtg-pre-selfnm { background: var(--mtg-scrim); color: #fff; }
+
+/* ── control chips ────────────────────────────────────────────────────────────
+   Each control is a FIXED-WIDTH column: an icon over a short label, so the row reads as an even set
+   instead of a ragged run. State is shown by RECOLOURING the glyph + label — never a fill box, because
+   additions.css lists `.mtg-control__icon` in the product-wide "no icon background boxes" rule with
+   !important. Do not add a background here; it will not paint. Labels are single words so every button is the same size; the full
+   wording lives in `title` (tooltip + aria-label). */
+html .mtg-overlay .mtg-control__icon {
+  width: 38px; height: 38px; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: inherit;
+  transition: background var(--d1, .16s) ease, color var(--d1, .16s) ease;
+}
+html .mtg-overlay .mtg-control:hover:not(:disabled) .mtg-control__icon { color: var(--text); }
+html .mtg-overlay .mtg-control--off  .mtg-control__icon { color: var(--danger); }
+html .mtg-overlay .mtg-control--active .mtg-control__icon { color: var(--accent); }
+html .mtg-overlay .mtg-control--recording .mtg-control__icon { color: var(--danger); }
+/* label: uniform, quiet, never wraps or stretches the button */
+html .mtg-overlay .mtg-control__label {
+  font-size: 10.5px; letter-spacing: .005em; opacity: .78;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html .mtg-overlay .mtg-control--off .mtg-control__label,
+html .mtg-overlay .mtg-control--recording .mtg-control__label { color: var(--danger); opacity: 1; }
+html .mtg-overlay .mtg-control--active .mtg-control__label { color: var(--accent); opacity: 1; }
+/* the transcript dot sits inside the chip like any other glyph */
+html .mtg-overlay .mtg-control .mtg-rec-dot { width: 11px; height: 11px; background: currentColor; }
+/* groups: even rhythm, and the two groups sit together with the actions pushed right */
+html .mtg-overlay .mtg-ctlgroup { gap: 2px; }
+html .mtg-overlay .mtg-ctlbar { gap: 10px; }
+

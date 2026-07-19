@@ -543,9 +543,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         <footer className="mtg-ctlbar">
           <div className="mtg-ctlgroup" aria-label="Audio and screen controls">
             <MeetingControl label={micOn ? 'Mute' : 'Unmute'} off={!micOn} onClick={toggleMic} disabled={status !== 'connected'}><Icon name="mic" size={17} /></MeetingControl>
-            <MeetingControl label={camOn ? 'Camera' : 'Camera off'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}><Icon name="video" size={17} /></MeetingControl>
-            <MeetingControl label={sharing ? 'Stop sharing' : 'Share screen'} active={sharing} onClick={toggleShare} disabled={status !== 'connected'}><Icon name="screen" size={17} /></MeetingControl>
-            <MeetingControl label={screenRecording ? 'Stop capture' : 'Record screen'} recording={screenRecording} onClick={toggleScreenCapture} disabled={status !== 'connected' || (!sharing && !screenRecording)} title="Records your shared screen locally as a WebM file"><Icon name="screen" size={17} /></MeetingControl>
+            <MeetingControl label="Camera" title={camOn ? 'Turn camera off' : 'Turn camera on'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}><Icon name="video" size={17} /></MeetingControl>
+            <MeetingControl label="Share" title={sharing ? 'Stop sharing your screen' : 'Share your screen'} active={sharing} onClick={toggleShare} disabled={status !== 'connected'}><Icon name="screen" size={17} /></MeetingControl>
+            <MeetingControl label="Capture" title={screenRecording ? 'Stop recording your screen' : 'Record your shared screen locally as a WebM file'} recording={screenRecording} onClick={toggleScreenCapture} disabled={status !== 'connected' || (!sharing && !screenRecording)}><Icon name="screen" size={17} /></MeetingControl>
           </div>
 
           <div className="mtg-ctlgroup" aria-label="Meeting tools">
@@ -557,9 +557,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
               </div>
             )}
             </div>
-            <MeetingControl label={handUp ? 'Lower hand' : 'Raise hand'} active={handUp} badge={handsCount || null} onClick={toggleHand} disabled={status !== 'connected'}><Icon name="hand" size={17} /></MeetingControl>
-            <MeetingControl label={showCaptions ? 'Captions on' : 'Captions off'} active={showCaptions} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'}><Icon name="captions" size={17} /></MeetingControl>
-            {canRecord && <MeetingControl label={recording ? 'Stop transcript' : 'Record transcript'} recording={recording} onClick={toggleRecording} disabled={status !== 'connected'}><span className="mtg-rec-dot" /></MeetingControl>}
+            <MeetingControl label="Hand" title={handUp ? 'Lower your hand' : 'Raise your hand'} active={handUp} badge={handsCount || null} onClick={toggleHand} disabled={status !== 'connected'}><Icon name="hand" size={17} /></MeetingControl>
+            <MeetingControl label="Captions" title={showCaptions ? 'Turn captions off' : 'Turn captions on'} active={showCaptions} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'}><Icon name="captions" size={17} /></MeetingControl>
+            {canRecord && <MeetingControl label="Transcript" title={recording ? 'Stop recording the transcript' : 'Record the meeting transcript'} recording={recording} onClick={toggleRecording} disabled={status !== 'connected'}><span className="mtg-rec-dot" /></MeetingControl>}
             <MeetingControl label="Chat" badge={unread > 0 ? (unread > 9 ? '9+' : unread) : null} active={chatOpen} onClick={toggleChat} disabled={status !== 'connected'}><Icon name="mail" size={16} /></MeetingControl>
           </div>
 
