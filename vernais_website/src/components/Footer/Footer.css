@@ -134,31 +134,31 @@
   pointer-events: none;
   user-select: none;
 }
-/* 875/120 is shorter than the wordmark's own 875/193, so the bottom ~38% is cut —
-   the same point the fade below reaches full transparency. */
+/* 875/158 against the wordmark's own 875/193 keeps ~82% of the letterforms, so the
+   type stays readable and only its base is cut — where the fade below lands. */
 .site-footer .ft-brandmark-clip {
   width: min(1060px, 92%);
-  aspect-ratio: 875 / 120;
+  aspect-ratio: 875 / 158;
   overflow: hidden;
 }
 .site-footer .ft-brandmark-img {
   display: block;
   width: 100%;
   height: auto;
-  opacity: 0.14;
+  opacity: 0.15;
   -webkit-mask-image: linear-gradient(
     180deg,
     #fff 0%,
-    #fff 10%,
-    rgba(255, 255, 255, 0.45) 38%,
-    transparent 62%
+    #fff 46%,
+    rgba(255, 255, 255, 0.55) 68%,
+    transparent 82%
   );
   mask-image: linear-gradient(
     180deg,
     #fff 0%,
-    #fff 10%,
-    rgba(255, 255, 255, 0.45) 38%,
-    transparent 62%
+    #fff 46%,
+    rgba(255, 255, 255, 0.55) 68%,
+    transparent 82%
   );
 }
 @media (max-width: 720px) {
