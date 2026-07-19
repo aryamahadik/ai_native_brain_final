@@ -43,6 +43,9 @@ export const ATMOS_ICONS = {
   // enter / exit fullscreen — a matched pair (corners point OUT to expand, IN to shrink). `fit` is not the
   // same affordance: its centre dot reads as "fit to view", and it has no inward twin.
   expand: '<path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/>',
+  // record-the-screen: the `screen` monitor frame with a record dot. Deliberately shares that frame — it
+  // sits next to Share and is about the same surface — but the dot makes "recording" unmistakable.
+  capture: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6M12 17v4"/><circle cx="12" cy="10.5" r="2.7" fill="currentColor" stroke="none"/>',
   shrink: '<path d="M9 4v3a2 2 0 0 1-2 2H4M20 9h-3a2 2 0 0 1-2-2V4M15 20v-3a2 2 0 0 1 2-2h3M4 15h3a2 2 0 0 1 2 2v3"/>',
   dots: '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
