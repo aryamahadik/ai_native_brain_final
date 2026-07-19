@@ -171,7 +171,7 @@ export default function SettingsPage({
               />
             )),
           ])}
-          <SubItem label="Sign out" icon="share" className="subitem--danger" onClick={async () => {
+          <SubItem label="Sign out" icon="logout" className="subitem--danger" onClick={async () => {
             if (await confirmDialog('You’ll need to sign in again to get back in.', { title: 'Sign out?', confirmLabel: 'Sign out' })) onLogout();
           }} />
         </SubnavShell>
@@ -717,7 +717,7 @@ function SecurityPane({ user, notify, onLogout }) {
       <Section title="Active sessions"
         desc="Devices currently signed in to your account."
         footer={others > 0 && (
-          <Button variant="ghost" icon="share" onClick={revokeOthers}>Sign out of all other devices</Button>
+          <Button variant="ghost" icon="logout" onClick={revokeOthers}>Sign out of all other devices</Button>
         )}>
         {sessLoading ? (
           <Skeleton height={48} />
@@ -736,7 +736,7 @@ function SecurityPane({ user, notify, onLogout }) {
                   <span className="mono faint" style={{ fontSize: 'var(--t-2xs)' }}>{s.ip} · signed in {fmtDate(s.created_at)}</span>
                 </div>
               </div>
-              <IconButton variant="ghost" size="sm" icon="share" title={s.current ? 'Sign out' : 'Revoke session'}
+              <IconButton variant="ghost" size="sm" icon="logout" title={s.current ? 'Sign out' : 'Revoke session'}
                 disabled={busyId === s.id} onClick={() => revoke(s)} />
             </div>
           ))
@@ -979,7 +979,7 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
               <span className="set-danger__t">Leave this workspace</span>
               <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>You&apos;ll need a new invite to return.</span>
             </div>
-            <Button variant="danger" pill icon="share" disabled={leaveBusy} onClick={leave}>{leaveBusy ? 'Leaving…' : 'Leave workspace'}</Button>
+            <Button variant="danger" pill icon="logout" disabled={leaveBusy} onClick={leave}>{leaveBusy ? 'Leaving…' : 'Leave workspace'}</Button>
           </div>
         )}
       </Section>
