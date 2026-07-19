@@ -42,6 +42,14 @@ echo "▸ Installing torch (CPU wheel — no CUDA on this VPS)…"
 echo "▸ Installing the rest of requirements.txt…"
 "$PY" -m pip install -r requirements.txt
 
+# Playwright's Chromium + Ubuntu system libs — the server-side PDF report renderer
+# (reports/pdf_render.py). Installed to a SHARED path (setup.sh runs as root; the service runs as
+# $SVC_USER) so both can read it; the service env below points BROWSERS_PATH at the same place.
+echo "▸ Installing Playwright Chromium (PDF report renderer)…"
+export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+"$PY" -m playwright install --with-deps chromium
+chmod -R a+rX /opt/ms-playwright 2>/dev/null || true
+
 # ── 2. Frontends ─────────────────────────────────────────────────────────────
 echo "▸ Building product app (frontend/)…";      ( cd frontend        && npm install && npm run build )
 echo "▸ Building marketing site (vernais_website/)…"; ( cd vernais_website && npm install && npm run build )

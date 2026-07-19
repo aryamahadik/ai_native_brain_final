@@ -63,6 +63,12 @@ gliner2==1.3.1                    # §2.T NER + schema-guided relation extractio
 numpy==2.3.5
 networkx==3.4.2                   # Personalized PageRank over the KG
 
+# ── PDF report renderer (reports/pdf_render.py — a SEPARATE headless-Chromium subprocess) ──
+# The report PDF is rendered by Playwright/Chromium (the template uses CSS multi-column + named @page
+# rules a pure-python renderer can't do). Needs BOTH the pip package AND the browser binary:
+#   venv/bin/python -m playwright install --with-deps chromium   (deploy/setup.sh does this)
+playwright==1.58.0
+
 # ── meeting transcription agent (meetings/transcribe_agent.py — a SEPARATE LiveKit worker process) ──
 # Meeting speech-to-text: the LiveKit Agents worker + the Deepgram cloud STT plugin. Only the
 # transcription agent process imports these; the main backend does not.

@@ -188,9 +188,6 @@ export default function SettingsPage({
               </span>
               <span className="col gap1">
                 <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{activeWorkspace?.name || 'Workspace'}</span>
-                <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>
-                  {ROLE_LABEL[activeWorkspace?.role] || 'Member'} · signed in as {user.email}
-                </span>
               </span>
             </div>
           </div>

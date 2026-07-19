@@ -46,6 +46,16 @@ const CATS = {
   product:       { label: 'Products',       icon: 'grid' },
   other:         { label: 'Other',          icon: 'help' },
 };
+// A stable, DISTINCT color per category — colored text, no box. Each hue is unique (storage's orange is
+// never reused by pages/workspace/etc.) and mid-tone so it reads on both light and dark canvas.
+const CAT_COLOR = {
+  chat: '#3b82f6', investigation: '#a855f7', scrape: '#14b8a6', data: '#f59e0b',
+  integration: '#6366f1', initiative: '#ec4899', workspace: '#0ea5e9', team: '#22c55e',
+  account: '#ef4444', storage: '#f97316', livechat: '#06b6d4', page: '#8b5cf6',
+  product: '#84cc16', other: '#64748b',
+};
+const catColor = (c) => CAT_COLOR[c] || CAT_COLOR.other;
+const CAT_TEXT = { fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 600 };
 // Order the filter dropdown / display prefer.
 const CAT_ORDER = [
   'chat', 'investigation', 'scrape', 'data', 'integration', 'initiative',
@@ -390,7 +400,7 @@ export default function ActivityLog() {
               <b>Couldn&apos;t load the activity log.</b>
               <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>{error}</div>
             </div>
-            <Button size="sm" onClick={() => load()}>Try again</Button>
+            <Button size="sm" variant="ghost" onClick={() => load()}>Try again</Button>
           </div>
         )}
 
@@ -435,11 +445,8 @@ export default function ActivityLog() {
                   return (
                     <tr key={e.id} style={{ cursor: 'pointer' }} onClick={() => setDetail(e)}>
                       <td>
-                        <span
-                          className="empty__icon"
-                          style={{ width: 28, height: 28, borderStyle: 'solid', borderRadius: 0 }}
-                        >
-                          {brand ? <BrandLogo slug={brand} size={15} /> : <Icon name={iconOf(e)} size={13} />}
+                        <span className="row center" style={{ width: 28, height: 28, color: catColor(e.category) }}>
+                          {brand ? <BrandLogo slug={brand} size={16} /> : <Icon name={iconOf(e)} size={15} />}
                         </span>
                       </td>
                       <td style={{ width: 190 }}>
@@ -465,7 +472,7 @@ export default function ActivityLog() {
                         )}
                       </td>
                       <td>
-                        <span className="role-pill">{catOf(e.category).label}</span>
+                        <span style={{ ...CAT_TEXT, color: catColor(e.category) }}>{catOf(e.category).label}</span>
                       </td>
                       <td
                         className="td-right mono faint"
@@ -525,8 +532,8 @@ function EventDetail({ e }) {
   return (
     <>
       <div className="row gap2" style={{ alignItems: 'center', paddingBottom: 12, borderBottom: '1px solid var(--hairline)' }}>
-        <span className="empty__icon" style={{ width: 36, height: 36, borderStyle: 'solid', borderRadius: 0 }}>
-          {brand ? <BrandLogo slug={brand} size={18} /> : <Icon name={iconOf(e)} size={16} />}
+        <span className="row center" style={{ width: 36, height: 36, color: catColor(e.category) }}>
+          {brand ? <BrandLogo slug={brand} size={20} /> : <Icon name={iconOf(e)} size={18} />}
         </span>
         <div style={{ fontSize: 15, letterSpacing: '-.01em', color: 'var(--text-strong)' }}>
           {e.title}
@@ -540,7 +547,7 @@ function EventDetail({ e }) {
       ))}
       {field('Action', e.title)}
       {e.detail && field('Detail', e.detail)}
-      {field('Type', <span className="role-pill">{catOf(e.category).label}</span>)}
+      {field('Type', <span style={{ ...CAT_TEXT, color: catColor(e.category) }}>{catOf(e.category).label}</span>)}
       {e.target?.id && field('Target', <span className="mono">{e.target.type ? `${e.target.type} · ` : ''}{e.target.id}</span>)}
       {Object.keys(meta).length > 0 && field('Details', (
         <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>

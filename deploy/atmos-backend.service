@@ -16,6 +16,9 @@ Environment=PYTHONUNBUFFERED=1
 # BRAIN_PYTHON = the SAME venv interpreter, so spawned subprocesses (investigations,
 # kg_worker, brain runs) have torch/EmbeddingGemma too. Its default is a Mac path.
 Environment=BRAIN_PYTHON=__PY__
+# where deploy/setup.sh installed Playwright's Chromium (shared path so the service user can read it) —
+# the PDF-report subprocess (reports/pdf_render.py) looks here for the browser binary.
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 ExecStart=__PY__ __REPO__/server.py
 Restart=always
 RestartSec=3

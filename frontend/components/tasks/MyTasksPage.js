@@ -318,7 +318,7 @@ export default function MyTasksPage({ onOpenTask }) {
     <div className="view__pad">
       <EmptyState icon="bolt" title="Couldn’t load your tasks">
         <p className="muted">{err}</p>
-        <div style={{ marginTop: 10 }}><Button onClick={load} icon="refresh">Retry</Button></div>
+        <div style={{ marginTop: 10 }}><Button variant="ghost" onClick={load} icon="refresh">Retry</Button></div>
       </EmptyState>
     </div>
   );

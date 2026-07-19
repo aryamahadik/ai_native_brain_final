@@ -380,7 +380,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
               ) : shown.length === 0 ? (
                 <EmptyState icon="filter" title="Nothing here">
                   <p className="faint">No products match this filter.</p>
-                  <Button onClick={() => setFilter({ type: 'all' })}>Clear filter</Button>
+                  <Button variant="ghost" onClick={() => setFilter({ type: 'all' })}>Clear filter</Button>
                 </EmptyState>
               ) : (
                 <div className="ptile-grid">

@@ -228,7 +228,7 @@ function BrainRun({ onExit }) {
                 <div className="strong" style={{ margin: '4px 0 2px' }}>Watch one record flow through the brain</div>
                 <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>A random example, traced stage by stage — what goes in, what comes out, and how each stage feeds the next.</div>
               </div>
-              <Button size="sm" icon={traceLoading ? <Spinner size={13} /> : 'refresh'} onClick={rollTrace} disabled={traceLoading}>
+              <Button size="sm" variant="ghost" icon={traceLoading ? <Spinner size={13} /> : 'refresh'} onClick={rollTrace} disabled={traceLoading}>
                 {traceLoading ? 'Picking…' : 'Another example'}
               </Button>
             </div>

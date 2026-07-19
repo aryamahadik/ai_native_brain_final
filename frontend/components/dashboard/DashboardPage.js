@@ -126,7 +126,7 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
             <b>Couldn&rsquo;t load the dashboard.</b>
             <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>{error}</div>
           </div>
-          <Button size="sm" onClick={() => load()}>Try again</Button>
+          <Button size="sm" variant="ghost" onClick={() => load()}>Try again</Button>
         </div>
       ) : (
         <>
