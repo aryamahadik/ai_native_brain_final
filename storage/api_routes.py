@@ -100,7 +100,15 @@ def _download_headers(disp, fname, *, inline):
         "X-Content-Type-Options": "nosniff",
     }
     if inline:
-        h["Content-Security-Policy"] = "sandbox; default-src 'none'"
+        # Inline is served ONLY for the safe allowlist (non-svg images + pdf) — html/svg are always forced
+        # to attachment — so the FileViewer's <img>/<iframe> preview must be allowed to render same-origin.
+        # Set our OWN X-Frame-Options + CSP (the global middleware only adds its DENY / frame-ancestors
+        # 'none' when absent, so ours win). `script-src 'none'` keeps the anti-XSS guarantee: images don't
+        # execute, a PDF runs in the browser's own sandboxed viewer, and no page script can run. The old
+        # `sandbox; default-src 'none'` blocked the preview from rendering AND the middleware still stamped
+        # X-Frame-Options: DENY, so the iframe showed "refused to connect".
+        h["X-Frame-Options"] = "SAMEORIGIN"
+        h["Content-Security-Policy"] = "frame-ancestors 'self'; script-src 'none'; base-uri 'none'"
     return h
 
 

@@ -16,6 +16,23 @@ export function downloadBlob(filename, content, mime) {
   } catch { /* ignore — a download failure must never throw into the UI */ }
 }
 
+// Robustly download a SERVER file: fetch WITH credentials → blob → save. Unlike a raw <a href download>
+// (a top-level navigation that breaks to "site can't be reached" when the build-time API_BASE isn't the
+// page origin, and silently drops `download` cross-origin), this carries the session cookie, works via
+// CORS, and throws a clean error on failure. Falls back to opening the URL if fetch is blocked.
+export async function downloadUrl(url, filename) {
+  try {
+    const res = await fetch(url, { credentials: 'include' });
+    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+    const blob = await res.blob();
+    downloadBlob(filename || 'download', blob);
+  } catch (e) {
+    // last resort: open in a new tab (same-origin only — never a cross-origin navigation)
+    try { window.open(url, '_blank', 'noopener'); } catch { /* ignore */ }
+    throw e;
+  }
+}
+
 function cellStr(v) {
   if (v === null || v === undefined) return '';
   if (typeof v === 'object') { try { return JSON.stringify(v); } catch { return String(v); } }

@@ -118,7 +118,13 @@ export async function uploadFile(file, isSpoiler = false) {
 }
 
 // absolute URL for a stored attachment / file route
-export const fileUrl = (path) => (path && path.startsWith('/api/') ? `${API_BASE}${path}` : path);
+// Same-origin in production (Caddy proxies /api on the page's own domain) so a mis-baked API_BASE can't
+// break attachment downloads/previews; cross-port API_BASE only in local dev.
+const _fileBase = () => {
+  if (typeof window !== 'undefined') { const o = window.location.origin; if (o && !/localhost|127\.0\.0\.1/.test(o)) return o; }
+  return API_BASE;
+};
+export const fileUrl = (path) => (path && path.startsWith('/api/') ? `${_fileBase()}${path}` : path);
 
 export default {
   bootstrap, getRoster, listChannels, createChannel, updateChannel, deleteChannel,

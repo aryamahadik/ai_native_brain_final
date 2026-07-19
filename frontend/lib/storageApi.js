@@ -70,8 +70,26 @@ export async function uploadFile(file, folderId = '') {
 }
 
 // URL to view (inline=1) or download (inline=0) a file's bytes.
+// In PRODUCTION the app + API share the domain (Caddy proxies /api/* on the page's own origin), so use a
+// SAME-ORIGIN URL for file bytes — this way a mis-baked NEXT_PUBLIC_API_BASE (e.g. the localhost default
+// when the bundle was built without the env) can NEVER break downloads/previews ("site can't be reached").
+// Only in local dev (page on localhost) do we fall back to the cross-port API_BASE.
+function fileBase() {
+  if (typeof window !== 'undefined') {
+    const o = window.location.origin;
+    if (o && !/localhost|127\.0\.0\.1/.test(o)) return o;
+  }
+  return API_BASE;
+}
 export function storageDownloadUrl(id, inline = false) {
-  return `${API_BASE}/api/storage/item/${encodeURIComponent(id)}/download${inline ? '?inline=1' : ''}`;
+  return `${fileBase()}/api/storage/item/${encodeURIComponent(id)}/download${inline ? '?inline=1' : ''}`;
+}
+
+// Robust download: fetch-with-cookie → blob → save (NOT a raw <a href>, which navigates to the URL and
+// drops `download` / shows "site can't be reached" on any origin mismatch). Throws on failure.
+export async function downloadStorageItem(id, name) {
+  const { downloadUrl } = await import('@/lib/tableExport');
+  await downloadUrl(storageDownloadUrl(id), name || 'download');
 }
 
 // Folder + item mutations go through `jx` — they must be able to report a 403/500 to the user.
