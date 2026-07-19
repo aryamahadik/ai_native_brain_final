@@ -124,28 +124,49 @@
 .site-footer .ft-link:hover {
   color: #fff;
 }
-/* Oversized brand wordmark: a quiet watermark moment between the footer links
-   and the legal line. Purely decorative, never interactive. */
+/* Oversized brand wordmark sitting above the footer content. It fades out as it
+   descends and is clipped exactly where the fade reaches zero, so the logotype
+   dissolves into the footer instead of ending on a hard edge. Decorative only. */
 .site-footer .ft-brandmark {
   display: flex;
   justify-content: center;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 52px 24px 44px;
+  padding: 64px 24px 0;
   pointer-events: none;
   user-select: none;
 }
+/* 1194/205 is shorter than the mark's own 1194/329, so the bottom ~38% is cut —
+   the same point the fade below reaches full transparency. */
+.site-footer .ft-brandmark-clip {
+  width: min(1060px, 92%);
+  aspect-ratio: 1194 / 205;
+  overflow: hidden;
+}
 .site-footer .ft-brandmark-img {
   display: block;
-  width: min(860px, 74%);
+  width: 100%;
   height: auto;
-  opacity: 0.08;
+  opacity: 0.14;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #fff 0%,
+    #fff 10%,
+    rgba(255, 255, 255, 0.45) 38%,
+    transparent 62%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #fff 0%,
+    #fff 10%,
+    rgba(255, 255, 255, 0.45) 38%,
+    transparent 62%
+  );
 }
 @media (max-width: 720px) {
   .site-footer .ft-brandmark {
-    padding: 34px 24px 30px;
+    padding: 40px 24px 0;
   }
-  .site-footer .ft-brandmark-img {
-    width: 86%;
+  .site-footer .ft-brandmark-clip {
+    width: 100%;
   }
 }
 .site-footer .ft-chips {

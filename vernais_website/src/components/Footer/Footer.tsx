@@ -24,6 +24,20 @@ const SOCIAL_LINKS: { name: string; href: string; path: string }[] = [
 export function Footer() {
   return (
     <footer className="site-footer">
+      {/* Oversized brand wordmark, half-faded and clipped where the fade lands —
+          the giant logotype that sits above the footer. Decorative only. */}
+      <div className="ft-brandmark" aria-hidden="true">
+        <div className="ft-brandmark-clip">
+          <img
+            className="ft-brandmark-img"
+            src="/assets/brand/vernais-logo.png"
+            alt=""
+            width={1194}
+            height={329}
+          />
+        </div>
+      </div>
+
       <div className="ft-container ft-main">
         <div className="ft-left">
           <Link to="/" className="ft-logo" aria-label="Vernais home">
@@ -61,18 +75,6 @@ export function Footer() {
             );
           })}
         </nav>
-      </div>
-
-      {/* Oversized brand wordmark: a quiet watermark between the footer links and
-          the legal line. Decorative only, so it's hidden from assistive tech. */}
-      <div className="ft-container ft-brandmark" aria-hidden="true">
-        <img
-          className="ft-brandmark-img"
-          src="/assets/brand/vernais-logo.png"
-          alt=""
-          width={1194}
-          height={329}
-        />
       </div>
 
       <div className="ft-container ft-sub">
