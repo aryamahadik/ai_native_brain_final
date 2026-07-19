@@ -133,7 +133,7 @@
 .home-root .home-hero--photo .home-hero-inner {position:relative;z-index:2;max-width:1000px;display:flex;flex-direction:column;align-items:center;text-align:center}
 .home-root .home-hero-eyebrow {display:inline-flex;align-items:center;gap:8px;margin:0 0 26px;padding:7px 15px 7px 13px;border-radius:160px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);font-family:var(--sans);font-weight:500;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.86)}
 .home-root .home-hero-eyebrow::before {content:"";width:6px;height:6px;border-radius:50%;background:#a7d0ef;box-shadow:0 0 10px rgba(167,208,239,.85);flex:0 0 auto}
-.home-root .home-hero--photo .home-hero-h1 {color:#fff;font-size:clamp(46px,7vw,94px);line-height:1.02;max-width:15ch;text-shadow:0 2px 44px rgba(4,8,14,.32)}
+.home-root .home-hero--photo .home-hero-h1 {color:#fff;font-size:clamp(50px,7.6vw,104px);line-height:1.02;max-width:15ch;text-shadow:0 2px 44px rgba(4,8,14,.32)}
 .home-root .home-hero--photo .home-hero-sub {margin-top:22px;max-width:560px;font-family:var(--sans);font-weight:400;font-size:clamp(16px,1.5vw,20px);line-height:1.5;letter-spacing:-.2px;color:rgba(255,255,255,.85);text-shadow:0 1px 22px rgba(4,8,14,.4)}
 .home-root .home-hero-ctas {display:flex;flex-wrap:wrap;gap:14px;margin-top:36px}
 .home-root .home-hero--photo .home-hero-ctas {margin-top:34px;justify-content:center}
