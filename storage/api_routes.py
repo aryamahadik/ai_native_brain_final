@@ -85,11 +85,50 @@ _INLINE_SAFE_MIME = {
 }
 
 
-def _inline_allowed(mime):
+# SEC-019: types that may render inline ONLY when we re-serve them as `text/plain` — never as
+# their uploaded content type. A .md/.csv/.json/.yaml/.js/.py/.xml file is then READABLE in a
+# browser tab ("Open in new tab") while still being unable to execute as a page in our origin:
+# the forced text/plain + nosniff means the browser treats the bytes as text, full stop.
+# text/html and image/svg+xml are deliberately ABSENT and are additionally hard-blocked below.
+_INLINE_AS_TEXT_MIME = {
+    "text/plain", "text/markdown", "text/x-markdown", "text/csv", "text/tab-separated-values",
+    "application/json", "text/json", "application/x-ndjson",
+    "application/x-yaml", "application/yaml", "text/yaml", "text/x-yaml",
+    "text/javascript", "application/javascript", "text/css",
+    "text/x-python", "application/xml", "text/xml", "text/x-log",
+}
+# extension fallback for the very common case of a text file uploaded as application/octet-stream
+# (browsers guess the type from the OS and often give up). Safe for the SAME reason: whatever the
+# extension, the response is forced to text/plain. .html/.htm/.xhtml/.svg are excluded on purpose.
+_INLINE_AS_TEXT_EXT = (".txt", ".md", ".csv", ".tsv", ".json", ".log", ".yaml", ".yml",
+                       ".xml", ".js", ".py", ".css", ".ini", ".conf", ".sql", ".sh")
+
+
+def _inline_mode(mime, name=""):
+    """How (if at all) this file may be served inline → (serve_inline, forced_media_type|None).
+
+    • html / svg  → NEVER inline (stored-XSS: both can carry script that would run in our origin).
+    • image/pdf   → inline as their own type (the existing allowlist).
+    • video/audio → inline as their own type (non-executable media; see below).
+    • text-ish    → inline but FORCED to text/plain, never the uploaded type.
+    • anything else → attachment.
+    """
     m = (mime or "").split(";", 1)[0].strip().lower()
-    if m == "image/svg+xml" or m.startswith("text/html"):
-        return False
-    return m in _INLINE_SAFE_MIME
+    n = (name or "").lower()
+    if m == "image/svg+xml" or m.startswith("text/html") or n.endswith((".html", ".htm", ".xhtml", ".svg")):
+        return False, None
+    if m in _INLINE_SAFE_MIME:
+        return True, None
+    # SEC-019: video/* and audio/* are non-executable media — no subtype of either runs script — so
+    # "Open in new tab" PLAYS the clip instead of silently downloading it (FileViewer already previews
+    # both kinds in-app). The guarantee is unchanged: the html/svg mime+name hard-block above still runs
+    # FIRST (a .html named file claiming video/mp4 is already attachment), and these responses carry the
+    # same nosniff + `script-src 'none'` headers, so the bytes can never be sniffed into an executable page.
+    if m.startswith(("video/", "audio/")):
+        return True, None
+    if m in _INLINE_AS_TEXT_MIME or n.endswith(_INLINE_AS_TEXT_EXT):
+        return True, "text/plain; charset=utf-8"
+    return False, None
 
 
 # SEC-019: hardening headers for any file we serve back to the browser — defeat MIME-sniffing and
@@ -100,8 +139,9 @@ def _download_headers(disp, fname, *, inline):
         "X-Content-Type-Options": "nosniff",
     }
     if inline:
-        # Inline is served ONLY for the safe allowlist (non-svg images + pdf) — html/svg are always forced
-        # to attachment — so the FileViewer's <img>/<iframe> preview must be allowed to render same-origin.
+        # Inline is served ONLY for the safe allowlist (non-svg images + pdf, plus text-ish types that are
+        # re-served as text/plain) — html/svg are always forced to attachment — so the FileViewer's
+        # <img>/<iframe> preview must be allowed to render same-origin.
         # Set our OWN X-Frame-Options + CSP (the global middleware only adds its DENY / frame-ancestors
         # 'none' when absent, so ours win). `script-src 'none'` keeps the anti-XSS guarantee: images don't
         # execute, a PDF runs in the browser's own sandboxed viewer, and no page script can run. The old
@@ -291,8 +331,10 @@ def register(app):
             we also reject any row whose `workspace_id` doesn't match the active workspace (defense in
             depth; legacy rows with no workspace_id pass, matching the existing list/detail behavior).
           • SEC-019 — anti-stored-XSS: every response gets X-Content-Type-Options: nosniff; an INLINE
-            render is allowed ONLY for an allowlist of safe types (images except svg, pdf) and is
-            additionally sandboxed via a Content-Security-Policy. Anything else is forced to a download
+            render is allowed ONLY for an allowlist of safe types (images except svg, pdf — served as
+            themselves; text/markdown/csv/json/code/yaml/xml — re-served as text/plain, NEVER their own
+            type) and is additionally sandboxed via a Content-Security-Policy. text/html and
+            image/svg+xml are hard-blocked. Anything else is forced to a download
             (Content-Disposition: attachment) so it can never execute in our origin.
         """
         c = store.get_content(item_id)
@@ -316,16 +358,19 @@ def register(app):
             except Exception:
                 raw = b""
             mt = c.get("mime") or "application/octet-stream"
-            # only render inline for an explicitly safe type; everything else downloads.
-            serve_inline = bool(inline) and _inline_allowed(mt)
+            # only render inline for an explicitly safe type; everything else downloads. A text-ish
+            # type renders inline but is re-served as text/plain (`forced`) — never its own type.
+            allow, forced = _inline_mode(mt, c.get("name"))
+            serve_inline = bool(inline) and allow
             disp = "inline" if serve_inline else "attachment"
-            return Response(content=raw, media_type=mt,
+            return Response(content=raw, media_type=(forced if serve_inline and forced else mt),
                             headers=_download_headers(disp, fname, inline=serve_inline))
         # no stored bytes → this file lives in its source section; serve the available text preview.
-        # text/plain is never executed by the browser, but we still attach + nosniff defensively.
+        # Always text/plain (never the item's own type), so an inline render is safe by construction.
         text = c.get("preview") or "This file’s content lives in its source section — open it there for the full document."
         return Response(content=text.encode("utf-8"), media_type="text/plain; charset=utf-8",
-                        headers=_download_headers("attachment", f"{fname}.txt", inline=False))
+                        headers=_download_headers("inline" if inline else "attachment",
+                                                  f"{fname}.txt", inline=bool(inline)))
 
     @app.post("/api/storage/folders")
     def storage_create_folder(request: Request, req: FolderIn):
