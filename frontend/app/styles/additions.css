@@ -115,6 +115,12 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
   background:transparent; border-color:transparent; color:var(--accent);
 }
 .btn--icon:not(.btn--primary):not(.btn--accent):not(.btn--danger):hover svg{ color:var(--accent); stroke:var(--accent); }
+/* icon-ONLY danger/accent buttons (e.g. a trash/delete icon): hover recolors the glyph to the variant
+   color, NO fill box. A button WITH a text label keeps its variant fill. */
+.btn--icon.btn--danger:hover{ background:transparent; border-color:transparent; color:var(--danger); }
+.btn--icon.btn--danger:hover svg{ color:var(--danger); stroke:var(--danger); }
+.btn--icon.btn--accent:hover{ background:transparent; border-color:transparent; color:var(--accent); }
+.btn--icon.btn--accent:hover svg{ color:var(--accent); stroke:var(--accent); }
 
 /* Micro-labels/eyebrows/metas → normal system sans (not the mono "instrument" font).
    NUMBER classes (.mono/.num/.td-num) deliberately stay mono — those are tabular digits. */

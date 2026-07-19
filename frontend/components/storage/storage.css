@@ -165,6 +165,8 @@
 }
 .stg-tree__caret:hover{ color:var(--text); background:var(--hover-2); }
 .stg-tree__name{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* the folder glyph must never shrink when the name is long (flex was squashing the SVG). */
+.stg-tree__row > svg{ flex:none; }
 .stg-tree__input{ flex:1 1 auto; min-width:0; height:24px; padding:2px 6px; font-size:var(--t-sm); }
 .stg-tree__act{
   flex:none; width:22px; height:22px; opacity:0;

@@ -24,8 +24,6 @@ export default function TeamSubnav({
       <SubItem
         icon="team"
         label="Members"
-        badge={memberCount}
-        badgeAccent={tab === 'members'}
         active={tab === 'members'}
         onClick={() => onTab('members')}
       />

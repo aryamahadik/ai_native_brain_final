@@ -195,10 +195,10 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   const powerCount = members.filter((m) => (m.seat_type || 'chat') === 'power').length;
   // Left-rail filters — by SEAT (Max/Power) + pending invites. No roles.
   const railFilters = [
-    { key: 'all', label: 'All members', icon: 'users', count: memberCount },
-    { key: 'max', label: 'Max seat', icon: 'spark', count: maxCount },
-    { key: 'power', label: 'Power seat', icon: 'layers', count: powerCount },
-    { key: 'pending', label: 'Pending invites', icon: 'mail', count: pendingCount },
+    { key: 'all', label: 'All members', icon: 'users' },
+    { key: 'max', label: 'Max seat', icon: 'spark' },
+    { key: 'power', label: 'Power seat', icon: 'layers' },
+    { key: 'pending', label: 'Pending invites', icon: 'mail' },
   ];
   const railMatch = (m) => {
     switch (filter) {
@@ -645,16 +645,16 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
                 </div>
                 <Switch checked={!!data.open_invite} disabled={codeBusy} onChange={toggleOpenInvite} title="Super invite" />
               </div>
-              <div className="status faint" style={{ fontSize: 'var(--t-xs)' }}>
-                <Icon name={data.open_invite ? 'link' : (data.org_domain ? 'flag' : 'help')} size={14} />
-                <span>
-                  {data.open_invite
-                    ? <>Super invite is <b>on</b> — anyone with any email address can join with this code.</>
-                    : data.org_domain
+              {!data.open_invite && (
+                <div className="status faint" style={{ fontSize: 'var(--t-xs)' }}>
+                  <Icon name={data.org_domain ? 'flag' : 'help'} size={14} />
+                  <span>
+                    {data.org_domain
                       ? <>Only people with an <b>@{data.org_domain}</b> email can join with this code.</>
                       : 'This code is restricted — invite teammates by email, or turn on Super invite to let anyone join.'}
-                </span>
-              </div>
+                  </span>
+                </div>
+              )}
             </section>
           )}
         </div>

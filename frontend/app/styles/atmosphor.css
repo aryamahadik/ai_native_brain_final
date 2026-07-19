@@ -183,6 +183,7 @@ input,select,textarea{font-family:inherit;}
   display:inline-flex; align-items:center; gap:6px; height:23px; padding:0 9px;
   border:1px solid var(--border); border-radius:var(--r-pill); background:var(--over);
   font-size:var(--t-xs); color:var(--text-2); white-space:nowrap;
+  box-sizing:border-box; line-height:1; flex:none; vertical-align:middle;
 }
 .chip--mono{font-family:var(--mono); font-size:var(--t-2xs); letter-spacing:.02em;}
 .chip--active{background:var(--accent); color:var(--on-accent); border-color:var(--accent);}
