@@ -839,7 +839,12 @@
 /* ============================= LIVE CHAT ================================== */
 .subnav--lc{ width:236px; }
 .lc{ display:flex; height:calc(var(--vh100) - 52px); min-height:0; }
-.lc__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
+.lc__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; position:relative; }
+/* Discord-style "jump to latest" pill — floats above the composer, shown when scrolled up. */
+.lc__jump{ position:absolute; right:24px; bottom:78px; z-index:6; display:inline-flex; align-items:center; gap:6px;
+  padding:6px 13px; border-radius:var(--r-pill); background:var(--accent); color:#fff; border:0;
+  box-shadow:0 6px 20px -8px rgba(0,0,0,.5); cursor:pointer; font-size:var(--t-xs); font-weight:600; }
+.lc__jump:hover{ filter:brightness(1.06); }
 .lc__head{ height:50px; flex:none; border-bottom:1px solid var(--hairline); display:flex; align-items:center; gap:10px; padding:0 20px; }
 .lc__search{ flex:none; display:flex; align-items:center; gap:8px; padding:7px 20px; border-bottom:1px solid var(--hairline); background:var(--fill); }
 .lc__search-ic{ display:inline-flex; color:var(--text-3); flex:none; }

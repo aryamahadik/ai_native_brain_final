@@ -19,6 +19,7 @@ export default function ChatArea({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [serverHits, setServerHits] = useState([]);   // full-history matches beyond the loaded page
+  const [showJump, setShowJump] = useState(false);    // Discord-style "jump to latest" when scrolled up
   const prevFirst = useRef(null);
   const prevLen = useRef(0);
   const prevScrollH = useRef(0);
@@ -28,7 +29,13 @@ export default function ChatArea({
   const isDM = view.kind === 'room';
   const title = view.title || '';
 
-  useEffect(() => { setReplyTo(null); setSearchOpen(false); setSearchQ(''); setServerHits([]); }, [view.id]);
+  useEffect(() => {
+    setReplyTo(null); setSearchOpen(false); setSearchQ(''); setServerHits([]);
+    // Opening a channel/DM must land at the BOTTOM (newest) like Discord/Slack — reset the scroll refs so
+    // the layout effect below pins to bottom for the new view (they otherwise carry over from the last one).
+    atBottom.current = true; prevFirst.current = null; prevLen.current = 0; prevScrollH.current = 0;
+    setShowJump(false);
+  }, [view.id]);
   useEffect(() => { if (searchOpen && searchRef.current) searchRef.current.focus(); }, [searchOpen]);
 
   // full-history search: the local pass covers the loaded page (and is the only way E2EE messages
@@ -66,11 +73,18 @@ export default function ChatArea({
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atBottom.current = dist < 140;
+    setShowJump(dist >= 140);   // show the jump-to-latest pill once the user has scrolled up
     if (el.scrollTop < 80 && hasMore && !loadingMore) {
       prevScrollH.current = el.scrollHeight;
       onLoadMore();
     }
+  };
+  const jumpToBottom = () => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    atBottom.current = true; setShowJump(false);
   };
 
   // visible plain text of a message (for the in-thread search filter)
@@ -230,6 +244,12 @@ export default function ChatArea({
           );
         })}
       </div>
+
+      {showJump && (
+        <button type="button" className="lc__jump" onClick={jumpToBottom} title="Jump to latest">
+          <Icon name="chevron" size={13} style={{ transform: 'rotate(90deg)' }} /> Jump to latest
+        </button>
+      )}
 
       <div className="lc__typing" style={{ display: typingUsers.length > 0 ? 'flex' : 'none' }}>
         {typingUsers.length > 0 && (

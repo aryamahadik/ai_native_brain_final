@@ -103,7 +103,7 @@
    clean .kcard cards. Drag-and-drop is preserved, with a subtle drop
    affordance on the hovered column. Builds on the global .kanban/.kcol/.kcard.
    ========================================================================== */
-.act-kanban{ align-items:flex-start; gap:16px; padding:2px 0 10px; }
+.act-kanban{ align-items:stretch; gap:16px; padding:2px 0 10px; }
 /* fixed-width, left-hugging columns (never stretch/balloon) — the board scrolls
    horizontally inside .kanban when the columns exceed the width, standard kanban. */
 .act-kanban .act-kcol{ flex:none; width:264px; gap:10px; }
@@ -114,8 +114,11 @@
 
 /* the card stack — the Act tab's .actx-body owns the scroll; a modest min-height
    keeps an empty column droppable. */
-.act-kcol__body{ display:flex; flex-direction:column; gap:9px; min-height:44px; border-radius:var(--r); transition:background .12s, box-shadow .12s; }
-.act-kcol__empty{ padding:10px 2px; font-size:11px; color:var(--text-3); }
+/* the column body is a full-height drop RECTANGLE — a task can be dropped anywhere inside it. */
+.act-kcol__body{ display:flex; flex-direction:column; gap:9px; flex:1; min-height:220px; border-radius:var(--r); transition:background .12s, box-shadow .12s, outline-color .12s; }
+.act-kcol__empty{ flex:1; display:flex; align-items:center; justify-content:center; padding:10px 2px; font-size:11px; color:var(--text-3); }
+/* the moment a drag starts, every column shows a dashed drop-box so you SEE where to drop. */
+.act-kanban.is-dragging .act-kcol__body{ outline:1.5px dashed var(--frame); outline-offset:-2px; }
 /* drop affordance while a card is dragged over a column */
 .act-kcol.is-over .act-kcol__body{ background:var(--accent-weak); box-shadow:inset 0 0 0 1.5px var(--accent-line); }
 

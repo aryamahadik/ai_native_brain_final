@@ -482,7 +482,7 @@ export default function ActivityLog() {
 
             {hasMore && (
               <div className="row center" style={{ padding: '16px 0' }}>
-                <Button size="sm" onClick={loadMore} disabled={loadingMore}>
+                <Button size="sm" variant="ghost" onClick={loadMore} disabled={loadingMore}>
                   {loadingMore ? 'Loading…' : 'Load more'}
                 </Button>
               </div>

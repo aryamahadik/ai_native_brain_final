@@ -94,10 +94,10 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
 
   const move = (id, to) => {
     const t = tree.find((x) => x.id === id); if (!t || t.status === to) return;
-    // Engineering (tech) tasks are NOT hand-movable — the git → PR → merge → Verifying → Sentry engine owns
-    // their transitions. Reject any drag/drop or move-menu call on them (belt-and-suspenders; they are also
-    // rendered non-draggable below).
-    if (t.flow === 'tech') { toast('Engineering tasks advance from the git → PR → merge → Verifying engine.'); return; }
+    // A card can be hand-moved between MANUAL columns. The git-driven columns (In Review / Merged /
+    // Verifying on the Engineering board) stay locked — the two guards below reject a drop INTO a git-auto
+    // column and any move the workflow doesn't allow, so the git → PR → merge → Verifying engine still owns
+    // those transitions while To Do / In Progress / Done are freely draggable.
     if (auto.has(to)) { toast(`“${wfLabel(wf, to)}” advances automatically from git.`); return; }
     if (auto.has(t.status) && to !== 'canceled' && !wfIsLegal(wf, t.status, to)) {
       toast('This column advances from git — move only along an allowed path.'); return;
@@ -146,7 +146,7 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
 
   return (
     <>
-      <div className="kanban act-kanban">
+      <div className={`kanban act-kanban${drag ? ' is-dragging' : ''}`}>
         {cols.map((c) => {
           const ph = wfPhaseOf(wf, c);
           const items = byCol[c] || [];
@@ -167,7 +167,7 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
                 {items.length
                   ? items.map((t) => (
                     <ActBoardCard key={t.id} t={t} tree={tree} onOpen={onOpen}
-                      draggable={t.flow !== 'tech' && !auto.has(t.status)}
+                      draggable={!auto.has(t.status)}
                       dragging={!!drag && drag.id === t.id}
                       onDragStart={() => setDrag(t)}
                       onDragEnd={endDrag}
@@ -205,12 +205,10 @@ export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart
         {openBugs > 0 && <span className="lbl"><Icon name="flag" size={10} /> {openBugs}</span>}
         <GateBadge t={t} />
         <span className="grow" />
-        {t.flow !== 'tech' ? (
-          <button className="act-card__move" title="Move to…"
-            onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>
-            <Icon name="move" size={12} />
-          </button>
-        ) : null}
+        <button className="act-card__move" title="Move to…"
+          onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>
+          <Icon name="move" size={12} />
+        </button>
       </div>
     </div>
   );

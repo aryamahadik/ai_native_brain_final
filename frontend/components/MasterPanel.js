@@ -6,6 +6,7 @@ import { Avatar } from '@/lib/avatars';
 import { AtmosphorLogo, AtmosphorMark } from '@/components/AtmosphorLogo';
 import { Icon, useAtmos } from '@/components/atmos-ui';
 import StatusDot from '@/components/StatusDot';
+import ExpressionPicker from '@/components/livechat/ExpressionPicker';
 import { confirmDialog } from '@/lib/notify';
 import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS, suggestEmoji,
   getCustomStatus, setCustomStatus, clearCustomStatus, subscribePresence } from '@/lib/presence';
@@ -92,6 +93,8 @@ export default function MasterPanel({
   const [presence, setPresenceState] = useState('online');
   const [custom, setCustom] = useState({ text: '', emoji: '' });   // the saved custom status
   const [draft, setDraft] = useState({ text: '', emoji: '' });     // the custom-status input drafts
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);   // the custom-status emoji picker popover
+  const emojiBtnRef = useRef(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [statusPos, setStatusPos] = useState(null);   // fixed-position coords (collapsed rail only) so the menu escapes the clip
   const statusRef = useRef(null);
@@ -398,14 +401,31 @@ export default function MasterPanel({
             <div className="menu__sep" />
             <div className="eyebrow" style={{ padding: '0 11px 5px' }}>Custom status</div>
             <div className="row gap1" style={{ padding: '0 11px 8px' }}>
-              <input className="input" style={{ width: 44, textAlign: 'center', flex: 'none' }} value={draft.emoji} maxLength={8}
-                     onChange={(e) => setDraft((d) => ({ ...d, emoji: e.target.value, _manual: !!e.target.value }))}
-                     placeholder="😀" aria-label="Status emoji" />
+              <button ref={emojiBtnRef} type="button" className="input" aria-label="Pick status emoji"
+                      style={{ width: 44, textAlign: 'center', flex: 'none', cursor: 'pointer', fontSize: 16, lineHeight: 1 }}
+                      onClick={(e) => { e.stopPropagation(); setEmojiPickerOpen((o) => !o); }}>
+                {draft.emoji || '😀'}
+              </button>
               <input className="input grow" value={draft.text} maxLength={120}
                      onChange={(e) => setDraft((d) => { const text = e.target.value; return { ...d, text, emoji: d._manual ? d.emoji : suggestEmoji(text) }; })}
                      onKeyDown={(e) => { if (e.key === 'Enter') saveCustom(); }}
                      placeholder="What's happening?" aria-label="Custom status" />
             </div>
+            {emojiPickerOpen && (() => {
+              const r = emojiBtnRef.current && emojiBtnRef.current.getBoundingClientRect();
+              // position:fixed (÷ _zoom to cancel the ambient .app zoom) so the 300px picker escapes the
+              // narrow, overflow-clipped status menu — same technique the status/workspace menus use.
+              const style = r ? {
+                position: 'fixed', left: Math.round(r.left / _zoom),
+                bottom: Math.round((window.innerHeight - r.top + 6) / _zoom),
+                right: 'auto', top: 'auto', width: 300, height: 340,
+              } : undefined;
+              return (
+                <ExpressionPicker mode="emoji" anchorStyle={style}
+                  onPick={({ char }) => { setDraft((d) => ({ ...d, emoji: char, _manual: true })); setEmojiPickerOpen(false); }}
+                  onClose={() => setEmojiPickerOpen(false)} />
+              );
+            })()}
             <div className="row between" style={{ padding: '0 11px 11px' }}>
               {(custom.text || custom.emoji) ? <button type="button" className="btn btn--ghost btn--sm" onClick={clearCustom}>Clear status</button> : <span />}
               <button type="button" className="btn btn--sm btn--primary" onClick={saveCustom}>Save</button>
