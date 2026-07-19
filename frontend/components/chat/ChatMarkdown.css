@@ -129,38 +129,3 @@
 .cw-md tbody tr:hover { background: var(--pearl); }
 .cw-md tbody td:first-child { font-variant-numeric: tabular-nums; }
 
-/* data record rows ("[jira/issues] title (id) · date") — a list of these renders as clean,
-   scannable rows with a colored integration badge instead of a wall of bulleted text. */
-.cw-md ul:has(> li.cw-li-rec) { list-style: none; padding-left: 0; margin: 2px 0 14px; display: flex; flex-direction: column; gap: 2px; }
-.cw-md li.cw-li-rec { margin: 0; }
-.cw-rec {
-  display: flex; align-items: baseline; gap: 10px;
-  padding: 7px 10px; border-radius: var(--r-sm);
-  border: 1px solid transparent;
-  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
-}
-.cw-rec:hover { background: var(--pearl); border-color: var(--hairline); }
-.cw-rec-badge {
-  flex: none; align-self: flex-start; margin-top: 1px;
-  font-family: var(--font-mono); font-size: var(--t-2xs); font-weight: 600;
-  letter-spacing: 0.01em; white-space: nowrap;
-  padding: 2px 8px; border-radius: 999px;
-  color: hsl(var(--ih, 16) 58% 40%);
-  background: hsl(var(--ih, 16) 60% 50% / 0.13);
-  border: 1px solid hsl(var(--ih, 16) 55% 50% / 0.22);
-}
-.cw-rec-stream { opacity: 0.62; font-weight: 500; }
-.cw-rec-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.cw-rec-title { color: var(--ink); line-height: 1.45; overflow-wrap: anywhere; }
-.cw-rec-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.cw-rec-id {
-  font-family: var(--font-mono); font-size: var(--t-2xs); color: var(--ink-4);
-  background: var(--sunken); border: 1px solid var(--hairline);
-  padding: 0.05em 0.4em; border-radius: 5px;
-}
-.cw-rec-date { font-size: var(--t-2xs); color: var(--ink-4); font-variant-numeric: tabular-nums; white-space: nowrap; }
-html[data-theme="dark"] .cw-rec-badge {
-  color: hsl(var(--ih, 16) 70% 72%);
-  background: hsl(var(--ih, 16) 60% 55% / 0.17);
-  border-color: hsl(var(--ih, 16) 55% 60% / 0.26);
-}
