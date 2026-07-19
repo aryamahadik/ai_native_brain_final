@@ -5,6 +5,7 @@ import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
 import codebaseApi from '@/lib/codebaseApi';
 import billingApi from '@/lib/billingApi';
+import memoryApi from '@/lib/memoryApi';
 import PlanSelection from '@/components/billing/PlanSelection';
 import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
 import PermissionEditor from '@/components/iam/PermissionEditor';
@@ -63,6 +64,7 @@ const NAV = [
   { group: 'Preferences', items: [
     { id: 'appearance',    label: 'Appearance',        icon: 'moon' },
     { id: 'chat',          label: 'Chat & AI',         icon: 'ai' },
+    { id: 'memory',        label: 'Memory',            icon: 'spark' },
   ] },
 ];
 const ALL_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
@@ -196,6 +198,7 @@ export default function SettingsPage({
             )}
             {cat === 'security' && <SecurityPane user={user} notify={notify} onLogout={onLogout} />}
             {cat === 'notifications' && <NotificationsPane notify={notify} />}
+            {cat === 'memory' && <MemoryPane notify={notify} />}
             {cat === 'workspace' && (
               <WorkspacePane session={session} applyPayload={applyPayload} notify={notify}
                 onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace}
@@ -1310,6 +1313,156 @@ function AppearancePane({ theme, setTheme, notify }) {
 }
 
 /* ── Chat & AI ─────────────────────────────────────────────────────────────── */
+/* ── Memory — what the AI has learned about you, per workspace + per member.
+      Previously invisible and writable only by the model; this is the inspect/edit/forget surface.
+      The identity guard lives on the BACKEND (memory/facts.py), not here — a client-side check
+      would be trivially bypassed by calling the endpoint directly, so a rejected edit comes back
+      as HTTP 422 and we surface the server's own explanation. ── */
+function MemoryPane({ notify }) {
+  const [facts, setFacts] = useState(null);        // null = loading
+  const [err, setErr] = useState('');
+  const [maxChars, setMaxChars] = useState(600);
+  const [editId, setEditId] = useState(null);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await memoryApi.list();
+      setFacts(d.facts || []);
+      if (d.max_chars) setMaxChars(d.max_chars);
+      setErr('');
+    } catch (e) { setErr(e.message || 'Could not load memory.'); setFacts([]); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const startEdit = (f) => { setEditId(f.id); setDraft(f.text); setErr(''); };
+  const cancelEdit = () => { setEditId(null); setDraft(''); setErr(''); };
+
+  const save = async (id) => {
+    const text = draft.trim();
+    if (!text) return;
+    setBusy(true);
+    try {
+      await memoryApi.edit(id, text);
+      cancelEdit();
+      await load();
+      notify('Memory updated.');
+    } catch (e) {
+      // 422 = the identity guard refused it. Keep the editor open so the text isn't lost.
+      setErr(e.message || 'Could not save.');
+    }
+    setBusy(false);
+  };
+
+  const remove = async (f) => {
+    const ok = await confirmDialog(f.text, { title: 'Forget this?', confirmLabel: 'Forget' });
+    if (!ok) return;
+    try { await memoryApi.remove(f.id); await load(); notify('Forgotten.'); }
+    catch (e) { notify(e.message || 'Could not forget that.', 'error'); }
+  };
+
+  const clearAll = async () => {
+    const ok = await confirmDialog(
+      `This permanently deletes all ${facts?.length || 0} things the AI remembers about you in this workspace. It cannot be undone.`,
+      { title: 'Forget everything?', confirmLabel: 'Forget everything' });
+    if (!ok) return;
+    try { const d = await memoryApi.clear(); await load(); notify(`Forgot ${d.removed} ${d.removed === 1 ? 'memory' : 'memories'}.`); }
+    catch (e) { notify(e.message || 'Could not clear memory.', 'error'); }
+  };
+
+  return (
+    <>
+      <PaneHeader
+        eyebrow="Chat"
+        title="Memory"
+        desc="Things the AI has picked up about you from your conversations, and uses to personalise its answers. This is scoped to you in this workspace — nobody else on the team can see it."
+      />
+
+      <Section
+        title="What the AI remembers"
+        desc="Saved automatically as you chat. Edit anything that's wrong, or forget it entirely."
+      >
+        {facts === null && (
+          <div className="col gap1">
+            <Skeleton height={18} /><Skeleton height={18} width="72%" /><Skeleton height={18} width="55%" />
+          </div>
+        )}
+
+        {facts !== null && facts.length === 0 && (
+          <EmptyState icon="ai" title="Nothing remembered yet">
+            As you chat, the AI saves durable facts about your preferences and work here. Your name,
+            role and email are never stored — those come from your verified account.
+          </EmptyState>
+        )}
+
+        {facts !== null && facts.length > 0 && (
+          <div className="col gap1">
+            {facts.map((f) => (
+              <div className="set-row" key={f.id} style={{ alignItems: 'flex-start' }}>
+                {editId === f.id ? (
+                  <div className="col gap1" style={{ width: '100%' }}>
+                    <textarea
+                      className="textarea"
+                      value={draft}
+                      maxLength={maxChars}
+                      rows={3}
+                      autoFocus
+                      onChange={(e) => setDraft(e.target.value)}
+                      style={{ width: '100%', resize: 'vertical', fontSize: 'var(--t-sm)' }}
+                    />
+                    {err && <span style={{ color: 'var(--danger)', fontSize: 'var(--t-xs)' }}>{err}</span>}
+                    <div className="row gap1" style={{ justifyContent: 'flex-end' }}>
+                      <span className="faint" style={{ fontSize: 'var(--t-xs)', marginRight: 'auto' }}>
+                        {draft.length} / {maxChars}
+                      </span>
+                      <Button variant="ghost" size="sm" onClick={cancelEdit} disabled={busy}>Cancel</Button>
+                      <Button size="sm" onClick={() => save(f.id)} disabled={busy || !draft.trim()}>
+                        {busy ? 'Saving…' : 'Save'}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="col gap1" style={{ minWidth: 0 }}>
+                      <span style={{ fontSize: 'var(--t-sm)' }}>{f.text}</span>
+                      {f.updated_at && (
+                        <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
+                          Updated {fmtDate(f.updated_at)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="row gap1" style={{ flex: 'none' }}>
+                      <IconButton variant="ghost" size="sm" icon="edit" title="Edit" aria-label="Edit this memory"
+                                  onClick={() => startEdit(f)} />
+                      <IconButton variant="ghost" size="sm" icon="trash" title="Forget" aria-label="Forget this memory"
+                                  onClick={() => remove(f)} />
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {err && editId === null && (
+          <p style={{ color: 'var(--danger)', fontSize: 'var(--t-xs)', marginTop: 10 }}>{err}</p>
+        )}
+      </Section>
+
+      {facts !== null && facts.length > 0 && (
+        <Section
+          danger
+          title="Forget everything"
+          desc="Clears everything the AI remembers about you in this workspace. Your chats themselves are not deleted."
+        >
+          <Button variant="danger" onClick={clearAll}>Forget everything</Button>
+        </Section>
+      )}
+    </>
+  );
+}
+
 function ChatPane({ notify }) {
   const [model, setModel] = useState(DEFAULT_MODEL);
   const [thinking, setThinking] = useState(null);   // null | true | false

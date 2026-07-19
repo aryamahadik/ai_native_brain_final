@@ -401,3 +401,66 @@ def recall_facts(query, k=None, floor=None, db=None, user_id=None):
         scored.append((float(s) * _recency(ups[i]), txt))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [t for _, t in scored[:k]]
+
+
+# ── user-facing memory management (the Settings > Memory pane) ───────────────
+# The automatic pipeline (extract -> reconcile -> _apply) is the ONLY writer above; these are the
+# manual equivalents so a user can SEE and CONTROL what the AI remembers about them. They deliberately
+# reuse the same primitives (_update/_delete/_invalidate) rather than issuing their own SQL, so the
+# parsed-vector cache and the `AND user_id=:u` row guard can never drift between the two paths.
+#
+# IDENTITY GUARD (load-bearing): `edit_fact` re-applies `_is_identity_text`. A manual editor is a NEW
+# write path into memory, and without this it would be a clean re-entry for the §0ap jailbreak — type
+# "User is the founder" into the box and it becomes a durable recalled fact. Identity comes from the
+# VERIFIED ACCOUNT only; memory never carries it, no matter which door the text arrives through.
+
+# The automatic path needs no cap — the extractor emits one-line statements. A hand-typed fact does:
+# without it a user could paste an essay into one row, and every future turn would carry it verbatim.
+MAX_FACT_CHARS = int(os.environ.get("MEMORY_MAX_FACT_CHARS", "600"))
+
+
+class IdentityFactRejected(ValueError):
+    """Raised when a manual edit tries to store an identity/role assertion."""
+
+
+def list_facts(db=None, user_id=None):
+    """Every stored fact for this (workspace, user) partition, newest first. The 768-d embedding is
+    NOT returned — it is ~15KB of float per row and the UI has no use for it."""
+    rows = arcade(
+        "SELECT id, text, thread_id, created_at, updated_at FROM memory_facts WHERE user_id=:u",
+        {"u": _uid(user_id)}, db=db) or []
+    out = [{"id": r.get("id"), "text": r.get("text") or "",
+            "thread_id": r.get("thread_id") or "", "created_at": r.get("created_at") or "",
+            "updated_at": r.get("updated_at") or ""} for r in rows if r.get("id")]
+    out.sort(key=lambda f: f.get("updated_at") or "", reverse=True)
+    return out
+
+
+def edit_fact(fid, text, db=None, user_id=None):
+    """Rewrite one fact's text and re-embed it so recall matches the NEW wording (a text-only update
+    would leave the old vector, making the fact recall on words it no longer contains)."""
+    text = (text or "").strip()
+    if not fid or not text:
+        raise ValueError("id and text are required")
+    if _is_identity_text(text):
+        raise IdentityFactRejected(
+            "That reads as an identity claim (name, role, title, company). Identity comes from your "
+            "verified account — update it in Settings > Profile instead.")
+    _update(fid, text[:MAX_FACT_CHARS], embed.embed(text[:MAX_FACT_CHARS]), db=db, user_id=user_id)
+    return True
+
+
+def forget_fact(fid, db=None, user_id=None):
+    if not fid:
+        raise ValueError("id is required")
+    _delete(fid, db=db, user_id=user_id)
+    return True
+
+
+def forget_all(db=None, user_id=None):
+    """Clear this user's whole memory in THIS workspace. Scoped by user_id like every other write —
+    it must never become a cross-member or cross-workspace wipe."""
+    n = len(list_facts(db=db, user_id=user_id))
+    arcade("DELETE FROM memory_facts WHERE user_id=:u", {"u": _uid(user_id)}, kind="command", db=db)
+    _invalidate(db=db, user_id=user_id)
+    return n

@@ -10464,6 +10464,52 @@ def chat_tokens(req: TokensReq):
                                system_tokens=sys_total)
 
 
+class MemoryFactIn(BaseModel):
+    text: str = ""
+
+
+# ── AI memory management (Settings > Memory) ─────────────────────────────────────────────────
+# What the AI remembers about you was previously INVISIBLE and editable only by the model. These
+# four routes make it inspectable and controllable. They need no auth Depends: AuthMiddleware
+# already gates every non-/api/auth,/api/workspaces path, and `memory.facts` resolves BOTH the
+# workspace DB (active_db) and the member partition (active_user_id) from the contextvars the
+# middleware set — the SAME resolution the chat turn uses, so this pane can only ever show and
+# mutate the caller's own facts in the caller's own workspace.
+# NOTE: the edit is POST, not PATCH — the hardened CORS allow_methods has no PATCH (§0z), so a
+# cross-origin PATCH preflight is rejected and surfaces as an opaque "Failed to fetch".
+@app.get("/api/memory/facts")
+def memory_facts_list():
+    from memory import facts as _facts
+    rows = _facts.list_facts()
+    return {"facts": rows, "count": len(rows), "max_chars": _facts.MAX_FACT_CHARS}
+
+
+@app.post("/api/memory/facts/{fid}")
+def memory_fact_edit(fid: str, req: MemoryFactIn):
+    from memory import facts as _facts
+    try:
+        _facts.edit_fact(fid, req.text)
+    except _facts.IdentityFactRejected as e:
+        # 422, not 500: the text was understood and deliberately refused. The UI shows the reason.
+        raise HTTPException(status_code=422, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True}
+
+
+@app.delete("/api/memory/facts/{fid}")
+def memory_fact_delete(fid: str):
+    from memory import facts as _facts
+    _facts.forget_fact(fid)
+    return {"ok": True}
+
+
+@app.delete("/api/memory/facts")
+def memory_facts_clear():
+    from memory import facts as _facts
+    return {"ok": True, "removed": _facts.forget_all()}
+
+
 @app.get("/api/chat/prompts")
 def chat_prompts():
     """Every system prompt the AI chat uses, with token counts — so the user can SEE each prompt's
