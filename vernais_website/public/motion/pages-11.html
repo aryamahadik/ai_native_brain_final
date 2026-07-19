@@ -93,7 +93,7 @@ window.addEventListener('resize',doFit);doFit();
 const $=id=>document.getElementById(id);
 const tgt=$('tgt'),ttLong=$('ttLong'),ttShort=$('ttShort'),pop=$('pop');
 const rows=[...pop.querySelectorAll('.prow')];
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 const PADV=12;
 function longH(){return ttLong.offsetHeight+PADV;}
 function shortH(){return ttShort.offsetHeight+PADV;}

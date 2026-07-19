@@ -649,7 +649,7 @@ function reset(){
 }
 
 /* ---------- helpers + cursor ---------- */
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 function clamp(v,a,b){return v<a?a:v>b?b:v;}
 function easeInOut(t){t=clamp(t,0,1);return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
 const HOT={x:5,y:4};

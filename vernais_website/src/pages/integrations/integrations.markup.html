@@ -244,7 +244,7 @@
           <li><b>Data-driven, per tool.</b> No generic &ldquo;paste your JSON&rdquo;: the form is shaped by the connector&rsquo;s real auth requirements.</li>
           <li><b>Encrypted at rest.</b> Credentials are stored encrypted, never returned in plain text.</li>
         </ul>
-        <div class="vph vph--square" data-slot="integrations-06" style="--vph-art:url('/assets/art/art-15.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/integrations-06.html" loading="lazy" title="A credential form built from the connector's own schema: a personal access token field for GitHub, an API key and subdomain field for Zendesk."></iframe></div></div>
+        <div class="vph vph--square" data-slot="integrations-06" style="--vph-art:url('/assets/art/art-15.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/integrations-06.html" loading="lazy" title="A credential form built from the connector's own schema: a personal access token field for GitHub, an API key and subdomain field for Zendesk."></iframe></div></div>
       </article>
 
       <!-- 2 Test -->
@@ -252,7 +252,7 @@
         <span class="integrations-stage-num integrations-mono">02</span>
         <h3 class="integrations-stage-title integrations-h3 integrations-h3--onDark">Test</h3>
         <p class="integrations-body integrations-body--onDark">Before you sync a single record, Vernais makes one real authenticated call to the tool&rsquo;s API. You know the connection works because it <b>worked</b>, not because a form validated.</p>
-        <div class="vph vph--square" data-slot="integrations-03" style="--vph-art:url('/assets/art/art-12.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/integrations-03.html" loading="lazy" title="Connection test outcomes: reachable and accepted shows live, credentials rejected, and a server or network error surfaced honestly."></iframe></div></div>
+        <div class="vph vph--square" data-slot="integrations-03" style="--vph-art:url('/assets/art/art-12.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/integrations-03.html" loading="lazy" title="Connection test outcomes: reachable and accepted shows live, credentials rejected, and a server or network error surfaced honestly."></iframe></div></div>
       </article>
 
       <!-- 3 Choose fields -->
@@ -265,7 +265,7 @@
           <li><b>ID, cursor, and doc badges.</b> They flag the primary key, the sync cursor, and documented-but-unseen fields at a glance.</li>
           <li><b>Nested and documented fields.</b> They appear in place, including fields the schema documents but your data hasn&rsquo;t produced yet.</li>
         </ul>
-        <div class="vph vph--square" data-slot="integrations-04" style="--vph-art:url('/assets/art/art-13.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/integrations-04.html" loading="lazy" title="Recursive field tree for figma comments: id, message, and created_at checked with fill-rate bars, an ID badge, a CURSOR badge, and a documented user.avatar_url at 0% fill."></iframe></div></div>
+        <div class="vph vph--square" data-slot="integrations-04" style="--vph-art:url('/assets/art/art-13.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/integrations-04.html" loading="lazy" title="Recursive field tree for figma comments: id, message, and created_at checked with fill-rate bars, an ID badge, a CURSOR badge, and a documented user.avatar_url at 0% fill."></iframe></div></div>
       </article>
 
       <!-- 4 Sync -->
@@ -279,7 +279,7 @@ synced <span class="accent" data-count="218">218</span> records  &middot;  sourc
 <span class="k">fields kept </span><span class="v">id, message, created_at</span>
 <span class="k">always kept </span><span class="v">+ pk, cursor</span></pre>
         </div>
-        <div class="vph vph--square" data-slot="integrations-07" style="--vph-art:url('/assets/art/art-16.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/integrations-07.html" loading="lazy" title="Live records streaming in and being projected down to only the selected fields, plus the primary key and cursor, before landing in the graph."></iframe></div></div>
+        <div class="vph vph--square" data-slot="integrations-07" style="--vph-art:url('/assets/art/art-16.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/integrations-07.html" loading="lazy" title="Live records streaming in and being projected down to only the selected fields, plus the primary key and cursor, before landing in the graph."></iframe></div></div>
       </article>
 
       <!-- 5 Disconnect -->
@@ -291,7 +291,7 @@ synced <span class="accent" data-count="218">218</span> records  &middot;  sourc
           <li><b>Cursors reset.</b> The connection is gone.</li>
           <li><b>Your graph stays.</b> Everything you already built is untouched.</li>
         </ul>
-        <div class="vph vph--square" data-slot="integrations-08" style="--vph-art:url('/assets/art/art-17.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/integrations-08.html" loading="lazy" title="A connection is removed while its already-synced Signals and Entities stay exactly where they are in the graph."></iframe></div></div>
+        <div class="vph vph--square" data-slot="integrations-08" style="--vph-art:url('/assets/art/art-17.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/integrations-08.html" loading="lazy" title="A connection is removed while its already-synced Signals and Entities stay exactly where they are in the graph."></iframe></div></div>
       </article>
 
       <!-- 6 Purge -->
@@ -303,7 +303,7 @@ synced <span class="accent" data-count="218">218</span> records  &middot;  sourc
           <li><b>Total for one tool.</b> Purge removes all of that tool&rsquo;s own data.</li>
           <li><b>Cross-tool structure survives.</b> The entities other tools also touch stay resolved.</li>
         </ul>
-        <div class="vph vph--square" data-slot="integrations-09" style="--vph-art:url('/assets/art/art-18.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/integrations-09.html" loading="lazy" title="One tool's raw payloads, signals, and graph nodes are deleted while shared entities other tools still touch remain resolved."></iframe></div></div>
+        <div class="vph vph--square" data-slot="integrations-09" style="--vph-art:url('/assets/art/art-18.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/integrations-09.html" loading="lazy" title="One tool's raw payloads, signals, and graph nodes are deleted while shared entities other tools still touch remain resolved."></iframe></div></div>
       </article>
 
     </div>
@@ -388,7 +388,7 @@ synced <span class="accent" data-count="218">218</span> records  &middot;  sourc
       </div>
 
       <!-- one connection shared, data sealed per workspace -->
-      <div class="vph vph--square" data-slot="integrations-06" style="--vph-art:url('/assets/art/art-15.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/integrations-06.html" loading="lazy" title="One shared Stripe connection fans out to three workspace tiles, while a sealed wall keeps each workspace's own data store isolated from the others."></iframe></div></div>
+      <div class="vph vph--square" data-slot="integrations-06" style="--vph-art:url('/assets/art/art-15.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/integrations-06.html" loading="lazy" title="One shared Stripe connection fans out to three workspace tiles, while a sealed wall keeps each workspace's own data store isolated from the others."></iframe></div></div>
     </div>
   </div>
 </section>

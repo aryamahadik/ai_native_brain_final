@@ -25,7 +25,7 @@
       </div>
 
       <!-- Visual: an answer with its receipt tag -->
-      <div class="vph vph--square" data-slot="security-01" style="--vph-art:url('/assets/art/art-16.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-01.html" loading="lazy" title="An Vernais answer with its receipt: the claim about activation rate, a Sentry source span, a high-confidence pill, and the passed NLI gate check."></iframe></div></div>
+      <div class="vph vph--square" data-slot="security-01" style="--vph-art:url('/assets/art/art-16.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-01.html" loading="lazy" title="An Vernais answer with its receipt: the claim about activation rate, a Sentry source span, a high-confidence pill, and the passed NLI gate check."></iframe></div></div>
     </div>
   </div>
 </section>
@@ -46,17 +46,17 @@
         <div class="sec-cell">
           <h3 class="sec-firewall-h sec-h3">Facts in. Causality out.</h3>
           <p class="sec-body">"X caused Y" is never written to the graph. The data rarely says it literally, so we don't store it as if it did. Instead, causality is <b>derived fresh at query time</b>: the Investigator proposes it as an evidence-backed hypothesis, attaches the chain that supports it, and shows the counter-evidence. A hypothesis with a receipt, not a fact you can't check.</p>
-          <div class="vph vph--square" data-slot="security-02" style="--vph-art:url('/assets/art/art-17.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-02.html" loading="lazy" title="Stored vs not-stored ledger: a grounded Signal-to-Entity resolution and a TEMPORAL_NEAR edge are stored; the caused-by conclusion is ghosted, computed on demand."></iframe></div></div>
+          <div class="vph vph--square" data-slot="security-02" style="--vph-art:url('/assets/art/art-17.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-02.html" loading="lazy" title="Stored vs not-stored ledger: a grounded Signal-to-Entity resolution and a TEMPORAL_NEAR edge are stored; the caused-by conclusion is ghosted, computed on demand."></iframe></div></div>
         </div>
         <div class="sec-cell">
           <h3 class="sec-firewall-h sec-h3">The closed-menu metric lock</h3>
           <p class="sec-body">When an investigation derives a <b>Tracking metric</b>, the AI can't invent one. It picks only from a closed menu of real events the field index actually discovered. The numerator and denominator sum grounded values only. Off-menu picks fall back to a deterministic, grounded default. The model chooses the metric; it cannot fabricate the math.</p>
-          <div class="vph vph--square" data-slot="security-03" style="--vph-art:url('/assets/art/art-18.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-03.html" loading="lazy" title="An allowed-events menu with an off-menu pick struck out, falling back to a grounded default."></iframe></div></div>
+          <div class="vph vph--square" data-slot="security-03" style="--vph-art:url('/assets/art/art-18.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-03.html" loading="lazy" title="An allowed-events menu with an off-menu pick struck out, falling back to a grounded default."></iframe></div></div>
         </div>
         <div class="sec-cell">
           <h3 class="sec-firewall-h sec-h3">The confidence gate</h3>
           <p class="sec-body">Before an answer returns, an NLI (natural-language inference) gate checks the root-cause sentence against the retrieved evidence. If the causal claim isn't verbatim-entailed by the evidence, its confidence is <b>capped at "medium."</b> No wishful "high." No run-to-run flip between confident and unsure.</p>
-          <div class="vph vph--square" data-slot="security-04" style="--vph-art:url('/assets/art/art-19.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-04.html" loading="lazy" title="The NLI gate caps an unentailed high-confidence claim down to medium."></iframe></div></div>
+          <div class="vph vph--square" data-slot="security-04" style="--vph-art:url('/assets/art/art-19.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-04.html" loading="lazy" title="The NLI gate caps an unentailed high-confidence claim down to medium."></iframe></div></div>
         </div>
       </div>
     </div>
@@ -66,7 +66,7 @@
       <h3 class="sec-firewall-h sec-h3">It says "I don't know"</h3>
       <p class="sec-body">Zero grounded evidence returns an honest "I have no evidence," not a plausible-sounding guess. Off-domain and nonsense questions get a refusal, not a fabrication. Name a single tool in your question and the investigation stays anchored to that tool: a GitHub <img class="tool-logo" src="/assets/logos/github.svg" alt="GitHub" loading="lazy"> question won't wander off to GitLab <img class="tool-logo" src="/assets/logos/gitlab.svg" alt="GitLab" loading="lazy">.</p>
 
-      <div class="vph vph--wide" data-slot="security-05" style="--vph-art:url('/assets/art/art-20.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-05.html" loading="lazy" title="Two answer states side by side: a cited high-confidence answer backed by 56 events, and an honest no-evidence refusal. Same product, both correct behavior."></iframe></div></div>
+      <div class="vph vph--wide" data-slot="security-05" style="--vph-art:url('/assets/art/art-20.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-05.html" loading="lazy" title="Two answer states side by side: a cited high-confidence answer backed by 56 events, and an honest no-evidence refusal. Same product, both correct behavior."></iframe></div></div>
     </div>
   </div>
 </section>
@@ -117,7 +117,7 @@
     </div>
 
     <!-- Two sealed workspaces bridged only by Integrations -->
-    <div class="vph vph--wide" data-slot="security-06" style="--vph-art:url('/assets/art/art-21.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-06.html" loading="lazy" title="Two isolated workspaces, each with its own sealed knowledge-graph and operational database; only Integrations bridges them, everything else walled off."></iframe></div></div>
+    <div class="vph vph--wide" data-slot="security-06" style="--vph-art:url('/assets/art/art-21.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-06.html" loading="lazy" title="Two isolated workspaces, each with its own sealed knowledge-graph and operational database; only Integrations bridges them, everything else walled off."></iframe></div></div>
 
     <div class="sec-iso-duo">
       <div class="sec-iso-card">
@@ -153,7 +153,7 @@
 
     <div class="sec-grid sec-grid--4 sec-crypto">
       <div class="sec-cell">
-        <div class="vph vph--square" data-slot="security-07" style="--vph-art:url('/assets/art/art-22.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-07.html" loading="lazy" title="Icon: Argon2id password hashing with a timing-equalized login path"></iframe></div></div>
+        <div class="vph vph--square" data-slot="security-07" style="--vph-art:url('/assets/art/art-22.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-07.html" loading="lazy" title="Icon: Argon2id password hashing with a timing-equalized login path"></iframe></div></div>
         <h3 class="sec-crypto-h sec-h3">Passwords</h3>
         <ul class="sec-crypto-list sec-list">
           <li>Passwords are hashed with <b>Argon2id</b>, the modern, memory-hard standard.</li>
@@ -162,7 +162,7 @@
         </ul>
       </div>
       <div class="sec-cell">
-        <div class="vph vph--square" data-slot="security-08" style="--vph-art:url('/assets/art/art-23.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-08.html" loading="lazy" title="Icon: opaque session tokens, SHA-256 hashed at rest in HttpOnly cookies"></iframe></div></div>
+        <div class="vph vph--square" data-slot="security-08" style="--vph-art:url('/assets/art/art-23.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-08.html" loading="lazy" title="Icon: opaque session tokens, SHA-256 hashed at rest in HttpOnly cookies"></iframe></div></div>
         <h3 class="sec-crypto-h sec-h3">Sessions</h3>
         <ul class="sec-crypto-list sec-list">
           <li>A session is an <b>opaque token</b> in an <b>HttpOnly, Secure, SameSite</b> cookie, never readable by page scripts.</li>
@@ -171,7 +171,7 @@
         </ul>
       </div>
       <div class="sec-cell">
-        <div class="vph vph--square" data-slot="security-09" style="--vph-art:url('/assets/art/art-24.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-09.html" loading="lazy" title="Icon: AES-256-GCM encryption at rest for integration credentials and chat"></iframe></div></div>
+        <div class="vph vph--square" data-slot="security-09" style="--vph-art:url('/assets/art/art-24.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-09.html" loading="lazy" title="Icon: AES-256-GCM encryption at rest for integration credentials and chat"></iframe></div></div>
         <h3 class="sec-crypto-h sec-h3">At rest</h3>
         <ul class="sec-crypto-list sec-list">
           <li><b>AES-256-GCM</b> encrypts integration credentials and stored chat content.</li>
@@ -179,7 +179,7 @@
         </ul>
       </div>
       <div class="sec-cell">
-        <div class="vph vph--square" data-slot="security-10" style="--vph-art:url('/assets/art/art-25.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/security-10.html" loading="lazy" title="Icon: Google Sign-In hardened with OAuth 2.0, PKCE, and OIDC"></iframe></div></div>
+        <div class="vph vph--square" data-slot="security-10" style="--vph-art:url('/assets/art/art-25.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/security-10.html" loading="lazy" title="Icon: Google Sign-In hardened with OAuth 2.0, PKCE, and OIDC"></iframe></div></div>
         <h3 class="sec-crypto-h sec-h3"><img class="tool-logo" src="/assets/logos/google.svg" alt="Google" loading="lazy"> Google Sign-In</h3>
         <ul class="sec-crypto-list sec-list">
           <li>OAuth 2.0 <b>Authorization Code + PKCE</b> with <b>OIDC</b> verification, hardened against code interception and token substitution.</li>

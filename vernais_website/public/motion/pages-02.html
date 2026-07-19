@@ -107,7 +107,7 @@ const SW=640,SH=640,ZOOM=0.94;
 function doFit(){fit.style.transform='scale('+Math.min(window.innerWidth/SW,window.innerHeight/SH)+')';}
 window.addEventListener('resize',doFit);doFit();
 const $=id=>document.getElementById(id);
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 function reset(){$('doc').classList.remove('sig');$('flow').classList.remove('on');$('feeds').classList.remove('on');$('lcard').classList.remove('show');$('laneEmpty').classList.remove('hide');$('laneN').textContent='0';$('laneFoot').classList.remove('show');}
 function boot(){
   requestAnimationFrame(()=>stage.classList.add('in'));

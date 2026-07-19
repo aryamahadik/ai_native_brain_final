@@ -138,6 +138,19 @@
 .home-root .home-hero-spine {display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:44px;font-family:var(--mono);font-size:12px;letter-spacing:.02em;color:rgba(255,255,255,.42)}
 .home-root .home-spine-num {font-family:var(--display);font-size:18px;color:#fff;margin-right:5px;letter-spacing:-.02em}
 .home-root .home-spine-sep {opacity:.4}
+
+/* ========== 1b · TRUSTED BY — social-proof strip under the hero (dark) ========== */
+.home-root .home-trust {background:#000;color:#fff;padding:2px 0 76px}
+.home-root .home-trust-inner {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px 46px}
+.home-root .home-page .home-trust-kicker {margin:0;font-family:var(--sans);font-weight:500;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.4)}
+.home-root .home-trust-logos {display:flex;flex-wrap:wrap;align-items:center;gap:16px 44px}
+.home-root .home-trust .home-logo-svg {opacity:.88}
+.home-root .home-trust .home-logo-svg--ms {height:26px}
+.home-root .home-trust .home-logo-svg--amzn {height:38px}
+@media(max-width:560px){
+  .home-root .home-trust {padding:0 0 60px}
+  .home-root .home-trust-inner {gap:14px 30px}
+}
 .home-root .home-problem-glow {position:absolute;inset:0;z-index:0;pointer-events:none;background:radial-gradient(ellipse 60% 50% at 78% 40%,rgba(255,110,40,.1),transparent 64%)}
 .home-root .home-problem .home-container {position:relative;z-index:1}
 .home-root .home-split {display:grid;grid-template-columns:1fr 1fr;margin-top:8px;border:1px solid rgba(255,255,255,.1);border-radius:16px;overflow:hidden;background:rgba(255,255,255,.02)}
@@ -460,8 +473,8 @@
 .home-root .home-voices {overflow:hidden}
 .home-root .home-voices .home-head {margin-bottom:40px}
 
-/* One box, 3 uneven columns, equal height, divided by vertical hairlines */
-.home-root .home-voices-box {display:grid;grid-template-columns:1.9fr 1fr 1fr;border:1px solid rgba(255,255,255,.14);border-radius:0;overflow:hidden}
+/* A single quote card (the trusted-by logos moved to a strip under the hero) */
+.home-root .home-voices-box {display:grid;grid-template-columns:1fr;max-width:860px;border:1px solid rgba(255,255,255,.14);border-radius:0;overflow:hidden}
 .home-root .home-vcard {padding:34px 32px;display:flex;flex-direction:column;min-width:0}
 .home-root .home-vcard + .home-vcard {border-left:1px solid rgba(255,255,255,.12)}
 
@@ -485,16 +498,7 @@
 .home-root .home-logo-svg--amzn {height:40px}
 
 @media(max-width:820px){
-  .home-root .home-voices-box {grid-template-columns:1fr 1fr}
-  .home-root .home-voices-box .home-vcard:nth-child(1){grid-column:1 / -1;border-bottom:1px solid rgba(255,255,255,.12)}
-  .home-root .home-voices-box .home-vcard:nth-child(2){border-left:0}
+  .home-root .home-voices-box {max-width:100%}
   .home-root .home-vcard {padding:30px 28px}
-  .home-root .home-vlogo {padding-top:18px}
-}
-@media(max-width:460px){
-  .home-root .home-voices-box {grid-template-columns:1fr}
-  .home-root .home-voices-box .home-vcard:nth-child(2){border-left:0;border-top:1px solid rgba(255,255,255,.12)}
-  .home-root .home-voices-box .home-vcard:nth-child(3){border-top:1px solid rgba(255,255,255,.12)}
-  .home-root .home-vlogo {padding-top:14px}
 }
 

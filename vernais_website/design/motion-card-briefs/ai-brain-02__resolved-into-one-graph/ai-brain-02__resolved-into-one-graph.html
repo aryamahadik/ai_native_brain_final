@@ -509,6 +509,9 @@ body{
 (function(){
 "use strict";
 
+/* node size multiplier — smaller nodes so the dense clusters don't overlap */
+const NODE_SCALE=0.66;
+
 /* ---------- fit to viewport (scale down only) ---------- */
 const fit=document.getElementById('fit');
 const ZOOM=0.8; // render the whole screen zoomed out to 80%
@@ -639,7 +642,7 @@ function buildGraph(){
   merged={ // created lazily on merge; placeholder position = centroid of hero
     gx:(hero[0].gx+hero[1].gx+hero[2].gx)/3,
     gy:(hero[0].gy+hero[1].gy+hero[2].gy)/3,
-    kind:'entity', label:'Entity #e4471', r:16
+    kind:'entity', label:'Entity #e4471', r:16*NODE_SCALE
   };
   const neigh=[];
   for(let i=0;i<6;i++){
@@ -652,7 +655,7 @@ function buildGraph(){
   merged.neighbors=neigh;
 }
 function mkNode(id,gx,gy,kind,r,cluster){
-  return {id,gx,gy,kind,r,cluster,
+  return {id,gx,gy,kind,r:r*NODE_SCALE,cluster,
     x:0,y:0, // pixel pos (set on layout)
     ph:rr(0,6.28), sp:rr(.4,1), amp:rr(.6,1.4),
     appear:0, delay:0, ring:HUES[kind]||'#8a867c'};
@@ -916,7 +919,7 @@ function press(){
   ripple.classList.remove('go'); void ripple.offsetWidth; ripple.classList.add('go');
   setTimeout(()=>cursor.classList.remove('press'),150);
 }
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 
 /* ---------- table rows ---------- */
 function fillTable(){

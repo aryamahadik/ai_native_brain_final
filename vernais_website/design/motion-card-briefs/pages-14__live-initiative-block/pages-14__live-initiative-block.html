@@ -108,7 +108,7 @@ window.addEventListener('resize',doFit);doFit();
 const $=id=>document.getElementById(id);
 const sig=$('sig'),sigTile=$('sigTile'),phDecide=$('phDecide'),connD=$('connD');
 const bars=[].slice.call(document.querySelectorAll('.ibar i'));
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 function settleBars(on){bars.forEach(function(b){b.style.width=(on?b.dataset.w:'0')+'%';});}
 function decide(on){phDecide.classList.toggle('active',on);connD.classList.toggle('done',on);if(on)requestAnimationFrame(function(){phDecide.classList.add('glow');});else phDecide.classList.remove('glow');}
 function boot(){

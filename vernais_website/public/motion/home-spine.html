@@ -537,7 +537,7 @@ const railFill=$('railFill'), progNum=$('progNum'), rail=$('rail');
 const phases=[].slice.call(rail.querySelectorAll('.ph'));
 const children=[].slice.call(document.querySelectorAll('.cf-child'));
 const ckDone=[].slice.call(document.querySelectorAll('.ck-item.done'));
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 
 function countTo(el,to,dur){
   const t0=performance.now();

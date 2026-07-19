@@ -134,7 +134,7 @@ const vfeed=$('vfeed');
 const ARW='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 const FEED=[[3,'H1 onboarding crash',1],[7,'H2 invite edge',0],[1,'H1 onboarding crash',1],[5,'H1 onboarding crash',1],[9,'H3 email verify lag',0],[2,'H1 onboarding crash',1],[6,'H2 invite edge',0]];
 function pushVote(n,hyp,lead){const row=document.createElement('div');row.className='vrow';row.innerHTML='<span class="vj">'+JICON+'</span><span class="vn">Juror '+n+'</span><span class="varw">'+ARW+'</span><span class="vh'+(lead?' lead':'')+'">'+hyp+'</span>';vfeed.insertBefore(row,vfeed.firstChild);while(vfeed.children.length>4)vfeed.removeChild(vfeed.lastChild);}
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 function setVotes(p){
   let total=0;
   HYP.forEach(h=>{const c=Math.round(h.t*p);total+=c;const box=$(h.el);box.querySelector('.hc').textContent=c;box.querySelector('.hbar i').style.width=(c/26*100)+'%';});

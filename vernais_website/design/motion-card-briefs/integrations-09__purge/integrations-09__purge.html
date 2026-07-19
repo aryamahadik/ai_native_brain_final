@@ -108,7 +108,7 @@ function tool(p,label,fill){const g=el('g',{class:'tnode'});const c=el('circle',
 tool(GH,'github'); tool(ST,'stripe');
 function ent(p,label){const g=el('g',{class:'enode'});g.appendChild(el('circle',{cx:p[0],cy:p[1],r:9}));const t=el('text',{x:p[0]+13,y:p[1]+4});t.textContent=label;g.appendChild(t);svg.appendChild(g);return g;}
 const eAcme=ent(ACME,'Acme Corp'), eVer=ent(VER,'v2.2.1');
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 function reset(){
   $('pill').className='pill';$('pill').innerHTML='<span class="pd"></span>Purging';
   $('L0').classList.remove('del');$('L1').classList.remove('del');

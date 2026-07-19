@@ -92,7 +92,7 @@ STAGES.forEach(function(s,i){
   stream.appendChild(el);
 });
 const rows=[].slice.call(stream.querySelectorAll('.rstage'));
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 function reset(){rows.forEach(function(r){r.classList.remove('done','live');});livePill.classList.remove('done');livePill.innerHTML='<span class="pd"></span>LIVE';}
 function boot(){
   requestAnimationFrame(function(){stage.classList.add('in');});

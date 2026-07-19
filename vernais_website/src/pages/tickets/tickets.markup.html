@@ -32,7 +32,7 @@
       </div>
 
       <!-- Visual: split frame: empty Jira form vs a board the investigation already wrote -->
-      <div class="vph vph--square" data-slot="tickets-01" style="--vph-art:url('/assets/art/art-26.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-01.html" loading="lazy" title="An empty Jira Create issue form with a blinking cursor on the left, versus an Vernais board on the right that already holds five typed Task cards, each threaded back to a Case file."></iframe></div></div>
+      <div class="vph vph--square" data-slot="tickets-01" style="--vph-art:url('/assets/art/art-26.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-01.html" loading="lazy" title="An empty Jira Create issue form with a blinking cursor on the left, versus an Vernais board on the right that already holds five typed Task cards, each threaded back to a Case file."></iframe></div></div>
     </div>
   </div>
 </section>
@@ -47,7 +47,7 @@
     </div>
 
     <!-- Visual: one Solution decomposing into three typed Tasks -->
-    <div class="vph-split"><div class="vph vph--square" data-slot="tickets-02" style="--vph-art:url('/assets/art/art-27.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-02.html" loading="lazy" title="Solution IN-42-S1 decomposing: it fans out and three typed Tasks (T1 tech, T2 design, T3 tech) drop in with titles, type tags, and first stages."></iframe></div></div><div class="vph-split-text"><span class="vph-kicker">Visual</span><p class="vph-label">Solution IN-42-S1 decomposing into three typed Tasks, each with its own title, type, and state machine: IN-42-T1 tech, IN-42-T2 design, IN-42-T3 non-tech.</p><p class="tickets-sub">You promote a Solution (<code class="tickets-mono">IN-n-S1</code>) in <b>Decide</b>. Vernais reads the root cause and the solution blueprint, then carves it into Tasks, each with a real title, a type, and its own state machine.</p><p class="tickets-sub">Every Task gets a human-readable ID: <code class="tickets-mono">IN-n-T1</code>, <code class="tickets-mono">IN-n-T2</code>, <code class="tickets-mono">IN-n-T3</code>. Trace any card back to its Solution, its Hypothesis, and the Case file behind it.</p></div></div>
+    <div class="vph-split"><div class="vph vph--square" data-slot="tickets-02" style="--vph-art:url('/assets/art/art-27.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-02.html" loading="lazy" title="Solution IN-42-S1 decomposing: it fans out and three typed Tasks (T1 tech, T2 design, T3 tech) drop in with titles, type tags, and first stages."></iframe></div></div><div class="vph-split-text"><span class="vph-kicker">Visual</span><p class="vph-label">Solution IN-42-S1 decomposing into three typed Tasks, each with its own title, type, and state machine: IN-42-T1 tech, IN-42-T2 design, IN-42-T3 non-tech.</p><p class="tickets-sub">You promote a Solution (<code class="tickets-mono">IN-n-S1</code>) in <b>Decide</b>. Vernais reads the root cause and the solution blueprint, then carves it into Tasks, each with a real title, a type, and its own state machine.</p><p class="tickets-sub">Every Task gets a human-readable ID: <code class="tickets-mono">IN-n-T1</code>, <code class="tickets-mono">IN-n-T2</code>, <code class="tickets-mono">IN-n-T3</code>. Trace any card back to its Solution, its Hypothesis, and the Case file behind it.</p></div></div>
 
     <!-- 3.1 Three task types, three state machines -->
     <div class="tickets-block">
@@ -59,19 +59,19 @@
           <span class="tickets-mono tickets-type-tag">tech</span>
           <h4 class="tickets-type-h">Code work</h4>
           <p class="tickets-body">Runs through a ladder wired to real git and a Sentry <img class="tool-logo" src="/assets/logos/sentry.svg" alt="Sentry" loading="lazy"> gate.</p>
-          <div class="vph vph--square" data-slot="tickets-03" style="--vph-art:url('/assets/art/art-01.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-03.html" loading="lazy" title="Code work state machine: Branch, PR, Merged, Verifying, Done."></iframe></div></div>
+          <div class="vph vph--square" data-slot="tickets-03" style="--vph-art:url('/assets/art/art-01.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-03.html" loading="lazy" title="Code work state machine: Branch, PR, Merged, Verifying, Done."></iframe></div></div>
         </div>
         <div class="tickets-cell tickets-type">
           <span class="tickets-mono tickets-type-tag">design</span>
           <h4 class="tickets-type-h">UI &amp; asset work</h4>
           <p class="tickets-body">Its own review-and-approve stages, tuned for design.</p>
-          <div class="vph vph--square" data-slot="tickets-04" style="--vph-art:url('/assets/art/art-02.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-04.html" loading="lazy" title="Design work state machine: Draft, Review, Approve, Done."></iframe></div></div>
+          <div class="vph vph--square" data-slot="tickets-04" style="--vph-art:url('/assets/art/art-02.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-04.html" loading="lazy" title="Design work state machine: Draft, Review, Approve, Done."></iframe></div></div>
         </div>
         <div class="tickets-cell tickets-type">
           <span class="tickets-mono tickets-type-tag">non-tech</span>
           <h4 class="tickets-type-h">Content, ops, comms</h4>
           <p class="tickets-body">A lighter draft-to-ship flow, with no engineering gates.</p>
-          <div class="vph vph--square" data-slot="tickets-05" style="--vph-art:url('/assets/art/art-03.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-05.html" loading="lazy" title="Content, ops, and comms flow: Draft, In progress, Ship."></iframe></div></div>
+          <div class="vph vph--square" data-slot="tickets-05" style="--vph-art:url('/assets/art/art-03.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-05.html" loading="lazy" title="Content, ops, and comms flow: Draft, In progress, Ship."></iframe></div></div>
         </div>
       </div>
     </div>
@@ -117,7 +117,7 @@
     </div>
 
     <!-- Visual: the Act view: Kanban board with gate badges, Gantt plan behind it -->
-    <div class="vph vph--wide" data-slot="tickets-08" style="--vph-art:url('/assets/art/art-06.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-08.html" loading="lazy" title="The Act view: a Kanban board with colored stage columns and live gate badges, and a Gantt plan tab showing capacity-aware bars linked by dependencies."></iframe></div></div>
+    <div class="vph vph--wide" data-slot="tickets-08" style="--vph-art:url('/assets/art/art-06.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-08.html" loading="lazy" title="The Act view: a Kanban board with colored stage columns and live gate badges, and a Gantt plan tab showing capacity-aware bars linked by dependencies."></iframe></div></div>
   </div>
 </section>
 
@@ -155,7 +155,7 @@
         <p class="tickets-body tickets-weigh-foot">Every recommendation shows its reasoning in plain language, so you can agree or overrule.</p>
       </div>
 
-      <div class="vph vph--square" data-slot="tickets-09" style="--vph-art:url('/assets/art/art-07.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-09.html" loading="lazy" title="Assignee panel for IN-42-T3: two ranked engineers with fit scores, fit bars, and a plain-language why under each. Priya Rao fit 0.88, Marcus Lee fit 0.71."></iframe></div></div>
+      <div class="vph vph--square" data-slot="tickets-09" style="--vph-art:url('/assets/art/art-07.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-09.html" loading="lazy" title="Assignee panel for IN-42-T3: two ranked engineers with fit scores, fit bars, and a plain-language why under each. Priya Rao fit 0.88, Marcus Lee fit 0.71."></iframe></div></div>
     </div>
 
     <div class="tickets-note">
@@ -189,7 +189,7 @@
           <p class="tickets-body tickets-body--onDark tickets-advance-note">Git signals do the transitions. Branch created, PR opened, build green, merged: the Task walks its ladder without a status meeting.</p>
         </div>
 
-        <div class="vph vph--square" data-slot="tickets-10" style="--vph-art:url('/assets/art/art-08.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-10.html" loading="lazy" title="GitHub dev panel for IN-42-T3: branch fix/IN-42-T3-invite-guard, 30 tracked commits, PR #218 merged to main, a passing build, and the Task advancing to Verifying."></iframe></div></div>
+        <div class="vph vph--square" data-slot="tickets-10" style="--vph-art:url('/assets/art/art-08.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-10.html" loading="lazy" title="GitHub dev panel for IN-42-T3: branch fix/IN-42-T3-invite-guard, 30 tracked commits, PR #218 merged to main, a passing build, and the Task advancing to Verifying."></iframe></div></div>
       </div>
     </div>
 
@@ -207,7 +207,7 @@
         </div>
 
         <!-- Visual: the Sentry gate section of a Task drawer -->
-        <div class="vph vph--square" data-slot="tickets-11" style="--vph-art:url('/assets/art/art-09.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-11.html" loading="lazy" title="The Sentry verifying gate for IN-42-T3: a soak window pinned to deploy v2.2.1 with 46 hours left, and a strong-confidence match on InviteValidationError across 7,267 events and 150 users."></iframe></div></div>
+        <div class="vph vph--square" data-slot="tickets-11" style="--vph-art:url('/assets/art/art-09.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-11.html" loading="lazy" title="The Sentry verifying gate for IN-42-T3: a soak window pinned to deploy v2.2.1 with 46 hours left, and a strong-confidence match on InviteValidationError across 7,267 events and 150 users."></iframe></div></div>
       </div>
     </div>
 
@@ -225,7 +225,7 @@
 
     <!-- Visual: the lineage ribbon across the top of a Task -->
     <div class="vph-split vph-split--rev">
-      <div class="vph vph--square" data-slot="tickets-13" style="--vph-art:url('/assets/art/art-11.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" src="/motion/tickets-13.html" loading="lazy" title="The lineage ribbon across the top of a Task: IN-42-T3 to Solution IN-42-S1 to Hypothesis IN-42-H1 to Investigation to the Case file (evidence terminus in blue)."></iframe></div></div>
+      <div class="vph vph--square" data-slot="tickets-13" style="--vph-art:url('/assets/art/art-11.jpg')"><div class="vph-box vph-box--motion"><iframe class="vph-frame" data-src="/motion/tickets-13.html" loading="lazy" title="The lineage ribbon across the top of a Task: IN-42-T3 to Solution IN-42-S1 to Hypothesis IN-42-H1 to Investigation to the Case file (evidence terminus in blue)."></iframe></div></div>
       <div class="vph-split-text tickets-reasons">
         <div class="tickets-cell tickets-reason">
           <h3 class="tickets-h3 tickets-reason-h">Every ticket traces back to evidence</h3>

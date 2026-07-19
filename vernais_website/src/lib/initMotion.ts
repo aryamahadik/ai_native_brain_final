@@ -6,6 +6,13 @@
  * gated on prefers-reduced-motion — reduced users get the settled final state.
  */
 export function initMotion(): void {
+  // Motion graphics ride in iframes with a deferred `data-src`. Load each one only
+  // as it nears the viewport so its intro plays FRESH when the reader reaches it,
+  // instead of the browser's eager lazy-load starting it far off-screen (which left
+  // the animation mid-loop by the time you scrolled to it). Until loaded, the card
+  // shows its static `--vph-art` fallback.
+  initDeferredFrames();
+
   const graphics = Array.from(document.querySelectorAll<HTMLElement>('.mg[data-mg]'));
   if (graphics.length === 0) return;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -78,6 +85,38 @@ export function initMotion(): void {
     { threshold: 0.25 },
   );
   graphics.forEach((el) => io.observe(el));
+}
+
+/** Assign each deferred motion iframe its `src` as it approaches the viewport. */
+function initDeferredFrames(): void {
+  const frames = Array.from(
+    document.querySelectorAll<HTMLIFrameElement>('iframe[data-src]'),
+  ).filter((f) => !f.getAttribute('src'));
+  if (frames.length === 0) return;
+
+  const load = (f: HTMLIFrameElement) => {
+    const src = f.getAttribute('data-src');
+    if (src && !f.getAttribute('src')) f.setAttribute('src', src);
+  };
+
+  if (!('IntersectionObserver' in window)) {
+    frames.forEach(load);
+    return;
+  }
+  // A tight margin: load just before the card enters view so the build animation
+  // is caught near its start, not eagerly (mid-loop) hundreds of px off-screen.
+  const io = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((e) => {
+        if (e.isIntersecting) {
+          load(e.target as HTMLIFrameElement);
+          io.unobserve(e.target);
+        }
+      });
+    },
+    { rootMargin: '200px 0px' },
+  );
+  frames.forEach((f) => io.observe(f));
 }
 
 function formatNumber(v: number, suffix?: string, prefix?: string): string {

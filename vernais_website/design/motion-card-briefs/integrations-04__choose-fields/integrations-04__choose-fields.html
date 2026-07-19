@@ -187,7 +187,7 @@ const $=id=>document.getElementById(id);
 const userRow=$('userRow'), userCbx=$('userCbx'), userChildren=$('userChildren'), avaCbx=$('avaCbx');
 const avaRow=avaCbx.closest('.frow'), selCount=$('selCount');
 
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 const PCT={id:100,message:98,created_at:100,'user.handle':96,'user.avatar_url':0};
 function syncFill(r){const bf=r.querySelector('.bar-fill'); if(bf) bf.style.width=(r.classList.contains('filled')?(PCT[r.dataset.k]||0):0)+'%';}
 function syncAll(){document.querySelectorAll('.frow[data-k]').forEach(syncFill);}

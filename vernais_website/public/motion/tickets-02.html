@@ -86,7 +86,7 @@ const sol=$('sol'),wires=$('wires');
 const tasks=[$('t0'),$('t1'),$('t2')];
 const paths=[...wires.querySelectorAll('.wire')];
 const ends=[...wires.querySelectorAll('.node.ne')];
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 function wireInit(){paths.forEach(p=>{const L=p.getTotalLength();p.style.strokeDasharray=L;p.style.strokeDashoffset=L;p.style.transition='none';});ends.forEach(n=>{n.style.opacity='0';n.style.transition='none';});}
 function wireDraw(){paths.forEach((p,i)=>{p.style.transition='stroke-dashoffset .55s ease '+(i*0.05)+'s';p.style.strokeDashoffset='0';});ends.forEach((n,i)=>{n.style.transition='opacity .3s '+(0.4+i*0.05)+'s';n.style.opacity='1';});}
 function reset(){sol.classList.remove('in');tasks.forEach(t=>t.classList.remove('in'));wireInit();}

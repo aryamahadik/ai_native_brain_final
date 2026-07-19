@@ -100,7 +100,7 @@ const DATA=[
  ['Northwind reviews','trustpilot.com','Rated 4.1 / 5 across 2,318 reviews. Fast setup and integrations praised; a few mobile app complaints.'],
  ['r/sysadmin thread','reddit.com','Users compare Northwind to competitors: quick rollout, mixed notes on mobile stability.']
 ];
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=ms=>new Promise(r=>setTimeout(r,ms*0.85));
 function pad(n){return n<10?'0'+n:''+n;}
 let clockS=1;
 function stamp(){clockS=(clockS+2+((clockS*7)%3))%60; return '18:53:'+pad(clockS);}
