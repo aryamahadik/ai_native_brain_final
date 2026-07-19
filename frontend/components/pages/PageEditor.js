@@ -1384,8 +1384,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               {moreMenu ? (
                 <div className="menu pg-more-menu" role="menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 220, zIndex: 60 }}>
                   <div className="menu__group">AI</div>
-                  <div className="menu__item" role="button" aria-disabled={locked || pageAiBusy} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
-                  <div className="menu__item" role="button" aria-disabled={locked || pageAiBusy} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
+                  <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
+                  <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); openTagPicker(); }}><span>🎯</span><span className="menu__item-t">Tag to initiative</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
