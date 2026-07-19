@@ -353,7 +353,13 @@ def _shape_page(r):
         "visibility": r.get("visibility") if r.get("visibility") in ("public", "private", "restricted") else "public",
         "audience": [str(x) for x in r.get("audience")] if isinstance(r.get("audience"), list) else [],
         "layout": r.get("layout") if r.get("layout") in ("flow", "canvas") else "flow",  # block layout mode
-        "locked": bool(r.get("locked")),        # page is read-only (edit-locked)
+        "locked": bool(r.get("locked")),        # page is read-only (edit-locked, owner freeze)
+        # SHARING/EDIT model: a PUBLIC page is VIEW-ONLY for non-owners unless the owner turns on
+        # collaborative editing (`collab`=True → "Workspace can edit · live collaboration"). Private = owner
+        # only. `can_edit` is the effective edit permission for the CURRENT user (single source of truth the
+        # frontend uses to go read-only). Legacy public pages have no `collab` field → view-only for others.
+        "collab": bool(r.get("collab")),        # public page: workspace may EDIT together (live)
+        "can_edit": _can_edit(r),               # may the ACTIVE user edit this page's blocks?
         "verified": bool(r.get("verified")),    # page marked verified/trusted
         "is_folder": bool(r.get("is_folder")),  # a container (folder), not a document
         "kind": r.get("kind") if r.get("kind") in ("page", "folder", "transcript", "initiatives") else ("folder" if r.get("is_folder") else "page"),
@@ -413,6 +419,21 @@ def _is_owner(r):
     if not oid:
         return False
     return oid == uid
+
+
+def _can_edit(r):
+    """Effective BLOCK-edit permission for the active user (the sharing model). The OWNER may always edit
+    (unless the page is locked); a NON-owner may edit ONLY a PUBLIC page whose owner enabled collaborative
+    editing (visibility='public' AND collab=True → the "Workspace can edit · live collaboration" level).
+    A public page with collab off is VIEW-ONLY for others; private → owner only; restricted → owner only
+    (attendees view a transcript, they don't co-edit it). `locked` freezes everyone, incl. the owner, until
+    the owner unlocks it via metadata (which goes through _is_owner, not this gate — so unlock still works)."""
+    if bool(r.get("locked")):
+        return False
+    if _is_owner(r):
+        return True
+    vis = r.get("visibility") if r.get("visibility") in ("public", "private", "restricted") else "public"
+    return vis == "public" and bool(r.get("collab"))
 
 
 def _descendant_ids(pid, target):
@@ -601,7 +622,15 @@ def update_page_meta(pid, patch, target=None):
     # but a collaborator must not be able to re-scope it, mark it trusted, or lock its owner out.
     # Silently drop those keys for non-owners so the regular collaborative editing path stays intact.
     if not _is_owner(existing):
-        patch = {k: v for k, v in patch.items() if k not in ("visibility", "audience", "locked", "verified")}
+        # Governance keys AND destructive/structural keys are OWNER-ONLY. `archived` is a soft-delete
+        # (list_pages hides archived rows) and `parent_id` re-homes the page — both must match delete_page's
+        # _is_owner gate, so NOT even a collaborator may archive or move a page they don't own. The content
+        # keys (title/icon/cover/order/layout) need EDIT permission — a view-only viewer can't touch them
+        # either, but a "can edit" collaborator (public+collab) may.
+        drop = {"visibility", "audience", "locked", "verified", "collab", "archived", "parent_id"}
+        if not _can_edit(existing):
+            drop |= {"title", "icon", "cover", "order", "layout"}
+        patch = {k: v for k, v in patch.items() if k not in drop}
     sets, params = [], {"id": pid, "pgup": _now()}
     if "visibility" in patch:
         v = patch.get("visibility")
@@ -613,6 +642,8 @@ def update_page_meta(pid, patch, target=None):
         sets.append("layout=:pglayout"); params["pglayout"] = lv if lv in ("flow", "canvas") else "flow"
     if "locked" in patch:
         sets.append("locked=:pglocked"); params["pglocked"] = bool(patch.get("locked"))
+    if "collab" in patch:
+        sets.append("collab=:pgcollab"); params["pgcollab"] = bool(patch.get("collab"))
     if "verified" in patch:
         sets.append("verified=:pgverif"); params["pgverif"] = bool(patch.get("verified"))
     if "title" in patch:
@@ -746,11 +777,17 @@ def save_blocks(pid, blocks, rev=None, target=None, system=False):
     # read-only, including for its owner, until that owner explicitly unlocks it via metadata.
     if not system:
         try:
-            prows = _arcade(f"SELECT visibility, owner, locked FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
+            prows = _arcade(f"SELECT visibility, owner, locked, collab FROM {_PAGES} WHERE id=:id LIMIT 1", {"id": pid}, target)
             if prows and not _can_see(prows[0]):
                 return {"ok": False, "error": "forbidden"}
             if prows and bool(prows[0].get("locked")):
                 return {"ok": False, "error": "locked"}
+            # SHARING gate: a PUBLIC page is view-only for non-owners unless the owner enabled collaborative
+            # editing (public + collab). Private/restricted → owner only. The collab WS room writes with
+            # system=True and bypasses this (the room already gated every joiner), so realtime co-editing on
+            # a "can edit" page is unaffected; this rejects a stray REST write on a view-only/private page.
+            if prows and not _can_edit(prows[0]):
+                return {"ok": False, "error": "read_only"}
         except Exception:
             pass
     with _save_lock:

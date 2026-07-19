@@ -252,6 +252,18 @@ class RoomManager:
             room._retire_task.cancel()
         self.rooms.pop(key, None)
 
+    def set_page_readonly(self, page_id, readonly):
+        """Immediately flip any LIVE room for this page to read-only (or writable) — called when the owner
+        changes the page's sharing/lock so connected editors can't keep writing a now-view-only/locked page
+        before they reload. Just a bool write (GIL-atomic); the async frame handler already rejects inbound
+        `update` frames when room.locked. Safe to call from a sync request handler (no event-loop hop)."""
+        try:
+            for room in list(self.rooms.values()):
+                if room.page_id == page_id:
+                    room.locked = bool(readonly)
+        except Exception:                                # pragma: no cover
+            pass
+
     async def broadcast(self, room, payload, exclude=None):
         for c in list(room.conns):
             if c is exclude or not c.alive:
@@ -289,15 +301,19 @@ manager = RoomManager()
 # ── the seed read (blocking DB) — runs in a threadpool with the caller's workspace context ──────────
 def load_seed(page_id):
     """Read the page's persisted blocks + lock flag under the ACTIVE workspace context (the WS handler
-    binds it before calling this in a threadpool). Returns (blocks, locked, ok)."""
+    binds it before calling this in a threadpool). Returns (blocks, locked, ok, collab_enabled), where
+    collab_enabled = the page's owner turned on collaborative editing (public + collab + not locked) —
+    the room only runs for a "can edit" page; a private / view-only / locked page is not co-editable."""
     try:
         pg = pages_store.get_page(page_id)           # _can_see enforced here (returns None if hidden/gone)
         if pg is None:
-            return ([], False, False)
-        return (pg.get("blocks") or [], bool(pg.get("locked")), True)
+            return ([], False, False, False)
+        vis = pg.get("visibility")
+        collab_enabled = (vis == "public") and bool(pg.get("collab")) and not bool(pg.get("locked"))
+        return (pg.get("blocks") or [], bool(pg.get("locked")), True, collab_enabled)
     except Exception as e:                            # pragma: no cover
         print("[pages.collab] load_seed failed:", e)
-        return ([], False, False)
+        return ([], False, False, False)
 
 
 # ── debounced materialize (Doc → block array → save_blocks) ──────────────────────────────────────────

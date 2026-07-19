@@ -2999,6 +2999,7 @@ class PageMetaUpdate(BaseModel):
     visibility: str | None = None        # 'public' | 'private'
     layout: str | None = None            # 'flow' (linear) | 'canvas' (free positioning)
     locked: bool | None = None           # read-only / edit-locked
+    collab: bool | None = None           # public page: workspace may EDIT together (live collaboration)
     verified: bool | None = None         # marked verified / trusted
 
 
@@ -8789,6 +8790,17 @@ def update_page_ep(pid: str, req: PageMetaUpdate):
         pg = pages_store.update_page_meta(pid, patch)
     except Exception as e:                                    # noqa: BLE001
         return _err(e)
+    # Keep a LIVE collab room in sync with the new sharing/lock: if the page is no longer collaboratively
+    # editable (made private/view-only or locked), immediately flip its room read-only so a still-connected
+    # editor can't keep writing a now view-only page before they reload (closes the revoke-latency window).
+    if pg:
+        _pc = globals().get("_pages_collab")
+        if globals().get("PAGES_COLLAB") and _pc is not None:
+            try:
+                _editable = (pg.get("visibility") == "public" and bool(pg.get("collab")) and not bool(pg.get("locked")))
+                _pc.manager.set_page_readonly(pid, not _editable)
+            except Exception:
+                pass
     # Metadata edits (title, icon, visibility) are meaningful collaboration receipts, unlike the
     # high-frequency block autosave stream. Log only a page that is public *after* the edit; turning
     # a page private must not announce that private change to the broader workspace.
@@ -8978,9 +8990,15 @@ if PAGES_COLLAB:
             # bind the workspace context for this connection's lifetime (propagates into run_in_threadpool)
             _pc_actx.set_active(ctx["db_name"], ctx["kg_db_name"], ctx["workspace_id"], ctx["user"])
             # per-page visibility gate + seed (reuses get_page → _can_see); None/absent → 4404
-            blocks, locked, ok = await run_in_threadpool(_pages_collab.load_seed, page_id)
+            blocks, locked, ok, collab_enabled = await run_in_threadpool(_pages_collab.load_seed, page_id)
             if not ok:
                 await ws.close(code=4404)
+                return
+            # the room only runs for a "can edit" page (public + collaborative-editing on); a private /
+            # view-only / locked page is not co-editable → refuse the socket (the client won't open it
+            # either, since collabOn is false there — this is defense in depth).
+            if not collab_enabled:
+                await ws.close(code=4403)
                 return
             room = await _pc_mgr.ensure(ctx["workspace_id"], page_id, ctx["db_name"], blocks, locked=locked)
             conn = _pages_collab.Conn(ws, ctx["user"], read_only=bool(room.locked))

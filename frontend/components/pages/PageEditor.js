@@ -29,18 +29,13 @@ import { stripMarks } from './inlineText';
 import { Button, IconButton, Chip, Icon } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 
-// LIVE MULTIPLAYER — two gates. (1) COLLAB_AVAILABLE = a BUILD flag: is collaboration compiled into this
-// deployment? Default OFF → byte-identical to today (the dynamic import below is never reached, no
-// WebSocket opens, no yjs is loaded, the ⋯ toggle is hidden, and the REST autosave path is unchanged).
-// Turn on the BUILD with NEXT_PUBLIC_PAGES_COLLAB=1 (the backend PAGES_COLLAB=1 must ALSO be set to go
-// live). (2) collabPref = a per-user RUNTIME switch (the ⋯-menu "Live collaboration" toggle, localStorage)
-// that only exists when COLLAB_AVAILABLE. Effective `collabOn = COLLAB_AVAILABLE && collabPref`.
+// LIVE MULTIPLAYER build flag. COLLAB_AVAILABLE = is collaboration compiled into this deployment? Default
+// OFF → byte-identical to today (the dynamic import below is never reached, no WebSocket opens, no yjs is
+// loaded, the "can edit" share level still works as a plain permission via REST). Turn the BUILD on with
+// NEXT_PUBLIC_PAGES_COLLAB=1 (the backend PAGES_COLLAB=1 must ALSO be set to go live). Whether a GIVEN page
+// is actually co-edited is the per-page owner setting (the ⋯ "Workspace can edit · live collaboration"
+// share level → the page's `collab` flag), NOT a per-user toggle.
 const COLLAB_AVAILABLE = process.env.NEXT_PUBLIC_PAGES_COLLAB === '1';
-const COLLAB_PREF_KEY = 'atmos_pages_collab';
-function readCollabPref() {                       // default ON when the build supports it (they opted in)
-  if (typeof window === 'undefined') return true;
-  try { const v = localStorage.getItem(COLLAB_PREF_KEY); return v === null ? true : v === '1'; } catch { return true; }
-}
 
 // Give page-level AI the actual document, not only paragraph blocks. A summary or
 // action-item extraction must see simple tables, inline databases, equations and
@@ -458,8 +453,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [tb, setTb] = useState(null);   // selection toolbar
   const [dragId, setDragId] = useState(null);
   const [visibility, setVisibility] = useState('public');
-  const [canManage, setCanManage] = useState(true);   // only the page's creator may change visibility
-  const [locked, setLocked] = useState(false);
+  const [canManage, setCanManage] = useState(true);   // only the page's creator may change sharing / lock
+  const [lockField, setLockField] = useState(false);  // the owner's "Lock page" freeze (read-only for all)
+  const [collab, setCollab] = useState(false);        // public page: the workspace may EDIT together (live)
   const [verified, setVerified] = useState(false);
   const [aiBusy, setAiBusy] = useState(null);     // block id currently being AI-processed
   const [showComments, setShowComments] = useState(false);
@@ -484,16 +480,22 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const applyRemoteRef = useRef(null);   // latest caret-preserving remote-apply closure (the mount effect calls this)
   const selfConnRef = useRef(null);      // this connection's server-assigned id (to exclude self from presence)
   const [presence, setPresence] = useState([]);   // [{conn,user,block,color}] of everyone in the page room
-  // the ⋯-menu on/off switch (per-user, persisted). Only meaningful when the build supports collab.
-  const [collabPref, setCollabPref] = useState(readCollabPref);
-  const collabOn = COLLAB_AVAILABLE && collabPref;   // the effective gate used everywhere below
-  const toggleCollab = useCallback(() => {
-    setCollabPref((v) => {
-      const nv = !v;
-      try { localStorage.setItem(COLLAB_PREF_KEY, nv ? '1' : '0'); } catch { /* ignore */ }
-      return nv;
-    });
-  }, []);
+  // ── SHARING model (page-level, owner-controlled) — the single source of the confusion the ⋯ menu now
+  // resolves. A page is one of three levels: Private (only you) · Workspace can view (read-only for
+  // others) · Workspace can edit (live collaboration). `collab` is the "can edit" flag for a public page.
+  //   • collabOn      → bind the live room (only for a "can edit" page, and only when the build supports it).
+  //   • canEditShare  → may the CURRENT user edit? owner always (unless locked); others only when can-edit.
+  //   • locked        → the effective editing-disabled flag used EVERYWHERE below = the owner's Lock freeze
+  //                     OR "you don't have edit permission" (view-only). One derived value → every existing
+  //                     `locked` guard/prop respects sharing automatically.
+  const collabOn = COLLAB_AVAILABLE && visibility === 'public' && collab;
+  const canEditShare = canManage || (visibility === 'public' && collab);
+  const locked = lockField || !canEditShare;
+  // the current share level (drives the ⋯ Share control); 'restricted' pages (meeting transcripts) are shown
+  // as a read-only note rather than the 3-way picker.
+  const shareLevel = visibility === 'private' ? 'private'
+    : visibility === 'restricted' ? 'restricted'
+    : (collab ? 'edit' : 'view');
 
   useEffect(() => {
     let live = true; setPage(null); setErr(null); setSlash(null); setTb(null);
@@ -502,7 +504,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       setPage(p); setBlocks(p.blocks && p.blocks.length ? p.blocks : [{ id: uid(), type: 'paragraph', text: '' }]);
       setTitle(p.title || ''); setIcon(p.icon || ''); setCover(p.cover || ''); setVisibility(p.visibility || 'public');
       setCanManage(p.can_manage !== false);
-      setLocked(!!p.locked); setVerified(!!p.verified);
+      setLockField(!!p.locked); setCollab(!!p.collab); setVerified(!!p.verified);
       revRef.current = p.rev || 0; setSaved('saved');
     }).catch((e) => { if (live) setErr(e.message || 'Could not load the page'); });
     setShowComments(false); setShowHistory(false);
@@ -948,15 +950,20 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     finally { setTagBusy(false); }
   }, [pid, tagSel, tagBusy, flush]);
 
-  const toggleVisibility = useCallback(() => {
-    if (!canManage) return;   // only the creator may change a page's visibility
-    const next = visibility === 'private' ? 'public' : 'private';
-    setVisibility(next); saveMeta({ visibility: next });
-  }, [visibility, saveMeta, canManage]);
+  // Set the page's SHARE level (one control, three levels). Private = only you · view = workspace can view
+  // (read-only for others) · edit = workspace can edit together (live collaboration). Maps to the stored
+  // visibility ('private'|'public') + the collab flag; owner-only + persisted in one meta write.
+  const setShareLevel = useCallback((level) => {
+    if (!canManage) return;
+    const vis = level === 'private' ? 'private' : 'public';
+    const col = level === 'edit';
+    setVisibility(vis); setCollab(col); saveMeta({ visibility: vis, collab: col });
+    toast(level === 'private' ? 'Now private — only you' : level === 'edit' ? 'Live collaboration on — the workspace can edit together' : 'Shared — the workspace can view', { type: 'info' });
+  }, [saveMeta, canManage]);
 
   const toggleLocked = useCallback(() => {
     if (!canManage) return;
-    setLocked((v) => { const n = !v; saveMeta({ locked: n }); toast(n ? 'Page locked — editing disabled' : 'Page unlocked', { type: 'info' }); return n; });
+    setLockField((v) => { const n = !v; saveMeta({ locked: n }); toast(n ? 'Page locked — editing disabled' : 'Page unlocked', { type: 'info' }); return n; });
   }, [saveMeta, canManage]);
   const toggleVerified = useCallback(() => {
     if (!canManage) return;
@@ -1104,7 +1111,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     <div className="view__pad view__pad--wide" style={{ paddingTop: 18, paddingLeft: 52 }}>
       <div className="row gap2" style={{ marginBottom: 8 }}>
         {verified ? <Chip mono title="This page is marked verified">✔ Verified</Chip> : null}
-        {locked ? <Chip mono title="This page is locked (read-only)">🔒 Locked</Chip> : null}
+        {lockField ? <Chip mono title="This page is locked (read-only) — unlock it from the ⋯ menu">🔒 Locked</Chip> : null}
+        {!lockField && !canEditShare ? <Chip mono title="You can view this page. The owner hasn’t shared it for editing.">👁 View only</Chip> : null}
+        {collabOn && canEditShare ? <Chip mono title="Live collaboration is on — edits sync in real time">👥 Live</Chip> : null}
         {wordCount > 0 ? <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}
         <span className="grow" />
         <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}</span>
@@ -1156,17 +1165,29 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); openTagPicker(); }}><span>🎯</span><span className="menu__item-t">Tag to initiative</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
-                  {COLLAB_AVAILABLE ? (
-                    <div className="menu__item" role="button" title="Edit this page together in real time" onClick={() => { toggleCollab(); }}><span>👥</span><span className="menu__item-t">Live collaboration</span>{collabPref ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                  ) : null}
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleLocked(); }}><span>{locked ? '🔒' : '🔓'}</span><span className="menu__item-t">{locked ? 'Locked (read-only)' : 'Lock page'}</span>{locked ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
-                    title={!canManage ? 'Only the page’s creator can change its visibility.' : undefined}
-                    onClick={() => { if (!canManage) return; setMoreMenu(false); toggleVisibility(); }}>
-                    <span>{visibility === 'private' ? '🔒' : '🌐'}</span><span className="menu__item-t">{visibility === 'private' ? 'Private — only you' : 'Public — whole workspace'}</span>
-                  </div>
+                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleLocked(); }}><span>{lockField ? '🔒' : '🔓'}</span><span className="menu__item-t">{lockField ? 'Locked (read-only)' : 'Lock page'}</span>{lockField ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                  {/* SHARE — one control, three levels (replaces the old Public + Live-collaboration toggles). */}
+                  <div className="menu__sep" />
+                  <div className="menu__group">Share</div>
+                  {shareLevel === 'restricted' ? (
+                    <div className="menu__item" aria-disabled style={{ opacity: 0.6, pointerEvents: 'none' }}><span>👥</span><span className="menu__item-t">Shared with attendees</span></div>
+                  ) : (
+                    [
+                      { key: 'private', icon: '🔒', label: 'Private — only you' },
+                      { key: 'view', icon: '🌐', label: 'Workspace can view' },
+                      { key: 'edit', icon: '👥', label: COLLAB_AVAILABLE ? 'Workspace can edit · live collaboration' : 'Workspace can edit' },
+                    ].map((o) => (
+                      <div key={o.key} className="menu__item" role="button" aria-disabled={!canManage}
+                        style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+                        title={!canManage ? 'Only the page’s creator can change sharing.' : undefined}
+                        onClick={() => { if (!canManage) return; setMoreMenu(false); setShareLevel(o.key); }}>
+                        <span>{o.icon}</span><span className="menu__item-t">{o.label}</span>
+                        {shareLevel === o.key ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}
+                      </div>
+                    ))
+                  )}
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" aria-disabled={importing || locked} style={(importing || locked) ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
                     onClick={() => { if (importing || locked) return; setMoreMenu(false); importRef.current && importRef.current.click(); }}>
