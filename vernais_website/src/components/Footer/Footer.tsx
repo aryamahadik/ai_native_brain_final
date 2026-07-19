@@ -63,16 +63,21 @@ export function Footer() {
         </nav>
       </div>
 
-      <div className="ft-container ft-mid">
-        <p className="ft-mid-text">
-          Forty tools <span className="dim">→ one graph.</span>
-        </p>
+      {/* Oversized brand wordmark: a quiet watermark between the footer links and
+          the legal line. Decorative only, so it's hidden from assistive tech. */}
+      <div className="ft-container ft-brandmark" aria-hidden="true">
+        <img
+          className="ft-brandmark-img"
+          src="/assets/brand/vernais-logo.png"
+          alt=""
+          width={1194}
+          height={329}
+        />
       </div>
 
       <div className="ft-container ft-sub">
         <div className="ft-sub-row">
           <span className="ft-copy">© 2026 Vernais</span>
-          <span className="ft-motto">Grounded in your data, nothing invented</span>
         </div>
         <div className="ft-sub-row ft-sub-right">
           <Link className="ft-legal-link" to="/terms">

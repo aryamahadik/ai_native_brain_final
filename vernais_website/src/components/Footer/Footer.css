@@ -124,28 +124,29 @@
 .site-footer .ft-link:hover {
   color: #fff;
 }
-.site-footer .ft-mid {
+/* Oversized brand wordmark: a quiet watermark moment between the footer links
+   and the legal line. Purely decorative, never interactive. */
+.site-footer .ft-brandmark {
   display: flex;
-  align-items: center;
-  gap: 24px;
-  min-height: 120px;
+  justify-content: center;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 28px 24px;
-  flex-wrap: wrap;
+  padding: 52px 24px 44px;
+  pointer-events: none;
+  user-select: none;
 }
-.site-footer .ft-mid-text {
-  margin: 0;
-  width: min(198px, 100%);
-  flex: none;
-  font-family: var(--display);
-  font-weight: 400;
-  font-size: 22px;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  color: #fff;
+.site-footer .ft-brandmark-img {
+  display: block;
+  width: min(860px, 74%);
+  height: auto;
+  opacity: 0.08;
 }
-.site-footer .ft-mid-text .dim {
-  color: rgba(255, 255, 250, 0.55);
+@media (max-width: 720px) {
+  .site-footer .ft-brandmark {
+    padding: 34px 24px 30px;
+  }
+  .site-footer .ft-brandmark-img {
+    width: 86%;
+  }
 }
 .site-footer .ft-chips {
   display: flex;
@@ -182,11 +183,6 @@
 .site-footer .ft-copy {
   font-size: 13px;
   color: rgba(255, 255, 255, 0.7);
-}
-.site-footer .ft-motto {
-  font-size: 13px;
-  font-style: italic;
-  color: rgba(255, 255, 250, 0.5);
 }
 .site-footer .ft-legal-link {
   font-weight: 500;
