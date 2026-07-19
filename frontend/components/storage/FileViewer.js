@@ -84,6 +84,7 @@ export default function FileViewer({ item, onClose, onOpenInStorage }) {
           <div className="strong" style={{ fontSize: 'var(--t-md)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.name}>{item.name}</div>
           <div className="row gap2">
             {onOpenInStorage ? <Button size="sm" variant="ghost" onClick={() => onOpenInStorage(item)} title="Open in Storage">Open in Storage</Button> : null}
+            <Button size="sm" variant="ghost" onClick={() => window.open(inlineUrl, '_blank', 'noopener')} title="Open in new tab"><Icon name="link" size={14} /> Open in new tab</Button>
             <a className="btn btn--sm" href={dlUrl} download={item.name}><Icon name="upload" size={14} /> Download</a>
             <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
           </div>

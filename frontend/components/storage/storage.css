@@ -88,6 +88,29 @@
   font-size:var(--t-sm); text-align:center;
 }
 
+/* ── FOLDER ROW (list layout) — one box + hairline dividers, matching .stg-tbl ──── */
+.stg-frows{
+  border:1px solid var(--hairline); border-radius:var(--r); overflow:hidden;
+  background:var(--bg);
+}
+.stg-frow{
+  display:flex; align-items:center; gap:10px;
+  min-height:46px; padding:0 14px;
+  border-bottom:1px solid var(--hairline); cursor:pointer;
+  font-size:var(--t-sm); color:var(--text-2);
+  transition:background var(--d1);
+}
+.stg-frow:last-child{ border-bottom:0; }
+.stg-frow:hover{ background:var(--hover-2); }
+.stg-frow:focus-visible{ outline:2px solid var(--stg-folder); outline-offset:-2px; }
+.stg-frow--active{ background:var(--accent-weak); }
+.stg-frow__name{
+  flex:1 1 auto; min-width:0;
+  color:var(--text-strong); font-weight:500;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.stg-frow__sub{ flex:none; font-size:var(--t-2xs); color:var(--text-3); }
+
 /* ── LEFT RAIL (subnav-style) ────────────────────────────────────────────── */
 .stg-rail{
   display:flex; flex-direction:column;
@@ -194,6 +217,9 @@
 
 /* body */
 .stg-body{ padding:20px 28px 64px; max-width:none; flex:1 1 auto; }
+/* when the ONLY child is the empty state, center it in the full body height (it is horizontally
+   centered on its own but was top-aligned) */
+.stg-body:has(> .empty){ display:flex; align-items:center; justify-content:center; }
 .stg-section{ margin-bottom:26px; }
 .stg-section:last-child{ margin-bottom:0; }
 .stg-section__h{
@@ -388,12 +414,14 @@
 .stg-drop__card .strong{ color:var(--text-strong); }
 
 /* ── QUICK-LOOK FILE VIEWER (modal) ──────────────────────────────────────── */
-.stg-fv-scrim{ display:flex; align-items:center; justify-content:center; padding:32px; }
+.stg-fv-scrim{ display:flex; align-items:center; justify-content:center; padding:0; }
 .stg-fv{
-  width:min(1040px, calc(100vw - 64px));
-  max-height:calc(100vh - 64px);
+  width:100vw;
+  height:100vh;
+  max-width:none;
+  max-height:none;
   display:flex; flex-direction:column;
-  border-radius:0;               /* sharp overlay */
+  border-radius:0;               /* sharp, edge-to-edge overlay */
   overflow:hidden;
 }
 .stg-fv__head{
@@ -408,8 +436,8 @@
 }
 
 .stg-fv__stage{ flex:1 1 auto; display:flex; align-items:center; justify-content:center; padding:20px; min-height:0; }
-.stg-fv__img{ max-width:100%; max-height:calc(100vh - 180px); object-fit:contain; }
-.stg-fv__frame{ flex:1 1 auto; width:100%; height:calc(100vh - 160px); border:0; background:var(--bg); }
+.stg-fv__img{ max-width:100%; max-height:100%; object-fit:contain; }
+.stg-fv__frame{ flex:1 1 auto; width:100%; height:100%; border:0; background:var(--bg); }
 .stg-fv__audio{ display:flex; align-items:center; justify-content:center; padding:56px 24px; }
 .stg-fv__audio audio{ width:min(520px,100%); }
 
@@ -458,8 +486,11 @@
   .stg-tbl__row > div:nth-child(4){ display:none; }
 }
 
-/* uploader identity on file cards/rows — who uploaded the file + where (source chip already shows where) */
+/* uploader identity on file cards/rows — who uploaded the file + where (source label shows where) */
 .stg-ptile__meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+/* source label — plain text in the meta line (moved off the floating top chip that collided with
+   the hover View/Download buttons). No background/border on purpose. */
+.stg-ptile__src { flex: none; font-size: var(--t-2xs); color: var(--text-3); white-space: nowrap; }
 /* --surface is not defined anywhere in the design system (it silently fell through to the
    --canvas legacy alias). --bg is the real token for this surface, and it retints in dark. */
 .stg-by { display: inline-flex; flex: none; border-radius: 50%; overflow: hidden;

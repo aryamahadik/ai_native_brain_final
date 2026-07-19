@@ -3,11 +3,11 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   listStorage, listFolders, getStorageUsage, getStorageItem,
-  createFolder, renameFolder, deleteFolder, updateItem, deleteItem, uploadFile, storageDownloadUrl,
+  createFolder, renameFolder, deleteFolder, updateItem, deleteItem, uploadFile, storageDownloadUrl, downloadStorageItem,
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
-import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner } from '@/components/atmos-ui';
+import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner, useMenu } from '@/components/atmos-ui';
 import UserAvatar from '@/components/UserAvatar';
 import FileViewer from './FileViewer';
 import './storage.css';
@@ -148,6 +148,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   // `elevated` — every default viewer/engineer was 403'd while the UI cheerfully rendered the
   // buttons. `can` was already threaded in from page.js and never called; call it.
   const canManageFolders = can('storage.view_all');
+  const openMenu = useMenu();
 
   const folderById = useMemo(() => Object.fromEntries(folders.map((f) => [f.id, f])), [folders]);
   const childFolders = useCallback((pid) => folders.filter((f) => (f.parent_id || '') === (pid || '')), [folders]);
@@ -362,6 +363,46 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     toast('Folder deleted');
   };
 
+  // ── RIGHT-CLICK CONTEXT MENUS (the ONLY way to reach the inspector / row actions now) ──
+  // A cursor-positioned virtual anchor: useMenu positions off getBoundingClientRect, so a
+  // zero-size rect at the click point drops the menu right where the user right-clicked.
+  const cursorAnchor = (e) => ({
+    getBoundingClientRect: () => ({
+      left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY,
+      width: 0, height: 0, x: e.clientX, y: e.clientY,
+    }),
+  });
+  const onMoveToRoot = async (it) => {
+    const r = await updateItem(it.id, { folder_id: '' });
+    if (!r.ok) { toast('Could not move that file'); return; }
+    await Promise.all([loadRows(1, false), loadFolders()]);   // it leaves this folder → refetch the location + folder counts
+    toast('Moved to root');
+  };
+  const fileMenu = (it) => [
+    { label: 'Open', icon: 'eye', onClick: () => openViewer(it) },
+    { label: 'Information', icon: 'panelRight', onClick: () => openItem(it) },
+    { sep: true },
+    { label: 'Copy link', icon: 'copy', onClick: () => navigator.clipboard.writeText(storageDownloadUrl(it.id)) },
+    { label: 'Move to root', icon: 'move', onClick: () => onMoveToRoot(it) },
+    { label: 'Rename', icon: 'edit', onClick: () => openItem(it) },
+    { label: 'Download', icon: 'arrowDn', onClick: () => downloadStorageItem(it.id, it.name) },
+    { sep: true },
+    { label: 'Delete', icon: 'trash', danger: true, onClick: () => onDelete(it) },
+  ];
+  const folderMenu = (f) => [
+    { label: 'Open', icon: 'eye', onClick: () => onOpenFolder(f.id) },
+    { label: 'Information', icon: 'panelRight', onClick: () => onSelectFolder(f) },
+    ...(canManageFolders ? [
+      { sep: true },
+      { label: 'Rename', icon: 'edit', onClick: () => setRenaming({ id: f.id, surface: 'tile' }) },
+      { label: 'Delete folder', icon: 'trash', danger: true, onClick: () => onDeleteFolder(f) },
+    ] : []),
+  ];
+  const onCtx = (e, node, isFolder) => {
+    e.preventDefault(); e.stopPropagation();
+    openMenu(cursorAnchor(e), isFolder ? folderMenu(node) : fileMenu(node));
+  };
+
   // upload real files (multipart) — bytes stored (capped) so they can be viewed + downloaded
   const doUpload = async (fileList) => {
     const files = Array.from(fileList || []);
@@ -466,21 +507,32 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
         </header>
 
         <div className="view__pad stg-body">
-          {/* FOLDERS — atmos .ptile tile grid */}
+          {/* FOLDERS — tile grid (grid mode) OR compact rows (list mode), so the layout toggle
+              visibly reorganizes Home even when there are no loose files. */}
           {subFolders.length > 0 && (
             <section className="stg-section">
               <h3 className="stg-section__h">Folders <span className="mono faint">{subFolders.length}</span></h3>
-              <div className="stg-fgrid">
-                {subFolders.map((f) => (
-                  <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)} onDelete={() => onDeleteFolder(f)}
-                              active={!!selected && selected.__folder && selected.id === f.id}
-                              onSelect={() => onSelectFolder(f)}
-                              renaming={renaming?.surface === 'tile' && renaming.id === f.id}
-                              onStartRename={() => setRenaming({ id: f.id, surface: 'tile' })}
-                              onRename={(name) => commitRename(f.id, name)}
-                              onCancelRename={cancelRename} canManage={canManageFolders} />
-                ))}
-              </div>
+              {layout === 'list' ? (
+                <div className="stg-frows">
+                  {subFolders.map((f) => (
+                    <FolderRow key={f.id} f={f} onOpen={() => onOpenFolder(f.id)}
+                               active={!!selected && selected.__folder && selected.id === f.id}
+                               onCtx={(e) => onCtx(e, f, true)} />
+                  ))}
+                </div>
+              ) : (
+                <div className="stg-fgrid">
+                  {subFolders.map((f) => (
+                    <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)} onDelete={() => onDeleteFolder(f)}
+                                active={!!selected && selected.__folder && selected.id === f.id}
+                                onSelect={() => onSelectFolder(f)} onCtx={(e) => onCtx(e, f, true)}
+                                renaming={renaming?.surface === 'tile' && renaming.id === f.id}
+                                onStartRename={() => setRenaming({ id: f.id, surface: 'tile' })}
+                                onRename={(name) => commitRename(f.id, name)}
+                                onCancelRename={cancelRename} canManage={canManageFolders} />
+                  ))}
+                </div>
+              )}
             </section>
           )}
 
@@ -492,7 +544,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
               <div className="ptile-grid">
                 {latest.map((it) => (
                   <FileCard key={`latest-${it.id}`} it={it} active={selected && selected.id === it.id}
-                            onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} />
+                            onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)}
+                            onCtx={(e) => onCtx(e, it, false)} />
                 ))}
               </div>
             </section>
@@ -511,7 +564,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                 <div className="ptile-grid">
                   {rows.map((it) => (
                     <FileCard key={it.id} it={it} active={selected && selected.id === it.id}
-                              onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} />
+                              onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)}
+                              onCtx={(e) => onCtx(e, it, false)} />
                   ))}
                 </div>
               ) : (
@@ -523,7 +577,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                   </div>
                   {rows.map((it) => (
                     <FileRow key={it.id} it={it} active={selected && selected.id === it.id}
-                             onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} onDelete={() => onDelete(it)} />
+                             onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} onDelete={() => onDelete(it)}
+                             onCtx={(e) => onCtx(e, it, false)} />
                   ))}
                 </div>
               )}
@@ -713,13 +768,13 @@ function FolderGlyph({ size = 64, className = '' }) {
 // ── folder tile — SQUARE, tinted ground, big centred solid glyph ──────────────
 // Note the count is FLAT (list_items matches folder_id exactly, no recursion), so a parent
 // holding a full subfolder honestly reads "Empty" rather than faking a rollup.
-function FolderTile({ f, active, onOpen, onSelect, onDelete, renaming, onStartRename, onRename, onCancelRename, canManage }) {
+function FolderTile({ f, active, onOpen, onSelect, onDelete, onCtx, renaming, onStartRename, onRename, onCancelRename, canManage }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    // single-click = select (e.detail 1) · double-click = open · Enter = open, keyboard click
-    // arrives as e.detail 0 so it must not be treated as a select.
-    <div className={`stg-ftile${active ? ' stg-ftile--active' : ''}`} onDoubleClick={renaming ? undefined : onOpen}
-         onClick={(e) => { if (renaming) return; if (e.detail === 0) onOpen(); else onSelect && onSelect(); }}
+    // single-click OPENS/navigates the folder (the desktop convention here). Right-click opens the
+    // context menu (Information / Rename / Delete); the Information pane no longer opens on a plain click.
+    <div className={`stg-ftile${active ? ' stg-ftile--active' : ''}`}
+         onClick={renaming ? undefined : onOpen} onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name} aria-selected={!!active}
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
       {canManage && (
@@ -741,17 +796,32 @@ function FolderTile({ f, active, onOpen, onSelect, onDelete, renaming, onStartRe
   );
 }
 
+// ── folder ROW (list layout) — compact one-line folder so the grid↔list toggle visibly
+// reorganizes Home even when there are no loose files. Single-click navigates; right-click = menu.
+function FolderRow({ f, active, onOpen, onCtx }) {
+  const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
+  return (
+    <div className={`stg-frow${active ? ' stg-frow--active' : ''}`} onClick={onOpen} onContextMenu={onCtx}
+         role="button" tabIndex={0} aria-label={f.name}
+         onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
+      <FolderGlyph size={22} />
+      <span className="stg-frow__name" title={f.name}>{f.name}</span>
+      <span className="stg-frow__sub mono">{sub}</span>
+    </div>
+  );
+}
+
 // ── grid card ──
-function FileCard({ it, active, onOpen, onView, onStar }) {
+function FileCard({ it, active, onOpen, onView, onStar, onCtx }) {
   const sm = srcMeta(it.source);
   return (
-    <div className={`ptile stg-ptile${active ? ' stg-ptile--active' : ''}`} onClick={onOpen} onDoubleClick={onView} tabIndex={0}
+    // No single-click panel: double-click (or Enter) previews; right-click opens the context menu.
+    <div className={`ptile stg-ptile${active ? ' stg-ptile--active' : ''}`} onDoubleClick={onView} onContextMenu={onCtx} tabIndex={0}
          onKeyDown={(e) => { if (e.key === 'Enter') onView(); }}>
+      {/* The source badge moved to the meta line as plain text — a floating chip here collided with the
+          absolute hover View/Download buttons that occupy this same top-right corner. */}
       <div className="stg-ptile__top">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={46} />
-        <span className="chip" style={{ '--chip-fg': sm.color, borderColor: `color-mix(in oklab, ${sm.color}, transparent 55%)` }}>
-          {it.source === 'recording' && <i className="dot dot--danger" style={{ marginRight: 4 }} />}{sm.badge}
-        </span>
         <button className="stg-ptile__star" onClick={onStar} title={it.starred ? 'Unstar' : 'Star'}>
           <Icon name="star" size={15} style={it.starred ? { color: 'var(--accent)' } : undefined} />
         </button>
@@ -768,6 +838,7 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
                         size={16} showStatus={false} avatarStyle={{ borderRadius: '50%' }} />
           </span>
         ) : null}
+        <span className="stg-ptile__src">{sm.label}</span>
         <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{fmtBytes(it.size_bytes)} · {fmtWhen(it.created_at)}</span>
       </div>
     </div>
@@ -775,10 +846,10 @@ function FileCard({ it, active, onOpen, onView, onStar }) {
 }
 
 // ── list row ──
-function FileRow({ it, active, onOpen, onView, onStar, onDelete }) {
+function FileRow({ it, active, onOpen, onView, onStar, onDelete, onCtx }) {
   const sm = srcMeta(it.source);
   return (
-    <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}`} onClick={onOpen} onDoubleClick={onView}>
+    <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}`} onDoubleClick={onView} onContextMenu={onCtx}>
       <div className="stg-tbl__name">
         <FileGlyph kind={it.file_kind} ext={it.ext} size={26} />
         {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
