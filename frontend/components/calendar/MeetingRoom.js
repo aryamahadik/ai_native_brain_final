@@ -13,10 +13,13 @@
 */
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import './calendar.css';
+import './meeting.css';                 // loaded AFTER calendar.css — owns the redesigned window chrome
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { IconButton, Icon } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
+import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
 import { setRecording as apiSetRecording, finalizeMeeting } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
@@ -50,6 +53,18 @@ function playJoinChime() {
   } catch { /* autoplay blocked — best effort */ }
 }
 
+// A participant's DISPLAY label. LiveKit `identity` is an opaque routing token (e.g.
+// "agent-AJ_F66pMVhuVtVv", a uuid, a long random string) — it must NEVER be shown as a person's name.
+// Use the human `name` when the server set one; otherwise fall back to a clean "Guest".
+const RAW_IDENTITY = /^(agent[-_]|user[-_]?\d|[0-9a-f-]{16,}$)|^[A-Za-z0-9_-]{14,}$/;
+function displayName(p) {
+  const nm = (p && p.name ? String(p.name) : '').trim();
+  if (nm) return nm;
+  const id = (p && p.identity ? String(p.identity) : '').trim();
+  if (!id || RAW_IDENTITY.test(id)) return 'Guest';
+  return id;
+}
+
 function Tile({ participant, track, isLocal, speaking, handUp, selfName, selfAvatar }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -60,7 +75,7 @@ function Tile({ participant, track, isLocal, speaking, handUp, selfName, selfAva
     }
     return undefined;
   }, [track]);
-  const name = isLocal ? (selfName || 'You') : (participant?.name || participant?.identity || 'Guest');
+  const name = isLocal ? (selfName || 'You') : displayName(participant);
   const micOn = participant ? participant.isMicrophoneEnabled : false;
   return (
     <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}`}>
@@ -121,13 +136,14 @@ function MeetingControl({ label, title, active = false, off = false, recording =
   );
 }
 
-export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClose }) {
+export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClose, prefs }) {
   const roomRef = useRef(null);
   const [status, setStatus] = useState('connecting');     // connecting | connected | error | ended
   const [error, setError] = useState('');
   const [tiles, setTiles] = useState([]);
-  const [micOn, setMicOn] = useState(true);
-  const [camOn, setCamOn] = useState(true);
+  // seed from the green room's choices (MeetingPreJoin) so we connect exactly as the user set up
+  const [micOn, setMicOn] = useState(prefs ? prefs.micOn !== false : true);
+  const [camOn, setCamOn] = useState(prefs ? prefs.camOn !== false : true);
   const [sharing, setSharing] = useState(false);
   const [screenRecording, setScreenRecording] = useState(false);
   const [speakers, setSpeakers] = useState(() => new Set());
@@ -196,8 +212,8 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       });
       list.push({ id: p.identity + (isLocal ? ':l' : ''), participant: p, track: screen || vid, isLocal });
     };
-    add(room.localParticipant, true);
     room.remoteParticipants.forEach((p) => add(p, false));
+    add(room.localParticipant, true);   // self LAST so the PiP (:first-child) shows a remote participant
     setTiles(list);
     setMicOn(room.localParticipant.isMicrophoneEnabled);
     setCamOn(room.localParticipant.isCameraEnabled);
@@ -212,14 +228,22 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     setStatus('connecting'); setError('');
 
     const onUpdate = () => { if (alive) rebuild(room); };
+    // one <audio> element PER remote audio track — attaching several tracks to a single element makes
+    // livekit's attachToElement evict the previous one (only the last participant would be audible)
     const onAudio = (track) => {
-      if (track.kind === 'audio' && audioRef.current) { try { track.attach(audioRef.current); } catch { /* ignore */ } }
+      if (track.kind !== 'audio') return;
+      try {
+        const el = track.attach();          // livekit creates a dedicated element
+        el.autoplay = true;
+        el.style.display = 'none';
+        (audioRef.current?.parentNode || document.body).appendChild(el);
+      } catch { /* ignore */ }
     };
     const onData = (payload, participant, _kind, topic) => {
       if (!alive) return;
       let msg;
       try { msg = JSON.parse(dec.current.decode(payload)); } catch { return; }
-      const who = participant?.name || participant?.identity || 'Guest';
+      const who = displayName(participant);
       const idn = participant?.identity || '';
       if (topic === CHAT_TOPIC && msg.text) {
         const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -256,8 +280,11 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         if (!alive) { try { room.disconnect(); } catch { /* ignore */ } return; }
         setStatus('connected');
         playJoinChime();
-        try { await room.localParticipant.setMicrophoneEnabled(true); } catch { /* denied */ }
-        try { await room.localParticipant.setCameraEnabled(true); } catch { /* denied */ }
+        // honor the green room's mic/cam choice (and its device pick) instead of force-enabling both
+        const wantMic = prefs ? prefs.micOn !== false : true;
+        const wantCam = prefs ? prefs.camOn !== false : true;
+        try { await room.localParticipant.setMicrophoneEnabled(wantMic, prefs?.micId ? { deviceId: prefs.micId } : undefined); } catch { /* denied */ }
+        try { await room.localParticipant.setCameraEnabled(wantCam, prefs?.camId ? { deviceId: prefs.camId } : undefined); } catch { /* denied */ }
         if (alive) rebuild(room);
       } catch (e) {
         if (alive) { setError(e?.message || 'Could not connect to the meeting.'); setStatus('error'); }
@@ -413,18 +440,50 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     return () => { window.removeEventListener('beforeunload', onUnload); window.removeEventListener('pagehide', onUnload); };
   }, [eid]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  const win = useCallWindow();
   const handsCount = hands.size;
+  const minimized = win.mode === 'min';
+  const expanded = win.mode === 'max' || win.isFull;
 
-  return (
-    <div className="mtg-overlay" role="dialog" aria-modal="true" aria-label="Meeting">
-      <div className="mtg-room">
-        <header className="mtg-hd">
+  // PORTALED TO <body> (outside `.app{zoom}`) so drag/resize pointer math is exact — see useCallWindow.
+  // `.atmos-ui` re-establishes the design tokens outside the app subtree.
+  return createPortal(
+    <div
+      className={`atmos-ui mtg-overlay${minimized ? ' mtg-overlay--min' : ''}${expanded ? ' mtg-overlay--max' : ''}`}
+      role="dialog" aria-modal={expanded ? 'true' : 'false'} aria-label="Meeting"
+    >
+      <div className="mtg-room" ref={win.rootRef} style={minimized ? win.pipStyle : win.frameStyle}>
+        <header className="mtg-hd" onPointerDown={minimized ? win.startPipMove : win.startMove}>
+          <span className="mtg-hd-dotgrip" aria-hidden="true"><Icon name="dots" size={14} /></span>
           <span className="mtg-hd-title">{join.title || 'Meeting'}</span>
           {recording && <span className="mtg-rec-pill" title="This meeting is being transcribed"><span className="dot dot--danger" /> Transcript recording</span>}
           {sharing && <span className="mtg-share-pill"><Icon name="screen" size={13} /> Screen sharing</span>}
           <span className="muted faint mtg-hd-count">{status === 'connected' ? `${tiles.length} in call` : ''}</span>
           <span className="grow" />
-          <IconButton variant="ghost" size="sm" icon="x" onClick={leave} aria-label="Leave" />
+          <div className="mtg-win" onPointerDown={(e) => e.stopPropagation()}>
+            {minimized ? (
+              <button type="button" className="mtg-winbtn" onClick={win.restore} title="Expand" aria-label="Expand the call">
+                <span className="mtg-gl mtg-gl--max" />
+              </button>
+            ) : (
+              <>
+                <button type="button" className="mtg-winbtn" onClick={win.minimize} title="Minimize" aria-label="Minimize the call">
+                  <span className="mtg-gl mtg-gl--min" />
+                </button>
+                <button type="button" className="mtg-winbtn" onClick={win.toggleMax}
+                        title={win.mode === 'max' ? 'Restore' : 'Maximize'} aria-label={win.mode === 'max' ? 'Restore the call window' : 'Maximize the call window'}>
+                  <span className={`mtg-gl ${win.mode === 'max' ? 'mtg-gl--restore' : 'mtg-gl--max'}`} />
+                </button>
+                <button type="button" className="mtg-winbtn" onClick={win.toggleFullscreen}
+                        title={win.isFull ? 'Exit full screen' : 'Full screen'} aria-label={win.isFull ? 'Exit full screen' : 'Enter full screen'}>
+                  <span className={`mtg-gl ${win.isFull ? 'mtg-gl--fsx' : 'mtg-gl--fs'}`} />
+                </button>
+              </>
+            )}
+            <button type="button" className="mtg-winbtn mtg-winbtn--x" onClick={leave} title="Leave" aria-label="Leave the meeting">
+              <Icon name="x" size={14} />
+            </button>
+          </div>
         </header>
 
         <div className="mtg-body">
@@ -509,9 +568,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
             <button type="button" className="btn btn--danger btn--sm mtg-leave" onClick={leave}><Icon name="x" size={15} /> Leave</button>
           </div>
         </footer>
+        {/* 8 resize handles — only while the window is floating (not maximized / fullscreen / PiP) */}
+        {!minimized && !expanded && RESIZE_EDGES.map((edge) => (
+          <span key={edge} className={`mtg-rz mtg-rz--${edge}`} onPointerDown={win.startResize(edge)} aria-hidden="true" />
+        ))}
       </div>
       {/* hidden sink so remote audio is heard even with no video tile focused */}
       <audio ref={audioRef} autoPlay style={{ display: 'none' }} />
-    </div>
+    </div>,
+    document.body
   );
 }
