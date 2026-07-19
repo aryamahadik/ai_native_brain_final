@@ -191,6 +191,14 @@ function RemoteCursorsLayer({ cursors, blockEls, containerRef, layoutTick }) {
       const layer = layerRef.current; const cont = containerRef.current;
       if (!layer || !cont) return;
       const contRect = cont.getBoundingClientRect();
+      // The editor lives inside `.app { zoom: var(--zoom) }` (≈0.8). getBoundingClientRect() returns
+      // ZOOM-SCALED (visual) coordinates, but a child element's CSS `transform: translate()` is applied in
+      // its own PRE-zoom layout space — so a raw visual delta gets zoomed a SECOND time, throwing the caret
+      // off by (1-zoom)×distance (measured: up to ~120-190px to the left the further right you type). Divide
+      // every visual delta + the height by the effective zoom to convert back to layout px. Self-measuring
+      // (visual width / layout width) so it's exact for any zoom AND a perfect no-op at zoom=1. This is the
+      // Google-Docs/Excel-grade calibration fix.
+      const zoom = cont.offsetWidth > 0 ? (contRect.width / cont.offsetWidth) : 1;
       const carets = caretsRef.current; const seen = new Set();
       for (const c of (cursors || [])) {
         if (!c || c.clientID == null || !c.cursor || !c.cursor.blockId) continue;
@@ -210,10 +218,10 @@ function RemoteCursorsLayer({ cursors, blockEls, containerRef, layoutTick }) {
         node.wrap.style.setProperty('--c', (c.user && c.user.color) || 'var(--accent)');
         const name = (c.user && c.user.name) || 'Someone';
         if (node.label.textContent !== name) node.label.textContent = name;
-        const localLeft = rect.left - contRect.left;
-        const localTop = rect.top - contRect.top;
+        const localLeft = (rect.left - contRect.left) / zoom;
+        const localTop = (rect.top - contRect.top) / zoom;
         node.wrap.style.transform = `translate(${Math.round(localLeft)}px, ${Math.round(localTop)}px)`;
-        node.wrap.style.height = `${Math.round(rect.height)}px`;
+        node.wrap.style.height = `${Math.round(rect.height / zoom)}px`;
         // keep the name label fully on-screen: flip it BELOW the caret when there isn't room above
         // (top row), and RIGHT-ALIGN it when it would overflow the container's right edge.
         node.wrap.classList.toggle('pg-remote-caret--below', localTop < 18);
