@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { PAGES } from '@/pages/registry';
 import { NavAccount } from './NavAccount';
@@ -19,6 +19,12 @@ const PRODUCT_BLURBS: Record<string, string> = {
   '/external-scraping': 'Fresh research gathered from across the web',
 };
 
+/** Subscribe to page scroll for the transparent-hero bar (via useSyncExternalStore). */
+function subscribeScroll(onChange: () => void) {
+  window.addEventListener('scroll', onChange, { passive: true });
+  return () => window.removeEventListener('scroll', onChange);
+}
+
 /**
  * Shared top navigation. A glassy, minimal Apple-style bar: logo → home, a
  * "Product" trigger that opens a full-width mega panel (edge to edge, not a
@@ -35,6 +41,15 @@ export function SiteNav() {
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
+  // The home hero is a full-bleed photo; let the bar sit transparent over it and
+  // solidify to glass once the reader scrolls past the fold. Other routes always
+  // get the glass bar.
+  const isHome = location.pathname === '/';
+  const scrolled = useSyncExternalStore(
+    subscribeScroll,
+    () => window.scrollY > 8,
+    () => false,
+  );
 
   // Close the mega + mobile drawer whenever the route changes (covers every
   // link click inside either one). Done during render via the previous-value
@@ -64,10 +79,18 @@ export function SiteNav() {
     };
   }, [menuOpen]);
 
+  const heroBar = isHome && !scrolled && !open && !menuOpen;
+
   return (
     <>
       <header
-        className={'site-nav' + (open ? ' is-open' : '') + (menuOpen ? ' is-menu-open' : '')}
+        className={
+          'site-nav' +
+          (isHome ? ' site-nav--overlay' : '') +
+          (heroBar ? ' site-nav--hero' : '') +
+          (open ? ' is-open' : '') +
+          (menuOpen ? ' is-menu-open' : '')
+        }
         onMouseLeave={() => setOpen(false)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') setOpen(false);

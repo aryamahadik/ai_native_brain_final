@@ -28,6 +28,23 @@
 .site-nav.is-open {
   background: rgba(9, 9, 11, 0.96);
 }
+/* On the home route the bar OVERLAYS the full-bleed hero photo: fixed (not
+   sticky) so it reserves no flow space and the image can fill from the very top,
+   behind it. Other routes keep the default sticky bar. */
+.site-nav--overlay {
+  position: fixed;
+  left: 0;
+  right: 0;
+}
+/* Transparent over the home hero photo, until the reader scrolls past the fold.
+   The hero scrim keeps the white logo + links legible; on scroll it eases back
+   to the glass bar via the shared `transition: background` above. */
+.site-nav--hero {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom-color: transparent;
+}
 .site-nav__inner {
   max-width: 1336px;
   margin: 0 auto;
