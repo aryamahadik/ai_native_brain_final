@@ -1066,8 +1066,16 @@ function UsageCap({ label, used, limit, unit }) {
   const over = !unlimited && u > limit;
   const state = over ? 'over' : pct >= 90 ? 'warn' : 'ok';
   const col = over ? 'var(--danger)' : pct >= 90 ? 'var(--warn)' : 'var(--text-strong)';
-  const val = unit === 'GB' ? u.toFixed(u < 10 ? 2 : 0) : fmtNum(u);
-  const right = unlimited ? `${val} used` : `${val} / ${_limitLabel(limit)}${unit ? ` ${unit}` : ''}`;
+  // For a GB meter, show the USED value in a human byte unit so a few KB reads as "2.7 KB", not "0.00 GB"
+  // (which looks like a broken/empty bar). The LIMIT stays in GB.
+  const usedLabel = unit === 'GB'
+    ? (u >= 1 ? `${u.toFixed(2)} GB` : (u * 1024) >= 1 ? `${(u * 1024).toFixed((u * 1024) < 10 ? 1 : 0)} MB` : `${Math.round(u * 1024 * 1024)} KB`)
+    : fmtNum(u);
+  const right = unit === 'GB'
+    ? (unlimited ? `${usedLabel} used` : `${usedLabel} / ${_limitLabel(limit)} ${unit}`)
+    : (unlimited ? `${usedLabel} used` : `${usedLabel} / ${_limitLabel(limit)}${unit ? ` ${unit}` : ''}`);
+  // any real usage shows at least a sliver so the bar never looks dead when a tiny amount is used.
+  const barPct = unlimited ? 6 : (u > 0 ? Math.max(2, pct) : 0);
   let foot;
   if (unlimited) foot = <span>No limit on your plan</span>;
   else if (over) foot = <span className="bill__over-tag">{fmtNum(u - limit)}{unit ? ` ${unit}` : ''} over your plan limit</span>;
@@ -1079,7 +1087,7 @@ function UsageCap({ label, used, limit, unit }) {
         <span className="num bill__cap-num" style={{ color: col }}>{right}</span>
       </div>
       <div className={`usage-bar${over ? ' usage-bar--over' : ''}`}>
-        <div className="usage-bar__fill" style={{ width: `${unlimited ? 6 : pct}%`, background: col }} />
+        <div className="usage-bar__fill" style={{ width: `${barPct}%`, background: col }} />
       </div>
       <div className="bill__cap-foot">
         <span className="bill__cap-cap mono">{foot}</span>

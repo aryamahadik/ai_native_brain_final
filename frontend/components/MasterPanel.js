@@ -6,6 +6,7 @@ import { Avatar } from '@/lib/avatars';
 import { AtmosphorLogo, AtmosphorMark } from '@/components/AtmosphorLogo';
 import { Icon, useAtmos } from '@/components/atmos-ui';
 import StatusDot from '@/components/StatusDot';
+import { createPortal } from 'react-dom';
 import ExpressionPicker from '@/components/livechat/ExpressionPicker';
 import { confirmDialog } from '@/lib/notify';
 import { getPresence, setPresence, onPresence, PRESENCE_OPTIONS, suggestEmoji,
@@ -136,7 +137,7 @@ export default function MasterPanel({
   }, []);
   useEffect(() => {
     if (!statusOpen) return undefined;
-    const h = (e) => { if (statusRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return; setStatusOpen(false); };
+    const h = (e) => { if (statusRef.current?.contains(e.target) || menuRef.current?.contains(e.target) || e.target?.closest?.('.pg-emoji-portal')) return; setStatusOpen(false); };
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
   }, [statusOpen]);
@@ -411,20 +412,23 @@ export default function MasterPanel({
                      onKeyDown={(e) => { if (e.key === 'Enter') saveCustom(); }}
                      placeholder="What's happening?" aria-label="Custom status" />
             </div>
-            {emojiPickerOpen && (() => {
+            {emojiPickerOpen && typeof document !== 'undefined' && (() => {
               const r = emojiBtnRef.current && emojiBtnRef.current.getBoundingClientRect();
-              // position:fixed (÷ _zoom to cancel the ambient .app zoom) so the 300px picker escapes the
-              // narrow, overflow-clipped status menu — same technique the status/workspace menus use.
-              const style = r ? {
-                position: 'fixed', left: Math.round(r.left / _zoom),
-                bottom: Math.round((window.innerHeight - r.top + 6) / _zoom),
-                right: 'auto', top: 'auto', width: 300, height: 340,
-              } : undefined;
-              return (
-                <ExpressionPicker mode="emoji" anchorStyle={style}
-                  onPick={({ char }) => { setDraft((d) => ({ ...d, emoji: char, _manual: true })); setEmojiPickerOpen(false); }}
-                  onClose={() => setEmojiPickerOpen(false)} />
-              );
+              if (!r) return null;
+              // PORTAL to <body> so the picker escapes the narrow, overflow-clipped .acct-menu AND the .app
+              // zoom — it then renders as a clean, fully-visible emoji grid docked above the button. Because
+              // it's outside .app, getBoundingClientRect's viewport coords map 1:1 (no ÷ _zoom needed).
+              const style = {
+                position: 'fixed', left: Math.max(8, Math.round(r.left)),
+                bottom: Math.round(window.innerHeight - r.top + 8),
+                right: 'auto', top: 'auto', width: 300, height: 340, zIndex: 3000,
+              };
+              return createPortal(
+                <div className="atmos-ui pg-emoji-portal">
+                  <ExpressionPicker mode="emoji" anchorStyle={style}
+                    onPick={({ char }) => { setDraft((d) => ({ ...d, emoji: char, _manual: true })); setEmojiPickerOpen(false); }}
+                    onClose={() => setEmojiPickerOpen(false)} />
+                </div>, document.body);
             })()}
             <div className="row between" style={{ padding: '0 11px 11px' }}>
               {(custom.text || custom.emoji) ? <button type="button" className="btn btn--ghost btn--sm" onClick={clearCustom}>Clear status</button> : <span />}
