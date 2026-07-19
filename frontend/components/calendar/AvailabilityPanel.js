@@ -55,6 +55,7 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
   const [aiSlots, setAiSlots] = useState([]);
   const [aiNote, setAiNote] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  const [pickedSlot, setPickedSlot] = useState(-1);
   const reqRef = useRef(0);
 
   // keep the panel's day in sync when the proposed start moves to a new day (e.g. via the date field)
@@ -196,10 +197,10 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
       ) : null}
 
       {/* compact mode shows just a one-line free/conflict status above the AI suggestions */}
-      {compact && showSlot ? (
-        <span className={`status ${anyConflict ? 'status--danger' : 'status--success'} cal-avail-compact-status`}>
-          <span className={`dot ${anyConflict ? 'dot--danger' : 'dot--success'}`} />
-          {anyConflict ? `${conflictIds.size} conflict${conflictIds.size > 1 ? 's' : ''} at this time` : 'Everyone is free at this time'}
+      {compact && showSlot && anyConflict ? (
+        <span className="status status--danger cal-avail-compact-status">
+          <span className="dot dot--danger" />
+          {`${conflictIds.size} conflict${conflictIds.size > 1 ? 's' : ''} at this time`}
         </span>
       ) : null}
 
@@ -216,12 +217,16 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
             {[0, 1, 2].map((i) => <span key={i} className="cal-avail-ai-skel-chip" />)}
           </div>
         ) : aiSlots.length ? (
-          <div className="row wrap gap2 cal-avail-ai-slots">
+          <div className="cal-avail-slotbox" role="radiogroup" aria-label="Suggested times">
             {aiSlots.map((s, i) => (
-              <button type="button" key={i} className="chip cal-avail-ai-slot" onClick={() => applySlot(s)} title={s.reason || 'Everyone free'}>
-                <b>{s.label}</b>
-                {s.reason ? <small className="muted faint">{s.reason}</small> : null}
-              </button>
+              <label key={i} className={`cal-avail-slotrow${pickedSlot === i ? ' is-picked' : ''}`} title={s.reason || 'Everyone free'}>
+                <input type="radio" name="cal-avail-slot" className="cal-avail-radio" checked={pickedSlot === i}
+                  onChange={() => { setPickedSlot(i); applySlot(s); }} />
+                <span className="cal-avail-slot-main">
+                  <b>{s.label}</b>
+                  {s.reason ? <small className="muted faint">{s.reason}</small> : null}
+                </span>
+              </label>
             ))}
           </div>
         ) : (

@@ -541,13 +541,26 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
           {isHome && !q && latest.length > 0 && (
             <section className="stg-section">
               <h3 className="stg-section__h">Latest files</h3>
-              <div className="ptile-grid">
-                {latest.map((it) => (
-                  <FileCard key={`latest-${it.id}`} it={it} active={selected && selected.id === it.id}
-                            onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)}
-                            onCtx={(e) => onCtx(e, it, false)} />
-                ))}
-              </div>
+              {layout === 'list' ? (
+                <div className="tbl stg-tbl">
+                  <div className="stg-tbl__head">
+                    <span>Name</span><span>Source</span><span className="td-right">Size</span><span className="td-right">Added</span><span />
+                  </div>
+                  {latest.map((it) => (
+                    <FileRow key={`latest-${it.id}`} it={it} active={selected && selected.id === it.id}
+                             onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} onDelete={() => onDelete(it)}
+                             onCtx={(e) => onCtx(e, it, false)} />
+                  ))}
+                </div>
+              ) : (
+                <div className="ptile-grid">
+                  {latest.map((it) => (
+                    <FileCard key={`latest-${it.id}`} it={it} active={selected && selected.id === it.id}
+                              onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)}
+                              onCtx={(e) => onCtx(e, it, false)} />
+                  ))}
+                </div>
+              )}
             </section>
           )}
 
@@ -774,7 +787,7 @@ function FolderTile({ f, active, onOpen, onSelect, onDelete, onCtx, renaming, on
     // single-click OPENS/navigates the folder (the desktop convention here). Right-click opens the
     // context menu (Information / Rename / Delete); the Information pane no longer opens on a plain click.
     <div className={`stg-ftile${active ? ' stg-ftile--active' : ''}`}
-         onClick={renaming ? undefined : onOpen} onContextMenu={onCtx}
+         onDoubleClick={renaming ? undefined : onOpen} onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name} aria-selected={!!active}
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
       {canManage && (
@@ -801,7 +814,7 @@ function FolderTile({ f, active, onOpen, onSelect, onDelete, onCtx, renaming, on
 function FolderRow({ f, active, onOpen, onCtx }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    <div className={`stg-frow${active ? ' stg-frow--active' : ''}`} onClick={onOpen} onContextMenu={onCtx}
+    <div className={`stg-frow${active ? ' stg-frow--active' : ''}`} onDoubleClick={onOpen} onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name}
          onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
       <FolderGlyph size={22} />

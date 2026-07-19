@@ -36,7 +36,7 @@ export default function TeamSubnav({
           <div className="subnav__group row between" style={{ alignItems: 'center' }}>
             <span className="row gap1" style={{ alignItems: 'center' }}>
               <Icon name="filter" size={13} style={{ color: 'var(--text-3)', flex: 'none' }} />
-              <span>Filters{filtered ? ' · 1 on' : ''}</span>
+              <span>Filters</span>
             </span>
             {filtered && (
               <button
@@ -54,7 +54,6 @@ export default function TeamSubnav({
               key={f.key}
               icon={f.icon}
               label={f.label}
-              badge={f.count}
               badgeAccent={filter === f.key}
               active={filter === f.key}
               onClick={() => onFilter(f.key)}

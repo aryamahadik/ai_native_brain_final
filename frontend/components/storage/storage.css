@@ -137,6 +137,7 @@
 .stg-nav__i:hover{ background:var(--hover-2); color:var(--text); }
 .stg-nav__i--active{ background:var(--accent-weak); color:var(--accent); }
 .stg-nav__i--active :where(svg,.i){ color:var(--accent); }
+.stg-nav__i > svg{ flex:none; }
 
 .stg-rail__sub{
   display:flex; align-items:center; justify-content:space-between; gap:8px;

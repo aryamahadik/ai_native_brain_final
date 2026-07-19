@@ -565,7 +565,7 @@
 .atmos-ui .subitem__main{ flex:1; min-width:0; }
 .atmos-ui .subitem__t{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .atmos-ui .subitem__meta{ font-family:var(--mono); font-size:9px; color:var(--text-3); }
-.atmos-ui .subitem__badge{ font-family:var(--mono); font-size:9px; min-width:16px; height:15px; padding:0 4px; border-radius:999px; background:var(--fill-2); color:var(--text-2); display:inline-flex; align-items:center; justify-content:center; flex:none; }
+.atmos-ui .subitem__badge{ font-family:var(--mono); font-size:9px; min-width:16px; height:16px; line-height:1; padding:0 4px; border-radius:999px; background:var(--fill-2); color:var(--text-2); display:inline-flex; align-items:center; justify-content:center; flex:none; }
 .atmos-ui .subitem__badge--accent{ background:var(--accent); color:var(--on-accent); }
 .atmos-ui .subnav__foot{ flex:none; border-top:1px solid var(--hairline); padding:10px 12px; }
 

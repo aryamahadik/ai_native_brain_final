@@ -28,6 +28,15 @@ export function SubnavGroup({ children }) {
   return <div className="subnav__group">{children}</div>;
 }
 
+// compact large counts so a circular badge never overflows: 1200 → 1.2K, 1500000 → 1.5M
+function fmtBadge(v) {
+  if (typeof v !== 'number' || !isFinite(v)) return v;
+  const a = Math.abs(v);
+  if (a >= 1e6) return (v / 1e6).toFixed(a % 1e6 ? 1 : 0).replace(/\.0$/, '') + 'M';
+  if (a >= 1e3) return (v / 1e3).toFixed(a % 1e3 ? 1 : 0).replace(/\.0$/, '') + 'K';
+  return String(v);
+}
+
 export function SubItem({ label, icon, avatar, avatarId, avatarSeed, meta, badge, badgeAccent = false, active = false, className = '', ...rest }) {
   const hasReal = avatarId !== undefined && avatarId !== null;
   return (
@@ -39,7 +48,7 @@ export function SubItem({ label, icon, avatar, avatarId, avatarSeed, meta, badge
         <span className="subitem__t">{label}</span>
         {meta && <span className="subitem__meta">{meta}</span>}
       </span>
-      {badge != null && <span className={['subitem__badge', badgeAccent && 'subitem__badge--accent'].filter(Boolean).join(' ')}>{badge}</span>}
+      {badge != null && <span className={['subitem__badge', badgeAccent && 'subitem__badge--accent'].filter(Boolean).join(' ')}>{fmtBadge(badge)}</span>}
     </div>
   );
 }

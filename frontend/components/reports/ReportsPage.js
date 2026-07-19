@@ -201,7 +201,7 @@ export default function ReportsPage({ openId = null, onConsumeOpen, onOpenChange
                   onClick={() => setCat(c.id)}
                   style={cat === c.id ? { background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' } : undefined}
                 >
-                  {c.label} <span className="mono faint" style={{ fontSize: 9 }}>{c.count}</span>
+                  {c.label} <span className="mono faint" style={{ fontSize: 9, lineHeight: 1 }}>{c.count}</span>
                 </button>
               ))}
             </div>

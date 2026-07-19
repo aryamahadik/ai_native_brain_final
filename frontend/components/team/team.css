@@ -298,10 +298,32 @@
   font-family: var(--mono, ui-monospace, monospace);
 }
 .tm-page .tm-actions { display: flex; justify-content: flex-end; }
+/* trailing member-row action icon-button — flat glyph, no box at rest OR hover */
+.tm-page .tm-actions .btn--icon,
+.tm-page .tm-actions .btn--icon:hover,
+.tm-page .tm-actions .btn--icon.btn--danger,
+.tm-page .tm-actions .btn--icon.btn--danger:hover {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.tm-page .tm-actions .btn--icon.btn--danger:hover svg { color: var(--danger); stroke: var(--danger); }
 
 .tm-page .tm-empty {
   padding: 34px 16px;
   text-align: center;
+  color: var(--text-3);
+  font-size: var(--t-sm);
+}
+
+/* section-level loading state — centered in the pane, not a stray dot in the corner */
+.tm-page .tm-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 320px;
   color: var(--text-3);
   font-size: var(--t-sm);
 }

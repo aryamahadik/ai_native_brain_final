@@ -16,6 +16,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import './calendar.css';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { IconButton, Icon } from '@/components/atmos-ui';
+import { Avatar } from '@/lib/avatars';
 import { setRecording as apiSetRecording, finalizeMeeting } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
@@ -23,7 +24,33 @@ import { toast } from '@/lib/notify';
 const REACTION_EMOJI = ['👍', '❤️', '😂', '🎉', '👏', '😮', '🙌', '🔥'];
 const CAP_TOPIC = 'caption', CHAT_TOPIC = 'chat', REACT_TOPIC = 'reaction', HAND_TOPIC = 'hand', REC_TOPIC = 'recording';
 
-function Tile({ participant, track, isLocal, speaking, handUp }) {
+// ~1s synthesized two-note join chime (no audio asset). Best-effort — autoplay policy may block it.
+let _joinAC = null;
+function playJoinChime() {
+  if (typeof window === 'undefined') return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    _joinAC = _joinAC || new AC();
+    if (_joinAC.state === 'suspended') _joinAC.resume();
+    const now = _joinAC.currentTime;
+    const gain = _joinAC.createGain();
+    gain.connect(_joinAC.destination);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+    [660, 990].forEach((freq, i) => {
+      const o = _joinAC.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq, now + i * 0.14);
+      o.connect(gain);
+      o.start(now + i * 0.14);
+      o.stop(now + 0.98);
+    });
+  } catch { /* autoplay blocked — best effort */ }
+}
+
+function Tile({ participant, track, isLocal, speaking, handUp, selfName, selfAvatar }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
@@ -33,12 +60,14 @@ function Tile({ participant, track, isLocal, speaking, handUp }) {
     }
     return undefined;
   }, [track]);
-  const name = participant?.name || participant?.identity || 'Guest';
+  const name = isLocal ? (selfName || 'You') : (participant?.name || participant?.identity || 'Guest');
   const micOn = participant ? participant.isMicrophoneEnabled : false;
   return (
     <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}`}>
       {track ? (
         <video ref={ref} autoPlay playsInline muted={isLocal} className="mtg-tile-video" />
+      ) : isLocal ? (
+        <div className="mtg-tile-fallback mtg-tile-fallback--avatar"><Avatar id={selfAvatar} seed={selfName || 'me'} size={92} rounded /></div>
       ) : (
         <div className="mtg-tile-fallback">{(name[0] || '?').toUpperCase()}</div>
       )}
@@ -226,6 +255,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         await room.connect(join.url, join.token);
         if (!alive) { try { room.disconnect(); } catch { /* ignore */ } return; }
         setStatus('connected');
+        playJoinChime();
         try { await room.localParticipant.setMicrophoneEnabled(true); } catch { /* denied */ }
         try { await room.localParticipant.setCameraEnabled(true); } catch { /* denied */ }
         if (alive) rebuild(room);
@@ -423,6 +453,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
               <div className="mtg-grid">
                 {tiles.map((t) => (
                   <Tile key={t.id} participant={t.participant} track={t.track} isLocal={t.isLocal}
+                        selfName={myName} selfAvatar={join.avatar}
                         speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)} />
                 ))}
               </div>

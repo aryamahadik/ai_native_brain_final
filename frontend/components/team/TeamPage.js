@@ -171,7 +171,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
     return (
       <div className={pageCls}>
         <div className="view__pad view__pad--wide">
-          <Thinking />
+          <div className="tm-loading"><Thinking /><span>Loading team…</span></div>
         </div>
       </div>
     );

@@ -744,7 +744,7 @@ export default function ChatWorkspace({ theme, onToggleTheme, user = null, onNav
         panelCollapsed={panelCollapsed}
         onTogglePanel={() => setPanelCollapsed((c) => !c)}
         railCollapsed={railCollapsed}
-        onToggleRail={() => setRailCollapsed((c) => !c)}
+        onToggleRail={null}
         onSend={handleSend}
         onStop={handleStop}
         onRegenerate={handleRegenerate}

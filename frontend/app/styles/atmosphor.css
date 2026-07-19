@@ -165,7 +165,7 @@ input,select,textarea{font-family:inherit;}
 .btn--accent{background:var(--accent); color:var(--on-accent); border-color:var(--accent);}
 .btn--accent:hover{filter:brightness(1.06); background:var(--accent);}
 .btn--ghost{background:transparent; border-color:transparent; color:var(--text-2);}
-.btn--ghost:hover{background:var(--hover); color:var(--text);}
+.btn--ghost:hover{background:var(--hover); color:var(--text); border-color:transparent;}
 .btn--danger{color:var(--danger); border-color:var(--border); background:var(--over);}
 .btn--danger:hover{background:var(--danger-weak); border-color:var(--danger);}
 .btn--sm{height:26px; padding:0 9px; font-size:var(--t-xs); gap:5px;}

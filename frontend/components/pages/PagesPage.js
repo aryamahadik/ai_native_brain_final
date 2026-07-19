@@ -249,7 +249,6 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
       clearShellNav('pages');
       return undefined;
     }
-    const parent = crumbs[crumbs.length - 2];
     setShellNav({
       section: 'pages',
       trail: crumbs.map((crumb, index) => ({
@@ -257,7 +256,6 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
         onClick: index < crumbs.length - 1 ? () => setActive(crumb.id) : undefined,
       })),
       onRoot: () => setActive(null),
-      back: { label: parent?.title || 'All pages', onClick: () => setActive(parent?.id || null) },
     });
     return () => clearShellNav('pages');
   }, [active, pages]);

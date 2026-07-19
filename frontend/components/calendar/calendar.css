@@ -444,6 +444,15 @@
 .cal-avail-ai-slot b{ font-size:var(--t-sm); font-weight:600; white-space:nowrap; }
 .cal-avail-ai-slot small{ font-size:10px; white-space:nowrap; }
 .cal-avail-ai-empty{ font-size:var(--t-xs); line-height:1.5; padding:6px 2px; }
+.cal-avail-slotbox{ border:1px solid var(--hairline); border-radius:var(--r-md,8px); overflow:hidden; background:var(--canvas); }
+.cal-avail-slotrow{ display:flex; align-items:center; gap:8px; padding:8px 10px; cursor:pointer; }
+.cal-avail-slotrow + .cal-avail-slotrow{ border-top:1px solid var(--hairline); }
+.cal-avail-slotrow:hover{ background:color-mix(in srgb, var(--canvas) 92%, var(--ink)); }
+.cal-avail-slotrow.is-picked{ background:color-mix(in srgb, var(--accent) 12%, var(--canvas)); }
+.cal-avail-radio{ accent-color:var(--accent); flex:none; }
+.cal-avail-slot-main{ display:flex; flex-direction:column; gap:1px; min-width:0; }
+.cal-avail-slot-main b{ font-size:var(--t-sm); font-weight:600; }
+.cal-avail-slot-main small{ font-size:10px; }
 
 /* ============================================================================
    MeetingRoom — video call (a real product upgrade). Base mtg-overlay / -window / -head /

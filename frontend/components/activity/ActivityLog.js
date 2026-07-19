@@ -322,27 +322,7 @@ export default function ActivityLog() {
           </div>
         </div>
 
-        {/* metric strip (Events / People / Last activity — vline dividers) */}
         <div style={{ padding: '0 30px' }}>
-          <div className="row gap5" style={{ marginBottom: 12 }}>
-            <div className="col gap1">
-              <span className="metric__label">Events</span>
-              <span className="metric__value" style={{ fontSize: 20 }}>{total.toLocaleString()}</span>
-            </div>
-            <div className="vline" style={{ height: 30 }} />
-            <div className="col gap1">
-              <span className="metric__label">People</span>
-              <span className="metric__value" style={{ fontSize: 20 }}>{people}</span>
-            </div>
-            <div className="vline" style={{ height: 30 }} />
-            <div className="col gap1">
-              <span className="metric__label">Last activity</span>
-              <span className="strong mono" style={{ fontSize: 'var(--t-sm)' }}>
-                {lastTs ? relTime(lastTs) : ''}
-              </span>
-            </div>
-          </div>
-
           {/* search + type filter — sibling-consistent (search box + Select dropdown, no pill row) */}
           <div className="row gap2 wrap" style={{ marginBottom: 12, alignItems: 'center' }}>
             <span className="search" style={{ width: 320, position: 'relative' }}>

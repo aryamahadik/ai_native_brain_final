@@ -357,6 +357,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
               onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
               onDelete={() => removeProduct(selected)}
               canEdit={canEdit}
+              can={can}
             />
           ) : (
             <>
@@ -427,7 +428,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
 }
 
 /* ── Detail — back · PRD header · health/owner · New initiative · Overview|Settings ── */
-function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavigate, onOpenInitiative, onProductUpdated, onDelete, canEdit = true }) {
+function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavigate, onOpenInitiative, onProductUpdated, onDelete, canEdit = true, can = () => false }) {
   // Members see the product read-only: no Settings/workflow tab, and the tab can't be reached by a stale `tab` value.
   const effTab = (tab === 'settings' && !canEdit) ? 'overview' : tab;
   return (
@@ -457,7 +458,7 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavi
       />
 
       {effTab === 'settings'
-        ? <SettingsTab product={product} code={code} team={team} onNavigate={onNavigate} onDelete={onDelete} onProductUpdated={onProductUpdated} />
+        ? <SettingsTab product={product} code={code} team={team} onNavigate={onNavigate} onDelete={onDelete} onProductUpdated={onProductUpdated} can={can} />
         : <OverviewTab product={product} artKind={artKind} stats={stats} onOpenInitiative={onOpenInitiative} />}
     </>
   );
@@ -535,7 +536,7 @@ function PaneHead({ title, sub }) {
   );
 }
 
-function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdated }) {
+function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdated, can = () => false }) {
   const [pane, setPane] = useState('general');
   const memberCount = (team ? team.length : 0) + ((product.owner && !(team || []).some((m) => (m.name || '').trim().toLowerCase() === product.owner.trim().toLowerCase())) ? 1 : 0);
   const PANES = [
@@ -562,7 +563,7 @@ function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdat
       </nav>
       <div className="pset-main">
         {pane === 'general'   && <GeneralPane product={product} code={code} team={team} onProductUpdated={onProductUpdated} />}
-        {pane === 'sources'   && <SourcesPane product={product} onNavigate={onNavigate} />}
+        {pane === 'sources'   && <SourcesPane product={product} onNavigate={onNavigate} can={can} />}
         {pane === 'members'   && <MembersPane product={product} team={team} onNavigate={onNavigate} />}
         {pane === 'danger'    && <DangerPane product={product} onDelete={onDelete} />}
       </div>
@@ -650,7 +651,7 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
   );
 }
 
-function SourcesPane({ product, onNavigate }) {
+function SourcesPane({ product, onNavigate, can = () => false }) {
   const entries = Object.entries(product.integrations || {}); // [slug, 'enabled'|'disabled']
   return (
     <div className="col gap4">
@@ -671,9 +672,11 @@ function SourcesPane({ product, onNavigate }) {
             <span className="chip">{stv === 'enabled' ? 'Enabled' : 'Disabled'}</span>
           </div>
         ))}
-        <div style={{ marginTop: 14 }}>
-          <Button pill icon="plus" onClick={() => onNavigate && onNavigate('integrations')}>Connect source</Button>
-        </div>
+        {can('integrations.manage') ? (
+          <div style={{ marginTop: 14 }}>
+            <Button pill icon="plus" onClick={() => onNavigate && onNavigate('integrations')}>Connect source</Button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

@@ -544,7 +544,16 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
         {aiBusy ? <span className="thinking" title="AI is writing…"><i /><i /><i /></span> : null}
         </>}
       </span>
-      <div style={{ minWidth: 0 }}>{body}</div>
+      <div style={{ minWidth: 0 }}>
+        {body}
+        {aiBusy ? (
+          <div className="pg-ai-ph" role="status" aria-live="polite">
+            <span className="pg-ai-ph__spark">✦</span>
+            <span className="pg-ai-ph__label">AI is writing here…</span>
+            <span className="pg-ai-ph__bar" aria-hidden="true"><i /></span>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1238,7 +1247,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   }, [moreMenu]);
   const runPageAi = useCallback(async (kind) => {
     if (locked || pageAiBusy) return;
-    setPageAiBusy(true);
+    setPageAiBusy(kind);
     try {
       const text = pageAiText(blocks);
       if (!text.trim()) { toast('Write some content first', { type: 'info' }); setPageAiBusy(false); return; }
@@ -1487,6 +1496,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         <CollabCaretCtx.Provider value={collabCaretValue}>
         <div style={{ marginTop: 10, position: 'relative' }} ref={blocksRef}>
           {collabOn ? <RemoteCursorsLayer cursors={remoteCursors} blockEls={blockEls} containerRef={blocksRef} layoutTick={blocks} /> : null}
+          {pageAiBusy === 'summarize' ? (
+            <div className="pg-ai-ph pg-ai-ph--page" role="status" aria-live="polite" style={{ marginBottom: 10 }}>
+              <span className="pg-ai-ph__spark">✦</span>
+              <span className="pg-ai-ph__label">Summarizing the page — the summary will appear here…</span>
+              <span className="pg-ai-ph__bar" aria-hidden="true"><i /></span>
+            </div>
+          ) : null}
           {rows.map((row) => (
             <div className={`pg-row row${row.cols.length > 1 ? ' pg-row--cols wrap' : ''}`} key={row.rid} style={row.cols.length > 1 ? { gap: 18, alignItems: 'flex-start' } : undefined}>
               {row.cols.map((col) => (
@@ -1494,9 +1510,18 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   {col.items.map(({ b, n }) => {
                     const dz = drop && drop.id === b.id ? drop.zone : null;
                     return (
-                      <div className="pg-colitem" data-bid={b.id} key={b.id} style={{ position: 'relative' }}>
+                      <div className="pg-colitem" data-bid={b.id} key={b.id} style={{ position: 'relative', ...(dz ? { outline: '1.5px solid color-mix(in srgb, var(--accent) 40%, transparent)', outlineOffset: 3, borderRadius: 'var(--r-sm)' } : null) }}>
                         {dz ? <span aria-hidden="true" style={{
-                          position: 'absolute', background: 'var(--accent)', zIndex: 5,
+                          position: 'absolute', zIndex: 4, pointerEvents: 'none', borderRadius: 'var(--r-sm)',
+                          background: 'color-mix(in srgb, var(--accent) 14%, transparent)',
+                          border: '1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent)',
+                          ...(dz === 'left' ? { left: -14, top: 0, bottom: 0, width: 12 }
+                            : dz === 'right' ? { right: -14, top: 0, bottom: 0, width: 12 }
+                            : dz === 'top' ? { left: 0, right: 0, top: -16, height: 13 }
+                            : { left: 0, right: 0, bottom: -16, height: 13 }),
+                        }} /> : null}
+                        {dz ? <span aria-hidden="true" style={{
+                          position: 'absolute', background: 'var(--accent)', zIndex: 5, borderRadius: 3,
                           ...(dz === 'left' ? { left: -10, top: 0, bottom: 0, width: 3 }
                             : dz === 'right' ? { right: -10, top: 0, bottom: 0, width: 3 }
                             : dz === 'top' ? { left: 0, right: 0, top: -3, height: 3 }
@@ -1515,6 +1540,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               ))}
             </div>
           ))}
+          {pageAiBusy === 'actions' ? (
+            <div className="pg-ai-ph pg-ai-ph--page" role="status" aria-live="polite" style={{ marginTop: 10 }}>
+              <span className="pg-ai-ph__spark">✦</span>
+              <span className="pg-ai-ph__label">Extracting action items — they'll be added here…</span>
+              <span className="pg-ai-ph__bar" aria-hidden="true"><i /></span>
+            </div>
+          ) : null}
         </div>
         </CollabCaretCtx.Provider>
         {!locked ? (

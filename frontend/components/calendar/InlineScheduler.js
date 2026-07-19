@@ -192,7 +192,7 @@ export default function InlineScheduler({
   const [title, setTitle] = useState(ev.title || '');
   const [allDay, setAllDay] = useState(!!ev.all_day);
   const [recurrence, setRecurrence] = useState(ev.recurrence || 'none');
-  const [color, setColor] = useState(ev.color || EVENT_COLORS[0].hex);
+  const [color, setColor] = useState(ev.color || (EVENT_COLORS.find((c) => c.name !== 'Steel') || EVENT_COLORS[0]).hex);
   const [location, setLocation] = useState(ev.location || '');
   const [description, setDescription] = useState(ev.description || '');
   const [busy, setBusy] = useState(ev.busy === false ? 'free' : 'busy');
@@ -353,7 +353,6 @@ export default function InlineScheduler({
       {/* top row: kind label (left) + the date pill (right) — reference cal-sched-top */}
       <div className="cal-sched-top">
         <span className="cal-sched-kind">{isNew ? (isMeeting ? 'New meeting' : 'New event') : 'Edit event'}</span>
-        <DateField value={start} onChange={changeStartDate} />
       </div>
 
       <input ref={titleRef} className="cal-sched-title" placeholder="Add title" value={title}
@@ -408,7 +407,7 @@ export default function InlineScheduler({
                   {!isNew ? (
                     <button type="button" className="cal-meet-join" onClick={() => openMeeting(ev.id)}><Icon name="video" size={14} />Join meeting now</button>
                   ) : (
-                    <div className="cal-meet-note">A Vernais Meet link is added when you save. Guests get the join link.</div>
+                    null
                   )}
                 </div>
               ) : null}
@@ -435,7 +434,7 @@ export default function InlineScheduler({
                 </button>
                 {colorOpen ? (
                   <div className="cal-pop cal-color-pop" role="menu">
-                    {EVENT_COLORS.map((c) => (
+                    {EVENT_COLORS.filter((c) => c.name !== 'Steel').map((c) => (
                       <button type="button" key={c.hex} className="cal-color-opt" title={c.name} style={{ background: c.hex }}
                         onClick={() => { setColor(c.hex); setColorOpen(false); }} aria-label={c.name}>
                         {c.hex === color ? <Icon name="check" size={12} /> : null}

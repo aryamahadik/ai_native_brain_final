@@ -1745,7 +1745,7 @@ def meeting_join_ep(eid: str):
                                       body=f"{name} started the meeting. Tap to join.",
                                       actor={"id": uid, "name": name})
     return {"ok": True, "url": meetings.livekit.public_url(), "token": token, "room": room,
-            "identity": uid, "name": name, "is_organizer": is_org, "title": ev.get("title") or "Meeting",
+            "identity": uid, "name": name, "avatar": (me.get("avatar") or ""), "is_organizer": is_org, "title": ev.get("title") or "Meeting",
             # recording = is this meeting's transcript being captured + saved; can_record = may I toggle it
             # (organizer only); initiative_id = the linked initiative (drives the transcript routing).
             "recording": bool(ev.get("transcript_recording")), "can_record": is_org,
