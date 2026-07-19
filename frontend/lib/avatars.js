@@ -237,6 +237,11 @@ export function Avatar({ id, seed, size = 40, rounded = true, className, style, 
       aria-label={title || 'Avatar'}
       style={{
         display: 'inline-block', width: size, height: size, flex: 'none', lineHeight: 0,
+        // Always-light surface + subtle ring UNDER the avatar SVG so it stays visible in dark mode even if
+        // an avatar's own background rect is ever missing (legacy/cached ids) — the character never floats
+        // on the near-black canvas. Fixed #fff (not a theme token): the avatars' pastel surfaces are light
+        // in both themes. Placed before ...style so a caller can still override.
+        background: '#fff', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)',
         borderRadius: rounded ? Math.round(size * 0.26) : 0, overflow: 'hidden', ...style,
       }}
       dangerouslySetInnerHTML={{ __html: svg }}

@@ -28,4 +28,19 @@ export async function getActivity({ limit = 40, offset = 0, category = null, q =
   return data || { events: [], has_more: false, counts: {}, total: 0 };
 }
 
-export default { getActivity };
+// Fetch the full activity set (capped) by paging getActivity — honors the active category/search filter,
+// reusing the same IAM-gated + visibility-filtered endpoint. maxPages×pageSize bounds a runaway export.
+export async function exportActivity({ category = null, q = null, maxPages = 20, pageSize = 500 } = {}) {
+  const all = [];
+  let offset = 0;
+  for (let i = 0; i < maxPages; i++) {
+    const data = await getActivity({ limit: pageSize, offset, category, q });
+    const ev = (data && data.events) || [];
+    all.push(...ev);
+    if (!data || !data.has_more || ev.length === 0) break;
+    offset += ev.length;
+  }
+  return all;
+}
+
+export default { getActivity, exportActivity };

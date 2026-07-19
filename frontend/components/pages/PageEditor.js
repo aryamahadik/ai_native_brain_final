@@ -21,6 +21,7 @@ import EquationBlock from './EquationBlock';
 import TocBlock from './TocBlock';
 import PageComments from './PageComments';
 import PageHistory from './PageHistory';
+import { exportPageMarkdown, exportPageHtml, exportPagePdf } from '@/lib/pageExport';
 import EmojiPicker from './EmojiPicker';
 import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
@@ -1193,6 +1194,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                     onClick={() => { if (importing || locked) return; setMoreMenu(false); importRef.current && importRef.current.click(); }}>
                     <span>⬆</span><span className="menu__item-t">{importing ? 'Importing…' : 'Import document'}</span>
                   </div>
+                  {/* EXPORT (Notion-style) — client-side, works even on a view-only/locked page (read-only). */}
+                  <div className="menu__sep" />
+                  <div className="menu__group">Export</div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); exportPagePdf(blocks, { title, icon }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
                 </div>
               ) : null}
             </div>

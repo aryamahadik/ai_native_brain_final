@@ -105,7 +105,7 @@
 .acct{ display:flex; align-items:center; gap:9px; padding:11px 14px 11px 22px; margin:0; border-top:1px solid var(--hairline); cursor:pointer; flex:none; background:var(--bg-elev); transition:background var(--d1); }
 .acct:hover{ background:var(--hover); }
 .acct__av{ position:relative; }
-.acct__pres{ position:absolute; right:-1px; bottom:-1px; width:9px; height:9px; border-radius:50%; border:2px solid var(--bg-elev); background:var(--success); }
+/* .acct__pres removed — StatusDot now renders directly on the .acct__av corner (draws its own disc+ring). */
 .acct__meta{ display:flex; flex-direction:column; line-height:1.15; min-width:0; }
 .acct__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .acct__status{ font-size:var(--t-xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

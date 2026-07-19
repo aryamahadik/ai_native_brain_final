@@ -8,8 +8,9 @@ import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import DataSubnav from './DataSubnav';
 import DataBrandLogo from './DataBrandLogo';
 import {
-  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState,
+  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState, useMenu,
 } from '@/components/atmos-ui';
+import { exportMenuItems, columnsFromRows } from '@/lib/tableExport';
 
 const DataGraphView = dynamic(() => import('./DataGraphView'), {
   ssr: false,
@@ -29,6 +30,24 @@ import './validationGraph.css';
 
 
 const PAGE_SIZE = 50;
+
+// Columns written to a Data export (CSV/Excel/JSON). Fuller than the visible table — the export
+// serializes the ACTIVE filtered set (already ≤5,000 rows; narrow with filters for a specific slice).
+const DATA_EXPORT_COLUMNS = [
+  { key: 'label', label: 'Name' },
+  { key: 'node_type', label: 'Type' },
+  { key: 'entity_type', label: 'Entity type' },
+  { key: 'integration', label: 'Integration' },
+  { key: 'stream', label: 'Stream' },
+  { key: 'route', label: 'Lane' },
+  { key: 'degree', label: 'Connections' },
+  { key: 'source_count', label: 'Sources' },
+  { key: 'member_count', label: 'Members' },
+  { key: 'source_domain', label: 'Source domain' },
+  { key: 'source_url', label: 'Source URL' },
+  { key: 'created_at', label: 'Updated' },
+  { key: 'id', label: 'Node ID' },
+];
 
 // ── color + label helpers (shared with the Graph explorer for visual consistency) ──
 const INTEGRATIONS_ORDER = ['jira', 'linear', 'github', 'gitlab', 'zendesk', 'intercom', 'slack',
@@ -110,7 +129,8 @@ function pmSourcesToSlugs(names, slugByName) {
 }
 
 export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId = null, onConsumeNode, onOpenChange, can = () => true } = {}) {
-  const canAddNode = can('data.add_node');   // create/export KG nodes = ELEVATED (admin); everyone can browse
+  const canAddNode = can('data.add_node');   // create KG nodes = ELEVATED (admin); everyone can browse + export
+  const openExportMenu = useMenu();
   const [facets, setFacets] = useState(null);
   const [sectionTab, setSectionTab] = useState('nodes');
   const isNodeSection = sectionTab === 'nodes' || sectionTab === 'graph';
@@ -440,10 +460,13 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
               )}
             </div>
             <div className="phead__actions row gap2">
-              {canAddNode && <Button icon="upload" title="Export (coming soon)">Export</Button>}
-              {isNodeSection && canAddNode && (
-                <Button variant="accent" pill icon="plus" title="New node (coming soon)">New node</Button>
-              )}
+              <Button icon="upload"
+                title={`Export ${total.toLocaleString()} ${isNodeSection ? 'node' : 'scrape'}${total === 1 ? '' : 's'} — narrow with filters first, then export exactly that set (up to 5,000 rows)`}
+                onClick={(e) => {
+                  const rows = isNodeSection ? filteredNodes : scrapedFiltered;
+                  const cols = isNodeSection ? DATA_EXPORT_COLUMNS : columnsFromRows(rows, ['__raw']);
+                  openExportMenu(e.currentTarget, exportMenuItems(() => rows, cols, isNodeSection ? 'atmos-data' : 'atmos-scrapes'));
+                }}>Export</Button>
               {sectionTab === 'scrapes' && (
                 <Button variant="accent" pill icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
               )}

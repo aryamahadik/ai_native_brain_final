@@ -835,58 +835,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     }
   };
 
-  const exportCsv = () => {
-    const cols = [
-      "name",
-      "type",
-      "category",
-      "impact",
-      "product_name",
-      "stage",
-      "signals",
-      "confidence_pct",
-      "owner",
-      "reporter",
-      "updated_at",
-    ];
-    const head = [
-      "Name",
-      "Type",
-      "Category",
-      "Impact",
-      "Product",
-      "Stage",
-      "Signals",
-      "Confidence %",
-      "Owner",
-      "Reporter",
-      "Updated",
-    ];
-    const esc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-    const lines = [head.map(esc).join(",")];
-    filtered.forEach((it) =>
-      lines.push(
-        cols
-          .map((c) =>
-            esc(
-              c === "owner"
-                ? it.owner?.name
-                : c === "reporter"
-                  ? it.reporter?.name
-                  : it[c],
-            ),
-          )
-          .join(","),
-      ),
-    );
-    const blob = new Blob([lines.join("\n")], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "initiatives.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-
   // an open initiative replaces the table with its full detail view
   if (openId) {
     return (
@@ -1022,9 +970,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
                   </button>
                 ))}
               </div>
-              <Button icon="upload" onClick={exportCsv}>
-                Export
-              </Button>
               <Button
                 variant="accent"
                 pill

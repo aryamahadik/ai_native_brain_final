@@ -15,7 +15,8 @@
 // Static markup → real atmosphor classes (phead, tbl/tbl--card, mono, faint, role-pill…).
 // Interactive → atmos-ui. All inline color/spacing/type via var(--token).
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getActivity } from '@/lib/activityApi';
+import { getActivity, exportActivity } from '@/lib/activityApi';
+import { downloadBlob } from '@/lib/tableExport';
 import { resolveSlug } from '@/lib/integrationLogos';
 import UserAvatar from '@/components/UserAvatar';
 import {
@@ -194,6 +195,23 @@ export default function ActivityLog() {
   const qDebounce = useRef(null);
   const [qLive, setQLive] = useState('');   // debounced search actually sent
   const [detail, setDetail] = useState(null); // row-click audit drawer
+  const [exporting, setExporting] = useState(false);
+
+  // Export the activity log as JSON — honors the active category + search filter (what the user sees).
+  const doExport = useCallback(async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const events = await exportActivity({ category: cat, q: qLive });
+      const payload = { exported_at: new Date().toISOString(), filter: { category: cat, q: qLive || '' }, total: events.length, events };
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadBlob(`activity-log-${stamp}.json`, JSON.stringify(payload, null, 2), 'application/json');
+    } catch (e) {
+      setError(e.message || 'Could not export the activity log.');
+    } finally {
+      setExporting(false);
+    }
+  }, [cat, qLive, exporting]);
 
   // initial / filter load (page 1, replaces)
   const load = useCallback(async ({ silent = false } = {}) => {
@@ -290,7 +308,7 @@ export default function ActivityLog() {
               disabled={refreshing}
               onClick={() => load()}
             />
-            <Button icon="upload" onClick={() => load()}>Export log</Button>
+            <Button icon="upload" disabled={exporting} onClick={doExport} title="Export the activity log as JSON (honors the active filter)">{exporting ? 'Exporting…' : 'Export log'}</Button>
           </div>
         </div>
 

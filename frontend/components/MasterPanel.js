@@ -359,9 +359,9 @@ export default function MasterPanel({
             <span style={{ ...ART_BOX, width: collapsed ? 28 : 32, height: collapsed ? 28 : 32, borderRadius: 'var(--r)', display: 'inline-flex' }}>
               <Avatar id={user?.avatar} seed={user?.email || user?.name} size={collapsed ? 28 : 32} rounded={false} />
             </span>
-            <span className="acct__pres" style={{ overflow: 'hidden' }}>
-              <StatusDot status={presence} size={9} ring="var(--bg-elev)" />
-            </span>
+            {/* StatusDot anchors to the .acct__av corner directly (it draws its own colored disc + ring) —
+                NOT inside an overflow:hidden bubble that clipped it and double-painted a green background. */}
+            <StatusDot status={presence} size={collapsed ? 9 : 10} ring="var(--bg-elev)" />
           </span>
           {!collapsed && (
             <span className="acct__meta">
@@ -390,7 +390,7 @@ export default function MasterPanel({
                       style={{ width: '100%', background: 'transparent', border: 0, cursor: 'pointer' }}
                       onClick={(e) => { e.stopPropagation(); setPresence(o.id); setStatusOpen(false); }}>
                 {/* the status emoji (its glyph conveys the status) */}
-                <span style={{ fontSize: 15, lineHeight: 1, width: 18, textAlign: 'center' }}>{o.emoji}</span>
+                <span style={{ fontSize: 13, lineHeight: 1, width: 16, textAlign: 'center', flex: 'none' }}>{o.emoji}</span>
                 <span className="menu__item-t">{o.label}</span>
                 {presence === o.id && <span className="menu__item-ck"><Icon name="check" size={14} /></span>}
               </button>
