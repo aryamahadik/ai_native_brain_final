@@ -2,43 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSession } from '@/lib/session';
 
-/** The chosen product avatar (rendered identically to the app via @dicebear, dynamically imported so
- *  anonymous visitors never load it), or a black fallback with the user's initial. */
-function NavAvatar({
-  avatar,
-  email,
-  name,
-}: {
-  avatar: string | null;
-  email: string;
-  name: string;
-}) {
-  const [svg, setSvg] = useState<string | null>(null);
-  useEffect(() => {
-    if (!avatar) return; // no chosen avatar → the black fallback below (no @dicebear load)
-    let live = true;
-    import('@/lib/avatars')
-      .then((m) => {
-        if (live) setSvg(m.avatarSvgString(avatar, email));
-      })
-      .catch(() => {
-        /* keep the black fallback */
-      });
-    return () => {
-      live = false;
-    };
-  }, [avatar, email]);
-
-  // The `avatar &&` guard means a stale svg from a previous id never shows once avatar clears/changes.
-  if (avatar && svg) {
-    return (
-      <span
-        className="site-nav__avatar"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: svg }}
-      />
-    );
-  }
+/** Compact account mark: always show the profile's first initial, never an image avatar. */
+function NavAvatar({ email, name }: { email: string; name: string }) {
   const initial = (name || email || '?').trim().charAt(0).toUpperCase();
   return (
     <span className="site-nav__avatar site-nav__avatar--black" aria-hidden="true">
@@ -47,9 +12,8 @@ function NavAvatar({
   );
 }
 
-/** The right-hand nav account control. Anonymous → a "Sign in" link (unchanged). Signed in → the user's
- *  real product avatar with a dropdown (Go to Dashboard / Activate, and Sign out). Same session as the
- *  product, so the whole thing feels like one app on one domain. */
+/** The right-hand nav account control. Anonymous → a "Sign in" link. Signed in → the user's initial
+ *  with a dynamic glass dropdown (Go to Dashboard / Activate, and Sign out). */
 export function NavAccount({ mobile = false }: { mobile?: boolean }) {
   const { state, user, logout, productUrl } = useSession();
   const [open, setOpen] = useState(false);
@@ -94,7 +58,7 @@ export function NavAccount({ mobile = false }: { mobile?: boolean }) {
     return (
       <div className="site-nav__mobile-account">
         <div className="site-nav__mobile-me">
-          <NavAvatar avatar={user.avatar} email={user.email} name={user.name} />
+          <NavAvatar email={user.email} name={user.name} />
           <span className="site-nav__mobile-me-text">
             <span className="site-nav__mobile-me-name">{user.name || user.email}</span>
             <span className="site-nav__mobile-me-sub">{subLabel}</span>
@@ -120,7 +84,7 @@ export function NavAccount({ mobile = false }: { mobile?: boolean }) {
         aria-label="Account menu"
         onClick={() => setOpen((v) => !v)}
       >
-        <NavAvatar avatar={user.avatar} email={user.email} name={user.name} />
+        <NavAvatar email={user.email} name={user.name} />
       </button>
       {open && (
         <div className="site-nav__menu" role="menu">

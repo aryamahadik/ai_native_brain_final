@@ -9,6 +9,7 @@
   --nav-ink: #fff;
   --nav-cta-bg: #fff;
   --nav-cta-ink: #101010;
+  --nav-hover: rgba(255, 255, 255, 0.08);
   --nav-border: rgba(255, 255, 255, 0.16);
   --nav-shadow: 0 16px 42px -20px rgba(0, 0, 0, 0.52);
   --mega-bg: var(--nav-bg);
@@ -59,6 +60,7 @@
   --nav-ink: #101010;
   --nav-cta-bg: #101010;
   --nav-cta-ink: #fff;
+  --nav-hover: rgba(16, 16, 16, 0.06);
   --nav-border: rgba(16, 16, 16, 0.12);
   --nav-shadow: 0 16px 42px -20px rgba(16, 16, 16, 0.24);
   --mega-bg: var(--nav-bg);
@@ -76,6 +78,7 @@
   --nav-ink: #fff;
   --nav-cta-bg: #fff;
   --nav-cta-ink: #101010;
+  --nav-hover: rgba(255, 255, 255, 0.08);
   --nav-border: rgba(255, 255, 255, 0.1);
   --nav-shadow: 0 16px 42px -20px rgba(0, 0, 0, 0.52);
   --mega-bg: var(--nav-bg);
@@ -443,6 +446,8 @@
   --mobile-eyebrow: rgba(255, 255, 255, 0.4);
   --mobile-hover: rgba(255, 255, 255, 0.06);
   --mobile-accent: #a7d0ef;
+  --mobile-avatar-bg: #fff;
+  --mobile-avatar-ink: #101010;
   position: fixed;
   top: 84px; /* clears the 58px floating island and its 12px breathing room */
   left: 10px;
@@ -486,6 +491,8 @@
   --mobile-eyebrow: rgba(16, 16, 16, 0.46);
   --mobile-hover: rgba(16, 16, 16, 0.06);
   --mobile-accent: #3f7fb8;
+  --mobile-avatar-bg: #101010;
+  --mobile-avatar-ink: #fff;
 }
 .site-nav__mobile.is-open {
   opacity: 1;
@@ -656,16 +663,16 @@
   overflow: hidden;
   line-height: 0;
   flex: none;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+  background: var(--nav-ink, var(--mobile-avatar-bg));
+  color: var(--nav-cta-ink, var(--mobile-avatar-ink));
+  box-shadow: none;
   transition: box-shadow 0.2s ease;
 }
 .site-nav__account-btn:hover .site-nav__avatar,
 .site-nav__account.is-open .site-nav__avatar {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+  box-shadow: 0 0 0 2px var(--nav-ink);
 }
 .site-nav__avatar--black {
-  background: #0b0b0d;
-  color: #fff;
   font-size: 13px;
   font-weight: 600;
   font-family: inherit;
@@ -683,11 +690,13 @@
   min-width: 220px;
   padding: 6px;
   border-radius: 14px;
-  background: rgba(20, 20, 23, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: var(--nav-bg);
+  background-clip: padding-box;
+  border: 0;
+  box-shadow: var(--nav-shadow);
+  -webkit-backdrop-filter: saturate(180%) blur(48px);
+  backdrop-filter: saturate(180%) blur(48px);
+  isolation: isolate;
   z-index: 60;
   animation: site-nav-menu-in 0.16s ease;
 }
@@ -707,19 +716,19 @@
   gap: 2px;
   padding: 10px 12px;
   margin-bottom: 4px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--nav-border);
 }
 .site-nav__menu-name {
   font-size: 13.5px;
   font-weight: 550;
-  color: #fff;
+  color: var(--nav-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .site-nav__menu-sub {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--mega-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -733,7 +742,7 @@
   border: 0;
   border-radius: 9px;
   background: none;
-  color: rgba(255, 255, 255, 0.82);
+  color: var(--nav-ink);
   font-size: 13.5px;
   font-weight: 450;
   font-family: inherit;
@@ -744,8 +753,8 @@
     color 0.15s ease;
 }
 .site-nav__menu-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  background: var(--nav-hover);
+  color: var(--nav-ink);
 }
 .site-nav__menu-item--danger:hover {
   color: #ff8a8a;
@@ -776,14 +785,14 @@
 .site-nav__mobile-me-name {
   font-size: 15px;
   font-weight: 550;
-  color: #fff;
+  color: var(--mobile-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .site-nav__mobile-me-sub {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--mobile-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -801,7 +810,7 @@ button.site-nav__mobile-signin {
   border-radius: 160px;
   border: 0;
   background: none;
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--mobile-muted);
   font-size: 15px;
   font-weight: 500;
   font-family: inherit;

@@ -788,6 +788,21 @@
   max-width:none; aspect-ratio:auto; width:100%; align-self:stretch;
 }
 
+/* The six product walkthroughs should read as substantial product moments on
+   desktop. The floating-card graphics above intentionally keep their own fit;
+   these regular screens can use more of the art half instead of stopping at
+   the original 600px cap. */
+@media (min-width:961px) {
+  .how-it-works-root #step-02 .hiw2-box-screen,
+  .how-it-works-root #step-04 .hiw2-box-screen,
+  .how-it-works-root #step-05 .hiw2-box-screen,
+  .how-it-works-root #step-06 .hiw2-box-screen,
+  .how-it-works-root #step-07 .hiw2-box-screen,
+  .how-it-works-root #step-08 .hiw2-box-screen {
+    max-width:760px;
+  }
+}
+
 /* --- content flow / spacing ---
    Scoped under .how-it-works so these (0,3,0) rules beat the base
    p/ul/h {margin:0} resets (0,2,1); otherwise every text block collapses to 0. */
