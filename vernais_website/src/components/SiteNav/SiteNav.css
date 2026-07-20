@@ -7,6 +7,8 @@
 .site-nav {
   --nav-bg: rgba(9, 9, 11, 0.7);
   --nav-ink: #fff;
+  --nav-cta-bg: #fff;
+  --nav-cta-ink: #101010;
   --nav-border: rgba(255, 255, 255, 0.16);
   --nav-shadow: 0 16px 42px -20px rgba(0, 0, 0, 0.52);
   --mega-bg: var(--nav-bg);
@@ -25,7 +27,7 @@
   background: var(--nav-bg);
   -webkit-backdrop-filter: saturate(180%) blur(48px);
   backdrop-filter: saturate(180%) blur(48px);
-  border: 1px solid var(--nav-border);
+  border: 0;
   border-radius: 14px;
   box-shadow: var(--nav-shadow);
   font-family:
@@ -55,6 +57,8 @@
 .site-nav__mega[data-theme='light'] {
   --nav-bg: rgba(255, 255, 255, 0.25);
   --nav-ink: #101010;
+  --nav-cta-bg: #101010;
+  --nav-cta-ink: #fff;
   --nav-border: rgba(16, 16, 16, 0.12);
   --nav-shadow: 0 16px 42px -20px rgba(16, 16, 16, 0.24);
   --mega-bg: var(--nav-bg);
@@ -70,6 +74,8 @@
 .site-nav__mega[data-theme='dark'] {
   --nav-bg: rgba(9, 9, 11, 0.38);
   --nav-ink: #fff;
+  --nav-cta-bg: #fff;
+  --nav-cta-ink: #101010;
   --nav-border: rgba(255, 255, 255, 0.1);
   --nav-shadow: 0 16px 42px -20px rgba(0, 0, 0, 0.52);
   --mega-bg: var(--nav-bg);
@@ -181,7 +187,7 @@
   isolation: isolate;
   -webkit-backdrop-filter: saturate(180%) blur(48px);
   backdrop-filter: saturate(180%) blur(48px);
-  border: 1px solid var(--nav-border);
+  border: 0;
   border-radius: 14px;
   box-shadow: var(--nav-shadow);
   font-family:
@@ -339,10 +345,10 @@
   align-items: center;
   height: 32px;
   padding: 0 16px;
-  border: 1px solid currentColor;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--nav-ink);
+  border: 0;
+  border-radius: 160px;
+  background: var(--nav-cta-bg);
+  color: var(--nav-cta-ink);
   font-size: 13.5px;
   font-weight: 550;
   text-decoration: none;
@@ -354,17 +360,6 @@
 }
 .site-nav__cta:hover {
   transform: translateY(-1px);
-  background: rgba(255, 255, 255, 0.14);
-}
-.site-nav[data-theme='light'] .site-nav__cta {
-  background: #101010;
-  border-color: #101010;
-  color: #fff;
-}
-.site-nav[data-theme='dark'] .site-nav__cta {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.5);
-  color: #fff;
 }
 
 /* Home hero: keep only contrast-safe controls visible until the reader moves
@@ -389,9 +384,7 @@
   color: #fff;
 }
 .site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__cta {
-  background: transparent;
-  border-color: #fff;
-  color: #fff;
+  mix-blend-mode: normal;
 }
 
 /* ---- mobile hamburger button ---- */

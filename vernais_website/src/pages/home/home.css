@@ -132,7 +132,9 @@
 .home-root .home-hero-image {
   position:absolute; inset:0; z-index:0;
   width:100%; height:100%;
-  background:url('/assets/hero-bg/hero-bg.png') center/cover no-repeat #0a0403;
+  background:
+    url('/assets/hero-bg/hero-bg.avif') center/cover no-repeat,
+    url('/assets/hero-bg/hero-bgg.png') center/cover no-repeat #0a0403;
   pointer-events:none;
 }
 .home-root .home-hero-scrim {position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(180deg,rgba(8,12,18,.44) 0%,rgba(8,12,18,.16) 15%,rgba(8,12,18,.04) 40%,rgba(10,4,3,.22) 62%,rgba(10,4,3,.6) 82%,rgba(10,4,3,.92) 94%,#0a0403 100%),radial-gradient(120% 72% at 50% 46%,rgba(8,12,18,.22),transparent 74%)}
@@ -513,4 +515,3 @@
   .home-root .home-voices-box {max-width:100%}
   .home-root .home-vcard {padding:30px 28px}
 }
-
