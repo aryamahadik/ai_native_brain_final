@@ -21,6 +21,16 @@ const PRODUCT_BLURBS: Record<string, string> = {
 
 type NavTheme = 'light' | 'dark';
 
+function darkHeroIsVisible(): boolean {
+  const hero = Array.from(document.querySelectorAll('section')).find((section) =>
+    Array.from(section.classList).some(
+      (className) => className === 'home-hero--photo' || className.endsWith('-hero'),
+    ),
+  );
+  if (!hero) return window.scrollY <= 32;
+  return hero.getBoundingClientRect().bottom > 72;
+}
+
 const backgroundImageCache = new Map<string, Promise<HTMLImageElement | null>>();
 let sampleCanvas: HTMLCanvasElement | null = null;
 
@@ -211,6 +221,7 @@ export function SiteNav() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [navTheme, setNavTheme] = useState<NavTheme>('dark');
+  const scrolledRef = useRef(false);
   const navRef = useRef<HTMLElement>(null);
   const navThemeRef = useRef<NavTheme>('dark');
   const themeInitializedRef = useRef(false);
@@ -245,13 +256,15 @@ export function SiteNav() {
     let settleTimer = 0;
     const heroTheme: NavTheme = location.pathname.startsWith('/docs') ? 'light' : 'dark';
     const updateTheme = () => {
-      const showGlass = window.scrollY > 32;
-      // Mobile hero artwork shifts slightly while the image settles. Keep
-      // the hero ink locked through that first movement so it cannot flash
-      // black/white, while the glass island still appears after 32px.
-      const heroThemeLock = window.innerWidth <= 860 ? 160 : 32;
-      const atHeroTop = window.scrollY <= heroThemeLock;
-      setScrolled(showGlass);
+      // Keep the glass transition hysteretic so mobile momentum scrolling
+      // cannot bounce the navbar between transparent and frosted states.
+      const showGlass =
+        window.scrollY > 48 ? true : window.scrollY < 16 ? false : scrolledRef.current;
+      if (showGlass !== scrolledRef.current) {
+        scrolledRef.current = showGlass;
+        setScrolled(showGlass);
+      }
+      const heroVisible = location.pathname.startsWith('/docs') || darkHeroIsVisible();
       cancelAnimationFrame(frame);
 
       // Product heroes are intentionally authored as dark, full-bleed
@@ -261,7 +274,7 @@ export function SiteNav() {
       // deliberate light-page exception: its content starts white and needs
       // dark navbar ink immediately. Once the reader scrolls, the normal
       // light/dark detector takes over.
-      if (atHeroTop) {
+      if (heroVisible) {
         latestRequest += 1;
         pendingThemeRef.current = null;
         themeInitializedRef.current = true;
