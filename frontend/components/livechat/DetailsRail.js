@@ -58,9 +58,15 @@ function FilesSection({ files, onOpenImage }) {
             const url = fileUrl(f.url);
             const isImg = (f.content_type || '').startsWith('image/');
             return (
+              /* An IMAGE shows the image. A "JPG" badge tells you the format you could already
+                 read off the filename — it does not tell you WHICH picture this is, which is the
+                 only reason you're scanning this list. Documents keep the format badge, where it
+                 genuinely is the most useful glyph available. */
               <div key={f.id + f.message_id} className="lc-file" title={f.filename}
                 onClick={() => { if (isImg && onOpenImage) onOpenImage(url); else window.open(url, '_blank', 'noopener'); }}>
-                <FileBadge ext={f._ext} size={26} />
+                {isImg
+                  ? <img className="lc-file__thumb" src={url} alt={f.filename} loading="lazy" />
+                  : <FileBadge ext={f._ext} size={26} />}
                 <div className="lc-file__main">
                   <div className="lc-file__name">{f.filename}</div>
                   <div className="lc-file__meta">{(f.author_name || '').split(' ')[0] || 'Someone'} · {fmtShort(f.created_at)}</div>
@@ -121,8 +127,61 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
   );
 }
 
+/* RESIZE GRIP — the rail was a fixed 300px, which is too narrow for a long file list and too wide
+   when you just want the member list out of the way. Drag the left edge to size it.
+   Pointer events (not mouse) so it works with a trackpad, pen and touch; capture keeps the drag
+   alive when the cursor outruns the 6px handle. Width is clamped and reported UP so the page can
+   persist it. Double-click resets to the default. */
+const RAIL_MIN = 240;
+const RAIL_MAX = 620;
+const RAIL_DEFAULT = 300;
+
+function useRailResize(width, onResize) {
+  const [dragging, setDragging] = useState(false);
+  const onPointerDown = (e) => {
+    if (e.button != null && e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width || RAIL_DEFAULT;
+    const target = e.currentTarget;
+    try { target.setPointerCapture(e.pointerId); } catch { /* not fatal */ }
+    setDragging(true);
+    // the rail is on the RIGHT, so dragging LEFT (negative dx) makes it WIDER
+    const move = (ev) => {
+      const next = Math.max(RAIL_MIN, Math.min(RAIL_MAX, startW + (startX - ev.clientX)));
+      onResize(next);
+    };
+    const up = () => {
+      setDragging(false);
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', up);
+      target.removeEventListener('pointercancel', up);
+      try { target.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', up);
+    target.addEventListener('pointercancel', up);
+  };
+  return { dragging, onPointerDown };
+}
+
+function RailGrip({ width, onResize }) {
+  const { dragging, onPointerDown } = useRailResize(width, onResize);
+  return (
+    <span
+      className={`lc-rail__grip${dragging ? ' lc-rail__grip--on' : ''}`}
+      onPointerDown={onPointerDown}
+      onDoubleClick={() => onResize(RAIL_DEFAULT)}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize panel"
+      title="Drag to resize · double-click to reset"
+    />
+  );
+}
+
 export default function DetailsRail({
-  view, rosterMap, presence, me, isAdmin, roster = [], tick = 0,
+  view, rosterMap, presence, me, isAdmin, roster = [], tick = 0, width = RAIL_DEFAULT, onResize = () => {},
   onClose, onJumpTo, onOpenProfile, onOpenImage, onChannelUpdated, onRoomUpdated, onLeaveRoom,
 }) {
   const [pins, setPins] = useState([]);
@@ -208,7 +267,8 @@ export default function DetailsRail({
     const pu = rosterMap[peer] || {};
     const st = presence[peer] || 'offline';
     return (
-      <aside className="split__rail lc-rail">
+      <aside className="split__rail lc-rail" style={{ width }}>
+        <RailGrip width={width} onResize={onResize} />
         <div className="lc-rail__head">
           <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>Profile</div>
           <IconButton variant="ghost" size="sm" title="Close" icon={<Icon name="x" size={15} />} onClick={onClose} />
@@ -238,7 +298,8 @@ export default function DetailsRail({
   if (isGroup) {
     const candidates = roster.filter((u) => u.id !== me && !memberIds.includes(u.id));
     return (
-      <aside className="split__rail lc-rail">
+      <aside className="split__rail lc-rail" style={{ width }}>
+        <RailGrip width={width} onResize={onResize} />
         <div className="lc-rail__head">
           <div className="lc-rail__title">
             <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{view.title}</div>

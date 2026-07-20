@@ -7,6 +7,11 @@ import { searchMessages } from '@/lib/livechatApi';
 import Icon from './icons';
 import { IconButton } from '@/components/atmos-ui';
 
+// Forward EVERY argument to the upload API. The composer calls (file, isSpoiler, onProgress); a
+// 1-arg wrapper silently swallowed the progress callback, which would leave the new upload bar
+// frozen at 0% for the whole transfer.
+const uploadWithArgs = (...args) => import('@/lib/livechatApi').then((m) => m.uploadFile(...args));
+
 export default function ChatArea({
   view, messages, me, rosterMap, presence, isAdmin, typingUsers = [], e2eeMap = {},
   roster, channels, initiatives = [], hasMore, loadingMore, newFromSeq = 0,
@@ -245,9 +250,16 @@ export default function ChatArea({
         })}
       </div>
 
+      {/* The jump pill, the typing row and the composer share ONE relatively-positioned wrapper so
+          the pill can sit centred directly ABOVE the text box (`bottom:100%`). As a loose sibling
+          it had no anchor to hang off and sat in the bottom-right corner instead. */}
+      <div className="lc__composer-wrap">
       {showJump && (
-        <button type="button" className="lc__jump" onClick={jumpToBottom} title="Jump to latest">
-          <Icon name="chevron" size={13} style={{ transform: 'rotate(90deg)' }} /> Jump to latest
+        <button type="button" className="lc__jump" onClick={jumpToBottom} title="Back to the latest message">
+          {/* `chevron` ALREADY points down — the old rotate(90deg) turned it sideways, which is
+              the wrong-looking glyph on a "go down" control. No rotation. */}
+          <Icon name="chevron" size={14} />
+          <span>Back to bottom</span>
         </button>
       )}
 
@@ -277,9 +289,10 @@ export default function ChatArea({
         initiatives={initiatives}
         convId={`${view.kind}:${view.id}`}
         e2ee={!!(view.room && view.room.e2ee)}
-        uploadFile={(f) => import('@/lib/livechatApi').then((m) => m.uploadFile(f))}
+        uploadFile={uploadWithArgs}
         slowmode={view.channel ? view.channel.slowmode : 0}
       />
+      </div>
     </div>
   );
 }

@@ -720,3 +720,8 @@ html[data-theme="dark"] .cal-allday-chip:hover{
 .cal-evpop-body .cal-evpop-note { margin-bottom: 0; }
 .cal-evpop-body .cal-evpop-guest:first-of-type { margin-top: 1px; }
 .cal-evpop-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* video-meeting row: icon · label · switch, all on ONE centre line. The old markup nested the
+   label inside a block with a bottom margin, so the text sat above the icon's centre. */
+.cal-meet-row { align-items: center; }
+.cal-meet-row__t { flex: 1; min-width: 0; font-size: var(--t-sm); color: var(--ink-2); }

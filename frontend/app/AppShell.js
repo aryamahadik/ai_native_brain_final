@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import '@/lib/apiFetch';   // patch fetch to send the session cookie to the API (side-effect import)
+import { getShellNav } from '@/lib/shellNav';
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
 import { useAtmos } from '@/components/atmos-ui';
@@ -348,6 +349,9 @@ export default function AppShell() {
   // before the section reports it back.
   const [detailId, setDetailId] = useState(() => stateFromPath(pathname)?.detailId || null);
   const [detailSub, setDetailSub] = useState(() => stateFromPath(pathname)?.sub || null);
+  // Bumped ONLY as the fallback path of "click the active section to go to its root" (see
+  // navigateTo): it forces a remount for a section that reports a trail but no onRoot handler.
+  const [sectionNonce, setSectionNonce] = useState(0);
   // Live chat is kept MOUNTED across section switches (Discord/Slack-style: its WebSocket stays
   // connected so new messages + notifications arrive from ANY section, and returning to it is instant).
   // A hidden, kept-alive LiveChatPage must NOT rewrite another section's URL, so its open-conversation
@@ -468,13 +472,35 @@ export default function AppShell() {
   // reading the CURRENT permission set at click time.
   const navBlockedRef = useRef(() => false);
   useEffect(() => { navBlockedRef.current = sectionBlocked; });
+  // read the CURRENT section without making navigateTo re-create (it is a prop on the keep-alive chat)
+  const activeSectionRef = useRef(null);
   const navigateTo = useCallback((id) => {
     if (!id || !SECTIONS.includes(id)) return;
     if (navBlockedRef.current(id)) return;
+    // ── clicking the section you are ALREADY in returns to that section's ROOT ──
+    // Sections own their sub-view state internally (InitiativesPage keeps the open initiative,
+    // StoragePage the open folder, …). Clearing detailId here only resets the SHELL's copy, so
+    // the sidebar looked dead once you were deep inside a section. Every such page already
+    // registers `onRoot` with shellNav for its root breadcrumb — reuse exactly that, so this
+    // works for every current and future section without per-section wiring.
+    if (id === activeSectionRef.current) {
+      const nav = getShellNav();
+      if (nav.section === id && typeof nav.onRoot === 'function') {
+        setDetailId(null);
+        setDetailSub(null);
+        nav.onRoot();
+        return;
+      }
+      // No onRoot registered: either the section is already at its root (nothing to do) or it
+      // never reports a trail. Remount it so any internal sub-view is dropped — a deliberate
+      // last resort, since it also discards scroll/filters.
+      if (nav.section === id && nav.trail.length) setSectionNonce((n) => n + 1);
+    }
     setDetailId(null);
     setDetailSub(null);
     setActiveSection(id);
   }, []);
+  useEffect(() => { activeSectionRef.current = activeSection; }, [activeSection]);
 
   // Creating a workspace requires the account's OWN plan (billing off / bypass / a chosen plan).
   // A member with no plan can JOIN but never CREATE — so the create card is hidden for them.
@@ -728,7 +754,7 @@ export default function AppShell() {
               hiddenSections={hiddenSections}
             />
           )}
-          <div className="view" key={activeWorkspaceId || 'none'}>
+          <div className="view" key={`${activeWorkspaceId || 'none'}:${sectionNonce}`}>
             {entered && canChat && can('chat.use') && (
               <div style={{ display: onChat ? 'contents' : 'none' }}>
                 <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={navigateTo} />
@@ -758,7 +784,7 @@ export default function AppShell() {
             own layout root (`.split`/`.view`, all `flex:1;min-height:0`) fills the space below the TopBar.
             Keyed by workspace so a switch remounts + refetches. */}
         {self && (
-          <main className="main" key={activeWorkspaceId || 'none'} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <main className="main" key={`${activeWorkspaceId || 'none'}:${sectionNonce}`} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <TopBar
               section={activeSection}
               workspaceName={activeWorkspace?.name || 'Workspace'}

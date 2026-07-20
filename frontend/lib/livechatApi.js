@@ -105,7 +105,39 @@ export const getDevices = (user_id) =>
   call(`/api/livechat/devices/${encodeURIComponent(user_id)}`).then((d) => d.devices || []);
 
 // ── file upload ──────────────────────────────────────────────────────────────
-export async function uploadFile(file, isSpoiler = false) {
+export async function uploadFile(file, isSpoiler = false, onProgress = null) {
+  // XHR, not fetch, when the caller wants PROGRESS: fetch cannot report request-body progress, and
+  // an attachment that vanishes and reappears finished (with nothing on screen in between) reads as
+  // a bug. `onProgress(pct)` tracks bytes actually on the wire; the brief server-side store step
+  // afterwards is genuinely unmeasurable from here, so callers should show an indeterminate state
+  // at 100 rather than claim completion.
+  if (typeof onProgress === 'function') {
+    return new Promise((resolve, reject) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('is_spoiler', isSpoiler ? 'true' : 'false');
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}/api/livechat/upload`);
+      xhr.withCredentials = true;           // cross-origin in dev; XHR sends no cookie by default
+      if (xhr.upload) {
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+        };
+      }
+      xhr.onload = () => {
+        let data = null;
+        try { data = JSON.parse(xhr.responseText); } catch { /* handled below */ }
+        if (xhr.status < 200 || xhr.status >= 300 || !data || !data.attachment) {
+          reject(new Error((data && data.detail) || 'Upload failed'));
+          return;
+        }
+        resolve(data.attachment);
+      };
+      xhr.onerror = () => reject(new Error('Network error'));
+      xhr.onabort = () => reject(new Error('Upload canceled'));
+      xhr.send(fd);
+    });
+  }
   const fd = new FormData();
   fd.append('file', file);
   fd.append('is_spoiler', isSpoiler ? 'true' : 'false');

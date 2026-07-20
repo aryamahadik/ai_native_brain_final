@@ -163,26 +163,57 @@ export function LogsTab({ runs, onSync, syncing }) {
           </div>
         </Head>
         {!list.length ? <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>No sync runs yet — hit “Sync now”.</p> : (
-          <div>
+          /* A real table. Every run used to cram "records · duration · errors" into ONE cell as a
+             dot-joined string, so nothing lined up between rows and comparing two runs meant
+             reading both lines. Each fact now owns a column, with a header naming it and the
+             numbers right-aligned + tabular so they compare straight down the column. */
+          <div className="ig-runs" role="table" aria-label="Sync runs">
+            <div className="ig-runs__head" role="row">
+              <span role="columnheader" />
+              <span role="columnheader">Started</span>
+              <span role="columnheader">Source</span>
+              <span role="columnheader" className="ig-runs__num">Records</span>
+              <span role="columnheader" className="ig-runs__num">Duration</span>
+              <span role="columnheader" className="ig-runs__num">Errors</span>
+              <span role="columnheader" />
+            </div>
             {list.map((r) => {
               const errs = r.error_count || 0;
               const results = Array.isArray(r.stream_results) ? r.stream_results : [];
+              const expandable = results.length > 0;
               return (
                 <div key={r.id} className="ig-run">
-                  <div className="ig-run__h" role="button" tabIndex={0} onClick={() => results.length && setOpen(open === r.id ? null : r.id)}>
-                    <span>{r.status === 'running' ? <Spinner size={13} /> : errs ? <Icon name="x" size={14} style={{ color: 'var(--warning)' }} /> : <Icon name="check" size={14} style={{ color: 'var(--success)' }} />}</span>
-                    <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{dt(r.started_at)}</span>
-                    <Chip mono>{r.dry_run ? 'dry-run' : (r.run_source || 'live')}</Chip>
-                    <span className="faint mono ellipsis" style={{ fontSize: 'var(--t-xs)' }}>{fmt(r.records_total)} records · {dur(r.started_at, r.finished_at)}{errs ? ` · ${errs} error${errs > 1 ? 's' : ''}` : ''}</span>
-                    <span style={{ textAlign: 'right' }}>{results.length > 0 && <Icon name={open === r.id ? 'chevDown' : 'chevRight'} size={13} className="faint" />}</span>
+                  <div className={`ig-run__h${expandable ? ' ig-run__h--x' : ''}`} role="row"
+                    tabIndex={expandable ? 0 : undefined}
+                    onClick={() => expandable && setOpen(open === r.id ? null : r.id)}
+                    onKeyDown={(e) => { if (expandable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpen(open === r.id ? null : r.id); } }}>
+                    <span className="ig-run__st">
+                      {r.status === 'running' ? <Spinner size={13} />
+                        : errs ? <Icon name="x" size={14} style={{ color: 'var(--warning)' }} />
+                          : <Icon name="check" size={14} style={{ color: 'var(--success)' }} />}
+                    </span>
+                    <span className="ig-run__when">
+                      <span className="ig-run__date">{dt(r.started_at)}</span>
+                      <span className="ig-run__ago">{ago(r.started_at)}</span>
+                    </span>
+                    <span><Chip mono>{r.dry_run ? 'dry-run' : (r.run_source || 'live')}</Chip></span>
+                    <span className="ig-runs__num mono">{fmt(r.records_total)}</span>
+                    <span className="ig-runs__num mono faint">{dur(r.started_at, r.finished_at)}</span>
+                    <span className={`ig-runs__num mono${errs ? ' ig-run__err' : ' faint'}`}>{errs || '—'}</span>
+                    <span className="ig-run__chev">
+                      {expandable && <Icon name={open === r.id ? 'chevDown' : 'chevRight'} size={13} />}
+                    </span>
                   </div>
-                  {open === r.id && results.length > 0 && (
+                  {open === r.id && expandable && (
                     <div className="ig-run__body">
-                      {results.map((s, i) => (
+                      {results.map((sr, i) => (
                         <div key={i} className="ig-run__s">
-                          <Icon name={s.error ? 'x' : 'check'} size={12} style={{ color: s.error ? 'var(--danger)' : 'var(--success)' }} />
-                          <span className="strong">{titleCase(s.stream)}</span>
-                          <span className="faint mono ellipsis">{fmt(s.records)} records{s.source ? ` · ${s.source}` : ''}{s.selected_fields != null ? ` · ${s.selected_fields === 'all' ? 'all' : s.selected_fields} fields` : ''}{s.error ? ` · ${String(s.error).slice(0, 80)}` : ''}</span>
+                          <Icon name={sr.error ? 'x' : 'check'} size={12} style={{ color: sr.error ? 'var(--danger)' : 'var(--success)' }} />
+                          <span className="strong">{titleCase(sr.stream)}</span>
+                          <span className="ig-runs__num mono">{fmt(sr.records)}</span>
+                          <span className="faint mono">{sr.source || '—'}</span>
+                          <span className="faint mono">{sr.selected_fields != null ? (sr.selected_fields === 'all' ? 'all fields' : `${sr.selected_fields} fields`) : '—'}</span>
+                          <span className="ig-run__serr faint ellipsis">{sr.error ? String(sr.error).slice(0, 90) : ''}</span>
                         </div>
                       ))}
                     </div>
@@ -399,7 +430,9 @@ export function SettingsTab({ slug, detail, streams, onSaved, onDisconnect, onPu
   };
 
   return (
-    <div className="dbody ig-dbody"><div className="ig-tab ig-tab--narrow">
+    /* Centred, like the main Settings page: one measured column on a page card with vacant space
+       either side, instead of a narrow strip pinned to the left edge of a full-width body. */
+    <div className="dbody ig-dbody ig-dbody--set"><div className="ig-tab ig-set">
       <div>
         <Head label="CONNECTION" />
         <div className="tk-props">

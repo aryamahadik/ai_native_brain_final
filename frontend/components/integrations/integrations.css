@@ -96,14 +96,46 @@
 .ig-tbl--evt .ig-tbl__h,.ig-tbl--evt .ig-tbl__r{ grid-template-columns:120px 132px minmax(0,1fr) 100px 18px; }
 .ig-tbl--del .ig-tbl__h,.ig-tbl--del .ig-tbl__r{ grid-template-columns:18px 158px 92px minmax(0,1fr); }
 
-/* sync-log run rows — clean grid, expandable per-stream detail */
+/* ── SYNC LOG — a real multi-column table ─────────────────────────────────────
+   The run row used to be `20px 168px 92px 1fr 16px`, with records + duration + errors all
+   dot-joined inside that single 1fr cell. Nothing aligned between rows, so comparing two runs
+   meant reading both strings. ONE column template now drives the header and every row, so the
+   columns line up by construction; numbers are right-aligned and tabular to compare down. */
+.ig-runs{ --ig-run-cols: 22px minmax(150px, 1.4fr) 96px 96px 92px 74px 18px; }
+.ig-runs__head{
+  display:grid; grid-template-columns:var(--ig-run-cols); align-items:center; gap:12px;
+  padding:0 8px 8px; border-bottom:1px solid var(--hairline);
+  font-family:var(--mono); font-size:var(--t-2xs); letter-spacing:.06em; text-transform:uppercase;
+  color:var(--text-3);
+}
+.ig-runs__num{ text-align:right; font-variant-numeric:tabular-nums; }
 .ig-run{ border-top:1px solid var(--hairline); }
 .ig-run:first-of-type{ border-top:0; }
-.ig-run__h{ display:grid; grid-template-columns:20px 168px 92px minmax(0,1fr) 16px; align-items:center; gap:12px;
-  padding:11px 4px; cursor:pointer; transition:background var(--d1); border-radius:var(--r-sm); }
-.ig-run__h:hover{ background:var(--hover); }
-.ig-run__body{ padding:2px 0 13px 34px; display:flex; flex-direction:column; gap:8px; }
-.ig-run__s{ display:grid; grid-template-columns:14px 156px 1fr; align-items:center; gap:10px; font-size:var(--t-xs); }
+.ig-run__h{
+  display:grid; grid-template-columns:var(--ig-run-cols); align-items:center; gap:12px;
+  padding:10px 8px; border-radius:var(--r-sm); transition:background var(--d1);
+}
+.ig-run__h--x{ cursor:pointer; }
+.ig-run__h--x:hover{ background:var(--hover); }
+.ig-run__st{ display:inline-flex; align-items:center; }
+/* the timestamp carries its own relative line, so "when" reads without a second column */
+.ig-run__when{ display:flex; flex-direction:column; gap:1px; min-width:0; }
+.ig-run__date{ font-size:var(--t-sm); color:var(--text-strong); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ig-run__ago{ font-size:var(--t-2xs); color:var(--text-3); }
+.ig-run__err{ color:var(--danger); font-weight:600; }
+.ig-run__chev{ display:inline-flex; justify-content:flex-end; color:var(--text-3); }
+/* per-stream breakdown mirrors the parent's column rhythm */
+.ig-run__body{ padding:2px 8px 12px 42px; display:flex; flex-direction:column; gap:7px; }
+.ig-run__s{
+  display:grid; grid-template-columns:14px minmax(110px, 1fr) 90px 84px 90px minmax(0, 1.2fr);
+  align-items:center; gap:10px; font-size:var(--t-xs);
+}
+.ig-run__serr{ color:var(--danger); }
+@media (max-width:900px){
+  .ig-runs{ --ig-run-cols: 22px minmax(120px,1fr) 84px 78px 74px 60px 18px; }
+  .ig-run__s{ grid-template-columns:14px minmax(90px,1fr) 74px 70px; }
+  .ig-run__s > :nth-child(n+5){ display:none; }
+}
 
 /* stacked field (label over full-width value) — URLs, secrets, inputs. NOTE: named .ig-sfield,
    NOT .ig-field — .ig-field is the field-mapping TREE ROW (views.css, a horizontal flex row);
@@ -120,3 +152,101 @@
 .ig-mem:first-of-type{ border-top:0; }
 .ig-danger-row{ display:flex; align-items:center; justify-content:space-between; gap:16px; padding:13px 0; border-top:1px solid var(--hairline); }
 .ig-danger-row:first-of-type{ border-top:0; padding-top:4px; }
+
+/* ═══ FIELD MAPPING — the streams list is a THIRD full-height sidebar ══════════
+   It used to be a 280px grid column inside a padded body: its divider was only as tall as its
+   own content, so it read as a box floating in the page rather than a structural column, and
+   the field list was a 460px-capped panel with the page scrolling around it.
+
+   Now the whole tab body IS the layout — edge to edge, top to bottom:
+     • the tab body loses its padding, so the rail's divider runs the FULL height, meeting the
+       header's bottom rule and the bottom of the pane;
+     • the rail pins its own head and scrolls its own list;
+     • the field area is the table: it fills the remaining space, scrolls internally, and keeps
+       its head and sync bar pinned.
+   Nothing scrolls the page — each column scrolls itself, matching the rail/subnav model this
+   layout already uses elsewhere. */
+
+/* 1 · give the tab body a bounded height. The pane normally scrolls the whole detail; for this
+   tab it must NOT, or an internally-scrolling child can never size itself. */
+.ig-work > .grow:has(.ig-detail--fm){ overflow: hidden; display: flex; flex-direction: column; }
+.detail.ig-detail--fm{ flex: 1; min-height: 0; }
+.detail.ig-detail--fm .ig-dbody--fm{
+  flex: 1; min-height: 0; display: flex;
+  padding: 0;                 /* EDGE TO EDGE — the divider must reach both rules */
+  max-width: none; width: 100%;
+}
+
+/* 2 · the split itself fills that box */
+.detail.ig-detail--fm .ig-fm{
+  flex: 1; min-height: 0; width: 100%;
+  display: grid; grid-template-columns: 288px minmax(0, 1fr); align-items: stretch;
+}
+
+/* 3 · STREAMS — a real sidebar: full-height divider, pinned head, scrolling list */
+.detail.ig-detail--fm .ig-fm__rail{
+  position: static; top: auto;          /* was sticky — a sticky box cannot be a full-height column */
+  min-height: 0; height: 100%;
+  display: flex; flex-direction: column;
+  padding: 0; border-right: 1px solid var(--hairline);
+  background: var(--bg);
+}
+.detail.ig-detail--fm .ig-fm__head{
+  flex: none; padding: 14px 16px; margin: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.detail.ig-detail--fm .ig-fm__streams{
+  flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 12px;
+}
+
+/* 4 · FIELDS — this column IS the table: head pinned, rows scroll, sync bar pinned */
+.detail.ig-detail--fm .ig-fm__main{
+  min-width: 0; min-height: 0; padding: 0;
+  display: flex; flex-direction: column;
+}
+.detail.ig-detail--fm .ig-fp__head{
+  flex: none; padding: 13px 20px; margin: 0;
+  border-bottom: 1px solid var(--hairline); background: var(--bg);
+}
+.detail.ig-detail--fm .ig-fp__body{
+  flex: 1; min-height: 0; max-height: none;   /* drop the 460px cap — the column owns the height */
+  overflow-y: auto; padding: 6px 8px 10px 20px;
+}
+.detail.ig-detail--fm .ig-notes{ flex: none; margin: 0; padding: 10px 20px; border-top: 1px solid var(--hairline); }
+.detail.ig-detail--fm .ig-syncbar{
+  flex: none; margin: 0; padding: 11px 20px;
+  border-top: 1px solid var(--hairline); background: var(--fill);
+}
+/* the loading skeleton must not stretch the column */
+.detail.ig-detail--fm .ig-fm__main > .col{ flex: 1; min-height: 0; overflow-y: auto; }
+
+/* 5 · narrow screens keep the old stacked behaviour (a 288px rail is not viable there) */
+@media (max-width: 980px){
+  .ig-work > .grow:has(.ig-detail--fm){ overflow: auto; display: block; }
+  .detail.ig-detail--fm .ig-dbody--fm{ display: block; padding: 20px; }
+  .detail.ig-detail--fm .ig-fm{ display: block; }
+  .detail.ig-detail--fm .ig-fm__rail{ height: auto; border-right: 0; border-bottom: 1px solid var(--hairline); }
+  .detail.ig-detail--fm .ig-fm__streams{ overflow: visible; }
+  .detail.ig-detail--fm .ig-fp__body{ max-height: 460px; }
+}
+
+/* ═══ INTEGRATION SETTINGS — centred, like the main Settings page ══════════════
+   It rendered as a narrow column pinned to the left edge of a full-width body, so on a wide
+   screen everything sat in the far-left third with a large void beside it. The main Settings
+   page solves this with a measured, centred column (app.css: max-width 880px + margin-inline
+   auto); this mirrors that exactly, and puts the content on a page card so it reads as a
+   surface rather than loose text on the background. */
+.detail .ig-dbody--set{ display: flex; justify-content: center; }
+.detail .ig-dbody--set .ig-set{
+  width: 100%; max-width: 880px; margin-inline: auto;
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  padding: 22px 26px 26px;
+  box-shadow: var(--shadow-sm);
+}
+/* the card owns the outer padding, so the first block must not add its own leading gap */
+.detail .ig-dbody--set .ig-set > :first-child{ margin-top: 0; }
+@media (max-width: 720px){
+  .detail .ig-dbody--set .ig-set{ padding: 16px; border-radius: var(--r); }
+}

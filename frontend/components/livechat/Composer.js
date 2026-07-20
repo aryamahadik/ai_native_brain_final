@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import ExpressionPicker from './ExpressionPicker';
 import { searchEmoji } from './emojiData';
 import { Avatar } from './util';
@@ -34,6 +35,33 @@ export default function Composer({
   const [tags, setTags] = useState([]);          // tagged initiatives [{id, name}] → AI-organized chat signals
   const [tagModal, setTagModal] = useState(false);  // /initiatives search-and-attach popup
   const [tagQ, setTagQ] = useState('');
+  // Anchor rect for the capture-signal dropdown. Measured from the trigger like the model picker,
+  // and rendered position:FIXED in a portal so it can never be clipped by the composer's overflow
+  // or trapped inside the `.app{zoom}` coordinate space.
+  const tagBtnRef = useRef(null);
+  const [tagPos, setTagPos] = useState(null);
+  useEffect(() => {
+    if (!tagModal) { setTagPos(null); return undefined; }
+    const place = () => {
+      const el = tagBtnRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const width = Math.max(300, Math.min(380, window.innerWidth - 24));
+      const left = Math.max(12, Math.min(r.left, window.innerWidth - width - 12));
+      // prefer opening UPWARD (the composer sits at the bottom of the screen)
+      const above = r.top - 8;
+      const below = window.innerHeight - r.bottom - 8;
+      if (above >= 220 || above >= below) {
+        setTagPos({ left, width, bottom: window.innerHeight - r.top + 8, maxHeight: Math.min(420, above) });
+      } else {
+        setTagPos({ left, width, top: r.bottom + 8, maxHeight: Math.min(420, below) });
+      }
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [tagModal]);
   const taRef = useRef(null);
   const fileRef = useRef(null);
   const mentionIds = useRef(new Set());
@@ -195,8 +223,28 @@ export default function Composer({
     if (!files.length) return;
     setUploading(true);
     for (const f of files) {
-      try { const meta = await uploadFile(f); setAtts((a) => [...a, meta]); }
-      catch (err) { toast(err.message || 'Upload failed', { type: 'error' }); }
+      // Stage the file IMMEDIATELY with a local preview, then let the real upload fill in behind it.
+      // Before, nothing appeared until the upload finished, so a file looked like it had vanished and
+      // then reappeared out of nowhere. An image previews from a local object URL (instant, no
+      // round-trip); the URL is revoked as soon as the server's own URL replaces it.
+      const tmpId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const isImg = (f.type || '').startsWith('image/');
+      const localUrl = isImg ? URL.createObjectURL(f) : '';
+      setAtts((a) => [...a, {
+        id: tmpId, filename: f.name, content_type: f.type, size: f.size,
+        url: localUrl, _pending: true, _pct: 0,
+      }]);
+      try {
+        const meta = await uploadFile(f, false, (pct) => {
+          setAtts((a) => a.map((x) => (x.id === tmpId ? { ...x, _pct: pct } : x)));
+        });
+        setAtts((a) => a.map((x) => (x.id === tmpId ? { ...meta, _pending: false } : x)));
+        if (localUrl) URL.revokeObjectURL(localUrl);
+      } catch (err) {
+        setAtts((a) => a.filter((x) => x.id !== tmpId));
+        if (localUrl) URL.revokeObjectURL(localUrl);
+        toast(err.message || 'Upload failed', { type: 'error' });
+      }
     }
     setUploading(false);
   };
@@ -209,40 +257,6 @@ export default function Composer({
           <IconButton variant="ghost" size="sm" title="Cancel reply" icon={<Icon name="x" size={15} />} onClick={onCancelReply} />
         </div>
       )}
-      {atts.length > 0 && (
-        <div className="row gap2 wrap" style={{ marginBottom: 6 }}>
-          {atts.map((a) => (
-            <div key={a.id} className="lc-file" style={{ position: 'relative', width: 120, flexDirection: 'column', alignItems: 'flex-start' }}>
-              <button className="btn btn--icon btn--ghost btn--sm" style={{ position: 'absolute', top: 2, right: 2 }}
-                onClick={() => setAtts((x) => x.filter((y) => y.id !== a.id))}><Icon name="x" size={13} /></button>
-              {(a.content_type || '').startsWith('image/')
-                ? <img src={a.url} alt="" style={{ width: '100%', height: 60, objectFit: 'cover', borderRadius: 'var(--r-sm)' }} />
-                : <div className="center" style={{ width: '100%', height: 60 }}><Icon name="file" size={30} /></div>}
-              <div className="lc-file__name" style={{ marginTop: 4 }}>{a.filename}</div>
-            </div>
-          ))}
-          {uploading && <div className="row center"><div className="thinking"><i /><i /><i /></div></div>}
-        </div>
-      )}
-
-      {tags.length > 0 && (
-        <div className="lc-tags" style={{ marginBottom: 6 }}>
-          <span className="lc-tags__lbl"><Icon name="spark" size={11} />Captured as signal</span>
-          {tags.map((t) => {
-            const stageColor = STAGE_COLORS[String(t.stage || 'identify').toLowerCase()] || STAGE_COLORS.identify;
-            return (
-              <span className="lc-tag" key={t.id} title={`${t.human_id ? t.human_id + ' · ' : ''}${t.name}`}>
-                <span className="lc-tag__ic" style={{ color: stageColor }}><Icon name="target" size={11} /></span>
-                {t.human_id && <span className="lc-tag__code">{t.human_id}</span>}
-                <span className="lc-tag__name">{t.name}</span>
-                <button className="lc-tag__x" onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={11} /></button>
-              </span>
-            );
-          })}
-          <button className="btn btn--icon btn--ghost btn--sm" onClick={() => { setTagQ(''); setTagModal(true); }} title="Tag another initiative"><Icon name="plus" size={13} /></button>
-        </div>
-      )}
-
       {ac && (
         <div className="card" style={{ position: 'absolute', bottom: '100%', left: 20, right: 20, marginBottom: 6, maxHeight: 260, overflowY: 'auto', zIndex: 20, boxShadow: 'var(--shadow-pop)' }}>
           <div className="eyebrow" style={{ padding: '6px 10px' }}>{ac.kind === 'mention' ? 'Members' : ac.kind === 'emoji' ? 'Emoji' : ac.kind === 'slash' ? 'Commands' : 'Channels'}</div>
@@ -268,6 +282,54 @@ export default function Composer({
         // focus from real controls or the expression picker's own search inputs
         if (taRef.current && e.target !== taRef.current && !e.target.closest('button, input, textarea, .lc-picker')) { e.preventDefault(); taRef.current.focus(); }
       }}>
+        {/* STAGED ATTACHMENTS + SIGNAL TAGS live INSIDE the box, above the textarea, so the
+            composer visibly grows to hold them (they used to float above it as separate strips,
+            reading as unrelated UI). A pending upload shows its own preview + progress bar. */}
+        {atts.length > 0 && (
+          <div className="lc-stage">
+            {atts.map((a) => {
+              const isImg = (a.content_type || '').startsWith('image/');
+              return (
+                <div key={a.id} className={`lc-stage__it${a._pending ? ' lc-stage__it--up' : ''}`} title={a.filename}>
+                  {isImg && a.url
+                    ? <img className="lc-stage__img" src={a.url} alt={a.filename} />
+                    : <span className="lc-stage__ico"><Icon name="file" size={20} /></span>}
+                  <span className="lc-stage__name">{a.filename}</span>
+                  {!a._pending && (
+                    <button className="lc-stage__x" title="Remove" onClick={() => setAtts((x) => x.filter((y) => y.id !== a.id))}>
+                      <Icon name="x" size={12} />
+                    </button>
+                  )}
+                  {a._pending && (
+                    <>
+                      <span className="lc-stage__spin" aria-hidden="true" />
+                      <span className="lc-stage__bar"><span className="lc-stage__fill" style={{ width: `${a._pct || 0}%` }} /></span>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {tags.length > 0 && (
+          <div className="lc-tags lc-tags--inbox">
+            <span className="lc-tags__lbl"><Icon name="spark" size={11} />Captured as signal</span>
+            {tags.map((t) => {
+              const stageColor = STAGE_COLORS[String(t.stage || 'identify').toLowerCase()] || STAGE_COLORS.identify;
+              return (
+                <span className="lc-tag" key={t.id} title={`${t.human_id ? t.human_id + ' · ' : ''}${t.name}`}>
+                  <span className="lc-tag__ic" style={{ color: stageColor }}><Icon name="target" size={11} /></span>
+                  {t.human_id && <span className="lc-tag__code">{t.human_id}</span>}
+                  <span className="lc-tag__name">{t.name}</span>
+                  <button className="lc-tag__x" onClick={() => removeTag(t.id)} title="Remove tag"><Icon name="x" size={11} /></button>
+                </span>
+              );
+            })}
+            <button className="btn btn--icon btn--ghost btn--sm" onClick={() => { setTagQ(''); setTagModal(true); }} title="Tag another initiative"><Icon name="plus" size={13} /></button>
+          </div>
+        )}
+
         <textarea ref={taRef} rows={1} value={text} placeholder={cooldown > 0 ? `Slowmode — wait ${cooldown}s` : (placeholder || 'Message')}
           onChange={onChange} onKeyDown={onKeyDown} disabled={disabled} />
         <div className="composer__bar">
@@ -281,8 +343,10 @@ export default function Composer({
             setText(next);
             requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret + 1, caret + 1); updateAutocomplete(next, caret + 1); });
           }}><Icon name="at" size={16} /></button>
-          <button className="btn btn--sm btn--ghost" title="Attach this message to an initiative as a signal"
-            disabled={disabled} onClick={() => { setTagQ(''); setTagModal(true); }}>
+          <button ref={tagBtnRef} className={`btn btn--sm btn--ghost${tagModal ? ' is-on' : ''}`}
+            title="Attach this message to an initiative as a signal"
+            aria-haspopup="listbox" aria-expanded={tagModal}
+            disabled={disabled} onClick={() => { setTagQ(''); setTagModal((o) => !o); }}>
             <Icon name="spark" size={13} />Capture as signal
           </button>
           <span className="grow" />
@@ -294,56 +358,85 @@ export default function Composer({
         {picker && <ExpressionPicker mode="full" onPick={onPickExpression} onClose={() => setPicker(false)} />}
       </div>
 
-      {tagModal && (
-        <div className="scrim" onMouseDown={closeTagModal}>
-          <div className="modal" style={{ width: 'min(460px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Tag an initiative">
-            <div className="modal__head">
-              <span aria-hidden="true" className="faint" style={{ color: 'var(--accent)' }}><Icon name="target" size={19} /></span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <span className="strong" style={{ fontSize: 'var(--t-body)' }}>Capture as a signal</span>
-                <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 2 }}>Attach this message to an initiative — Vernais analyzes it as a signal and routes it into the investigation.</div>
-              </div>
-              <button className="btn btn--icon btn--ghost btn--sm" onClick={closeTagModal} title="Close"><Icon name="x" size={16} /></button>
+      {/* CAPTURE AS SIGNAL — an anchored dropdown, not a modal.
+          Attaching a signal is a PICK, the same shape of action as choosing a model: you are
+          already composing, you know which initiative you want, and you want it in one gesture.
+          A full-screen scrim + header + footer + Done button asked for four. This is the model
+          picker's pattern — fixed-position portal anchored to its trigger, search on top, the
+          list under it, click to toggle, click-away to dismiss. */}
+      {tagModal && tagPos && createPortal(
+        <>
+          <div className="lc-pop__veil" onMouseDown={closeTagModal} />
+          <div
+            /* NOT `.menu` — that class sets `opacity:0` and relies on its OWN
+               `animation: menu-in … forwards` to reveal itself. `.lc-pop` overrides the animation
+               property, so the reveal never ran and the dropdown stayed invisible: it was mounted,
+               positioned and interactive, just fully transparent. `.lc-pop` is self-sufficient
+               (surface, border, radius, shadow, padding, overflow), so it stands alone. */
+            className="lc-pop"
+            role="listbox"
+            aria-label="Attach to an initiative"
+            style={{
+              position: 'fixed', left: tagPos.left, width: tagPos.width,
+              maxHeight: tagPos.maxHeight,
+              ...(tagPos.top != null ? { top: tagPos.top } : { bottom: tagPos.bottom }),
+              zIndex: 'var(--z-pop, 1400)',
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="lc-pop__search">
+              <Icon name="search" size={14} />
+              <input
+                autoFocus
+                placeholder="Search initiatives…"
+                value={tagQ}
+                onChange={(e) => setTagQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && tagModalOptions[0]) { e.preventDefault(); toggleTag(tagModalOptions[0]); }
+                  if (e.key === 'Escape') { e.preventDefault(); closeTagModal(); }
+                }}
+              />
+              {tagQ ? (
+                <button type="button" className="lc-pop__clear" aria-label="Clear" onClick={() => setTagQ('')}>
+                  <Icon name="x" size={11} />
+                </button>
+              ) : null}
             </div>
-            <div style={{ padding: '0 var(--s6)', marginBottom: 10 }}>
-              <div className="row gap2" style={{ alignItems: 'center', height: 36, padding: '0 11px', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', background: 'var(--field)' }}>
-                <span className="faint" style={{ display: 'flex' }}><Icon name="search" size={15} /></span>
-                <input style={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: 'transparent', font: 'inherit', fontSize: 'var(--t-sm)', color: 'var(--text)' }} autoFocus placeholder="Search initiatives…" value={tagQ}
-                  onChange={(e) => setTagQ(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && tagModalOptions[0]) { e.preventDefault(); toggleTag(tagModalOptions[0]); } }} />
-              </div>
-            </div>
-            <div className="modal__body" style={{ maxHeight: 320, overflowY: 'auto' }}>
+
+            <div className="lc-pop__list">
               {tagModalOptions.length === 0 ? (
-                <div className="empty">
-                  <span aria-hidden="true" className="empty__icon"><Icon name="target" size={22} /></span>
-                  {initiatives.length ? 'No initiatives match your search.' : 'No initiatives yet — create one in the Initiatives section.'}
+                <div className="lc-pop__empty">
+                  {initiatives.length ? `No initiatives match "${tagQ}".` : 'No initiatives yet.'}
                 </div>
               ) : tagModalOptions.map((i) => {
                 const on = tags.some((t) => t.id === i.id);
                 const stage = i.stage || i.type || 'identify';
                 const stageColor = STAGE_COLORS[String(stage).toLowerCase()] || STAGE_COLORS.identify;
                 return (
-                  <button key={i.id} className="row between" style={{ width: '100%', padding: '8px 10px', border: 0, background: on ? 'var(--fill-2)' : 'transparent', borderRadius: 'var(--r-sm)', textAlign: 'left', cursor: 'pointer' }} onClick={() => toggleTag(i)}>
-                    <span aria-hidden="true" style={{ color: stageColor }}><Icon name="target" size={16} /></span>
-                    <span className="col" style={{ flex: 1, minWidth: 0 }}>
-                      <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{i.name}</span>
-                      <span className="row gap1">
-                        {(i.product_name || i.product_id) && <span className="faint mono" style={{ fontSize: 9 }}>{i.product_name || i.product_id}</span>}
-                        <span className="status none" style={{ fontSize: 9 }}><span className="dot" style={{ background: stageColor }} />{stage}</span>
+                  <button key={i.id} type="button" role="option" aria-selected={on}
+                    className={`lc-pop__it${on ? ' lc-pop__it--on' : ''}`} onClick={() => toggleTag(i)}>
+                    <span className="lc-pop__ic" style={{ color: stageColor }}><Icon name="target" size={14} /></span>
+                    <span className="lc-pop__main">
+                      <span className="lc-pop__name">{i.name}</span>
+                      <span className="lc-pop__sub">
+                        {(i.product_name || i.product_id) ? <span className="mono">{i.product_name || i.product_id}</span> : null}
+                        <span className="lc-pop__stage" style={{ color: stageColor }}>{stage}</span>
                       </span>
                     </span>
-                    <span aria-hidden="true">{on ? <Icon name="check" size={13} /> : null}</span>
+                    <span className="lc-pop__ck">{on ? <Icon name="check" size={13} /> : null}</span>
                   </button>
                 );
               })}
             </div>
-            <div className="modal__foot row between">
-              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{tags.length ? `${tags.length} initiative${tags.length === 1 ? '' : 's'} attached` : 'Select initiatives to attach'}</span>
-              <button className="btn btn--accent btn--pill" onClick={closeTagModal}>Done</button>
-            </div>
+
+            {tags.length > 0 && (
+              <div className="lc-pop__foot">
+                {tags.length} attached — click again to remove
+              </div>
+            )}
           </div>
-        </div>
+        </>,
+        document.body,
       )}
     </div>
   );

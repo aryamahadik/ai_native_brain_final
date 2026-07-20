@@ -6,7 +6,7 @@
    people (passed in), so adding someone shows their calendar AND invites them. start/end are CONTROLLED
    by CalendarPage so the main grid can draw + drive the proposed slot. */
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Select, Button, Icon } from '@/components/atmos-ui';
+import { Select, Button, Icon, Switch } from '@/components/atmos-ui';
 import Avatar from '@/lib/avatars';
 import { confirmDialog } from '@/lib/notify';
 import { openMeeting } from '@/lib/meetingsApi';
@@ -388,12 +388,14 @@ export default function InlineScheduler({
             </div>
           ) : null}
 
-          {/* video meeting — simple toggle */}
-          <div className="cal-sched-field">
+          {/* VIDEO MEETING — a real toggle, on one aligned row.
+              It was a raw <input type=checkbox> (the only bare checkbox left in this form) sitting
+              in a .cal-meet-block whose `margin-bottom:6px` pushed the label up off the icon's
+              centre line — which is why the video glyph never lined up with its text. */}
+          <div className="cal-sched-field cal-meet-row">
             <Icon name="video" size={16} className="cal-sched-ico" />
-            <div className="cal-meet-block">
-              <label className="cal-check cal-meet-toggle"><input type="checkbox" checked={isMeeting} onChange={(e) => setIsMeeting(e.target.checked)} /><span>Video meeting</span></label>
-            </div>
+            <span className="cal-meet-row__t">Video meeting</span>
+            <Switch checked={isMeeting} onChange={setIsMeeting} aria-label="Video meeting" />
           </div>
         </>
       ) : null}

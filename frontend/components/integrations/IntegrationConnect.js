@@ -642,7 +642,7 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
   return (
     <div className="row ig-work">
       <IntegrationsSubnav mode="detail" detailName={detail.name} detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} />
-      <div className="detail fade-in grow">
+      <div className={`detail fade-in grow${tab === 'Field mapping' ? ' ig-detail--fm' : ''}`}>
       {/* ── header banner (`.dhead`) ────────────────────────────────────────── */}
       <div className="dhead">
         <div className="row between" style={{ marginBottom: 16, gap: 14, flexWrap: 'wrap' }}>

@@ -841,10 +841,24 @@
 .lc{ display:flex; height:calc(var(--vh100) - 52px); min-height:0; }
 .lc__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; position:relative; }
 /* Discord-style "jump to latest" pill — floats above the composer, shown when scrolled up. */
-.lc__jump{ position:absolute; right:24px; bottom:78px; z-index:6; display:inline-flex; align-items:center; gap:6px;
-  padding:6px 13px; border-radius:var(--r-pill); background:var(--accent); color:#fff; border:0;
-  box-shadow:0 6px 20px -8px rgba(0,0,0,.5); cursor:pointer; font-size:var(--t-xs); font-weight:600; }
-.lc__jump:hover{ filter:brightness(1.06); }
+/* "Back to bottom" — a quiet, premium pill centred just above the composer (it was a loud solid
+   accent chip stuck in the right corner). Surface + hairline + shadow, like every other floating
+   surface in the app; the accent lives on the icon, not the whole button. */
+.lc__composer-wrap{ position:relative; flex:none; }
+.lc__jump{ position:absolute; left:50%; transform:translateX(-50%); bottom:100%; margin-bottom:10px; z-index:6;
+  display:inline-flex; align-items:center; gap:6px;
+  padding:6px 12px 6px 9px; border-radius:var(--r-pill);
+  background:var(--bg); color:var(--text); border:1px solid var(--border);
+  box-shadow:0 8px 22px -10px rgba(20,15,8,.34), 0 2px 6px -3px rgba(20,15,8,.16);
+  cursor:pointer; font-size:var(--t-xs); font-weight:500; white-space:nowrap;
+  transition:border-color .12s, box-shadow .12s, transform .12s;
+  animation:lc-jump-in .16s ease-out; }
+.lc__jump svg{ color:var(--accent); flex:none; }
+.lc__jump:hover{ border-color:var(--accent-line); transform:translateX(-50%) translateY(-1px);
+  box-shadow:0 12px 26px -10px rgba(20,15,8,.4), 0 2px 6px -3px rgba(20,15,8,.18); }
+.lc__jump:active{ transform:translateX(-50%); }
+@keyframes lc-jump-in{ from{ opacity:0; transform:translate(-50%,6px); } to{ opacity:1; transform:translate(-50%,0); } }
+@media (prefers-reduced-motion:reduce){ .lc__jump{ animation:none; } .lc__jump:hover{ transform:translateX(-50%); } }
 .lc__head{ height:50px; flex:none; border-bottom:1px solid var(--hairline); display:flex; align-items:center; gap:10px; padding:0 20px; }
 .lc__search{ flex:none; display:flex; align-items:center; gap:8px; padding:7px 20px; border-bottom:1px solid var(--hairline); background:var(--fill); }
 .lc__search-ic{ display:inline-flex; color:var(--text-3); flex:none; }

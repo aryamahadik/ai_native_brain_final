@@ -23,6 +23,15 @@ function highlightNodes(text, q) {
   return out;
 }
 
+/* The avatar shown INSIDE an @mention. Prefers the LIVE roster entry (so a changed avatar is
+   reflected in old messages too) and falls back to whatever the mention itself carried. */
+const mentionAvatar = (userId, um, k) => (
+  <span className="lc-mention__av" key={k} aria-hidden="true">
+    <Avatar name={(um && um.name) || 'Someone'} id={userId} userId={userId}
+      avatar={um && um.avatar} seed={(um && (um.email || um.name)) || userId} size={16} />
+  </span>
+);
+
 export default function MessageItem({
   msg, grouped, me, rosterMap, isAdmin, decrypted, replyPreview, highlight = '',
   onReact, onUnreact, onReply, onEdit, onDelete, onPin, onForward, onJumpTo, onOpenImage, onOpenProfile,
@@ -31,7 +40,11 @@ export default function MessageItem({
   const [editVal, setEditVal] = useState('');
   const [showReact, setShowReact] = useState(false);
   const mine = msg.author_id === me;
-  const mentionsMe = (msg.mentions || []).includes(me) || msg.mention_everyone;
+  // A DELETED message keeps its `mentions` array (the row is tombstoned, not erased), so the
+  // "you were mentioned" highlight — an accent wash plus an accent rail down the row — stayed
+  // painted around "This message was deleted." There is nothing left to be mentioned in, so the
+  // highlight is dropped the moment the message is gone.
+  const mentionsMe = !msg.deleted && ((msg.mentions || []).includes(me) || msg.mention_everyone);
 
   const userMap = rosterMap;
   let body = msg.content;
@@ -56,19 +69,6 @@ export default function MessageItem({
 
   return (
     <div className={`lc__msg${grouped ? ' lc__msg--grouped' : ''}${mentionsMe ? ' lc__msg--mention' : ''}${mine ? ' lc__msg--mine' : ''}`} data-i={msg.id}>
-      {/* hover toolbar */}
-      <div className="lc__actions">
-        {QUICK_REACTIONS.slice(0, 3).map((e) => (
-          <button key={e} className="btn btn--icon btn--ghost btn--sm" title={`React ${e}`} onClick={() => reactToggle(e)}>{e}</button>
-        ))}
-        <button className="btn btn--icon btn--ghost btn--sm" title="Add reaction" onClick={() => setShowReact((s) => !s)}><Icon name="reactadd" size={18} /></button>
-        <button className="btn btn--icon btn--ghost btn--sm" title="Reply" onClick={() => onReply(msg)}><Icon name="reply" size={18} /></button>
-        {mine && !msg.e2ee && <button className="btn btn--icon btn--ghost btn--sm" title="Edit" onClick={startEdit}><Icon name="edit" size={17} /></button>}
-        <button className="btn btn--icon btn--ghost btn--sm" title={msg.pinned ? 'Unpin' : 'Pin'} onClick={() => onPin(msg.id, !msg.pinned)}><Icon name="pin" size={17} /></button>
-        <button className="btn btn--icon btn--ghost btn--sm" title="Forward" onClick={() => onForward(msg)}><Icon name="forward" size={18} /></button>
-        {(mine || isAdmin) && <button className="btn btn--icon btn--ghost btn--sm" title="Delete" onClick={() => onDelete(msg.id)}><Icon name="trash" size={17} /></button>}
-      </div>
-
       {showReact && (
         <ExpressionPicker mode="emoji" anchorStyle={{ bottom: 'calc(100% + 4px)', top: 'auto', right: 16, height: 360, width: 360 }}
           onPick={({ char }) => { reactToggle(char); setShowReact(false); }} onClose={() => setShowReact(false)} />
@@ -86,6 +86,23 @@ export default function MessageItem({
       )}
 
       <div className="grow" style={{ minWidth: 0 }}>
+        {/* The hover toolbar lives INSIDE the content column, so it inherits that column's side
+            alignment (flex-end for --mine, flex-start for theirs) and therefore always appears
+            over the bubble it belongs to — no matter how short the message or how many are
+            grouped together. As a child of the ROW it was anchored to the row's edge instead,
+            which is what put it across the screen from short messages. */}
+      <div className="lc__actions">
+        {QUICK_REACTIONS.slice(0, 3).map((e) => (
+          <button key={e} className="btn btn--icon btn--ghost btn--sm" title={`React ${e}`} onClick={() => reactToggle(e)}>{e}</button>
+        ))}
+        <button className="btn btn--icon btn--ghost btn--sm" title="Add reaction" onClick={() => setShowReact((s) => !s)}><Icon name="reactadd" size={18} /></button>
+        <button className="btn btn--icon btn--ghost btn--sm" title="Reply" onClick={() => onReply(msg)}><Icon name="reply" size={18} /></button>
+        {mine && !msg.e2ee && <button className="btn btn--icon btn--ghost btn--sm" title="Edit" onClick={startEdit}><Icon name="edit" size={17} /></button>}
+        <button className="btn btn--icon btn--ghost btn--sm" title={msg.pinned ? 'Unpin' : 'Pin'} onClick={() => onPin(msg.id, !msg.pinned)}><Icon name="pin" size={17} /></button>
+        <button className="btn btn--icon btn--ghost btn--sm" title="Forward" onClick={() => onForward(msg)}><Icon name="forward" size={18} /></button>
+        {(mine || isAdmin) && <button className="btn btn--icon btn--ghost btn--sm" title="Delete" onClick={() => onDelete(msg.id)}><Icon name="trash" size={17} /></button>}
+      </div>
+
         {/* reply reference — lives INSIDE the content column so it stacks ABOVE the bubble and
             inherits the row's side alignment (right for --mine via align-items:flex-end, left for
             theirs). As a flex sibling of the gutter it landed inline beside the message. */}
@@ -119,7 +136,7 @@ export default function MessageItem({
           <>
             {(msg.kind === 'text' || msg.content) && body != null && (
               <div className="lc__mtext">
-                {highlight ? highlightNodes(body, highlight) : renderMarkdown(body, { userMap, emojiByName })}
+                {highlight ? highlightNodes(body, highlight) : renderMarkdown(body, { userMap, emojiByName, renderAvatar: mentionAvatar })}
                 {msg.edited && <span className="faint mono" style={{ fontSize: 9, marginLeft: 5 }} title={fmtFull(msg.updated_at)}>(edited)</span>}
               </div>
             )}

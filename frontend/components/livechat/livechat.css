@@ -228,9 +228,46 @@
 .lc__mname { font-size: var(--t-sm); font-weight: 600; color: var(--text-strong); }
 .lc__mtime { font-family: var(--sans); font-size: var(--t-2xs); color: var(--text-3); font-weight: 500; letter-spacing: 0; }
 
-.lc__mtext { display: inline-block; max-width: min(560px, 76%); padding: 10px 14px; border-radius: 16px; background: var(--fill); color: var(--text); font-size: var(--t-body); line-height: 1.5; margin-top: 0; word-break: break-word; }
-.lc__msg--mine .lc__mtext { background: var(--accent-weak); border: 1px solid var(--accent-line); color: var(--text-strong); border-radius: 16px 16px 4px 16px; }
-.lc__msg:not(.lc__msg--mine) .lc__mtext { border: 1px solid var(--hairline); border-radius: 16px 16px 16px 4px; }
+/* ── MESSAGE BUBBLES ──────────────────────────────────────────────────────────
+   Your own messages were an accent-tinted box (--accent-weak + --accent-line) — the "blue box".
+   Accent is the app's ACTION colour; spending it on every message you have ever sent makes the
+   loudest thing on screen the least meaningful one, and it fought the accent that actually means
+   something (mentions, the send button, the signal chip).
+   Both sides now use the neutral surface scale, and they are told apart the way every good chat
+   client does it — by SIDE, by the tail corner, and by one step of elevation — not by hue.
+   Everything is derived from the ROOT tokens --bg/--text-strong via color-mix, so light and dark
+   are one definition and neither can drift. (Deliberately NOT --canvas/--ink: those are alias-layer
+   vars defined only on `.app`, and an invalid var inside color-mix kills the whole declaration —
+   a bubble rendered outside that scope would silently lose its background.) */
+.lc__mtext {
+  display: inline-block; max-width: min(560px, 76%);
+  padding: 10px 14px; border-radius: 16px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--hairline);
+  font-size: var(--t-body); line-height: 1.5; margin-top: 0; word-break: break-word;
+}
+/* MINE — one step lifted off the canvas, tail on the right. No hue. */
+.lc__msg--mine .lc__mtext {
+  background: color-mix(in oklab, var(--bg), var(--text-strong) 7%);
+  border-color: color-mix(in oklab, var(--bg), var(--text-strong) 12%);
+  color: var(--text-strong);
+  border-radius: 16px 16px 4px 16px;
+}
+/* THEIRS — sits flat on the canvas, tail on the left. */
+.lc__msg:not(.lc__msg--mine) .lc__mtext {
+  background: color-mix(in oklab, var(--bg), var(--text-strong) 3%);
+  border-color: var(--hairline);
+  border-radius: 16px 16px 16px 4px;
+}
+/* In dark the canvas is already near-black, so the same mix reads as too little separation —
+   lift both a touch more so the bubbles stay legible as distinct surfaces. */
+[data-theme="dark"] .lc__msg--mine .lc__mtext {
+  background: color-mix(in oklab, var(--bg), var(--text-strong) 13%);
+  border-color: color-mix(in oklab, var(--bg), var(--text-strong) 20%);
+}
+[data-theme="dark"] .lc__msg:not(.lc__msg--mine) .lc__mtext {
+  background: color-mix(in oklab, var(--bg), var(--text-strong) 6%);
+}
 .lc__msg--mine .lc__mtext ~ .reacts { justify-content: flex-end; }
 
 /* grouped rows collapse into a tighter version with no avatar and no header */
@@ -241,9 +278,48 @@
 /* mention — soft accent wash under the whole row */
 .lc__msg--mention { background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; margin-left: -10px; padding-right: 10px; border-radius: 8px; }
 
-/* hover toolbar — always aligned to the top-right of the bubble side */
-.lc__actions { top: -14px; right: 6px; }
-.lc__msg--mine .lc__actions { right: auto; left: 6px; }
+/* ═══ HOVER TOOLBAR — Discord/Slack behaviour ══════════════════════════════════
+   It now lives INSIDE the content column (see MessageItem), so it always sits over its own
+   bubble's outer edge — theirs on the left, mine on the right — instead of being pinned to the
+   opposite side of the row.
+
+   Anti-overlap, which is the part that was actually broken:
+     • messages get a real 8px vertical rhythm, so consecutive bubbles have a 16px gutter;
+     • the bar is 28px and rides ON that gutter (translateY(-50%) about the bubble's top edge),
+       so it occupies the space BETWEEN messages rather than covering the text of either;
+     • it is elevated — opaque background, hairline, shadow, z-index — so where it does graze a
+       neighbour it reads as floating above, exactly like Discord's;
+     • only the hovered row shows one, so at most one bar is ever on screen.  */
+.lc__msg { padding: 8px 0; }
+.lc__msg--grouped { padding-top: 2px; padding-bottom: 2px; }
+.lc__msg > .grow { position: relative; }
+
+.lc__actions {
+  position: absolute;
+  top: 0;
+  transform: translateY(-50%);          /* centred on the bubble's top edge → sits in the gutter */
+  left: 0; right: auto;                 /* theirs: the bubble hugs the column's left */
+  display: flex; align-items: center; gap: 2px;
+  padding: 2px;
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px -2px rgba(20,15,8,.18), 0 1px 2px rgba(20,15,8,.10);
+  opacity: 0; pointer-events: none;
+  transition: opacity .1s ease;
+  z-index: 9;
+}
+.lc__msg--mine .lc__actions { left: auto; right: 0; }
+/* keyboard users get it too — :focus-within, not hover alone */
+.lc__msg:hover .lc__actions,
+.lc__msg:focus-within .lc__actions { opacity: 1; pointer-events: auto; }
+.lc__actions .btn {
+  width: 28px; height: 28px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 15px; line-height: 1; color: var(--text-2);
+}
+.lc__actions .btn:hover { background: var(--fill-2); color: var(--text-strong); }
+@media (prefers-reduced-motion: reduce) { .lc__actions { transition: none; } }
 
 /* ═════════════════════════════════════════════════════════════════════════════
    COMPOSER — softer rounded card + accent send arrow (already accent — we just
@@ -251,7 +327,39 @@
    ═════════════════════════════════════════════════════════════════════════════ */
 .lc__composer { padding: 12px 24px 20px; }
 .lc__composer .composer__box { background: var(--bg); border: 1px solid var(--hairline); border-radius: 14px; padding: 10px 12px; box-shadow: 0 1px 2px rgba(20,15,8,.03); transition: border-color var(--d1), box-shadow var(--d1); overflow: visible; }
-.lc__composer .composer__box:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-weak); }
+/* NO focus ring while typing. The box keeps its resting hairline so it still reads as a field,
+   but the accent border + 3px glow that appeared the moment you typed was visual noise around
+   every keystroke — the caret already says where focus is. */
+.lc__composer .composer__box:focus-within { border-color: var(--hairline); box-shadow: 0 1px 2px rgba(20,15,8,.03); }
+
+/* ── staged attachments, INSIDE the composer box ─────────────────────────────── */
+.lc-stage { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; }
+.lc-stage__it {
+  position: relative; display: flex; align-items: center; gap: 7px;
+  max-width: 210px; padding: 5px 8px;
+  border: 1px solid var(--hairline); border-radius: 10px; background: var(--fill);
+  font-size: var(--t-2xs); color: var(--text-2); overflow: hidden;
+}
+.lc-stage__it--up { border-style: dashed; }
+/* the image itself is the preview — never a "JPG" label */
+.lc-stage__img { width: 34px; height: 34px; object-fit: cover; border-radius: 7px; flex: none; display: block; }
+.lc-stage__ico { display: inline-flex; width: 34px; height: 34px; align-items: center; justify-content: center;
+  border-radius: 7px; background: var(--fill-2); color: var(--text-3); flex: none; }
+.lc-stage__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-stage__x { display: inline-flex; border: 0; background: none; color: var(--text-3); cursor: pointer;
+  padding: 2px; border-radius: var(--r-xs); flex: none; }
+.lc-stage__x:hover { color: var(--danger); background: var(--fill-2); }
+.lc-stage__spin { width: 13px; height: 13px; border-radius: 50%; flex: none;
+  border: 2px solid var(--fill-2); border-top-color: var(--accent); animation: lc-stage-spin .7s linear infinite; }
+@keyframes lc-stage-spin { to { transform: rotate(360deg); } }
+.lc-stage__bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--fill-2); }
+.lc-stage__fill { display: block; height: 100%; background: var(--accent); transition: width .18s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .lc-stage__spin { animation-duration: 2.4s; }
+  .lc-stage__fill { transition: none; }
+}
+/* the signal-tag strip now sits inside the box too */
+.lc-tags--inbox { padding: 2px 0 8px; margin: 0; }
 .lc__composer .composer__bar { margin-top: 6px; gap: 4px; }
 .lc__composer textarea { font-size: 14px; }
 
@@ -266,3 +374,203 @@
 
 /* Typing bar breathing room */
 .lc__typing { padding: 4px 28px 6px; }
+
+/* ── right rail: drag-to-resize grip ─────────────────────────────────────────── */
+.lc-rail { position: relative; }
+/* the fixed-width transition on .split__rail must not fight a live drag */
+.lc-rail { transition: none; }
+.lc-rail__grip {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 7px; margin-left: -3px;
+  cursor: col-resize; z-index: 5; touch-action: none;
+  background: transparent; transition: background .12s;
+}
+.lc-rail__grip::after {
+  content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px;
+  background: transparent; transition: background .12s;
+}
+.lc-rail__grip:hover::after,
+.lc-rail__grip--on::after { background: var(--accent); }
+.lc-rail__grip--on { background: color-mix(in oklab, var(--accent), transparent 88%); }
+
+/* image thumbnails in the shared-files list (an image previews itself; a "JPG" badge does not) */
+.lc-file__thumb {
+  width: 26px; height: 26px; flex: none; object-fit: cover;
+  border-radius: var(--r-sm); background: var(--fill-2); display: block;
+}
+
+/* an @mention carries the person's face — recognised instantly, and it separates two people
+   who share a first name without you having to read the rest of the word */
+.lc-mention { display: inline-flex; align-items: center; gap: 4px; vertical-align: -0.22em; }
+.lc-mention__av { display: inline-flex; flex: none; line-height: 0; }
+.lc-mention__av svg, .lc-mention__av img { border-radius: 50%; display: block; }
+
+/* ── inbox head: the Inbox's own controls, fitted to this NARROWER rail ────────
+   `.nxl-seg`/`.nxl-search` are reused verbatim from inbox.css so the two inboxes match. The
+   Inbox's list column is much wider than this rail, though, so at this width "Channels 1" and
+   "Direct 1" ran into each other and the count wrapped under its label. These overrides are
+   SCOPED to the live-chat head — the Inbox itself is untouched. */
+.lc-inbox__head .nxl-search { margin-bottom: 10px; }
+.lc-inbox__head .nxl-seg { gap: 3px; padding: 3px; }
+.lc-inbox__head .nxl-seg__item {
+  gap: 5px; height: 26px; padding: 0 6px; min-width: 0;
+  white-space: nowrap;                 /* label + count stay on ONE line */
+  font-size: var(--t-2xs);
+}
+.lc-inbox__head .nxl-seg__n {
+  flex: none; font-size: 10px; padding: 0 4px; min-width: 15px;
+  border-radius: var(--r-pill); background: var(--fill-2); color: var(--text-3);
+}
+.lc-inbox__head .nxl-seg__item--on .nxl-seg__n { background: var(--fill); }
+.lc-inbox__head .nxl-seg__n--accent { background: var(--accent); color: var(--on-accent, #fff); }
+/* breathing room between the head block and the first conversation row */
+.lc-inbox__body { padding-top: 4px; }
+
+/* ═══ ANCHORED DROPDOWN (capture-signal) ══════════════════════════════════════
+   The live-chat equivalent of the chat model picker: a fixed-position portal anchored to its
+   trigger. Replaces a full modal for what is really a one-gesture PICK. */
+.lc-pop__veil { position: fixed; inset: 0; z-index: calc(var(--z-pop, 1400) - 1); }
+.lc-pop {
+  display: flex; flex-direction: column; overflow: hidden;
+  padding: 0; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--bg);
+  box-shadow: 0 18px 44px -14px rgba(20,15,8,.34), 0 3px 10px -4px rgba(20,15,8,.18);
+  animation: lc-pop-in .12s ease-out;
+}
+@keyframes lc-pop-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .lc-pop { animation: none; } }
+
+/* ONE search-row treatment, shared by the dropdown and the expression picker */
+.lc-pop__search, .lc-pick__search {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  padding: 10px 12px; border-bottom: 1px solid var(--hairline);
+  color: var(--text-3); background: var(--bg);
+}
+.lc-pop__search input, .lc-pick__search input {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  font: inherit; font-size: var(--t-sm); color: var(--text);
+}
+.lc-pop__search input::placeholder, .lc-pick__search input::placeholder { color: var(--text-3); }
+.lc-pop__clear, .lc-pick__clear {
+  display: inline-flex; border: 0; background: none; color: var(--text-3);
+  cursor: pointer; padding: 2px; border-radius: var(--r-xs); flex: none;
+}
+.lc-pop__clear:hover, .lc-pick__clear:hover { color: var(--text); background: var(--fill-2); }
+
+.lc-pop__list { overflow-y: auto; padding: 5px; min-height: 0; }
+.lc-pop__it {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 8px 9px; border: 0; border-radius: 8px; background: transparent;
+  text-align: left; cursor: pointer; font: inherit;
+  transition: background .1s ease;
+}
+.lc-pop__it:hover { background: var(--hover); }
+.lc-pop__it--on { background: var(--accent-weak); }
+.lc-pop__ic { display: inline-flex; flex: none; }
+.lc-pop__main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.lc-pop__name {
+  font-size: var(--t-sm); font-weight: 500; color: var(--text-strong);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lc-pop__sub { display: flex; align-items: center; gap: 7px; font-size: var(--t-2xs); color: var(--text-3); }
+.lc-pop__stage { text-transform: capitalize; font-weight: 500; }
+.lc-pop__ck { flex: none; display: inline-flex; color: var(--accent); width: 13px; }
+.lc-pop__empty { padding: 20px 12px; text-align: center; font-size: var(--t-xs); color: var(--text-3); }
+.lc-pop__foot {
+  flex: none; padding: 8px 12px; border-top: 1px solid var(--hairline);
+  font-size: var(--t-2xs); color: var(--text-3); background: var(--fill);
+}
+/* the trigger reads as active while its dropdown is open */
+.lc__composer .composer__bar .btn.is-on { background: var(--accent-weak); color: var(--accent); }
+
+/* ═══ LIVE-CHAT DIALOGS (Create channel · New message) ════════════════════════
+   One anatomy for both: an icon-tile header with a close affordance, a scrollable body of
+   consistently-labelled fields, and a footer that carries a live preview beside the actions.
+   Replaces the loose stack of ad-hoc `col gap1` + `.faint` labels the two had grown. */
+.lc-md { padding: 0; overflow: hidden; display: flex; flex-direction: column; max-height: min(660px, calc(100vh - 80px)); }
+
+.lc-md__head {
+  display: flex; align-items: flex-start; gap: 11px; flex: none;
+  padding: 16px 16px 13px; border-bottom: 1px solid var(--hairline);
+}
+.lc-md__icon {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 32px; height: 32px; border-radius: 9px;
+  background: var(--accent-weak); color: var(--accent);
+}
+.lc-md__headmain { flex: 1; min-width: 0; }
+.lc-md__title { font-size: 16px; font-weight: 600; color: var(--text-strong); margin: 0; line-height: 1.25; }
+.lc-md__sub { font-size: var(--t-xs); color: var(--text-3); margin: 3px 0 0; line-height: 1.45; }
+.lc-md__x {
+  flex: none; display: inline-flex; border: 0; background: none; color: var(--text-3);
+  cursor: pointer; padding: 4px; border-radius: var(--r-sm); margin: -2px -4px 0 0;
+}
+.lc-md__x:hover { background: var(--fill-2); color: var(--text); }
+.lc-md__ghost {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 9px; border-radius: var(--r-pill); cursor: pointer;
+  border: 1px solid var(--border); background: var(--over);
+  font: inherit; font-size: var(--t-2xs); font-weight: 500; color: var(--text-2);
+}
+.lc-md__ghost:hover { border-color: var(--frame); color: var(--text); }
+.lc-md__ghost.is-on { border-color: var(--accent-line); background: var(--accent-weak); color: var(--accent); }
+
+.lc-md__body { flex: 1; min-height: 0; overflow-y: auto; padding: 15px 16px; display: flex; flex-direction: column; gap: 13px; }
+.lc-md__body--flush { padding-top: 10px; }
+.lc-md__search { border-bottom: 1px solid var(--hairline); }
+
+.lc-md__field { display: flex; flex-direction: column; gap: 6px; }
+.lc-md__lbl {
+  display: flex; align-items: center; gap: 7px;
+  font-size: var(--t-2xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-3);
+}
+.lc-md__opt { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-3); opacity: .8; }
+/* one input shell for every field — the old dialogs mixed `.field`, bare inputs and inline styles */
+.lc-md__input {
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 11px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--field, var(--fill));
+  transition: border-color .12s, box-shadow .12s, background .12s;
+}
+.lc-md__input:focus-within { border-color: var(--accent-line); background: var(--bg); box-shadow: 0 0 0 3px var(--accent-weak); }
+.lc-md__input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--t-sm); color: var(--text); }
+.lc-md__input input::placeholder { color: var(--text-3); }
+.lc-md__prefix { display: inline-flex; color: var(--text-3); flex: none; }
+
+/* collapsed optional section (the channel image grid) */
+.lc-md__disc {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 8px 10px; border: 1px solid var(--hairline); border-radius: 9px;
+  background: var(--fill); cursor: pointer; font: inherit;
+  font-size: var(--t-2xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3);
+}
+.lc-md__disc:hover { border-color: var(--frame); color: var(--text-2); }
+.lc-md__disc .lc-md__opt { margin-left: auto; }
+.lc-md__disc-body { margin-top: 8px; }
+
+/* privacy row */
+.lc-md__toggle {
+  display: flex; align-items: center; gap: 11px;
+  padding: 11px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--fill);
+}
+.lc-md__toggle-ic {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 28px; border-radius: 8px; background: var(--bg); color: var(--text-3);
+  border: 1px solid var(--hairline);
+}
+.lc-md__toggle-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lc-md__toggle-t { font-size: var(--t-sm); font-weight: 500; color: var(--text-strong); }
+
+.lc-md__foot {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  padding: 12px 16px; border-top: 1px solid var(--hairline); background: var(--fill);
+}
+.lc-md__preview { font-family: var(--mono); font-size: var(--t-2xs); color: var(--text-3); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-md__chips { display: flex; flex-wrap: wrap; gap: 5px; }
+
+/* people rows: two-line, roomier — this list IS the content of the New-message dialog */
+.lc-picklist--tall { max-height: 320px; }
+.lc-pick-row__n1 { display: block; font-size: var(--t-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-pick-row__n2 { display: block; font-size: var(--t-2xs); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-pick-row__go { flex: none; display: inline-flex; color: var(--text-3); opacity: 0; transition: opacity .12s; }
+.lc-pick-row:hover .lc-pick-row__go { opacity: 1; }

@@ -107,29 +107,39 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
 
   // AI suggestions — merged busy of everyone, debounced on attendees/day/duration
   const attKey = (attendees || []).map((a) => a.id).join(',');
+
+  // The merged busy intervals are the ONLY thing about `allEvents` that can change the answer.
+  // Deriving them here (and keying the request on their VALUE) is what stops the suggestion from
+  // re-running for no reason: `allEvents` is an array prop, so every calendar refetch — including
+  // the one that fires when you switch away and come back — hands over a NEW array identity with
+  // identical contents. The effect below depended on that identity, so returning to the tab threw
+  // the results away, showed "Finding times…" again and re-hit the backend for the same answer.
+  const mergedBusy = useMemo(() => mergeIntervals((attendees || []).flatMap((a) => {
+    const { blocks, allDay } = attendeeBusy(a.id, allEvents, viewDate, excludeEventId);
+    if (allDay) return [[0, 1440]];
+    return blocks.map((b) => [b.s, b.e]);
+  })), [attKey, allEvents, dateKey(viewDate), excludeEventId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a stable VALUE signature — same busy schedule, same string, no refetch
+  const busyKey = JSON.stringify(mergedBusy);
+
   const fetchSuggest = useCallback(async () => {
     const myReq = ++reqRef.current;
     setAiLoading(true); setAiNote('');
-    const merged = mergeIntervals((attendees || []).flatMap((a) => {
-      const { blocks, allDay } = attendeeBusy(a.id, allEvents, viewDate, excludeEventId);
-      if (allDay) return [[0, 1440]];
-      return blocks.map((b) => [b.s, b.e]);
-    }));
     const r = await suggestSlots({
-      date: dateKey(viewDate), duration_min: durMin, busy: merged,
+      date: dateKey(viewDate), duration_min: durMin, busy: mergedBusy,
       attendees: (attendees || []).map((a) => a.name || a.email || 'Member'),
-      day_start_min: 7 * 60, day_end_min: 21 * 60,    // match the 7am–9pm display window
+      day_start_min: 7 * 60, day_end_min: 21 * 60,
     });
     if (myReq !== reqRef.current) return;           // a newer request superseded this one
     setAiSlots(r.slots || []); setAiNote(r.note || ''); setAiLoading(false);
-  }, [attendees, allEvents, viewDate, excludeEventId, durMin]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [attendees, mergedBusy, viewDate, durMin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // clear stale slots/note immediately when attendees change (never show old "no free slot" message)
   useEffect(() => { setAiSlots([]); setAiNote(''); }, [attKey]);
   useEffect(() => {
     const t = setTimeout(fetchSuggest, 450);
     return () => clearTimeout(t);
-  }, [attKey, dateKey(viewDate), durMin, allEvents]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [attKey, dateKey(viewDate), durMin, busyKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const applySlot = (slot) => {
     const s = new Date(viewDate.getFullYear(), viewDate.getMonth(), viewDate.getDate(),

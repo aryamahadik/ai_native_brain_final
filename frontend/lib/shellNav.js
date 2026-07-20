@@ -36,6 +36,14 @@ function getSnapshot() {
   return snapshot;
 }
 
+/* Imperative read, for callers OUTSIDE React render (the shell's navigate handler).
+   `onRoot` is the section's own "go back to my root view" action — the same one the root
+   breadcrumb fires — so clicking an already-active sidebar item can reuse it instead of every
+   section growing a second, parallel reset path. */
+export function getShellNav() {
+  return snapshot;
+}
+
 export function useShellNav(section) {
   const value = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY);
   return value.section === section ? value : EMPTY;

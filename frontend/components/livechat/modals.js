@@ -44,9 +44,13 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
   const [topic, setTopic] = useState('');
   const [photo, setPhoto] = useState('');
   const [priv, setPriv] = useState(false);
+  const [showImg, setShowImg] = useState(false);
   const [categoryId, setCategoryId] = useState(categories[0] ? categories[0].id : '');
   const [members, setMembers] = useState(new Set());
   const toggle = (id) => setMembers((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  // channel names are lowercase-dashed everywhere they are DISPLAYED, so normalise as you type
+  // rather than accepting "New Channel" and silently showing "#new-channel" later.
+  const slug = (v) => v.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9_-]/g, '').slice(0, 60);
   const submit = () => {
     if (!name.trim()) return;
     onCreate({ name: name.trim(), topic: topic.trim(), photo: (photo || '').trim(), is_private: priv, category_id: categoryId,
@@ -54,62 +58,113 @@ export function CreateChannelModal({ roster = [], categories = [], me, onCreate,
   };
   return (
     <Scrim onClose={onClose}>
-      <div className="modal" style={{ width: 'min(480px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal__head"><div><h2 style={{ fontSize: 19 }}>Create channel</h2><p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>Channels are where your team talks.</p></div></div>
-        <div className="modal__body col gap3">
-          <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Channel name</label>
-            <div className="field row gap1" style={{ alignItems: 'center' }}>
-              <span className="faint">{priv ? <Icon name="lock" size={17} /> : <Icon name="hash" size={17} />}</span>
-              <input style={{ flex: 1, border: 0, background: 'transparent' }} autoFocus placeholder="new-channel" value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
+      <div className="modal lc-md" style={{ width: 'min(460px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="lc-md__head">
+          <span className="lc-md__icon"><Icon name={priv ? 'lock' : 'hash'} size={17} /></span>
+          <div className="lc-md__headmain">
+            <h2 className="lc-md__title">Create a channel</h2>
+            <p className="lc-md__sub">Channels are where your team talks about one thing.</p>
           </div>
-          <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Topic (optional)</label>
-            <input className="field" placeholder="What's this channel about?" value={topic} onChange={(e) => setTopic(e.target.value)} />
-          </div>
-          <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Channel image (optional)</label>
-            <ChannelImagePicker value={photo} onChange={setPhoto} />
-          </div>
+          <button type="button" className="lc-md__x" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></button>
+        </div>
+
+        <div className="lc-md__body">
+          {/* NAME — the primary field, with the '#' inline so what you type is what you'll see */}
+          <label className="lc-md__field">
+            <span className="lc-md__lbl">Name</span>
+            <span className="lc-md__input">
+              <span className="lc-md__prefix">{priv ? <Icon name="lock" size={15} /> : <Icon name="hash" size={15} />}</span>
+              <input autoFocus placeholder="marketing-launch" value={name}
+                onChange={(e) => setName(slug(e.target.value))}
+                onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) submit(); }} />
+            </span>
+          </label>
+
+          <label className="lc-md__field">
+            <span className="lc-md__lbl">Topic <span className="lc-md__opt">optional</span></span>
+            <span className="lc-md__input">
+              <input placeholder="What's this channel about?" value={topic} onChange={(e) => setTopic(e.target.value)} />
+            </span>
+          </label>
+
           {categories.length > 0 && (
-            <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Category</label>
+            <div className="lc-md__field">
+              <span className="lc-md__lbl">Category</span>
               <Select value={categoryId} onChange={setCategoryId} placeholder="No category"
                 options={[{ value: '', label: 'No category' }].concat(categories.map((c) => ({ value: c.id, label: c.name })))} />
             </div>
           )}
-          <div className="row between" style={{ padding: '8px 0', borderTop: '1px solid var(--hairline)' }}>
-            <div><div className="row gap1" style={{ fontSize: 'var(--t-sm)' }}><Icon name="lock" size={13} /> Private channel</div>
-              <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 2 }}>Only selected members and admins can see this channel.</div></div>
+
+          {/* IMAGE — collapsed by default. It is optional, and its grid was taking up more of the
+              dialog than the name, topic and category put together. */}
+          <div className="lc-md__field">
+            <button type="button" className="lc-md__disc" aria-expanded={showImg} onClick={() => setShowImg((v) => !v)}>
+              <Icon name="chevron" size={13} style={{ transform: showImg ? 'none' : 'rotate(-90deg)' }} />
+              <span>Channel image</span>
+              <span className="lc-md__opt">{photo ? 'selected' : 'optional'}</span>
+            </button>
+            {showImg && <div className="lc-md__disc-body"><ChannelImagePicker value={photo} onChange={setPhoto} /></div>}
+          </div>
+
+          {/* PRIVACY — a real row with its own affordance, not a rule-separated afterthought */}
+          <div className="lc-md__toggle">
+            <span className="lc-md__toggle-ic"><Icon name="lock" size={15} /></span>
+            <span className="lc-md__toggle-main">
+              <span className="lc-md__toggle-t">Private channel</span>
+              <span className="lc-md__sub">Only the people you pick (and admins) can see it.</span>
+            </span>
             <Switch checked={priv} onChange={setPriv} />
           </div>
+
           {priv && (
-            <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Who can access</label>
+            <div className="lc-md__field">
+              <span className="lc-md__lbl">Who can access <span className="lc-md__opt">{members.size} selected</span></span>
               <div className="lc-picklist">
                 {roster.filter((u) => u.id !== me).map((u) => (
-                  <div className={`lc-pick-row${members.has(u.id) ? ' is-on' : ''}`} key={u.id} onClick={() => toggle(u.id)}>
+                  <div className={`lc-pick-row${members.has(u.id) ? ' is-on' : ''}`} key={u.id}
+                    role="button" tabIndex={0} onClick={() => toggle(u.id)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(u.id); } }}>
                     <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
                     <span className="lc-pick-row__nm">{u.name}</span>
                     {members.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
                   </div>
                 ))}
+                {roster.filter((u) => u.id !== me).length === 0 && (
+                  <div className="lc-pop__empty">No one else in this workspace yet.</div>
+                )}
               </div>
             </div>
           )}
         </div>
-        <div className="modal__foot row gap2" style={{ justifyContent: 'flex-end' }}>
+
+        <div className="lc-md__foot">
+          <span className="lc-md__preview">{name ? <>{priv ? '🔒' : '#'}{name}</> : ''}</span>
+          <span className="grow" />
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="accent" pill disabled={!name.trim()} onClick={submit}>Create channel</Button>
+          <Button variant="accent" pill disabled={!name.trim()} onClick={submit}>Create</Button>
         </div>
       </div>
     </Scrim>
   );
 }
 
+/* NEW MESSAGE — a search box and a list of people. That's it.
+   It used to be a multi-select form: tick a checkbox, watch a chip appear, then find and press
+   "Open DM" in the footer — three deliberate steps to do the one thing this dialog is for.
+   Now typing filters and a single click opens that conversation (Enter opens the top match).
+   Group creation is still here, but behind an explicit toggle, so it costs the common path
+   nothing. Same head/body/foot anatomy as Create-channel so the two read as one family. */
 export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCreateGroup }) {
   const [picked, setPicked] = useState(new Set());
   const [q, setQ] = useState('');
   const [name, setName] = useState('');
-  const list = roster.filter((u) => u.id !== me && (!q || (u.name || '').toLowerCase().includes(q.toLowerCase())));
+  const [groupMode, setGroupMode] = useState(false);
+  const ql = q.trim().toLowerCase();
+  const list = roster.filter((u) => u.id !== me
+    && (!ql || (u.name || '').toLowerCase().includes(ql) || (u.email || '').toLowerCase().includes(ql)));
   const toggle = (id) => setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const ids = Array.from(picked);
+  const pick = (u) => { if (groupMode) toggle(u.id); else onOpenDM(u.id); };
   const submit = () => {
     if (ids.length === 0) return;
     if (ids.length === 1) onOpenDM(ids[0]);
@@ -117,41 +172,86 @@ export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCre
   };
   return (
     <Scrim onClose={onClose}>
-      <div className="modal" style={{ width: 'min(440px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal__head"><div><h2 style={{ fontSize: 19 }}>{ids.length >= 2 ? 'New group' : 'New message'}</h2>
-          <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>{ids.length >= 2 ? `Start a group with ${ids.length} people` : 'Pick someone to message — add more to make a group.'}</p></div></div>
-        <div className="modal__body col gap3">
-          {ids.length > 0 && (
-            <div className="row gap1 wrap">
+      <div className="modal lc-md" style={{ width: 'min(440px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="lc-md__head">
+          <span className="lc-md__icon"><Icon name={groupMode ? 'members' : 'compose'} size={16} /></span>
+          <div className="lc-md__headmain">
+            <h2 className="lc-md__title">{groupMode ? 'New group' : 'New message'}</h2>
+            <p className="lc-md__sub">
+              {groupMode ? 'Pick everyone who should be in the group.' : 'Search for someone — click to open the conversation.'}
+            </p>
+          </div>
+          <button type="button" className={`lc-md__ghost${groupMode ? ' is-on' : ''}`}
+            onClick={() => { setGroupMode((g) => !g); setPicked(new Set()); }}>
+            <Icon name="members" size={13} />{groupMode ? 'Cancel' : 'Group'}
+          </button>
+          <button type="button" className="lc-md__x" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></button>
+        </div>
+
+        {/* the search row is part of the dialog's CHROME, not a field in a form — it sits directly
+            under the header, full-bleed, exactly like the capture-signal dropdown */}
+        <div className="lc-pop__search lc-md__search">
+          <Icon name="search" size={14} />
+          <input
+            autoFocus placeholder="Search people…" value={q} onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && list[0]) { e.preventDefault(); pick(list[0]); }
+              if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+            }}
+          />
+          {q ? <button type="button" className="lc-pop__clear" aria-label="Clear" onClick={() => setQ('')}><Icon name="x" size={11} /></button> : null}
+        </div>
+
+        <div className="lc-md__body lc-md__body--flush">
+          {groupMode && ids.length > 0 && (
+            <div className="lc-md__chips">
               {ids.map((id) => { const u = roster.find((x) => x.id === id) || {}; return (
                 <Chip key={id} onClose={() => toggle(id)}>{u.name}</Chip>); })}
             </div>
           )}
-          {ids.length >= 2 && (
-            <div className="col gap1"><label className="faint" style={{ fontSize: 'var(--t-xs)' }}>Group name (optional)</label>
-              <input className="field" placeholder="e.g. Launch crew" value={name} onChange={(e) => setName(e.target.value)} /></div>
+          {groupMode && ids.length >= 2 && (
+            <label className="lc-md__field">
+              <span className="lc-md__lbl">Group name <span className="lc-md__opt">optional</span></span>
+              <span className="lc-md__input">
+                <input placeholder="e.g. Launch crew" value={name} onChange={(e) => setName(e.target.value)} />
+              </span>
+            </label>
           )}
-          <div className="field row gap2" style={{ alignItems: 'center' }}>
-            <span className="faint" style={{ display: 'inline-flex' }}><Icon name="search" size={15} /></span>
-            <input style={{ flex: 1, minWidth: 0, border: 0, background: 'transparent' }} placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)} />
-          </div>
-          <div className="lc-picklist" style={{ maxHeight: 260 }}>
+
+          <div className="lc-picklist lc-picklist--tall">
             {list.map((u) => (
-              <div className={`lc-pick-row${picked.has(u.id) ? ' is-on' : ''}`} key={u.id} onClick={() => toggle(u.id)}>
-                <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={30} />
-                <span className="lc-pick-row__nm">{u.name}</span>
-                {picked.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
+              <div className={`lc-pick-row${picked.has(u.id) ? ' is-on' : ''}`} key={u.id}
+                role="button" tabIndex={0}
+                onClick={() => pick(u)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(u); } }}>
+                <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={32} />
+                <span className="lc-pick-row__nm">
+                  <span className="lc-pick-row__n1">{u.name}</span>
+                  {u.email ? <span className="lc-pick-row__n2">{u.email}</span> : null}
+                </span>
+                {groupMode
+                  ? (picked.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null)
+                  : <span className="lc-pick-row__go"><Icon name="arrowr" size={13} /></span>}
               </div>
             ))}
-            {!list.length && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '10px 8px' }}>No other members in this workspace yet.</div>}
+            {!list.length && (
+              <div className="lc-pop__empty">
+                {q ? `No one matches "${q}".` : 'No other members in this workspace yet.'}
+              </div>
+            )}
           </div>
         </div>
-        <div className="modal__foot row gap2" style={{ justifyContent: 'flex-end' }}>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="accent" pill disabled={!ids.length} onClick={submit}>
-            {ids.length >= 2 ? 'Create group' : 'Open DM'}
-          </Button>
-        </div>
+
+        {groupMode && (
+          <div className="lc-md__foot">
+            <span className="lc-md__preview">{ids.length ? `${ids.length} selected` : ''}</span>
+            <span className="grow" />
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button variant="accent" pill disabled={!ids.length} onClick={submit}>
+              {ids.length >= 2 ? 'Create group' : 'Open DM'}
+            </Button>
+          </div>
+        )}
       </div>
     </Scrim>
   );

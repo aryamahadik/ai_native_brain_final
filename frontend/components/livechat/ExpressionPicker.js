@@ -14,6 +14,19 @@ function applySkin(char, mod) {
   return SUPPORTS_SKIN.has(base[0]) ? base + mod : char;
 }
 
+// one layout for every picker tab — see the note at the tab row
+const PICKER_TAB = {
+  flex: 1,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 5,
+  padding: '8px 0',
+  cursor: 'pointer',
+  fontSize: 'var(--t-xs)',
+  lineHeight: 1,
+};
+
 export default function ExpressionPicker({ mode = 'full', onPick, onClose, anchorStyle }) {
   const [tab, setTab] = useState('emoji');
   const ref = useRef(null);
@@ -39,11 +52,29 @@ export default function ExpressionPicker({ mode = 'full', onPick, onClose, ancho
         ...anchorStyle,
       }}
       onClick={(e) => e.stopPropagation()}>
+      {/* All three tabs share ONE style object. Emoji was the only one laid out as a centred flex
+          box (it has an icon); GIF and Stickers relied on `text-align:center` alone, so their
+          labels sat differently within the same row — the mis-alignment you can see between them.
+          One object = they cannot drift apart again. */}
       {mode === 'full' && (
         <div className="row" style={{ flex: 'none', borderBottom: '1px solid var(--hairline)' }}>
-          <div className={`tab${tab === 'emoji' ? ' tab--active' : ''}`} style={{ flex: 1, textAlign: 'center', padding: '8px 0', cursor: 'pointer', fontSize: 'var(--t-xs)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }} onClick={() => setTab('emoji')}><Icon name="smiley" size={17} /> Emoji</div>
-          <div className={`tab${tab === 'gif' ? ' tab--active' : ''}`} style={{ flex: 1, textAlign: 'center', padding: '8px 0', cursor: 'pointer', fontSize: 'var(--t-xs)' }} onClick={() => setTab('gif')}>GIF</div>
-          <div className={`tab${tab === 'sticker' ? ' tab--active' : ''}`} style={{ flex: 1, textAlign: 'center', padding: '8px 0', cursor: 'pointer', fontSize: 'var(--t-xs)' }} onClick={() => setTab('sticker')}>Stickers</div>
+          {[
+            { id: 'emoji', label: 'Emoji', icon: 'smiley' },
+            { id: 'gif', label: 'GIF', icon: null },
+            { id: 'sticker', label: 'Stickers', icon: null },
+          ].map((t) => (
+            <div
+              key={t.id}
+              className={`tab${tab === t.id ? ' tab--active' : ''}`}
+              style={PICKER_TAB}
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setTab(t.id)}
+            >
+              {t.icon ? <Icon name={t.icon} size={17} /> : null}
+              {t.label}
+            </div>
+          ))}
         </div>
       )}
       {tab === 'emoji' && <EmojiTab onPick={(char) => onPick({ kind: 'emoji', char })} />}
@@ -72,8 +103,13 @@ function EmojiTab({ onPick }) {
 
   return (
     <>
-      <div style={{ flex: 'none', padding: 8, borderBottom: '1px solid var(--hairline)' }}>
-        <input className="field" style={{ width: '100%' }} autoFocus placeholder="Search emoji" value={q} onChange={(e) => setQ(e.target.value)} />
+      {/* the search ROW owns its own padding + divider — an outer bordered box would double it */}
+      <div style={{ flex: 'none' }}>
+        <div className="lc-pick__search">
+          <Icon name="search" size={14} />
+          <input autoFocus placeholder="Search emoji" value={q} onChange={(e) => setQ(e.target.value)} />
+          {q ? <button type="button" className="lc-pick__clear" aria-label="Clear" onClick={() => setQ('')}><Icon name="x" size={11} /></button> : null}
+        </div>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: 8 }} ref={bodyRef}>
         {results ? (
@@ -147,8 +183,13 @@ function GifTab({ onPick }) {
 
   return (
     <>
-      <div style={{ flex: 'none', padding: 8, borderBottom: '1px solid var(--hairline)' }}>
-        <input className="field" style={{ width: '100%' }} autoFocus placeholder="Search Tenor / Giphy" value={q} onChange={(e) => setQ(e.target.value)} />
+      {/* the search ROW owns its own padding + divider — an outer bordered box would double it */}
+      <div style={{ flex: 'none' }}>
+        <div className="lc-pick__search">
+          <Icon name="search" size={14} />
+          <input autoFocus placeholder="Search Tenor / Giphy" value={q} onChange={(e) => setQ(e.target.value)} />
+          {q ? <button type="button" className="lc-pick__clear" aria-label="Clear" onClick={() => setQ('')}><Icon name="x" size={11} /></button> : null}
+        </div>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: 8 }}>
         {note && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: 8 }}>{note}</div>}

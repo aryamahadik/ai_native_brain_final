@@ -47,9 +47,12 @@ export default function ChatNav({
         onClick={() => onSelectChannel(c)}>
         <span className="lc-row__av"><ChannelTile channel={c} size={36} /></span>
         <span className="lc-row__main">
+          {/* No timestamp on a CHANNEL row. A channel is an ongoing place, not a dated item —
+              "when did #general last get a message" is noise next to the name, and dropping it
+              gives the name the full width it needs in this narrow rail. DM/group rows keep
+              their time, where "when did we last talk" is the useful signal. */}
           <span className="lc-row__top">
             <span className="lc-row__name">{c.name}</span>
-            <span className="lc-row__time">{fmtShort(p ? p.created_at : c.last_message_at)}</span>
           </span>
           <span className="lc-row__last">{previewLine(p, rosterMap, true)}</span>
         </span>
@@ -135,6 +138,13 @@ export default function ChatNav({
   }, [tab, q, channels, rooms, previews, rosterMap, me]);
 
   const totalUnread = Object.values(unread || {}).reduce((s, x) => s + (x?.unread || 0), 0);
+  // Each tab shows its own count, exactly like Inbox's All/Unread/Archived. `all` shows unread
+  // (the number you act on); the others show how many conversations that tab holds.
+  const TAB_COUNT = {
+    all: totalUnread > 99 ? '99+' : totalUnread,
+    channels: (channels || []).length,
+    direct: (rooms || []).length,
+  };
 
   return (
     <div className="subnav subnav--lc lc-inbox" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -149,26 +159,38 @@ export default function ChatNav({
             <IconButton variant="ghost" size="sm" title="New message" icon={<Icon name="compose" size={15} />} onClick={onNewConversation} />
           </div>
         </div>
-        <div className="lc-inbox__tabs" role="tablist">
+        {/* Search + tabs are the INBOX's own controls (`.nxl-search` / `.nxl-seg`, inbox.css),
+            reused verbatim rather than re-implemented: same markup, same classes, same order
+            (search above the segmented control), so the two inboxes are identical by
+            construction and can never drift apart. inbox.css ships in this same route bundle
+            (AppShell imports InboxPage statically), so the styles are already present. */}
+        <div className="nxl-search">
+          <Icon name="search" size={13} />
+          <input
+            type="search" placeholder="Search conversations…"
+            value={q} onChange={(e) => setQ(e.target.value)}
+            aria-label="Search conversations"
+          />
+          {q ? (
+            <button type="button" className="nxl-search__clear" aria-label="Clear search" onClick={() => setQ('')}>
+              <Icon name="x" size={11} />
+            </button>
+          ) : null}
+        </div>
+        <div className="nxl-seg" role="tablist" aria-label="View">
           {TABS.map((t) => (
             <button
               key={t.id} role="tab" type="button"
               aria-selected={tab === t.id}
-              className={`lc-inbox__tab${tab === t.id ? ' lc-inbox__tab--on' : ''}`}
+              className={`nxl-seg__item${tab === t.id ? ' nxl-seg__item--on' : ''}`}
               onClick={() => setTab(t.id)}
             >
               {t.label}
-              {t.id === 'all' && totalUnread > 0 && <span className="lc-inbox__tabcount">{totalUnread > 99 ? '99+' : totalUnread}</span>}
+              <span className={`nxl-seg__n${t.id === 'all' && totalUnread ? ' nxl-seg__n--accent' : ''}`}>
+                {TAB_COUNT[t.id]}
+              </span>
             </button>
           ))}
-        </div>
-        <div className="lc-inbox__search">
-          <Icon name="search" size={14} />
-          <input
-            type="search" placeholder="Search"
-            value={q} onChange={(e) => setQ(e.target.value)}
-            aria-label="Search inbox"
-          />
         </div>
       </div>
 

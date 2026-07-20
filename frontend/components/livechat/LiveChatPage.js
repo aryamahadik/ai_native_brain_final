@@ -70,6 +70,12 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   useEffect(() => { viewRef.current = view; }, [view]);
   useEffect(() => { unreadRef.current = unread; }, [unread]);
   useEffect(() => { try { localStorage.setItem('lc_rail_open', railOpen ? '1' : '0'); } catch { /* */ } }, [railOpen]);
+  // rail WIDTH is user-set (drag the rail's left edge) and remembered, like railOpen
+  const [railW, setRailW] = useState(() => {
+    try { const v = parseInt(localStorage.getItem('lc_rail_w') || '', 10); return v >= 240 && v <= 620 ? v : 300; }
+    catch { return 300; }
+  });
+  useEffect(() => { try { localStorage.setItem('lc_rail_w', String(railW)); } catch { /* */ } }, [railW]);
   useEffect(() => {
     if (!view) {
       clearShellNav('livechat');
@@ -550,7 +556,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
             onToggleRail={() => setRailOpen((o) => !o)} railOpen={railOpen} onJumpTo={onJumpTo} />
           {railOpen && (
             <DetailsRail view={view} rosterMap={rosterMap} presence={presence} me={me} isAdmin={isAdmin}
-              roster={boot.roster} tick={railTick}
+              roster={boot.roster} tick={railTick} width={railW} onResize={setRailW}
               onClose={() => setRailOpen(false)} onJumpTo={onJumpTo} onOpenProfile={onOpenProfile}
               onOpenImage={setLightbox} onChannelUpdated={onChannelUpdated} onRoomUpdated={onRoomUpdated}
               onLeaveRoom={onLeaveRoom} />

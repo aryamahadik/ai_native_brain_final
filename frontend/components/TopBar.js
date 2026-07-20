@@ -165,17 +165,10 @@ export default function TopBar({
         })}
       </div>
 
-      {shellNav.back && (
-        <button
-          type="button"
-          className="btn btn--ghost topbar__back"
-          onClick={shellNav.back.onClick}
-          title={`Back to ${shellNav.back.label}`}
-          style={{ marginLeft: 14, padding: '4px 8px', minHeight: 28, fontSize: 'var(--t-xs)', whiteSpace: 'nowrap' }}
-        >
-          <Icon name="chevLeft" size={13} /> <span className="topbar__back-label">Back to {shellNav.back.label}</span>
-        </button>
-      )}
+      {/* The "Back to X" button is GONE. It duplicated the breadcrumb it sat next to — the trail
+          already names every ancestor and each one is clickable, which is strictly more capable
+          (you can jump to ANY level, not just one step up). `shellNav.back` is still accepted by
+          the store so no page has to change; it simply isn't rendered as a second control. */}
 
       <div className="topbar__spacer" />
 

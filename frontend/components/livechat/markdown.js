@@ -2,6 +2,21 @@ import React from 'react';
 
 const h = React.createElement;
 
+/* Roster as a longest-name-first list, for resolving a plain "@Name" in message text.
+   Memoised on the userMap IDENTITY: the map is stable across a render pass, so a thread of 200
+   messages sorts once instead of once per message. */
+let _mpMap = null;
+let _mpList = [];
+function mentionPeople(userMap) {
+  if (!userMap || typeof userMap !== 'object') return [];
+  if (userMap === _mpMap) return _mpList;
+  _mpMap = userMap;
+  _mpList = Object.values(userMap)
+    .filter((u) => u && u.id && u.name)
+    .sort((a, b) => b.name.length - a.name.length);
+  return _mpList;
+}
+
 // ---------------------------------------------------------------------------
 // Discord-flavored markdown renderer.
 // Returns an array of React nodes (block-level). All text is rendered as React
@@ -188,7 +203,15 @@ function parseInline(text, opts, key) {
               }
             };
           }
-          nodes.push(h('span', props, '@' + name));
+          // Render the person's AVATAR inline before their name. A mention is a reference to a
+          // HUMAN; "@Jordan" makes you read and match a name, while their face is recognised at a
+          // glance — and it disambiguates two people with the same first name instantly.
+          // `opts.renderAvatar` is injected by MessageItem (this module stays presentation-only and
+          // has no avatar dependency of its own); without it the mention degrades to plain text.
+          const avatarNode = typeof opts.renderAvatar === 'function'
+            ? opts.renderAvatar(userId, um, key())
+            : null;
+          nodes.push(h('span', props, avatarNode, '@' + name));
           i = close + 1;
           continue;
         }
@@ -206,6 +229,40 @@ function parseInline(text, opts, key) {
         );
         i += mm[0].length;
         continue;
+      }
+
+      // @Name — the shape the composer ACTUALLY sends.
+      //
+      // The `<@id>` branch above is the tidy token form, but nothing produces it: the composer
+      // writes the plain name into the message body and carries the ids alongside in `mentions`.
+      // So the avatar path was unreachable for every real message. This resolves the name against
+      // the roster the same way Pages does (components/pages/mentionRender.js) — LONGEST name
+      // first, so "Ana Marie" wins over "Ana", and only when the match ends on a word boundary so
+      // "@Anabel" never matches "Ana".
+      const people = mentionPeople(opts.userMap);
+      if (people.length) {
+        const after = rest.slice(1);
+        const hit = people.find((u) => {
+          if (!after.startsWith(u.name)) return false;
+          const nxt = after[u.name.length];
+          return nxt === undefined || /[\s.,!?;:)'"]/.test(nxt);
+        });
+        if (hit) {
+          flush();
+          const props = { key: key(), className: 'lc-mention' };
+          if (typeof opts.onMentionClick === 'function') {
+            props.role = 'button';
+            props.tabIndex = 0;
+            props.onClick = () => opts.onMentionClick(hit.id);
+            props.onKeyDown = (e) => {
+              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.onMentionClick(hit.id); }
+            };
+          }
+          const av = typeof opts.renderAvatar === 'function' ? opts.renderAvatar(hit.id, hit, key()) : null;
+          nodes.push(h('span', props, av, '@' + hit.name));
+          i += 1 + hit.name.length;
+          continue;
+        }
       }
     }
 
