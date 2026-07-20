@@ -9,6 +9,13 @@ import { AtmosProvider } from '../components/atmos-ui';
 export const metadata = {
   title: 'AI Brain Chat',
   description: 'Vernais — investigate your workspace data',
+  /* Browser-tab icon. Next 15 injects <link rel="icon"> + <link rel="apple-touch-icon"> at build
+     time from this field — same asset, same sizes, same declaration as vernais.com's index.html,
+     so the marketing site and the product wear the same glyph in every tab. */
+  icons: {
+    icon: [{ url: '/favicon-32.png', type: 'image/png', sizes: '32x32' }],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180' }],
+  },
 };
 
 const themeInit = `(function(){try{var t=localStorage.getItem('theme')||'light';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','light');}})();`;
