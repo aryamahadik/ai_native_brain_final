@@ -5,24 +5,26 @@
    small background detector in SiteNav.tsx so white and dark sections always
    get readable contrast. */
 .site-nav {
-  --nav-bg: rgba(9, 9, 11, 0.58);
+  --nav-bg: rgba(9, 9, 11, 0.7);
   --nav-ink: #fff;
-  --nav-border: rgba(255, 255, 255, 0.1);
-  --nav-shadow: 0 12px 34px rgba(0, 0, 0, 0.2);
-  --mega-bg: rgba(9, 9, 11, 0.54);
-  --mega-border: rgba(255, 255, 255, 0.1);
+  --nav-border: rgba(255, 255, 255, 0.16);
+  --nav-shadow: 0 16px 42px -20px rgba(0, 0, 0, 0.52);
+  --mega-bg: var(--nav-bg);
+  --mega-border: var(--nav-border);
   --mega-ink: #fff;
   --mega-muted: rgba(255, 255, 255, 0.5);
   --mega-eyebrow: rgba(255, 255, 255, 0.4);
   --mega-accent: #a7d0ef;
+  --mega-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 58%);
+  --mega-highlight: rgba(255, 255, 255, 0.2);
   position: sticky;
   top: 14px;
   width: auto;
-  margin: 14px 16px 0;
+  margin: 14px 24px 0;
   z-index: 1000;
   background: var(--nav-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(22px);
-  backdrop-filter: saturate(180%) blur(22px);
+  -webkit-backdrop-filter: saturate(180%) blur(48px);
+  backdrop-filter: saturate(180%) blur(48px);
   border: 1px solid var(--nav-border);
   border-radius: 14px;
   box-shadow: var(--nav-shadow);
@@ -43,33 +45,41 @@
 .site-nav--overlay {
   position: fixed;
   top: 14px;
-  left: 16px;
-  right: 16px;
+  left: 50%;
+  right: auto;
+  width: min(calc(100% - 48px), 1440px);
+  transform: translateX(-50%);
   margin: 0;
 }
-.site-nav[data-theme='light'] {
-  --nav-bg: rgba(255, 255, 255, 0.62);
+.site-nav[data-theme='light'],
+.site-nav__mega[data-theme='light'] {
+  --nav-bg: rgba(255, 255, 255, 0.25);
   --nav-ink: #101010;
-  --nav-border: rgba(16, 16, 16, 0.08);
-  --nav-shadow: 0 12px 34px rgba(16, 16, 16, 0.1);
-  --mega-bg: rgba(255, 255, 255, 0.58);
-  --mega-border: rgba(16, 16, 16, 0.12);
+  --nav-border: rgba(16, 16, 16, 0.12);
+  --nav-shadow: 0 16px 42px -20px rgba(16, 16, 16, 0.24);
+  --mega-bg: var(--nav-bg);
+  --mega-border: var(--nav-border);
   --mega-ink: #101010;
   --mega-muted: rgba(16, 16, 16, 0.58);
   --mega-eyebrow: rgba(16, 16, 16, 0.46);
   --mega-accent: #3f7fb8;
+  --mega-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.32), transparent 58%);
+  --mega-highlight: rgba(255, 255, 255, 0.5);
 }
-.site-nav[data-theme='dark'] {
-  --nav-bg: rgba(9, 9, 11, 0.58);
+.site-nav[data-theme='dark'],
+.site-nav__mega[data-theme='dark'] {
+  --nav-bg: rgba(9, 9, 11, 0.38);
   --nav-ink: #fff;
   --nav-border: rgba(255, 255, 255, 0.1);
-  --nav-shadow: 0 12px 34px rgba(0, 0, 0, 0.2);
-  --mega-bg: rgba(9, 9, 11, 0.54);
-  --mega-border: rgba(255, 255, 255, 0.1);
+  --nav-shadow: 0 16px 42px -20px rgba(0, 0, 0, 0.52);
+  --mega-bg: var(--nav-bg);
+  --mega-border: var(--nav-border);
   --mega-ink: #fff;
   --mega-muted: rgba(255, 255, 255, 0.5);
   --mega-eyebrow: rgba(255, 255, 255, 0.4);
   --mega-accent: #a7d0ef;
+  --mega-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 58%);
+  --mega-highlight: rgba(255, 255, 255, 0.2);
 }
 .site-nav__inner {
   width: 100%;
@@ -153,27 +163,45 @@
 
 /* ---- Full-width mega panel ---- */
 .site-nav__mega {
-  position: absolute;
-  top: calc(100% + 10px);
-  left: 0;
-  right: 0;
-  background-color: var(--mega-bg);
+  /* This is deliberately a sibling of the navbar, not a child. A nested
+     backdrop-filter only sees the navbar's already-filtered backdrop; this
+     independent surface samples and blurs the actual page exactly like the
+     navbar does. */
+  position: fixed;
+  top: 82px;
+  left: 50%;
+  right: auto;
+  width: min(calc(100% - 48px), 1440px);
+  max-height: calc(100dvh - 94px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  z-index: 999;
+  background: var(--nav-bg);
   background-clip: padding-box;
-  -webkit-backdrop-filter: saturate(180%) blur(30px);
-  backdrop-filter: saturate(180%) blur(30px);
-  border: 1px solid var(--mega-border);
+  isolation: isolate;
+  -webkit-backdrop-filter: saturate(180%) blur(48px);
+  backdrop-filter: saturate(180%) blur(48px);
+  border: 1px solid var(--nav-border);
   border-radius: 14px;
-  box-shadow: 0 24px 52px -24px rgba(0, 0, 0, 0.38);
+  box-shadow: var(--nav-shadow);
+  font-family:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
   opacity: 0;
   visibility: hidden;
-  transform: translateY(-10px);
+  transform: translate(-50%, -10px);
   pointer-events: none;
   transition:
     opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1),
     transform 0.28s cubic-bezier(0.32, 0.72, 0, 1),
     visibility 0.28s,
     background-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
-    border-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
+    border-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
+    box-shadow 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 .site-nav__mega::before {
   content: '';
@@ -187,7 +215,7 @@
 .site-nav__mega.is-open {
   opacity: 1;
   visibility: visible;
-  transform: translateY(0);
+  transform: translate(-50%, 0);
   pointer-events: auto;
 }
 .site-nav__mega-inner {
@@ -873,8 +901,11 @@ button.site-nav__mobile-signin {
     margin-right: 10px;
   }
   .site-nav--overlay {
-    left: 10px;
-    right: 10px;
+    left: 50%;
+    right: auto;
+    width: calc(100% - 20px);
+    transform: translateX(-50%);
+    margin: 0;
   }
   .site-nav__inner {
     padding: 0 14px;

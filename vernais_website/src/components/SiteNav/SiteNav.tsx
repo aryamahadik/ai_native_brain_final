@@ -143,7 +143,11 @@ async function backdropLuminanceAt(
  * Resolve the page surface below the island. This keeps contrast correct on
  * white legal pages, dark product pages, and alternating home sections.
  */
-async function readNavTheme(nav: HTMLElement): Promise<NavTheme> {
+async function readNavTheme(
+  nav: HTMLElement,
+  previousTheme: NavTheme,
+  initialized: boolean,
+): Promise<NavTheme> {
   const rect = nav.getBoundingClientRect();
   const x = window.innerWidth / 2;
   const points: Array<[number, number]> = [
@@ -153,7 +157,10 @@ async function readNavTheme(nav: HTMLElement): Promise<NavTheme> {
     [rect.left + rect.width * 0.56, rect.top + rect.height / 2],
     [rect.left + rect.width * 0.72, rect.top + rect.height / 2],
     [rect.left + rect.width * 0.88, rect.top + rect.height / 2],
-    [x, Math.min(window.innerHeight - 1, rect.bottom + 10)],
+    // Keep every sample inside the navbar itself. When Product is open the
+    // dropdown begins just below the bar, so sampling there would read the
+    // dropdown's glass rather than the actual page behind the navbar.
+    [x, rect.top + rect.height / 2],
   ];
   const previousPointerEvents = nav.style.pointerEvents;
   nav.style.pointerEvents = 'none';
@@ -171,9 +178,11 @@ async function readNavTheme(nav: HTMLElement): Promise<NavTheme> {
       targets.map(([target, pointX, pointY]) => backdropLuminanceAt(target, pointX, pointY)),
     )
   ).filter((value): value is number => value !== null);
-  if (!luminances.length) return 'dark';
+  if (!luminances.length) return previousTheme;
   const middle = [...luminances].sort((a, b) => a - b)[Math.floor(luminances.length / 2)];
-  return middle > 0.52 ? 'light' : 'dark';
+  if (!initialized) return middle > 0.52 ? 'light' : 'dark';
+  if (previousTheme === 'light') return middle < 0.42 ? 'dark' : 'light';
+  return middle > 0.6 ? 'light' : 'dark';
 }
 
 /**
@@ -194,37 +203,88 @@ export function SiteNav() {
   const [scrolled, setScrolled] = useState(false);
   const [navTheme, setNavTheme] = useState<NavTheme>('dark');
   const navRef = useRef<HTMLElement>(null);
+  const navThemeRef = useRef<NavTheme>('dark');
+  const themeInitializedRef = useRef(false);
+  const pendingThemeRef = useRef<{ theme: NavTheme; count: number } | null>(null);
+  const productCloseTimerRef = useRef<number | null>(null);
   const location = useLocation();
   // Every route starts with a full-bleed hero. Keep the nav out of document
   // flow so that hero media begins at the top and the island sits above it.
-  const isHome = location.pathname === '/';
+
+  const cancelProductClose = () => {
+    if (productCloseTimerRef.current === null) return;
+    window.clearTimeout(productCloseTimerRef.current);
+    productCloseTimerRef.current = null;
+  };
+  const closeProduct = () => {
+    cancelProductClose();
+    setOpen(false);
+  };
+  const deferProductClose = () => {
+    cancelProductClose();
+    productCloseTimerRef.current = window.setTimeout(() => {
+      productCloseTimerRef.current = null;
+      setOpen(false);
+    }, 160);
+  };
 
   // Re-evaluate the floating island as the page scrolls across light/dark
   // sections. The rAF guard keeps this cheap during trackpad scrolling.
   useEffect(() => {
     let frame = 0;
     let latestRequest = 0;
+    let settleTimer = 0;
     const updateTheme = () => {
       setScrolled(window.scrollY > 32);
       cancelAnimationFrame(frame);
       const requestId = ++latestRequest;
       frame = requestAnimationFrame(() => {
         if (!navRef.current) return;
-        readNavTheme(navRef.current).then((theme) => {
-          if (requestId === latestRequest) setNavTheme(theme);
-        });
+        readNavTheme(navRef.current, navThemeRef.current, themeInitializedRef.current).then(
+          (theme) => {
+            if (requestId !== latestRequest) return;
+            if (!themeInitializedRef.current) {
+              themeInitializedRef.current = true;
+              navThemeRef.current = theme;
+              pendingThemeRef.current = null;
+              setNavTheme(theme);
+              return;
+            }
+            if (theme === navThemeRef.current) {
+              pendingThemeRef.current = null;
+              return;
+            }
+            const pending = pendingThemeRef.current;
+            pendingThemeRef.current =
+              pending?.theme === theme ? { theme, count: pending.count + 1 } : { theme, count: 1 };
+            if (pendingThemeRef.current.count < 2) return;
+            navThemeRef.current = theme;
+            pendingThemeRef.current = null;
+            setNavTheme(theme);
+          },
+        );
       });
     };
     updateTheme();
+    settleTimer = window.setTimeout(updateTheme, 120);
     window.addEventListener('scroll', updateTheme, { passive: true });
     window.addEventListener('resize', updateTheme);
     return () => {
       latestRequest += 1;
       cancelAnimationFrame(frame);
+      window.clearTimeout(settleTimer);
       window.removeEventListener('scroll', updateTheme);
       window.removeEventListener('resize', updateTheme);
     };
   }, [location.pathname, open]);
+
+  useEffect(() => {
+    return () => {
+      if (productCloseTimerRef.current !== null) {
+        window.clearTimeout(productCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   // Close the mega + mobile drawer whenever the route changes (covers every
   // link click inside either one). Done during render via the previous-value
@@ -260,15 +320,15 @@ export function SiteNav() {
         ref={navRef}
         data-theme={navTheme}
         className={
-          'site-nav site-nav--overlay' +
-          (isHome ? ' site-nav--hero' : '') +
+          'site-nav site-nav--overlay site-nav--hero' +
           (scrolled ? ' is-scrolled' : '') +
           (open ? ' is-open' : '') +
           (menuOpen ? ' is-menu-open' : '')
         }
-        onMouseLeave={() => setOpen(false)}
+        onMouseEnter={cancelProductClose}
+        onMouseLeave={deferProductClose}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') setOpen(false);
+          if (e.key === 'Escape') closeProduct();
         }}
       >
         <div className="site-nav__inner">
@@ -277,7 +337,7 @@ export function SiteNav() {
             className="site-nav__logo"
             aria-label="Vernais home"
             end
-            onMouseEnter={() => setOpen(false)}
+            onMouseEnter={closeProduct}
           >
             <img
               className="site-nav__wordmark"
@@ -291,14 +351,20 @@ export function SiteNav() {
           <nav className="site-nav__links" aria-label="Primary">
             <div
               className={'site-nav__item site-nav__item--menu' + (open ? ' is-open' : '')}
-              onMouseEnter={() => setOpen(true)}
+              onMouseEnter={() => {
+                cancelProductClose();
+                setOpen(true);
+              }}
             >
               <button
                 type="button"
                 className="site-nav__link site-nav__trigger"
                 aria-haspopup="true"
                 aria-expanded={open}
-                onClick={() => setOpen((v) => !v)}
+                onClick={() => {
+                  cancelProductClose();
+                  setOpen((v) => !v);
+                }}
               >
                 Product
                 <svg className="site-nav__chev" viewBox="0 0 10 10" fill="none" aria-hidden="true">
@@ -317,7 +383,7 @@ export function SiteNav() {
                 key={p.path}
                 to={p.path}
                 end={p.end}
-                onMouseEnter={() => setOpen(false)}
+                onMouseEnter={closeProduct}
                 className={({ isActive }) => 'site-nav__link' + (isActive ? ' is-active' : '')}
               >
                 {p.label}
@@ -325,7 +391,7 @@ export function SiteNav() {
             ))}
           </nav>
 
-          <div className="site-nav__right" onMouseEnter={() => setOpen(false)}>
+          <div className="site-nav__right" onMouseEnter={closeProduct}>
             <NavAccount />
             <Link to="/book-a-demo" className="site-nav__cta">
               Book a demo
@@ -340,7 +406,7 @@ export function SiteNav() {
             aria-expanded={menuOpen}
             aria-controls="site-nav-mobile"
             onClick={() => {
-              setOpen(false);
+              closeProduct();
               setMenuOpen((v) => !v);
             }}
           >
@@ -351,52 +417,58 @@ export function SiteNav() {
             </span>
           </button>
         </div>
+      </header>
 
-        {/* Full-width Product mega panel — spans the viewport edge to edge. */}
-        <div
-          className={'site-nav__mega' + (open ? ' is-open' : '')}
-          role="region"
-          aria-label="Product menu"
-          aria-hidden={!open}
-          onMouseEnter={() => setOpen(true)}
-        >
-          <div className="site-nav__mega-inner">
-            <div className="site-nav__mega-intro">
-              <span className="site-nav__mega-eyebrow">Platform</span>
-              <p className="site-nav__mega-title">One system that replaces your whole stack.</p>
-              <Link to="/how-it-works" className="site-nav__mega-link">
-                See how it works
-                <svg viewBox="0 0 14 10" fill="none" aria-hidden="true">
-                  <path
-                    d="M1 5h11M8.5 1.5 12 5l-3.5 3.5"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </Link>
-            </div>
+      {/* Kept outside the glass island so its backdrop is the actual page,
+          rather than the already-filtered navbar backdrop. */}
+      <div
+        className={'site-nav__mega' + (open ? ' is-open' : '')}
+        data-theme={navTheme}
+        role="region"
+        aria-label="Product menu"
+        aria-hidden={!open}
+        onMouseEnter={() => {
+          cancelProductClose();
+          setOpen(true);
+        }}
+        onMouseLeave={deferProductClose}
+      >
+        <div className="site-nav__mega-inner">
+          <div className="site-nav__mega-intro">
+            <span className="site-nav__mega-eyebrow">Platform</span>
+            <p className="site-nav__mega-title">One system that replaces your whole stack.</p>
+            <Link to="/how-it-works" className="site-nav__mega-link">
+              See how it works
+              <svg viewBox="0 0 14 10" fill="none" aria-hidden="true">
+                <path
+                  d="M1 5h11M8.5 1.5 12 5l-3.5 3.5"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </Link>
+          </div>
 
-            <div className="site-nav__mega-grid">
-              {product.map((p) => (
-                <NavLink
-                  key={p.path}
-                  to={p.path}
-                  className="site-nav__mega-item"
-                  tabIndex={open ? 0 : -1}
-                  style={
-                    { '--nav-hover-img': `url('/assets/hero-bg${p.path}.jpg')` } as CSSProperties
-                  }
-                >
-                  <span className="site-nav__mega-name">{p.label}</span>
-                  <span className="site-nav__mega-desc">{PRODUCT_BLURBS[p.path]}</span>
-                </NavLink>
-              ))}
-            </div>
+          <div className="site-nav__mega-grid">
+            {product.map((p) => (
+              <NavLink
+                key={p.path}
+                to={p.path}
+                className="site-nav__mega-item"
+                tabIndex={open ? 0 : -1}
+                style={
+                  { '--nav-hover-img': `url('/assets/hero-bg${p.path}.jpg')` } as CSSProperties
+                }
+              >
+                <span className="site-nav__mega-name">{p.label}</span>
+                <span className="site-nav__mega-desc">{PRODUCT_BLURBS[p.path]}</span>
+              </NavLink>
+            ))}
           </div>
         </div>
-      </header>
+      </div>
 
       {/* ===== Mobile drawer (shown < 860px) =====
           Rendered outside <header> on purpose: the header's positioning and
