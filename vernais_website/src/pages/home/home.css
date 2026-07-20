@@ -128,7 +128,24 @@
 .home-root .home-warm .home-chip {background:#fff}
 /* ===== HERO — full-screen photo, centered (Giga-style) ===== */
 .home-root .home-hero--photo {position:relative;min-height:100vh;min-height:100svh;padding:120px 0 120px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#0b1016;color:#fff}
-.home-root .home-hero-photo {position:absolute;inset:0;z-index:0;background:url('/assets/hero-bg/home.jpg') center 42%/cover no-repeat}
+/* HERO BACKGROUND — a video that fills the section, positioned exactly like the still it replaces.
+   `home.jpg` is kept as the video's own poster (see markup): it paints instantly, holds the layout,
+   and is what small screens + reduced-motion clients ever see. `object-position: center 42%` mirrors
+   the crop the still used, so poster → video is invisible. Kept the old `.home-hero-photo` selector
+   so nothing that referenced it (nav preloads, JS hooks) breaks — it now points at the same file. */
+.home-root .home-hero-video,
+.home-root .home-hero-photo {
+  position:absolute; inset:0; z-index:0;
+  width:100%; height:100%;
+  object-fit:cover; object-position:center 42%;
+  background:#0b1016 url('/assets/hero-bg/home.jpg') center 42%/cover no-repeat;
+  pointer-events:none;
+}
+/* Accessibility: users who prefer reduced motion see the poster instead of the video.
+   Mobile shows the video (modern devices handle H.264 autoplay fine at 39MB). */
+@media (prefers-reduced-motion:reduce) {
+  .home-root .home-hero-video { display:none; }
+}
 .home-root .home-hero-scrim {position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(180deg,rgba(8,12,18,.44) 0%,rgba(8,12,18,.16) 15%,rgba(8,12,18,.04) 40%,rgba(10,4,3,.22) 62%,rgba(10,4,3,.6) 82%,rgba(10,4,3,.92) 94%,#0a0403 100%),radial-gradient(120% 72% at 50% 46%,rgba(8,12,18,.22),transparent 74%)}
 .home-root .home-hero--photo .home-hero-inner {position:relative;z-index:2;max-width:1000px;display:flex;flex-direction:column;align-items:center;text-align:center}
 .home-root .home-hero-eyebrow {display:inline-flex;align-items:center;gap:8px;margin:0 0 26px;padding:7px 15px 7px 13px;border-radius:160px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);font-family:var(--sans);font-weight:500;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.86)}

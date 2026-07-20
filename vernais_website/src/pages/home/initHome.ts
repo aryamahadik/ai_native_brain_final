@@ -3,6 +3,18 @@ export function initHome(): void {
   const root = document.querySelector<HTMLElement>('.home-root');
   if (!root) return;
 
+  // Ensure the hero video keeps playing (handles React re-renders / pause events)
+  const heroVideo = root.querySelector<HTMLVideoElement>('.home-hero-video');
+  if (heroVideo) {
+    const play = () => { heroVideo.play().catch(() => {}); };
+    play();
+    heroVideo.addEventListener('pause', play, { once: true });
+    heroVideo.addEventListener('ended', play, { once: true });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) heroVideo.play().catch(() => {});
+    });
+  }
+
   const visual = root.querySelector<HTMLElement>('#home-evi-visual');
   // Optional: the placeholder's prose label is gone once the slot embeds its motion
   // graphic, but the rows still select and still swap the art behind the card.
