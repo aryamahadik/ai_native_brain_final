@@ -1542,6 +1542,9 @@ class SuggestSlotsIn(BaseModel):
     attendees: list = []           # display names — context for the AI's reasons
     day_start_min: int = 480       # 08:00
     day_end_min: int = 1200        # 20:00
+    # Minutes past midnight RIGHT NOW, sent only when the chosen day IS today. Without it the
+    # suggester happily proposes 8:00 AM at 5 PM — a slot that is free purely because it is gone.
+    now_min: int | None = None
 
 
 def _fmt_min(m):
@@ -1584,6 +1587,22 @@ def suggest_slots_ep(req: SuggestSlotsIn):
     dur = max(15, min(600, int(req.duration_min or 60)))
     lo = max(0, min(1439, int(req.day_start_min or 480)))
     hi = max(lo + dur, min(1440, int(req.day_end_min or 1200)))
+    # ── TODAY: never offer a time that has already passed ──────────────────────────────────────
+    # The window starts at the later of the working-day start and NOW (rounded up to the next
+    # 15-minute boundary). A slot is only "free" if it can actually still be booked.
+    day_over = False
+    if req.now_min is not None:
+        now_up = min(1440, ((int(req.now_min) + 14) // 15) * 15)
+        if now_up + dur > hi:
+            day_over = True          # not "everyone is busy" — there is simply no day left
+        lo = max(lo, now_up)
+    if day_over:
+        # Say WHY, and say what to do about it. "No open slot fits everyone" is actively
+        # misleading here: nobody is busy, the working day has ended.
+        return {"ok": True, "slots": [], "day_over": True,
+                "note": (f"It's past {_fmt_min(min(int(req.now_min), 1439))} and the day ends at "
+                         f"{_fmt_min(hi)} — there's no {dur}-minute window left today. "
+                         "Pick another day, or set a time here manually if you mean to meet later.")}
     gaps = _free_gaps(req.busy, lo, hi)
     # candidate start times: every 30 min within each free gap where the meeting fits
     cands = []
@@ -1596,7 +1615,11 @@ def suggest_slots_ep(req: SuggestSlotsIn):
             cands.append(ge - dur)
     cands = sorted(set(cands))[:16]
     if not cands:
-        return {"ok": True, "slots": [], "note": "No open slot fits everyone on this day — try another date or a shorter meeting."}
+        # genuinely blocked — distinguish "the rest of today is full" from "the whole day is full",
+        # because the remedy differs (another day vs a shorter meeting / different people).
+        rest = " for the rest of today" if req.now_min is not None else " on this day"
+        return {"ok": True, "slots": [],
+                "note": f"Everyone is booked solid{rest} — try another date, a shorter meeting, or fewer people."}
     # every candidate is BY CONSTRUCTION a slot where everyone is free, so an "everyone is free"
     # reason repeated under each row says nothing — leave it blank (the UI hides an empty reason).
     det = [{"start_min": t, "end_min": t + dur, "label": f"{_fmt_min(t)} – {_fmt_min(t + dur)}",

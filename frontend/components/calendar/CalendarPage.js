@@ -27,6 +27,25 @@ import {
 } from './calUtils';
 
 const HOUR_PX = 48;
+
+/* The start time a brand-new event opens at.
+   TODAY  → the next 15-minute boundary from now (so the box is always on/after the now-line, never
+            behind it), nudged to the next boundary when we are already inside one.
+   ANY OTHER DAY → 09:00, the conventional start of the working day.
+   Deliberately NOT clamped to working hours on today: a 7pm meeting is a real thing to schedule,
+   and silently jumping the user to tomorrow morning would be worse than offering 7:15pm. */
+const NEW_EVENT_SNAP_MIN = 15;
+function defaultStart(day, now) {
+  const isToday = startOfDay(day).getTime() === startOfDay(now).getTime();
+  if (!isToday) return new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9, 0);
+  const s = new Date(now);
+  s.setSeconds(0, 0);
+  s.setMinutes(Math.ceil((s.getMinutes() + 1) / NEW_EVENT_SNAP_MIN) * NEW_EVENT_SNAP_MIN);
+  // rounding past midnight rolls the date — keep it on today, at the last usable slot
+  if (s.getDate() !== now.getDate()) return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 0);
+  return s;
+}
+
 const MAX_OVERLAY = 8;   // max teammates you can overlay at once (readability ceiling for the grid)
 const VIEWS = [{ id: 'month', label: 'Month' }, { id: 'week', label: 'Week' }, { id: 'day', label: 'Day' }];
 
@@ -261,8 +280,13 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
 
   // ── scheduling (left panel, no modal) ──
   const openScheduler = (kind, startDate) => {
+    // A new meeting with no clicked slot used to land at a hardcoded 9:00 AM. Open it at 5pm and the
+    // drag box appeared hours BEFORE the current time — above "now" on the timeline, often scrolled
+    // out of view, and proposing a slot that has already gone. Google Calendar and Outlook both open
+    // at the next upcoming boundary when the target day is TODAY, and at the start of the working
+    // day otherwise; that is what this does. Clicking a specific slot still wins over both.
     const base = startDate ? new Date(startDate)
-      : new Date(cursor.getFullYear(), cursor.getMonth(), view === 'month' ? today.getDate() : cursor.getDate(), 9, 0);
+      : defaultStart(view === 'month' ? today : cursor, today);
     const s = new Date(base);
     const e = new Date(s.getTime() + 3600000);
     // opening the scheduler EXITS any proposal review — restore the browse overlay from the held snapshot

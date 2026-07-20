@@ -125,10 +125,16 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
   const fetchSuggest = useCallback(async () => {
     const myReq = ++reqRef.current;
     setAiLoading(true); setAiNote('');
+    // `now_min` ONLY when the day being scheduled is today — it is what stops the suggester
+    // proposing a slot that has already gone, and what lets it say "the day is over" instead of
+    // blaming everyone's calendars.
+    const nowD = new Date();
+    const isToday = dateKey(viewDate) === dateKey(nowD);
     const r = await suggestSlots({
       date: dateKey(viewDate), duration_min: durMin, busy: mergedBusy,
       attendees: (attendees || []).map((a) => a.name || a.email || 'Member'),
       day_start_min: 7 * 60, day_end_min: 21 * 60,
+      ...(isToday ? { now_min: nowD.getHours() * 60 + nowD.getMinutes() } : {}),
     });
     if (myReq !== reqRef.current) return;           // a newer request superseded this one
     setAiSlots(r.slots || []); setAiNote(r.note || ''); setAiLoading(false);

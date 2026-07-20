@@ -91,10 +91,14 @@ const ICO_CHECK_S = (
 /* INITIATIVE FIELD — pick an initiative → its OWNER / ASSIGNEE / REPORTER people become one-tap guests.
    Data: initiativeOpts carries { value, label, owner:{id,name,email,initials}, assignee } from listInitiatives.
    Adding a role person calls onAddPerson(memberObj). Supports MULTIPLE added initiatives. */
-function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveInitiative, people, members, onAddPerson }) {
+function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveInitiative, people, members, me, myId, onAddPerson }) {
   const options = (initiativeOpts || []).filter((o) => !addedIds.includes(o.value)).slice(0, 12);
   const byId = new Map((members || []).map((m) => [String(m.id), m]));
-  // the three people of an initiative — owner + assignee, reporter derived (fallback: just the owner).
+  const meId = String(myId || (me && me.id) || '');
+  // The people of an initiative — owner · assignee · reporter. One person often holds SEVERAL of
+  // these roles, so they are collapsed into ONE row carrying ALL of them ("Owner / Reporter").
+  // The old version deduped by id and kept only the FIRST role, so an owner who is also the
+  // reporter simply read "Owner" — the row looked like it was missing the reporter entirely.
   const rolePeople = (opt) => {
     const mk = (person, role) => {
       if (!person || (!person.id && !person.name)) return null;
@@ -108,9 +112,14 @@ function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveIn
       };
     };
     const arr = [mk(opt.owner, 'Owner'), mk(opt.assignee, 'Assignee'), mk(opt.reporter || opt.owner, 'Reporter')].filter(Boolean);
-    const seen = new Set(); const out = [];
-    arr.forEach((r) => { if (r.id && !seen.has(r.id)) { seen.add(r.id); out.push(r); } });
-    return out;
+    const byPerson = new Map();
+    arr.forEach((r) => {
+      if (!r.id) return;
+      const hit = byPerson.get(r.id);
+      if (hit) { if (!hit.roles.includes(r.role)) hit.roles.push(r.role); return; }
+      byPerson.set(r.id, { ...r, roles: [r.role] });
+    });
+    return [...byPerson.values()].map((r) => ({ ...r, role: r.roles.join(' / ') }));
   };
   return (
     <div className="cal-sched-field cal-field--top cal-field--init">
@@ -125,12 +134,22 @@ function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveIn
             <div key={id} className="cal-initbox">
               <div className="cal-initbox-hd">{opt.label}<button type="button" className="cal-initbox-x" aria-label="Remove initiative" onClick={() => onRemoveInitiative(id)}>×</button></div>
               {roles.length === 0 ? <div className="cal-meet-note">No people are linked to this initiative yet.</div> : roles.map((r) => {
-                const isAdded = (people || []).some((p) => String(p.id) === String(r.id));
+                // YOU are the host — already on the invite by definition. The row used to compare
+                // only against the GUEST list, which never contains the host, so linking your own
+                // initiative offered a "+" to invite yourself.
+                const isMe = !!meId && String(r.id) === meId;
+                const isAdded = isMe || (people || []).some((p) => String(p.id) === String(r.id));
                 return (
-                  <button key={r.role} type="button" className={`cal-initrow${isAdded ? ' added' : ''}`}
-                    onClick={() => onAddPerson({ id: r.id, name: r.name, email: r.email, avatar: r.avatar })}>
+                  <button key={r.id} type="button"
+                    className={`cal-initrow${isAdded ? ' added' : ''}`}
+                    disabled={isAdded}
+                    title={isMe ? 'You are the host — already on this invite' : (isAdded ? 'Already invited' : `Invite ${r.name}`)}
+                    onClick={() => { if (!isAdded) onAddPerson({ id: r.id, name: r.name, email: r.email, avatar: r.avatar }); }}>
                     <Avatar id={r.avatar} seed={r.email || r.id} size={26} />
-                    <span className="cal-initrow-info"><span className="cal-initrow-nm">{r.name}</span><span className="cal-initrow-rl">{r.role}</span></span>
+                    <span className="cal-initrow-info">
+                      <span className="cal-initrow-nm">{r.name}{isMe ? ' (you)' : ''}</span>
+                      <span className="cal-initrow-rl">{r.role}</span>
+                    </span>
                     <span className="cal-initrow-add">{isAdded ? ICO_CHECK_S : ICO_PLUS_S}</span>
                   </button>
                 );
@@ -143,16 +162,13 @@ function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveIn
   );
 }
 
-/* GUESTS BLOCK — guests as chips ("You" = host, others removable), plus a search to invite more members. */
-function GuestsBlock({ people, me, members, onAddPerson, onRemovePerson }) {
-  const [q, setQ] = useState('');
-  const [focused, setFocused] = useState(false);
-  const ql = q.trim().toLowerCase();
-  const picked = new Set((people || []).map((p) => String(p.id)));
-  const avail = ql
-    ? (members || []).filter((m) => !m.is_me && !picked.has(String(m.id))
-      && ((m.name || '').toLowerCase().includes(ql) || (m.email || '').toLowerCase().includes(ql))).slice(0, 6)
-    : [];
+/* GUESTS BLOCK — who is on the invite, as chips ("You" = host, everyone else removable).
+   There is NO search here on purpose. The panel already opens with "Meet with people" at the top,
+   which is the one place you add people (and it is what drives the availability lanes below). A
+   second "Search people to invite…" box directly under the chips did the same job in a different
+   place, so the same task had two homes and neither was obviously the right one. This block now
+   just SHOWS the result; adding is the top field's job. */
+function GuestsBlock({ people, me, onRemovePerson }) {
   return (
     <div className="cal-guests">
       <div className="cal-guests-lbl">Guests <span>{(people || []).length} invited</span></div>
@@ -166,19 +182,6 @@ function GuestsBlock({ people, me, members, onAddPerson, onRemovePerson }) {
             <button type="button" className="cal-gchip-x" aria-label="Remove" onClick={() => onRemovePerson(p.id)}>×</button>
           </span>
         ))}
-      </div>
-      <div className="cal-gsearch">
-        <input className="cal-gsearch-in" placeholder="Search people to invite…" autoComplete="off" value={q}
-          onChange={(e) => setQ(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setTimeout(() => setFocused(false), 160)} />
-        <div className={`cal-gresults${focused && ql ? '' : ' hidden'}`}>
-          {avail.length === 0 ? <div className="cal-gempty">No matches</div> : avail.map((m) => (
-            <button key={m.id} type="button" className="cal-gresult"
-              onMouseDown={(e) => { e.preventDefault(); onAddPerson({ id: m.id, name: m.name, email: m.email, avatar: m.avatar }); setQ(''); }}>
-              <Avatar id={m.avatar} seed={m.email || m.id} size={24} />
-              <span><div>{m.name}</div><div className="cal-gresult-em">{m.email}</div></span>
-            </button>
-          ))}
-        </div>
       </div>
     </div>
   );
@@ -374,10 +377,10 @@ export default function InlineScheduler({
       {/* INITIATIVE + GUESTS + SUGGESTED TIMES — a collaborative event/meeting (not OOO) */}
       {!ev.out_of_office ? (
         <>
-          <InitiativeField initiativeOpts={initiativeOpts} addedIds={initiativeIds} people={people} members={members} onAddPerson={onAddPerson}
+          <InitiativeField initiativeOpts={initiativeOpts} addedIds={initiativeIds} people={people} members={members} me={me} myId={myId} onAddPerson={onAddPerson}
             onAddInitiative={(id) => setInitiativeIds((ids) => (ids.includes(id) ? ids : [...ids, id]))}
             onRemoveInitiative={(id) => setInitiativeIds((ids) => ids.filter((x) => x !== id))} />
-          <GuestsBlock people={people} me={me} members={members} onAddPerson={onAddPerson} onRemovePerson={onRemovePerson} />
+          <GuestsBlock people={people} me={me} onRemovePerson={onRemovePerson} />
           {(people || []).length > 0 ? (
             <div className="cal-sched-sugg">
               <div className="cal-sugg-hd">Suggested times<span>everyone&apos;s availability</span></div>
