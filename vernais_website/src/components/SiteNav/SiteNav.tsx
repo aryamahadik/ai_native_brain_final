@@ -438,7 +438,7 @@ export function SiteNav() {
           </nav>
 
           <div className="site-nav__right" onMouseEnter={closeProduct}>
-            <NavAccount />
+            <NavAccount theme={navTheme} />
             <Link to="/book-a-demo" className="site-nav__cta">
               Book a demo
             </Link>

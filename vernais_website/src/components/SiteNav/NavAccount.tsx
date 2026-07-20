@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useSession } from '@/lib/session';
 
@@ -14,15 +15,25 @@ function NavAvatar({ email, name }: { email: string; name: string }) {
 
 /** The right-hand nav account control. Anonymous → a "Sign in" link. Signed in → the user's initial
  *  with a dynamic glass dropdown (Go to Dashboard / Activate, and Sign out). */
-export function NavAccount({ mobile = false }: { mobile?: boolean }) {
+export function NavAccount({
+  mobile = false,
+  theme = 'dark',
+}: {
+  mobile?: boolean;
+  theme?: 'light' | 'dark';
+}) {
   const { state, user, logout, productUrl } = useSession();
   const [open, setOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState<{ top: number; right: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     const onClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!ref.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
@@ -34,6 +45,28 @@ export function NavAccount({ mobile = false }: { mobile?: boolean }) {
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || mobile) return;
+    const updatePosition = () => {
+      const button = buttonRef.current;
+      if (!button) return;
+      const buttonRect = button.getBoundingClientRect();
+      const navRect = button.closest('.site-nav')?.getBoundingClientRect();
+      setMenuPosition({
+        top: Math.round((navRect?.bottom ?? buttonRect.bottom) + 12),
+        right: Math.max(12, Math.round(window.innerWidth - buttonRect.right)),
+      });
+    };
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open, mobile]);
 
   // While the session is still resolving, render a neutral placeholder — NOT "Sign in" — so a signed-in
   // user never sees a flash of the login link before their avatar appears.
@@ -79,6 +112,7 @@ export function NavAccount({ mobile = false }: { mobile?: boolean }) {
       <button
         type="button"
         className="site-nav__account-btn"
+        ref={buttonRef}
         aria-haspopup="true"
         aria-expanded={open}
         aria-label="Account menu"
@@ -86,30 +120,39 @@ export function NavAccount({ mobile = false }: { mobile?: boolean }) {
       >
         <NavAvatar email={user.email} name={user.name} />
       </button>
-      {open && (
-        <div className="site-nav__menu" role="menu">
-          <div className="site-nav__menu-head">
-            <span className="site-nav__menu-name">{user.name || user.email}</span>
-            <span className="site-nav__menu-sub">{subLabel}</span>
-          </div>
-          <button
-            type="button"
-            className="site-nav__menu-item"
-            role="menuitem"
-            onClick={goDashboard}
+      {open &&
+        menuPosition &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="site-nav__menu"
+            data-theme={theme}
+            role="menu"
+            style={{ top: menuPosition.top, right: menuPosition.right }}
           >
-            {primaryLabel}
-          </button>
-          <button
-            type="button"
-            className="site-nav__menu-item site-nav__menu-item--danger"
-            role="menuitem"
-            onClick={() => logout()}
-          >
-            Sign out
-          </button>
-        </div>
-      )}
+            <div className="site-nav__menu-head">
+              <span className="site-nav__menu-name">{user.name || user.email}</span>
+              <span className="site-nav__menu-sub">{subLabel}</span>
+            </div>
+            <button
+              type="button"
+              className="site-nav__menu-item"
+              role="menuitem"
+              onClick={goDashboard}
+            >
+              {primaryLabel}
+            </button>
+            <button
+              type="button"
+              className="site-nav__menu-item site-nav__menu-item--danger"
+              role="menuitem"
+              onClick={() => logout()}
+            >
+              Sign out
+            </button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
