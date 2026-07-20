@@ -1,20 +1,30 @@
 /* Shared top navigation. Namespaced under .site-nav so it never collides with
    the scoped page stylesheets or the landing CSS.
 
-   Style: minimal, premium, Apple-glass. The bar is translucent with a
-   backdrop blur so page content frosts behind it, and the Product dropdown is
-   a full-width mega panel that spans the viewport edge to edge. */
+   Style: one wide floating Apple-style glass island. Its ink is set by the
+   small background detector in SiteNav.tsx so white and dark sections always
+   get readable contrast. */
 .site-nav {
+  --nav-ink: #fff;
+  --nav-border: rgba(255, 255, 255, 0.1);
+  --nav-shadow: 0 12px 34px rgba(0, 0, 0, 0.2);
+  --mega-bg: rgba(9, 9, 11, 0.9);
+  --mega-border: rgba(255, 255, 255, 0.1);
+  --mega-ink: #fff;
+  --mega-muted: rgba(255, 255, 255, 0.5);
+  --mega-eyebrow: rgba(255, 255, 255, 0.4);
+  --mega-accent: #a7d0ef;
   position: sticky;
-  top: 0;
+  top: 14px;
+  width: auto;
+  margin: 14px 16px 0;
   z-index: 1000;
-  /* High opacity so the bar reads the same dark on every page — on light pages
-     like /docs a see-through bar turned grey; this keeps it consistent while
-     still leaving a faint frost from the backdrop blur. */
-  background: rgba(9, 9, 11, 0.92);
+  background: rgba(255, 255, 255, 0.16);
   -webkit-backdrop-filter: saturate(180%) blur(22px);
   backdrop-filter: saturate(180%) blur(22px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--nav-border);
+  border-radius: 14px;
+  box-shadow: var(--nav-shadow);
   font-family:
     'Inter',
     -apple-system,
@@ -22,38 +32,57 @@
     'Segoe UI',
     Roboto,
     sans-serif;
-  transition: background 0.3s ease;
-}
-/* Solidify a touch while the mega is open for readability. */
-.site-nav.is-open {
-  background: rgba(9, 9, 11, 0.96);
+  transition:
+    background-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
+    border-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
+    box-shadow 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 /* On the home route the bar OVERLAYS the full-bleed hero photo: fixed (not
    sticky) so it reserves no flow space and the image can fill from the very top,
    behind it. Other routes keep the default sticky bar. */
 .site-nav--overlay {
   position: fixed;
-  left: 0;
-  right: 0;
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  margin: 0;
 }
-/* Transparent over the home hero photo, until the reader scrolls past the fold.
-   The hero scrim keeps the white logo + links legible; on scroll it eases back
-   to the glass bar via the shared `transition: background` above. */
-.site-nav--hero {
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-bottom-color: transparent;
+.site-nav[data-theme='light'] {
+  --nav-ink: #101010;
+  --nav-border: rgba(16, 16, 16, 0.08);
+  --nav-shadow: 0 12px 34px rgba(16, 16, 16, 0.1);
+  --mega-bg: rgba(255, 255, 255, 0.86);
+  --mega-border: rgba(16, 16, 16, 0.12);
+  --mega-ink: #101010;
+  --mega-muted: rgba(16, 16, 16, 0.58);
+  --mega-eyebrow: rgba(16, 16, 16, 0.46);
+  --mega-accent: #3f7fb8;
+}
+.site-nav[data-theme='dark'] {
+  --nav-ink: #fff;
+  --nav-border: rgba(255, 255, 255, 0.1);
+  --nav-shadow: 0 12px 34px rgba(0, 0, 0, 0.2);
+  --mega-bg: rgba(9, 9, 11, 0.9);
+  --mega-border: rgba(255, 255, 255, 0.1);
+  --mega-ink: #fff;
+  --mega-muted: rgba(255, 255, 255, 0.5);
+  --mega-eyebrow: rgba(255, 255, 255, 0.4);
+  --mega-accent: #a7d0ef;
 }
 .site-nav__inner {
-  max-width: 1336px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
   padding: 0 24px;
   height: 56px;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 24px;
+  background: transparent;
+  color: var(--nav-ink);
+  transition: color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 .site-nav__logo {
   display: inline-flex;
@@ -61,12 +90,19 @@
   flex: 0 0 auto;
   text-decoration: none;
 }
-/* The lockup ships as white ink on transparent, sized against the dark bar.
-   Height drives it; width follows the 3.63:1 aspect so it never distorts. */
+/* The lockup ships as white ink on transparent; the light theme filters it to
+   black. Height drives it; width follows the 3.63:1 aspect so it never distorts. */
 .site-nav__wordmark {
   display: block;
   height: 24px;
   width: auto;
+  transition: filter 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.site-nav[data-theme='light'] .site-nav__wordmark {
+  filter: brightness(0) saturate(100%);
+}
+.site-nav[data-theme='dark'] .site-nav__wordmark {
+  filter: none;
 }
 .site-nav__links {
   display: flex;
@@ -84,19 +120,19 @@
   font-size: 13.5px;
   font-weight: 450;
   letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.66);
+  color: var(--nav-ink);
   text-decoration: none;
   background: none;
   border: 0;
   cursor: pointer;
   font-family: inherit;
   transition:
-    color 0.2s ease,
-    background 0.2s ease;
+    color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
+    background-color 0.28s ease;
 }
 .site-nav__link:hover,
 .site-nav__link.is-active {
-  color: #fff;
+  color: var(--nav-ink);
 }
 .site-nav__chev {
   width: 9px;
@@ -107,7 +143,7 @@
 
 /* ---- Product trigger ---- */
 .site-nav__item--menu.is-open .site-nav__trigger {
-  color: #fff;
+  color: var(--nav-ink);
 }
 .site-nav__item--menu.is-open .site-nav__chev {
   transform: rotate(180deg);
@@ -116,14 +152,15 @@
 /* ---- Full-width mega panel ---- */
 .site-nav__mega {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 10px);
   left: 0;
   right: 0;
-  background: rgba(9, 9, 11, 0.9);
+  background: var(--mega-bg);
   -webkit-backdrop-filter: saturate(180%) blur(30px);
   backdrop-filter: saturate(180%) blur(30px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 32px 64px -24px rgba(0, 0, 0, 0.65);
+  border: 1px solid var(--mega-border);
+  border-radius: 14px;
+  box-shadow: 0 24px 52px -24px rgba(0, 0, 0, 0.38);
   opacity: 0;
   visibility: hidden;
   transform: translateY(-10px);
@@ -131,7 +168,18 @@
   transition:
     opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1),
     transform 0.28s cubic-bezier(0.32, 0.72, 0, 1),
-    visibility 0.28s;
+    visibility 0.28s,
+    background-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
+    border-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.site-nav__mega::before {
+  content: '';
+  position: absolute;
+  top: -10px;
+  left: 0;
+  right: 0;
+  height: 10px;
+  pointer-events: auto;
 }
 .site-nav__mega.is-open {
   opacity: 1;
@@ -155,7 +203,8 @@
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--mega-eyebrow);
+  transition: color 0.34s ease;
 }
 .site-nav__mega-title {
   margin: 14px 0 0;
@@ -164,7 +213,8 @@
   line-height: 1.28;
   letter-spacing: -0.02em;
   font-weight: 500;
-  color: #fff;
+  color: var(--mega-ink);
+  transition: color 0.34s ease;
 }
 .site-nav__mega-link {
   display: inline-flex;
@@ -174,7 +224,7 @@
   font-size: 13.5px;
   font-weight: 500;
   letter-spacing: -0.01em;
-  color: #a7d0ef;
+  color: var(--mega-accent);
   text-decoration: none;
   transition: gap 0.2s ease;
 }
@@ -219,14 +269,17 @@
   font-size: 14.5px;
   font-weight: 500;
   letter-spacing: -0.01em;
-  color: #fff;
-  transition: color 0.15s ease;
+  color: var(--mega-ink);
+  transition: color 0.24s ease;
 }
 .site-nav__mega-desc {
   font-size: 12.5px;
   line-height: 1.4;
-  color: rgba(255, 255, 255, 0.5);
-  transition: color 0.15s ease;
+  color: var(--mega-muted);
+  transition: color 0.24s ease;
+}
+.site-nav__mega-item:hover .site-nav__mega-name {
+  color: #fff;
 }
 .site-nav__mega-item:hover .site-nav__mega-desc {
   color: rgba(255, 255, 255, 0.82);
@@ -243,31 +296,44 @@
 .site-nav__signin {
   font-size: 13.5px;
   font-weight: 450;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--nav-ink);
   text-decoration: none;
-  transition: color 0.2s ease;
+  transition: color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 .site-nav__signin:hover {
-  color: #fff;
+  color: var(--nav-ink);
 }
 .site-nav__cta {
   display: inline-flex;
   align-items: center;
   height: 32px;
   padding: 0 16px;
-  border-radius: 160px;
-  background: #fff;
-  color: #0b0b0d;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--nav-ink);
   font-size: 13.5px;
   font-weight: 550;
   text-decoration: none;
   transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
+    transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1),
+    color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
+    background-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
+    border-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 .site-nav__cta:hover {
   transform: translateY(-1px);
-  box-shadow: 0 8px 24px -8px rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.14);
+}
+.site-nav[data-theme='light'] .site-nav__cta {
+  background: #101010;
+  border-color: #101010;
+  color: #fff;
+}
+.site-nav[data-theme='dark'] .site-nav__cta {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #fff;
 }
 
 /* ---- mobile hamburger button ---- */
@@ -284,13 +350,13 @@
   border: 0;
   border-radius: 10px;
   background: none;
-  color: #fff;
+  color: var(--nav-ink);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background 0.2s ease;
 }
 .site-nav__burger:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.14);
 }
 .site-nav__burger-box {
   position: relative;
@@ -336,10 +402,10 @@
 /* ---- mobile drawer ---- */
 .site-nav__mobile {
   position: fixed;
-  top: 57px; /* clears the 56px bar + 1px border */
+  top: 84px; /* clears the 58px floating island and its 12px breathing room */
   left: 0;
   right: 0;
-  max-height: calc(100dvh - 57px);
+  max-height: calc(100dvh - 84px);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   background: rgba(9, 9, 11, 0.98);
@@ -678,7 +744,7 @@ button.site-nav__mobile-signin {
 /* ---- mobile scrim ---- */
 .site-nav__scrim {
   position: fixed;
-  inset: 57px 0 0;
+  inset: 84px 0 0;
   background: rgba(0, 0, 0, 0.4);
   opacity: 0;
   visibility: hidden;
@@ -719,7 +785,7 @@ button.site-nav__mobile-signin {
 /* Desktop mega collapses to a single column earlier, before the switch. */
 @media (max-width: 960px) and (min-width: 861px) {
   .site-nav__mega {
-    max-height: calc(100dvh - 56px);
+    max-height: calc(100dvh - 60px);
     overflow-y: auto;
   }
   .site-nav__mega-inner {
@@ -736,8 +802,24 @@ button.site-nav__mobile-signin {
   }
 }
 @media (max-width: 640px) {
+  .site-nav {
+    margin-left: 10px;
+    margin-right: 10px;
+  }
+  .site-nav--overlay {
+    left: 10px;
+    right: 10px;
+  }
   .site-nav__inner {
-    padding: 0 16px;
+    padding: 0 14px;
+  }
+  .site-nav__wordmark {
+    height: 22px;
+  }
+  .site-nav__burger {
+    width: 36px;
+    height: 36px;
+    margin-right: -4px;
   }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { PAGES } from '@/pages/registry';
 import { NavAccount } from './NavAccount';
@@ -19,17 +19,66 @@ const PRODUCT_BLURBS: Record<string, string> = {
   '/external-scraping': 'Fresh research gathered from across the web',
 };
 
-/** Subscribe to page scroll for the transparent-hero bar (via useSyncExternalStore). */
-function subscribeScroll(onChange: () => void) {
-  window.addEventListener('scroll', onChange, { passive: true });
-  return () => window.removeEventListener('scroll', onChange);
+type NavTheme = 'light' | 'dark';
+
+/** Read a computed RGB/RGBA background as a simple perceived luminance value. */
+function colorLuminance(color: string): number | null {
+  const match = color.match(/rgba?\(([^)]+)\)/i);
+  if (!match) return null;
+  const channels = match[1]
+    .replace('/', ' ')
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map(Number);
+  if (channels.length < 3 || channels.slice(0, 3).some(Number.isNaN)) return null;
+  const alpha = channels[3] ?? 1;
+  if (alpha <= 0.02) return null;
+  const [red, green, blue] = channels;
+  return (red * 0.299 + green * 0.587 + blue * 0.114) / 255;
+}
+
+/** Find the first real page background behind an element under the floating nav. */
+function backdropLuminance(element: Element | null): number | null {
+  let current = element;
+  while (current && current !== document.documentElement) {
+    const background = colorLuminance(window.getComputedStyle(current).backgroundColor);
+    if (background !== null) return background;
+    current = current.parentElement;
+  }
+  return colorLuminance(window.getComputedStyle(document.body).backgroundColor);
 }
 
 /**
- * Shared top navigation. A glassy, minimal Apple-style bar: logo → home, a
+ * Resolve the page surface below the island. This keeps contrast correct on
+ * white legal pages, dark product pages, and alternating home sections.
+ */
+function readNavTheme(nav: HTMLElement): NavTheme {
+  const rect = nav.getBoundingClientRect();
+  const x = window.innerWidth / 2;
+  const points: Array<[number, number]> = [
+    [Math.max(0, rect.left - 5), rect.top + rect.height / 2],
+    [Math.min(window.innerWidth - 1, rect.right + 5), rect.top + rect.height / 2],
+    [x, Math.min(window.innerHeight - 1, rect.bottom + 10)],
+    [x, Math.max(0, rect.top - 5)],
+  ];
+  const luminances = points
+    .map(([pointX, pointY]) => {
+      const target = document
+        .elementsFromPoint(pointX, pointY)
+        .find((candidate) => candidate !== nav && !nav.contains(candidate));
+      return backdropLuminance(target ?? document.body);
+    })
+    .filter((value): value is number => value !== null);
+  if (!luminances.length) return 'dark';
+  const average = luminances.reduce((sum, value) => sum + value, 0) / luminances.length;
+  return average > 0.58 ? 'light' : 'dark';
+}
+
+/**
+ * Shared top navigation. A full-width, frosted Apple-style bar: logo → home, a
  * "Product" trigger that opens a full-width mega panel (edge to edge, not a
  * narrow box), the main links, and the Sign in / Book a demo actions. The bar
- * is translucent with a backdrop blur so page content frosts behind it.
+ * adapts its ink and dropdown surface to the page background beneath it.
  *
  * On small screens the inline links collapse behind a hamburger button that
  * expands a full-height drawer holding the Product list, the main links and
@@ -40,16 +89,32 @@ export function SiteNav() {
   const main = PAGES.filter((p) => p.nav === 'main');
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [navTheme, setNavTheme] = useState<NavTheme>('dark');
+  const navRef = useRef<HTMLElement>(null);
   const location = useLocation();
-  // The home hero is a full-bleed photo; let the bar sit transparent over it and
-  // solidify to glass once the reader scrolls past the fold. Other routes always
-  // get the glass bar.
+  // The home hero is a full-bleed photo, so the glass bar overlays the hero.
+  // Other routes keep the same full-width bar in the normal sticky layout.
   const isHome = location.pathname === '/';
-  const scrolled = useSyncExternalStore(
-    subscribeScroll,
-    () => window.scrollY > 8,
-    () => false,
-  );
+
+  // Re-evaluate the floating island as the page scrolls across light/dark
+  // sections. The rAF guard keeps this cheap during trackpad scrolling.
+  useEffect(() => {
+    let frame = 0;
+    const updateTheme = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (navRef.current) setNavTheme(readNavTheme(navRef.current));
+      });
+    };
+    updateTheme();
+    window.addEventListener('scroll', updateTheme, { passive: true });
+    window.addEventListener('resize', updateTheme);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', updateTheme);
+      window.removeEventListener('resize', updateTheme);
+    };
+  }, [location.pathname]);
 
   // Close the mega + mobile drawer whenever the route changes (covers every
   // link click inside either one). Done during render via the previous-value
@@ -79,15 +144,14 @@ export function SiteNav() {
     };
   }, [menuOpen]);
 
-  const heroBar = isHome && !scrolled && !open && !menuOpen;
-
   return (
     <>
       <header
+        ref={navRef}
+        data-theme={navTheme}
         className={
           'site-nav' +
           (isHome ? ' site-nav--overlay' : '') +
-          (heroBar ? ' site-nav--hero' : '') +
           (open ? ' is-open' : '') +
           (menuOpen ? ' is-menu-open' : '')
         }
@@ -183,6 +247,7 @@ export function SiteNav() {
           role="region"
           aria-label="Product menu"
           aria-hidden={!open}
+          onMouseEnter={() => setOpen(true)}
         >
           <div className="site-nav__mega-inner">
             <div className="site-nav__mega-intro">
@@ -223,9 +288,8 @@ export function SiteNav() {
       </header>
 
       {/* ===== Mobile drawer (shown < 860px) =====
-          Rendered outside <header> on purpose: the header's backdrop-filter
-          creates a containing block, which would trap these fixed overlays
-          inside the 57px bar. As siblings they position against the viewport. */}
+          Rendered outside <header> on purpose: the header's positioning and
+          blend layer should not trap this fixed overlay inside the pill. */}
       <div
         id="site-nav-mobile"
         className={'site-nav__mobile' + (menuOpen ? ' is-open' : '')}
