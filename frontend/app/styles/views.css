@@ -1662,7 +1662,7 @@
 .cal-chip:hover{background:var(--pearl);}
 .cal-chip.allday{padding:2px 7px;border-radius:4px;border-left:3px solid var(--evc);background:color-mix(in srgb,var(--evc) 14%,var(--canvas));color:color-mix(in srgb,var(--evc) 40%,var(--ink));font-weight:600;}
 .cal-chip.allday:hover{background:color-mix(in srgb,var(--evc) 20%,var(--canvas));}
-.cal-chip-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;}
+.cal-chip-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--evc);}
 .cal-chip-time{color:var(--ink-3);font-variant-numeric:tabular-nums;flex:0 0 auto;}
 .cal-chip-title{overflow:hidden;text-overflow:ellipsis;}
 .cal-chip--declined{text-decoration:line-through;opacity:.55;}

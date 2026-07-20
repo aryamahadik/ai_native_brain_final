@@ -6,13 +6,13 @@
    people (passed in), so adding someone shows their calendar AND invites them. start/end are CONTROLLED
    by CalendarPage so the main grid can draw + drive the proposed slot. */
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Select, Button, IconButton, Icon } from '@/components/atmos-ui';
+import { Select, Button, Icon } from '@/components/atmos-ui';
 import Avatar from '@/lib/avatars';
 import { confirmDialog } from '@/lib/notify';
 import { openMeeting } from '@/lib/meetingsApi';
 import AvailabilityPanel from './AvailabilityPanel';
 import {
-  WEEKDAYS, MONTHS, MONTHS_SHORT, EVENT_COLORS, PICKABLE_EVENT_COLORS, DEFAULT_EVENT_COLOR,
+  WEEKDAYS, MONTHS, MONTHS_SHORT, EVENT_COLORS, DEFAULT_EVENT_COLOR,
   pad2, sameDay, addDays, addMonths, startOfMonth, startOfDay, dateKey, fmtTime,
 } from './calUtils';
 
@@ -202,19 +202,12 @@ export default function InlineScheduler({
     const n = Array.isArray(ev.notifications) && ev.notifications.length ? ev.notifications : [{ method: 'notification', minutes: 30 }];
     return n.map((x) => ({ method: x.method || 'notification', ...minutesToUnit(x.minutes ?? 30) }));
   });
-  const [colorOpen, setColorOpen] = useState(false);
-  const [showMore, setShowMore] = useState(false);   // progressive disclosure — a fresh event stays compact (dummy parity)
-  const colorRef = useRef(null);
+  const [showMore, setShowMore] = useState(false);
+  const [attachments, setAttachments] = useState([]);
+  const attachRef = useRef(null);
   const titleRef = useRef(null);
   useEffect(() => { if (titleRef.current) titleRef.current.focus(); }, []);
-  // keep the Video-meeting toggle in sync when the parent flips is_meeting on (adding a guest to an
-  // event auto-makes it a meeting) — WITHOUT a remount, so the linked-initiative box + local state survive.
   useEffect(() => { if (ev.is_meeting) setIsMeeting(true); }, [ev.is_meeting]);
-  useEffect(() => {
-    if (!colorOpen) return undefined;
-    const h = (e) => { if (colorRef.current && !colorRef.current.contains(e.target)) setColorOpen(false); };
-    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
-  }, [colorOpen]);
 
   // controlled start/end (CalendarPage owns them so the grid mirrors the proposed slot)
   const changeStartDate = (d) => { const delta = startOfDay(d) - startOfDay(start); const days = Math.round(delta / 86400000); onTime(addDays(start, days), addDays(end, days)); };
@@ -252,9 +245,6 @@ export default function InlineScheduler({
     };
   };
 
-  // resolved against the PICKABLE set: a legacy event saved as Steel keeps its swatch but reads
-  // the generic "Color", so the pill never names a swatch the picker below does not offer.
-  const colorName = PICKABLE_EVENT_COLORS.find((c) => c.hex === color)?.name || 'Color';
   // Progressive disclosure (dummy parity): a fresh, guest-less event shows a compact form
   // (title · date · time · all-day · repeat · availability) + a "More options" button. The
   // video/location/color/reminders/description reveal once you expand, add a guest, or edit.
@@ -398,21 +388,11 @@ export default function InlineScheduler({
             </div>
           ) : null}
 
-          {/* video meeting — reference VideoRow (.cal-meet-block / .cal-meet-panel), plain
-              field so the icon aligns with the toggle exactly like the reference. */}
+          {/* video meeting — simple toggle */}
           <div className="cal-sched-field">
             <Icon name="video" size={16} className="cal-sched-ico" />
             <div className="cal-meet-block">
               <label className="cal-check cal-meet-toggle"><input type="checkbox" checked={isMeeting} onChange={(e) => setIsMeeting(e.target.checked)} /><span>Video meeting</span></label>
-              {isMeeting ? (
-                <div className="cal-meet-panel">
-                  {!isNew ? (
-                    <button type="button" className="cal-meet-join" onClick={() => openMeeting(ev.id)}><Icon name="video" size={14} />Join meeting now</button>
-                  ) : (
-                    null
-                  )}
-                </div>
-              ) : null}
             </div>
           </div>
         </>
@@ -428,28 +408,11 @@ export default function InlineScheduler({
           </div>
 
           <div className="cal-sched-field">
-            <Icon name="grid" size={16} className="cal-sched-ico" />
-            <div className="cal-sched-field-body row gap2">
-              <div className="cal-colordd" ref={colorRef}>
-                <button type="button" className="cal-pillbtn" onClick={() => setColorOpen((o) => !o)}>
-                  <span className="cal-color-sw" style={{ background: color }} />{colorName}
-                </button>
-                {colorOpen ? (
-                  <div className="cal-pop cal-color-pop" role="menu">
-                    {PICKABLE_EVENT_COLORS.map((c) => (
-                      <button type="button" key={c.hex} className="cal-color-opt" title={c.name} style={{ background: c.hex }}
-                        onClick={() => { setColor(c.hex); setColorOpen(false); }} aria-label={c.name}>
-                        {c.hex === color ? <Icon name="check" size={12} /> : null}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <Select sm value={busy} onChange={setBusy} options={BUSY_OPTS} aria-label="Busy or free" />
-            </div>
+            <Icon name="grid" size={16} className="cal-sched-ico cal-sched-ico--busy" />
+            <Select sm value={busy} onChange={setBusy} options={BUSY_OPTS} aria-label="Busy or free" />
           </div>
 
-          <div className="cal-sched-field">
+          <div className="cal-sched-field cal-field--top">
             <Icon name="bell" size={16} className="cal-sched-ico" />
             <div className="cal-sched-field-body">
               {notifs.map((n, i) => (
@@ -467,6 +430,29 @@ export default function InlineScheduler({
           <div className="cal-sched-field cal-field--top">
             <Icon name="file" size={16} className="cal-sched-ico" />
             <textarea className="cal-desc" placeholder="Add description" value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+
+          {/* item 8: attachment upload button */}
+          <div className="cal-sched-field cal-field--top">
+            <Icon name="paperclip" size={16} className="cal-sched-ico" />
+            <div className="cal-sched-field-body">
+              {attachments.length > 0 && (
+                <div className="cal-attach-chips">
+                  {attachments.map((f, i) => (
+                    <span key={i} className="cal-attach-chip">
+                      <Icon name="file" size={12} /> {f}
+                      <button type="button" className="cal-attach-x" onClick={() => setAttachments((a) => a.filter((_, j) => j !== i))} aria-label="Remove">×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <Button variant="ghost" size="sm" icon="paperclip" onClick={() => { if (attachRef.current) attachRef.current.click(); }}>Attach file</Button>
+              <input ref={attachRef} type="file" multiple style={{ display: 'none' }} onChange={(e) => {
+                const files = Array.from(e.target.files || []).map((f) => f.name);
+                setAttachments((a) => [...a, ...files]);
+                e.target.value = '';
+              }} />
+            </div>
           </div>
         </>
       ) : (

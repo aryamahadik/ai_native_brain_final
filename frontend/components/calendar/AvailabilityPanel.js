@@ -124,6 +124,8 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
     setAiSlots(r.slots || []); setAiNote(r.note || ''); setAiLoading(false);
   }, [attendees, allEvents, viewDate, excludeEventId, durMin]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // clear stale slots/note immediately when attendees change (never show old "no free slot" message)
+  useEffect(() => { setAiSlots([]); setAiNote(''); }, [attKey]);
   useEffect(() => {
     const t = setTimeout(fetchSuggest, 450);
     return () => clearTimeout(t);
@@ -238,7 +240,7 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
             ))}
           </div>
         ) : (
-          <div className="muted faint cal-avail-ai-empty">{aiNote || 'No free slot fits on this day — try another date.'}</div>
+          <div className="muted faint cal-avail-ai-empty">{aiNote || ((attendees || []).length <= 1 ? '' : 'No free slot fits everyone on this day — try another date or a shorter meeting.')}</div>
         )}
       </div>
     </div>

@@ -24,7 +24,15 @@ import { setRecording as apiSetRecording, finalizeMeeting } from '@/lib/meetings
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
 
-const REACTION_EMOJI = ['👍', '❤️', '😂', '🎉', '👏', '😮', '🙌', '🔥'];
+const REACTION_CATEGORIES = [
+  { name: 'Faces', emojis: ['👍', '❤️', '😂', '🎉', '👏', '😮', '🙌', '🔥', '😍', '🤣', '😊', '🥳', '😎', '🤔', '😭', '😤', '🥺', '😅', '🙏', '💪'] },
+  { name: 'Gestures', emojis: ['👋', '✋', '🤚', '🖐️', '✌️', '🤞', '🫶', '👌', '🤝', '👍', '👎', '👊', '✊', '🤛', '🤜', '🙌', '👏', '💅'] },
+  { name: 'Objects', emojis: ['🎁', '🎂', '🎈', '🎊', '🏆', '⭐', '💡', '🔔', '📌', '🔗', '🛡️', '⚡', '🔥', '💯', '✅', '❌', '🔄', '📊'] },
+  { name: 'Animals', emojis: ['🐶', '🐱', '🐼', '🐸', '🦊', '🐰', '🦁', '🐯', '🐮', '🐷', '🐵', '🦄', '🐧', '🐤', '🐝', '🦋'] },
+  { name: 'Nature', emojis: ['🌞', '🌙', '⭐', '🌈', '☀️', '❄️', '🌊', '🔥', '🌺', '🌸', '🌻', '🌷', '🍀', '🌿', '🍁', '🍂'] },
+  { name: 'Food', emojis: ['🍕', '🍔', '🌮', '🍣', '🍩', '🍪', '☕', '🍺', '🍷', '🥂', '🍰', '🧁', '🍦', '🍿', '🥗', '🍜'] },
+];
+const REACTION_EMOJI = REACTION_CATEGORIES.flatMap((c) => c.emojis);
 const CAP_TOPIC = 'caption', CHAT_TOPIC = 'chat', REACT_TOPIC = 'reaction', HAND_TOPIC = 'hand', REC_TOPIC = 'recording';
 
 // ~1s synthesized two-note join chime (no audio asset). Best-effort — autoplay policy may block it.
@@ -83,7 +91,7 @@ function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfNam
         // a shared SCREEN is `contain`, not `cover`: cropping a slide/terminal to fill the tile is how you
         // lose the line someone is pointing at. Camera video stays `cover` (a letterboxed face looks broken).
         <video ref={ref} autoPlay playsInline muted={isLocal}
-               className={`mtg-tile-video${isScreen ? ' mtg-tile-video--screen' : ''}`} />
+               className={`mtg-tile-video${isScreen ? ' mtg-tile-video--screen' : ''}${isLocal && !isScreen ? ' mtg-tile-video--local' : ''}`} />
       ) : isLocal ? (
         <div className="mtg-tile-fallback mtg-tile-fallback--avatar"><Avatar id={selfAvatar} seed={selfName || 'me'} size={84} rounded /></div>
       ) : (
@@ -165,6 +173,8 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const [captions, setCaptions] = useState([]);            // recent {key, name, text}
   const [showCaptions, setShowCaptions] = useState(true);
   const [reactOpen, setReactOpen] = useState(false);
+  const [reactSearch, setReactSearch] = useState('');
+  const [reactCat, setReactCat] = useState('');
   const [recording, setRecording] = useState(!!join.recording);
   const recordedEverRef = useRef(!!join.recording);
   const transcriberRef = useRef(null);
@@ -201,8 +211,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   }, []);
   const pushCaption = useCallback((name, text) => {
     const key = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    setCaptions((cs) => [...cs, { key, name, text }].slice(-4));
+    setCaptions((cs) => [...cs, { key, name, text }].slice(-5));
   }, []);
+  const [interimCaption, setInterimCaption] = useState('');
 
   const rebuild = useCallback((room) => {
     if (!room) return;
@@ -307,12 +318,12 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     if (!speechSupported()) return undefined;
     const t = createTranscriber({
       onFinal: (text) => {
-        publish(CAP_TOPIC, { name: myName, text }, false);   // live caption to everyone (display only)
-        pushCaption(myName, text);                            // and to me (no self-echo on the channel)
-        // The SAVED transcript comes from the SELF-HOSTED faster-whisper agent (meetings/transcribe_agent.py):
-        // it hears the whole ROOM server-side, so it captures ALL participants (not just Chrome users) and is
-        // far more accurate than Web Speech. This browser path is LIVE captions ONLY — it does NOT POST, so it
-        // never double-records against the agent. (If you disable the agent, re-enable postCaption here.)
+        publish(CAP_TOPIC, { name: myName, text }, false);
+        pushCaption(myName, text);
+        setInterimCaption('');
+      },
+      onInterim: (text) => {
+        setInterimCaption(text);
       },
     });
     if (!t) return undefined;
@@ -543,11 +554,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
             </div>
 
             {/* live captions */}
-            {showCaptions && captions.length > 0 && status === 'connected' && (
+            {(showCaptions && (captions.length > 0 || interimCaption)) && status === 'connected' && (
               <div className="mtg-captions" aria-live="polite">
                 {captions.map((c) => (
                   <div key={c.key} className="mtg-caption-line"><b>{c.name}:</b> {c.text}</div>
                 ))}
+                {interimCaption ? (
+                  <div className="mtg-caption-line mtg-caption-line--interim"><b>{myName}:</b> {interimCaption}</div>
+                ) : null}
               </div>
             )}
           </div>
@@ -558,31 +572,53 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         </div>
 
         <footer className="mtg-ctlbar">
-          <div className="mtg-ctlgroup" aria-label="Audio and screen controls">
+          <div className="mtg-ctlactions mtg-ctlactions--left">
+            {canRecord && <MeetingControl label="Transcript" title={recording ? 'Stop recording the transcript' : 'Record the meeting transcript'} recording={recording} onClick={toggleRecording} disabled={status !== 'connected'}><Icon name="sparkles" size={17} /></MeetingControl>}
+          </div>
+
+          <div className="mtg-ctlgroup" aria-label="Meeting controls">
             <MeetingControl label={micOn ? 'Mute' : 'Unmute'} off={!micOn} onClick={toggleMic} disabled={status !== 'connected'}><Icon name={micOn ? 'mic' : 'micOff'} size={17} /></MeetingControl>
             <MeetingControl label="Camera" title={camOn ? 'Turn camera off' : 'Turn camera on'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}><Icon name={camOn ? 'video' : 'videoOff'} size={17} /></MeetingControl>
             <MeetingControl label="Share" title={sharing ? 'Stop sharing your screen' : 'Share your screen'} active={sharing} onClick={toggleShare} disabled={status !== 'connected'}><Icon name="screen" size={17} /></MeetingControl>
             <MeetingControl label="Capture" title={screenRecording ? 'Stop recording your screen' : 'Record your shared screen locally as a WebM file'} recording={screenRecording} onClick={toggleScreenCapture} disabled={status !== 'connected' || (!sharing && !screenRecording)}><Icon name="capture" size={17} /></MeetingControl>
-          </div>
-
-          <div className="mtg-ctlgroup" aria-label="Meeting tools">
             <div className="mtg-react-wrap">
               <MeetingControl label="React" active={reactOpen} onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'}><Icon name="star" size={17} /></MeetingControl>
             {reactOpen && (
-              <div className="cal-pop mtg-react-pop">
-                {REACTION_EMOJI.map((e) => <button type="button" key={e} className="mtg-react-opt" onClick={() => react(e)}>{e}</button>)}
+              <div className="cal-pop mtg-react-pop" onClick={(e) => e.stopPropagation()}>
+                <div className="mtg-react-search">
+                  <input className="mtg-react-input" placeholder="Search emoji…" value={reactSearch} onChange={(e) => setReactSearch(e.target.value)} autoFocus />
+                </div>
+                {reactSearch.trim() ? (
+                  <div className="mtg-react-grid">
+                    {REACTION_EMOJI.filter((e) => e.includes(reactSearch.trim())).map((e) => (
+                      <button type="button" key={e} className="mtg-react-opt" onClick={() => react(e)}>{e}</button>
+                    ))}
+                    {REACTION_EMOJI.filter((e) => e.includes(reactSearch.trim())).length === 0 && <div className="mtg-react-empty">No emojis match</div>}
+                  </div>
+                ) : (
+                  <>
+                    <div className="mtg-react-cats">
+                      {REACTION_CATEGORIES.map((cat) => (
+                        <button type="button" key={cat.name} className={`mtg-react-cat${reactCat === cat.name ? ' active' : ''}`}
+                          onClick={() => setReactCat(reactCat === cat.name ? '' : cat.name)}>{cat.name}</button>
+                      ))}
+                    </div>
+                    <div className="mtg-react-grid">
+                      {(reactCat ? REACTION_CATEGORIES.find((c) => c.name === reactCat).emojis : REACTION_EMOJI.slice(0, 28)).map((e) => (
+                        <button type="button" key={e} className="mtg-react-opt" onClick={() => react(e)}>{e}</button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
             </div>
             <MeetingControl label="Hand" title={handUp ? 'Lower your hand' : 'Raise your hand'} active={handUp} badge={handsCount || null} onClick={toggleHand} disabled={status !== 'connected'}><Icon name="hand" size={17} /></MeetingControl>
             <MeetingControl label="Captions" title={showCaptions ? 'Turn captions off' : 'Turn captions on'} active={showCaptions} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'}><Icon name="captions" size={17} /></MeetingControl>
-            {canRecord && <MeetingControl label="Transcript" title={recording ? 'Stop recording the transcript' : 'Record the meeting transcript'} recording={recording} onClick={toggleRecording} disabled={status !== 'connected'}><span className="mtg-rec-dot" /></MeetingControl>}
             <MeetingControl label="Chat" badge={unread > 0 ? (unread > 9 ? '9+' : unread) : null} active={chatOpen} onClick={toggleChat} disabled={status !== 'connected'}><Icon name="mail" size={16} /></MeetingControl>
           </div>
 
           <div className="mtg-ctlactions">
-            {/* NEW class names on purpose: `.mtg-leave` is hardcoded `#b93333 !important` in calendar.css
-                (which this cluster may not edit), so the actions are styled cleanly from scratch here. */}
             {isOrganizer && status === 'connected' && (
               <button type="button" className="btn btn--sm mtg-act mtg-act--end" onClick={endAll} title="End the meeting for everyone">End for all</button>
             )}

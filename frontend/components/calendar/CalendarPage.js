@@ -336,7 +336,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
                  avatar: (members.find((m) => String(m.id) === String(org.id)) || {}).avatar, role: 'organizer', visible: true });
     }
     guestsToPeople(occ.guests, members, meId).forEach((p) => { if (String(p.id) !== meId && !seen.has(String(p.id))) { seen.add(String(p.id)); out.push(p); } });
-    const palette = EVENT_COLORS.slice(1);   // exclude index 0 (the "You" lane) so no attendee matches your color
+    const palette = EVENT_COLORS;
     return out.map((p, i) => ({ ...p, color: palette[i % palette.length].hex }));
   };
   const openProposalReview = (occ, proposal) => {

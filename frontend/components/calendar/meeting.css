@@ -217,6 +217,8 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay .mtg-tile-video { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* a shared screen is letterboxed, never cropped — see the note in MeetingRoom's Tile */
 .mtg-overlay .mtg-tile-video--screen { object-fit: contain; background: #0b0a09; }
+/* item 6 — mirror local video for selfie view */
+.mtg-overlay .mtg-tile-video--local { transform: scaleX(-1); }
 .mtg-overlay .mtg-tile-fallback {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 32px; font-weight: 600; color: var(--mtg-tile-fg);
@@ -302,6 +304,8 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   padding: 4px 10px; border-radius: var(--r-sm); align-self: center; max-width: 100%;
 }
 .mtg-overlay .mtg-caption-line b { color: var(--accent-2, var(--accent)); font-weight: 600; }
+/* item 4 — interim captions appear italic + slightly faded */
+.mtg-overlay .mtg-caption-line--interim { font-style: italic; opacity: .85; }
 
 /* ── in-call chat (right-docked) ──────────────────────────────────────────── */
 .mtg-overlay .mtg-chat {
@@ -348,8 +352,10 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   color: var(--text);
   container-type: inline-size; container-name: mtgbar;
 }
-.mtg-overlay .mtg-ctlgroup { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.mtg-overlay .mtg-ctlgroup { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
 .mtg-overlay .mtg-ctlactions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.mtg-overlay .mtg-ctlactions--left { margin-left: 0; margin-right: auto; min-width: 80px; }
+.mtg-overlay .mtg-ctlbar .mtg-ctlgroup { flex: 1; justify-content: center; }
 .mtg-overlay .mtg-control {
   position: relative;
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
@@ -407,6 +413,29 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   border-radius: var(--r-sm); cursor: pointer; line-height: 1;
 }
 .mtg-overlay .mtg-react-opt:hover { background: var(--mtg-btn); }
+/* item 3 — emoji picker with search + categories + grid */
+.mtg-overlay .mtg-react-pop { flex-direction: column; gap: 4px; min-width: 200px; padding: 6px; }
+.mtg-overlay .mtg-react-search { width: 100%; }
+.mtg-overlay .mtg-react-input {
+  width: 100%; height: 28px; border: 1px solid var(--border);
+  background: var(--field, var(--over)); color: var(--text);
+  border-radius: var(--r-sm); padding: 0 8px; font: inherit; font-size: var(--t-xs);
+  box-sizing: border-box;
+}
+.mtg-overlay .mtg-react-input:focus { outline: none; border-color: var(--accent); }
+.mtg-overlay .mtg-react-input::placeholder { color: var(--text-3); }
+.mtg-overlay .mtg-react-cats { display: flex; gap: 2px; flex-wrap: wrap; }
+.mtg-overlay .mtg-react-cat {
+  border: 0; background: none; color: var(--text-2); font: inherit;
+  font-size: 9px; padding: 2px 6px; border-radius: var(--r-sm); cursor: pointer;
+  text-transform: uppercase; letter-spacing: .04em; font-weight: 620;
+}
+.mtg-overlay .mtg-react-cat:hover { background: var(--mtg-btn); color: var(--text); }
+.mtg-overlay .mtg-react-cat.active { background: var(--accent-weak); color: var(--accent); }
+.mtg-overlay .mtg-react-grid {
+  display: flex; flex-wrap: wrap; gap: 1px; max-height: 180px; overflow-y: auto;
+}
+.mtg-overlay .mtg-react-empty { font-size: var(--t-xs); color: var(--text-3); padding: 8px; text-align: center; width: 100%; }
 
 /* ── minimized: picture-in-picture ────────────────────────────────────────── */
 .mtg-overlay--min .mtg-room { border-radius: var(--r); box-shadow: var(--shadow-modal); }
@@ -613,12 +642,7 @@ html .mtg-overlay .mtg-control--active .mtg-control__label,
 html .mtg-overlay .mtg-control--recording .mtg-control__label {
   color: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* the transcript dot is a glyph like any other, and blinks only while recording */
-html .mtg-overlay .mtg-control .mtg-rec-dot,
-html .mtg-overlay .mtg-rec-dot {
-  width: 10px; height: 10px; border-radius: 50%; background: currentColor; box-shadow: none; animation: none;
-}
-html .mtg-overlay .mtg-control--recording .mtg-rec-dot { animation: mtg-blink 1.4s ease-in-out infinite; }
+/* transcript button uses sparkles icon (item 5) — red dot removed */
 /* unread / raised-hand counter */
 html .mtg-overlay .mtg-control .mtg-badge,
 html .mtg-overlay .mtg-badge {

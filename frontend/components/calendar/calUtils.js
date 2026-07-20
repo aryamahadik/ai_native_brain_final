@@ -7,19 +7,14 @@ export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
 export const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const EVENT_COLORS = [
-  { name: 'Steel', hex: '#3b6390' }, { name: 'Sage', hex: '#4f7d5e' }, { name: 'Plum', hex: '#6f5388' },
+  { name: 'Sage', hex: '#4f7d5e' }, { name: 'Plum', hex: '#6f5388' },
   { name: 'Rose', hex: '#b06a64' }, { name: 'Ochre', hex: '#a9842f' }, { name: 'Clay', hex: '#b56a3d' },
   { name: 'Teal', hex: '#2f6f86' }, { name: 'Graphite', hex: '#5c5852' }, { name: 'Basil', hex: '#3f7349' },
   { name: 'Brick', hex: '#a8443a' },
 ];
 
-// Index 0 (Steel) is STRUCTURALLY reserved as the "You" lane — CalendarPage slices it off to build
-// the attendee palette so no guest ever wears your color. It must therefore stay in EVENT_COLORS
-// (legacy events store its hex, and the create-menu resolves by name), but it is never offered as a
-// pickable event color. These two constants are the single expression of that rule — use them for
-// the picker grid, the new-event seed and any color default, so it stops being restated per call site.
-export const PICKABLE_EVENT_COLORS = EVENT_COLORS.filter((c) => c.name !== 'Steel');
-export const DEFAULT_EVENT_COLOR = PICKABLE_EVENT_COLORS[0].hex;   // Sage
+export const PICKABLE_EVENT_COLORS = EVENT_COLORS;
+export const DEFAULT_EVENT_COLOR = EVENT_COLORS[0].hex;   // Sage
 
 // Does an event/occurrence belong to user `uid` — i.e. they organize it or are a guest? The single
 // source of truth for "whose calendar is this" (the teams overlay + the availability timeline share it).

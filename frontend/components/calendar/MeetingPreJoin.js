@@ -23,24 +23,20 @@
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Icon } from '@/components/atmos-ui';
+import { Icon, Select } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 
 const METER_SEGMENTS = 14;
 
-// one device row: an icon'd label over a native <select>. Native on purpose — this surface is portaled
-// outside `.app`, where the atmos-ui Select's anchored Menu would have to re-derive the zoom transform
-// the portal exists to escape. A <select> is the browser's own overlay and is always correctly placed.
 function DeviceField({ icon, label, value, onChange, options, fallback }) {
+  const opts = [
+    { value: '', label: 'System default' },
+    ...options.map((d, i) => ({ value: d.deviceId, label: d.label || `${fallback} ${i + 1}` })),
+  ];
   return (
     <label className="mtg-pre-field">
       <span><Icon name={icon} size={12} />{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">System default</option>
-        {options.map((d, i) => (
-          <option key={d.deviceId || i} value={d.deviceId}>{d.label || `${fallback} ${i + 1}`}</option>
-        ))}
-      </select>
+      <Select sm value={value} onChange={onChange} options={opts} aria-label={label} />
     </label>
   );
 }

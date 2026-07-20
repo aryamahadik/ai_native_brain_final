@@ -1485,6 +1485,10 @@ def register(app):
         created = store.bulk_create(iid, rows)
         store.upsert_meta(iid, {"plan_status": "scheduled", "build_step": 2})
         engine.recompute(iid)
+        # calendar sync for every task that has an assignee + schedule (mirror onto the assignee's calendar)
+        for ct in (store.list_tasks(iid) if any((r.get("assignee") or {}).get("id") for r in rows) else []):
+            if (ct.get("assignee") or {}).get("id"):
+                _sync_task_calendar(ct["id"])
         # fire the codebase-analysis pipeline for every TECH task (off-request daemon thread)
         sol = store.chosen_solution(iid) or {}
         it = store.read_initiative(iid) or {}
@@ -1540,9 +1544,11 @@ def register(app):
         window_changed = patch.get("dev_hours") is not None
         store.persist_task(t)
         engine.recompute(t["initiative_id"])
-        # CALENDAR SYNC: a new assignee / changed window → mirror the scheduled window onto the assignee's
-        # calendar as a busy block (and clear the old owner's). Best-effort; never fails the update.
-        if assignee_changed or window_changed:
+        # CALENDAR SYNC: a new assignee / changed window / a task that has an assignee + schedule but
+        # was never previously synced → mirror the scheduled window onto the assignee's calendar as a busy
+        # block (and clear the old owner's). Best-effort; never fails the update.
+        not_yet_synced = (not (t.get("calendar_event_id") or "")) and bool((t.get("assignee") or {}).get("id"))
+        if assignee_changed or window_changed or not_yet_synced:
             _sync_task_calendar(tid)
         return {"ok": True, "task": store.get_task(tid)}
 

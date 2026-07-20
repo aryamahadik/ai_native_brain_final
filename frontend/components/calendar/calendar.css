@@ -131,8 +131,29 @@
   background:color-mix(in srgb,var(--evc) 14%,var(--canvas));
   color:color-mix(in srgb,var(--evc) 40%,var(--ink)); font-weight:600; }
 .cal-chip--allday:hover{ background:color-mix(in srgb,var(--evc) 20%,var(--canvas)); }
+.cal-chip:not(.cal-chip--allday):not(.cal-chip--declined):not(.cal-chip--pending){
+  background:color-mix(in srgb,var(--evc) 10%,var(--canvas)); }
+.cal-chip:not(.cal-chip--allday):hover{ background:color-mix(in srgb,var(--evc) 16%,var(--pearl)); }
+html[data-theme="dark"] .cal-chip:not(.cal-chip--allday):not(.cal-chip--declined):not(.cal-chip--pending){
+  background:color-mix(in srgb,var(--evc) 22%,var(--canvas)); }
+html[data-theme="dark"] .cal-chip:not(.cal-chip--allday):hover{ background:color-mix(in srgb,var(--evc) 30%,var(--pearl)); }
 .cal-chip--declined{ text-decoration:line-through; opacity:.55; }
 .cal-chip--pending{ opacity:.7; }
+
+/* ══ dark-mode event visibility (default tints 13-14% are invisible on #100f0e) ══ */
+html[data-theme="dark"] .cal-block{
+  background:color-mix(in srgb,var(--evc) 28%,var(--canvas)); }
+html[data-theme="dark"] .cal-block:hover{
+  background:color-mix(in srgb,var(--evc) 36%,var(--canvas)); }
+html[data-theme="dark"] .cal-chip--allday{
+  background:color-mix(in srgb,var(--evc) 30%,var(--canvas)); }
+html[data-theme="dark"] .cal-chip--allday:hover{
+  background:color-mix(in srgb,var(--evc) 38%,var(--canvas)); }
+html[data-theme="dark"] .cal-allday-chip{
+  background:color-mix(in srgb,var(--evc) 28%,var(--canvas)); }
+html[data-theme="dark"] .cal-allday-chip:hover{
+  background:color-mix(in srgb,var(--evc) 36%,var(--canvas)); }
+
 
 /* ── DayPopover extras (base cal-daypop / -hd / -list / -row / -dot / -time styled) ── */
 .cal-daypop-title{ flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -334,12 +355,40 @@
 .cal-meeting-init{ display:flex; flex-direction:column; gap:5px; }
 .cal-meeting-init > .muted{ font-family:var(--mono); font-size:10px; text-transform:uppercase;
   letter-spacing:.06em; }
+/* item 9 — meeting init (heading + generate button) */
+.cal-meet-init{ display:flex; flex-direction:column; gap:2px; }
+.cal-meet-init > .muted{ font-family:var(--mono); font-size:10px; text-transform:uppercase;
+  letter-spacing:.06em; color:var(--ink-3); }
 .cal-meeting-hint{ font-size:11px; line-height:1.45; }
 /* the initiative row inside the reference .cal-meet-panel — a labeled select, aligned in the panel */
 .cal-meet-row{ display:flex; flex-direction:column; gap:5px; }
 .cal-meet-label{ font-family:var(--mono); font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-3); }
 .cal-meet-panel .cal-meet-join{ align-self:flex-start; }
 .cal-meet-panel .cal-grow-dd, .cal-meet-row .dd, .cal-meet-row .cal-select, .cal-meet-row .input{ width:100%; }
+/* item 9 — redesigned meeting link: link row with copy/cut */
+.cal-meet-link-row{ display:flex; align-items:center; gap:4px; margin:6px 0; }
+.cal-meet-link-input{ flex:1; min-width:0; height:28px; border:1px solid var(--border);
+  background:var(--field); color:var(--ink); border-radius:var(--r-sm);
+  padding:0 8px; font:inherit; font-size:var(--t-xs); cursor:text;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cal-meet-link-input:focus{ outline:none; border-color:var(--accent); }
+.cal-meet-link-btn{ display:inline-flex; align-items:center; justify-content:center;
+  width:26px; height:26px; border:1px solid var(--border); background:none;
+  color:var(--ink-3); border-radius:var(--r-sm); cursor:pointer; flex:none; }
+.cal-meet-link-btn:hover{ background:var(--fill-2); color:var(--accent); border-color:var(--accent); }
+/* item 8 — attachment chips */
+.cal-attach-chips{ display:flex; flex-wrap:wrap; gap:5px; }
+.cal-attach-chip{ display:inline-flex; align-items:center; gap:3px;
+  padding:2px 6px; background:var(--fill-2); border-radius:var(--r-sm);
+  font-size:var(--t-xs); color:var(--ink-2); line-height:1.4; }
+.cal-attach-x{ border:0; background:none; color:var(--ink-3); cursor:pointer;
+  font-size:14px; line-height:1; padding:0 0 0 2px; }
+.cal-attach-x:hover{ color:var(--danger); }
+
+/* icon vertically centered beside busy select box (28px) */
+.cal-sched-field .cal-sched-ico--busy{ align-self:center; margin-top:0; }
+/* busy inline row — force row direction so the select sits beside the icon */
+.cal-sched-field .cal-busy-body{ flex-direction:row; gap:8px; display:flex; align-items:center; flex:1; }
 
 /* native 'All day' + 'Video meeting' checkboxes tint orange (not OS blue/green) */
 .cal-check input[type=checkbox]{ accent-color:var(--accent); }
