@@ -69,6 +69,41 @@ export async function uploadFile(file, folderId = '') {
   } catch { return null; }
 }
 
+// Upload a real file and REPORT PROGRESS while it goes.
+//
+// fetch() cannot report upload progress (no request-body stream events in browsers), so a UI that
+// needs a live bar has to use XHR — that is the whole reason this exists alongside uploadFile().
+// `onProgress(pct)` fires with 0-100 for the bytes actually put on the wire; once the body is sent,
+// the server still has to store it, and that phase is genuinely unmeasurable from here — callers
+// should show an indeterminate "saving" state at 100 rather than pretend it is finished.
+// withCredentials is REQUIRED: the app and API are different origins in dev, and unlike fetch (which
+// the global apiFetch patch fixes up) XHR sends no cookie by default -> every upload would 401.
+export function uploadWithProgress(file, onProgress, folderId = '') {
+  return new Promise((resolve, reject) => {
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (folderId) fd.append('folder_id', folderId);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}/api/storage/upload`);
+      xhr.withCredentials = true;
+      if (xhr.upload && onProgress) {
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+        };
+      }
+      xhr.onload = () => {
+        if (xhr.status < 200 || xhr.status >= 300) { reject(new Error(`Upload failed (${xhr.status})`)); return; }
+        try { resolve(JSON.parse(xhr.responseText)); }
+        catch { reject(new Error('Bad upload response')); }
+      };
+      xhr.onerror = () => reject(new Error('Network error'));
+      xhr.onabort = () => reject(new Error('Upload canceled'));
+      xhr.send(fd);
+    } catch (e) { reject(e); }
+  });
+}
+
 // URL to view (inline=1) or download (inline=0) a file's bytes.
 // In PRODUCTION the app + API share the domain (Caddy proxies /api/* on the page's own origin), so use a
 // SAME-ORIGIN URL for file bytes — this way a mis-baked NEXT_PUBLIC_API_BASE (e.g. the localhost default

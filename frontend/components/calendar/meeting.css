@@ -84,7 +84,9 @@
 
 /* ── the layer ────────────────────────────────────────────────────────────── */
 .atmos-ui.mtg-overlay {
-  position: fixed; inset: 0; z-index: 1200;
+  /* --z-float (1200) — the same number, now named in the shared scale so the popover layer
+     (--z-pop) can be defined ABOVE it instead of colliding with a magic number in this file. */
+  position: fixed; inset: 0; z-index: var(--z-float, 1200);
   display: block; padding: 0;
   background: none; backdrop-filter: none;
   pointer-events: none;                 /* floating window → app stays usable */
@@ -294,18 +296,29 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   border-radius: var(--r-sm); padding: 1px 6px; margin-top: 2px;
 }
 
-/* captions sit over live video → the dark scrim is correct in BOTH themes */
+/* CAPTIONS — film-subtitle treatment: bottom-centred on the call stage (so they sit above the
+   control bar, never on it), newest last, high contrast over arbitrary video. Captions sit over
+   live video → the dark scrim is correct in BOTH themes. */
 .mtg-overlay .mtg-captions {
-  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 3;
-  width: min(680px, 88%); display: flex; flex-direction: column; gap: 3px;
+  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 6;
+  width: min(760px, 92%); display: flex; flex-direction: column; align-items: center; gap: 4px;
+  pointer-events: none;            /* subtitles must never eat a click meant for the video below */
 }
 .mtg-overlay .mtg-caption-line {
-  background: rgba(0, 0, 0, .76); color: #fff; font-size: var(--t-sm); line-height: 1.45;
-  padding: 4px 10px; border-radius: var(--r-sm); align-self: center; max-width: 100%;
+  background: rgba(0, 0, 0, .78); color: #fff;
+  font-size: clamp(13px, 1.35vw, 17px); line-height: 1.4; font-weight: 500;
+  letter-spacing: .005em; text-align: center; text-wrap: balance;
+  padding: 5px 13px; border-radius: var(--r-sm); align-self: center; max-width: 100%;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6);        /* stays legible on a blown-out frame */
+  animation: mtg-cap-in .16s ease-out;
 }
+@keyframes mtg-cap-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .mtg-overlay .mtg-caption-line { animation: none; } }
 .mtg-overlay .mtg-caption-line b { color: var(--accent-2, var(--accent)); font-weight: 600; }
 /* item 4 — interim captions appear italic + slightly faded */
 .mtg-overlay .mtg-caption-line--interim { font-style: italic; opacity: .85; }
+/* the "on, but nothing said yet" state — quieter than a real caption so it doesn't read as speech */
+.mtg-overlay .mtg-caption-line--idle { opacity: .62; font-size: 12px; font-style: italic; }
 
 /* ── in-call chat (right-docked) ──────────────────────────────────────────── */
 .mtg-overlay .mtg-chat {
@@ -481,7 +494,13 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   background: var(--mtg-stage); border: 1px solid var(--mtg-tile-edge);
   display: flex; align-items: center; justify-content: center;
 }
-.mtg-overlay .mtg-pre-video video { width: 100%; height: 100%; object-fit: cover; }   /* NOT mirrored — true camera image */
+/* The green-room preview MIRRORS, exactly like the local tile in the call itself
+   (.mtg-tile-video--local). It used to be the raw un-mirrored camera image while the call was
+   mirrored, so your own picture visibly FLIPPED between the two screens — and an un-mirrored
+   self-view is what reads as "backwards" to people, because every mirror they have ever used is
+   the other way round. Both surfaces now show the same selfie view. To go the other way, delete
+   this transform AND `.mtg-tile-video--local` below — the two must always agree. */
+.mtg-overlay .mtg-pre-video video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 .mtg-overlay .mtg-pre-video.is-off video { display: none; }
 .mtg-overlay .mtg-pre-off {
   display: flex; flex-direction: column; align-items: center; gap: 9px;

@@ -7,13 +7,15 @@ import React, { useMemo, useState } from 'react';
 import { toast } from '@/lib/notify';
 import {
   FLOW_META, PRIORITY_META, PHASE_META, PHASE_ORDER, priToTag, isClosed, childrenOf,
-  wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, taskWorkflow,
+  wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, taskWorkflow, ActAvatar,
 } from './util';
 import { Icon, useMenu } from '@/components/atmos-ui';
 
 // ---- Act atoms (reference ActTypeChip / ActPrioTag) — the exact act.css classes -----------------
-function ActTypeChip({ flow, bug }) {
-  const meta = bug ? { short: 'Bug', color: '#c0432f' } : (FLOW_META[flow] || FLOW_META.tech);
+function ActTypeChip({ flow, bug, sub }) {
+  const meta = bug ? { short: 'Bug', color: '#c0432f' }
+    : sub ? { short: 'Subtask', color: 'var(--accent)' }
+      : (FLOW_META[flow] || FLOW_META.tech);
   return <span className="tchip" style={{ '--tc': meta.color }}>{meta.short}</span>;
 }
 function ActPrioTag({ priority }) {
@@ -191,24 +193,34 @@ export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart
       onDragStart={(e) => { try { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* ignore */ } onDragStart && onDragStart(); }}
       onDragEnd={onDragEnd}
       onClick={(e) => { if (e.target.closest('button')) return; onOpen(t); }} role="button" tabIndex={0}>
+      {/* TOP — identity on the left, the status-change control pinned to the upper-right corner. */}
       <div className="act-card__top">
         <span className="act-card__id">{t.human_id || t.task_ref || t.id}</span>
-        <ActTypeChip flow={t.flow} bug={bug} />
+        <ActTypeChip flow={t.flow} bug={bug} sub={t.kind === 'subtask'} />
         {bug && <span className="kb-flag" title="Bug"><Icon name="flag" size={10} /></span>}
         {isBlocked(t) && <span className="kb-block" title="Blocked"><Icon name="link" size={10} /></span>}
+        <span className="grow" />
+        <button className="act-card__move" title="Change status — move to…"
+          onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>
+          <Icon name="move" size={12} />
+        </button>
       </div>
       <div className={`act-card__t ${isClosed(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
       {(t.labels || []).length > 0 && <div className="act-card__labels"><ActLabels labels={t.labels} /></div>}
+      {/* FOOT — metadata on the left, the assignee's avatar in the bottom-right corner. */}
       <div className="act-card__foot">
         <ActPrioTag priority={t.priority} />
         {t.dev_hours ? <span className="act-card__est"><Icon name="clock" size={10} />{t.dev_hours}h</span> : null}
         {openBugs > 0 && <span className="lbl"><Icon name="flag" size={10} /> {openBugs}</span>}
         <GateBadge t={t} />
         <span className="grow" />
-        <button className="act-card__move" title="Move to…"
-          onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>
-          <Icon name="move" size={12} />
-        </button>
+        {t.assignee && t.assignee.id
+          ? (
+            <span className="act-card__who" title={`Assigned to ${t.assignee.name || t.assignee.email || 'someone'}`}>
+              <ActAvatar person={t.assignee} size={22} />
+            </span>
+          )
+          : <span className="act-card__who act-card__who--none" title="Unassigned"><Icon name="team" size={12} /></span>}
       </div>
     </div>
   );

@@ -40,6 +40,8 @@ import {
   wfColumns, wfAutoStates, wfNext, wfLabel, wfDoneStates,
 } from './util';
 import { Icon, useMenu, useDatePicker } from '@/components/atmos-ui';
+import { uploadWithProgress, storageDownloadUrl } from '@/lib/storageApi';
+import { authApi } from '@/lib/authApi';
 import CreateTaskModal from './CreateTaskModal';
 import { openDataFilter, kgSignalIds } from '@/components/initiatives/dataLink';
 
@@ -92,7 +94,7 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
   const kids = childrenOf(t.id, tasks);
   const subDone = kids.filter(isClosed).length;
   const wfName = wf ? wf.name : fm.label;
-  const kind = t.kind === 'subbug' ? 'SUB-BUG' : 'TASK';
+  const kind = t.kind === 'subbug' ? 'SUB-BUG' : t.kind === 'subtask' ? 'SUBTASK' : 'TASK';
 
   const openMenu = useMenu();
   const openDate = useDatePicker();
@@ -316,6 +318,9 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
         {t.kind === 'subbug' && (
           <span className="tchip" style={{ ['--tc']: 'var(--danger)' }}><Ic k="bug" size={11} /> SUB-BUG</span>
         )}
+        {t.kind === 'subtask' && (
+          <span className="tchip" style={{ ['--tc']: 'var(--accent)' }}><Icon name="subtask" size={11} /> SUBTASK</span>
+        )}
         <span className="role-pill">{wfName}</span>
         {t.parent_id && (
           <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
@@ -372,55 +377,8 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
 
             {techy && <CodeAnalysisPanel analysis={(analysisTask || t).code_analysis || {}} />}
 
-            {/* attachments with drag-drop */}
-            <div className="tkt-sec">
-              <div className="row between" style={{ alignItems: 'center' }}>
-                <div className="eyebrow">ATTACHMENTS{attachments.length ? ` · ${attachments.length}` : ''}</div>
-              </div>
-              <div className="tkt-dropzone"
-                onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add('tkt-dropzone--over'); }}
-                onDragLeave={(e) => { e.currentTarget.classList.remove('tkt-dropzone--over'); }}
-                onDrop={(e) => {
-                  e.preventDefault(); e.currentTarget.classList.remove('tkt-dropzone--over');
-                  const files = Array.from(e.dataTransfer.files || []);
-                  if (files.length) { const next = files.map((f) => ({ name: f.name, size: f.size > 1024 ? Math.round(f.size / 1024) + ' KB' : f.size + ' B', ext: (f.name.split('.').pop() || '').toLowerCase() }));
-                    save({ attachments: [...attachments, ...next] }); toast(`${files.length} file(s) attached`); }
-                }}>
-                <input type="file" multiple style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    if (files.length) { const next = files.map((f) => ({ name: f.name, size: f.size > 1024 ? Math.round(f.size / 1024) + ' KB' : f.size + ' B', ext: (f.name.split('.').pop() || '').toLowerCase() }));
-                      save({ attachments: [...attachments, ...next] }); toast(`${files.length} file(s) attached`); }
-                    e.target.value = '';
-                  }}
-                  ref={(el) => { if (el) { el._fileBtn = el; } }} />
-                {attachments.length ? (
-                  <div className="tkt-atts">
-                    {attachments.map((a, i) => (
-                      <div key={i} className="tkt-att">
-                        <span className="tkt-sub__ic"><Ic k="file" size={16} /></span>
-                        <span className="tkt-att__n">{a.name}</span>
-                        <span className="tkt-att__m mono">{a.size || ''}</span>
-                        <button className="btn btn--icon btn--ghost" style={{ marginLeft: 'auto', padding: 2 }}
-                          onClick={() => {
-                            const next = attachments.filter((_, k) => k !== i);
-                            save({ attachments: next });
-                          }}><Icon name="x" size={11} /></button>
-                      </div>
-                    ))}
-                    <button className="btn btn--sm btn--ghost" style={{ marginTop: 6 }}
-                      onClick={() => { const el = document.querySelector('.tkt-dropzone input[type=file]'); if (el) el.click(); }}>
-                      <Icon name="plus" size={12} />Add file
-                    </button>
-                  </div>
-                ) : (
-                  <div className="tkt-dropzone__empty" style={{ textAlign: 'center', padding: '16px 0', cursor: 'pointer' }}
-                    onClick={() => { const el = document.querySelector('.tkt-dropzone input[type=file]'); if (el) el.click(); }}>
-                    <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>Drop files here, or click to browse</p>
-                  </div>
-                )}
-              </div>
-            </div>
+            {/* attachments — REAL uploads (storage-backed) with live per-file progress */}
+            <Attachments t={t} attachments={attachments} save={save} />
           </div>
 
           {/* card #2 — sub-tasks & bugs (real child tasks) */}
@@ -429,11 +387,13 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
               <div className="row between" style={{ alignItems: 'center' }}>
                 <div className="eyebrow">SUB-TASKS &amp; BUGS{kids.length ? ` · ${subDone}/${kids.length}` : ''}</div>
                 <div className="row gap1">
-                  <button className="btn btn--sm btn--ghost" onClick={() => setSubtaskOpen(true)}>
-                    <Ic k="plus" size={12} />Sub-task
+                  <button className="btn btn--sm btn--ghost" title="Create a subtask under this ticket"
+                    onClick={() => setSubtaskOpen(true)}>
+                    <Icon name="subtask" size={12} />Subtask
                   </button>
-                  <button className="btn btn--sm btn--ghost" onClick={() => setBugOpen(true)}>
-                    <Ic k="bug" size={12} />File a bug
+                  <button className="btn btn--sm btn--ghost" title="File a bug under this ticket"
+                    onClick={() => setBugOpen(true)}>
+                    <Ic k="bug" size={12} />Bug
                   </button>
                 </div>
               </div>
@@ -722,6 +682,160 @@ function CodeAnalysisPanel({ analysis }) {
   );
 }
 
+/* ── ATTACHMENTS ──────────────────────────────────────────────────────────────────
+   Files are REALLY uploaded now. The old block only built {name,size,ext} metadata — no bytes
+   went anywhere — and then posted it under a key (`attachments`) the update endpoint's whitelist
+   didn't accept, so the upload was a no-op twice over. Each file now goes to the workspace storage
+   service (which owns the bytes + the download URL), and only the handle is stored on the ticket.
+
+   Every in-flight file gets its OWN placeholder row with a live progress bar, so the upload is
+   visible while it happens instead of the list blinking straight to the finished state. Progress is
+   REAL (XHR upload events), not a fake timer — the bar tracks bytes actually on the wire, then sits
+   at "Saving…" for the brief server-side store step, which XHR genuinely cannot measure. */
+function Attachments({ t, attachments, save }) {
+  const [queue, setQueue] = useState([]);      // [{key,name,size,ext,pct,phase,error}]
+  const inputRef = useRef(null);
+  const aliveRef = useRef(true);
+  // The flag MUST be re-armed on (re)mount, not only cleared on unmount. React StrictMode (on in
+  // dev, next.config.mjs) mounts → unmounts → REMOUNTS every component: the cleanup set this to
+  // false and the second mount never set it back, so it stayed false for the component's whole
+  // life. Every guarded update then no-opped — the progress bar never moved and the "uploading"
+  // placeholder never cleared, which is why it sat there until you navigated away and back
+  // (a real remount, with a fresh queue). Assign on the way IN, clear on the way OUT.
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+  const upd = (key, patch) => {
+    if (!aliveRef.current) return;
+    setQueue((q) => q.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+  };
+
+  const doUpload = async (files) => {
+    const picked = Array.from(files || []).filter(Boolean);
+    if (!picked.length) return;
+    const started = picked.map((f, i) => ({
+      key: `${Date.now()}-${i}-${f.name}`,
+      name: f.name,
+      size: fmtBytes(f.size),
+      ext: (f.name.split('.').pop() || '').toLowerCase(),
+      pct: 0,
+      phase: 'uploading',
+      error: '',
+    }));
+    setQueue((q) => [...q, ...started]);
+    const done = [];
+    for (let i = 0; i < picked.length; i += 1) {
+      const file = picked[i];
+      const row = started[i];
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await uploadWithProgress(file, (pct) => upd(row.key, { pct }));
+        if (res && res.ok && res.id) {
+          upd(row.key, { pct: 100, phase: 'done' });
+          done.push({
+            id: res.id,
+            name: file.name,
+            size: row.size,
+            ext: row.ext,
+            url: storageDownloadUrl(res.id),
+            uploaded_at: new Date().toISOString(),
+          });
+        } else {
+          upd(row.key, { phase: 'error', error: 'Upload failed' });
+        }
+      } catch (e) {
+        upd(row.key, { phase: 'error', error: (e && e.message) || 'Upload failed' });
+      }
+    }
+    if (done.length) {
+      // ONE save for the whole batch — `attachments` is a full-list replace, so saving per file
+      // would race and the later write would clobber the earlier one's entry.
+      await save({ attachments: [...attachments, ...done] });
+      toast(`${done.length} file${done.length === 1 ? '' : 's'} attached`);
+    }
+    // clear the finished placeholders; a FAILED one stays so the user can see what didn't land
+    if (aliveRef.current) {
+      setTimeout(() => {
+        if (aliveRef.current) setQueue((q) => q.filter((it) => it.phase === 'error'));
+      }, 450);
+    }
+  };
+
+  const pending = queue.length > 0;
+  return (
+    <div className="tkt-sec">
+      <div className="row between" style={{ alignItems: 'center' }}>
+        <div className="eyebrow">ATTACHMENTS{attachments.length ? ` · ${attachments.length}` : ''}</div>
+        {pending && <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>Uploading…</span>}
+      </div>
+      <div className="tkt-dropzone"
+        onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add('tkt-dropzone--over'); }}
+        onDragLeave={(e) => { e.currentTarget.classList.remove('tkt-dropzone--over'); }}
+        onDrop={(e) => {
+          e.preventDefault(); e.currentTarget.classList.remove('tkt-dropzone--over');
+          doUpload(e.dataTransfer.files);
+        }}>
+        <input ref={inputRef} type="file" multiple style={{ display: 'none' }}
+          onChange={(e) => { doUpload(e.target.files); e.target.value = ''; }} />
+        {(attachments.length || pending) ? (
+          <div className="tkt-atts">
+            {attachments.map((a, i) => (
+              <div key={a.id || `${a.name}-${i}`} className="tkt-att">
+                <span className="tkt-sub__ic"><Ic k="file" size={16} /></span>
+                {a.id ? (
+                  <a className="tkt-att__n tkt-att__link" href={a.url || storageDownloadUrl(a.id)}
+                    target="_blank" rel="noreferrer" title={`Download ${a.name}`}>{a.name}</a>
+                ) : (
+                  <span className="tkt-att__n">{a.name}</span>
+                )}
+                <span className="tkt-att__m mono">{a.size || ''}</span>
+                <button className="btn btn--icon btn--ghost" style={{ marginLeft: 'auto', padding: 2 }}
+                  title="Remove attachment"
+                  onClick={() => save({ attachments: attachments.filter((_, k) => k !== i) })}>
+                  <Icon name="x" size={11} />
+                </button>
+              </div>
+            ))}
+            {queue.map((u) => (
+              <div key={u.key} className={`tkt-att tkt-att--up${u.phase === 'error' ? ' tkt-att--err' : ''}`}>
+                <span className="tkt-sub__ic">
+                  {u.phase === 'error' ? <Icon name="x" size={14} /> : <span className="tkt-att__spin" />}
+                </span>
+                <span className="tkt-att__n">{u.name}</span>
+                <span className="tkt-att__m mono">
+                  {u.phase === 'error' ? u.error
+                    : u.phase === 'done' ? 'Done'
+                      : u.pct >= 100 ? 'Saving…' : `${u.pct}%`}
+                </span>
+                <span className="tkt-att__bar" aria-hidden="true">
+                  <span className="tkt-att__bar-fill" style={{ width: `${u.phase === 'error' ? 100 : u.pct}%` }} />
+                </span>
+              </div>
+            ))}
+            <button className="btn btn--sm btn--ghost" style={{ marginTop: 6 }}
+              onClick={() => inputRef.current && inputRef.current.click()}>
+              <Icon name="plus" size={12} />Add file
+            </button>
+          </div>
+        ) : (
+          <div className="tkt-dropzone__empty" style={{ textAlign: 'center', padding: '16px 0', cursor: 'pointer' }}
+            onClick={() => inputRef.current && inputRef.current.click()}>
+            <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>Drop files here, or click to browse</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function fmtBytes(n) {
+  const b = Number(n) || 0;
+  if (b >= 1048576) return `${(b / 1048576).toFixed(1)} MB`;
+  if (b > 1024) return `${Math.round(b / 1024)} KB`;
+  return `${b} B`;
+}
+
 /* Sub-bug tree row (recursive) — real child tasks, read-only rows. */
 function SubBugRow({ node, tasks, depth, onOpen }) {
   const kids = childrenOf(node.id, tasks);
@@ -732,8 +846,15 @@ function SubBugRow({ node, tasks, depth, onOpen }) {
         role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined}
         onClick={onOpen ? () => onOpen(node.id) : undefined}
         onKeyDown={onOpen ? (e) => { if (e.key === 'Enter') onOpen(node.id); } : undefined}>
-        <span className="tkt-sub__ic" style={{ color: closed ? 'var(--success)' : (node.kind === 'subbug' ? 'var(--danger)' : 'var(--text-3)') }}>
-          <Ic k={closed ? 'check' : node.kind === 'subbug' ? 'bug' : 'dot'} size={12} />
+        <span className="tkt-sub__ic" style={{
+          color: closed ? 'var(--success)'
+            : node.kind === 'subbug' ? 'var(--danger)'
+              : node.kind === 'subtask' ? 'var(--accent)' : 'var(--text-3)',
+        }}>
+          {closed ? <Ic k="check" size={12} />
+            : node.kind === 'subbug' ? <Ic k="bug" size={12} />
+              : node.kind === 'subtask' ? <Icon name="subtask" size={12} />
+                : <Ic k="dot" size={12} />}
         </span>
         <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{node.human_id || node.task_ref}</span>
         <span className="grow" style={closed ? { textDecoration: 'line-through', color: 'var(--text-3)' } : undefined}>{node.title}</span>
@@ -1261,7 +1382,82 @@ function DemoSeam({ t, onChanged }) {
   );
 }
 
-/* Activity — comment thread with reply + activity log tab. */
+/* The emoji set offered on a comment — deliberately small (Slack/GitHub keep the quick bar short). */
+const REACTIONS = ['👍', '🎉', '👀', '🚀', '❤️', '😄', '😕'];
+
+/* One comment (root or reply) — body, reply affordance, and its reaction bar. */
+function CommentRow({ c, t, me, depth, onReply, onReload, replying }) {
+  const [picker, setPicker] = useState(false);
+  const pickRef = useRef(null);
+  // close the emoji picker on any outside click
+  useEffect(() => {
+    if (!picker) return undefined;
+    const onDoc = (e) => { if (pickRef.current && !pickRef.current.contains(e.target)) setPicker(false); };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [picker]);
+
+  const reactions = (c.reactions && typeof c.reactions === 'object') ? c.reactions : {};
+  const people = (c.reaction_people && typeof c.reaction_people === 'object') ? c.reaction_people : {};
+  const react = async (emoji) => {
+    setPicker(false);
+    try { await api.reactToComment(t.id, c.id, emoji); onReload(); }
+    catch (e) { toast((e && e.message) || 'Could not react'); }
+  };
+  const entries = Object.entries(reactions).filter(([, who]) => (who || []).length);
+
+  return (
+    <div className={`tkt-cmt${depth ? ' tkt-cmt--reply' : ''}`}>
+      <span className="tkt-act__a">
+        <ActAvatar person={c.author?.name ? c.author : { name: 'Act' }} size={depth ? 20 : 24} />
+      </span>
+      <div className="tkt-cmt__b">
+        <div className="tkt-cmt__head">
+          <b className="strong">{c.author?.name || 'Act'}</b>
+          {c.created_at && <span className="mono faint tkt-cmt__ts">{fmtDateTime(c.created_at)}</span>}
+        </div>
+        <div className="tkt-cmt__body">{c.body}</div>
+
+        <div className="tkt-cmt__foot">
+          {entries.map(([emoji, who]) => {
+            const mine = me && who.includes(me);
+            const names = who.map((u) => (people[u] || {}).name || 'Someone');
+            return (
+              <button key={emoji} type="button"
+                className={`tkt-rx${mine ? ' tkt-rx--mine' : ''}`}
+                title={`${names.join(', ')} reacted with ${emoji}`}
+                onClick={() => react(emoji)}>
+                <span className="tkt-rx__e">{emoji}</span>
+                <span className="tkt-rx__n">{who.length}</span>
+              </button>
+            );
+          })}
+          <span className="tkt-cmt__acts" ref={pickRef}>
+            <button type="button" className="tkt-cmt__act" title="Add a reaction"
+              onClick={() => setPicker((p) => !p)}>
+              <Icon name="smile" size={13} />
+            </button>
+            {!depth && (
+              <button type="button" className={`tkt-cmt__act${replying ? ' tkt-cmt__act--on' : ''}`}
+                title="Reply to this comment" onClick={() => onReply(c.id)}>
+                <Icon name="reply" size={13} />Reply
+              </button>
+            )}
+            {picker && (
+              <span className="tkt-rxpick">
+                {REACTIONS.map((e) => (
+                  <button key={e} type="button" className="tkt-rxpick__b" onClick={() => react(e)}>{e}</button>
+                ))}
+              </span>
+            )}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Activity — the ticket's comment thread (with per-comment replies + reactions) and its history log. */
 function Comments({ t }) {
   const [tab, setTab] = useState('comments');
   const [list, setList] = useState(null);
@@ -1269,13 +1465,25 @@ function Comments({ t }) {
   const [rv, setRv] = useState('');
   const [replyTo, setReplyTo] = useState('');
   const [activities, setActivities] = useState(null);
+  const [me, setMe] = useState('');
   const load = useCallback(() => { api.listComments(t.id).then((r) => setList(r.comments || [])).catch(() => setList([])); }, [t.id]);
   const loadAct = useCallback(() => { api.getTaskActivity(t.id).then((r) => setActivities((r && (r.events || r.activity)) || [])).catch(() => setActivities([])); }, [t.id]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (tab === 'activity') loadAct(); }, [tab, loadAct]);
+  // the signed-in user's id — needed to render the "you reacted" state on the reaction chips
+  useEffect(() => {
+    let alive = true;
+    authApi.me()
+      .then((u) => { if (alive) setMe(((u && (u.user || u)) || {}).id || ''); })
+      .catch(() => { /* chips just lose their "mine" highlight */ });
+    return () => { alive = false; };
+  }, []);
+  // Activity reloads whenever the ticket is EDITED too (onChanged bumps `t`), so an edit made while
+  // the tab is open shows up without a manual refresh.
+  useEffect(() => { if (tab === 'activity') loadAct(); }, [tab, loadAct, t.updated_at]);
   const add = async () => { if (!v.trim()) return; try { await api.addComment(t.id, v); setV(''); load(); } catch (e) { toast(e.message); } };
   const addReply = async () => { if (!rv.trim() || !replyTo) return; try { await api.addComment(t.id, rv, replyTo); setRv(''); setReplyTo(''); load(); } catch (e) { toast(e.message); } };
   const childrenOf = (parentId) => (list || []).filter((c) => c.parent_id === parentId);
+  const roots = (list || []).filter((c) => !c.parent_id);
   return (
     <>
       <div className="row gap1" style={{ marginBottom: 8 }}>
@@ -1284,50 +1492,52 @@ function Comments({ t }) {
       </div>
       {tab === 'activity' ? (
         <>
-          {activities && activities.length === 0 && (
-            <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>No activity yet.</p>
+          {activities === null && (
+            <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>Loading the history…</p>
           )}
-          {(activities || []).map((a, i) => (
-            <div key={a.id || i} className="tkt-act" style={{ opacity: 0.85 }}>
-              <span className="tkt-act__a">{a.actor?.name ? <ActAvatar person={a.actor} size={20} /> : <ActAvatar person={{ name: 'System' }} size={20} />}</span>
-              <div className="tkt-act__b" style={{ fontSize: 'var(--t-sm)' }}>
-                <b className="strong">{a.actor?.name || 'System'}</b> {a.title}{a.detail ? <span className="faint"> — {a.detail}</span> : ''}
-                <span className="mono faint" style={{ fontSize: 'var(--t-xs)', marginLeft: 6 }}>{a.ts ? fmtDateTime(a.ts) : ''}</span>
+          {activities && activities.length === 0 && (
+            <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>
+              No activity yet — every change to this ticket is recorded here.
+            </p>
+          )}
+          {(activities || []).map((a, i) => {
+            // A short detail reads fine inline ("To Do → In Progress"). A text edit now carries the
+            // REAL content, which can be a paragraph — that gets its own quoted block instead of
+            // being crushed onto the end of the sentence.
+            const long = (a.detail || '').length > 60;
+            return (
+              <div key={a.id || i} className="tkt-act tkt-act--log">
+                <span className="tkt-act__a"><ActAvatar person={a.actor?.name ? a.actor : { name: 'System' }} size={20} /></span>
+                <div className="tkt-act__b" style={{ fontSize: 'var(--t-sm)' }}>
+                  <b className="strong">{a.actor?.name || 'System'}</b> {a.title}
+                  {a.detail && !long ? <span className="faint"> — {a.detail}</span> : null}
+                  <span className="mono faint tkt-cmt__ts">{a.ts ? fmtDateTime(a.ts) : ''}</span>
+                  {a.detail && long ? <div className="tkt-act__detail">{a.detail}</div> : null}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </>
       ) : (
         <>
           {list && list.length === 0 && (
             <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 7 }}>No comments yet — start the thread.</p>
           )}
-          {(list || []).filter((c) => !c.parent_id).map((c) => (
+          {roots.map((c) => (
             <div key={c.id}>
-              <div className="tkt-act">
-                <span className="tkt-act__a">{c.author?.name ? <ActAvatar person={c.author} size={22} /> : <ActAvatar person={{ name: 'Act' }} size={22} />}</span>
-                <div className="tkt-act__b">
-                  <b className="strong">{c.author?.name || 'Act'}</b> {c.body}
-                  <button className="btn btn--icon btn--ghost" style={{ padding: '2px 6px', fontSize: 'var(--t-xs)', marginLeft: 6 }}
-                    onClick={() => setReplyTo(replyTo === c.id ? '' : c.id)}>
-                    <Icon name="reply" size={11} />
-                  </button>
-                </div>
-              </div>
+              <CommentRow c={c} t={t} me={me} depth={0} replying={replyTo === c.id}
+                onReply={(id) => { setReplyTo(replyTo === id ? '' : id); setRv(''); }} onReload={load} />
               {childrenOf(c.id).map((r) => (
-                <div key={r.id} className="tkt-act" style={{ marginLeft: 36 }}>
-                  <span className="tkt-act__a">{r.author?.name ? <ActAvatar person={r.author} size={20} /> : <ActAvatar person={{ name: 'Act' }} size={20} />}</span>
-                  <div className="tkt-act__b" style={{ fontSize: 'var(--t-sm)' }}>
-                    <b className="strong">{r.author?.name || 'Act'}</b> {r.body}
-                  </div>
-                </div>
+                <CommentRow key={r.id} c={r} t={t} me={me} depth={1} onReply={() => {}} onReload={load} />
               ))}
               {replyTo === c.id && (
-                <div className="tkt-cbar" style={{ marginLeft: 36, marginTop: 4 }}>
+                <div className="tkt-cbar tkt-cbar--reply">
                   <input className="tkt-input grow" value={rv} onChange={(e) => setRv(e.target.value)}
-                    placeholder="Write a reply…" autoFocus
+                    placeholder={`Reply to ${c.author?.name || 'this comment'}…`} autoFocus
                     onKeyDown={(e) => { if (e.key === 'Enter') addReply(); if (e.key === 'Escape') { setReplyTo(''); setRv(''); } }} />
-                  <button className="btn btn--sm btn--accent" onClick={addReply}><Icon name="share" size={12} />Reply</button>
+                  <button className="btn btn--sm btn--accent" onClick={addReply} disabled={!rv.trim()}>
+                    <Icon name="reply" size={12} />Reply
+                  </button>
                   <button className="btn btn--sm btn--ghost" onClick={() => { setReplyTo(''); setRv(''); }}>Cancel</button>
                 </div>
               )}

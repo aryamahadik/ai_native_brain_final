@@ -8,7 +8,10 @@
 // Tools → BrandLogo · files → FileBadge · one accent (orange) = ready confidence /
 // current-phase / the anchored CTA. Scoped under `.atmos-ui`.
 
-import { useState, useEffect, useMemo, useRef } from "react";
+// React is imported by NAME (not just its hooks) because the metadata grid below renders keyed
+// <React.Fragment> pairs — the automatic JSX runtime does not put `React` in scope, so using it
+// without this import compiles clean and then throws ReferenceError at render time.
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   getHypotheses,
   getEvidence,
@@ -19,6 +22,10 @@ import {
   getInitiative,
 } from "@/lib/initiativesApi";
 import { toast, confirmDialog } from "@/lib/notify";
+import TagPill, { TagPills, tagHue } from "./TagPill";
+import NodeDetailBody from "@/components/data/NodeDetailBody";
+import { getGraphNode } from "@/lib/graphApi";
+import { cleanLabel } from "@/lib/kgNode";
 import {
   Button,
   Chip,
@@ -30,7 +37,7 @@ import {
   Skeleton,
 } from "@/components/atmos-ui";
 import UserAvatar from "@/components/UserAvatar";
-import { dataLinkProps, hasDataFilter, allSignalIds, kgSignalIds } from "./dataLink";
+import { dataLinkProps, hasDataFilter, allSignalIds, kgSignalIds, openDataFilter } from "./dataLink";
 
 const xs = { fontSize: "var(--t-xs)" };
 const BAND = { high: "var(--success)", medium: "var(--warn)", low: "var(--text-3)" };
@@ -81,6 +88,23 @@ function relT(ts) {
   if (h < 24) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
 }
+
+// Semantic tone for a hypothesis STATUS tag — a state means something fixed, so it gets a fixed
+// colour rather than the hashed one free-text tags use. Anything unlisted falls back to the hash.
+const STATUS_TONE = {
+  validated: "success",
+  supported: "success",
+  confirmed: "success",
+  rejected: "danger",
+  refuted: "danger",
+  invalidated: "danger",
+  disproven: "danger",
+  testing: "warn",
+  pending: "warn",
+  provisional: "warn",
+  proposed: "muted",
+  draft: "muted",
+};
 
 const ATT_TAG = {
   meeting: "MEETING",
@@ -180,6 +204,10 @@ function AttDetail({ att, pair, iid, onClose }) {
   const sourceUrl = att._sig?.source_url || att._sig?.url || "";
   const tags = att._sig?.tags || att._sig?.labels || [];
   const relatedRecords = att._sig?.related_records || pair?.records || 0;
+  // Resolve the underlying KG record ONCE here: the derived rows below need to know whether the
+  // authoritative record is available so they can stand down instead of duplicating it.
+  const kgId = att._sig?.node_id || att.node_id || att._sig?.id || att.id;
+  const kg = useKgNode(kgId);
 
   return (
     <div className="att-detail">
@@ -256,15 +284,21 @@ function AttDetail({ att, pair, iid, onClose }) {
           {tags.length > 0 && (
             <div className="att-state__row">
               <span className="att-state__k">Tags</span>
-              <span className="row gap1" style={{ flexWrap: "wrap" }}>
-                {tags.slice(0, 6).map((t, i) => (
-                  <span key={i} className="chip chip--mono" style={xs}>{typeof t === "string" ? t : t.name || t.label || t}</span>
-                ))}
-              </span>
+              <TagPills tags={tags} limit={6} />
             </div>
           )}
         </div>
       )}
+      {/* FULL METADATA — renders for EVERY evidence type, not just statement/file/page. Opening a
+          message or a transcript used to show the quote and nothing else: no source, no author, no
+          correlation receipt. This is the complete, grounded record for whatever was clicked. */}
+      <EvidenceMeta att={att} file={file} pair={pair} person={person}
+        integration={integration} stream={stream} sourceUrl={sourceUrl} tags={tags}
+        relatedRecords={relatedRecords} hasRecord={kg.state === "ready"} />
+      {/* the FULL underlying KG record, when this evidence IS a graph signal. A captured
+          chat/transcript/page signal has an `if_…` id and no KG node — KgNodeMeta renders
+          nothing for those, and EvidenceMeta above keeps its own rows in that case. */}
+      <KgNodeMeta id={kgId} detail={kg.detail} state={kg.state} />
       {loading && (
         <p className="faint" style={{ ...xs, marginTop: 10 }}>
           Loading full content…
@@ -301,7 +335,9 @@ function AttRow({ att, onOpen }) {
     <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(att)}>
       <span className="att-row__lead">{attLead(att)}</span>
       <span className="att-row__t">{att.label}</span>
-      <span className="att-row__tag">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+      <span className="att-row__tag" style={{ "--tp-h": tagHue(ATT_TAG[att.type] || "EVIDENCE") }}>
+        {ATT_TAG[att.type] || "EVIDENCE"}
+      </span>
       <span className="att-row__by">
         <span className="row gap1" style={{ alignItems: "center", display: "inline-flex" }}>
           {person?.name ? (
@@ -385,6 +421,196 @@ function FactorBar({ label, score, max, filter }) {
   );
 }
 
+/* ── KG NODE METADATA ─────────────────────────────────────────────────────────────
+   The SAME complete node detail the validation graph shows when you click a node —
+   rendered inline under a piece of evidence, for all 18 integrations.
+
+   Evidence rows are projections of KG signals: the row shows a claim, an integration
+   and a time, but the record BEHIND it (its full normalised text, every structured
+   field, the raw source payload, its verified facts and its graph neighbours) was
+   only reachable by leaving for the Data/Graph section and finding the node by hand.
+
+   This reuses `NodeDetailBody` — the exact component the Data drawer and the
+   validation-graph side sheet render — rather than re-deriving a second, drifting
+   version of "evidence metadata". One component, one contract (`/api/graph/node/{id}`),
+   so every integration is presented identically and a schema change lands everywhere.
+
+   `id` must be a REAL KG node id: captured chat/transcript/page signals live in
+   `initiative_files` with `if_…` ids and have no KG node, so kgSignalIds() filters
+   them out and this renders nothing rather than firing a request that 404s. */
+export function useKgNode(id) {
+  const [detail, setDetail] = useState(null);
+  const [state, setState] = useState("idle");   // idle | loading | ready | empty | error
+  useEffect(() => {
+    const nid = kgSignalIds([id])[0];
+    if (!nid) { setState("empty"); setDetail(null); return undefined; }
+    let alive = true;
+    setState("loading");
+    getGraphNode(nid)
+      .then((d) => {
+        if (!alive) return;
+        if (d && d.node) { setDetail(d); setState("ready"); } else { setDetail(null); setState("empty"); }
+      })
+      .catch(() => { if (alive) setState("error"); });
+    return () => { alive = false; };
+  }, [id]);
+  return { detail, state };
+}
+
+function KgNodeMeta({ id, detail: detailProp, state: stateProp }) {
+  // the host may already have fetched (so it can drop its own duplicate rows); otherwise fetch here
+  const own = useKgNode(detailProp === undefined ? id : null);
+  const detail = detailProp === undefined ? own.detail : detailProp;
+  const state = stateProp === undefined ? own.state : stateProp;
+
+  if (state === "empty" || state === "idle") return null;
+  return (
+    <div className="iv-kgmeta">
+      <div className="iv-kgmeta__h">
+        <span>Record details</span>
+        {state === "ready" && (
+          <button type="button" className="iv-kgmeta__open"
+            onClick={() => openDataFilter({ nodeIds: kgSignalIds([id]), title: "Evidence record" })}>
+            Open in Data <Icon name="arrowR" size={11} />
+          </button>
+        )}
+      </div>
+      {state === "error" ? (
+        <p className="faint" style={xs}>Could not load this record’s details.</p>
+      ) : (
+        <NodeDetailBody
+          detail={detail}
+          loading={state === "loading"}
+          // a neighbour opens in the Data section — this panel is inline evidence, not a graph
+          // explorer, so there is nowhere here to navigate "into".
+          onNavigate={(n) => n && n.id && openDataFilter({ nodeIds: kgSignalIds([n.id]), title: cleanLabel(n.label) || "Record" })}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ── EVIDENCE METADATA ────────────────────────────────────────────────────────────
+   The complete, grounded record for one piece of evidence.
+
+   Opening an evidence item used to show only a type-specific body — a chat message
+   rendered its bubble, a transcript its turn — and the metadata rows existed ONLY in
+   the statement/file/page branch. So for most evidence you could not see where it came
+   from, who produced it, when, or why the system thinks it is related.
+
+   Every row here is derived from data that already travels with the signal; nothing is
+   invented, and a field with no value is omitted rather than shown as "unknown". The
+   correlation block is the system's own receipt (score / rationale / model) — the same
+   verdict Validate scored at ingest, surfaced instead of hidden. */
+function EvidenceMeta({ att, file, pair, person, integration, stream, sourceUrl, tags, relatedRecords, hasRecord }) {
+  const sig = att._sig || {};
+  const corr = sig.correlation || att.correlation || {};
+  const marked = sig.marked_evidence || null;
+  const markedBy = sig.marked_by || (marked && marked.by) || null;
+  const bytes = file?.size_bytes || sig.size_bytes || 0;
+  const rows = [];
+  const push = (k, v) => { if (v !== null && v !== undefined && v !== "" && v !== 0) rows.push([k, v]); };
+
+  // When the underlying KG record is shown below, it is the AUTHORITATIVE source for type /
+  // integration / stream / timing — repeating a thinner, derived copy of those here is what made
+  // the panel look like two half-filled tables. Keep only what the KG record does NOT carry:
+  // the initiative's own verdict (correlation), who marked it, tags, and the link.
+  if (!hasRecord) {
+    push("Type", ATT_TAG[att.type] || (att.type || "evidence").toUpperCase());
+    push("Source", [pair?.src || att.source || sig.source || "", stream].filter(Boolean).join(" / "));
+    push("Integration", integration || null);
+    push("Observed", att.when || sig.time || file?.created_at || null);
+    push("Records", relatedRecords > 0 ? `${relatedRecords} related record${relatedRecords === 1 ? "" : "s"}` : null);
+    push("Size", bytes ? `${Math.max(1, Math.round(bytes / 1024))} KB` : null);
+    push("Length", file?.chars ? `${file.chars.toLocaleString()} characters` : null);
+  }
+  push("Reference", att.ref ? `[${att.ref}]` : null);
+
+  const hasAny = rows.length || person || markedBy || corr.score != null || tags.length || sourceUrl;
+  if (!hasAny) return null;
+
+  return (
+    <div className="iv-evmeta">
+      <div className="iv-evmeta__h">Evidence details</div>
+      <div className="iv-evmeta__grid">
+        {rows.map(([k, v]) => (
+          <React.Fragment key={k}>
+            <span className="iv-evmeta__k">{k}</span>
+            <span className="iv-evmeta__v">{v}</span>
+          </React.Fragment>
+        ))}
+        {person?.name && (
+          <>
+            <span className="iv-evmeta__k">From</span>
+            <span className="iv-evmeta__v">
+              <span className="iv-evmeta__person">
+                <UserAvatar user={{ id: person.id, name: person.name, email: person.email, avatar: person.avatar }} size={18} />
+                <span>{person.name}</span>
+                {person.email && <span className="faint">· {person.email}</span>}
+              </span>
+            </span>
+          </>
+        )}
+        {markedBy?.name && (
+          <>
+            <span className="iv-evmeta__k">Marked by</span>
+            <span className="iv-evmeta__v">
+              <span className="iv-evmeta__person">
+                <UserAvatar user={{ id: markedBy.id, name: markedBy.name, email: markedBy.email, avatar: markedBy.avatar }} size={18} />
+                <span>{markedBy.name}</span>
+              </span>
+            </span>
+          </>
+        )}
+        {corr.score != null && (
+          <>
+            <span className="iv-evmeta__k">Relation</span>
+            <span className="iv-evmeta__v">
+              <span className="mono">{corr.score}/10</span>
+              {corr.correlated != null && (
+                <TagPill tone={corr.correlated ? "success" : "muted"} style={{ marginLeft: 6 }}>
+                  {corr.correlated ? "CORRELATED" : "NO CORRELATION"}
+                </TagPill>
+              )}
+            </span>
+          </>
+        )}
+        {corr.why && (
+          <>
+            <span className="iv-evmeta__k">Why</span>
+            <span className="iv-evmeta__v">{corr.why}</span>
+          </>
+        )}
+        {corr.model && (
+          <>
+            <span className="iv-evmeta__k">Scored by</span>
+            <span className="iv-evmeta__v mono">
+              {corr.model}{corr.cosine != null ? ` · cosine ${Number(corr.cosine).toFixed(2)}` : ""}
+            </span>
+          </>
+        )}
+        {tags.length > 0 && (
+          <>
+            <span className="iv-evmeta__k">Tags</span>
+            <span className="iv-evmeta__v"><TagPills tags={tags} limit={10} /></span>
+          </>
+        )}
+        {sourceUrl && (
+          <>
+            <span className="iv-evmeta__k">Link</span>
+            <span className="iv-evmeta__v">
+              <a href={sourceUrl} target="_blank" rel="noopener noreferrer"
+                style={{ textDecoration: "underline" }} onClick={(e) => e.stopPropagation()}>
+                {sourceUrl.length > 60 ? `${sourceUrl.slice(0, 60)}…` : sourceUrl}
+              </a>
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── Investigation evidence (correlation-style cards) ─────────────────────────
 function InvEvidenceRow({ item, onOpen }) {
   const slug = item.integration_slug || item.integration;
@@ -402,7 +628,7 @@ function InvEvidenceRow({ item, onOpen }) {
         )}
       </span>
       <span className="att-row__t">{item.label || item.claim}</span>
-      <span className="att-row__tag">{tag}</span>
+      <span className="att-row__tag" style={{ "--tp-h": tagHue(tag) }}>{tag}</span>
       <span className="att-row__by">
         {item.integration
           ? `${item.integration}${item.stream ? ` · ${item.stream}` : ""}`
@@ -417,6 +643,10 @@ function InvEvidenceRow({ item, onOpen }) {
 }
 
 function InvEvidenceDetail({ item, onClose }) {
+  // hooks first — `item` is always set by the caller, but the early return must not sit above them
+  const kgId = (item && (item.node_id || item.id)) || null;
+  const kg = useKgNode(kgId);
+  const hasRecord = kg.state === "ready";
   if (!item) return null;
   const slug = item.integration_slug || item.integration;
   const person = item.by || item.author || null;
@@ -435,7 +665,10 @@ function InvEvidenceDetail({ item, onClose }) {
       </div>
       <p style={{ fontSize: "var(--t-sm)", lineHeight: 1.5 }}>{item.claim}</p>
       <div className="att-state" style={{ marginTop: 10 }}>
-        {(item.integration || item.stream) && (
+        {/* Source / Observed / Type are DERIVED from the thin evidence row. When the real KG record
+            loads below it owns those facts authoritatively, so these stand down rather than
+            printing a second, sparser copy of the same thing. */}
+        {!hasRecord && (item.integration || item.stream) && (
           <div className="att-state__row">
             <span className="att-state__k">Source</span>
             <span>
@@ -444,13 +677,13 @@ function InvEvidenceDetail({ item, onClose }) {
             </span>
           </div>
         )}
-        {item.time && (
+        {!hasRecord && item.time && (
           <div className="att-state__row">
             <span className="att-state__k">Observed</span>
             <span>{relT(item.time)}</span>
           </div>
         )}
-        {item.type_label && (
+        {!hasRecord && item.type_label && (
           <div className="att-state__row">
             <span className="att-state__k">Type</span>
             <span className="chip chip--mono" style={xs}>{item.type_label}</span>
@@ -482,7 +715,7 @@ function InvEvidenceDetail({ item, onClose }) {
             </a>
           </div>
         )}
-        {item.stream && (
+        {!hasRecord && item.stream && (
           <div className="att-state__row">
             <span className="att-state__k">Stream</span>
             <span className="mono faint" style={xs}>{item.stream}</span>
@@ -497,14 +730,12 @@ function InvEvidenceDetail({ item, onClose }) {
         {tags.length > 0 && (
           <div className="att-state__row">
             <span className="att-state__k">Tags</span>
-            <span className="row gap1" style={{ flexWrap: "wrap" }}>
-              {tags.slice(0, 8).map((t, i) => (
-                <span key={i} className="chip chip--mono" style={xs}>{typeof t === "string" ? t : t.name || t.label || t}</span>
-              ))}
-            </span>
+            <TagPills tags={tags} limit={8} />
           </div>
         )}
       </div>
+      {/* the FULL underlying record — same detail the validation graph shows for this node */}
+      <KgNodeMeta id={kgId} detail={kg.detail} state={kg.state} />
     </div>
   );
 }
@@ -1189,12 +1420,18 @@ function HypList({ hyps, onOpen }) {
                   <div className="hyprow__t">{h.statement}</div>
                   <div className="hyprow__m">
                     <span className="ent-code">{h.human_id || h.id}</span>
-                    {h.anchored && (
-                      <Chip accent mono>
-                        ANCHORED
-                      </Chip>
+                    {/* status tags carry a SEMANTIC colour (accent = anchored, warn = needs review)
+                        so the state of a row is readable without parsing the words. */}
+                    {h.anchored && <TagPill tone="accent">ANCHORED</TagPill>}
+                    {h.provisional && <TagPill tone="warn">PROVISIONAL · REVIEW REQUIRED</TagPill>}
+                    {h.status && !h.anchored && !h.provisional && (
+                      <TagPill tone={STATUS_TONE[String(h.status).toLowerCase()] || undefined}>
+                        {String(h.status).toUpperCase()}
+                      </TagPill>
                     )}
-                    {h.provisional && <Chip mono>PROVISIONAL · REVIEW REQUIRED</Chip>}
+                    {(h.tags || h.labels || []).length > 0 && (
+                      <TagPills tags={h.tags || h.labels} limit={4} />
+                    )}
                     {(supCount > 0 || ctrCount > 0 || liveCount > 0) && (
                       <>
                         <span>{supCount} supporting</span>

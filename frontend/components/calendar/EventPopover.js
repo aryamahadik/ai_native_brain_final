@@ -7,7 +7,7 @@
    meeting time. Never the left panel — this floats over the calendar like Google's card. */
 import { useEffect, useMemo } from 'react';
 import UserAvatar from '@/components/UserAvatar';
-import { Button, IconButton } from '@/components/atmos-ui';
+import { Button, IconButton, Icon } from '@/components/atmos-ui';
 import { openMeeting } from '@/lib/meetingsApi';
 import { confirmDialog } from '@/lib/notify';
 import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
@@ -82,11 +82,40 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
         </div>
 
         <div className="cal-evpop-body">
-          <div className="cal-evpop-title-row"><span className="cal-evpop-dot" style={{ background: occ.color || '#3b6390' }} /><h3>{occ.title || '(no title)'}</h3></div>
-          <div className="cal-evpop-when muted">{dateLabel}<br />{timeLabel}</div>
+          {/* HEADER — colour bar, title, then the when-line in an icon gutter. The date and time
+              used to be two <br/>-separated lines of muted text floating at a magic 20px indent;
+              they are the single most-read fact on this card, so they get the lead row. */}
+          <div className="cal-evpop__hd">
+            <span className="cal-evpop-dot" style={{ background: occ.color || '#3b6390' }} />
+            <div className="cal-evpop__hd-main">
+              <h3 className="cal-evpop__title">{occ.title || '(no title)'}</h3>
+              <div className="cal-evpop__when">
+                <span className="cal-evpop__when-date">{dateLabel}</span>
+                {timeLabel && <span className="cal-evpop__when-time">{timeLabel}</span>}
+              </div>
+              <div className="cal-evpop__meta">
+                {occ.is_meeting && (
+                  <span className={`cal-evpop__pill cal-evpop__pill--${ended ? 'ended' : occ.meeting_state === 'live' ? 'live' : 'meet'}`}>
+                    {ended ? 'Ended' : occ.meeting_state === 'live' ? 'Live now' : 'Video meeting'}
+                  </span>
+                )}
+                {!amOrg && amGuest && (
+                  <span className={`cal-evpop__pill cal-evpop__pill--${myStatus}`}>
+                    {myStatus === 'accepted' ? 'Going' : myStatus === 'declined' ? 'Not going'
+                      : myStatus === 'maybe' ? 'Maybe' : 'Not answered'}
+                  </span>
+                )}
+                {occ.recurrence && occ.recurrence !== 'none' && (
+                  <span className="cal-evpop__pill">Repeats</span>
+                )}
+              </div>
+            </div>
+          </div>
 
           {canJoin ? (
-            <Button size="sm" variant="accent" icon="video" onClick={() => { openMeeting(occ.id); onClose(); }}>{occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
+            <div className="cal-evpop__cta">
+              <Button size="sm" variant="accent" icon="video" onClick={() => { openMeeting(occ.id); onClose(); }}>{occ.meeting_state === 'live' ? 'Join now' : 'Join meeting'}</Button>
+            </div>
           ) : ended ? (
             <div className="cal-evpop-note muted">{occ.ended_reason === 'not_started'
               ? 'This meeting wasn’t held in time.'
@@ -133,11 +162,26 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
             </div>
           ) : null}
 
-          {occ.location ? <div className="cal-evpop-field"><span className="muted faint">Location</span><span>{occ.location}</span></div> : null}
+          {/* DETAIL ROWS — one icon gutter shared by location / guests / notes / reminder /
+              calendar, so every value starts on the same vertical line (the old mix of a 70px mono
+              label column for some fields and no label for others is what read as unstyled). */}
+          {occ.location ? (
+            <div className="cal-evpop__row">
+              <span className="cal-evpop__row-ic"><Icon name="globe" size={15} /></span>
+              <div className="cal-evpop__row-main">{occ.location}</div>
+            </div>
+          ) : null}
 
           {attendees.length ? (
-            <div className="cal-evpop-block">
-              <div className="muted faint">{attendees.length} guest{attendees.length > 1 ? 's' : ''}{(counts.accepted || counts.declined || counts.maybe) ? ` · ${counts.accepted || 0} yes${counts.declined ? ` · ${counts.declined} no` : ''}${counts.maybe ? ` · ${counts.maybe} maybe` : ''}` : ''}</div>
+            <div className="cal-evpop__row">
+              <span className="cal-evpop__row-ic"><Icon name="users" size={15} /></span>
+              <div className="cal-evpop__row-main">
+                <div className="cal-evpop__row-h">
+                  {attendees.length} guest{attendees.length > 1 ? 's' : ''}
+                  {(counts.accepted || counts.declined || counts.maybe)
+                    ? <span className="cal-evpop__row-sub">{`${counts.accepted || 0} yes${counts.declined ? ` · ${counts.declined} no` : ''}${counts.maybe ? ` · ${counts.maybe} maybe` : ''}`}</span>
+                    : null}
+                </div>
               {attendees.map((a) => {
                 const ico = BADGE_ICON[statusOf(a)];
                 return (
@@ -153,14 +197,28 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
                   </div>
                 );
               })}
+              </div>
             </div>
           ) : null}
 
-          {occ.description ? <div className="cal-evpop-field"><span className="muted faint">Notes</span><span className="cal-evpop-desc">{occ.description}</span></div> : null}
-          {Array.isArray(occ.notifications) && occ.notifications.length ? (
-            <div className="cal-evpop-field"><span className="muted faint">Reminder</span><span>{occ.notifications.map((n) => `${n.minutes} min before`).join(' · ')}</span></div>
+          {occ.description ? (
+            <div className="cal-evpop__row">
+              <span className="cal-evpop__row-ic"><Icon name="file" size={15} /></span>
+              <div className="cal-evpop__row-main cal-evpop-desc">{occ.description}</div>
+            </div>
           ) : null}
-          {(occ.organizer || {}).name ? <div className="cal-evpop-field"><span className="muted faint">Calendar</span><span>{occ.organizer.name}</span></div> : null}
+          {Array.isArray(occ.notifications) && occ.notifications.length ? (
+            <div className="cal-evpop__row">
+              <span className="cal-evpop__row-ic"><Icon name="bell" size={15} /></span>
+              <div className="cal-evpop__row-main">{occ.notifications.map((n) => `${n.minutes} min before`).join(' · ')}</div>
+            </div>
+          ) : null}
+          {(occ.organizer || {}).name ? (
+            <div className="cal-evpop__row">
+              <span className="cal-evpop__row-ic"><Icon name="calendar" size={15} /></span>
+              <div className="cal-evpop__row-main">{occ.organizer.name}</div>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

@@ -72,44 +72,111 @@ const FIELD_NOISE = new Set([
   'transitions', 'versionedrepresentations', '_links', 'links', 'avatarurls', 'iconurl', 'icon_url',
   'avatar_url', 'avatar', 'statuscategory', 'watches', 'votes', 'worklog', 'timetracking',
   'aggregateprogress', 'progress', 'workratio', 'lastviewed', 'timeestimate', 'timespent',
+  // API plumbing that carries no product meaning (Jira/Confluence/GitHub REST all ship these).
+  // DELIBERATELY CONSERVATIVE: the point of this panel is to show the real record, so a key is
+  // only listed here when it is demonstrably transport/rendering detail. An earlier draft also
+  // dropped `active`, `timezone`, `url` and `accountType` — all of which are genuine product data
+  // (a Linear user record LOST a field to it), so they are not excluded.
+  'entityid', 'avatarid', 'hierarchylevel', 'iconurls',
+  'self_url', 'api_url', 'gravatar_id', '48x48', '32x32', '24x24', '16x16',
 ]);
+
+// The fields a human looks for FIRST, in reading order. Anything not listed keeps its natural
+// order after these — so Jira leads with key/summary/status/priority/reporter instead of burying
+// them under `issuetype.description`.
+const FIELD_PRIORITY = [
+  'key', 'id', 'number', 'external id', 'summary', 'title', 'name', 'subject', 'description',
+  'status', 'state', 'resolution', 'priority', 'severity', 'level', 'type', 'issuetype',
+  'reporter', 'author', 'creator', 'assignee', 'owner', 'user', 'customer', 'from', 'to',
+  'project', 'repository', 'repo', 'branch', 'channel', 'space', 'team', 'labels', 'tags',
+  'components', 'version', 'amount', 'currency', 'created', 'created at', 'updated', 'updated at',
+];
+
+function fieldRank(label) {
+  const l = String(label).toLowerCase();
+  // exact match first, then "ends with" so `Fields · Reporter · Display Name` ranks as `reporter`
+  let best = FIELD_PRIORITY.indexOf(l);
+  if (best >= 0) return best;
+  for (let i = 0; i < FIELD_PRIORITY.length; i += 1) {
+    const k = FIELD_PRIORITY[i];
+    if (l === k || l.endsWith(` ${k}`) || l.startsWith(`${k} `)) return i;
+  }
+  return FIELD_PRIORITY.length + 1;
+}
 
 // Build clean [Label, value] rows from signal_clean.structured_fields, unwrapping ONE level of
 // nesting (Jira's `.fields`, Stripe's `.metadata`, …) so nested integrations show their real
 // fields instead of a `.fields` blob that toScalar drops (why the Jira drawer showed only
 // expand/self/id/key). Plumbing keys are skipped; every leaf that resolves to a scalar is kept.
 export function buildFieldRows(src, cap = 60) {
-  const sf = src?.structured_fields;
-  if (!sf || typeof sf !== 'object' || Array.isArray(sf)) return [];
+  return flattenRecord(src?.structured_fields, cap);
+}
+
+/* FULL recursive flatten of an integration record → [[Label, value, path]].
+ *
+ * The previous version dove exactly ONE level ("Jira .fields, Stripe .metadata"). That is enough
+ * for Stripe, whose fields are shallow, but Jira's real properties live two and three levels down
+ * — `fields.reporter.displayName`, `fields.priority.name`, `fields.status.statusCategory.name` —
+ * so a Jira record showed a handful of rows and hid the ~99 leaves that actually describe it.
+ * This walks the whole record, keeps the dotted PATH (shown on hover, and used to de-duplicate),
+ * and renders a readable label from it.
+ *
+ * `toScalar` is still tried at every object BEFORE descending, so a `{name, self, iconUrl}` shape
+ * collapses to just its name instead of exploding into three plumbing rows.
+ */
+export function flattenRecord(obj, cap = 200, maxDepth = 6) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
   const rows = [];
   const seen = new Set();
-  const push = (k, v) => {
+  const label = (path) => path.split('.').map((p) => titleCase(p)).join(' · ');
+
+  const push = (path, v) => {
     if (rows.length >= cap) return;
     const s = toScalar(v);
     if (s == null || s === '') return;
-    const label = titleCase(String(k));
-    const key = label.toLowerCase();
-    if (!label || seen.has(key)) return;
+    const l = label(path);
+    const key = l.toLowerCase();
+    if (!l || seen.has(key)) return;
     seen.add(key);
-    rows.push([label, s]);
+    rows.push([l, s, path]);
   };
-  const walk = (obj, depth) => {
-    for (const [k, v] of Object.entries(obj)) {
+
+  const walk = (o, path, depth) => {
+    if (rows.length >= cap || depth > maxDepth) return;
+    for (const [k, v] of Object.entries(o)) {
       if (rows.length >= cap) return;
       if (FIELD_NOISE.has(String(k).toLowerCase())) continue;
       if (v == null || v === '') continue;
-      if (Array.isArray(v)) { push(k, v); continue; }
+      const p = path ? `${path}.${k}` : k;
+      if (Array.isArray(v)) { push(p, v); continue; }
       if (typeof v === 'object') {
+        // an object that reduces to a single meaningful scalar stays ONE row
         const s = toScalar(v);
-        if (s != null && s !== '') push(k, s);
-        else if (depth < 1) walk(v, depth + 1);   // dive ONE level (Jira .fields, Stripe .metadata)
+        if (s != null && s !== '') push(p, s);
+        else walk(v, p, depth + 1);
         continue;
       }
-      push(k, v);
+      push(p, v);
     }
   };
-  walk(sf, 0);
-  return rows;
+  walk(obj, '', 0);
+
+  // reading order: the fields a person looks for first, then everything else as found
+  return rows
+    .map((r, i) => ({ r, i, rank: fieldRank(r[0]) }))
+    .sort((a, b) => (a.rank - b.rank) || (a.i - b.i))
+    .map((x) => x.r);
+}
+
+/* The COMPLETE record for a signal: its curated structured_fields PLUS every raw-payload leaf the
+ * curated set doesn't already cover. NodeDetailBody used to show the payload only when there were
+ * no structured_fields at all, which is exactly backwards for the integrations that need it most:
+ * Jira HAS structured_fields (5 shallow keys), so its 99-leaf payload was suppressed entirely. */
+export function buildCompleteRows(src, cap = 200) {
+  const fields = flattenRecord(src?.structured_fields, cap);
+  const have = new Set(fields.map(([l]) => l.toLowerCase()));
+  const extra = flattenRecord(src?.payload, cap).filter(([l]) => !have.has(l.toLowerCase()));
+  return { fields, extra };
 }
 
 // Fallback source rows when there are no structured_fields — a curated allowlist over raw payload.

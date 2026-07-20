@@ -142,6 +142,25 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
   const debRef = useRef(null);
+  const reqRef = useRef(0);         // load sequence — only the NEWEST request may commit rows
+
+  // ── LOCATION CHANGE — drop the old location's rows BEFORE they can paint ──
+  // Opening a folder only flipped `view`; `rows` still held the PREVIOUS location's files, so the
+  // render gate below (`loading && !rows.length`) saw a non-empty list, skipped the skeleton, and
+  // painted those stale files until the fetch landed ~1s later — an EMPTY folder visibly showed
+  // files that then vanished. Adjusting state during render (React's documented "value from a
+  // previous render" pattern) re-renders before the browser paints, so the wrong rows never show.
+  // `loading` MUST flip here too: a cleared list with loading=false falls straight through to the
+  // EMPTY state, which would just trade one wrong screen ("no files") for another for that second.
+  const [loadedView, setLoadedView] = useState(view);
+  if (loadedView !== view) {
+    setLoadedView(view);
+    setRows([]);
+    setTotal(0);
+    setHasMore(false);
+    setPage(1);
+    setLoading(true);
+  }
 
   // Folders are workspace-SHARED structure, so the server requires `storage.view_all` to
   // create/rename/delete one (storage/api_routes.py::_forbidden_folder). That permission is
@@ -208,6 +227,10 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   }, []);
 
   const loadRows = useCallback(async (p = 1, append = false) => {
+    // Same defect class as the stale-rows flash above, but PERSISTENT: navigate A → B fast enough
+    // and A's slower response lands last, dropping A's files into B for good. Only the newest
+    // request commits; a superseded one leaves `loading` alone since the winner still owns it.
+    const req = ++reqRef.current;
     setLoading(true);
     const opts = { page: p, pageSize: 60, sort, q };
     if (view === 'home') opts.folderId = '__root__';      // Home: loose files only — never files inside a folder
@@ -216,6 +239,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     // 'all' / 'recent' → no folder filter (every file, on purpose)
     if (view === 'recent') opts.sort = 'recent';
     const res = await listStorage(opts);
+    if (req !== reqRef.current) return;
     setTotal(res.total || 0);
     setHasMore(!!res.has_more);
     setPage(res.page || p);

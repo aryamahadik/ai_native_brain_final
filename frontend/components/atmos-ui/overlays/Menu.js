@@ -127,8 +127,12 @@ export function Menu({ anchor, anchorRect, items = [], search = false, placehold
 
   const tree = (
     <>
-      <div style={{ position: 'fixed', inset: 0, zIndex: 'calc(var(--z-modal) + 1)' }} onClick={close} />
-      <div ref={ref} className={cls} style={{ zoom: resolvedZoom, zIndex: 'calc(var(--z-modal) + 2)', maxHeight: `calc((100vh - 16px) / ${resolvedZoom})` }}>
+      {/* --z-pop keeps the menu above EVERY app layer, including the floating meeting window
+          (--z-float). It was `--z-modal + 2` (502), which the meeting overlay's 1200 buried: the
+          green room's device dropdowns opened behind the window and were unreachable. Fallbacks
+          preserve the original values if the tokens are ever absent. */}
+      <div style={{ position: 'fixed', inset: 0, zIndex: 'calc(var(--z-pop, calc(var(--z-modal) + 1)) - 1)' }} onClick={close} />
+      <div ref={ref} className={cls} style={{ zoom: resolvedZoom, zIndex: 'var(--z-pop, calc(var(--z-modal) + 2))', maxHeight: `calc((100vh - 16px) / ${resolvedZoom})` }}>
         {search ? (
           <>
             <div className="menu__search">

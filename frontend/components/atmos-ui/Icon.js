@@ -38,6 +38,15 @@ export const ATMOS_ICONS = {
   chevLeft: '<path d="m15 6-6 6 6 6"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
   minus: '<path d="M5 12h14"/>',
+  // reply — arrow back-left, then the thread turning down under it (the ticket comment "Reply")
+  reply: '<path d="M9 17l-5-5 5-5"/><path d="M4 12h10a6 6 0 0 1 6 6v1"/>',
+  // subtask — a parent block, an L-connector, and the indented child block
+  subtask: '<rect x="3" y="3.5" width="7" height="7" rx="1.6"/><path d="M6.5 10.5v4.5a2.5 2.5 0 0 0 2.5 2.5H13"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
+  // paperclip — attachments. It was referenced in the calendar scheduler (field icon + "Attach
+  // file" button) but never existed in this set, so both silently rendered the `dots` fallback.
+  paperclip: '<path d="M20 11.5 12.3 19.2a4.6 4.6 0 0 1-6.5-6.5l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.1-2.1l7.2-7.2"/>',
+  // smile — the "add a reaction" affordance
+  smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.4 14a4.4 4.4 0 0 0 7.2 0"/><circle cx="9.4" cy="10" r=".85" fill="currentColor" stroke="none"/><circle cx="14.6" cy="10" r=".85" fill="currentColor" stroke="none"/>',
   dot: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>',
   fit: '<path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
   // enter / exit fullscreen — a matched pair (corners point OUT to expand, IN to shrink). `fit` is not the

@@ -7,6 +7,8 @@ import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
 import { dataLinkProps, hasDataFilter, kgSignalIds } from './dataLink';
+import TagPill, { TagPills } from './TagPill';
+import UserAvatar from '@/components/UserAvatar';
 
 // ── data colours (kept as tokens — the worth scale + relation carry meaning) ──
 const WORTH = {
@@ -66,6 +68,57 @@ function deriveVerdict(sol) {
 
 const xs = { fontSize: 'var(--t-xs)' };
 
+/* ── SIGNAL ATTRIBUTION ───────────────────────────────────────────────────────────
+   Where a signal came FROM and WHO it came from, with their avatar. A post-creation
+   proposal is a person's suggestion, so "who said this" is part of the evidence, not
+   decoration — a PM reviewing a proposal needs to know whose it is before acting.
+   `by` is the person who tagged/sent it; `marked_by` is a PM who hand-marked it as
+   evidence. Renders nothing when the backend has neither (uploads, system signals). */
+function SignalAttribution({ a, src }) {
+  const person = a.by || a.marked_by || null;
+  const when = a.at || a.time || '';
+  const origin = a.integration || (src && src.label) || a.source || '';
+  if (!person && !origin && !when) return null;
+  return (
+    <div className="iv-attrib" title={person ? `From ${person.name || person.email || 'a teammate'}` : undefined}>
+      {person && (
+        <UserAvatar
+          user={{ id: person.id, name: person.name, email: person.email, avatar: person.avatar }}
+          size={17}
+        />
+      )}
+      {person && <span className="iv-attrib__who">{person.name || person.email || 'Unknown'}</span>}
+      {origin && (
+        <>
+          {person && <span className="iv-attrib__sep">·</span>}
+          <span className="iv-attrib__src">
+            {a.marked_by && !a.by ? 'marked as evidence from ' : 'via '}{origin}
+            {a.stream ? ` / ${a.stream}` : ''}
+          </span>
+        </>
+      )}
+      {when && (
+        <>
+          <span className="iv-attrib__sep">·</span>
+          <span className="iv-attrib__when mono">{relTime(when)}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* compact relative time — "3d ago"; falls back to the raw value if it isn't a date */
+function relTime(v) {
+  const t = new Date(v).getTime();
+  if (!t || Number.isNaN(t)) return String(v || '');
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 2592000) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(t).toLocaleDateString();
+}
+
 function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, canAccept, canEdit = true }) {
   const [open, setOpen] = useState(false);
   const w = WORTH[a.worth] || WORTH.grey;
@@ -114,6 +167,9 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
               <span>{memberCount} attached</span>
             )}
           </div>
+          {/* PROVENANCE — where this came from and WHO it came from. A post-creation proposal is
+              somebody's suggestion, so the person (with their avatar) is part of the evidence. */}
+          <SignalAttribution a={a} src={src} />
           {a.review_origin === 'post_initiative_solution' && a.alignment_status !== 'matched' && a.match_reason && (
             <div className="faint" style={{ ...xs, marginTop: 4, lineHeight: 1.35 }}>
               Not linked to a hypothesis automatically: {a.match_reason}
@@ -238,9 +294,9 @@ function AlignChip({ sol, hyps }) {
   const h = hyps.find((x) => x.id === sol.best_fit_hyp_id);
   if (!h) return null;
   return (
-    <Chip mono accent={!!h.anchored}>
-      {h.anchored ? 'ANCHORED · ' : 'ALIGNS · '}{h.human_id || h.id}
-    </Chip>
+    <TagPill tone={h.anchored ? 'accent' : 'success'}>
+      {`${h.anchored ? 'ANCHORED · ' : 'ALIGNS · '}${h.human_id || h.id}`}
+    </TagPill>
   );
 }
 
@@ -288,8 +344,13 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
               in the solution detail + the Alignment panel — it made this row an unreadable wall of badges. */}
           <div className="hyprow__m tag-group">
             <span className="ent-code">{sol.human_id || sol.id}</span>
-            {sol.is_current && <Chip mono accent>CURRENT</Chip>}
+            {/* row tags carry colour + a border so a solution's state and provenance are readable
+                at a glance instead of being five identical grey chips. */}
+            {sol.is_current && <TagPill tone="accent">CURRENT</TagPill>}
+            {sol.origin === 'signal' && <TagPill>FROM SIGNAL</TagPill>}
+            {sol.review_origin === 'post_initiative_solution' && <TagPill tone="warn">POST-INITIATIVE</TagPill>}
             <AlignChip sol={sol} hyps={hyps} />
+            {(sol.tags || sol.labels || []).length > 0 && <TagPills tags={sol.tags || sol.labels} limit={4} />}
             <span style={{ color: 'var(--text-2)' }}>Effort {effort}</span>
             {openReviews.length > 0 && (
               <span style={{ color: 'var(--accent)' }}>{openReviews.length} to review</span>

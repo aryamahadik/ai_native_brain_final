@@ -6349,6 +6349,15 @@ def _post_creation_solution_reviews(cards, it):
                     "members": [],
                     "how": sig.get("why") or sig.get("hypothesis_impact") or "",
                     "at": sig.get("time") or "",
+                    # ATTRIBUTION — a post-creation proposal is somebody's suggestion, so carry WHO it
+                    # came from (name/email/avatar) and the exact origin through to the review row.
+                    # The signal row has always had this; the review shape simply dropped it, leaving
+                    # the UI with no way to say where a proposal came from.
+                    "by": sig.get("by") if isinstance(sig.get("by"), dict) else None,
+                    "marked_by": sig.get("marked_by") if isinstance(sig.get("marked_by"), dict) else None,
+                    "origin_label": sig.get("label") or "",
+                    "integration": sig.get("integration") or "",
+                    "stream": sig.get("stream") or "",
                     "is_pending": True,
                     "review_origin": "post_initiative_solution",
                     "review_status": str(review_state.get("status") or "pending"),
@@ -8408,10 +8417,12 @@ def _backfill_post_statement_evidence(it, iid, db=None, cap=16):
     return repaired
 
 
-def _process_initiative_file(iid, filename, data, pre_extracted=None):
+def _process_initiative_file(iid, filename, data, pre_extracted=None, by=None):
     """Sync pipeline (runs in a threadpool): extract → Notion blocks → LLM freshness → apply update →
     store the page. Returns {ok, file, applied, initiative} or {ok:False, error}. Never raises.
-    pre_extracted = a chat_files.extract_text result to REUSE (so a chat attachment isn't OCR'd twice)."""
+    pre_extracted = a chat_files.extract_text result to REUSE (so a chat attachment isn't OCR'd twice).
+    `by` = the person who uploaded it, resolved in the REQUEST context by the caller (this runs on a
+    worker thread, so it must be passed in rather than read from the auth contextvar here)."""
     import chat_files
     try:
         it = initiatives.get_initiative(iid, detail=True)
@@ -8473,6 +8484,10 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None):
             "chars": res.get("chars") or len(text), "blocks": blocks,
             "excerpt": initiatives.files.blocks_excerpt(blocks), "freshness": freshness, "applied": applied,
             "correlation": verdict, "solution_meta": sol_meta,   # already scored + classified at create
+            # WHO uploaded it. Every other create_file caller (chat / page tagging) records this; the
+            # upload path was the one that didn't, so an uploaded file showed up in Validate's
+            # post-initiative evidence with no author and no avatar.
+            "by": by or None,
         })
     except Exception as e:                                    # noqa: BLE001
         return {"ok": False, "error": f"could not store the file: {e}"}
@@ -8504,7 +8519,12 @@ async def initiative_upload_file_ep(iid: str, file: UploadFile = File(...)):
         return _too_big
     if not data:
         return {"ok": False, "error": "empty file"}
-    return await run_in_threadpool(_process_initiative_file, iid, file.filename, data)
+    # resolve the uploader HERE, in the request context — the processor runs on a worker thread
+    _u = _me() or {}
+    _by = ({"id": _u.get("id"), "name": _u.get("name") or _u.get("email") or "",
+            "email": _u.get("email") or "", "avatar": _u.get("avatar") or ""}
+           if _u.get("id") else None)
+    return await run_in_threadpool(_process_initiative_file, iid, file.filename, data, None, _by)
 
 
 def _file_visible(f):
@@ -10554,7 +10574,12 @@ async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(defau
             print("extract find_by_thread failed:", e)
         if it and it.get("id"):
             try:
-                upd = await run_in_threadpool(_process_initiative_file, it["id"], file.filename, data, res)
+                # attribute the chat-attached file to whoever attached it, same as a direct upload
+                _cu = _me() or {}
+                _cby = ({"id": _cu.get("id"), "name": _cu.get("name") or _cu.get("email") or "",
+                         "email": _cu.get("email") or "", "avatar": _cu.get("avatar") or ""}
+                        if _cu.get("id") else None)
+                upd = await run_in_threadpool(_process_initiative_file, it["id"], file.filename, data, res, _cby)
                 if upd.get("ok"):
                     res["initiative_update"] = {
                         "initiative_id": it["id"], "initiative_name": it.get("name") or "",

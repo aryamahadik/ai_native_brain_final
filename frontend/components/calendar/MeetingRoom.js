@@ -312,9 +312,18 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     return () => { alive = false; roomRef.current = null; try { room.disconnect(); } catch { /* ignore */ } };
   }, [join, rebuild, pushReaction, pushCaption]);
 
-  // ── transcript capture: when recording is on + connected, transcribe MY OWN speech ──
+  // ── speech capture: transcribe MY OWN speech for live captions and/or the transcript ──
+  //
+  // This used to require `recording`, so the Captions button did nothing on its own: it only toggled
+  // the VISIBILITY of a caption list that nothing was ever filling. Unless somebody had also started
+  // transcript recording, turning captions on showed an empty screen — "the captions are not working".
+  //
+  // Captions and recording are now independent: speech recognition runs when EITHER is on. Enabling
+  // captions does NOT start a transcript — the persisted transcript is written by the server-side
+  // agent (meetings/transcribe_agent.py → /api/meetings/agent-caption); what this publishes on the
+  // data channel is peer-to-peer display text only, so captions never silently record the meeting.
   useEffect(() => {
-    if (status !== 'connected' || !recording) return undefined;
+    if (status !== 'connected' || (!recording && !showCaptions)) return undefined;
     if (!speechSupported()) return undefined;
     const t = createTranscriber({
       onFinal: (text) => {
@@ -330,7 +339,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     transcriberRef.current = t;
     t.start();
     return () => { try { t.stop(); } catch { /* ignore */ } transcriberRef.current = null; };
-  }, [status, recording, eid, myName, publish, pushCaption]);
+  }, [status, recording, showCaptions, eid, myName, publish, pushCaption]);
 
   // ── controls ─────────────────────────────────────────────────────────────────
   const toggleMic = async () => { const r = roomRef.current; if (!r) return; const v = !micOn; setMicOn(v); try { await r.localParticipant.setMicrophoneEnabled(v); } catch { setMicOn(!v); } };
@@ -553,15 +562,27 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
               ))}
             </div>
 
-            {/* live captions */}
-            {(showCaptions && (captions.length > 0 || interimCaption)) && status === 'connected' && (
+            {/* LIVE CAPTIONS — subtitle-style, pinned to the bottom of the call stage (so they sit
+                directly above the control bar, never over it) and centred like film subtitles.
+                Only the last few lines are kept on screen: subtitles are for reading the moment,
+                and a growing stack would creep up over people's faces. */}
+            {showCaptions && status === 'connected' && (
               <div className="mtg-captions" aria-live="polite">
-                {captions.map((c) => (
+                {captions.slice(-3).map((c) => (
                   <div key={c.key} className="mtg-caption-line"><b>{c.name}:</b> {c.text}</div>
                 ))}
                 {interimCaption ? (
                   <div className="mtg-caption-line mtg-caption-line--interim"><b>{myName}:</b> {interimCaption}</div>
                 ) : null}
+                {/* An empty caption box is indistinguishable from a broken one, so say which it is:
+                    listening, or genuinely unsupported by this browser. */}
+                {!captions.length && !interimCaption && (
+                  <div className="mtg-caption-line mtg-caption-line--idle">
+                    {speechSupported()
+                      ? 'Captions on — listening…'
+                      : 'Captions aren’t supported in this browser'}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -573,7 +594,10 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
 
         <footer className="mtg-ctlbar">
           <div className="mtg-ctlactions mtg-ctlactions--left">
-            {canRecord && <MeetingControl label="Transcript" title={recording ? 'Stop recording the transcript' : 'Record the meeting transcript'} recording={recording} onClick={toggleRecording} disabled={status !== 'connected'}><Icon name="sparkles" size={17} /></MeetingControl>}
+            {/* the AI mark — this control is the AI transcript. NOTE: it asked for `sparkles`, which
+                is NOT in the icon set (it has `spark` and `ai`), so it silently rendered the `dots`
+                fallback — an unrelated "…" glyph on the meeting's most prominent AI action. */}
+            {canRecord && <MeetingControl label="Transcript" title={recording ? 'Stop recording the transcript' : 'Record the meeting transcript'} recording={recording} onClick={toggleRecording} disabled={status !== 'connected'}><Icon name="ai" size={17} /></MeetingControl>}
           </div>
 
           <div className="mtg-ctlgroup" aria-label="Meeting controls">

@@ -126,6 +126,12 @@ export async function addComment(tid, body, parentId) {
   return call(`/api/act/tasks/${encodeURIComponent(tid)}/comments`, { method: 'POST', body: p });
 }
 
+// Toggle the signed-in user's emoji reaction on one comment (same emoji twice = un-react).
+export async function reactToComment(tid, cid, emoji) {
+  return call(`/api/act/tasks/${encodeURIComponent(tid)}/comments/${encodeURIComponent(cid)}/react`,
+    { method: 'POST', body: { emoji } });
+}
+
 // Skill-rank workspace members for a task (role-fit + earliest-start). members = the team list.
 export async function rankPeople(iid, task, members) {
   return call(`/api/act/${encodeURIComponent(iid)}/rank-people`, { method: 'POST', body: { task, members } });
@@ -227,7 +233,7 @@ export async function mirrorEvent(tid) {
 
 export default {
   getCockpit, startAct, setActMeta, launchAct, draftTasks, codebaseReadiness, listTasks, createTasks, updateTask, deleteTask,
-  setBlockedBy, transitionTask, verifyTask, sentryCheck, fileBug, listComments, addComment, rankPeople, earliestStart,
+  setBlockedBy, transitionTask, verifyTask, sentryCheck, fileBug, listComments, addComment, reactToComment, rankPeople, earliestStart,
   listRepos, createBranch, refreshGithub, linkBranch, mergeBranch,
   schedule, getGantt, getTriage, getMyTasks, hook, getProposals, approveProposal, dismissProposal, addSolutionTask,
   moveToAct, getTask, getPersonAvailability, getOverallocation, mirrorEvent,

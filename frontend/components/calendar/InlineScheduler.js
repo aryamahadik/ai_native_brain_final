@@ -423,7 +423,9 @@ export default function InlineScheduler({
                   <button type="button" className="cal-mw-x" onClick={() => setNotifs(notifs.filter((_, j) => j !== i))} aria-label="Remove"><Icon name="x" size={12} /></button>
                 </div>
               ))}
-              <Button variant="ghost" size="sm" icon="plus" onClick={addNotif}>Add notification</Button>
+              {/* bordered (default variant), not ghost — these are the two ACTIONS in the editor's
+                  lower half, and borderless labels floating in whitespace didn't read as buttons */}
+              <Button size="sm" icon="plus" onClick={addNotif}>Add notification</Button>
             </div>
           </div>
 
@@ -446,7 +448,7 @@ export default function InlineScheduler({
                   ))}
                 </div>
               )}
-              <Button variant="ghost" size="sm" icon="paperclip" onClick={() => { if (attachRef.current) attachRef.current.click(); }}>Attach file</Button>
+              <Button size="sm" icon="paperclip" onClick={() => { if (attachRef.current) attachRef.current.click(); }}>Attach file</Button>
               <input ref={attachRef} type="file" multiple style={{ display: 'none' }} onChange={(e) => {
                 const files = Array.from(e.target.files || []).map((f) => f.name);
                 setAttachments((a) => [...a, ...files]);

@@ -2128,12 +2128,21 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     onTabChange("Validate");
   }, [onTabChange]);
 
-  // Clear the dynamic navigation target after the ValidateTab has had a chance to consume it
+  // Clear the dynamic navigation target when the user LEAVES Validate — NOT on a timer.
+  //
+  // This used to be `setTimeout(..., 150)`, which raced the Validate tab's own data fetch and made
+  // the Decide → hypothesis deep-link fail every time: switching tabs MOUNTS HypothesesView fresh
+  // with `hypsData` still null, so its open-effect finds no matching hypothesis and opens nothing;
+  // 150ms later the id is wiped; when the fetch finally resolves (always much later than 150ms) the
+  // effect re-runs with initialHypId === null and returns early. Net result: clicking a hypothesis
+  // in Decide's alignment panel always landed on the plain hypothesis LIST.
+  //
+  // Holding the id until the tab changes is safe: HypothesesView's own `openedHypRef` guard stops a
+  // hypothesis the user has since closed from re-opening, and leaving Validate unmounts that view,
+  // so re-clicking the SAME hypothesis from Decide sets the prop fresh and opens it again.
   useEffect(() => {
-    if (!dynamicInitHypId) return;
-    const id = setTimeout(() => setDynamicInitHypId(null), 150);
-    return () => clearTimeout(id);
-  }, [dynamicInitHypId]);
+    if (tab !== "Validate" && dynamicInitHypId) setDynamicInitHypId(null);
+  }, [tab, dynamicInitHypId]);
 
   // Report the current sub-path (tab + optional open entity) UP so the shell keeps
   // /initiative/:id/:tab[/:entityId] in the URL. Tabs are lowercased for the URL.
@@ -3333,7 +3342,10 @@ function OverviewTab({ data, members, onGoToTab }) {
 
   // current solution
   const solutions = data.solutions || [];
-  const currentSol = solutions.find((s) => s.id === data.current_solution_id) || solutions.find((s) => s.current);
+  // the selected-solution flag on the row is `is_current` — `current` was never a field, so this
+  // fallback silently found nothing whenever `current_solution_id` wasn't set.
+  const currentSol = solutions.find((s) => s.id === data.current_solution_id)
+    || solutions.find((s) => s.is_current || s.current);
 
   // hypotheses
   const hypotheses = data.hypotheses || [];
@@ -3449,17 +3461,31 @@ function OverviewTab({ data, members, onGoToTab }) {
               <span className="iv-ov-block-sub">Working solution</span>
             </div>
             {currentSol ? (
+              /* A solution's text is `statement` — `title`/`t` DO NOT EXIST on these rows, so the
+                 selected solution always rendered as the placeholder "Untitled solution". The real
+                 shape is {id, human_id, statement, detail, support, origin, is_current,
+                 from_hyp_id, attachments} (see initiatives.solutions), which is what is read below;
+                 `detail` is the one-line rationale and `support` the evidence count. */
               <div className="iv-ov-solution">
                 <div className="iv-ov-sol-head">
-                  <span className="iv-ov-sol-t">{currentSol.title || currentSol.t || "Untitled solution"}</span>
+                  <span className="iv-ov-sol-t">
+                    {currentSol.statement || currentSol.title || currentSol.t || "Untitled solution"}
+                  </span>
                   <Chip mono accent>CURRENT</Chip>
                 </div>
+                {currentSol.detail && <p className="iv-ov-sol-detail">{currentSol.detail}</p>}
                 <div className="iv-ov-sol-meta">
-                  {currentSol.effort && <span>{currentSol.effort}</span>}
-                  {currentSol.impact && <span>·</span>}
-                  {currentSol.impact?.metric && <span>targets {currentSol.impact.metric}</span>}
-                  {currentSol.impact?.current && <span>·</span>}
-                  {currentSol.impact?.current && <span>{currentSol.impact.current} → {currentSol.impact.target}</span>}
+                  {currentSol.human_id && <span className="mono">{currentSol.human_id}</span>}
+                  {currentSol.support != null && <span>·</span>}
+                  {currentSol.support != null && (
+                    <span>{currentSol.support} supporting</span>
+                  )}
+                  {currentSol.attachment_count ? <span>·</span> : null}
+                  {currentSol.attachment_count ? (
+                    <span>{currentSol.attachment_count} attached</span>
+                  ) : null}
+                  {currentSol.origin === "signal" && <span>·</span>}
+                  {currentSol.origin === "signal" && <span>from a signal</span>}
                 </div>
               </div>
             ) : (

@@ -10428,6 +10428,28 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
   padding-right: 0;
   margin-right: 0;
 }
+/* Decide's solution meta row carries BOTH `hyprow__m` and `tag-group`. This file loads AFTER
+   app.css, so `.tag-group`'s `display:inline-flex` won: the row became a shrink-to-fit box, the
+   pills' `max-width:100%` resolved against a content-derived width, and the last pills in the row
+   were clipped. The combined selector (0,2,0) beats both single-class rules and restores a
+   full-width wrapping row — same behaviour as the hypothesis row in Validate. */
+.hyprow__m.tag-group {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+}
+
+/* A pill already carries its own border, so it must NOT also get the group's divider rule —
+   a hairline butted against a rounded pill edge reads as a rendering artefact. Pills separate
+   themselves; they just need the gap. */
+.tag-group > .tagpill,
+.tag-group > .tagpills {
+  border-right: none;
+  padding-right: 0;
+  margin-right: 6px;
+}
+.tag-group > .tagpill { padding-right: 8px; }
 .tag-group > .grow,
 .tag-group > [style*="grow"] {
   border-right: none;
@@ -11496,3 +11518,112 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-segpick__opt:hover { border-color: var(--frame); color: var(--text); }
 .iv-segpick__opt.is-on { border-color: var(--accent-line); background: var(--accent-weak); color: var(--text-strong); }
 .iv-segpick__dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+/* ── TAG PILLS ────────────────────────────────────────────────────────────────
+   Colour-coded tags (components/initiatives/TagPill.js), styled as the SAME family
+   as `.status-pill` (views.css) — the soft filled marker used for integration event
+   status: a quiet fill, coloured text, NO border, `--r-pill` corners. Matching that
+   pill keeps one visual language across the app; the only thing that differs here is
+   that the colour is per-tag rather than per-status.
+
+   Only the HUE is data-derived (hashed from the tag text, so a tag is the same colour
+   everywhere it appears). Saturation and lightness are pinned per theme below, so
+   contrast is guaranteed in both — which a raw RGB hash could never promise.
+
+   The fill is the neutral `--fill-2` with a WHISPER of the tag's own hue mixed in
+   (~14%): enough that a row of tags is visually separable at a glance, not so much
+   that it turns into a bag of sweets. Text carries the real colour, as in status-pill. */
+.tagpills { display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; min-width: 0; }
+.tagpill {
+    --tp-h: 210;
+    /* OKLCH, not HSL. HSL lightness is NOT perceptually uniform — at a fixed L a yellow is far
+       brighter than a blue, so a single HSL lightness gave 7.7:1 on one hue and 3.5:1 on another
+       (measured), i.e. some tags failed AA. In OKLCH one lightness holds across the whole wheel:
+       L .44 / C .11 measures >= 4.83:1 on every one of the 16 hues, on this pill's own fill. */
+    --tp: oklch(0.44 0.11 var(--tp-h));
+    /* max-width is the CONTAINER, not a character count. A 22ch cap silently truncated real labels
+       ("PROVISIONAL · REVIEW REQUIRED" is 29 characters), and a status tag that can't be read in
+       full is worse than no tag. The row wraps, so a long tag takes the width it needs; the ellipsis
+       below is only a last resort for a pathological free-text tag wider than the whole row. */
+    display: inline-flex; align-items: center; max-width: 100%;
+    padding: 2px 9px; border-radius: var(--r-pill);
+    border: 0;
+    background: color-mix(in oklab, var(--tp) 14%, var(--fill-2));
+    color: var(--tp);
+    font-size: var(--t-xs); line-height: 1.5; font-weight: 500; letter-spacing: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-sizing: border-box; flex: none; vertical-align: middle;
+}
+.tagpill--mono { font-family: var(--mono); font-size: var(--t-2xs); letter-spacing: .02em; }
+/* Dark: same hue, lifted lightness (the light-mode colour goes near-invisible on the dark
+   canvas) and a slightly lighter fill, since --fill-2 is nearly the page colour there. */
+[data-theme="dark"] .tagpill {
+    --tp: oklch(0.80 0.10 var(--tp-h));    /* >= 5.95:1 on every hue against the dark fill */
+    background: color-mix(in oklab, var(--tp) 16%, var(--fill-2));
+}
+/* the "+N overflow" pill stays deliberately neutral — it is a count, not a tag */
+.tagpill--more { --tp: var(--text-3); color: var(--text-3); background: var(--fill-2); }
+/* semantic tones, for tags that mean a fixed thing (status/type) rather than free text */
+.tagpill--accent  { --tp: var(--accent); }
+.tagpill--success { --tp: var(--success); }
+.tagpill--warn    { --tp: var(--warn); }
+.tagpill--danger  { --tp: var(--danger); }
+.tagpill--muted   { --tp: var(--text-3); }
+/* a semantic tone has no hue variable to lift, so give it the same quiet fill treatment */
+.tagpill--accent, .tagpill--success, .tagpill--warn, .tagpill--danger, .tagpill--muted {
+    background: color-mix(in oklab, var(--tp) 13%, var(--fill-2));
+}
+[data-theme="dark"] .tagpill--accent,
+[data-theme="dark"] .tagpill--success,
+[data-theme="dark"] .tagpill--warn,
+[data-theme="dark"] .tagpill--danger,
+[data-theme="dark"] .tagpill--muted { background: color-mix(in oklab, var(--tp) 18%, var(--fill-2)); }
+
+/* ── SIGNAL ATTRIBUTION ───────────────────────────────────────────────────────
+   "who this came from + where + when" under an evidence / proposal row. */
+.iv-attrib { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 5px;
+    font-size: var(--t-2xs); color: var(--text-3); line-height: 1.5; }
+.iv-attrib__who { font-weight: 600; color: var(--text-2); }
+.iv-attrib__src { color: var(--text-3); }
+.iv-attrib__sep { color: var(--text-3); opacity: .55; }
+.iv-attrib__when { font-size: 10px; }
+
+/* ── EVIDENCE METADATA GRID ───────────────────────────────────────────────────
+   The full receipt shown when an evidence item is opened. */
+.iv-evmeta { margin-top: 12px; border-top: 1px solid var(--hairline); padding-top: 10px; }
+.iv-evmeta__h { font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--text-3); margin-bottom: 8px; }
+.iv-evmeta__grid { display: grid; grid-template-columns: minmax(96px, max-content) 1fr; gap: 6px 14px; align-items: baseline; }
+.iv-evmeta__k { font-size: var(--t-2xs); color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; }
+.iv-evmeta__v { font-size: var(--t-xs); color: var(--text-2); min-width: 0; overflow-wrap: anywhere; }
+.iv-evmeta__v .num, .iv-evmeta__v .mono { font-family: var(--mono); }
+.iv-evmeta__person { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 620px) { .iv-evmeta__grid { grid-template-columns: 1fr; gap: 2px 0; } }
+
+/* ── KG RECORD DETAIL inside an evidence panel ────────────────────────────────
+   Hosts the shared NodeDetailBody (the same body the Data drawer and the
+   validation-graph side sheet render), so evidence shows the complete underlying
+   record for all 18 integrations. NodeDetailBody is layout-neutral by contract —
+   the host owns the chrome, which is everything below. */
+.iv-kgmeta { margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 11px; }
+.iv-kgmeta__h {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px;
+    font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--text-3);
+}
+.iv-kgmeta__open {
+    display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border);
+    background: var(--over); color: var(--text-2); cursor: pointer;
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
+    padding: 2px 7px; border-radius: var(--r-pill); transition: border-color .12s, color .12s;
+}
+.iv-kgmeta__open:hover { border-color: var(--accent); color: var(--accent); }
+/* the record body scrolls inside the panel — a signal with 100+ structured fields must not
+   push the evidence controls off the screen */
+.iv-kgmeta > .col, .iv-kgmeta > div:not(.iv-kgmeta__h) { max-height: 460px; overflow-y: auto; }
+
+/* the selected solution's rationale line, under its statement in the Overview card */
+.iv-ov-sol-detail {
+    margin: 5px 0 0; font-size: var(--t-sm); color: var(--text-2); line-height: 1.5;
+    overflow-wrap: anywhere;
+}

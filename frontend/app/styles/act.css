@@ -137,6 +137,10 @@
 .act-card__est{ display:inline-flex; align-items:center; gap:3px; font-family:var(--mono); font-size:10px; color:var(--text-3); }
 .act-card__move{ display:inline-flex; align-items:center; justify-content:center; width:24px; height:22px; border:0; background:transparent; cursor:pointer; color:var(--text-3); border-radius:var(--r-sm); transition:background .12s, color .12s; }
 .act-card__move:hover{ background:var(--fill-2); color:var(--text-strong); }
+/* assignee sits in the card's BOTTOM-RIGHT corner (the status control moved to the top-right) */
+.act-card__who{ flex:none; display:inline-flex; align-items:center; line-height:0; }
+.act-card__who--none{ width:22px; height:22px; justify-content:center; border-radius:50%;
+  border:1px dashed var(--frame); color:var(--text-3); }
 
 .kb-flag{ display:inline-flex; color:var(--danger); }
 .kb-block{ display:inline-flex; color:var(--warn); }
@@ -244,7 +248,49 @@
 .tkt-act{ display:flex; gap:10px; margin:12px 0; }
 .tkt-act__a{ flex:none; }
 .tkt-act__b{ font-size:12.5px; color:var(--text-2); line-height:1.5; }
+.tkt-act--log{ align-items:flex-start; opacity:.9; }
+/* a text edit's real content — quoted block, wraps, capped so one long body can't own the tab */
+.tkt-act__detail{
+  margin-top:5px; padding:6px 9px; border-left:2px solid var(--hairline); background:var(--fill);
+  font-size:var(--t-xs); color:var(--text-2); line-height:1.5;
+  white-space:pre-wrap; overflow-wrap:anywhere; max-height:150px; overflow-y:auto;
+}
 .tkt-cbar{ display:flex; gap:8px; margin-top:14px; }
+.tkt-cbar--reply{ margin:6px 0 12px 34px; }
+
+/* ---- ticket: comment thread (reply + reactions) ---- */
+.tkt-cmt{ display:flex; gap:10px; margin:12px 0; }
+/* a reply is indented under its parent and hangs off a quiet rail, so the thread reads at a glance */
+.tkt-cmt--reply{ margin-left:34px; padding-left:12px; border-left:2px solid var(--hairline); }
+.tkt-cmt__b{ min-width:0; flex:1; }
+.tkt-cmt__head{ display:flex; align-items:baseline; gap:8px; }
+.tkt-cmt__ts{ font-size:var(--t-2xs); color:var(--text-3); }
+.tkt-cmt__body{ font-size:12.5px; color:var(--text-2); line-height:1.55; margin-top:2px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.tkt-cmt__foot{ display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-top:5px; }
+.tkt-cmt__acts{ position:relative; display:inline-flex; align-items:center; gap:4px; }
+/* the per-comment actions stay quiet until the comment is hovered/focused (GitHub/Slack behaviour),
+   so a long thread isn't a wall of buttons — but they never disappear for keyboard users. */
+.tkt-cmt__act{ display:inline-flex; align-items:center; gap:4px; border:0; background:transparent; cursor:pointer;
+  color:var(--text-3); font:inherit; font-size:var(--t-2xs); padding:2px 6px; border-radius:var(--r-sm);
+  opacity:0; transition:opacity .12s, background .12s, color .12s; }
+.tkt-cmt:hover .tkt-cmt__act,
+.tkt-cmt:focus-within .tkt-cmt__act,
+.tkt-cmt__act:focus-visible,
+.tkt-cmt__act--on{ opacity:1; }
+.tkt-cmt__act:hover{ background:var(--fill-2); color:var(--text-strong); }
+.tkt-cmt__act--on{ color:var(--accent); }
+/* reaction chips — always visible (they are content, not an affordance) */
+.tkt-rx{ display:inline-flex; align-items:center; gap:4px; padding:1px 7px; cursor:pointer; font:inherit;
+  font-size:var(--t-2xs); line-height:1.7; color:var(--text-2);
+  border:1px solid var(--hairline); border-radius:999px; background:var(--bg); transition:border-color .12s, background .12s; }
+.tkt-rx:hover{ border-color:var(--frame); background:var(--fill); }
+.tkt-rx--mine{ border-color:var(--accent); background:var(--accent-soft); color:var(--text-strong); }
+.tkt-rx__e{ font-size:12px; line-height:1; }
+.tkt-rx__n{ font-family:var(--mono); font-size:10px; }
+.tkt-rxpick{ position:absolute; bottom:calc(100% + 6px); left:0; z-index:40; display:flex; gap:2px; padding:5px 6px;
+  border:1px solid var(--border); border-radius:var(--r-md); background:var(--bg); box-shadow:var(--shadow-pop); }
+.tkt-rxpick__b{ border:0; background:transparent; cursor:pointer; font-size:15px; line-height:1; padding:3px 4px; border-radius:var(--r-sm); }
+.tkt-rxpick__b:hover{ background:var(--fill-2); transform:scale(1.18); }
 .tkt-input{ height:30px; border:1px solid var(--border); border-radius:7px; padding:0 9px; font:inherit; font-size:12px; background:var(--bg); outline:0; color:var(--text); }
 .tkt-input:focus{ border-color:var(--frame); }
 
@@ -345,6 +391,25 @@
 .tkt-att__x{ border:0; background:transparent; color:var(--text-3); cursor:pointer; display:inline-flex; padding:2px; }
 .tkt-att__x:hover{ color:var(--danger); }
 .tkt-sub__ic{ display:inline-flex; color:var(--text-3); }
+/* a stored attachment's name is a real download link */
+.tkt-att__link{ color:var(--text); text-decoration:none; }
+.tkt-att__link:hover{ color:var(--accent); text-decoration:underline; }
+/* IN-FLIGHT upload row — the placeholder that shows WHILE a file uploads (position:relative so the
+   progress bar can hug the row's bottom edge). */
+.tkt-att--up{ position:relative; cursor:default; border-style:dashed; }
+.tkt-att--up .tkt-att__n{ color:var(--text-2); }
+.tkt-att--err{ border-color:var(--danger); border-style:solid; }
+.tkt-att--err .tkt-att__m{ color:var(--danger); }
+.tkt-att__spin{ width:13px; height:13px; border-radius:50%; display:inline-block;
+  border:2px solid var(--fill-2); border-top-color:var(--accent); animation:tkt-att-spin .7s linear infinite; }
+@keyframes tkt-att-spin{ to{ transform:rotate(360deg); } }
+.tkt-att__bar{ position:absolute; left:0; right:0; bottom:0; height:2px; background:var(--fill-2); overflow:hidden; }
+.tkt-att__bar-fill{ display:block; height:100%; background:var(--accent); transition:width .18s ease; }
+.tkt-att--err .tkt-att__bar-fill{ background:var(--danger); }
+@media (prefers-reduced-motion:reduce){
+  .tkt-att__spin{ animation-duration:2.4s; }
+  .tkt-att__bar-fill{ transition:none; }
+}
 
 /* ---- ticket: DEVELOPMENT (auto-routing) panel ---- */
 .dev-explain{ display:flex; gap:9px; align-items:flex-start; padding:10px 12px; margin-top:10px; background:var(--bg); border:1px solid var(--hairline); font-size:11.5px; line-height:1.55; color:var(--text); }

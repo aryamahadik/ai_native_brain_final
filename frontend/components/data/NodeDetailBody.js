@@ -1,9 +1,9 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   toScalar, titleCase, integName, NODE_TYPE_LABEL, ROUTE_NAME, fmtNum, nodeColor,
-  cleanLabel, factLabel, buildFieldRows, buildPayloadRows,
+  cleanLabel, factLabel, buildCompleteRows,
 } from '@/lib/kgNode';
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -25,13 +25,15 @@ function Meta({ k, v }) {
   );
 }
 
-// key / value row — key left (faint), value right (mono), long values wrap instead of overflowing
+// key / value row — key left (faint), value right (mono), long values wrap instead of overflowing.
+// The dotted source path rides on `title`, so a reader can always see exactly where a value came
+// from without that path cluttering every line.
 function KV({ rows }) {
   if (!rows.length) return null;
   return (
     <div className="col gap1">
-      {rows.map(([k, v], i) => (
-        <div className="row between" style={{ gap: 14, alignItems: 'flex-start' }} key={`${k}-${i}`}>
+      {rows.map(([k, v, path], i) => (
+        <div className="row between kg-kv" style={{ gap: 14, alignItems: 'flex-start' }} key={`${path || k}-${i}`} title={path || k}>
           <span className="faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{k}</span>
           <span className="mono" style={{ fontSize: 'var(--t-xs)', textAlign: 'right', wordBreak: 'break-word', minWidth: 0 }}>{v}</span>
         </div>
@@ -40,12 +42,41 @@ function KV({ rows }) {
   );
 }
 
+/* A field list that stays readable at 99 rows: the most-looked-for fields are shown, the tail is
+   one click away. Collapsing beats scrolling here — the important properties are ranked to the
+   top, so an expander hides only the long plumbing tail, never the answer you came for. */
+const FIELD_PREVIEW = 12;
+function FieldSection({ label, rows }) {
+  const [open, setOpen] = useState(false);
+  const hidden = rows.length - FIELD_PREVIEW;
+  const shown = open || hidden <= 0 ? rows : rows.slice(0, FIELD_PREVIEW);
+  return (
+    <div className="field">
+      <span className="label">
+        {label}
+        <span className="faint mono" style={{ marginLeft: 6, fontSize: 'var(--t-2xs)' }}>{rows.length}</span>
+      </span>
+      <KV rows={shown} />
+      {hidden > 0 && (
+        <button type="button" className="kg-more" onClick={() => setOpen((o) => !o)}>
+          {open ? 'Show less' : `Show ${hidden} more field${hidden === 1 ? '' : 's'}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function NodeDetailBody({ detail, loading, onNavigate }) {
   const node = detail?.node || {};
   const src = detail?.source || {};
 
-  const fieldRows = useMemo(() => buildFieldRows(src), [src.structured_fields]);
-  const payloadRows = useMemo(() => (fieldRows.length ? [] : buildPayloadRows(src)), [src.payload, fieldRows.length]);
+  // The COMPLETE record: curated fields + every raw-payload leaf they don't already cover.
+  // `payloadRows` used to be `fieldRows.length ? [] : buildPayloadRows(src)` — the payload was
+  // hidden whenever ANY curated field existed, which silently suppressed Jira's ~99 real
+  // properties (reporter / key / priority) because Jira happens to have 5 shallow curated keys.
+  const { fields: fieldRows, extra: payloadRows } = useMemo(
+    () => buildCompleteRows(src), [src.structured_fields, src.payload],
+  );
   const factRows = useMemo(() => (
     (detail?.facts || []).slice(0, 40).map((f) => [factLabel(f), toScalar(f.value)]).filter(([, v]) => v != null && v !== '')
   ), [detail?.facts]);
@@ -90,18 +121,13 @@ export default function NodeDetailBody({ detail, loading, onNavigate }) {
         </div>
       )}
 
-      {/* INTEGRATION FIELDS — nested-unwrapped, complete (Jira .fields, Stripe .metadata, …) */}
+      {/* INTEGRATION FIELDS — the record's REAL properties, fully flattened (Jira
+          fields.reporter.displayName, Stripe metadata.*, …), most-looked-for first. */}
       {fieldRows.length > 0 && (
-        <div className="field">
-          <span className="label">{integName(node.integration) || 'Integration'} fields</span>
-          <KV rows={fieldRows} />
-        </div>
+        <FieldSection label={`${integName(node.integration) || 'Integration'} fields`} rows={fieldRows} />
       )}
       {payloadRows.length > 0 && (
-        <div className="field">
-          <span className="label">Source</span>
-          <KV rows={payloadRows} />
-        </div>
+        <FieldSection label="Source payload" rows={payloadRows} />
       )}
 
       {/* ENTITY — resolved-from mentions + aliases */}

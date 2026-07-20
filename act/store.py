@@ -8,7 +8,9 @@ Per-workspace isolation via the auth.context contextvar (active_db), exactly lik
 activity.store. Storage = ArcadeDB DOCUMENT types (NO index — small per workspace; reads scan+sort):
   - act_meta     : one row per initiative (the Act initiative-level state: priority/label/version,
                    target_date/timebox, plan_status, rollup, the snapshot of the chosen SOLUTION).
-  - act_tasks    : tasks AND sub-bugs (one recursive type; kind='subbug' + parent_id for a bug).
+  - act_tasks    : tasks, sub-tasks AND sub-bugs (one recursive type; parent_id links a child to
+                   its parent). kind='task' (top level) | 'subtask' (a breakdown of a parent, only
+                   meaningful with a parent_id) | 'subbug' (a bug — universal, may sit anywhere).
   - act_comments : comments per task (incl. engine-posted system comments).
 
 Persistence: create/update = full-document **DELETE+INSERT CONTENT** under a lock. INSERT CONTENT stores
@@ -326,7 +328,22 @@ def new_task_doc(iid, fields, target=None):
     """Build a fully-defaulted task doc from partial `fields` (does NOT persist). Server-derives reporter."""
     tid = fields.get("id") or _new_task_id()
     parent_id = (fields.get("parent_id") or "").strip()
-    kind = "subbug" if (fields.get("kind") == "subbug" or parent_id) else "task"
+    # KIND — an EXPLICIT kind from the caller wins. This used to be
+    #   kind = "subbug" if (kind == "subbug" or parent_id) else "task"
+    # which forced EVERY child to 'subbug': the New-sub-task flow already posts kind='subtask'
+    # (CreateTaskModal) and got a BUG back every time. A subtask is only meaningful under a parent
+    # (it degrades to a plain task without one); a bug is universal, so it keeps its kind either way.
+    # A child with NO explicit kind still defaults to 'subbug' — the long-standing behaviour that
+    # engine.file_bug_and_bounce and the older create paths rely on.
+    k_in = (fields.get("kind") or "").strip()
+    if k_in == "subbug":
+        kind = "subbug"
+    elif k_in == "subtask":
+        kind = "subtask" if parent_id else "task"
+    elif k_in == "task":
+        kind = "task"
+    else:
+        kind = "subbug" if parent_id else "task"
     flow = fields.get("flow") if fields.get("flow") in FLOWS else ("tech" if kind == "subbug" else "tech")
     now = _now()
     return {
@@ -670,6 +687,9 @@ def add_comment(tid, body, *, system=False, author=None, initiative_id="", paren
         "author": author if isinstance(author, dict) else ({"id": "system", "name": "Act"} if system else owner_fields()),
         "body": (body or "").strip()[:6000], "system": bool(system),
         "parent_id": (parent_id or "").strip()[:40],
+        # emoji -> [user_id, ...]. One map per comment so a reaction is a single-document update
+        # (the same DELETE+INSERT upsert every other doc here uses — no unique index needed).
+        "reactions": {},
         "seq": _seq(), "created_at": _now(),
     }
     try:
@@ -678,3 +698,59 @@ def add_comment(tid, body, *, system=False, author=None, initiative_id="", paren
         print("[act] add_comment failed:", e)
         return None
     return doc
+
+
+def get_comment(cid, target=None):
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {T_COMMENTS} WHERE id=:id LIMIT 1", {"id": cid}, target)
+        return rows[0] if rows else None
+    except Exception as e:
+        print("[act] get_comment failed:", e)
+        return None
+
+
+def toggle_comment_reaction(cid, emoji, user, target=None):
+    """Add/remove `user`'s reaction `emoji` on a comment. Returns the fresh comment (or None).
+
+    Toggle is decided by the reactor's OWN id, so a double-click removes only their own vote and two
+    people reacting with the same emoji both count. Serialized on the shared write lock because the
+    upsert is DELETE+INSERT — two concurrent reactions would otherwise lose one."""
+    target = ensure_schema(target)
+    emoji = (emoji or "").strip()[:8]
+    uid = ((user or {}).get("id") or "").strip()
+    if not emoji or not uid:
+        return None
+    with _write_lock:
+        c = get_comment(cid, target)
+        if not c:
+            return None
+        reactions = c.get("reactions") if isinstance(c.get("reactions"), dict) else {}
+        reactions = {k: [u for u in (v or []) if u] for k, v in reactions.items()}
+        who = list(reactions.get(emoji) or [])
+        if uid in who:
+            who.remove(uid)
+        else:
+            if len(who) >= 200:            # a runaway reaction can't grow the doc without bound
+                return c
+            who.append(uid)
+        if who:
+            reactions[emoji] = who
+        else:
+            reactions.pop(emoji, None)     # drop an emoji nobody reacts with (no empty chips)
+        if len(reactions) > 24:            # cap DISTINCT emoji per comment
+            return c
+        c["reactions"] = reactions
+        # remember who is behind each id so the UI can name them without a second lookup
+        people = c.get("reaction_people") if isinstance(c.get("reaction_people"), dict) else {}
+        people[uid] = {"id": uid, "name": (user or {}).get("name") or "",
+                       "avatar": (user or {}).get("avatar") or ""}
+        c["reaction_people"] = {k: v for k, v in people.items()
+                                if any(k in vs for vs in reactions.values())}
+        try:
+            _arcade(f"DELETE FROM {T_COMMENTS} WHERE id=:id", {"id": cid}, target, kind="command")
+            _arcade(f"INSERT INTO {T_COMMENTS} CONTENT :doc", {"doc": c}, target, kind="command")
+        except Exception as e:
+            print("[act] toggle_comment_reaction failed:", e)
+            return None
+    return c

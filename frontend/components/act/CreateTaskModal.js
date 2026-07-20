@@ -218,12 +218,14 @@ export default function CreateTaskModal({
     }
   };
 
+  // Under a parent the non-bug child IS a subtask (exactly what the backend now creates) — name it
+  // that, instead of the generic "Create a task" that made the two child actions read identically.
   return (
     <Modal
       open={open}
       onClose={onClose}
-      eyebrow={`ACT · NEW ${d.mode === 'bug' ? 'BUG' : 'TASK'}`}
-      title={d.mode === 'bug' ? 'File a bug' : 'Create a task'}
+      eyebrow={`ACT · NEW ${d.mode === 'bug' ? 'BUG' : parentId ? 'SUBTASK' : 'TASK'}`}
+      title={d.mode === 'bug' ? 'File a bug' : parentId ? 'Create a subtask' : 'Create a task'}
       width={560}
       footer={(
         <>
@@ -235,11 +237,13 @@ export default function CreateTaskModal({
       )}
     >
       <div className="ntm">
-        {/* Task / Bug toggle — hidden when the mode is locked. */}
+        {/* Subtask / Bug toggle — hidden when the mode is locked.
+            UNDER A PARENT the non-bug option creates a SUBTASK (kind:'subtask'), so it must say
+            so: labelling it "Task" described a top-level ticket this flow cannot produce. */}
         {!lockMode && (
           <div className="ntm-seg">
             <button type="button" className={d.mode === 'task' ? 'is-on' : ''} onClick={() => patch({ mode: 'task' })}>
-              <Icon name="check" size={12} />Task
+              <Icon name={parentId ? 'subtask' : 'check'} size={12} />{parentId ? 'Subtask' : 'Task'}
             </button>
             <button type="button" className={d.mode === 'bug' ? 'is-on' : ''} onClick={() => patch({ mode: 'bug' })}>
               <Icon name="flag" size={12} />Bug
@@ -252,7 +256,7 @@ export default function CreateTaskModal({
           <span className="ntm-k">Title</span>
           <input
             className="input"
-            placeholder={d.mode === 'bug' ? 'What broke?' : 'What needs doing?'}
+            placeholder={d.mode === 'bug' ? 'What broke?' : parentId ? 'What part of the parent needs doing?' : 'What needs doing?'}
             value={d.title}
             onChange={(e) => patch({ title: e.target.value })}
           />

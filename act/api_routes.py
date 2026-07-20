@@ -219,6 +219,81 @@ def _log(action, **kw):
             pass
 
 
+def _tlog(task, action, title, detail=""):
+    """Log ONE event onto a TASK's own history — what the ticket's Activity console reads.
+
+    The console (`GET /api/act/tasks/{tid}/activity`) selects `activity_events WHERE target_id=:tid`,
+    but every _log() call above records target_id=<INITIATIVE id> for the initiative-level feed — so
+    the per-ticket console matched nothing and was permanently empty. This records the same event
+    shape keyed to the TASK, which is the only thing that endpoint can find.
+
+    Fire-and-forget exactly like _log: activity.record never raises into the request, and a failure
+    to journal must never fail the edit the user actually asked for.
+    """
+    if not activity or not isinstance(task, dict) or not task.get("id"):
+        return
+    try:
+        activity.record(action, category="initiative", title=title, detail=detail or "",
+                        target_type="task", target_id=task.get("id"),
+                        target_label=task.get("human_id") or task.get("task_ref") or task.get("title") or "",
+                        meta={"initiative_id": task.get("initiative_id") or ""})
+    except Exception:
+        pass
+
+
+def _clip(v, n=90):
+    """One-line, length-capped rendering of a field value for an activity detail string."""
+    s = " ".join(str(v or "").split())
+    return (s[: n - 1] + "…") if len(s) > n else s
+
+
+def _text_detail(old, new):
+    """The ACTUAL text of an edit, old → new — not a character count.
+
+    A log line reading "Updated the description — 45 characters" tells you nothing you wanted to
+    know: the whole point of a ticket history is reading WHAT the text became. activity_events caps
+    `detail` at 600 chars, so each side gets a share of that budget and long bodies are elided in
+    the middle-out sense (head kept, tail dropped) rather than the whole entry being useless.
+    """
+    o, n = _clip(old, 250), _clip(new, 250)
+    if not n:
+        return f"cleared (was “{o}”)" if o else "cleared"
+    if not o:
+        return f"“{n}”"
+    return f"“{o}” → “{n}”"
+
+
+# Field-level edits the ticket console reports, in the order they read best.
+_TASK_FIELD_LABELS = [
+    ("title", "title"), ("overview", "overview"), ("description", "description"),
+    ("acceptance", "acceptance criteria"), ("tech", "technical notes"), ("flow", "type"),
+    ("due", "due date"), ("dev_hours", "estimate"), ("rationale", "rationale"),
+]
+
+
+def _diff_task_fields(before, after):
+    """[(action, title, detail)] for every field that actually CHANGED. Assignee is special-cased
+    (a person, not a scalar); long text reports 'updated' rather than dumping the whole body."""
+    out = []
+    for key, label in _TASK_FIELD_LABELS:
+        old, new = before.get(key), after.get(key)
+        if (old or "") == (new or ""):
+            continue
+        if key in ("title", "flow", "due", "dev_hours"):
+            detail = f"{_clip(old) or '—'} → {_clip(new) or '—'}"
+        else:
+            # long-form fields report the REAL text (see _text_detail), never a character count
+            detail = _text_detail(old, new)
+        out.append((f"act.task_{key}_changed", f"Updated the {label}", detail))
+    old_a = (before.get("assignee") or {}).get("id") or ""
+    new_a = (after.get("assignee") or {}).get("id") or ""
+    if old_a != new_a:
+        old_n = (before.get("assignee") or {}).get("name") or "Unassigned"
+        new_n = (after.get("assignee") or {}).get("name") or "Unassigned"
+        out.append(("act.task_assignee_changed", "Changed the assignee", f"{old_n} → {new_n}"))
+    return out
+
+
 def _cascade(iid, meta):
     """Re-stamp the read-only priority/label/version mirror onto every child task (initiative is source of truth)."""
     for t in store.list_tasks(iid):
@@ -847,6 +922,7 @@ class TaskIn(BaseModel):
     rationale: str | None = None
     position: float | None = None
     due: str | None = None
+    attachments: list | None = None
 
 
 class BulkTasksIn(BaseModel):
@@ -897,6 +973,10 @@ class MergeIn(BaseModel):
 class CommentIn(BaseModel):
     body: str = ""
     parent_id: str | None = None
+
+
+class ReactionIn(BaseModel):
+    emoji: str = ""
 
 
 class RankIn(BaseModel):
@@ -1497,6 +1577,10 @@ def register(app):
                 _spawn_code_analysis(iid, t["id"], sol, it, focus=t.get("title") or "", codebase=codebase)
         _log("act.tasks_created", title=f"Created {len(created)} task(s) for the solution",
              target_type="initiative", target_id=iid)
+        # seed each new ticket's own console so its history starts at "created", not empty
+        for _t in created:
+            _kind = {"subbug": "bug", "subtask": "sub-task"}.get(_t.get("kind"), "task")
+            _tlog(_t, "act.task_created", f"Created this {_kind}", _clip(_t.get("title")))
         return {"ok": True, "tasks": store.list_tasks(iid), "created": len(created)}
 
     @app.post("/api/act/tasks/{tid}")
@@ -1506,6 +1590,11 @@ def register(app):
         if not t:
             return {"ok": False, "error": "not_found"}
         patch = req.dict()
+        # snapshot BEFORE any mutation — the handler edits `t` in place, so the ticket-activity diff
+        # has to copy the fields it compares (a shallow ref would just compare a value to itself).
+        _before = {k: t.get(k) for k, _ in _TASK_FIELD_LABELS}
+        _before["assignee"] = dict(t.get("assignee") or {})
+        _before_atts = list(t.get("attachments") or [])
         old_assignee = (t.get("assignee") or {}).get("id") or ""
         # WHITELIST — priority/label/version are read-only cascades (never writable on a task)
         if patch.get("title") is not None:
@@ -1540,6 +1629,19 @@ def register(app):
             t["position"] = patch["position"]
         if patch.get("due") is not None:
             t["due"] = patch["due"].strip()[:20]
+        if isinstance(patch.get("attachments"), list):
+            # ATTACHMENTS were missing from TaskIn entirely, so the drawer's save({attachments: […]})
+            # was silently dropped by the whitelist and every upload vanished. Store only the fields
+            # the UI renders + the storage handle the bytes actually live under (storage owns the file).
+            t["attachments"] = [{
+                "id": str(a.get("id") or "")[:64],
+                "name": str(a.get("name") or "file")[:200],
+                "size": str(a.get("size") or "")[:24],
+                "ext": str(a.get("ext") or "")[:12],
+                "url": str(a.get("url") or "")[:600],
+                "uploaded_at": str(a.get("uploaded_at") or "")[:40] or store._now(),
+                "by": store.norm_person(a.get("by") or {}),
+            } for a in patch["attachments"][:50] if isinstance(a, dict)]
         assignee_changed = patch.get("assignee") is not None and (patch.get("assignee") or {}).get("id") != old_assignee
         window_changed = patch.get("dev_hours") is not None
         store.persist_task(t)
@@ -1550,6 +1652,19 @@ def register(app):
         not_yet_synced = (not (t.get("calendar_event_id") or "")) and bool((t.get("assignee") or {}).get("id"))
         if assignee_changed or window_changed or not_yet_synced:
             _sync_task_calendar(tid)
+        # journal every field that actually changed onto the ticket's own history
+        for _action, _title, _detail in _diff_task_fields(_before, t):
+            _tlog(t, _action, _title, _detail)
+        _now_atts = list(t.get("attachments") or [])
+        if len(_now_atts) != len(_before_atts):
+            _old_names = [a.get("name") for a in _before_atts]
+            _new_names = [a.get("name") for a in _now_atts]
+            if len(_now_atts) > len(_before_atts):
+                _added = [n for n in _new_names if n not in _old_names] or ["a file"]
+                _tlog(t, "act.task_attachment_added", "Attached a file", _clip(", ".join(map(str, _added))))
+            else:
+                _removed = [n for n in _old_names if n not in _new_names] or ["a file"]
+                _tlog(t, "act.task_attachment_removed", "Removed an attachment", _clip(", ".join(map(str, _removed))))
         return {"ok": True, "task": store.get_task(tid)}
 
     @app.delete("/api/act/tasks/{tid}")
@@ -1577,9 +1692,14 @@ def register(app):
         t = store.get_task(tid)
         if not t:
             return {"ok": False, "error": "not_found"}
+        _was = list(t.get("blocked_by") or [])
         t["blocked_by"] = [b for b in (req.blocked_by or []) if isinstance(b, str) and b != tid]
         store.persist_task(t)
         engine.recompute(t["initiative_id"])
+        if _was != t["blocked_by"]:
+            _n = len(t["blocked_by"])
+            _tlog(t, "act.task_blockers_changed",
+                  "Updated the blockers", f"blocked by {_n} task(s)" if _n else "no longer blocked")
         return {"ok": True, "task": store.get_task(tid)}
 
     # ── CALENDAR-SYNC + ASSIGNER OVERLAP (the headline feature) ───────────────────
@@ -1609,10 +1729,15 @@ def register(app):
     @app.post("/api/act/tasks/{tid}/transition")
     def act_transition(tid: str, req: TransitionIn):
         _require_act_perm(); _verify_act_task(tid)
+        t0 = store.get_task(tid)          # capture the OLD status before the engine moves it
         fresh, events = engine.apply_transition(tid, req.to, actor=_me(), auto=False, force=bool(req.force))
         ok = not any(e.get("kind") in ("illegal", "blocked_by_child", "not_found") for e in (events or []))
         _log("act.status_changed", title=f"Moved a task to {flows.STATUS_LABEL.get(req.to, req.to)}",
              target_type="initiative", target_id=(fresh or {}).get("initiative_id", ""))
+        if ok:
+            _from = flows.STATUS_LABEL.get(t0.get("status"), t0.get("status") or "—") if t0 else "—"
+            _to = flows.STATUS_LABEL.get(req.to, req.to)
+            _tlog(fresh or t0, "act.task_status_changed", "Changed the status", f"{_from} → {_to}")
         return {"ok": ok, "task": fresh, "events": events}
 
     @app.post("/api/act/tasks/{tid}/verify")
@@ -1632,6 +1757,8 @@ def register(app):
         g = ((fresh or {}).get("gate") or {}).get("sentry") or {}
         _log("act.sentry_checked", title="Ran a Sentry error scan",
              target_type="initiative", target_id=(fresh or {}).get("initiative_id", ""))
+        _tlog(fresh or store.get_task(tid), "act.task_sentry_checked", "Ran a Sentry error scan",
+              f"{len(g.get('candidates') or [])} matched error(s)")
         return {"ok": True, "task": fresh, "outcome": outcome,
                 "candidates": g.get("candidates") or [], "connected": g.get("connected")}
 
@@ -1729,6 +1856,7 @@ def register(app):
         _advance_to_role(tid, "active")     # leave the start state (todo→in-progress-equivalent) if needed
         _log("act.branch_created", title="Created a branch",
              target_type="initiative", target_id=t.get("initiative_id", ""))
+        _tlog(t, "act.task_branch_created", "Created a branch", _clip(name))
         return {"ok": True, "task": store.get_task(tid), "branch": name, "url": branch_url, "demo": demo}
 
     @app.post("/api/act/tasks/{tid}/github/refresh")
@@ -1815,6 +1943,8 @@ def register(app):
         fresh, reached = _advance_to_role(tid, "verifying")   # → Verifying opens the Sentry gate + set_commits
         _log("act.branch_merged", title="Merged a branch",
              target_type="initiative", target_id=t.get("initiative_id", ""))
+        _tlog(t, "act.task_branch_merged", "Merged the branch",
+              _clip(res.get("merge_sha") or res.get("pr_url") or ""))
         return {"ok": True, "task": store.get_task(tid), "merge_sha": res.get("merge_sha"),
                 "pr_url": res.get("pr_url"), "base": res.get("base"),
                 "status": (fresh or {}).get("status"), "verifying": reached,
@@ -1840,6 +1970,10 @@ def register(app):
             return {"ok": False, "error": "not_found"}
         _log("act.bug_filed", title="Filed a bug", target_type="initiative",
              target_id=(parent or {}).get("initiative_id", ""))
+        # journal on BOTH tickets: the parent gained a bug, and the bug itself was opened
+        _tlog(parent, "act.task_bug_filed", "Filed a bug",
+              f"{bug.get('human_id') or bug.get('task_ref') or ''} · {_clip(bug.get('title'))}".strip(" ·"))
+        _tlog(bug, "act.task_created", "Filed this bug", _clip(bug.get("title")))
         return {"ok": True, "bug": bug, "parent": parent}
 
     # ── regenerate (AI-generated overview from title) ────────────────────────────
@@ -1910,7 +2044,27 @@ def register(app):
         if not t:
             return {"ok": False, "error": "not_found"}
         c = store.add_comment(tid, req.body, system=False, initiative_id=t["initiative_id"], parent_id=req.parent_id)
+        if c:
+            _tlog(t, "act.task_commented",
+                  "Replied to a comment" if (req.parent_id or "") else "Added a comment",
+                  _clip(req.body))
         return {"ok": bool(c), "comment": c}
+
+    @app.post("/api/act/tasks/{tid}/comments/{cid}/react")
+    def act_react_comment(tid: str, cid: str, req: ReactionIn):
+        """Toggle the caller's emoji reaction on one comment. Same-emoji twice = un-react."""
+        _require_act_perm()
+        t = store.get_task(tid)
+        if not t:
+            return {"ok": False, "error": "not_found"}
+        c = store.get_comment(cid)
+        if not c or c.get("task_id") != tid:
+            return {"ok": False, "error": "not_found"}     # never react across tickets
+        me = _me()
+        if not (me or {}).get("id"):
+            return {"ok": False, "error": "forbidden"}
+        fresh = store.toggle_comment_reaction(cid, req.emoji, me)
+        return {"ok": bool(fresh), "comment": fresh}
 
     # ── people / scheduling ───────────────────────────────────────────────────────
     @app.post("/api/act/{iid}/rank-people")

@@ -51,6 +51,12 @@
   --d1:.12s; --d2:.2s; --d3:.34s;
   /* z */
   --z-nav:100; --z-sticky:200; --z-drop:300; --z-drawer:450; --z-modal:500; --z-toast:600; --z-cmd:700;
+  /* Floating windows that live ABOVE the whole app (the meeting green-room / call window, which
+     hardcoded 1200 outside this scale), and the popover layer that must stay above even those.
+     A menu is always the topmost INTERACTIVE layer: it is opened from a control on the surface
+     below it, so anything that covers it makes that control unusable. The device dropdowns in the
+     meeting green room were exactly this bug — portaled menus at 502 under a 1200 window. */
+  --z-float:1200; --z-pop:1400;
   color-scheme:light;
 }
 [data-theme="dark"]{
