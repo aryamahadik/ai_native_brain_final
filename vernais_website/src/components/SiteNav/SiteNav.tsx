@@ -245,8 +245,13 @@ export function SiteNav() {
     let settleTimer = 0;
     const heroTheme: NavTheme = location.pathname.startsWith('/docs') ? 'light' : 'dark';
     const updateTheme = () => {
-      const atHeroTop = window.scrollY <= 32;
-      setScrolled(!atHeroTop);
+      const showGlass = window.scrollY > 32;
+      // Mobile hero artwork shifts slightly while the image settles. Keep
+      // the hero ink locked through that first movement so it cannot flash
+      // black/white, while the glass island still appears after 32px.
+      const heroThemeLock = window.innerWidth <= 860 ? 160 : 32;
+      const atHeroTop = window.scrollY <= heroThemeLock;
+      setScrolled(showGlass);
       cancelAnimationFrame(frame);
 
       // Product heroes are intentionally authored as dark, full-bleed
