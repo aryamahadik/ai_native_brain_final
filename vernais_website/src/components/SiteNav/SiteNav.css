@@ -371,22 +371,6 @@
   border-color: transparent;
   box-shadow: none;
 }
-.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__inner {
-  color: #fff;
-  mix-blend-mode: difference;
-}
-.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__wordmark {
-  filter: none;
-}
-.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__link,
-.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__signin,
-.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__burger {
-  color: #fff;
-}
-.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__cta {
-  mix-blend-mode: normal;
-}
-
 /* ---- mobile hamburger button ---- */
 /* Hidden on desktop; the responsive block below reveals it < 860px. */
 .site-nav__burger {
