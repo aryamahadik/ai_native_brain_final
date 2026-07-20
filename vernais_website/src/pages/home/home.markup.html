@@ -1,16 +1,9 @@
 <div class="home-page">
 
-<!-- ========== 1 · HERO (full-screen photo) ========== -->
+<!-- ========== 1 · HERO (full-screen image) ========== -->
 <section class="home-hero home-hero--photo" id="top">
-  <!-- HERO BACKGROUND — full-screen video that loops forever.
-       autoplay+muted+loop+playsinline are ALL required (browser autoplay policy).
-       preload="auto" loads the video on page load so it starts immediately.
-       A <source> child with explicit type helps some browsers recognise the codec.
-       JS in initHome.ts force-plays on pause/ended/visibility as a safety net. -->
-  <video class="home-hero-video" aria-hidden="true" playsinline autoplay muted loop preload="auto"
-         poster="/assets/hero-bg/home.jpg">
-    <source src="/assets/hero-bg/home.mp4" type="video/mp4">
-  </video>
+  <!-- HERO BACKGROUND — full-screen image. -->
+  <div class="home-hero-image" aria-hidden="true" role="none"></div>
   <div class="home-hero-scrim" aria-hidden="true"></div>
   <div class="home-container home-hero-inner">
     <span class="home-hero-eyebrow">Atmosphor presents Vernais</span>
