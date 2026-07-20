@@ -442,4 +442,4 @@
 }
 
 /* full-viewport hero: fill the screen below the 56px sticky nav */
-.contact-root .contact-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }
+.contact-root .contact-hero { min-height: 100vh; display: flex; align-items: center; }

@@ -600,4 +600,4 @@
 }
 
 /* full-viewport hero: fill the screen below the 56px sticky nav */
-.live-chat-root .live-chat-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }
+.live-chat-root .live-chat-hero { min-height: 100vh; display: flex; align-items: center; }

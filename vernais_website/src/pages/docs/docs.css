@@ -608,11 +608,22 @@
 /* compact per-section header; the sidebar + right outline are    */
 /* React-rendered but reuse the .docs-nav / .docs-toc classes.    */
 /* ============================================================= */
-/* no hero now → the docs body starts right under the sticky 56px */
-/* site nav; give the three rails a consistent top so they align. */
-.docs-root .docs-side  { padding-top: 54px; }
-.docs-root .docs-toc   { padding-top: 54px; }
-.docs-root .docs-main  { padding-top: 52px; }
+/* The site navbar is a fixed overlay, so section content needs its own
+   clearance. Keep every docs rail below the floating island instead of letting
+   the page header sit underneath it. */
+.docs-root .docs-side  { padding-top: 72px; }
+.docs-root .docs-toc   { padding-top: 72px; }
+.docs-root .docs-main  { padding-top: 88px; }
+
+@media (max-width: 960px) {
+  .docs-root .docs-shell { padding-top: 72px; }
+  .docs-root .docs-main { padding-top: 40px; }
+}
+
+@media (max-width: 600px) {
+  .docs-root .docs-shell { padding-top: 64px; }
+  .docs-root .docs-main { padding-top: 32px; }
+}
 
 /* compact per-section header */
 .docs-root .docs-pagehead { padding-bottom: 4px; }

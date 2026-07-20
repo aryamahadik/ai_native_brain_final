@@ -952,7 +952,7 @@
 }
 
 /* full-viewport hero: fill the screen below the 56px sticky nav */
-.how-it-works-root .how-it-works-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }
+.how-it-works-root .how-it-works-hero { min-height: 100vh; display: flex; align-items: center; }
 
 /* The global `.how-it-works p {margin:0}` reset (specificity 0,2,1) out-ranked the
    hero centering (0,2,0), pinning the max-width subtitle box to margin:0 so it

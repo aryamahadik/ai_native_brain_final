@@ -616,4 +616,4 @@
 }
 
 /* full-viewport hero: fill the screen below the 56px sticky nav */
-.tickets-root .tickets-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }
+.tickets-root .tickets-hero { min-height: 100vh; display: flex; align-items: center; }

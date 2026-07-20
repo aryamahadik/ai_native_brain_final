@@ -604,4 +604,4 @@
 }
 
 /* full-viewport hero: fill the screen below the 56px sticky nav */
-.integrations-root .integrations-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }
+.integrations-root .integrations-hero { min-height: 100vh; display: flex; align-items: center; }

@@ -495,4 +495,4 @@
 }
 
 /* full-viewport hero: fill the screen below the 56px sticky nav */
-.workflow-root .workflow-hero { min-height: calc(100vh - 56px); display: flex; align-items: center; }
+.workflow-root .workflow-hero { min-height: 100vh; display: flex; align-items: center; }

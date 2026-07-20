@@ -167,7 +167,16 @@ async function readNavTheme(
   let targets: Array<[Element, number, number]> = [];
   try {
     targets = points.flatMap(([pointX, pointY]) => {
-      const target = document.elementFromPoint(pointX, pointY);
+      // `home-hero-image` is intentionally pointer-transparent, so a plain
+      // elementFromPoint() returns the dark hero container instead of the
+      // actual artwork. Prefer the visual layer underneath the navbar; this
+      // keeps the mobile theme from oscillating as the hero finishes loading.
+      const layers = document.elementsFromPoint(pointX, pointY);
+      const visualLayer = layers.find((layer) => {
+        const style = window.getComputedStyle(layer);
+        return layer instanceof HTMLImageElement || style.backgroundImage !== 'none';
+      });
+      const target = visualLayer ?? document.elementFromPoint(pointX, pointY);
       return target ? [[target, pointX, pointY]] : [];
     });
   } finally {
@@ -234,9 +243,28 @@ export function SiteNav() {
     let frame = 0;
     let latestRequest = 0;
     let settleTimer = 0;
+    const heroTheme: NavTheme = location.pathname.startsWith('/docs') ? 'light' : 'dark';
     const updateTheme = () => {
-      setScrolled(window.scrollY > 32);
+      const atHeroTop = window.scrollY <= 32;
+      setScrolled(!atHeroTop);
       cancelAnimationFrame(frame);
+
+      // Product heroes are intentionally authored as dark, full-bleed
+      // surfaces with white hero copy. Bright artwork (purple, blue, pink)
+      // can fool a luminance-only detector into selecting black nav ink, so
+      // keep their transparent top state consistently white. Docs is the
+      // deliberate light-page exception: its content starts white and needs
+      // dark navbar ink immediately. Once the reader scrolls, the normal
+      // light/dark detector takes over.
+      if (atHeroTop) {
+        latestRequest += 1;
+        pendingThemeRef.current = null;
+        themeInitializedRef.current = true;
+        navThemeRef.current = heroTheme;
+        setNavTheme((current) => (current === heroTheme ? current : heroTheme));
+        return;
+      }
+
       const requestId = ++latestRequest;
       frame = requestAnimationFrame(() => {
         if (!navRef.current) return;
@@ -257,7 +285,7 @@ export function SiteNav() {
             const pending = pendingThemeRef.current;
             pendingThemeRef.current =
               pending?.theme === theme ? { theme, count: pending.count + 1 } : { theme, count: 1 };
-            if (pendingThemeRef.current.count < 2) return;
+            if (pendingThemeRef.current.count < 3) return;
             navThemeRef.current = theme;
             pendingThemeRef.current = null;
             setNavTheme(theme);
