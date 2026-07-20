@@ -21,6 +21,91 @@ const PRODUCT_BLURBS: Record<string, string> = {
 
 type NavTheme = 'light' | 'dark';
 
+const backgroundImageCache = new Map<string, Promise<HTMLImageElement | null>>();
+let sampleCanvas: HTMLCanvasElement | null = null;
+
+function loadBackgroundImage(url: string): Promise<HTMLImageElement | null> {
+  const cached = backgroundImageCache.get(url);
+  if (cached) return cached;
+  const promise = new Promise<HTMLImageElement | null>((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+  backgroundImageCache.set(url, promise);
+  return promise;
+}
+
+function sampleImage(image: HTMLImageElement, sourceX: number, sourceY: number): number | null {
+  if (!image.naturalWidth || !image.naturalHeight) return null;
+  sampleCanvas ??= document.createElement('canvas');
+  sampleCanvas.width = 1;
+  sampleCanvas.height = 1;
+  const context = sampleCanvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return null;
+  try {
+    context.clearRect(0, 0, 1, 1);
+    context.drawImage(image, sourceX, sourceY, 1, 1, 0, 0, 1, 1);
+    const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+    return (red * 0.299 + green * 0.587 + blue * 0.114) / 255;
+  } catch {
+    // A cross-origin or otherwise unreadable asset falls back to CSS colors.
+    return null;
+  }
+}
+
+function sourcePoint(
+  rect: DOMRect,
+  image: HTMLImageElement,
+  pointX: number,
+  pointY: number,
+  fit: string,
+): [number, number] | null {
+  const scale =
+    fit === 'contain'
+      ? Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight)
+      : fit === 'cover'
+        ? Math.max(rect.width / image.naturalWidth, rect.height / image.naturalHeight)
+        : rect.width / image.naturalWidth;
+  const renderedWidth = image.naturalWidth * scale;
+  const renderedHeight = image.naturalHeight * scale;
+  const offsetX = (rect.width - renderedWidth) / 2;
+  const offsetY = (rect.height - renderedHeight) / 2;
+  const localX = pointX - rect.left - offsetX;
+  const localY = pointY - rect.top - offsetY;
+  if (localX < 0 || localY < 0 || localX > renderedWidth || localY > renderedHeight) return null;
+  return [
+    Math.max(0, Math.min(image.naturalWidth - 1, (localX / renderedWidth) * image.naturalWidth)),
+    Math.max(0, Math.min(image.naturalHeight - 1, (localY / renderedHeight) * image.naturalHeight)),
+  ];
+}
+
+async function elementImageLuminance(
+  element: Element,
+  pointX: number,
+  pointY: number,
+): Promise<number | null> {
+  const rect = element.getBoundingClientRect();
+  const style = window.getComputedStyle(element);
+  let image: HTMLImageElement | null = null;
+  let fit = 'cover';
+
+  if (element instanceof HTMLImageElement) {
+    image = element;
+    fit = style.objectFit || 'fill';
+  } else {
+    const match = style.backgroundImage.match(/url\((['"]?)(.*?)\1\)/i);
+    if (match) {
+      image = await loadBackgroundImage(new URL(match[2], document.baseURI).href);
+      fit = style.backgroundSize === 'contain' ? 'contain' : 'cover';
+    }
+  }
+  if (!image) return null;
+  const point = sourcePoint(rect, image, pointX, pointY, fit);
+  return point ? sampleImage(image, point[0], point[1]) : null;
+}
+
 /** Read a computed RGB/RGBA background as a simple perceived luminance value. */
 function colorLuminance(color: string): number | null {
   const match = color.match(/rgba?\(([^)]+)\)/i);
@@ -38,9 +123,15 @@ function colorLuminance(color: string): number | null {
 }
 
 /** Find the first real page background behind an element under the floating nav. */
-function backdropLuminance(element: Element | null): number | null {
+async function backdropLuminanceAt(
+  element: Element | null,
+  pointX: number,
+  pointY: number,
+): Promise<number | null> {
   let current = element;
   while (current && current !== document.documentElement) {
+    const imageLuminance = await elementImageLuminance(current, pointX, pointY);
+    if (imageLuminance !== null) return imageLuminance;
     const background = colorLuminance(window.getComputedStyle(current).backgroundColor);
     if (background !== null) return background;
     current = current.parentElement;
@@ -52,26 +143,37 @@ function backdropLuminance(element: Element | null): number | null {
  * Resolve the page surface below the island. This keeps contrast correct on
  * white legal pages, dark product pages, and alternating home sections.
  */
-function readNavTheme(nav: HTMLElement): NavTheme {
+async function readNavTheme(nav: HTMLElement): Promise<NavTheme> {
   const rect = nav.getBoundingClientRect();
   const x = window.innerWidth / 2;
   const points: Array<[number, number]> = [
-    [Math.max(0, rect.left - 5), rect.top + rect.height / 2],
-    [Math.min(window.innerWidth - 1, rect.right + 5), rect.top + rect.height / 2],
+    [rect.left + rect.width * 0.12, rect.top + rect.height / 2],
+    [rect.left + rect.width * 0.28, rect.top + rect.height / 2],
+    [rect.left + rect.width * 0.44, rect.top + rect.height / 2],
+    [rect.left + rect.width * 0.56, rect.top + rect.height / 2],
+    [rect.left + rect.width * 0.72, rect.top + rect.height / 2],
+    [rect.left + rect.width * 0.88, rect.top + rect.height / 2],
     [x, Math.min(window.innerHeight - 1, rect.bottom + 10)],
-    [x, Math.max(0, rect.top - 5)],
   ];
-  const luminances = points
-    .map(([pointX, pointY]) => {
-      const target = document
-        .elementsFromPoint(pointX, pointY)
-        .find((candidate) => candidate !== nav && !nav.contains(candidate));
-      return backdropLuminance(target ?? document.body);
-    })
-    .filter((value): value is number => value !== null);
+  const previousPointerEvents = nav.style.pointerEvents;
+  nav.style.pointerEvents = 'none';
+  let targets: Array<[Element, number, number]> = [];
+  try {
+    targets = points.flatMap(([pointX, pointY]) => {
+      const target = document.elementFromPoint(pointX, pointY);
+      return target ? [[target, pointX, pointY]] : [];
+    });
+  } finally {
+    nav.style.pointerEvents = previousPointerEvents;
+  }
+  const luminances = (
+    await Promise.all(
+      targets.map(([target, pointX, pointY]) => backdropLuminanceAt(target, pointX, pointY)),
+    )
+  ).filter((value): value is number => value !== null);
   if (!luminances.length) return 'dark';
-  const average = luminances.reduce((sum, value) => sum + value, 0) / luminances.length;
-  return average > 0.58 ? 'light' : 'dark';
+  const middle = [...luminances].sort((a, b) => a - b)[Math.floor(luminances.length / 2)];
+  return middle > 0.52 ? 'light' : 'dark';
 }
 
 /**
@@ -89,32 +191,40 @@ export function SiteNav() {
   const main = PAGES.filter((p) => p.nav === 'main');
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [navTheme, setNavTheme] = useState<NavTheme>('dark');
   const navRef = useRef<HTMLElement>(null);
   const location = useLocation();
-  // The home hero is a full-bleed photo, so the glass bar overlays the hero.
-  // Other routes keep the same full-width bar in the normal sticky layout.
+  // Every route starts with a full-bleed hero. Keep the nav out of document
+  // flow so that hero media begins at the top and the island sits above it.
   const isHome = location.pathname === '/';
 
   // Re-evaluate the floating island as the page scrolls across light/dark
   // sections. The rAF guard keeps this cheap during trackpad scrolling.
   useEffect(() => {
     let frame = 0;
+    let latestRequest = 0;
     const updateTheme = () => {
+      setScrolled(window.scrollY > 32);
       cancelAnimationFrame(frame);
+      const requestId = ++latestRequest;
       frame = requestAnimationFrame(() => {
-        if (navRef.current) setNavTheme(readNavTheme(navRef.current));
+        if (!navRef.current) return;
+        readNavTheme(navRef.current).then((theme) => {
+          if (requestId === latestRequest) setNavTheme(theme);
+        });
       });
     };
     updateTheme();
     window.addEventListener('scroll', updateTheme, { passive: true });
     window.addEventListener('resize', updateTheme);
     return () => {
+      latestRequest += 1;
       cancelAnimationFrame(frame);
       window.removeEventListener('scroll', updateTheme);
       window.removeEventListener('resize', updateTheme);
     };
-  }, [location.pathname]);
+  }, [location.pathname, open]);
 
   // Close the mega + mobile drawer whenever the route changes (covers every
   // link click inside either one). Done during render via the previous-value
@@ -150,8 +260,9 @@ export function SiteNav() {
         ref={navRef}
         data-theme={navTheme}
         className={
-          'site-nav' +
-          (isHome ? ' site-nav--overlay' : '') +
+          'site-nav site-nav--overlay' +
+          (isHome ? ' site-nav--hero' : '') +
+          (scrolled ? ' is-scrolled' : '') +
           (open ? ' is-open' : '') +
           (menuOpen ? ' is-menu-open' : '')
         }
@@ -293,6 +404,7 @@ export function SiteNav() {
       <div
         id="site-nav-mobile"
         className={'site-nav__mobile' + (menuOpen ? ' is-open' : '')}
+        data-theme={navTheme}
         aria-hidden={!menuOpen}
       >
         <nav className="site-nav__mobile-inner" aria-label="Mobile">

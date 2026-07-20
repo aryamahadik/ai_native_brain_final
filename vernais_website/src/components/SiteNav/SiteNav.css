@@ -5,10 +5,11 @@
    small background detector in SiteNav.tsx so white and dark sections always
    get readable contrast. */
 .site-nav {
+  --nav-bg: rgba(9, 9, 11, 0.58);
   --nav-ink: #fff;
   --nav-border: rgba(255, 255, 255, 0.1);
   --nav-shadow: 0 12px 34px rgba(0, 0, 0, 0.2);
-  --mega-bg: rgba(9, 9, 11, 0.9);
+  --mega-bg: rgba(9, 9, 11, 0.54);
   --mega-border: rgba(255, 255, 255, 0.1);
   --mega-ink: #fff;
   --mega-muted: rgba(255, 255, 255, 0.5);
@@ -19,7 +20,7 @@
   width: auto;
   margin: 14px 16px 0;
   z-index: 1000;
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--nav-bg);
   -webkit-backdrop-filter: saturate(180%) blur(22px);
   backdrop-filter: saturate(180%) blur(22px);
   border: 1px solid var(--nav-border);
@@ -37,9 +38,8 @@
     border-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
     box-shadow 0.34s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
-/* On the home route the bar OVERLAYS the full-bleed hero photo: fixed (not
-   sticky) so it reserves no flow space and the image can fill from the very top,
-   behind it. Other routes keep the default sticky bar. */
+/* Every route's first section is a full-bleed hero. Keep the island fixed (not
+   in document flow) so the hero media can begin at the very top behind it. */
 .site-nav--overlay {
   position: fixed;
   top: 14px;
@@ -48,10 +48,11 @@
   margin: 0;
 }
 .site-nav[data-theme='light'] {
+  --nav-bg: rgba(255, 255, 255, 0.62);
   --nav-ink: #101010;
   --nav-border: rgba(16, 16, 16, 0.08);
   --nav-shadow: 0 12px 34px rgba(16, 16, 16, 0.1);
-  --mega-bg: rgba(255, 255, 255, 0.86);
+  --mega-bg: rgba(255, 255, 255, 0.58);
   --mega-border: rgba(16, 16, 16, 0.12);
   --mega-ink: #101010;
   --mega-muted: rgba(16, 16, 16, 0.58);
@@ -59,10 +60,11 @@
   --mega-accent: #3f7fb8;
 }
 .site-nav[data-theme='dark'] {
+  --nav-bg: rgba(9, 9, 11, 0.58);
   --nav-ink: #fff;
   --nav-border: rgba(255, 255, 255, 0.1);
   --nav-shadow: 0 12px 34px rgba(0, 0, 0, 0.2);
-  --mega-bg: rgba(9, 9, 11, 0.9);
+  --mega-bg: rgba(9, 9, 11, 0.54);
   --mega-border: rgba(255, 255, 255, 0.1);
   --mega-ink: #fff;
   --mega-muted: rgba(255, 255, 255, 0.5);
@@ -155,7 +157,8 @@
   top: calc(100% + 10px);
   left: 0;
   right: 0;
-  background: var(--mega-bg);
+  background-color: var(--mega-bg);
+  background-clip: padding-box;
   -webkit-backdrop-filter: saturate(180%) blur(30px);
   backdrop-filter: saturate(180%) blur(30px);
   border: 1px solid var(--mega-border);
@@ -336,6 +339,33 @@
   color: #fff;
 }
 
+/* Home hero: keep only contrast-safe controls visible until the reader moves
+   a little. The island then fades in via the shared glass transitions above. */
+.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__inner {
+  color: #fff;
+  mix-blend-mode: difference;
+}
+.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__wordmark {
+  filter: none;
+}
+.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__link,
+.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__signin,
+.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__burger {
+  color: #fff;
+}
+.site-nav.site-nav--hero:not(.is-scrolled):not(.is-menu-open) .site-nav__cta {
+  background: transparent;
+  border-color: #fff;
+  color: #fff;
+}
+
 /* ---- mobile hamburger button ---- */
 /* Hidden on desktop; the responsive block below reveals it < 860px. */
 .site-nav__burger {
@@ -401,27 +431,56 @@
 
 /* ---- mobile drawer ---- */
 .site-nav__mobile {
+  --mobile-bg: rgba(9, 9, 11, 0.72);
+  --mobile-border: rgba(255, 255, 255, 0.1);
+  --mobile-ink: #fff;
+  --mobile-muted: rgba(255, 255, 255, 0.5);
+  --mobile-eyebrow: rgba(255, 255, 255, 0.4);
+  --mobile-hover: rgba(255, 255, 255, 0.06);
+  --mobile-accent: #a7d0ef;
   position: fixed;
   top: 84px; /* clears the 58px floating island and its 12px breathing room */
-  left: 0;
-  right: 0;
-  max-height: calc(100dvh - 84px);
+  left: 10px;
+  right: 10px;
+  max-height: calc(100dvh - 96px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   -webkit-overflow-scrolling: touch;
-  background: rgba(9, 9, 11, 0.98);
+  box-sizing: border-box;
+  background: var(--mobile-bg);
   -webkit-backdrop-filter: saturate(180%) blur(30px);
   backdrop-filter: saturate(180%) blur(30px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--mobile-border);
+  border-radius: 16px;
   box-shadow: 0 32px 64px -24px rgba(0, 0, 0, 0.7);
   opacity: 0;
   visibility: hidden;
   transform: translateY(-8px);
   pointer-events: none;
   z-index: 1001;
+  font-family:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
   transition:
     opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1),
     transform 0.28s cubic-bezier(0.32, 0.72, 0, 1),
-    visibility 0.28s;
+    visibility 0.28s,
+    background-color 0.34s ease,
+    border-color 0.34s ease;
+}
+.site-nav__mobile[data-theme='light'] {
+  --mobile-bg: rgba(255, 255, 255, 0.72);
+  --mobile-border: rgba(16, 16, 16, 0.12);
+  --mobile-ink: #101010;
+  --mobile-muted: rgba(16, 16, 16, 0.58);
+  --mobile-eyebrow: rgba(16, 16, 16, 0.46);
+  --mobile-hover: rgba(16, 16, 16, 0.06);
+  --mobile-accent: #3f7fb8;
 }
 .site-nav__mobile.is-open {
   opacity: 1;
@@ -432,7 +491,7 @@
 .site-nav__mobile-inner {
   display: flex;
   flex-direction: column;
-  padding: 18px 20px 28px;
+  padding: 22px 20px 30px;
 }
 .site-nav__mobile-heading {
   margin: 0 0 8px;
@@ -440,12 +499,13 @@
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--mobile-eyebrow);
+  transition: color 0.34s ease;
 }
 .site-nav__mobile-heading:not(:first-child) {
   margin-top: 22px;
   padding-top: 22px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--mobile-border);
 }
 .site-nav__mobile-grid {
   display: flex;
@@ -464,21 +524,23 @@
 }
 .site-nav__mobile-product:active,
 .site-nav__mobile-product:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--mobile-hover);
 }
 .site-nav__mobile-product-name {
   font-size: 15.5px;
   font-weight: 500;
   letter-spacing: -0.01em;
-  color: #fff;
+  color: var(--mobile-ink);
+  transition: color 0.34s ease;
 }
 .site-nav__mobile-product.is-active .site-nav__mobile-product-name {
-  color: #a7d0ef;
+  color: var(--mobile-accent);
 }
 .site-nav__mobile-product-desc {
   font-size: 12.5px;
   line-height: 1.35;
-  color: rgba(255, 255, 255, 0.48);
+  color: var(--mobile-muted);
+  transition: color 0.34s ease;
 }
 .site-nav__mobile-links {
   display: flex;
@@ -491,7 +553,7 @@
   font-size: 16px;
   font-weight: 500;
   letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.82);
+  color: var(--mobile-ink);
   text-decoration: none;
   transition:
     color 0.18s ease,
@@ -499,11 +561,11 @@
 }
 .site-nav__mobile-link:active,
 .site-nav__mobile-link:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #fff;
+  background: var(--mobile-hover);
+  color: var(--mobile-ink);
 }
 .site-nav__mobile-link.is-active {
-  color: #a7d0ef;
+  color: var(--mobile-accent);
 }
 .site-nav__mobile-actions {
   display: flex;
@@ -511,7 +573,7 @@
   gap: 12px;
   margin-top: 26px;
   padding-top: 22px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--mobile-border);
 }
 .site-nav__mobile-signin {
   display: inline-flex;
@@ -519,16 +581,16 @@
   justify-content: center;
   height: 46px;
   border-radius: 160px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--mobile-border);
   font-size: 15px;
   font-weight: 500;
-  color: #fff;
+  color: var(--mobile-ink);
   text-decoration: none;
   transition: background 0.18s ease;
 }
 .site-nav__mobile-signin:active,
 .site-nav__mobile-signin:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--mobile-hover);
 }
 .site-nav__mobile-cta {
   display: inline-flex;
@@ -536,11 +598,15 @@
   justify-content: center;
   height: 46px;
   border-radius: 160px;
-  background: #fff;
+  background: var(--mobile-ink);
   color: #0b0b0d;
   font-size: 15px;
   font-weight: 600;
   text-decoration: none;
+}
+.site-nav__mobile[data-theme='light'] .site-nav__mobile-cta {
+  background: #101010;
+  color: #fff;
 }
 
 /* ---- account (signed-in): avatar + dropdown, desktop ---- */
@@ -744,7 +810,7 @@ button.site-nav__mobile-signin {
 /* ---- mobile scrim ---- */
 .site-nav__scrim {
   position: fixed;
-  inset: 84px 0 0;
+  inset: 0;
   background: rgba(0, 0, 0, 0.4);
   opacity: 0;
   visibility: hidden;
