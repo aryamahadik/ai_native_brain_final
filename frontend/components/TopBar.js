@@ -38,7 +38,6 @@ function ChoiceRow({ icon, title, desc, onClick }) {
 
 export default function TopBar({
   section = 'dashboard',
-  workspaceName = 'Workspace',
   onNavigate,
   onOpenEntity,
   theme = 'dark',
@@ -125,14 +124,6 @@ export default function TopBar({
   return (
     <header className="topbar">
       <div className="crumb">
-        <button
-          className="crumb__link"
-          style={{ background: 'transparent', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', color: 'inherit' }}
-          onClick={() => go('dashboard')}
-        >
-          {workspaceName}
-        </button>
-        <Icon name="chevRight" size={14} />
         {shellNav.trail.length ? (
           <button
             type="button"

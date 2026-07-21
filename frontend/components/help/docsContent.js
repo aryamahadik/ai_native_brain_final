@@ -11749,7 +11749,7 @@ export const DOCS = {
    [
     "callout",
     "note",
-    "A Power seat also loses the `Chat & AI` pane in Settings. Panes are hidden, not greyed out, so the person will not see an option they cannot use."
+    "A Power seat also loses the `Chat` section itself. Sections and panes are hidden, not greyed out, so the person will not see an option they cannot use."
    ],
    [
     "h2",
@@ -12078,7 +12078,7 @@ export const DOCS = {
     [
      "**Seat first.** If the whole Chat section is missing, look at their seat. A Power seat strips AI chat, investigations and codebase analysis together, and no permission will fix it.",
      "**Permission second.** Open their row in `Team` and click `Manage`. A section disappears when its gate right is off — `View initiatives` for Initiatives, `Browse the KG data / graph` for Data, `View reports` for Reports.",
-     "**Then the pane.** Settings panes follow the same rule. `Members & permissions` and `Invitations` need team management, `General` and `Workflows` need workspace settings, `Codebase` needs the repo-choosing right, and `Chat & AI` needs AI chat."
+     "**Then the pane.** Settings panes follow the same rule. `Members & permissions` and `Invitations` need team management, `General` and `Workflows` need workspace settings, and `Codebase` needs the repo-choosing right."
     ]
    ],
    [

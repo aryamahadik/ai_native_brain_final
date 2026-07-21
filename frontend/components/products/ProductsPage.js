@@ -33,7 +33,7 @@ import { listInitiatives } from '@/lib/initiativesApi';
 import { teamApi } from '@/lib/teamApi';
 import { authApi } from '@/lib/authApi';
 import { confirmDialog } from '@/lib/notify';
-import { Avatar as RealAvatar } from '@/lib/avatars';
+import UserAvatar from '@/components/UserAvatar';
 import { PREMIUM_BANNERS, ProductBanner, isProductBannerId, premiumBannerName } from '@/lib/productBanners';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import {
@@ -85,13 +85,29 @@ const fmtSig = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 const confPct = (it) => (it.confidence_pct != null ? it.confidence_pct : Math.round((it.confidence || 0) * 100));
 const healthOf = (p) => HEALTH[p.health] || HEALTH.healthy;
 
-function Avatar({ name, avatar, size = 24 }) {
-  return <RealAvatar id={avatar} seed={name || '?'} size={size} rounded title={name} style={{ borderRadius: '50%' }} />;
+function Avatar({ name, avatar, size = 24, member }) {
+  const user = member
+    ? { ...member, id: member.id || member.user_id, name: member.name || name, avatar: member.avatar || avatar }
+    : { name, avatar };
+  return (
+    <UserAvatar
+      user={user}
+      size={size}
+      showStatus={!!user.id}
+      title={name}
+      avatarStyle={{ borderRadius: '50%' }}
+    />
+  );
 }
 
-// resolve a free-text product owner name → the matching workspace member's chosen avatar id (or '' → seed-fallback)
-const ownerAvatarFor = (owner, team) =>
-  (team || []).find((m) => (m.name || '').trim().toLowerCase() === (owner || '').trim().toLowerCase())?.avatar || '';
+// Resolve the product's stored owner value to the live workspace member record. Products retain the
+// display name for backwards compatibility, while the member record supplies the real avatar/id.
+const ownerMemberFor = (owner, team) => {
+  const value = (owner || '').trim().toLowerCase();
+  return (team || []).find((m) => [m.name, m.email, m.user_id, m.id]
+    .filter(Boolean)
+    .some((v) => String(v).trim().toLowerCase() === value)) || null;
+};
 
 // Health = a neutral status marker with a state dot (success = healthy, warn = at-risk).
 function HealthChip({ product }) {
@@ -230,9 +246,11 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
     const map = new Map();
     ordered.forEach((p) => {
       const nm = (p.owner || '').trim(); if (!nm) return;
-      const e = map.get(nm) || { name: nm, count: 0, avatar: null };
+      const e = map.get(nm) || { name: nm, count: 0, avatar: null, member: null };
       e.count += 1;
-      if (!e.avatar) { const m = (team || []).find((t) => (t.name || '').trim().toLowerCase() === nm.toLowerCase()); e.avatar = m ? m.avatar : null; }
+      // Resolve through the SAME matcher the tiles/detail header use, so a product whose owner was
+      // stored as an email or user id still shows that member's real avatar (name-only lookup missed those).
+      if (!e.member) { const m = ownerMemberFor(nm, team); e.member = m; e.avatar = m ? m.avatar : e.avatar; }
       map.set(nm, e);
     });
     return [...map.values()];
@@ -318,7 +336,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
           <SubnavGroup>Owners</SubnavGroup>
           {owners.map((o) => (
             <SubItem
-              key={o.name} avatarId={o.avatar || ''} avatarSeed={o.name} label={o.name} badge={o.count}
+              key={o.name} avatarId={o.avatar || ''} avatarSeed={o.member?.email || o.name} label={o.name} badge={o.count}
               active={isActive('owner', o.name)}
               onClick={() => { setFilter({ type: 'owner', value: o.name }); setSel(null); }}
             />
@@ -401,7 +419,12 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
                           </div>
                           <div className="ptile__foot">
                             <span className="row gap2">
-                              <Avatar name={p.owner || 'Unassigned'} avatar={(owners.find((o) => o.name === (p.owner || '').trim()) || {}).avatar} size={20} />
+                              <Avatar
+                                name={p.owner || 'Unassigned'}
+                                member={ownerMemberFor(p.owner, team)}
+                                avatar={ownerMemberFor(p.owner, team)?.avatar}
+                                size={20}
+                              />
                               <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{(p.owner || 'Unassigned').split(' ')[0]}</span>
                             </span>
                             <span className="ptile__stats">
@@ -439,7 +462,15 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavi
           <div className="phead__sub">
             <HealthChip product={product} />
             <span>·</span>
-            <span className="row gap2"><Avatar name={product.owner || 'Unassigned'} avatar={ownerAvatarFor(product.owner, team)} size={20} /> owner {product.owner || 'Unassigned'}</span>
+            <span className="row gap2">
+              <Avatar
+                name={product.owner || 'Unassigned'}
+                member={ownerMemberFor(product.owner, team)}
+                avatar={ownerMemberFor(product.owner, team)?.avatar}
+                size={20}
+              />
+              owner {product.owner || 'Unassigned'}
+            </span>
           </div>
           {product.description ? (
             <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 8, maxWidth: 560 }}>{product.description}</p>

@@ -3,7 +3,7 @@
 // eyeballed against the app3 reference without signing in. Renders the REAL SettingsPage
 // with a mock session inside an AtmosProvider (for atmos overlays). The workspace/team/
 // invitations/billing panes call the backend on mount and fall back to empty states
-// without a session — Profile / Appearance / Chat & AI render fully from the mock prop.
+// without a session — Profile / Appearance render fully from the mock prop.
 import React, { useState } from 'react';
 import { AtmosProvider } from '../../../components/atmos-ui';
 import SettingsPage from '../../../components/settings/SettingsPage';

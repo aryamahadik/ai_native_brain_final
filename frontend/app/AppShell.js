@@ -745,7 +745,6 @@ export default function AppShell() {
           {!self && (
             <TopBar
               section={activeSection}
-              workspaceName={activeWorkspace?.name || 'Workspace'}
               onNavigate={navigateTo}
               onOpenEntity={openEntity}
               theme={theme}
@@ -787,7 +786,6 @@ export default function AppShell() {
           <main className="main" key={`${activeWorkspaceId || 'none'}:${sectionNonce}`} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <TopBar
               section={activeSection}
-              workspaceName={activeWorkspace?.name || 'Workspace'}
               onNavigate={navigateTo}
               onOpenEntity={openEntity}
               theme={theme}

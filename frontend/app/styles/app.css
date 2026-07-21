@@ -623,7 +623,7 @@
 @media (max-width:980px){ .psettings{ grid-template-columns:1fr; } .app[data-route="settings"] .set .subnav, .app[data-route="billing"] .set .subnav{ position:static; top:0; height:auto; width:100%; border-right:0; } }
 
 /* ── Settings / Billing — BOXY across ALL panes (Profile · Login & security · Notifications ·
-   General · Invitations · Plan & usage · Appearance · Chat & AI). Squares every card, field, chip,
+   General · Invitations · Plan & usage · Appearance · Memory). Squares every card, field, chip,
    button, tag, rail item and plan card so nothing has a rounded corner; Members & permissions is
    squared in permissions.css. Circular avatars, status dots, the toggle switch and the thin usage
    bars deliberately keep their shape. Route-scoped, so nothing outside Settings is affected. */

@@ -127,7 +127,14 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('recent');
-  const [layout, setLayout] = useState('grid');     // 'grid' | 'list'
+  const [layout, setLayout] = useState(() => {
+    try {
+      const saved = localStorage.getItem('atmos_storage_layout');
+      return saved === 'list' || saved === 'grid' ? saved : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });     // 'grid' | 'list'
   const [selected, setSelected] = useState(null);   // open item (inspector)
   const [viewing, setViewing] = useState(null);     // item shown in the Quick Look viewer
   // Report the open file UP so the shell keeps /storage/:id in the URL (inbound is the openFileId prop).
@@ -143,6 +150,10 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   const fileInputRef = useRef(null);
   const debRef = useRef(null);
   const reqRef = useRef(0);         // load sequence — only the NEWEST request may commit rows
+
+  useEffect(() => {
+    try { localStorage.setItem('atmos_storage_layout', layout); } catch { /* ignore */ }
+  }, [layout]);
 
   // ── LOCATION CHANGE — drop the old location's rows BEFORE they can paint ──
   // Opening a folder only flipped `view`; `rows` still held the PREVIOUS location's files, so the

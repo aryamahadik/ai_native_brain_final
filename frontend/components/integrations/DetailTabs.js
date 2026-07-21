@@ -4,7 +4,8 @@
 // (.block/.block__head/.eyebrow/.kpis/.tk-prop/.detail-grid/.drail + the .ig-tbl grid tables in
 // integrations.css) so the tabs read hand-crafted and align with Overview / Field-mapping.
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Button, Chip, Icon, Spinner, Skeleton, Select, Switch, Input, StatusPill, Avatar, EmptyState } from '@/components/atmos-ui';
+import { Button, Chip, Icon, Spinner, Skeleton, Select, Switch, Input, StatusPill, EmptyState } from '@/components/atmos-ui';
+import UserAvatar from '@/components/UserAvatar';
 import {
   getIntegrationEvents, saveIntegrationSettings, getIntegrationPermissions,
   getIntegrationWebhook, configIntegrationWebhook, testIntegrationWebhook, saveStreamSelection,
@@ -375,7 +376,12 @@ export function PermissionsTab({ slug, onTest, testing }) {
             <p className="faint" style={{ fontSize: 'var(--t-xs)', lineHeight: 1.55, margin: '0 0 8px' }}>{p?.governance?.policy}</p>
             {members.length ? members.map((m) => (
               <div key={m.user_id} className="ig-mem">
-                <Avatar name={m.name || m.email || 'Member'} size="sm" />
+                <UserAvatar
+                  user={{ id: m.user_id, name: m.name, email: m.email, avatar: m.avatar }}
+                  size={24}
+                  showStatus
+                  title={m.name || m.email || 'Member'}
+                />
                 <span className="col" style={{ gap: 0, flex: 1, minWidth: 0 }}>
                   <span className="strong ellipsis" style={{ fontSize: 'var(--t-sm)' }}>{m.name}</span>
                   <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{titleCase(m.role)}</span>

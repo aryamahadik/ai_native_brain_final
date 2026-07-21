@@ -7,7 +7,6 @@ import codebaseApi from '@/lib/codebaseApi';
 import billingApi from '@/lib/billingApi';
 import memoryApi from '@/lib/memoryApi';
 import PlanSelection from '@/components/billing/PlanSelection';
-import { CHAT_MODELS, EFFORT_LEVELS, DEFAULT_MODEL } from '@/lib/chatModels';
 import PermissionEditor from '@/components/iam/PermissionEditor';
 import '@/components/iam/permissions.css';
 import WorkflowsEditor from '@/components/products/WorkflowsEditor';
@@ -63,7 +62,6 @@ const NAV = [
   ] },
   { group: 'Preferences', items: [
     { id: 'appearance',    label: 'Appearance',        icon: 'moon' },
-    { id: 'chat',          label: 'Chat & AI',         icon: 'ai' },
     { id: 'memory',        label: 'Memory',            icon: 'spark' },
   ] },
 ];
@@ -129,14 +127,10 @@ export default function SettingsPage({
   const [cat, setCat] = useState(ALL_IDS.includes(initialCategory) ? initialCategory : 'profile');
   useEffect(() => { if (ALL_IDS.includes(initialCategory)) setCat(initialCategory); }, [initialCategory]);
 
-  // Gate the WORKSPACE admin panes by permission — a non-admin sees ONLY personal panes. This is what
-  // Gate panes the caller can't use: workspace-admin panes need their perm; the Chat & AI defaults are
-  // only relevant to someone who can actually use AI chat (chat.use) — a Power seat / AI-disabled member
-  // never sees it. (settings.personal panes — Profile/Login/Notifications — are always available.)
+  // Gate workspace-admin panes by permission; personal panes remain available to every member.
   const PANE_PERM = {
     workspace: 'workspace.settings', permissions: 'team.manage',
     workflows: 'workspace.settings', invitations: 'team.manage', codebase: 'codebase.manage',
-    chat: 'chat.use',
   };
   const visibleNav = NAV
     .map((g) => ({ ...g, items: g.items.filter((it) => !PANE_PERM[it.id] || can(PANE_PERM[it.id])) }))
@@ -225,7 +219,6 @@ export default function SettingsPage({
               <BillingPane session={session} activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} applyPayload={applyPayload} />
             )}
             {cat === 'appearance' && <AppearancePane theme={theme} setTheme={setTheme} notify={notify} />}
-            {cat === 'chat' && <ChatPane notify={notify} />}
         </main>
       </div>
 
@@ -1069,7 +1062,17 @@ function InvitationsPane({ activeWorkspaceId, notify, onNavigate, can = () => fa
 function _limitLabel(v) { return v == null ? 'Unlimited' : fmtNum(v); }
 function _pct(used, limit) {
   if (limit == null || !limit) return 0;
-  return Math.min(100, Math.round((Number(used || 0) / limit) * 100));
+  return Math.min(100, Math.max(0, (Number(used || 0) / limit) * 100));
+}
+/* Percentage COPY. Small-but-real usage must never read as a flat "0%" (a few MB against a 2 GB plan
+   is ~0.3%, and rounding it to a whole number made the meter look broken/unwired). Whole numbers at
+   10%+, one decimal below that, and an explicit "<0.1" floor so any real usage is visibly non-zero. */
+function _pctLabel(pct) {
+  const p = Number(pct) || 0;
+  if (p <= 0) return '0';
+  if (p < 0.1) return '<0.1';
+  if (p < 10) return String(Math.round(p * 10) / 10);
+  return String(Math.round(p));
 }
 
 /* One usage meter — app3 `.bill__cap` (state-colored bar + tag + overage/pct copy). */
@@ -1093,7 +1096,7 @@ function UsageCap({ label, used, limit, unit }) {
   let foot;
   if (unlimited) foot = <span>No limit on your plan</span>;
   else if (over) foot = <span className="bill__over-tag">{fmtNum(u - limit)}{unit ? ` ${unit}` : ''} over your plan limit</span>;
-  else foot = <span>{pct}% of {_limitLabel(limit)}{unit ? ` ${unit}` : ''} included</span>;
+  else foot = <span>{_pctLabel(pct)}% of {_limitLabel(limit)}{unit ? ` ${unit}` : ''} included</span>;
   return (
     <div className={`bill__cap bill__cap--${state}`}>
       <div className="bill__cap-head">
@@ -1146,6 +1149,11 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
   const plan = summary?.plan || billing.plan || null;
   const usage = summary?.usage || billing.usage || {};
   const canManageBilling = !!summary?.can_manage_billing;
+  // Prefer the RAW byte count: the API also sends `storage_gb` but rounded to 3dp, which quantises a
+  // few MB into 0.001-GB steps. Bytes keep the meter and the "6.1 MB" label exact.
+  const storageUsedGb = usage.storage_bytes != null
+    ? Number(usage.storage_bytes) / (1024 ** 3)
+    : Number(usage.storage_gb || 0);
 
   // Billing disabled → the original self-hosted card (unlimited, no metering).
   if (!enabled) {
@@ -1185,7 +1193,7 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
     { label: 'Workspaces owned', used: usage.workspaces, limit: plan?.max_workspaces },
     { label: 'Seats', used: usage.seats, limit: plan?.max_seats },
     { label: 'Signals today', used: usage.signals_today, limit: plan?.signals_per_day },
-    { label: 'Storage', used: usage.storage_gb, limit: plan?.storage_included_gb, unit: 'GB' },
+    { label: 'Storage', used: storageUsedGb, limit: plan?.storage_included_gb, unit: 'GB' },
     { label: 'Scrapes today', used: usage.scrapes_today, limit: null },
   ];
 
@@ -1323,7 +1331,6 @@ function AppearancePane({ theme, setTheme, notify }) {
   );
 }
 
-/* ── Chat & AI ─────────────────────────────────────────────────────────────── */
 /* ── Memory — what the AI has learned about you, per workspace + per member.
       Previously invisible and writable only by the model; this is the inspect/edit/forget surface.
       The identity guard lives on the BACKEND (memory/facts.py), not here — a client-side check
@@ -1471,69 +1478,5 @@ function MemoryPane({ notify }) {
         </Section>
       )}
     </>
-  );
-}
-
-function ChatPane({ notify }) {
-  const [model, setModel] = useState(DEFAULT_MODEL);
-  const [thinking, setThinking] = useState(null);   // null | true | false
-  const [effort, setEffort] = useState(null);        // null | low | medium | high
-
-  useEffect(() => {
-    try {
-      const m = localStorage.getItem('atmos_chat_model'); if (m) setModel(m);
-      const t = localStorage.getItem('atmos_chat_thinking'); if (t === 'true' || t === 'false') setThinking(t === 'true');
-      const e = localStorage.getItem('atmos_chat_effort'); if (e) setEffort(e);
-    } catch { /* ignore */ }
-  }, []);
-
-  const saveModel = (id) => { setModel(id); try { localStorage.setItem('atmos_chat_model', id); } catch { /* ignore */ } notify('Default model saved.'); };
-  const saveThinking = (v) => { setThinking(v); try { localStorage.setItem('atmos_chat_thinking', String(v)); } catch { /* ignore */ } notify('Preference saved.'); };
-  const saveEffort = (v) => {
-    setEffort(v);
-    try { if (v == null) localStorage.removeItem('atmos_chat_effort'); else localStorage.setItem('atmos_chat_effort', v); } catch { /* ignore */ }
-    notify('Preference saved.');
-  };
-
-  return (
-    <div className="col gap4">
-      <PaneHeader eyebrow="Preferences" title="Chat & AI" desc="Defaults for new chats. Applies on this device." />
-
-      <Section title="Default model" desc="The model new chats open with. You can still switch per chat.">
-        {/* merged list — one box with hairline-divided selectable rows */}
-        <div className="au-list">
-          {CHAT_MODELS.map((m) => {
-            const on = model === m.id;
-            return (
-              <button key={m.id} type="button"
-                className="set-row"
-                style={{ width: '100%', background: 'none', border: 0, borderBottom: '1px solid var(--hairline)', cursor: 'pointer', textAlign: 'left' }}
-                onClick={() => saveModel(m.id)}
-              >
-                <span className="dot" style={{ background: on ? 'var(--accent)' : 'var(--hairline)' }} />
-                <span className="col gap1" style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                  <span className="row gap2" style={{ alignItems: 'center' }}>
-                    <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{m.label}</span>
-                    {m.primary && <Chip mono>Recommended</Chip>}
-                  </span>
-                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{m.desc}</span>
-                </span>
-                {on && <Icon name="check" size={15} style={{ color: 'var(--accent)' }} />}
-              </button>
-            );
-          })}
-        </div>
-      </Section>
-
-      <Section title="Reasoning">
-        <Row label="Show the model's thinking" help="Reveal the live reasoning timeline as answers stream in.">
-          <Switch checked={thinking !== false} onChange={(v) => saveThinking(v)} />
-        </Row>
-        <Row label="Reasoning effort" help="Higher effort means deeper reasoning and slower answers (for models that support it).">
-          <SegmentedControl box value={effort || 'default'} onChange={(v) => saveEffort(v === 'default' ? null : v)}
-            options={[{ value: 'default', label: 'Auto' }, ...EFFORT_LEVELS.filter((e) => e.id !== 'max').map((e) => ({ value: e.id, label: e.label }))]} />
-        </Row>
-      </Section>
-    </div>
   );
 }
