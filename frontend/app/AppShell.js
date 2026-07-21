@@ -715,6 +715,18 @@ export default function AppShell() {
   // & Initiatives). Every other ("bare") section renders into the shell's `.view`.
   const SELF_LAYOUT = new Set(['products', 'initiatives', 'integrations', 'launches', 'help', 'pages']);
   const shell = (content) => {
+    /* SETTINGS IS ITS OWN DESTINATION (2026-07-21) — like Jira's or Amplitude's settings: it
+       replaces the whole app chrome (master panel + breadcrumb bar) with a dedicated rail led by
+       "Back to app". So it short-circuits the normal shell entirely rather than rendering into a
+       section slot. `billing` rides along because SettingsPage owns that pane too. */
+    if (activeSection === 'settings' || activeSection === 'billing') {
+      return (
+        <div className="app atmos-app app--settings" data-route={activeSection}
+             data-collapsed="0" style={{ '--zoom': String(zoom) }}>
+          {content}
+        </div>
+      );
+    }
     const self = SELF_LAYOUT.has(activeSection);
     const onChat = activeSection === 'chat' && canChat && can('chat.use');
     const onLiveChat = activeSection === 'livechat' && !sectionBlocked('livechat');
@@ -888,6 +900,7 @@ export default function AppShell() {
     else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={navigateTo} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} onOpenChange={setDetailId} can={can} />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage
+        standalone
         initialCategory={activeSection === 'billing' ? 'billing' : settingsCategory}
         session={session}
         applyPayload={applyPayload}

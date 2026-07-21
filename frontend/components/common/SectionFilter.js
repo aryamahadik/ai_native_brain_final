@@ -1,0 +1,221 @@
+'use client';
+/* ─────────────────────────────────────────────────────────────────────────────
+   SectionFilter + TopBarSearch — the two controls that replaced the per-section
+   left rails (My tasks, Inbox, Products, Launches, Team, Integrations, Reports).
+
+   Both are generalised straight out of InitiativesPage, and they render the SAME
+   markup and class names (.iv-filterbtn / .iv-filterpop*, now global in
+   app/styles/app.css), so every section's filter control is pixel-identical to
+   the Initiatives one by construction rather than by convention.
+
+   A rail listed its filters as always-visible counted rows. That does not
+   collapse into a dropdown one-for-one, so the shape here is deliberate:
+     · rows    → the mutually-exclusive scopes a rail rendered as a group
+                 (one active value at a time, opens a submenu)
+     · toggles → the independent on/off flags
+   `count` on an option is optional and renders as the muted number the rail used
+   to show, so nothing is lost in the move.
+   ───────────────────────────────────────────────────────────────────────────── */
+import { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { useAtmos, Icon, Switch } from '@/components/atmos-ui';
+
+const POP_W = 268;   // keep in sync with .iv-filterpop width in app.css
+const SUB_W = 240;
+
+/* Portals a section-owned control into the breadcrumb bar's right-hand slot.
+   The slot only exists while TopBar is mounted, so this renders nothing when the
+   bar is absent (a self-layout section) instead of throwing. */
+export function TopBarSearch({ value, onChange, placeholder = 'Search…', ariaLabel }) {
+  const [slot, setSlot] = useState(null);
+  useEffect(() => {
+    // The bar mounts in the same commit as the page, so resolve the node after paint.
+    setSlot(document.getElementById('atmos-topbar-slot'));
+  }, []);
+  if (!slot) return null;
+  return createPortal(
+    <div className="search topbar__search">
+      <Icon name="search" size={14} />
+      <input
+        className="input"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={ariaLabel || placeholder}
+      />
+    </div>,
+    slot,
+  );
+}
+
+export default function SectionFilter({
+  rows = [],       // [{ key, label, value, options:[{value,label,count}], onChange, allValue='all' }]
+  toggles = [],    // [{ key, label, checked, onChange }]
+  onReset,
+  ariaLabel = 'Filter',
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const [sub, setSub] = useState(null);
+  const [subPos, setSubPos] = useState({ top: 0, left: 0 });
+  const btnRef = useRef(null);
+  const popRef = useRef(null);
+  const rowRefs = useRef({});
+  // The app shell applies `zoom`, and a position:fixed element inside a zoomed ancestor is
+  // DOUBLE-ZOOMED — getBoundingClientRect() returns real viewport pixels but the fixed panel is
+  // scaled again, landing nowhere near the trigger. Portal to the same unzoomed body host the
+  // shared Menu uses; then fixed + raw rect coords agree.
+  const { host } = useAtmos();
+
+  const isOn = (r) => r.value !== (r.allValue ?? 'all');
+  const active = rows.filter(isOn).length + toggles.filter((t) => t.checked).length;
+
+  const place = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.bottom + 6, left: Math.max(8, r.right - POP_W) });
+  };
+  const toggle = () => {
+    if (open) { setOpen(false); setSub(null); return; }
+    place();
+    setOpen(true);
+  };
+
+  // Close on outside click / Escape; dismiss on scroll or resize.
+  //
+  // ANY click inside `#atmos-overlay-root` counts as INSIDE — every atmos-ui portalled overlay
+  // lives there, including our own submenu. Without that whitelist, clicking an option closed the
+  // whole popover before the value could commit.
+  useEffect(() => {
+    if (!open) return undefined;
+    const overlayHost = typeof document !== 'undefined'
+      ? document.getElementById('atmos-overlay-root') : null;
+    const onDown = (e) => {
+      if (popRef.current?.contains(e.target)) return;
+      if (btnRef.current?.contains(e.target)) return;
+      if (overlayHost?.contains(e.target)) return;
+      setOpen(false); setSub(null);
+    };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (sub) { setSub(null); return; }   // close the submenu first
+      setOpen(false);
+    };
+    const dismiss = () => { setOpen(false); setSub(null); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('resize', dismiss);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('resize', dismiss);
+    };
+  }, [open, sub]);
+
+  // Open a submenu anchored to its row, to the RIGHT of the popover when there is room.
+  const openSub = (key) => {
+    if (!key) { setSub(null); return; }
+    const rect = rowRefs.current[key]?.getBoundingClientRect();
+    if (!rect) return;
+    const gap = 6;
+    const roomRight = window.innerWidth - rect.right;
+    const left = roomRight >= SUB_W + 16 ? rect.right + gap : rect.left - SUB_W - gap;
+    setSubPos({ top: rect.top, left: Math.max(8, left) });
+    setSub(key);
+  };
+
+  const reset = () => {
+    rows.forEach((r) => r.onChange(r.allValue ?? 'all'));
+    toggles.forEach((t) => { if (t.checked) t.onChange(false); });
+    onReset?.();
+    setSub(null);
+  };
+
+  const labelFor = (r) => r.options.find((o) => o.value === r.value)?.label ?? r.options[0]?.label ?? '';
+
+  const popTree = (
+    <div ref={popRef} className="iv-filterpop atmos-ui" role="dialog" aria-label={ariaLabel}
+         style={{ position: 'fixed', top: pos.top, left: pos.left }}>
+      <div className="iv-filterpop__hd">
+        <span className="iv-filterpop__title">Filter</span>
+        {active > 0 && (
+          <button type="button" className="iv-filterpop__clear" onClick={reset}>Reset</button>
+        )}
+      </div>
+
+      {rows.length > 0 && (
+        <div className="iv-filterpop__grid">
+          {rows.map((r) => (
+            <button
+              key={r.key}
+              type="button"
+              ref={(el) => { rowRefs.current[r.key] = el; }}
+              className={`iv-filterpop__rowbtn${sub === r.key ? ' is-open' : ''}${isOn(r) ? ' is-on' : ''}`}
+              onClick={(e) => { e.stopPropagation(); openSub(sub === r.key ? null : r.key); }}
+              aria-haspopup="menu"
+              aria-expanded={sub === r.key}
+            >
+              <span className="iv-filterpop__k">{r.label}</span>
+              <span className="iv-filterpop__v">{labelFor(r)}</span>
+              <span className="iv-filterpop__chev"><Icon name="chevDown" size={12} /></span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {toggles.length > 0 && (
+        <div className="iv-filterpop__group">
+          <div className="iv-filterpop__caption">Show</div>
+          {toggles.map((t) => (
+            <label key={t.key} className="iv-filterpop__sw">
+              <span>{t.label}</span>
+              <Switch checked={!!t.checked} onChange={() => t.onChange(!t.checked)} aria-label={t.label} />
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const subRow = sub && rows.find((r) => r.key === sub);
+  const subTree = subRow && (
+    <div className="iv-filterpop__sub atmos-ui" role="menu"
+         style={{ position: 'fixed', top: subPos.top, left: subPos.left }}>
+      {subRow.options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          className={`iv-filterpop__opt${subRow.value === o.value ? ' is-sel' : ''}`}
+          onClick={() => { subRow.onChange(o.value); setSub(null); }}
+        >
+          <span>{o.label}</span>
+          {/* the rail used to show a count next to every scope — keep it */}
+          {o.count != null && subRow.value !== o.value && (
+            <span className="iv-filterpop__n">{o.count}</span>
+          )}
+          {subRow.value === o.value && <Icon name="check" size={13} />}
+        </button>
+      ))}
+    </div>
+  );
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={`btn iv-filterbtn${active ? ' iv-filterbtn--on' : ''}`}
+        onClick={toggle}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+      >
+        <Icon name="filter" size={14} />
+        Filter
+        {active > 0 && <span className="iv-filterbtn__n">{active}</span>}
+      </button>
+      {open && (host ? createPortal(popTree, host) : popTree)}
+      {open && subTree && (host ? createPortal(subTree, host) : subTree)}
+    </>
+  );
+}

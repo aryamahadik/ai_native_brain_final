@@ -1,40 +1,22 @@
 /* Team section — premium redesign (scoped under .tm-page) */
 
 /* ==========================================================================
-   TEAM RAIL — the contextual left filter panel (the SubnavShell `.tm-nav`), a
-   full-height rail beside the sidebar that "cuts through" the 52px TopBar so its
-   title sits flush with the sidebar top (the My-tasks / Inbox pattern). Team is a
-   bare section (renders under the shell TopBar), so we pull the rail UP over the
-   bar and pad the bar's left edge by the rail width (236 + 20 gap = 256), leaving
-   the bar over the MAIN column only. Keyed on the shell's [data-route="team"].
+   TEAM LAYOUT — the "WORKSPACE / Section / Filters" rail was REMOVED (2026-07-21);
+   its seat filters live in the header Filter dropdown. No rail to cut through the
+   TopBar and no rail width to clear, so the 256px `.topbar { padding-left }` that
+   lived here is gone — it was shoving the breadcrumb into the middle of the page.
+   The main column keeps its own scroll, sized off --topbar-h (a hardcoded 52px is
+   what produced the 22px phantom scrollbar).
    ========================================================================== */
-.app[data-route="team"] .topbar { padding-left: 256px; }
 .app[data-route="team"] .split { overflow: visible; }
-/* the rail rises over the TopBar and fills the viewport */
-.split[data-team] .tm-nav {
-  margin-top: -52px;
-  height: var(--vh100);
-  min-height: 0;
-  position: relative;
-  z-index: calc(var(--z-sticky, 200) + 1);
-}
-/* the rail head aligns to the 52px TopBar band so "Team" sits at the very top */
-.split[data-team] .tm-nav .subnav__head { height: 52px; }
-/* the main column owns its own scroll so the rail stays put while content scrolls */
 .split[data-team] > .split__main {
   min-height: 0;
   overflow-y: auto;
-  height: calc(var(--vh100) - 52px);
+  height: calc(var(--vh100) - var(--topbar-h));
 }
 
-/* narrow screens: drop the rail back into normal flow (a strip on top) so nothing clips */
 @media (max-width: 900px) {
-  .app[data-route="team"] .topbar { padding-left: 20px; }
   .split[data-team] { flex-direction: column; overflow: visible; }
-  .split[data-team] .tm-nav {
-    width: auto; height: auto; margin-top: 0;
-    border-right: 0; border-bottom: 1px solid var(--hairline);
-  }
   .split[data-team] > .split__main { height: auto; }
 }
 
@@ -72,33 +54,6 @@
 }
 
 /* ---- Main column header ---- */
-.tm-page .tm-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 20px;
-}
-.tm-page .tm-head__eyebrow {
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: var(--t-2xs, 10px);
-  text-transform: uppercase;
-  letter-spacing: .12em;
-  color: var(--text-3);
-  margin-bottom: 6px;
-}
-.tm-page .tm-head__title {
-  font-size: var(--t-h1, 30px);
-  font-weight: 600;
-  line-height: 1.1;
-  margin: 0 0 6px;
-  color: var(--text);
-}
-.tm-page .tm-head__sub {
-  font-size: var(--t-sm);
-  color: var(--text-2);
-  max-width: 52ch;
-}
 
 /* ---- Stat tiles ---- */
 .tm-page .tm-tiles {
@@ -384,3 +339,25 @@
   border-radius: var(--r-sm, 6px);
   background: var(--fill);
 }
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   CONSISTENCY WITH THE REST OF THE APP (2026-07-21)
+   Team now renders inside the shared page panel (.view__pad:has(> .phead) in
+   app.css), so its own surfaces must NOT redraw a box inside that box. Every rule
+   below is scoped to the panel, so the Settings-embedded Team (.tm-page--embed,
+   which has no panel around it) keeps its original standalone chrome.
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* The roster runs FLAT inside the card — hairline row dividers only, exactly like
+   the Initiatives table (.tbl--card). The border + radius here read as a second,
+   competing box against the panel edge. */
+/* NOTE the scope: .tm-page is an ANCESTOR of .view__pad (it wraps the whole section),
+   so `.view__pad ... .tm-page` could never match. Scope on .split[data-team] instead —
+   that IS inside .tm-page and only exists in the standalone (panelled) layout. */
+.split[data-team] .tm-table { border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.split[data-team] .tm-thead { background: transparent; }
+
+/* Stat tiles + the plan card step DOWN to the fill tint instead of sitting
+   white-on-white, matching how nested .card surfaces behave in the panel. */
+.split[data-team] .tm-tile,
+.split[data-team] .tm-plan { background: var(--fill); border-color: transparent; }

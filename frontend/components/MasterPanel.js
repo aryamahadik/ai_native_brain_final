@@ -45,7 +45,9 @@ export const NAV_GROUPS = [
     { id: 'activity',     label: 'Activity log',      icon: 'activity' },
     { id: 'integrations', label: 'Integrations',      icon: 'plug' },
     { id: 'storage',      label: 'Storage',           icon: 'archive' },
-    { id: 'billing',      label: 'Billing',           icon: 'card' },
+    /* Billing was removed from the rail (2026-07-21). The section itself still exists —
+       Settings → "Plan & usage" renders it (SettingsPage handles activeSection 'billing'),
+       so the route stays reachable without a top-level nav item. */
     { id: 'settings',     label: 'Settings',          icon: 'settings' },
     { id: 'help',         label: 'Help & docs',       icon: 'help' },
   ] },

@@ -16,6 +16,7 @@ import {
   Button, IconButton, Chip, Select, BrandLogo, StatusPill, Modal,
   Search, Input, Spinner, Skeleton, EmptyState, Icon, useMenu, useToast,
 } from '@/components/atmos-ui';
+import SectionFilter from '@/components/common/SectionFilter';
 
 const fmt = (n) => (n == null ? '' : n.toLocaleString());
 const initials = (name) => (name || '?').slice(0, 2).toUpperCase();
@@ -116,7 +117,7 @@ function scopeItems(items, cat) {
 
 // ── landing: ALL integrations (connecting is the primary flow), grouped by
 //    category, scoped by the subnav's category filter — with an "Add" button ──
-function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll, onRunBrain }) {
+function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll, onRunBrain, cats = [], onCat }) {
   const connected = items.filter(isConnected);
   const visible = scopeItems(items, cat);
   const groups = groupByCategory(visible,
@@ -147,14 +148,21 @@ function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll, onRu
           {onRunBrain && (
             <Button icon="bolt" onClick={onRunBrain} title="Run the write-path pipeline">Run AI Brain</Button>
           )}
-          <Button variant="accent" pill icon="plus" onClick={onAdd}>Add integration</Button>
+          <SectionFilter
+            ariaLabel="Filter integrations"
+            rows={[{ key: 'cat', label: 'Category', value: cat, onChange: onCat,
+              options: cats.map((c) => ({ value: c.value, label: c.label, count: c.count })) }]}
+            onReset={() => onCat && onCat('all')}
+          />
+          {/* the accent-filled pill shouted next to Sync all / Run AI Brain — standard register now */}
+          <Button icon="plus" onClick={onAdd}>Add integration</Button>
         </div>
       </div>
 
       {visible.length === 0 ? (
         <EmptyState icon="plug" title="No integrations here">
           <p className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 12 }}>Nothing matches this filter yet.</p>
-          <Button variant="accent" pill icon="plus" onClick={onAdd}>Add an integration</Button>
+          <Button icon="plus" onClick={onAdd}>Add an integration</Button>
         </EmptyState>
       ) : (
         groups.map(([category, rows]) => (
@@ -928,9 +936,10 @@ export default function IntegrationConnect({ onRunBrain, deepLink, onConsumeDeep
         <Detail key={openSlug} slug={openSlug} initialTab={pendingTab ? (SLUG_TABS[pendingTab] || null) : null} onTabChange={(label) => onSubChange?.(TAB_SLUGS[label] || null)} onBack={() => { setOpenSlug(null); getCatalog().then(setCatalog); }} toast={toast} connectedCount={stats.connected} />
       ) : (
         <div className="row ig-work">
-          <IntegrationsSubnav mode="catalog" cats={cats} cat={cat} onCat={setCat}
-                              onConnect={() => setOpenSlug(null)} onBrain={onRunBrain} />
-          <Catalog items={catalog.integrations} cat={cat} onOpen={(s) => { setPendingTab(null); setOpenSlug(s); }} onAdd={() => setPickerOpen(true)} stats={stats}
+          {/* The catalog's "SETUP · Categories" rail was removed (2026-07-21) — every row was a
+              category FILTER, so it is now the header Filter dropdown, like Initiatives. The
+              DETAIL views keep their rail: that one is tab navigation, not filters. */}
+          <Catalog items={catalog.integrations} cat={cat} cats={cats} onCat={setCat} onOpen={(s) => { setPendingTab(null); setOpenSlug(s); }} onAdd={() => setPickerOpen(true)} stats={stats}
                    onSyncAll={onSyncAll} syncingAll={syncingAll} onRunBrain={onRunBrain} />
         </div>
       )}

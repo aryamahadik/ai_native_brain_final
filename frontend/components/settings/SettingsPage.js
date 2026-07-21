@@ -106,6 +106,7 @@ function Section({ title, desc, children, footer, danger }) {
 }
 
 export default function SettingsPage({
+  standalone = false,   // full-screen shell with its own rail + "Back to app" (AppShell passes this)
   session,
   applyPayload,
   theme = 'dark',
@@ -150,9 +151,48 @@ export default function SettingsPage({
   const activeNav = NAV.flatMap((g) => g.items).find((i) => i.id === cat) || null;
   const activeGroup = NAV.find((g) => g.items.some((i) => i.id === cat))?.group || '';
 
+  /* STANDALONE SETTINGS SHELL (2026-07-21) — Settings is its own destination, like Jira's or
+     Amplitude's: it replaces the app chrome entirely with a dedicated rail led by "Back to app",
+     rather than sitting inside the normal section layout. `standalone` is passed by AppShell;
+     the Settings-embedded contexts (and any future inline use) keep the original layout. */
+  const railNav = (
+    <nav className="set-rail" aria-label="Settings">
+      <button type="button" className="set-rail__back" onClick={() => onNavigate?.('dashboard')}>
+        <Icon name="back" size={15} />
+        <span>Back to app</span>
+      </button>
+      <div className="set-rail__scroll">
+        {visibleNav.map((g) => (
+          <div className="set-rail__group" key={g.group}>
+            <div className="set-rail__gtitle">{g.group}</div>
+            {g.items.map((it) => (
+              <button
+                type="button"
+                key={it.id}
+                className={`set-rail__item${cat === it.id ? ' is-active' : ''}`}
+                aria-current={cat === it.id ? 'page' : undefined}
+                onClick={() => setCat(it.id)}
+              >
+                <span className="set-rail__ico"><Icon name={it.icon} size={15} /></span>
+                <span>{it.label}</span>
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+      <button type="button" className="set-rail__item set-rail__item--danger" onClick={async () => {
+        if (await confirmDialog('You’ll need to sign in again to get back in.', { title: 'Sign out?', confirmLabel: 'Sign out' })) onLogout();
+      }}>
+        <span className="set-rail__ico"><Icon name="logout" size={15} /></span>
+        <span>Sign out</span>
+      </button>
+    </nav>
+  );
+
   return (
-    <div className="view__pad set">
-      <div className="psettings">
+    <div className={standalone ? 'set-shell' : 'view__pad set'}>
+      <div className={standalone ? 'set-shell__body' : 'psettings'}>
+        {standalone ? railNav : (
         <SubnavShell title="Settings">
           {visibleNav.flatMap((g) => [
             <SubnavGroup key={g.group}>{g.group}</SubnavGroup>,
@@ -171,6 +211,7 @@ export default function SettingsPage({
             if (await confirmDialog('You’ll need to sign in again to get back in.', { title: 'Sign out?', confirmLabel: 'Sign out' })) onLogout();
           }} />
         </SubnavShell>
+        )}
 
         <main className="set-main">
           <div className="phead">

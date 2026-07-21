@@ -9,7 +9,7 @@ import {
   Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs, PillFlag, Search,
   MergedList, EmptyState, Thinking, Tabs, Modal,
 } from '@/components/atmos-ui';
-import TeamSubnav from './TeamSubnav';
+import SectionFilter from '@/components/common/SectionFilter';
 import MemberPermissions from '@/components/iam/MemberPermissions';
 import '@/components/iam/permissions.css';
 import './team.css';
@@ -194,11 +194,14 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   const maxCount = members.filter((m) => (m.seat_type || 'chat') !== 'power').length;
   const powerCount = members.filter((m) => (m.seat_type || 'chat') === 'power').length;
   // Left-rail filters — by SEAT (Max/Power) + pending invites. No roles.
+  /* `count` was MISSING here, and shownFilters below drops anything with `count > 0` false —
+     so Max/Power/Pending were only ever visible while already selected. Every number was
+     already computed above; wiring them makes the filter list complete. */
   const railFilters = [
-    { key: 'all', label: 'All members', icon: 'users' },
-    { key: 'max', label: 'Max seat', icon: 'spark' },
-    { key: 'power', label: 'Power seat', icon: 'layers' },
-    { key: 'pending', label: 'Pending invites', icon: 'mail' },
+    { key: 'all', label: 'All members', icon: 'users', count: memberCount },
+    { key: 'max', label: 'Max seat', icon: 'spark', count: maxCount },
+    { key: 'power', label: 'Power seat', icon: 'layers', count: powerCount },
+    { key: 'pending', label: 'Pending invites', icon: 'mail', count: pendingCount },
   ];
   const railMatch = (m) => {
     switch (filter) {
@@ -250,21 +253,33 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
 
   // ── Section header (main column) — shown standalone; the Settings embed provides its own PaneHeader ──
   const tmHead = !embedded ? (
-    <div className="tm-head">
-      <div>
-        <div className="tm-head__eyebrow">WORKSPACE</div>
+    <div className="phead">
+      <div className="phead__title">
+        <div className="eyebrow">WORKSPACE</div>
         {/* The title stays "Team" for everyone — it must agree with the nav item, the breadcrumb and
             the subnav rail head. Only the strapline adapts: a viewer manages nothing. */}
-        <h1 className="tm-head__title">Team</h1>
-        <div className="tm-head__sub">
+        <h1>Team</h1>
+        <div className="phead__sub">
           {readOnly
             ? <>Everyone with access to <b>{wsName}</b>.</>
             : <>Manage who has access to <b>{wsName}</b> — roles, permissions, and what each person can do.</>}
         </div>
       </div>
-      {canInvite && !membersLocked && (
-        <Button variant="accent" pill icon="link" onClick={focusInvite}>Invite member</Button>
-      )}
+      {/* Filter + Invite, same anatomy and the same STANDARD outlined button register as
+          Initiatives — the accent-filled pill made Invite shout over the whole page. The
+          "Section / Filters" left rail was removed; its seat filters are the dropdown row. */}
+      <div className="row gap2">
+        <SectionFilter
+          ariaLabel="Filter members"
+          rows={[{ key: 'seat', label: 'Members', value: filter,
+            onChange: setFilter,
+            options: shownFilters.map((f) => ({ value: f.key, label: f.label, count: f.count })) }]}
+          onReset={() => { setFilter('all'); setQ(''); }}
+        />
+        {canInvite && !membersLocked && (
+          <Button icon="link" onClick={focusInvite}>Invite member</Button>
+        )}
+      </div>
     </div>
   ) : null;
 
@@ -683,16 +698,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   // ── Standalone — the canonical shell subnav left rail (Data / My-tasks pattern) ──
   return (
     <div className={pageCls}>
-      <div className="split" data-team style={{ minHeight: 'calc(var(--vh100) - 52px)', overflow: 'visible' }}>
-        <TeamSubnav
-          tab="members"
-          onTab={setTab}
-          memberCount={memberCount}
-          filter={filter}
-          onFilter={setFilter}
-          railFilters={shownFilters}
-          onClear={() => setFilter('all')}
-        />
+      <div className="split" data-team style={{ minHeight: 'calc(var(--vh100) - var(--topbar-h))', overflow: 'visible' }}>
         <div className="split__main">
           <div className="view__pad view__pad--wide">
             {tmHead}

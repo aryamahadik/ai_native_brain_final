@@ -9,7 +9,7 @@
    and the content scrolls separately — never the whole page. The split gets its bound
    two ways: self-layout sections render .split directly under .app (stretched to
    --vh100 via `style={{flex:1,minHeight:0}}`); bare sections give .split an explicit
-   `style={{height:'calc(var(--vh100) - 52px)'}}` (below the 52px topbar). Either way
+   `style={{height:'calc(var(--vh100) - var(--topbar-h))'}}` (below the 52px topbar). Either way
    `overflow:hidden` here clips, and the flex children below own the scroll. */
 .split{ display:flex; min-height:0; overflow:hidden; }
 .split__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; overflow-y:auto; }
@@ -88,7 +88,7 @@
 .src-row:hover svg:last-child{ opacity:1; }
 
 /* ============================= CHAT ======================================== */
-.chat{ display:flex; height:calc(var(--vh100) - 52px); min-height:0; }
+.chat{ display:flex; height:calc(var(--vh100) - var(--topbar-h)); min-height:0; }
 .chat__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; position:relative; }
 /* no bottom padding reserve needed — the STICKY composer (below) occupies its own space in normal
    flow, so the scroll area never needs a guessed/measured clearance amount. */
@@ -1582,7 +1582,7 @@
 .subnav--cal .cal-side{ border-right:0; height:100%; flex:1 1 auto; background:transparent; }
 /* keep every round element a true circle regardless of flex/grid stretching */
 .cal-av,.cal-mini-cell,.cal-tg-date,.cal-cell-num,.cal-mw-av,.cal-dot,.cal-legend-dot,.cal-chip-dot,.cal-mw-dot{ aspect-ratio:1; flex:0 0 auto; }
-.calx-cal{ height:calc(var(--vh100) - 52px); display:flex; flex-direction:column; min-height:0; background:var(--bg); }
+.calx-cal{ height:calc(var(--vh100) - var(--topbar-h)); display:flex; flex-direction:column; min-height:0; background:var(--bg); }
 .cal-toolbar{ display:flex; align-items:center; gap:12px; padding:9px 18px; border-bottom:1px solid var(--hairline); flex:0 0 auto; }
 .cal-toolbar-sp{ flex:1 1 auto; }
 

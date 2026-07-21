@@ -21,7 +21,7 @@
 
    ATMOSPHOR PORT: static surfaces use real atmosphor classes
    (.view/.phead/.ptile-grid/.ptile/.kpis/.tbl/.ladder/.pset-x/.set-x); the
-   catalog rail is atmos-ui SubnavShell/SubnavGroup/SubItem, the New-product
+   catalog filters live in the header SectionFilter (the rail was removed), the New-product
    flow is an atmos-ui Modal-style dialog with Field/Input/Textarea/Select, and
    Button/IconButton/Chip/EmptyState/Skeleton/Tabs come from '@/components/atmos-ui'.
    All data-fetching / state / handlers below are UNCHANGED.
@@ -38,9 +38,10 @@ import { PREMIUM_BANNERS, ProductBanner, isProductBannerId, premiumBannerName } 
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import {
   Button, IconButton, Select, Field, Input, Textarea, Search,
-  SubnavShell, SubnavGroup, SubItem, Tabs,
+  Tabs,
   EmptyState, Skeleton, Icon, BrandLogo, Ladder,
 } from '@/components/atmos-ui';
+import SectionFilter from '@/components/common/SectionFilter';
 import './products.css';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — order = the ladder.
@@ -308,47 +309,34 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
     catch (e) { setProducts(prev); setError(e.message || 'Could not delete the product'); }
   }
 
-  // ── Contextual catalog rail (Health filters + Owners) — atmos Subnav ──
-  const rail = (
-    <SubnavShell
-      sub="Catalog"
-      title="Products"
-      actions={canEdit ? <IconButton variant="ghost" size="sm" icon="plus" title="New product" onClick={() => setModal(true)} /> : null}
-    >
-      <SubnavGroup>Health</SubnavGroup>
-      <SubItem
-        icon="grid" label="All products" badge={(products || []).length}
-        active={isActive('all')}
-        onClick={() => { setFilter({ type: 'all' }); setSel(null); }}
-      />
-      <SubItem
-        icon="check" label="Healthy" badge={healthyCount}
-        active={isActive('health', 'healthy')}
-        onClick={() => { setFilter({ type: 'health', value: 'healthy' }); setSel(null); }}
-      />
-      <SubItem
-        icon="flag" label="At risk" badge={atRiskCount}
-        active={isActive('health', 'at_risk')}
-        onClick={() => { setFilter({ type: 'health', value: 'at_risk' }); setSel(null); }}
-      />
-      {owners.length > 0 && (
-        <>
-          <SubnavGroup>Owners</SubnavGroup>
-          {owners.map((o) => (
-            <SubItem
-              key={o.name} avatarId={o.avatar || ''} avatarSeed={o.member?.email || o.name} label={o.name} badge={o.count}
-              active={isActive('owner', o.name)}
-              onClick={() => { setFilter({ type: 'owner', value: o.name }); setSel(null); }}
-            />
-          ))}
-        </>
-      )}
-    </SubnavShell>
+  /* The "Catalog / Health / Owners" left rail was removed (2026-07-21). Every entry in it was a
+     FILTER, so they now live in the header's Filter dropdown alongside the New-product action,
+     matching Initiatives. `filter` keeps its one-at-a-time shape, so picking a health scope
+     clears an owner scope exactly as clicking another rail row used to. */
+  const catalogFilter = (
+    <SectionFilter
+      ariaLabel="Filter products"
+      rows={[
+        { key: 'health', label: 'Health',
+          value: filter.type === 'health' ? filter.value : 'all',
+          onChange: (v) => { setFilter(v === 'all' ? { type: 'all' } : { type: 'health', value: v }); setSel(null); },
+          options: [
+            { value: 'all', label: 'All products', count: (products || []).length },
+            { value: 'healthy', label: 'Healthy', count: healthyCount },
+            { value: 'at_risk', label: 'At risk', count: atRiskCount },
+          ] },
+        ...(owners.length > 0 ? [{ key: 'owner', label: 'Owner',
+          value: filter.type === 'owner' ? filter.value : 'all',
+          onChange: (v) => { setFilter(v === 'all' ? { type: 'all' } : { type: 'owner', value: v }); setSel(null); },
+          options: [{ value: 'all', label: 'All owners' },
+            ...owners.map((o) => ({ value: o.name, label: o.name, count: o.count }))] }] : []),
+      ]}
+      onReset={() => { setFilter({ type: 'all' }); setSel(null); }}
+    />
   );
 
   return (
     <div className="split" style={{ flex: 1, minHeight: 0 }}>
-      {rail}
       <div className="view">
         <div className="view__pad view__pad--wide">
           {!products ? (
@@ -387,13 +375,18 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
                     <span>·</span><span>{(inits || []).length} active initiative{(inits || []).length === 1 ? '' : 's'}</span>
                   </div>
                 </div>
-                {canEdit && <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>New product</Button>}
+                {/* Filter + primary action, same anatomy and same STANDARD outlined button
+                    register as Initiatives — the accent-filled pill shouted over the page. */}
+                <div className="row gap2">
+                  {catalogFilter}
+                  {canEdit && <Button icon="plus" onClick={() => setModal(true)}>New product</Button>}
+                </div>
               </div>
               {error && <div className="banner banner--danger" role="alert">{error}</div>}
               {products.length === 0 ? (
                 <EmptyState icon="grid" title="No products yet">
                   <p className="faint">Add your first product — everything you investigate and ship orbits it.</p>
-                  <Button variant="accent" pill icon="plus" onClick={() => setModal(true)}>Add product</Button>
+                  <Button icon="plus" onClick={() => setModal(true)}>Add product</Button>
                 </EmptyState>
               ) : shown.length === 0 ? (
                 <EmptyState icon="filter" title="Nothing here">
@@ -479,7 +472,7 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavi
         {/* Gated by the Initiatives section's own permission — offering a jump the shell will refuse
             is what used to read as "it just went somewhere else". */}
         {can('initiative.view') ? (
-          <Button variant="accent" pill icon="plus" onClick={() => onNavigate && onNavigate('initiatives')}>New initiative</Button>
+          <Button icon="plus" onClick={() => onNavigate && onNavigate('initiatives')}>New initiative</Button>
         ) : null}
       </div>
 

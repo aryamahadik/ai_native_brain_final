@@ -1,14 +1,15 @@
 'use client';
 
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getMyTasks } from '@/lib/actApi';
 import { teamApi } from '@/lib/teamApi';
 import { FLOW_META, TYPE_ICON, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate } from '@/components/act/util';
 import {
-  SubnavShell, SubnavGroup, SubItem, SegmentedControl, Search, Icon,
-  Skeleton, Button, EmptyState, useMenu,
+  SegmentedControl, Icon,
+  Skeleton, Button, EmptyState,
 } from '@/components/atmos-ui';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import './mytasks.css';
 
 /* status (7 real Act states) → the 4 board phases. */
@@ -52,7 +53,6 @@ export default function MyTasksPage({ onOpenTask }) {
   const [f, setF] = useState({ ini: '', type: '', pri: '', metric: '' });
   const [q, setQ] = useState('');
   const [members, setMembers] = useState([]);
-  const openMenu = useMenu();
 
   const load = useCallback(async () => {
     setErr('');
@@ -126,37 +126,9 @@ export default function MyTasksPage({ onOpenTask }) {
     || (PRIO_ORDER.indexOf(a.priority) - PRIO_ORDER.indexOf(b.priority))
     || String(a.title || '').localeCompare(String(b.title || ''));
 
-  const anyFilter = f.ini || f.type || f.pri || f.metric || q;
   const setFilter = (patch) => setF((s) => ({ ...s, ...patch }));
   const openTask = (t) => onOpenTask && onOpenTask(t.initiative_id, t.id);
 
-  /* ---------- filter menu openers (atmos Menu popovers) ---------- */
-  const iniBtn = useRef(null);
-  const typeBtn = useRef(null);
-  const priBtn = useRef(null);
-  const groupBtn = useRef(null);
-  const statusBtn = useRef(null);
-
-  const openIniMenu = (e) => openMenu(e.currentTarget, [
-    { label: 'All initiatives', selected: !f.ini, onClick: () => setFilter({ ini: '' }) }, { sep: true },
-    ...iniList.map((x) => ({ label: `${x.code} · ${x.name}`, sub: `${pool.filter((t) => t.initiative_id === x.id).length}`, dot: x.color, selected: f.ini === x.id, onClick: () => setFilter({ ini: x.id }) })),
-  ]);
-  const openTypeMenu = (e) => openMenu(e.currentTarget, [
-    { label: 'All types', selected: !f.type, onClick: () => setFilter({ type: '' }) }, { sep: true },
-    ...['tech', 'design', 'nontech', 'bug'].map((k) => ({ label: k === 'bug' ? 'Bug' : FLOW_META[k].label, icon: TYPE_ICON[k], selected: f.type === k, onClick: () => setFilter({ type: k }) })),
-  ]);
-  const openPriMenu = (e) => openMenu(e.currentTarget, [
-    { label: 'All priorities', selected: !f.pri, onClick: () => setFilter({ pri: '' }) }, { sep: true },
-    ...PRIO_ORDER.map((p) => ({ label: PRIORITY_META[p].label, dot: PRIORITY_META[p].color, selected: f.pri === p, onClick: () => setFilter({ pri: p }) })),
-  ]);
-  const openGroupMenu = (e) => openMenu(e.currentTarget, Object.keys(GROUPS).map((k) => ({ label: GROUPS[k], selected: group === k, onClick: () => setGroup(k) })));
-  const openStatusMenu = (e) => openMenu(e.currentTarget, [
-    { label: 'All statuses', selected: !f.metric, onClick: () => setFilter({ metric: '' }) }, { sep: true },
-    ...['todo', 'progress', 'review', 'bugs', 'done'].map((k) => ({
-      label: METRICS[k].label, dot: (PHASE[k] || {}).color || (k === 'bugs' ? BUG_COLOR : 'var(--text-3)'),
-      selected: f.metric === k, onClick: () => setFilter({ metric: k }),
-    })),
-  ]);
 
   /* ---------- atoms (mirror the Act board so the look is identical) ---------- */
   const TypeChip = ({ t }) => { const m = typeMeta(t); return <span className="tchip" style={{ '--tc': m.color }}>{m.label}</span>; };
@@ -324,7 +296,6 @@ export default function MyTasksPage({ onOpenTask }) {
   );
 
   const body = view === 'list' ? <List /> : view === 'table' ? <Table /> : <Board />;
-  const iniFilterActive = f.ini;
 
   /* KPI accent colours (mirror the reference KPI_COLOR). */
   const KPI_COLOR = { total: 'var(--accent)', progress: 'var(--accent)', review: 'var(--info)', bugs: 'var(--danger)', done: 'var(--success)' };
@@ -346,32 +317,11 @@ export default function MyTasksPage({ onOpenTask }) {
   };
 
   return (
-    <div className="split" data-tasks style={{ minHeight: 'calc(var(--vh100) - 52px)', overflow: 'visible' }}>
-      {/* left rail — contextual subnav, by initiative (full-height, cuts through the top bar) */}
-      <SubnavShell className="mt-rail" sub="MINE" title={`${(me.name || 'My').split(' ')[0]}’s tasks`}>
-        <SubnavGroup>By initiative</SubnavGroup>
-        <SubItem
-          icon="star"
-          label="All initiatives"
-          badge={pool.length}
-          active={!iniFilterActive}
-          onClick={() => setFilter({ ini: '' })}
-        />
-        {iniList.map((x) => (
-          <div
-            key={x.id}
-            role="button"
-            tabIndex={0}
-            className={`subitem ${iniFilterActive === x.id ? 'subitem--active' : ''}`}
-            onClick={() => setFilter({ ini: x.id })}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFilter({ ini: x.id }); } }}
-          >
-            <span className="subitem__icon"><span className="spill__dot" style={{ display: 'block', width: 9, height: 9, background: x.color }} /></span>
-            <span className="subitem__main"><span className="subitem__t" title={`${x.code} · ${x.name}`}>{x.code} · {x.name}</span></span>
-            <span className="subitem__badge">{pool.filter((t) => t.initiative_id === x.id).length}</span>
-          </div>
-        ))}
-      </SubnavShell>
+    <div className="split" data-tasks style={{ minHeight: 'calc(var(--vh100) - var(--topbar-h))', overflow: 'visible' }}>
+      {/* The "MINE / By initiative" left rail was removed (2026-07-21) — every entry in it was a
+          FILTER, and filters now live in the header's Filter dropdown (Initiative row), exactly
+          like Initiatives. The task search moved to the breadcrumb bar for the same reason. */}
+      <TopBarSearch value={q} onChange={setQ} placeholder="Search tasks…" ariaLabel="Search tasks" />
 
       {/* main — override .dbody's max-width:1320 so the board (view__pad--wide) fills the screen
           instead of leaving a right-side void on wide displays. */}
@@ -387,6 +337,36 @@ export default function MyTasksPage({ onOpenTask }) {
                 <span className="num">{counts.total}</span><span>task{counts.total === 1 ? '' : 's'} across</span>
                 <span className="num">{iniList.length}</span><span>initiative{iniList.length === 1 ? '' : 's'}</span>
               </div>
+            </div>
+            <div className="row gap2">
+              <SectionFilter
+                ariaLabel="Filter tasks"
+                rows={[
+                  { key: 'ini', label: 'Initiative', value: f.ini, allValue: '',
+                    onChange: (v) => setFilter({ ini: v }),
+                    options: [{ value: '', label: 'All initiatives', count: pool.length },
+                      ...iniList.map((x) => ({ value: x.id, label: `${x.code} · ${x.name}`,
+                        count: pool.filter((t) => t.initiative_id === x.id).length }))] },
+                  { key: 'type', label: 'Type', value: f.type, allValue: '',
+                    onChange: (v) => setFilter({ type: v }),
+                    options: [{ value: '', label: 'All types' }, { value: 'bug', label: 'Bug' },
+                      ...Object.entries(FLOW_META).map(([k, m]) => ({ value: k, label: m.label }))] },
+                  { key: 'pri', label: 'Priority', value: f.pri, allValue: '',
+                    onChange: (v) => setFilter({ pri: v }),
+                    options: [{ value: '', label: 'All priorities' },
+                      ...Object.entries(PRIORITY_META).map(([k, m]) => ({ value: k, label: m.label }))] },
+                  { key: 'metric', label: 'Status', value: f.metric, allValue: '',
+                    onChange: (v) => setFilter({ metric: v }),
+                    options: [{ value: '', label: 'All statuses' },
+                      ...Object.entries(METRICS).map(([k, m]) => ({ value: k, label: m.label }))] },
+                  /* Grouping is not a filter, but it belongs with them in one control — it never
+                     counts toward the active badge because its "all" value IS the default. */
+                  { key: 'group', label: 'Group by', value: group, allValue: 'phase',
+                    onChange: setGroup,
+                    options: Object.entries(GROUPS).map(([k, label]) => ({ value: k, label })) },
+                ]}
+                onReset={() => { setQ(''); setGroup('phase'); }}
+              />
             </div>
           </div>
 
@@ -405,15 +385,8 @@ export default function MyTasksPage({ onOpenTask }) {
                     ]}
                   />
                 </div>
-                <div className="actx-filters">
-                  <button ref={iniBtn} type="button" className={`actx-fbtn ${f.ini ? 'is-on' : ''}`} onClick={openIniMenu}>{f.ini ? iniInfo(f.ini).code : 'Initiative'}<Icon name="chevDown" size={10} /></button>
-                  <button ref={typeBtn} type="button" className={`actx-fbtn ${f.type ? 'is-on' : ''}`} onClick={openTypeMenu}>{f.type ? (f.type === 'bug' ? 'Bug' : FLOW_META[f.type].label) : 'Type'}<Icon name="chevDown" size={10} /></button>
-                  <button ref={priBtn} type="button" className={`actx-fbtn ${f.pri ? 'is-on' : ''}`} onClick={openPriMenu}>{f.pri ? PRIORITY_META[f.pri].label : 'Priority'}<Icon name="chevDown" size={10} /></button>
-                  <button ref={statusBtn} type="button" className={`actx-fbtn ${f.metric ? 'is-on' : ''}`} onClick={openStatusMenu}>{f.metric ? METRICS[f.metric].label : 'Status'}<Icon name="chevDown" size={10} /></button>
-                  <button ref={groupBtn} type="button" className="actx-fbtn" onClick={openGroupMenu}><Icon name="layers" size={12} />Group: {GROUPS[group]}<Icon name="chevDown" size={10} /></button>
-                  {anyFilter ? <button type="button" className="actx-fbtn actx-fbtn--clear" onClick={() => { setF({ ini: '', type: '', pri: '', metric: '' }); setQ(''); }}><Icon name="x" size={11} />Clear</button> : null}
-                </div>
-                <Search className="actx-search" placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
+                {/* The inline filter chips + search moved to the header Filter dropdown and the
+                    breadcrumb bar respectively; only the view switch stays on this row. */}
               </div>
             </div>
 

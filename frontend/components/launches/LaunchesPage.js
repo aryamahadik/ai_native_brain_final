@@ -5,7 +5,7 @@ import { lockMeasure, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { Icon, Button, Chip, Skeleton, EmptyState } from '@/components/atmos-ui';
-import LaunchesSubnav from './LaunchesSubnav';
+import SectionFilter from '@/components/common/SectionFilter';
 import MeasureGraphCard from './MeasureGraphCard';
 
 const IMPACT_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
@@ -78,19 +78,13 @@ export default function LaunchesPage({ onOpenInitiative, can = () => true }) {
   }
   if (filters.impact !== 'all') ctxChips.push({ kind: 'impact', label: IMPACT_LABEL[filters.impact] || filters.impact });
 
+  /* NOTE: this wrapper used to carry `alignItems:stretch + minHeight:100%`, which existed only
+     to stretch the removed left rail to full height. Kept, it made the row a full viewport tall
+     PLUS the page panel's bottom margin — i.e. a scrollbar with nothing to scroll. */
   if (data === null) {
     return (
-      <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
-        <LaunchesSubnav
-          counts={{}}
-          filters={filters}
-          onOutcome={() => {}}
-          onOwner={() => {}}
-          onImpact={() => {}}
-          onProduct={() => {}}
-          onClear={() => {}}
-        />
-        <div className="view">
+      <div className="row">
+          <div className="view">
           <div className="view__pad view__pad--wide">
             <Skeleton height={22} width={220} style={{ marginBottom: 10 }} />
             <Skeleton height={80} />
@@ -104,26 +98,9 @@ export default function LaunchesPage({ onOpenInitiative, can = () => true }) {
   const showCandidateStrip = candidates.length > 0 && (filters.outcome === 'all' || filters.outcome === 'candidates');
   const candidateOnlyLane = filters.outcome === 'candidates';
 
-  const SEG = [
-    ['all', 'All', counts.all || 0],
-    ['good', 'Improving', counts.improving || 0],
-    ['bad', 'Regressing', counts.regressing || 0],
-  ];
 
   return (
-    <div className="row" style={{ alignItems: 'stretch', minHeight: '100%' }}>
-      <LaunchesSubnav
-        counts={counts}
-        byOwner={data.by_owner || []}
-        byImpact={data.by_impact || []}
-        byProduct={data.by_product || []}
-        filters={filters}
-        onOutcome={(v) => setFilters((f) => ({ ...f, outcome: v }))}
-        onOwner={(o) => setFilters((f) => ({ ...f, owner: f.owner === o ? 'all' : o }))}
-        onImpact={(im) => setFilters((f) => ({ ...f, impact: f.impact === im ? 'all' : im }))}
-        onProduct={(p) => setFilters((f) => ({ ...f, product: f.product === p ? 'all' : p }))}
-        onClear={() => setFilters((f) => ({ ...f, product: 'all', owner: 'all', impact: 'all' }))}
-      />
+    <div className="row">
 
       <div className="view">
         <div className="view__pad view__pad--wide">
@@ -150,19 +127,37 @@ export default function LaunchesPage({ onOpenInitiative, can = () => true }) {
                 )}
               </div>
             </div>
+            {/* The "DELIVERY" left rail (Outcome · By owner · By impact · By product) was removed
+                (2026-07-21) — all four were filters, so they collapse into this one dropdown,
+                matching Initiatives. The outcome seg went with it: it duplicated the rail's
+                Outcome group, and keeping both would have meant two controls for one value. */}
             <div className="row gap2">
-              <span className="seg seg--box">
-                {SEG.map(([k, label, n]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className={`seg__item${filters.outcome === k ? ' seg__item--active' : ''}`}
-                    onClick={() => setFilters((f) => ({ ...f, outcome: k }))}
-                  >
-                    {label} <span className="seg__n">{n}</span>
-                  </button>
-                ))}
-              </span>
+              <SectionFilter
+                ariaLabel="Filter launches"
+                rows={[
+                  { key: 'outcome', label: 'Outcome', value: filters.outcome,
+                    onChange: (v) => setFilters((f) => ({ ...f, outcome: v })),
+                    options: [
+                      { value: 'all', label: 'All metrics', count: counts.all || 0 },
+                      { value: 'good', label: 'Improving', count: counts.improving || 0 },
+                      { value: 'bad', label: 'Regressing', count: counts.regressing || 0 },
+                      ...(counts.awaiting > 0 ? [{ value: 'awaiting', label: 'Awaiting reading', count: counts.awaiting }] : []),
+                      ...(counts.candidates > 0 ? [{ value: 'candidates', label: 'Ready to track', count: counts.candidates }] : []),
+                    ] },
+                  ...((data.by_owner || []).length ? [{ key: 'owner', label: 'Owner', value: filters.owner,
+                    onChange: (v) => setFilters((f) => ({ ...f, owner: v })),
+                    options: [{ value: 'all', label: 'All owners' },
+                      ...(data.by_owner || []).map((o) => ({ value: o.key, label: o.name, count: o.count }))] }] : []),
+                  ...((data.by_impact || []).length ? [{ key: 'impact', label: 'Impact', value: filters.impact,
+                    onChange: (v) => setFilters((f) => ({ ...f, impact: v })),
+                    options: [{ value: 'all', label: 'All impact' },
+                      ...(data.by_impact || []).map((im) => ({ value: im.key, label: im.label, count: im.count }))] }] : []),
+                  ...((data.by_product || []).length ? [{ key: 'product', label: 'Product', value: filters.product,
+                    onChange: (v) => setFilters((f) => ({ ...f, product: v })),
+                    options: [{ value: 'all', label: 'All products' },
+                      ...(data.by_product || []).map((pr) => ({ value: pr.name, label: pr.name, count: pr.count }))] }] : []),
+                ]}
+              />
             </div>
           </div>
 

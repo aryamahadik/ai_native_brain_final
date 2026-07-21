@@ -8,10 +8,10 @@ import {
 } from '@/lib/meetingsApi';
 import * as livechatApi from '@/lib/livechatApi';
 import {
-  SubnavShell, SubnavGroup, SubItem,
   Button, IconButton, BrandLogo, Gauge, Spark,
   Skeleton, Icon, Textarea,
 } from '@/components/atmos-ui';
+import SectionFilter from '@/components/common/SectionFilter';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { InboxBackground, INBOX_BG_IDS, inboxBgName, getStoredInboxBg, storeInboxBg, inboxBgFor } from '@/lib/inboxBackgrounds';
 import './inbox.css';
@@ -949,31 +949,9 @@ export default function InboxPage({
 
   return (
     <div className="split inbox-split">
-      <SubnavShell sub="NOTIFICATIONS" title="Inbox">
-        <SubnavGroup>Views</SubnavGroup>
-        {VIEW_FILTERS.map((f) => (
-          <SubItem
-            key={f.id}
-            icon={f.icon}
-            label={f.label}
-            badge={f.id === 'all' ? counts.all : f.id === 'archived' ? counts.archived : counts.unread}
-            badgeAccent={f.accent && counts.unread > 0}
-            active={filter === f.id}
-            onClick={() => { setFilter(f.id); setSelId(null); }}
-          />
-        ))}
-        <SubnavGroup>Categories</SubnavGroup>
-        {CAT_FILTERS.map((f) => (
-          <SubItem
-            key={f.id}
-            icon={f.icon}
-            label={f.label}
-            badge={counts[f.id] || 0}
-            active={filter === f.id}
-            onClick={() => { setFilter(f.id); setSelId(null); }}
-          />
-        ))}
-      </SubnavShell>
+      {/* The "NOTIFICATIONS · Views · Categories" left rail was removed (2026-07-21). Every
+          entry was a filter, so both groups now live in the list header's Filter dropdown,
+          matching Initiatives. No topbar search here — the list keeps its own inline search. */}
 
       <div className="inbox-list-col">
         {/* list header — folder + live unread count, search, All·Unread segmented control */}
@@ -993,6 +971,22 @@ export default function InboxPage({
                 <Icon name="check" size={14} />
               </IconButton>
             )}
+            <SectionFilter
+              ariaLabel="Filter notifications"
+              rows={[
+                { key: 'view', label: 'View',
+                  value: VIEW_FILTERS.some((f) => f.id === filter) ? filter : 'all',
+                  onChange: (v) => { setFilter(v); setSelId(null); },
+                  options: VIEW_FILTERS.map((f) => ({ value: f.id, label: f.label,
+                    count: f.id === 'all' ? counts.all : f.id === 'archived' ? counts.archived : counts.unread })) },
+                { key: 'cat', label: 'Category',
+                  value: CAT_FILTERS.some((f) => f.id === filter) ? filter : 'all',
+                  onChange: (v) => { setFilter(v); setSelId(null); },
+                  options: [{ value: 'all', label: 'All categories', count: counts.all },
+                    ...CAT_FILTERS.map((f) => ({ value: f.id, label: f.label, count: counts[f.id] || 0 }))] },
+              ]}
+              onReset={() => { setFilter('all'); setSelId(null); setQ(''); }}
+            />
           </div>
           <div className="nxl-search">
             <Icon name="search" size={13} />
@@ -1007,29 +1001,6 @@ export default function InboxPage({
                 <Icon name="x" size={11} />
               </button>
             ) : null}
-          </div>
-          <div className="nxl-seg" role="tablist" aria-label="View">
-            <button
-              type="button" role="tab" aria-selected={filter === 'all'}
-              className={`nxl-seg__item${filter === 'all' ? ' nxl-seg__item--on' : ''}`}
-              onClick={() => { setFilter('all'); setSelId(null); }}
-            >
-              All <span className="nxl-seg__n">{counts.all}</span>
-            </button>
-            <button
-              type="button" role="tab" aria-selected={filter === 'unread'}
-              className={`nxl-seg__item${filter === 'unread' ? ' nxl-seg__item--on' : ''}`}
-              onClick={() => { setFilter('unread'); setSelId(null); }}
-            >
-              Unread <span className={`nxl-seg__n${counts.unread ? ' nxl-seg__n--accent' : ''}`}>{counts.unread}</span>
-            </button>
-            <button
-              type="button" role="tab" aria-selected={filter === 'archived'}
-              className={`nxl-seg__item${filter === 'archived' ? ' nxl-seg__item--on' : ''}`}
-              onClick={() => { setFilter('archived'); setSelId(null); }}
-            >
-              Archived <span className="nxl-seg__n">{counts.archived}</span>
-            </button>
           </div>
         </div>
         <div className="inbox-list-col__scroll">

@@ -13,6 +13,7 @@ import ReportDocument from '@/components/reports/ReportDocument';
 import {
   Icon, Button, IconButton, FileBadge, Chip, Spinner, Skeleton, EmptyState, useMenu,
 } from '@/components/atmos-ui';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 
@@ -172,6 +173,11 @@ export default function ReportsPage({ openId = null, onConsumeOpen, onOpenChange
 
   return (
     <div className="view__pad view__pad--wide">
+      {/* Search lives in the breadcrumb bar and the category chips collapsed into the header
+          Filter dropdown — the same anatomy as Initiatives. */}
+      {!selected && (
+        <TopBarSearch value={q} onChange={setQ} placeholder="Search reports…" ariaLabel="Search reports" />
+      )}
       <div className="phead">
         <div className="phead__title">
           <div className="eyebrow">SYNTHESIS</div>
@@ -183,29 +189,20 @@ export default function ReportsPage({ openId = null, onConsumeOpen, onOpenChange
             <span>auto-generated from investigations · downloadable</span>
           </div>
         </div>
+        {!selected && (
+          <div className="row gap2">
+            <SectionFilter
+              ariaLabel="Filter reports"
+              rows={[{ key: 'cat', label: 'Category', value: cat, onChange: setCat,
+                options: cats.map((c) => ({ value: c.id, label: c.label, count: c.count })) }]}
+              onReset={() => { setCat('all'); setQ(''); }}
+            />
+          </div>
+        )}
       </div>
 
       {!selected && (
         <>
-          <div className="row gap3" style={{ alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-            <div className="search" style={{ width: 300 }}>
-              <Icon name="search" size={14} />
-              <input className="input" placeholder="Search reports…" value={q} onChange={(e) => setQ(e.target.value)} />
-            </div>
-            <div className="row gap1" style={{ flexWrap: 'wrap' }}>
-              {cats.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`chip ${cat === c.id ? 'chip--active' : ''}`}
-                  onClick={() => setCat(c.id)}
-                  style={cat === c.id ? { background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' } : undefined}
-                >
-                  {c.label} <span className="mono faint" style={{ fontSize: 9, lineHeight: 1 }}>{c.count}</span>
-                </button>
-              ))}
-            </div>
-          </div>
 
           {loading ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

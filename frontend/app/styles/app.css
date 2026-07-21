@@ -325,15 +325,14 @@
 /* The hero sits at the top of the card, so it drops the page-level bottom margin
    down to a single rule of air, and its actions ride the h1's line (flex-start)
    instead of being pinned to the bottom of the title block by the base flex-end. */
+/* NO divider under the hero. It was tried and removed (2026-07-21): under a title that
+   already carries a .phead__sub metadata line ("2 reports · auto-generated from…",
+   "15/18 connected · 3,588 records"), the rule read as a stray line cutting the header
+   in half rather than as structure. The card edge is the only boundary needed. */
 .view__pad:has(> .phead) > .phead{
   align-items:flex-start;
-  margin-bottom:14px;
-  padding-bottom:14px;
-  border-bottom:1px solid var(--hairline);
+  margin-bottom:18px;
 }
-/* A hero whose title block is the ONLY child (no action cluster) needs no divider —
-   it reads as a heading, not as a header band. */
-.view__pad:has(> .phead) > .phead:not(:has(> * + *)){ border-bottom:0; padding-bottom:0; }
 
 /* NOTE: tables stay INSET inside the panel padding rather than bleeding to its
    edges. A flush row divider was tried and rejected: this panel deliberately has no
@@ -363,14 +362,10 @@
   box-shadow:var(--shadow-sm);
 }
 .set-main:has(> .phead) > .phead,
-.stg-main:has(> .phead) > .phead{
-  align-items:flex-start;
-  padding-bottom:14px;
-  border-bottom:1px solid var(--hairline);
-}
+.stg-main:has(> .phead) > .phead{ align-items:flex-start; }
 /* .set-main is a gap:22px flex column, so its hero keeps margin-bottom:0 (set by the
    settings/billing route rule further down) and the gap supplies the air below. */
-.stg-main:has(> .phead) > .phead{ margin-bottom:14px; }
+.stg-main:has(> .phead) > .phead{ margin-bottom:18px; }
 
 /* =============================================================================
    RAIL CUTS THROUGH THE TOP BAR  (Products · Initiatives · Launches · Live chat ·
@@ -389,8 +384,9 @@
    NOTE: `initiatives` is deliberately NOT in this list any more — that section's left rail was
    removed, so a 256px inset had nothing to clear and simply shoved the breadcrumb into the middle
    of the page. It now uses the default .topbar padding and sits flush beside the master panel. */
-.app[data-route="products"]    .topbar,
-.app[data-route="launches"]    .topbar,
+/* `products` and `launches` joined `initiatives` here (2026-07-21): their left rails were
+   removed, so a 256px inset had nothing to clear and just shoved the breadcrumb into the
+   middle of the page. They now use the default .topbar padding, flush beside the master panel. */
 .app[data-route="data"]        .topbar,
 .app[data-route="chat"]        .topbar,
 .app[data-route="help"]        .topbar { padding-left:256px; }
@@ -402,7 +398,8 @@
 /* inbox rises TWO left panels (the .subnav rail 236 + the .inbox-list-col) → clear both. The list col is
    RESPONSIVE (--inbox-list-w, views.css), so the inset is computed from it: 236 rail + 20 gap + the list.
    (Was a hardcoded 624 = 236+368+20, which silently misaligned the moment the list width changed.) */
-.app[data-route="inbox"]       .topbar { padding-left:calc(256px + var(--inbox-list-w, 368px)); }
+/* inbox lost its 236px rail too — only the list column remains to clear. */
+.app[data-route="inbox"]       .topbar { padding-left:calc(20px + var(--inbox-list-w, 368px)); }
 /* calendar: the side panel is slim (300px) while browsing and widens to 384px when the
    scheduler/settings open (.cal-side--sched) — the bar's left inset tracks it in step. */
 .app[data-route="calendar"]    .topbar { padding-left:320px; transition:padding-left .22s var(--ease, ease); }
@@ -514,7 +511,10 @@
    the TopBar while the rest of the shell remained fully desktop. Keep the Integration rail as the
    intentional cut-through panel from 600px upward; actual narrow phones retain the stacked rule. */
 @media (min-width:600px){
-  .app[data-route="integrations"] .topbar{ padding-left:256px !important; }
+  /* Gated on an ACTUAL rail (2026-07-21): the catalog view's category rail was removed, and this
+     unconditional !important inset would otherwise shove its breadcrumb 256px into the page. The
+     DETAIL views still render .subnav (tab nav), so they keep the inset. */
+  .app[data-route="integrations"] .main:has(.subnav) .topbar{ padding-left:256px !important; }
   .app[data-route="integrations"] .main{ overflow:hidden; }
   .app[data-route="integrations"] .integrations-layout,
   .app[data-route="integrations"] .integrations-layout__stage,
@@ -1321,3 +1321,285 @@
 /* a hovered row highlights so the eye can track key → value across the gap */
 .kg-kv{ padding:1px 0; border-radius:var(--r-xs); }
 .kg-kv:hover{ background:var(--hover); }
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   SECTION FILTER — the shared "Filter" trigger + its master-detail popover
+   ───────────────────────────────────────────────────────────────────────────────
+   MOVED here from components/initiatives/initiatives.css (2026-07-21) so it is
+   GLOBAL: every section rail was replaced by this one control, and a component-
+   scoped stylesheet would only have been loaded on the Initiatives chunk. Class
+   names are unchanged (.iv-*) so InitiativesPage keeps working untouched; the
+   shared <SectionFilter> in components/common/ renders the same markup.
+   ═══════════════════════════════════════════════════════════════════════════════ */
+/* Filter trigger — a plain button that shows HOW MANY filters are narrowing the list. Without
+   that count a collapsed filter set is invisible: rows go missing with nothing on screen to
+   explain why. */
+.iv-filterbtn { gap: 7px; }
+.iv-filterbtn--on {
+    border-color: var(--accent-line);
+    color: var(--text-strong);
+}
+.iv-filterbtn__n {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: var(--r-pill);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: var(--t-micro);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+/* The dropdown itself. `position:fixed` is set inline from the trigger's rect — the panel is
+   `overflow:hidden`, and a fixed element is not clipped by an ancestor's overflow. */
+/* ── FILTER POPOVER ─────────────────────────────────────────────────────────
+   Compact master-detail dropdown (Linear/Jira idiom):
+   · outer panel: header + 4 tappable rows (key · value · chevron) + toggle group
+   · each row opens an inner SUBMENU to the right, portalled through the same
+     overlay host so clicks inside DO NOT close the outer panel
+   Both panels share the same 100% CSS-token surface, hairline and shadow so the
+   pair reads as one control at rest. */
+.iv-filterpop {
+    z-index: 1000;
+    width: 268px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 12px 10px;
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-pop);
+}
+.iv-filterpop__hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px 8px;
+    border-bottom: 1px solid var(--hairline);
+}
+.iv-filterpop__title {
+    font-size: var(--t-body);
+    font-weight: 600;
+    color: var(--text-strong);
+    letter-spacing: -.01em;
+}
+.iv-filterpop__clear {
+    border: 0;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    color: var(--text-2);
+    font-size: var(--t-xs);
+    font-weight: 500;
+    transition: color var(--d1) var(--ease);
+}
+.iv-filterpop__clear:hover { color: var(--accent); }
+
+/* Rows — three-column grid so the KEY column and the CHEVRON column line up
+   across all four rows regardless of value length. */
+.iv-filterpop__grid { display: flex; flex-direction: column; gap: 2px; }
+.iv-filterpop__rowbtn {
+    display: grid;
+    grid-template-columns: 82px 1fr auto;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text);
+    font: inherit;
+    min-width: 0;
+    transition: background var(--d1) var(--ease), border-color var(--d1) var(--ease), color var(--d1) var(--ease);
+}
+.iv-filterpop__rowbtn:hover { background: var(--hover-2); color: var(--text-strong); }
+.iv-filterpop__rowbtn.is-open {
+    background: var(--hover-2);
+    border-color: var(--hairline);
+    color: var(--text-strong);
+}
+.iv-filterpop__rowbtn.is-on .iv-filterpop__v { color: var(--text-strong); font-weight: 500; }
+.iv-filterpop__k {
+    font-size: var(--t-sm);
+    color: var(--text-2);
+    letter-spacing: -.005em;
+}
+.iv-filterpop__v {
+    font-size: var(--t-sm);
+    color: var(--text-3);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+}
+.iv-filterpop__chev {
+    color: var(--text-3);
+    display: inline-flex;
+    transform: rotate(-90deg);   /* chev points RIGHT — the submenu opens sideways */
+    transition: transform var(--d1) var(--ease);
+    line-height: 0;
+    flex: none;
+}
+.iv-filterpop__rowbtn.is-open .iv-filterpop__chev { color: var(--accent); }
+
+/* Switch group */
+.iv-filterpop__group {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--hairline);
+}
+.iv-filterpop__caption {
+    font-size: var(--t-2xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--text-3);
+    padding: 0 4px 6px;
+}
+.iv-filterpop__sw {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 4px;
+    font-size: var(--t-sm);
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+    border-radius: var(--r-xs);
+    transition: background var(--d1) var(--ease), color var(--d1) var(--ease);
+}
+.iv-filterpop__sw:hover { color: var(--text-strong); background: var(--hover-2); }
+
+/* SUBMENU — the inner popover that opens for a row. Same surface tokens as the outer
+   panel so the two read as one control. Portalled through the atmos-overlay-root, so
+   any click inside is treated as "inside" by the outer panel's dismiss handler. */
+.iv-filterpop__sub {
+    z-index: 1001;
+    min-width: 220px;
+    max-height: 340px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 6px;
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-pop);
+}
+.iv-filterpop__opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 10px;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--t-sm);
+    border-radius: var(--r-sm);
+    transition: background var(--d1) var(--ease), color var(--d1) var(--ease);
+}
+.iv-filterpop__opt:hover { background: var(--hover-2); color: var(--text-strong); }
+.iv-filterpop__opt.is-sel { color: var(--text-strong); font-weight: 500; }
+.iv-filterpop__opt.is-sel svg { color: var(--accent); }
+.iv-filterpop__opt > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Option count — the number each section rail used to show beside a scope
+   ("All initiatives 3", "Unread 0"). Kept so collapsing the rail into the
+   dropdown loses no information. Hidden on the selected row, where the check
+   takes the slot. */
+.iv-filterpop__n{
+  margin-left:auto; flex:none;
+  font-family:var(--mono); font-size:var(--t-micro); font-variant-numeric:tabular-nums;
+  color:var(--text-3);
+}
+.iv-filterpop__opt:hover .iv-filterpop__n{ color:var(--text-2); }
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   STANDALONE SETTINGS SHELL — Settings as its own destination (2026-07-21)
+   ───────────────────────────────────────────────────────────────────────────────
+   Like Jira's / Amplitude's settings: the app chrome (master panel + breadcrumb
+   bar) is replaced entirely by a dedicated rail led by "Back to app". AppShell
+   short-circuits to `.app--settings`, so none of the section layout rules apply.
+   ═══════════════════════════════════════════════════════════════════════════════ */
+.app--settings{ display:block; }
+.set-shell{ display:block; height:var(--vh100); overflow:hidden; background:var(--ground); }
+.set-shell__body{ display:flex; height:100%; min-height:0; }
+
+/* ── the rail ── */
+.set-rail{
+  /* 216px — the SAME width as the master rail (.side), so settings reads as a swap of the
+     app's left column rather than a wider, heavier panel. */
+  width:216px; flex:none; height:100%; min-height:0;
+  display:flex; flex-direction:column;
+  background:var(--bg-elev); border-right:1px solid var(--hairline);
+}
+/* "Back to app" leads the rail — it is the way OUT of settings, so it sits above
+   everything and reads as an action, not as another nav row. */
+.set-rail__back{
+  display:flex; align-items:center; gap:9px; flex:none;
+  margin:0; padding:18px 16px 16px; border:0; background:transparent;
+  color:var(--text-strong); font-size:var(--t-sm); font-weight:500; font-family:inherit;
+  cursor:pointer; text-align:left; transition:color var(--d1);
+}
+.set-rail__back svg{ color:var(--text-2); transition:transform var(--d1), color var(--d1); }
+.set-rail__back:hover svg{ transform:translateX(-2px); color:var(--text-strong); }
+
+.set-rail__scroll{ flex:1; min-height:0; overflow-y:auto; padding:0 10px 8px; }
+.set-rail__group{ margin-bottom:10px; }
+.set-rail__gtitle{
+  padding:7px 9px 4px; font-family:var(--mono); font-size:9px; font-weight:600;
+  text-transform:uppercase; letter-spacing:.14em; color:var(--text-2);
+}
+.set-rail__item{
+  display:flex; align-items:center; gap:10px; width:100%; height:30px; padding:0 9px;
+  border:0; border-radius:var(--r-sm); background:transparent;
+  color:var(--text-strong); font-size:var(--t-sm); font-weight:500; font-family:inherit;
+  text-align:left; cursor:pointer; transition:background var(--d1), color var(--d1);
+}
+.set-rail__item:hover{ background:var(--hover); }
+.set-rail__item.is-active{ background:var(--fill-2); }
+.set-rail__ico{ display:flex; flex:none; color:var(--text-2); }
+.set-rail__item.is-active .set-rail__ico{ color:var(--text-strong); }
+.set-rail__item--danger{ flex:none; margin:0 10px 12px; width:auto; color:var(--danger); }
+.set-rail__item--danger .set-rail__ico{ color:var(--danger); }
+.set-rail__item--danger:hover{ background:var(--danger-weak); }
+
+/* ── the content column: one scrolling surface, page-panel styling from .set-main ── */
+.set-shell__body > .set-main{
+  flex:1; min-width:0; height:100%; min-height:0; overflow-y:auto;
+  margin:0; padding:28px 32px 64px;
+  background:var(--ground); border:0; border-radius:0; box-shadow:none;
+  display:flex; flex-direction:column; gap:22px;
+}
+/* the panes inside stay their own cards on the canvas, centred like a settings page */
+.set-shell__body > .set-main > *{ width:100%; max-width:860px; margin-left:auto; margin-right:auto; }
+
+@media (max-width:820px){
+  .set-shell__body{ flex-direction:column; }
+  .set-rail{ width:auto; height:auto; border-right:0; border-bottom:1px solid var(--hairline); }
+  .set-rail__scroll{ display:flex; gap:6px; overflow-x:auto; }
+  .set-rail__group{ display:flex; gap:4px; margin:0; }
+  .set-rail__gtitle{ display:none; }
+  .set-shell__body > .set-main{ height:auto; padding:20px 18px 48px; }
+}

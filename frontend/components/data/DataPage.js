@@ -372,7 +372,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
   });
 
   return (
-    <div className="split" style={{ height: 'calc(var(--vh100, 100vh) - 52px)' }}>
+    <div className="split" style={{ height: 'calc(var(--vh100, 100vh) - var(--topbar-h))' }}>
         <DataSubnav
           sectionTab={sectionTab}
           onSectionTab={(t) => { setSectionTab(t); setPage(1); }}
