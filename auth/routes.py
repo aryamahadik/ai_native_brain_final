@@ -1119,7 +1119,14 @@ def list_workspaces(ctx=Depends(deps.require_user)):
     return _session_payload(ctx["user_id"], ctx.get("workspace_id"))
 
 
-_LOGO_RX = _re.compile(r"^w\d{1,3}$")       # workspace-logo ids are 'w1'…'w100'
+# Workspace-logo ids. TWO families, both must pass:
+#   'wa1'…'wa9'  — the PHOTO art logos (public/art/artN.jpg); this is what the picker offers now.
+#   'w1'…'w100'  — the older generated water-art tiles. Retired from the picker but STILL ACCEPTED,
+#                  because existing workspaces have one stored and every workspace update re-submits
+#                  it — rejecting it here would 400 them out of renaming their own workspace.
+# The old pattern was `^w\d{1,3}$`, which does not match 'wa1' ('a' is not a digit), so selecting any
+# photo logo failed with "Invalid workspace logo."
+_LOGO_RX = _re.compile(r"^(wa[1-9]|w\d{1,3})$")
 
 
 @router.post("/api/workspaces")

@@ -111,18 +111,32 @@
 .mp-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 13px 18px; border-top: 1px solid var(--hairline, #e2ded6); }
 
 /* ── Members & permissions — premium master-detail (pex) ──────────────────────── */
+/* INDEPENDENT SCROLL (members vs permissions).
+   Both panes already declared `overflow-y:auto`, but the grid had only a `min-height` — so it grew
+   with whatever the taller pane contained and the PAGE scrolled instead, dragging the member list
+   out of view while you worked down the permission matrix.
+   Bounding the panel's HEIGHT is what actually activates those two scroll containers: the grid can
+   no longer outgrow the viewport, so each column overflows on its own. `--vh100` is the
+   zoom-corrected viewport (the app applies `zoom`, so a raw 100vh overshoots — same reasoning as
+   .mp-modal above); the subtraction leaves room for the settings header above the panel.
+   min-height:0 on the tracks is required — a grid item defaults to min-height:auto, which refuses
+   to shrink below its content and would silently defeat the overflow. */
 .pex { display: grid; grid-template-columns: 268px 1fr; gap: 0; align-items: stretch;
   border: 1px solid var(--hairline, #e2ded6); border-radius: 14px; overflow: hidden;
-  background: var(--canvas, #fff); min-height: 520px; }
+  background: var(--canvas, #fff);
+  height: calc(var(--vh100, 100vh) - 208px); min-height: 420px; }
 
-/* left rail — member list */
-.pex-rail { display: flex; flex-direction: column; border-right: 1px solid var(--hairline, #e2ded6);
+/* left rail — member list. Fixed while the matrix scrolls; only its own list scrolls, and only
+   when the roster is longer than the rail. */
+.pex-rail { display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  border-right: 1px solid var(--hairline, #e2ded6);
   background: color-mix(in oklab, var(--canvas, #fff), var(--ink, #000) 2%); }
-.pex-rail-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 16px 11px;
+.pex-rail-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 15px 16px 11px;
   font-size: 11px; letter-spacing: .08em; text-transform: uppercase; font-weight: 700; color: var(--ink-3, #8a8478); }
 .pex-rail-count { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ink-3, #8a8478);
   background: var(--canvas, #fff); border: 1px solid var(--hairline, #e2ded6); border-radius: 20px; padding: 1px 8px; }
-.pex-rail-list { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 8px; overflow-y: auto; }
+.pex-rail-list { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 8px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .pex-m { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; cursor: pointer;
   padding: 9px 10px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--ink, #1a1a1a);
   transition: background .12s, border-color .12s; }
@@ -138,7 +152,8 @@
 .pex-crown { color: var(--accent, #c96442); font-size: 13px; flex: none; }
 
 /* right detail */
-.pex-detail { padding: 20px 22px 22px; min-width: 0; overflow-y: auto; }
+.pex-detail { padding: 20px 22px 22px; min-width: 0; min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain; }
 .pex-empty { color: var(--ink-3, #8a8478); font-size: 14px; padding: 60px 0; text-align: center; }
 .pex-head { display: flex; align-items: center; gap: 13px; padding-bottom: 16px; margin-bottom: 16px;
   border-bottom: 1px solid var(--hairline, #e2ded6); }
@@ -203,14 +218,17 @@
 .pex-quick button.pex-quick--role:hover { border-color: var(--accent, #c96442);
   background: color-mix(in oklab, var(--canvas, #fff), var(--accent, #c96442) 10%); color: var(--accent, #c96442); }
 
-/* ── BOXY: square corners across the whole Members & permissions / roles UI ──────────────
-   Every panel, card, tab, button, badge, checkbox and pill goes to border-radius:0. Circular
-   avatars (.pe-avatar) and status dots (.pe-dot) are deliberately left round. Placed last so
-   it wins by source order; the .pex .* selectors match the earlier re-declarations' specificity. */
+/* ── Corner shape across Members & permissions / roles ───────────────────────────────────
+   Was a BOXY block forcing border-radius:0 on every panel, card, tab, button, badge, checkbox
+   and pill. Dropped so this UI matches the app-wide radius scale. Panels/cards take the card
+   radius; controls and small badges take the smaller control radius. Circular avatars
+   (.pe-avatar) and status dots (.pe-dot) stay round via their own rules. Placed last so it wins
+   by source order; the .pex .* selectors match the earlier re-declarations' specificity. */
+.pe-sec, .pe-note, .pe-baseline, .pe-base, .pe-ai,
+.mp-modal, .mp-sec, .pex { border-radius: var(--r-lg); }
 .pe2-tab, .pe2-mini, .pe2-creating,
 .pe-role, .pe-tag, .pe-add, .pe-new, .pe-new-input,
-.pe-btn, .pe-note, .pe-baseline, .pe-sec, .pe-check, .pe-ai, .pe-base,
-.mp-modal, .mp-sec, .mp-fromrole,
-.pex, .pex-rail-count, .pex-m, .pex-you, .pex-seat, .pex-remove, .pex-lock, .pex-hint,
+.pe-btn, .pe-check, .mp-fromrole,
+.pex-rail-count, .pex-m, .pex-you, .pex-seat, .pex-remove, .pex-lock, .pex-hint,
 .pex-quick button,
-.pex .pe-sec, .pex .pe-check { border-radius: 0; }
+.pex .pe-sec, .pex .pe-check { border-radius: var(--r-sm); }

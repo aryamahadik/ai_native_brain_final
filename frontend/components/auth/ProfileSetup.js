@@ -47,15 +47,10 @@ export default function ProfileSetup({ user, onCompleted, onLogout }) {
       <aside aria-hidden="true" className="profile-setup__rail">
         <div className="profile-setup__rail-inner col between">
         <div className="row gap2">
-          <span
-            className="atmosphor-mark atmosphor-mark--solo"
-            role="img" aria-label="Vernais"
-            style={{
-              width: 28, height: 28, display: 'inline-block', backgroundImage: 'url(/atmosphor-mark.png)',
-              backgroundSize: '158%', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', filter: 'invert(1) brightness(2)',
-            }}
-          />
-          <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-.02em' }}>Vernais</span>
+          {/* The shared vector mark — was a hardcoded PNG copy with an invert/brightness filter,
+              which is why this screen's logo never matched the rest of the app. */}
+          <AtmosphorMark size={28} />
+          <span style={{ fontSize: 17, fontWeight: 800, letterSpacing: '-.035em' }}>Vernais</span>
           <span className="eyebrow" style={{ color: 'var(--on-panel-2)' }}>Setup</span>
         </div>
         <div>

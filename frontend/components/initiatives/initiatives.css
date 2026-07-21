@@ -1558,21 +1558,16 @@ html[data-theme="dark"] .iv-page {
     font-size: var(--t-sm);
     color: var(--ink);
 }
-.iv-c-sig {
-    font-variant-numeric: tabular-nums;
-}
+/* (.iv-c-sig removed — the Signals column is gone from the list.) */
 .iv-tr:not(.iv-tr--head):hover {
     background: var(--pearl);
 }
 
-/* Responsive: a 13-column table can't fit a laptop, so it horizontally scrolls — which hides Owner/
-   Assignee/Updated and reads as "broken/misaligned". Progressively drop the lowest-value columns
-   (the redundant TC-snapshot + raw Signals, then Category + Impact) so the table FITS without a
-   horizontal scrollbar. The header + every row share these classes + the matching template, so the
-   columns stay perfectly aligned at every breakpoint. */
+/* Responsive drop-down: the widest laptop still had 13 columns before this pass; it had to hide
+   the redundant TC snapshot and raw Signals to fit. Signals + Mode are permanently gone now, so
+   this clause only hides TC. */
 @media (max-width: 1700px) {
-    .iv-tr .iv-c-tc,
-    .iv-tr .iv-c-sig {
+    .iv-tr .iv-c-tc {
         display: none;
     }
     .iv-tr {
@@ -1677,7 +1672,9 @@ html[data-theme="dark"] .iv-pill--rose {
     align-items: center;
     gap: 6px;
     white-space: nowrap;
+    font-weight: 500;
 }
+.iv-impact svg { flex: none; }
 .iv-dot {
     width: 7px;
     height: 7px;
@@ -1691,16 +1688,21 @@ html[data-theme="dark"] .iv-pill--rose {
     min-width: 0;
     max-width: 100%;
 }
-.iv-product-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 2px;
+/* Product identity mark — the tinted product glyph that replaced the anonymous colour dot.
+   line-height:0 keeps the inline SVG from adding descender space to the row. */
+.iv-product-mark {
+    display: inline-flex;
+    align-items: center;
+    line-height: 0;
     flex: none;
 }
-.iv-product span:last-child {
+/* Truncation lives on the NAME span. (The old `.iv-product span:last-child` rule matched the dot —
+   the only span in the row — so the product name never actually truncated.) */
+.iv-product-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    min-width: 0;
 }
 .iv-stage {
     display: inline-flex;
@@ -1709,7 +1711,7 @@ html[data-theme="dark"] .iv-pill--rose {
     font-size: var(--t-xs);
     font-weight: 500;
     padding: 4px 9px;
-    border-radius: var(--r-xs);
+    border-radius: var(--r-sm);
     white-space: nowrap;
 }
 
@@ -10178,7 +10180,7 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     padding: 15px 16px 14px;
     background: var(--a2-over);
     border: 1px solid var(--a2-border);
-    border-radius: 0;
+    border-radius: var(--r-lg);
     box-shadow: var(--a2-shadow-sm);
     min-width: 0;
 }
@@ -10242,7 +10244,7 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 }
 .iv-ov-blockcard {
     border: 1px solid var(--a2-hairline);
-    border-radius: 0;
+    border-radius: var(--r-lg);
     background: var(--a2-over);
     overflow: hidden;
 }
@@ -10295,7 +10297,7 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 /* current solution card */
 .iv-ov-solution {
     border: 1px solid var(--hairline);
-    border-radius: 0;
+    border-radius: var(--r-lg);
     padding: 14px 16px;
     background: var(--parchment);
 }
@@ -10365,7 +10367,7 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-ov-rail-card {
     background: var(--canvas);
     border: 1px solid var(--hairline);
-    border-radius: 0;
+    border-radius: var(--r-lg);
     padding: 14px 16px;
 }
 .iv-ov-rail-card--center {
@@ -11282,7 +11284,11 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 /* FIXED grid: the <colgroup> (LI_COLS) governs every column, so the header and all rows line up
    EXACTLY at any width — columns scale proportionally on wide screens and the wrapper scrolls only
    when the viewport is narrower than the comfortable minimum (small laptops scroll rather than crush). */
-.iv-list-root .ini-tbl { table-layout: fixed; min-width: 1040px; }
+/* min-width is a FLOOR, not the old 1040px 11-column relic. Below this the columns would be
+   crushed narrower than their content (the long Type label "Opportunity" needs ~110px of its 12%
+   slice), so the wrapper's overflow-x:auto scrolls instead of clipping. Scrolling keeps every
+   value readable; crushing does not. */
+.iv-list-root .ini-tbl { table-layout: fixed; min-width: 1080px; }
 /* tighten the mono header tracking so wide labels (CONFIDENCE / UPDATED / SIGNALS) sit inside their
    numeric columns without clipping at the minimum width. */
 .iv-list-root .ini-tbl thead th { letter-spacing: 0.05em; }
@@ -11300,11 +11306,13 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-list-root .ini-tbl thead th { overflow: hidden; }
 .iv-list-root .ini-tbl .iv-celltag { max-width: 100%; }
 
-/* the meta columns stay compact + on one line */
+/* Meta columns stay compact + on one line — the CELLS themselves (not the inline tag inside).
+   The rule below used to trail into the .iv-celltag block via a shared comma, giving these <td>s
+   `display:inline-flex` — which collapses them out of the table row and stacks Type/Impact/Product
+   vertically. Terminate the list with its own declaration so it can never re-merge. */
 .iv-list-root .ini-tbl .iv-c-type,
 .iv-list-root .ini-tbl .iv-c-impact,
-.iv-list-root .ini-tbl .iv-c-prod,
-.iv-list-root .ini-tbl .iv-c-sig { white-space: nowrap; }
+.iv-list-root .ini-tbl .iv-c-prod { white-space: nowrap; }
 
 /* a small inline tag for the Type / Impact / Product cells */
 .iv-list-root .ini-tbl .iv-celltag {
@@ -11330,12 +11338,6 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-list-root .iv-ms-bars--medium i.on { background: var(--accent); }
 .iv-list-root .iv-ms-bars--high i.on { background: var(--danger); }
 
-/* Signals — header label AND the number both left-aligned so they line up. The old <th class="td-right">
-   was overridden back to the left by the base ".tbl thead th / .ini-tbl thead th { text-align:left }"
-   rule (higher specificity than .td-right), while the number cell was right-aligned → visibly out of
-   line. Left-aligning both fixes it. */
-.iv-list-root .ini-tbl thead th.iv-c-sig,
-.iv-list-root .ini-tbl tbody td.iv-c-sig { text-align: left; }
 
 /* ── Responsive initiative list ──────────────────────────────────────────────
    The list used to enforce a 1040px table and offer a horizontal scrollbar. That
@@ -11358,43 +11360,18 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     color: var(--text-3);
 }
 
-/* Laptop / narrowed app-shell view: preserve title, phase, portfolio mode,
-   evidence volume and confidence. Type/category/product remain readable in the
-   initiative context line rather than consuming four independent columns. */
-@media (max-width: 1480px) {
-    .iv-list-root .iv-ltbl-scroll { overflow: visible; }
-    .iv-list-root .ini-tbl { min-width: 0; table-layout: fixed; }
-    .iv-list-root .ini-tbl .ini-col-product,
-    .iv-list-root .ini-tbl .ini-col-team,
-    .iv-list-root .ini-tbl .ini-col-updated,
-    .iv-list-root .ini-tbl .iv-c-prod,
-    .iv-list-root .ini-tbl .iv-c-team,
-    .iv-list-root .ini-tbl .iv-c-updated { display: none; }
-    .iv-list-root .ini-tbl .ini-col-initiative { width: 37% !important; }
-    .iv-list-root .ini-tbl .ini-col-type { width: 11% !important; }
-    .iv-list-root .ini-tbl .ini-col-impact { width: 10% !important; }
-    .iv-list-root .ini-tbl .ini-col-phase { width: 11% !important; }
-    .iv-list-root .ini-tbl .ini-col-lifecycle { width: 13% !important; }
-    .iv-list-root .ini-tbl .ini-col-signals { width: 7% !important; }
-    .iv-list-root .ini-tbl .ini-col-confidence { width: 8% !important; }
-    .iv-list-root .ini-tbl .ini-col-actions { width: 3% !important; }
-    .iv-list-root .ini-name__compact { display: block; }
-}
-
-/* Smaller laptops keep the decision fields only. The compact title context
-   retains type/category/product while impact is still available in the detail. */
-@media (max-width: 1180px) {
-    .iv-list-root .ini-tbl .ini-col-type,
-    .iv-list-root .ini-tbl .ini-col-impact,
-    .iv-list-root .ini-tbl .iv-c-type,
-    .iv-list-root .ini-tbl .iv-c-impact { display: none; }
-    .iv-list-root .ini-tbl .ini-col-initiative { width: 43% !important; }
-    .iv-list-root .ini-tbl .ini-col-phase { width: 15% !important; }
-    .iv-list-root .ini-tbl .ini-col-lifecycle { width: 16% !important; }
-    .iv-list-root .ini-tbl .ini-col-signals { width: 9% !important; }
-    .iv-list-root .ini-tbl .ini-col-confidence { width: 13% !important; }
-    .iv-list-root .ini-tbl .ini-col-actions { width: 4% !important; }
-}
+/* Responsive width scheme deleted.
+   It used to hide Product/Team/Updated at ≤1480px and Type/Impact at ≤1180px, and rewrite the
+   surviving columns' widths with !important. Two problems:
+     1. Because .app carries `zoom` (auto 1.0–1.25 by viewport width, see AtmosProvider.js), the
+        media query thresholds evaluated against zoom-corrected pixels — not real ones — so the
+        breakpoints fired at unexpected sizes.
+     2. The hide selectors used classes shared with the legacy .iv-tr grid (`.iv-c-conf` etc.),
+        which caused Confidence to vanish for the LIVE table too — the bug where the score
+        appeared inside the Team column.
+   The single LI_COLS budget in InitiativesPage.js is authoritative now, and it fits in every
+   pane width the shell produces (the panel is `min-width:0` and the table is `table-layout:fixed`,
+   so the whole row scales proportionally). The 760px mobile card layout below is untouched. */
 
 /* Phone and narrow split-pane: turn each semantic table row into a complete
    card. This removes horizontal scrolling altogether while retaining every
@@ -11626,4 +11603,482 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 .iv-ov-sol-detail {
     margin: 5px 0 0; font-size: var(--t-sm); color: var(--text-2); line-height: 1.5;
     overflow-wrap: anywhere;
+}
+
+/* ── INITIATIVES LISTING PANEL ────────────────────────────────────────────────
+   One premium surface that owns the ENTIRE listing — identity (eyebrow/title/count),
+   the Table|Kanban switch, the New-initiative CTA, the filter row and the table —
+   instead of three loose blocks floating on the canvas. Modelled on the reference
+   "All Tickets" card: heading and controls live INSIDE the card, and the table runs
+   flush to its edges with hairline row dividers.
+
+   Structure:  .iv-panel > .iv-panel__head (title + .iv-panel__actions)
+                         [+ .iv-panel__scope]  ← only while viewing ARCHIVED
+                          + .iv-panel__body   (table / kanban / empty state)          */
+.iv-panel {
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-xl);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;          /* clips the flush table + its hover rows to the curve */
+}
+/* Head — reuses .phead's flex layout; only the page-level margin is dropped and the
+   card's own padding added, so the title block keeps its existing type treatment.
+   Doubled class (.phead.iv-panel__head) so it outranks .phead regardless of which
+   stylesheet the bundler emits first. */
+.phead.iv-panel__head {
+    margin-bottom: 0;
+    padding: 20px 22px 16px;
+    /* The base .phead uses align-items:flex-end, which pinned the action buttons to the BOTTOM of
+       the title block — i.e. level with the "PRODUCT OPERATIONS" eyebrow rather than the title.
+       flex-start puts them on the h1's line, which is what "straight with the title" means. */
+    align-items: flex-start;
+}
+/* Optical centring on the 27px/1.12 title line: the h1 box is ~30px and the buttons are 30px, so
+   they line up naturally — this nudge only compensates for the h1's cap-height offset. */
+.iv-panel__head .iv-panel__actions { margin-top: 2px; }
+/* (The .filterbar row was removed — every filter now lives in the header's Filter dropdown.) */
+.iv-panel__body { min-width: 0; }
+/* The table is ALREADY a bordered box (.iv-tablewrap). Inside the panel it must go
+   borderless/flush — otherwise you get a visible box-within-a-box and a doubled
+   hairline against the card edge. */
+.iv-panel__body .iv-tablewrap {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+/* (A .iv-tr padding rule used to sit here. The list renders a real <table>, not the .iv-tr grid,
+   so it never applied — alignment is handled by the .iv-panel__body inset further down.) */
+/* (The initiatives Kanban view was removed. The shared .kanban/.kcol/.kcard styles stay —
+   MyTasksPage still renders a board with them.) */
+/* Empty state sits inside the card rather than on bare canvas. */
+.iv-panel__body .empty { padding: 40px 0 48px; }
+
+/* ── Panel header action cluster (search · Filter · New initiative) ───────────
+   Title block left, controls right — the reference card's anatomy. The controls are the
+   STANDARD outlined button register: no accent fill and no pill, so no single control shouts
+   over the others. */
+.iv-panel__actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    flex-wrap: wrap;
+}
+/* Search sits inline with the buttons and matches their height, so the row reads as one strip
+   rather than a field with buttons stuck to it. */
+.iv-panel__search {
+    width: 208px;
+    min-width: 150px;
+}
+.iv-panel__search .input { height: 30px; }
+
+/* Filter trigger — a plain button that shows HOW MANY filters are narrowing the list. Without
+   that count a collapsed filter set is invisible: rows go missing with nothing on screen to
+   explain why. */
+.iv-filterbtn { gap: 7px; }
+.iv-filterbtn--on {
+    border-color: var(--accent-line);
+    color: var(--text-strong);
+}
+.iv-filterbtn__n {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: var(--r-pill);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: var(--t-micro);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+/* The dropdown itself. `position:fixed` is set inline from the trigger's rect — the panel is
+   `overflow:hidden`, and a fixed element is not clipped by an ancestor's overflow. */
+/* ── FILTER POPOVER ─────────────────────────────────────────────────────────
+   Compact master-detail dropdown (Linear/Jira idiom):
+   · outer panel: header + 4 tappable rows (key · value · chevron) + toggle group
+   · each row opens an inner SUBMENU to the right, portalled through the same
+     overlay host so clicks inside DO NOT close the outer panel
+   Both panels share the same 100% CSS-token surface, hairline and shadow so the
+   pair reads as one control at rest. */
+.iv-filterpop {
+    z-index: 1000;
+    width: 268px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 12px 10px;
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-pop);
+}
+.iv-filterpop__hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px 8px;
+    border-bottom: 1px solid var(--hairline);
+}
+.iv-filterpop__title {
+    font-size: var(--t-body);
+    font-weight: 600;
+    color: var(--text-strong);
+    letter-spacing: -.01em;
+}
+.iv-filterpop__clear {
+    border: 0;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    color: var(--text-2);
+    font-size: var(--t-xs);
+    font-weight: 500;
+    transition: color var(--d1) var(--ease);
+}
+.iv-filterpop__clear:hover { color: var(--accent); }
+
+/* Rows — three-column grid so the KEY column and the CHEVRON column line up
+   across all four rows regardless of value length. */
+.iv-filterpop__grid { display: flex; flex-direction: column; gap: 2px; }
+.iv-filterpop__rowbtn {
+    display: grid;
+    grid-template-columns: 82px 1fr auto;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text);
+    font: inherit;
+    min-width: 0;
+    transition: background var(--d1) var(--ease), border-color var(--d1) var(--ease), color var(--d1) var(--ease);
+}
+.iv-filterpop__rowbtn:hover { background: var(--hover-2); color: var(--text-strong); }
+.iv-filterpop__rowbtn.is-open {
+    background: var(--hover-2);
+    border-color: var(--hairline);
+    color: var(--text-strong);
+}
+.iv-filterpop__rowbtn.is-on .iv-filterpop__v { color: var(--text-strong); font-weight: 500; }
+.iv-filterpop__k {
+    font-size: var(--t-sm);
+    color: var(--text-2);
+    letter-spacing: -.005em;
+}
+.iv-filterpop__v {
+    font-size: var(--t-sm);
+    color: var(--text-3);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+}
+.iv-filterpop__chev {
+    color: var(--text-3);
+    display: inline-flex;
+    transform: rotate(-90deg);   /* chev points RIGHT — the submenu opens sideways */
+    transition: transform var(--d1) var(--ease);
+    line-height: 0;
+    flex: none;
+}
+.iv-filterpop__rowbtn.is-open .iv-filterpop__chev { color: var(--accent); }
+
+/* Switch group */
+.iv-filterpop__group {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--hairline);
+}
+.iv-filterpop__caption {
+    font-size: var(--t-2xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--text-3);
+    padding: 0 4px 6px;
+}
+.iv-filterpop__sw {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 4px;
+    font-size: var(--t-sm);
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+    border-radius: var(--r-xs);
+    transition: background var(--d1) var(--ease), color var(--d1) var(--ease);
+}
+.iv-filterpop__sw:hover { color: var(--text-strong); background: var(--hover-2); }
+
+/* SUBMENU — the inner popover that opens for a row. Same surface tokens as the outer
+   panel so the two read as one control. Portalled through the atmos-overlay-root, so
+   any click inside is treated as "inside" by the outer panel's dismiss handler. */
+.iv-filterpop__sub {
+    z-index: 1001;
+    min-width: 220px;
+    max-height: 340px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 6px;
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-pop);
+}
+.iv-filterpop__opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 10px;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--t-sm);
+    border-radius: var(--r-sm);
+    transition: background var(--d1) var(--ease), color var(--d1) var(--ease);
+}
+.iv-filterpop__opt:hover { background: var(--hover-2); color: var(--text-strong); }
+.iv-filterpop__opt.is-sel { color: var(--text-strong); font-weight: 500; }
+.iv-filterpop__opt.is-sel svg { color: var(--accent); }
+.iv-filterpop__opt > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* The ARCHIVED scope chip, on its own line under the header when that mode is on. */
+.iv-panel__scope { padding: 0 22px 12px; }
+
+@media (max-width: 860px) {
+    .iv-panel__search { width: 100%; order: 3; }
+}
+
+/* ── LISTING ALIGNMENT + TYPE ─────────────────────────────────────────────────
+   The list renders a REAL <table class="tbl ini-tbl"> (LTableView), not the .iv-tr grid used
+   elsewhere in this file — so rules written against .iv-th / .iv-td / .iv-tr silently did nothing
+   here. Everything below targets the table that is actually rendered.
+
+   ALIGNMENT: the panel head pads 22px, but table cells padded 10px, so every column sat 12px
+   left of the title and the row rules ran full-bleed past it. The body now carries the same 22px
+   inset and the outer cells drop their own side padding, so the first column's text starts on
+   EXACTLY the same vertical line as "Initiatives", the last column ends level with it, and the
+   row dividers span that same measure instead of the whole card. */
+.iv-panel__body { padding-left: 22px; padding-right: 22px; }
+.iv-panel__body .ini-tbl thead th:first-child,
+.iv-panel__body .ini-tbl tbody td:first-child { padding-left: 0; }
+.iv-panel__body .ini-tbl thead th:last-child,
+.iv-panel__body .ini-tbl tbody td:last-child { padding-right: 0; }
+
+/* TYPE: the headers were 9.5px UPPERCASE letterspaced MONO at the faintest ink — that reads as
+   metadata. The reference reads as a table you scan: sentence case, sized with the body text,
+   semibold, strong ink. Scoped to .iv-panel so no other .ini-tbl in the app shifts. */
+.iv-panel__body .ini-tbl thead th {
+    font-family: var(--sans);
+    font-size: var(--t-body);
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: -.01em;
+    color: var(--text-strong);
+    padding: 12px 10px 11px;
+}
+.iv-panel__body .ini-tbl tbody td { font-size: var(--t-body); padding: 15px 10px; }
+/* Panel title — larger and genuinely bold (the 700 cut is loaded now, so this is a real weight
+   rather than a synthesised one). */
+.iv-panel__head h1 {
+    font-size: 27px;
+    font-weight: 700;
+    letter-spacing: -.03em;
+    color: var(--text-strong);
+}
+.iv-panel__head .phead__sub { font-size: var(--t-sm); margin-top: 3px; }
+
+/* Title leads, section label sits UNDER it as a quiet caption (the eyebrow used to sit above,
+   and a stacked "N active" line sat below — both are gone). `.phead__title` is a column flex,
+   so DOM order alone does the reordering; only the spacing needs adjusting. */
+.iv-panel__head .phead__title { gap: 2px; }
+.iv-panel__head .eyebrow { margin-top: 1px; }
+
+/* ── Row cell glyphs — Type · Impact · Product · Phase · Confidence ────────────
+   Icon is TINTED and text stays the ink colour, so meaning survives greyscale/
+   colour-blind viewing (the tone token varies with the app's accent theme). */
+
+/* Type — icon coloured by tone, label in ink. */
+.iv-panel__body .iv-typetag { color: var(--text); }
+.iv-panel__body .iv-typetag svg { flex: none; }
+.iv-panel__body .iv-typetag--rose   svg { color: var(--danger); }
+.iv-panel__body .iv-typetag--cobalt svg { color: var(--info); }
+
+/* Impact — cell sets the colour on the WRAPPER (per-row level: red/amber/grey).
+   The label reads in ink so it stays legible; only the arrow carries the level. */
+.iv-panel__body .iv-impacttag { color: var(--text); }
+.iv-panel__body .iv-impacttag svg { color: inherit; flex: none; }
+.iv-panel__body .iv-impacttag .iv-celltag__t { color: var(--text); }
+
+/* Phase — stage NAME only (no ladder). Sentence case in ink, no chip chrome —
+   the column carries the meaning. */
+.iv-panel__body .iv-phasetag {
+    font-size: var(--t-body);
+    color: var(--text);
+    letter-spacing: -.005em;
+}
+
+/* Confidence — score only. Right-aligned so a whole column of 0.65 / 0.77 lines
+   up neatly on the decimal, with tabular figures so 1.00 doesn't jump wider
+   than 0.65. */
+/* (Confidence text-align is set left further down alongside the header, so this cell
+   lines up with its column label rather than drifting under Team.) */
+.iv-panel__body .iv-c-conf .ini-conf__n {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    color: var(--text-strong);
+}
+.iv-panel__body .iv-c-conf .ini-conf__n--low   { color: var(--danger); }
+.iv-panel__body .iv-c-conf .ini-conf__n--ready { color: var(--success); }
+
+/* (An earlier LEFT-alignment block lived here. It is superseded by the centred
+   column rules further down — leaving both meant two rules of equal specificity
+   fighting over text-align, with source order deciding. Removed.) */
+
+/* ── CHIPS for Type · Impact · Product ────────────────────────────────────────
+   Modelled directly on the reference chips. Read closely, that set uses TWO
+   distinct patterns, and copying only one is what made the earlier attempt look
+   flat and generated:
+
+     A. STATUS chips ("Pending", "New") — tinted wash + the SAME hue on the label.
+        The chip is one coloured object. → our Type column.
+     B. PRIORITY chips ("Medium", "High") — tinted wash + a SATURATED icon, but the
+        label stays DARK and near-neutral. The colour ranks it; the text stays
+        readable. → our Impact column.
+     C. NEUTRAL chip ("Assigned") — no wash at all: plain surface, hairline border,
+        dark label. Used when the value has no semantic colour. → our Product column,
+        whose identity colours are arbitrary and would otherwise put a random hue in
+        every row.
+
+   Shared shape: 28px tall, 12px side padding, 9px radius, 600 weight. Those four
+   values are what give the chips presence — the earlier 26px/6px/500 read as a
+   faint tag rather than a deliberate object.
+   Scoped to .iv-panel__body .ini-tbl tbody td so the other grids in this file that
+   use .iv-celltag as a bare icon+text line stay unchipped. */
+.iv-panel__body .ini-tbl tbody td .iv-celltag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* Sized so the LONGEST label in each closed vocabulary ("Opportunity", "Medium") fits inside a
+       10% column without clipping. At 12.5px the chip needed ~113px against ~110px of available
+       cell — which is exactly why Impact was cutting text. 11.5px + tighter padding brings it to
+       ~104px with real headroom. */
+    gap: 5px;
+    padding: 0 9px;
+    height: 26px;
+    font-size: var(--t-xs);
+    /* The reference chips DO carry a hairline — a slightly deeper shade of their own wash. It is
+       what gives them a defined edge on a white row instead of looking like a floating smudge.
+       (Earlier I removed the border entirely, which flattened them.) Global border-box sizing
+       means this 1px does not change the 28px height. */
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: var(--fill);
+    border-color: var(--hairline);
+    font-weight: 600;
+    letter-spacing: -.005em;
+    line-height: 1;
+    max-width: 100%;
+    white-space: nowrap;
+}
+.iv-panel__body .ini-tbl tbody td .iv-celltag svg { flex: none; color: currentColor; }
+.iv-panel__body .ini-tbl tbody td .iv-celltag .iv-celltag__t {
+    white-space: nowrap;
+    color: inherit; font-weight: inherit;
+}
+/* Only PRODUCT truncates — its values are arbitrary user text. Type and Impact draw from a closed
+   vocabulary, so an ellipsis there can only ever be a bug (it was clipping "Medium"/"High"). */
+.iv-panel__body .ini-tbl tbody td .iv-c-prod .iv-celltag .iv-celltag__t {
+    overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* Let the two fixed-vocabulary chips size to their content. The base rule caps chips at
+   max-width:100% (right for Product, whose text can be any length); applying that cap here would
+   re-introduce the clipping this fix removes. `flex:none` would be a no-op — the parent <td> is a
+   table cell, not a flex container. */
+.iv-panel__body .ini-tbl tbody td.iv-c-type .iv-celltag,
+.iv-panel__body .ini-tbl tbody td.iv-c-impact .iv-celltag { max-width: none; }
+
+/* (A) TYPE — wash + label in ONE hue, like "Pending" / "New". */
+.iv-panel__body .ini-tbl tbody td .iv-typetag--rose {
+    background: color-mix(in oklab, var(--over), var(--danger) 15%);
+    border-color: color-mix(in oklab, var(--over), var(--danger) 30%);
+    color: var(--danger);
+}
+.iv-panel__body .ini-tbl tbody td .iv-typetag--cobalt {
+    background: color-mix(in oklab, var(--over), var(--info) 15%);
+    border-color: color-mix(in oklab, var(--over), var(--info) 30%);
+    color: var(--info);
+}
+
+/* (B) IMPACT — wash + saturated ICON, DARK label, like "Medium" / "High".
+   The row sets the level colour inline, so `currentColor` drives both the wash and
+   the glyph; the label is pulled back to strong ink so it stays easy to read. */
+.iv-panel__body .ini-tbl tbody td .iv-impacttag {
+    background: color-mix(in oklab, var(--over), currentColor 15%);
+    border-color: color-mix(in oklab, var(--over), currentColor 30%);
+}
+.iv-panel__body .ini-tbl tbody td .iv-impacttag .iv-celltag__t { color: var(--text-strong); }
+
+/* (C) PRODUCT — neutral chip, like "Assigned": surface + hairline, no wash. */
+.iv-panel__body .ini-tbl tbody td .iv-c-prod .iv-celltag {
+    background: var(--over);
+    border-color: var(--border);
+    color: var(--text-strong);
+}
+
+/* ── COLUMN ALIGNMENT ─────────────────────────────────────────────────────────
+   The seven data columns are equal width (LI_COLS) and centred — header and cell
+   alike — so every chip sits mid-slot and the column centre-lines agree.
+   Each <td> carries the same iv-c-* class as its <th> (Team and Updated were
+   missing theirs, which is why those two cells did not follow their headers).
+   Initiative stays left (prose); Actions stays right (an edge affordance). */
+.iv-panel__body .ini-tbl thead th.iv-c-type,
+.iv-panel__body .ini-tbl thead th.iv-c-impact,
+.iv-panel__body .ini-tbl thead th.iv-c-prod,
+.iv-panel__body .ini-tbl thead th.iv-c-phase,
+.iv-panel__body .ini-tbl thead th.iv-c-conf,
+.iv-panel__body .ini-tbl thead th.iv-c-team,
+.iv-panel__body .ini-tbl thead th.iv-c-updated,
+.iv-panel__body .ini-tbl tbody td.iv-c-type,
+.iv-panel__body .ini-tbl tbody td.iv-c-impact,
+.iv-panel__body .ini-tbl tbody td.iv-c-prod,
+.iv-panel__body .ini-tbl tbody td.iv-c-phase,
+.iv-panel__body .ini-tbl tbody td.iv-c-conf,
+.iv-panel__body .ini-tbl tbody td.iv-c-team,
+.iv-panel__body .ini-tbl tbody td.iv-c-updated {
+    text-align: center;
+    vertical-align: middle;
+    padding-left: 6px;
+    padding-right: 6px;
+}
+/* The Team cell holds an avatar stack — it must be an inline-level box for the
+   cell's text-align:center to move it, and centred internally for >1 avatar. */
+.iv-panel__body .ini-tbl tbody td.iv-c-team .avatar-stack {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
 }

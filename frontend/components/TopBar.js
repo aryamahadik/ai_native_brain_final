@@ -1,14 +1,12 @@
 'use client';
-// Top navbar for content/section pages — faithful port of atmos-react's shell Topbar,
-// wired to the REAL single-page shell state (props from app/page.js). Left: workspace →
-// section breadcrumb. Center/right: a ⌘K command palette (jump to any section), a quick-add
-// menu (New initiative / page / report, with the reference's "With AI / Without AI" choice
-// modals), a notifications bell (→ inbox, accent dot when unread), and the theme toggle.
-// Composes atmos-ui (Modal/Search/IconButton/useMenu/useToast) + the real .topbar/.crumb/
-// .cmd/.subitem atmosphor classes. Density is intentionally omitted (the shell doesn't expose
-// a zoom control here).
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { IconButton, Icon, Modal, Search, useMenu, useToast } from '@/components/atmos-ui';
+// Breadcrumb bar for content/section pages. It renders the clickable navigation path and
+// NOTHING else — the search field, quick-add menu, notifications bell and theme toggle were
+// removed (each is still reachable: ⌘K, the section New buttons, the master-rail Inbox item,
+// and Settings › Appearance respectively).
+// Still mounted here: the ⌘K command palette and the New-initiative / New-report flow modals,
+// so the keyboard shortcut and any programmatic flow keep working.
+import { useEffect, useMemo, useState } from 'react';
+import { Icon, Modal, Search, useToast } from '@/components/atmos-ui';
 import { NAV_GROUPS, NAV_LABELS } from '@/components/MasterPanel';
 import { searchAll } from '@/lib/searchApi';
 import { useShellNav } from '@/lib/shellNav';
@@ -40,14 +38,9 @@ export default function TopBar({
   section = 'dashboard',
   onNavigate,
   onOpenEntity,
-  theme = 'dark',
-  onToggleTheme,
-  notifications = 0,
   hiddenSections = [],
 }) {
-  const openMenu = useMenu();
   const toast = useToast();
-  const addRef = useRef(null);
   const [palette, setPalette] = useState(false);
   const [flow, setFlow] = useState(null); // 'newini' | 'newreport' | null
   const [q, setQ] = useState('');
@@ -114,11 +107,6 @@ export default function TopBar({
     else onNavigate?.(sec);
   };
 
-  const openAdd = () => openMenu(addRef.current, [
-    { label: 'New initiative', icon: 'star', onClick: () => setFlow('newini') },
-    { label: 'New page', icon: 'file', onClick: () => go('pages') },
-    { label: 'New report', icon: 'chart', onClick: () => setFlow('newreport') },
-  ]);
   const rootLabel = NAV_LABELS[section] || cap(section);
 
   return (
@@ -161,34 +149,18 @@ export default function TopBar({
           (you can jump to ANY level, not just one step up). `shellNav.back` is still accepted by
           the store so no page has to change; it simply isn't rendered as a second control. */}
 
+      {/* The bar carries the breadcrumb (left) and ONE search field (right) — nothing else. The
+          quick-add, bell and theme toggle stay removed: each is reachable elsewhere (section New
+          buttons · the master-rail Inbox item with its badge · Settings › Appearance).
+          The field is a BUTTON, not an <input>: typing happens in the ⌘K palette it opens, so
+          there is one search surface rather than two that could disagree. */}
       <div className="topbar__spacer" />
 
-      <button className="cmd" onClick={() => setPalette(true)}>
-        <Icon name="search" size={14} />
-        <span>Search or jump to…</span>
-        <kbd>⌘K</kbd>
-      </button>
-
-      <IconButton ref={addRef} variant="ghost" icon="plus" title="Quick add" aria-label="Quick add" onClick={openAdd} />
-
-      <IconButton
-        variant="ghost"
-        icon="bell"
-        title="Notifications"
-        aria-label="Notifications"
-        onClick={() => go('inbox')}
-        style={{ position: 'relative' }}
-      >
-        {notifications > 0 && <span className="dot dot--accent" style={{ position: 'absolute', top: 5, right: 5 }} />}
-      </IconButton>
-
-      <IconButton
-        variant="ghost"
-        icon={theme === 'dark' ? 'sun' : 'moon'}
-        title="Theme"
-        aria-label="Toggle theme"
-        onClick={() => onToggleTheme?.()}
-      />
+      {/* SECTION SLOT — the right end of the bar is lent to whatever section is on screen, so a
+          section can put its OWN control up here (Initiatives portals its initiative-search field
+          in). Deliberately not a global search: a bar-level field that searched everything would
+          sit next to a list it does not filter, which is the confusing part. Empty = collapses. */}
+      <div className="topbar__slot" id="atmos-topbar-slot" />
 
       {/* Command palette — search every entity (initiatives · tasks · products · events · pages · team · data · reports) or jump to a section */}
       <Modal open={palette} onClose={closePalette} width={660} eyebrow="SEARCH" title="Search or jump to…">

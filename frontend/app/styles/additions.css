@@ -16,6 +16,9 @@
   --ink-2: var(--text-2); --ink-3: var(--text-3); --ink-4: var(--text-3);
   --pearl: var(--fill); --parchment: var(--fill-2); --sunken: var(--fill-2);
   --hairline-soft: var(--hairline);
+  /* `--font` is referenced by .menu__sinput but was never declared, so that input rendered in the
+     browser default face instead of Inter — the one visible font inconsistency in the app. */
+  --font: var(--sans);
   --font-sans: var(--sans); --font-mono: var(--mono); --font-display: var(--sans);
   --dur-1: var(--d1); --dur-2: var(--d2); --dur-3: var(--d3); --dur-4: var(--d3);
   --ease-out: var(--ease);
@@ -352,3 +355,38 @@ html[data-theme="dark"] .cw-rec-badge,
 /* P3a — collapsed sidebar nav: hover recolors the icon, no square fill box. */
 .side[data-collapsed="1"] .nav-item:hover{ background:transparent; }
 .side[data-collapsed="1"] .nav-item:hover .nav-item__icon{ color:var(--accent); }
+
+/* ═══ POPUP CORNERS — one soft radius for every floating surface ═══════════════
+   Every popover / menu / dropdown / dialog / tooltip in the app curves the same
+   amount. Individual components still set their own radius (and several already
+   do, via tokens); this is the BACKSTOP so a surface that was authored with a
+   hardcoded sharp value — or a new one added later — can never render square.
+
+   Deliberately NOT !important: a component that genuinely needs a different
+   corner (a one-sided caret, a circular badge) must still be able to win. Scoped
+   to the container classes only, so nothing INSIDE a popup is affected.         */
+.menu, .au-menu, .dd-menu, .cal-pop, .cal-evpop, .cal-daypop, .cal-mw-pop,
+.cal-bell-pop, .cal-gresults, .cand-pop, .sec-pop, .acct-menu, .ws-menu,
+.iv-menu, .dev-pop, .lc-pop, .bill__pop, .ibx-wallpop, .cw-meter-pop,
+.mtg-react-pop, .stg-pop, .pex-pop, .cw-slash {
+  border-radius: var(--r-lg);
+}
+/* Modals/dialogs sit a step softer than a menu — they are the largest surface. */
+.modal, .au-modal, .iv-modal, .mp-modal, .drawer { border-radius: var(--r-xl); }
+/* Tooltips are small, so they take the control radius rather than the card one. */
+.au-tooltip, .spark__tip, .dchart-tip { border-radius: var(--r-sm); }
+
+/* ═══ BUTTON HOVER — the traditional off-white lift ═══════════════════════════
+   A default/ghost button had no fill change on hover, so it read as inert. It now warms to the
+   app's off-white hover tone with a slightly firmer border — the conventional desktop behaviour.
+   `--hover-2` is the on-white hover (a subtle warm grey in light, a step lighter in dark), so
+   this reads correctly in BOTH themes instead of hardcoding a grey that vanishes in dark. */
+.btn:not(.btn--primary):not(.btn--accent):not(.btn--danger):not(:disabled):hover {
+  background: var(--hover-2);
+  border-color: var(--frame);
+  color: var(--text-strong);
+}
+.btn:not(.btn--primary):not(.btn--accent):not(.btn--danger):not(:disabled):active {
+  background: var(--fill-2);
+}
+

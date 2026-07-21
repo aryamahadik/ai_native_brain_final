@@ -40,7 +40,7 @@
   background: var(--text-strong);
   color: var(--bg);
   padding: var(--s1) var(--s2);
-  border-radius: 0;
+  border-radius: var(--r-sm);
   white-space: nowrap;
   font-size: var(--t-xs);
   box-shadow: var(--shadow-pop);

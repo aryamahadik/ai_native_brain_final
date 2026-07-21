@@ -5,7 +5,11 @@
 /* density: "80% resolution" — 100px normal = 80px ours. Toggleable 80/90/100.
    --vh100 is a zoom-corrected 100vh so full-height surfaces still fill the screen
    (a zoomed 100vh would only cover 80% of the viewport and leave a gap). */
-.app{ zoom:var(--zoom,1); --vh100:calc(100vh / var(--zoom,1)); }
+.app{ zoom:var(--zoom,1); --vh100:calc(100vh / var(--zoom,1));
+  /* Breadcrumb-bar height. Load-bearing: the section rails rise OVER the bar by exactly this
+     much, and the full-height panes are sized to (viewport - this). It was hardcoded as 52px
+     in ~10 places, so changing the bar silently left a gap in every one — declare it once. */
+  --topbar-h:74px; }
 /* fixed-height shell: sidebars stay put, ONLY the content area scrolls */
 .app{ display:flex; height:var(--vh100); overflow:hidden; background:var(--bg); }
 
@@ -170,7 +174,7 @@
   display:flex; flex-direction:column; z-index:calc(var(--z-nav) - 1);
 }
 .app[data-subnav="0"] .subnav{ display:none; }
-.subnav__head{ height:52px; flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 14px 0 16px; border-bottom:1px solid var(--hairline); }
+.subnav__head{ height:var(--topbar-h); flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 14px 0 16px; border-bottom:1px solid var(--hairline); }
 .subnav__title{ display:flex; flex-direction:column; gap:1px; min-width:0; }
 .subnav__t{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); letter-spacing:-.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .subnav__sub{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.12em; color:var(--text-3); }
@@ -218,12 +222,33 @@
 .app[data-route="pages"] .btn--ghost, .app[data-route="pages"] .btn--icon{ background:transparent; border-color:transparent; color:var(--text-2); }
 .app[data-route="pages"] .btn--ghost:hover, .app[data-route="pages"] .btn--icon:hover{ background:var(--fill); color:var(--text); }
 
+/* Breadcrumb bar. It holds the navigation path plus a section slot, so it carries NO divider and
+   no surface of its own — it reads as part of the page, not as a second chrome band.
+   Horizontal padding MATCHES .view__pad (28px) so the path starts on the same vertical line as the
+   card beneath it; at 20px it sat inboard of the content and looked unaligned now that the inner
+   section rails are gone and the bar butts straight up against the master panel. */
 .topbar{
-  position:sticky; top:0; z-index:var(--z-sticky); height:52px; flex:none;
-  display:flex; align-items:center; gap:12px; padding:0 20px;
+  position:sticky; top:0; z-index:var(--z-sticky); height:var(--topbar-h); flex:none;
+  display:flex; align-items:center; gap:12px;
+  /* Asymmetric on purpose: the top pad is the AIR ABOVE the breadcrumb/search, while the bar's
+     bottom stays tight so the first card sits close underneath. Height comes from the token so
+     the rails that rise over the bar stay in step. */
+  padding:14px 28px 0;
   background:var(--ground);
-  border-bottom:1px solid var(--hairline);
 }
+/* Right-hand section slot — collapses to nothing when the section provides no control. */
+.topbar__slot{ display:flex; align-items:center; gap:8px; flex:none; min-width:0; }
+/* A section control that lives in the bar (Initiatives' search). Proportioned like the reference:
+   a real 38px field, not a cramped inline input, with the bar tall enough (66px) that it is
+   visually CENTRED rather than pinned to the top edge of the window. */
+.topbar__search{ width:340px; }
+.topbar__search .input{
+  height:38px; font-size:var(--t-body); padding-left:36px;
+  border-radius:var(--r-lg); background:var(--over); border-color:var(--hairline);
+}
+.topbar__search svg{ left:13px; width:16px; height:16px; }
+@media (max-width:1200px){ .topbar__search{ width:260px; } }
+@media (max-width:900px){ .topbar__search{ width:190px; } }
 .crumb{ display:flex; align-items:center; gap:8px; min-width:0; flex:0 1 auto; overflow:hidden; font-size:var(--t-sm); color:var(--text-2); }
 .crumb b{ color:var(--text-strong); font-weight:500; }
 .crumb__link{ color:var(--text-2); text-decoration:none; cursor:pointer; border-radius:0; transition:color .12s ease; white-space:nowrap; }
@@ -258,8 +283,12 @@
 }
 
 .view{ flex:1; min-width:0; }
-/* content column — fixed laptop width; the app scales as a whole (see autoZoom). */
-.view__pad{ padding:24px 28px 64px; max-width:1180px; }
+/* content column — fixed laptop width; the app scales as a whole (see autoZoom).
+   Top padding is 12px, not 24px: the breadcrumb bar already supplies vertical air above the
+   content (it grew 52→66px), so a 24px gap on top of that left the first card floating well
+   below the bar. 12px sits it just under the bar while keeping the two clearly separate.
+   Left padding MATCHES .topbar's 28px, so a card's left edge lines up with the breadcrumb. */
+.view__pad{ padding:2px 28px 64px; max-width:1180px; }
 
 /* My tasks / Reports / Team / Activity tables sit flat on the canvas — hairline
    row dividers only, no enclosing card. */
@@ -275,7 +304,7 @@
    Pages · Calendar · Data · Help · Storage · Integrations · Inbox · Chat — the same
    pattern My-tasks uses in mytasks.css)
 
-   Each of these sections has a left panel. We pull that panel UP over the 52px
+   Each of these sections has a left panel. We pull that panel UP over the
    sticky TopBar (negative margin + full-viewport height + a z-index above the bar)
    and pad the TopBar's left edge by the panel's width, so the bar only spans the
    MAIN column and the panel rises flush to the very top. The panel is already
@@ -283,9 +312,11 @@
    Keyed on the shell's [data-route] so nothing outside each section is touched.
    ============================================================================= */
 
-/* the TopBar starts AFTER the panel (panel width + a 20px gap: 236→256, 248→268, 384→404) */
+/* the TopBar starts AFTER the panel (panel width + a 20px gap: 236→256, 248→268, 384→404)
+   NOTE: `initiatives` is deliberately NOT in this list any more — that section's left rail was
+   removed, so a 256px inset had nothing to clear and simply shoved the breadcrumb into the middle
+   of the page. It now uses the default .topbar padding and sits flush beside the master panel. */
 .app[data-route="products"]    .topbar,
-.app[data-route="initiatives"] .topbar,
 .app[data-route="launches"]    .topbar,
 .app[data-route="data"]        .topbar,
 .app[data-route="chat"]        .topbar,
@@ -339,7 +370,7 @@
 .app[data-route="inbox"]       .subnav,
 .app[data-route="chat"]        .subnav,
 .app[data-route="integrations"] .subnav {
-  margin-top:-52px;                          /* rise over the 52px TopBar */
+  margin-top:calc(-1 * var(--topbar-h));                          /* rise over the 52px TopBar */
   height:var(--vh100) !important;            /* full viewport (!important beats live chat's inline height:100%) */
   min-height:0;
   position:relative;
@@ -358,7 +389,7 @@
   .app[data-route="livechat"] .lc{ flex:1; height:auto; min-height:0; }
 }
 .app[data-route="calendar"] .cal-body > .cal-side {
-  margin-top:-52px;
+  margin-top:calc(-1 * var(--topbar-h));
   height:var(--vh100);
   min-height:0;
   position:relative;
@@ -369,7 +400,7 @@
    doesn't stretch it, then rise the same way (it already has an opaque --fill bg). */
 .app[data-route="storage"] .stg-rail {
   align-self:start;
-  margin-top:-52px;
+  margin-top:calc(-1 * var(--topbar-h));
   height:var(--vh100);
   min-height:0;
   position:relative;
@@ -379,7 +410,6 @@
 /* narrow screens: drop the panel back into normal flow so nothing clips/overlaps */
 @media (max-width:900px){
   .app[data-route="products"]    .topbar,
-  .app[data-route="initiatives"] .topbar,
   .app[data-route="launches"]    .topbar,
   .app[data-route="pages"]       .topbar,
   .app[data-route="livechat"]    .topbar,
@@ -417,7 +447,7 @@
   .app[data-route="integrations"] .integrations-layout__stage,
   .app[data-route="integrations"] .integrations-layout__pane{ overflow:visible; }
   .app[data-route="integrations"] .integrations-subnav{
-    margin-top:-52px !important;
+    margin-top:calc(-1 * var(--topbar-h)) !important;
     height:var(--vh100) !important;
     min-height:0;
     position:relative;
@@ -567,7 +597,7 @@
 
 /* Settings / Billing (desktop): the page FILLS the viewport and ONLY the right pane scrolls. The left
    nav is a real colored rail (var(--bg) + border-right, like the .subnav sections) that rises OVER the
-   52px TopBar — so the shell is made flush (no view__pad padding/max-width) and every container between
+   TopBar — so the shell is made flush (no view__pad padding/max-width) and every container between
    .main and the rail is overflow:visible to let the rail escape upward. Scoped to settings/billing. */
 @media (min-width:981px){
   .app[data-route="settings"] .main, .app[data-route="billing"] .main{ overflow:hidden; }
@@ -582,11 +612,11 @@
   /* the left nav = a colored rail that cuts through the TopBar (the [data-route] rise pattern) */
   .app[data-route="settings"] .set .subnav, .app[data-route="billing"] .set .subnav{
     flex:none; width:236px;
-    /* rise OVER the 52px TopBar. margin-top:-52 fails here — the rail is an oversized flex item
+    /* rise OVER the TopBar (--topbar-h). margin-top:-52 fails here — the rail is an oversized flex item
        under align-items:stretch, so a negative cross-axis margin feeds back into the flex line
        size and it lands BELOW the bar. A position:relative visual offset lifts it without
        perturbing the flex line (the right pane stays put). */
-    position:relative; top:-52px; height:var(--vh100); min-height:0;
+    position:relative; top:calc(-1 * var(--topbar-h)); height:var(--vh100); min-height:0;
     z-index:calc(var(--z-sticky, 200) + 1);
     background:var(--bg); border-right:1px solid var(--hairline);
     /* NO outer gap/padding — the interior spacing must come ONLY from the base .subnav__body
@@ -622,20 +652,15 @@
 .pset-head h2{ font-size:var(--t-h3); letter-spacing:-.02em; color:var(--text-strong); }
 @media (max-width:980px){ .psettings{ grid-template-columns:1fr; } .app[data-route="settings"] .set .subnav, .app[data-route="billing"] .set .subnav{ position:static; top:0; height:auto; width:100%; border-right:0; } }
 
-/* ── Settings / Billing — BOXY across ALL panes (Profile · Login & security · Notifications ·
-   General · Invitations · Plan & usage · Appearance · Memory). Squares every card, field, chip,
-   button, tag, rail item and plan card so nothing has a rounded corner; Members & permissions is
-   squared in permissions.css. Circular avatars, status dots, the toggle switch and the thin usage
-   bars deliberately keep their shape. Route-scoped, so nothing outside Settings is affected. */
-.app[data-route="settings"] :is(.set-sec, .set-id, .set-id__chip, .set-cur-tag, .set-dev, .set-danger, .set-item, .cswatch, .role-pill, .savebar, .au-list, .usage-bar, .usage-bar__fill, .callout),
-.app[data-route="billing"]  :is(.set-sec, .set-id, .set-id__chip, .set-cur-tag, .set-dev, .set-danger, .set-item, .cswatch, .role-pill, .savebar, .au-list, .usage-bar, .usage-bar__fill, .callout),
-.app[data-route="settings"] [class*="bill__"],
-.app[data-route="billing"]  [class*="bill__"],
-.app[data-route="settings"] .bill-plans :is(.cta, .badge, .spec, .bracket),
-.app[data-route="billing"]  .bill-plans :is(.cta, .badge, .spec, .bracket),
-.app[data-route="settings"] :is(.set-main) :is(.btn, .chip, .input, .select, .textarea, .seg, .seg__item, .card, .box, .dd, .dd-menu, .menu, .au-menu),
-.app[data-route="billing"]  :is(.set-main) :is(.btn, .chip, .input, .select, .textarea, .seg, .seg__item, .card, .box, .dd, .dd-menu, .menu, .au-menu){
-  border-radius:0;
+/* ── Settings / Billing — corner shape comes from the GLOBAL radius scale ──────────────────────
+   This used to be a route-scoped BOXY block that forced border-radius:0 onto every card, field,
+   chip, button, tag, rail item and plan card in Settings. That made Settings the one section
+   whose corners disagreed with the rest of the app, so it was removed: cards/controls now inherit
+   --r-lg / --r-sm like everywhere else. The thin usage bars keep their own shape below; circular
+   avatars, status dots and the toggle switch are round via their own rules. */
+.app[data-route="settings"] :is(.usage-bar, .usage-bar__fill),
+.app[data-route="billing"]  :is(.usage-bar, .usage-bar__fill){
+  border-radius:var(--r-pill);
 }
 
 /* The top page head ("CONTROL CENTER / Settings / <workspace>") is already spaced from the pane by
@@ -1036,8 +1061,8 @@
 .tkpage__acts{ display:flex; flex-direction:column; gap:9px; margin-top:18px; padding-top:16px; border-top:1px solid var(--hairline); }
 .tkpage__acts .btn{ height:34px; }
 /* AI candidate popover (hover a task row) */
-.cand-pop{ position:absolute; left:206px; width:266px; z-index:20; background:var(--over); border:1px solid var(--frame); border-radius:0; box-shadow:0 10px 30px rgba(28,23,15,.15); padding:7px; }
-.sec-pop{ position:absolute; width:236px; z-index:21; background:var(--over); border:1px solid var(--frame); border-radius:0; box-shadow:0 10px 30px rgba(28,23,15,.15); padding:10px 11px; }
+.cand-pop{ position:absolute; left:206px; width:266px; z-index:20; background:var(--over); border:1px solid var(--frame); border-radius:var(--r-lg); box-shadow:0 10px 30px rgba(28,23,15,.15); padding:7px; }
+.sec-pop{ position:absolute; width:236px; z-index:21; background:var(--over); border:1px solid var(--frame); border-radius:var(--r-lg); box-shadow:0 10px 30px rgba(28,23,15,.15); padding:10px 11px; }
 .secpop__h{ font-size:var(--t-sm); color:var(--text-strong); font-weight:500; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .secpop__cause{ font-size:var(--t-xs); color:var(--text-2); line-height:1.45; margin-bottom:9px; }
 .secpop__row{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }

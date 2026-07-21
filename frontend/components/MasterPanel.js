@@ -178,9 +178,9 @@ export default function MasterPanel({
 
   return (
     <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'} style={railStyle}>
-      {/* Brand — the real Vernais wordmark (the same lockup as the login / sign-up page);
-          it auto-inverts in dark mode via the global .atmosphor-logo rule. Collapsed rail → the
-          standalone "A" mark, centered. */}
+      {/* Brand — the vector Vernais lockup (accent mark + 800-weight wordmark), shared with the
+          login / sign-up / profile-setup screens. Themes by token, so no invert filter.
+          Collapsed rail → the mark alone, centered. */}
       <div className="brand" style={collapsed ? { justifyContent: 'center', padding: '16px 0 14px' } : undefined}>
         {collapsed
           ? <AtmosphorMark size={28} />

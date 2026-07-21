@@ -55,8 +55,9 @@
   --t-lg:15px; --t-body:13.5px; --t-sm:12.5px; --t-xs:11.5px; --t-2xs:10.5px; --t-micro:9.5px;
   /* — spacing: 8px rhythm — */
   --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:64px;
-  /* — radius: boxy/shapey surfaces (reduced per design: sharp boxes, no capsules) — */
-  --r-xs:2px; --r-sm:2px; --r:3px; --r-lg:4px; --r-xl:6px; --r-pill:2px;
+  /* — radius: softened SaaS scale. Cards (--r-lg) carry a visible curve; controls (--r-sm:
+       buttons, inputs, chips) stay crisp. --r-pill is a rounded rect, not a true capsule. — */
+  --r-xs:4px; --r-sm:6px; --r:8px; --r-lg:12px; --r-xl:16px; --r-pill:8px;
   /* — motion — */
   --ease:cubic-bezier(.22,.61,.36,1); --spring:cubic-bezier(.34,1.4,.5,1);
   --d1:.12s; --d2:.2s; --d3:.34s;

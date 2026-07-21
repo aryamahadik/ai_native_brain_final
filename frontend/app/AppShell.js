@@ -747,9 +747,6 @@ export default function AppShell() {
               section={activeSection}
               onNavigate={navigateTo}
               onOpenEntity={openEntity}
-              theme={theme}
-              onToggleTheme={toggleTheme}
-              notifications={inboxCount}
               hiddenSections={hiddenSections}
             />
           )}
@@ -788,9 +785,6 @@ export default function AppShell() {
               section={activeSection}
               onNavigate={navigateTo}
               onOpenEntity={openEntity}
-              theme={theme}
-              onToggleTheme={toggleTheme}
-              notifications={inboxCount}
               hiddenSections={hiddenSections}
             />
             {content}

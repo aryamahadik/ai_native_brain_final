@@ -10,7 +10,10 @@ import StatusDot from '@/components/StatusDot';
 // ({id,name,email,avatar,...}); with no id it renders a plain, non-clickable, dot-less avatar (so it's
 // safe for free-text owners too). Uses a role="button" span (not <button>) so it nests safely inside
 // other clickable rows; the click is stopped so it opens the profile, not the row action.
-export default function UserAvatar({ user, size = 40, rounded = true, className, style, title, showStatus = true, dotRing, avatarStyle }) {
+// `dotSize` overrides the auto-scaled presence dot (defaults to ~32% of the avatar with an 8px
+// floor). Use it wherever the avatar wants to be larger but the dot should stay UI-fine — e.g.
+// the initiative row, where a 24-26px avatar with an 8px dot reads too loud.
+export default function UserAvatar({ user, size = 40, rounded = true, className, style, title, showStatus = true, dotRing, dotSize, avatarStyle }) {
   const u = user || {};
   const inner = (
     <Avatar id={u.avatar} seed={u.email || u.name || u.id} size={size} rounded={rounded}
@@ -27,7 +30,7 @@ export default function UserAvatar({ user, size = 40, rounded = true, className,
           // avatar (not a distant positioned ancestor) and lands flush on its corner.
           style={{ position: 'relative', display: 'inline-flex', flex: 'none', lineHeight: 0, verticalAlign: 'middle', cursor: 'pointer', ...style }}>
       {inner}
-      {showStatus ? <StatusDot userId={u.id} size={Math.max(8, Math.round(size * 0.32))} ring={dotRing} /> : null}
+      {showStatus ? <StatusDot userId={u.id} size={dotSize ?? Math.max(8, Math.round(size * 0.32))} ring={dotRing} /> : null}
     </span>
   );
 }

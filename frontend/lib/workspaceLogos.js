@@ -98,10 +98,10 @@ export const LOGO_COUNT = 100;
 // now, and appear FIRST in the picker. Existing workspaces with a stored w-id keep their water-art.
 export const ART_COUNT = 9;
 const ART_IDS = Array.from({ length: ART_COUNT }, (_, i) => `wa${i + 1}`);
-export const LOGO_IDS = [
-  ...ART_IDS,
-  ...Array.from({ length: LOGO_COUNT }, (_, i) => `w${i + 1}`),
-];
+// The PICKER offers the photo art logos ONLY. The generated water-art tiles ('w1'…'w100') are
+// retired from selection but deliberately still RENDER (see WorkspaceLogo/specFor below) and are
+// still accepted by the backend, so any workspace that already stored one keeps its mark.
+export const LOGO_IDS = [...ART_IDS];
 
 function indexOfId(id) {
   const m = /^w(\d+)$/.exec(String(id || ''));   // matches w1..w100 only (NOT wa1 — 'a' isn't a digit)

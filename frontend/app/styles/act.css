@@ -27,7 +27,7 @@
 .actx-seg.is-on svg{ opacity:.9; }
 
 .actx-filters{ display:inline-flex; align-items:center; gap:7px; flex-wrap:wrap; }
-.actx-fbtn{ display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; border:1px solid var(--border); background:var(--bg); color:var(--text-2); border-radius:0; font-size:11.5px; cursor:pointer; }
+.actx-fbtn{ display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; border:1px solid var(--border); background:var(--bg); color:var(--text-2); border-radius:var(--r-sm); font-size:11.5px; cursor:pointer; }
 .actx-fbtn svg{ opacity:.6; }
 .actx-fbtn:hover{ border-color:var(--frame); color:var(--text); }
 .actx-fbtn.is-on,
@@ -36,7 +36,7 @@
 
 /* Search box = one clean self-contained pill: the box lives on the .actx-search wrapper; the
    icon is IN-FLOW (override the global .search{svg:absolute}) so it never overlaps the input. */
-.actx-search{ display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 11px; border:1px solid var(--border); border-radius:0; background:var(--fill); min-width:200px; color:var(--text-3); box-sizing:border-box; }
+.actx-search{ display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 11px; border:1px solid var(--border); border-radius:var(--r-sm); background:var(--fill); min-width:200px; color:var(--text-3); box-sizing:border-box; }
 .actx-search svg{ position:static; left:auto; flex:none; width:14px; height:14px; }
 .search.actx-search input, .search.actx-search .input, .actx-search input{ border:0; background:transparent; box-shadow:none; outline:0; height:auto; font:inherit; font-size:12px; color:var(--text); width:100%; min-width:0; padding:0; }
 .actx-search:focus-within{ border-color:var(--frame); background:var(--over); box-shadow:none; }
@@ -87,7 +87,7 @@
 .kb-col__body{ display:flex; flex-direction:column; gap:7px; padding:9px; flex:1; min-height:80px; }
 .kb-col__body.is-over{ background:var(--accent-weak); box-shadow:inset 0 0 0 1.5px var(--accent); }
 
-.kb-card{ background:var(--over); border:1px solid var(--border); border-radius:0; padding:9px 10px; cursor:pointer; transition:border-color .12s, box-shadow .12s; }
+.kb-card{ background:var(--over); border:1px solid var(--border); border-radius:var(--r-lg); padding:9px 10px; cursor:pointer; transition:border-color .12s, box-shadow .12s; }
 .kb-card:hover{ border-color:var(--text-3); box-shadow:0 2px 8px rgba(20,14,4,.08); }
 .kb-card.is-drag{ opacity:.4; }
 .kb-card__top{ display:flex; align-items:center; gap:6px; margin-bottom:6px; }

@@ -1,6 +1,7 @@
 'use client';
 // Button — CSS `.btn` (atmosphor.css). Two registers + variants, verbatim classes.
-//   register: box (default `--r`) for dense operator surfaces · pill (`--r-pill`)
+//   register: box (default `--r-sm` — the tight control radius, deliberately crisper than the
+//             softer card radius `--r-lg`) for dense operator surfaces · pill (`--r-pill`)
 //             for human-facing / primary / onboarding flows.
 //   variant:  default(box, bordered) · primary(--ink-panel) · accent(--accent, the
 //             ONE CTA) · ghost(recedes) · danger(--danger).

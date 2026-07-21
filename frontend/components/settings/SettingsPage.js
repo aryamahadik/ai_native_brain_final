@@ -446,7 +446,7 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
 
   return (
     <div className="col gap4">
-      <PaneHeader eyebrow="Account" title="Profile" desc="Your personal details across every workspace you belong to." />
+      <PaneHeader eyebrow="Account" title="Profile" />
 
       {/* Identity card — app3 `.set-id` account summary */}
       <div className="set-id">
@@ -466,12 +466,14 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
         </div>
         <div className="set-id__sec">
           <span className="set-id__chip">{ROLE_LABEL[activeWorkspace?.role] || 'Member'}</span>
-          <span className="set-id__chip set-id__chip--off">Member since {fmtDate(user.created_at)}</span>
+          <span className="set-id__chip set-id__chip--off">Since {fmtDate(user.created_at)}</span>
         </div>
       </div>
 
-      <Section title="Avatar" desc="Your cartoon character — shown on the sidebar, members, and anything you create.">
-        <Row label="Your avatar" help={user.avatar ? 'A character you picked.' : 'Automatically chosen for you — pick your own below.'}>
+      {/* Avatar and Display name are short controls — they sit side by side rather than each
+          spanning the full column. No explanatory copy: the control says what it is. */}
+      <div className="set-2col">
+        <Section title="Avatar">
           <div className="row gap3" style={{ alignItems: 'center' }}>
             <span style={ART_BOX} className="set-photo__avatar">
               <Avatar id={user.avatar} seed={user.email || user.name} size={48} rounded={false} />
@@ -480,17 +482,15 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
               {avOpen ? 'Close' : 'Change avatar'}
             </Button>
           </div>
-        </Row>
-        {avOpen && (
-          <div style={{ marginTop: 14 }}>
-            <IdentityGrid kind="avatar" value={user.avatar || ''} seed={user.email || user.name}
-              onSelect={pickAvatar} tile={56} />
-          </div>
-        )}
-      </Section>
+          {avOpen && (
+            <div style={{ marginTop: 14 }}>
+              <IdentityGrid kind="avatar" value={user.avatar || ''} seed={user.email || user.name}
+                onSelect={pickAvatar} tile={56} />
+            </div>
+          )}
+        </Section>
 
-      <Section title="Display name" desc="Shown on activity, members, and anything you create.">
-        <Row label="Name" htmlFor="set-name" help="Up to 80 characters.">
+        <Section title="Display name">
           <div className="row gap2">
             <input id="set-name" className="input" value={name} maxLength={80}
               onChange={(e) => setName(e.target.value)} placeholder="Your name" />
@@ -498,28 +498,33 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
               {savingName ? 'Saving…' : 'Save'}
             </Button>
           </div>
-        </Row>
-      </Section>
+          <span className="set-hint">Up to 80 characters.</span>
+        </Section>
+      </div>
 
-      <Section title="Role & about" desc="Your title and a short description — shown on your profile card to everyone in the workspace.">
-        <Row label="Role / title" htmlFor="set-title" help="e.g. Product Manager. Up to 120 characters.">
-          <input id="set-title" className="input" value={title} maxLength={120}
-            onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Product Manager" />
-        </Row>
-        <Row label="About you" htmlFor="set-bio" stack help="A short line about what you do — up to 300 characters.">
-          <textarea id="set-bio" className="textarea" value={bio} maxLength={300} rows={4}
-            style={{ width: '100%', minHeight: 96, resize: 'vertical' }}
-            onChange={(e) => setBio(e.target.value)} placeholder="A short line about what you do — shown on your profile." />
-        </Row>
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
+      <Section title="Role & about">
+        <div className="set-2col">
+          <Field label="Role / title">
+            <input id="set-title" className="input" value={title} maxLength={120}
+              onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Product Manager" />
+            <span className="set-hint">Up to 120 characters.</span>
+          </Field>
+          <Field label="About you">
+            <textarea id="set-bio" className="textarea" value={bio} maxLength={300} rows={3}
+              style={{ width: '100%', minHeight: 72, resize: 'vertical' }}
+              onChange={(e) => setBio(e.target.value)} placeholder="A short line about what you do." />
+            <span className="set-hint">Up to 300 characters.</span>
+          </Field>
+        </div>
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
           <Button variant="primary" disabled={!aboutDirty || savingAbout} onClick={saveAbout}>
             {savingAbout ? 'Saving…' : 'Save'}
           </Button>
         </div>
       </Section>
 
-      <Section title="Email address" desc="Changing your email requires confirming from the new address.">
-        <Row label="Current email" help="This is how you sign in.">
+      <Section title="Email address">
+        <Row label="Current email">
           <span className="mono strong" style={{ fontSize: 'var(--t-sm)' }}>{user.email}</span>
         </Row>
         {!emailOpen ? (
@@ -682,8 +687,10 @@ function SecurityPane({ user, notify, onLogout }) {
 
   return (
     <div className="col gap4">
-      <PaneHeader eyebrow="Account" title="Login & security" desc="Manage your password and the devices signed in to your account." />
+      <PaneHeader eyebrow="Account" title="Login & security" />
 
+      {/* Password and sessions are both short — side by side rather than two stacked slabs. */}
+      <div className="set-2col">
       {googleOnly ? (
         <Section title="Add a password" desc="You currently sign in with Google. Adding a password is optional and does not disconnect Google sign-in.">
           <div className="row gap2" style={{ flexWrap: 'wrap' }}>
@@ -695,7 +702,7 @@ function SecurityPane({ user, notify, onLogout }) {
           {setupLink && <div className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginTop: 10 }}>Development delivery: <a href={setupLink}>open secure password setup link</a></div>}
         </Section>
       ) : (
-      <Section title="Change password" desc="Changing your password signs out every other device.">
+      <Section title="Change password">
         <form className="col gap3" onSubmit={changePw}>
           <Field label="Current password">
             <input id="set-cur-pw" type="password" required className="input" value={curPw}
@@ -719,7 +726,6 @@ function SecurityPane({ user, notify, onLogout }) {
       )}
 
       <Section title="Active sessions"
-        desc="Devices currently signed in to your account."
         footer={others > 0 && (
           <Button variant="ghost" icon="logout" onClick={revokeOthers}>Sign out of all other devices</Button>
         )}>
@@ -746,6 +752,7 @@ function SecurityPane({ user, notify, onLogout }) {
           ))
         )}
       </Section>
+      </div>
     </div>
   );
 }
@@ -885,11 +892,11 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
 
   return (
     <div className="col gap4">
-      <PaneHeader eyebrow="Workspace" title="General" desc="The identity and settings of the workspace you're in." />
+      <PaneHeader eyebrow="Workspace" title="General" />
 
       <Section title="Workspace details"
-        desc={canEdit ? 'Rename or describe this workspace.' : 'Only owners and admins can change these.'}>
-        <Row label="Name" htmlFor="set-ws-name" help="The display name across the app.">
+        desc={canEdit ? undefined : 'Only owners and admins can change these.'}>
+        <Row label="Name" htmlFor="set-ws-name">
           <input id="set-ws-name" className="input" value={name} maxLength={60} disabled={!canEdit}
             onChange={(e) => setName(e.target.value)} placeholder="Workspace name" />
         </Row>
@@ -909,10 +916,10 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
         )}
       </Section>
 
+      <div className="set-2col">
       <Section title="Workspace logo"
-        desc={canEdit ? 'The pixel mark for this workspace, shown in the switcher and across the app.'
-                      : 'Only owners and admins can change the workspace logo.'}>
-        <Row label="Logo" help={detail?.logo ? 'A custom pixel mark.' : 'Automatically derived from the workspace name.'}>
+        desc={canEdit ? undefined : 'Only owners and admins can change the workspace logo.'}>
+        <Row label="Logo">
           <div className="row gap3" style={{ alignItems: 'center' }}>
             <span style={ART_BOX} className="set-photo__avatar">
               <WorkspaceLogo id={detail?.logo} seed={detail?.slug || detail?.name} size={48} rounded={false} />
@@ -937,8 +944,9 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
         <Row label="Members"><span className="num" style={{ fontSize: 'var(--t-sm)' }}>{fmtNum(detail?.member_count)} {detail?.member_count === 1 ? 'person' : 'people'}</span></Row>
         <Row label="Created"><span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{fmtDate(detail?.created_at)}</span></Row>
       </Section>
+      </div>
 
-      <Section title="Your workspaces" desc="Switch between workspaces, or create and join more."
+      <Section title="Your workspaces"
         footer={<Button variant="ghost" icon="plus" onClick={onAddWorkspace}>Create or join workspace</Button>}>
         {/* merged list — one box with hairline-divided rows */}
         <div className="au-list">

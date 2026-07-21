@@ -410,7 +410,7 @@
 }
 .stg-drop__card{
   display:flex; flex-direction:column; align-items:center; text-align:center;
-  padding:44px 56px; border-radius:0;
+  padding:44px 56px; border-radius:var(--r-xl);
   border:2px dashed var(--accent-line); background:var(--over);
   box-shadow:var(--shadow-modal);   /* --shadow-2 does not exist; this card IS a full-window overlay */
 }

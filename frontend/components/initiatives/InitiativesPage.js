@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import {
   listInitiatives,
@@ -37,14 +38,11 @@ import {
   EmptyState,
   Icon as AtmosIcon,
   AvatarStack,
-  Ladder,
-  SubnavShell,
-  SubnavGroup,
-  SubItem,
   Field,
   Label,
   Input,
   useMenu,
+  useAtmos,
 } from "@/components/atmos-ui";
 import { confirmDialog, toast } from "@/lib/notify";
 import { clearShellNav, setShellNav } from "@/lib/shellNav";
@@ -192,8 +190,10 @@ function Logo({ slug, name, size = 20 }) {
 
 // ── controlled vocab → display ────────────────────────────────────────────────
 const TYPE_META = {
-  problem: { label: "Problem", tone: "rose" },
-  opportunity: { label: "Opportunity", tone: "cobalt" },
+  // Icons chosen for semantic contrast — a triangular alert vs a bolt reads at a glance even
+  // without the label, and the two glyphs will never be mistaken for each other.
+  problem:     { label: "Problem",     tone: "rose",   icon: "alertTriangle" },
+  opportunity: { label: "Opportunity", tone: "cobalt", icon: "zap" },
 };
 const CATEGORY_META = {
   quick_fix: { label: "Quick fix", icon: "bolt" },
@@ -297,130 +297,7 @@ function isInitiativeStale(it) {
   return !isNaN(d) && Date.now() - d.getTime() > INITIATIVE_STALE_MS;
 }
 
-const G = {
-  search: (
-    <>
-      <circle cx="11" cy="11" r="7" />
-      <path d="M21 21l-4.3-4.3" strokeLinecap="round" />
-    </>
-  ),
-  plus: <path d="M12 5v14M5 12h14" strokeLinecap="round" />,
-  download: (
-    <path
-      d="M12 4v11M7 11l5 5 5-5M5 20h14"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  ),
-  chev: <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />,
-  table: (
-    <>
-      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
-      <path d="M3.5 9.5h17M9.5 9.5v10" />
-    </>
-  ),
-  kanban: (
-    <>
-      <rect x="3.5" y="4.5" width="4.5" height="15" rx="1" />
-      <rect x="9.75" y="4.5" width="4.5" height="10" rx="1" />
-      <rect x="16" y="4.5" width="4.5" height="13" rx="1" />
-    </>
-  ),
-  graph: (
-    <>
-      <circle cx="6" cy="6.5" r="2.3" />
-      <circle cx="18" cy="8.5" r="2.3" />
-      <circle cx="9.5" cy="18" r="2.3" />
-      <path d="M8 7.2l7.8 1M8 8l1.2 7.8" />
-    </>
-  ),
-  dots: (
-    <>
-      <circle cx="5" cy="12" r="1.5" />
-      <circle cx="12" cy="12" r="1.5" />
-      <circle cx="19" cy="12" r="1.5" />
-    </>
-  ),
-  check: (
-    <path
-      d="M5 12.5l4.2 4.2L19 6.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  ),
-  x: <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />,
-  trash: (
-    <path
-      d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m1 0v12a1 1 0 01-1 1H8a1 1 0 01-1-1V7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  ),
-  flag: (
-    <>
-      <path d="M5 21V3.5" />
-      <path d="M5 4.5h12l-2.2 3.3 2.2 3.3H5" strokeLinejoin="round" />
-    </>
-  ),
-  external: (
-    <path
-      d="M14 4h6v6M20 4l-8.5 8.5M10 5H5v14h14v-5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  ),
-  archive: (
-    <>
-      <rect x="3.5" y="4.5" width="17" height="4" rx="1" />
-      <path d="M5.5 8.5V19h13V8.5M9.5 12h5" strokeLinecap="round" />
-    </>
-  ),
-  bolt: <path d="M13 3L4 14h6l-1 7 9-11h-6l1-7z" strokeLinejoin="round" />,
-  up: (
-    <path
-      d="M12 19V5M6 11l6-6 6 6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  ),
-  down: (
-    <path
-      d="M12 5v14M6 13l6 6 6-6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  ),
-  star: (
-    <path
-      d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8L3.5 9.7l5.9-.9z"
-      strokeLinejoin="round"
-    />
-  ),
-  dot: <circle cx="12" cy="12" r="3.2" />,
-  back: (
-    <path d="M15 5l-7 7 7 7" strokeLinecap="round" strokeLinejoin="round" />
-  ),
-  spark: (
-    <path
-      d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"
-      strokeLinejoin="round"
-    />
-  ),
-  fit: (
-    <>
-      <rect x="4" y="4" width="16" height="16" rx="2" />
-      <path d="M9 9h6v6H9z" />
-    </>
-  ),
-  minus: <path d="M5 12h14" strokeLinecap="round" />,
-  arrowR: (
-    <path
-      d="M5 12h14M13 6l6 6-6 6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  ),
-};
+// (A legacy inline-SVG icon map `G` lived here — unread since this page moved to <Ic>. Removed.)
 // Legacy glyph-key → real atmos-ui icon name (the file's call sites use k="search"/"plus"/…
 // unchanged; this just routes through the installed Icon set instead of inline <svg>).
 const IC_MAP = {
@@ -429,7 +306,6 @@ const IC_MAP = {
   download: "upload",
   chev: "chevDown",
   table: "grid",
-  kanban: "layers",
   graph: "node",
   dots: "dots",
   check: "check",
@@ -482,12 +358,13 @@ function resolvePerson(person, members) {
 // A person avatar: resolves the owner/reporter/assignee to a real workspace-member snapshot, then
 // renders the canonical <UserAvatar> — the same DiceBear art PLUS that user's LIVE presence dot and
 // click-to-open-profile. A free-text owner (no resolvable user) safely renders a plain, dot-less avatar.
-function Avatar({ name, avatar, size = 26, person, members }) {
+function Avatar({ name, avatar, size = 26, dotSize, person, members }) {
   const u = person ? resolvePerson(person, members) : null;
   return (
     <UserAvatar
       user={u || { name, avatar }}
       size={size}
+      dotSize={dotSize}
       className="iv-user-av"
       title={name || u?.name}
       avatarStyle={{ borderRadius: "50%" }}
@@ -550,19 +427,8 @@ function TcSnapshot({ tc }) {
   );
 }
 
-// ── a small themed select — the atmos-ui Select (the ONLY select; native <select> banned) ──
-function Select({ value, onChange, options, label }) {
-  return (
-    <AtmosSelect
-      className="iv-dd"
-      value={value}
-      onChange={onChange}
-      options={options}
-      placeholder={label}
-      aria-label={label}
-    />
-  );
-}
+// (The local <Select> wrapper was removed — FilterMenu now renders its own row-buttons + submenu.
+//  Callers that still need a themed select use AtmosSelect directly.)
 
 export default function InitiativesPage({ workspaceId, onNavigate, deepLink = null, onDeepLinkConsumed, onOpenChange, onSubChange, can = () => true }) {
   const [items, setItems] = useState(null); // null = loading
@@ -570,7 +436,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   const [products, setProducts] = useState([]);
   const [members, setMembers] = useState([]); // workspace members → assignee picker
   const [error, setError] = useState(null);
-  const [view, setView] = useState("table"); // table | kanban | graph
+  // The list has ONE view (the table) — the Table/Kanban switch and its state were removed.
   const [modal, setModal] = useState(false); // New initiative
   const [openId, setOpenId] = useState(null); // an open initiative DETAIL (master→detail)
   const [openTab, setOpenTab] = useState(null); // optional tab when opened via deep link (e.g. Launches → Measure)
@@ -590,39 +456,10 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false); // viewing the archived bin
 
-  // ── sidebar nav state ──
-  const [sidebarView, setSidebarView] = useState("all"); // 'all'|'my'|'needs_validation'|'stale'|'archived'|'stage:X'
+  // ── list filter state (was the removed left rail; now driven by the Filter dropdown) ──
   const [sidebarStale, setSidebarStale] = useState(false); // stale filter derived from sidebar click
   const [sidebarNeedsVal, setSidebarNeedsVal] = useState(false); // needs-validation filter
 
-  // sidebar click handler — sets filter presets
-  const onSidebarNav = (sv) => {
-    setSidebarView(sv);
-    // reset secondary filters on nav change so the new view is fresh
-    setSidebarStale(false);
-    setSidebarNeedsVal(false);
-    if (sv === "all") {
-      setShowArchived(false);
-      setFStage("all");
-    } else if (sv === "my") {
-      setShowArchived(false);
-      setFStage("all");
-    } else if (sv === "needs_validation") {
-      setShowArchived(false);
-      setFStage("all");
-      setSidebarNeedsVal(true);
-    } else if (sv === "stale") {
-      setShowArchived(false);
-      setFStage("all");
-      setSidebarStale(true);
-    } else if (sv === "archived") {
-      setShowArchived(true);
-      setFStage("all");
-    } else if (sv.startsWith("stage:")) {
-      setShowArchived(false);
-      setFStage(sv.replace("stage:", ""));
-    }
-  };
 
   const load = useCallback(() => {
     setError(null);
@@ -733,29 +570,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     () => (items || []).filter((it) => !it.archived),
     [items],
   );
-  const sbStaleCnt = useMemo(
-    () => nonArchivedAll.filter(isInitiativeStale).length,
-    [nonArchivedAll],
-  );
-  const sbNeedsValCnt = useMemo(
-    () =>
-      nonArchivedAll.filter(
-        (it) => !(it.source?.thread_id || it.confidence !== "none"),
-      ).length,
-    [nonArchivedAll],
-  );
-  const stageCounts = useMemo(() => {
-    const m = {};
-    STAGES.forEach((s) => {
-      m[s] = 0;
-    });
-    nonArchivedAll.forEach((it) => {
-      const s = normStage(it.stage);
-      m[s] = (m[s] || 0) + 1;
-    });
-    return m;
-  }, [nonArchivedAll]);
-
+  // (sbStaleCnt / sbNeedsValCnt removed — they only fed the old left-rail badges.)
   const filtered = useMemo(() => {
     let rows = (items || []).filter((it) =>
       showArchived ? it.archived : !it.archived,
@@ -900,173 +715,66 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     );
   }
 
-  const activeTotal = nonArchivedAll.length;
-
-  const sidebarViews = [
-    ["all", "All initiatives", activeTotal, "star"],
-    ["needs_validation", "Needs validation", sbNeedsValCnt, "target"],
-    ["stale", "Stale", sbStaleCnt, "clock"],
-    ["archived", "Archived", counts.archived, "archive"],
-  ];
-
   return (
-    <div className="split iv-list-root" style={{ flex: 1, minHeight: 0 }}>
-      {/* ── LEFT SIDEBAR ── */}
-      <SubnavShell sub="PRODUCT OPS" title="Initiatives">
-        <SubnavGroup>Views</SubnavGroup>
-        {sidebarViews.map(([sv, label, n, icon]) => (
-          <SubItem
-            key={sv}
-            icon={icon}
-            label={label}
-            badge={n}
-            badgeAccent={(sv === "needs_validation" || sv === "stale") && n > 0}
-            active={sidebarView === sv}
-            onClick={() => onSidebarNav(sv)}
-          />
-        ))}
-        <SubnavGroup>By stage</SubnavGroup>
-        {STAGES.map((st) => {
-          const sm = STAGE_META[st];
-          const n = stageCounts[st] || 0;
-          const sv = `stage:${st}`;
-          return (
-            <SubItem
-              key={st}
-              label={sm.label}
-              badge={n}
-              active={sidebarView === sv}
-              onClick={() => onSidebarNav(sv)}
-            />
-          );
-        })}
-      </SubnavShell>
+    <div className="iv-list-root" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      {/* The INITIATIVE search lives at the right end of the breadcrumb bar (outside the card),
+          portalled into the bar's section slot. It filters THIS list only — it is not a global
+          search — so it sits with the list it acts on while leaving the card to the table. */}
+      <TopBarSearch value={search} onChange={setSearch} />
+      {/* The section's own left rail (All initiatives / Needs validation / Stale / Archived /
+          By stage …) was removed — every one of those was a FILTER, and filters now live in the
+          panel's Filter dropdown. The master rail on the left of the app is the only navigation. */}
 
       {/* ── MAIN ── */}
       <div className="view">
         <div className="view__pad view__pad--wide">
-          <div className="phead">
+          {/* ONE panel owns the whole listing — identity, view switch, filters, table — so it
+              reads as a single premium surface instead of three loose blocks on the canvas. */}
+          <div className="iv-panel">
+          <div className="phead iv-panel__head">
+            {/* Title leads; the section label sits UNDER it as a quiet caption. The old stacked
+                "N active / N stale / N archived" sub-line is gone — those are all filter states,
+                and every one of them is now reachable (and visibly counted) in the Filter
+                dropdown, so repeating them here was redundant chrome above the table. */}
             <div className="phead__title">
-              <div className="eyebrow">PRODUCT OPERATIONS</div>
               <h1>Initiatives</h1>
-              <div className="phead__sub">
-                <span className="num">{activeTotal}</span>
-                <span>active</span>
-                {sbStaleCnt > 0 && (
-                  <>
-                    <span>·</span>
-                    <span className="dot dot--warn" />
-                    <span>{sbStaleCnt} stale</span>
-                  </>
-                )}
-                {counts.archived > 0 && (
-                  <>
-                    <span>·</span>
-                    <span>{counts.archived} archived</span>
-                  </>
-                )}
-              </div>
+              <div className="eyebrow">PRODUCT OPERATIONS</div>
             </div>
-            <div className="row gap2">
-              <div className="seg seg--box">
-                {[
-                  ["table", "Table"],
-                  ["kanban", "Kanban"],
-                ].map(([k, l]) => (
-                  <button
-                    key={k}
-                    className={`seg__item ${view === k ? "seg__item--active" : ""}`}
-                    onClick={() => setView(k)}
-                  >
-                    {l}
-                  </button>
-                ))}
-              </div>
-              <Button
-                variant="accent"
-                pill
-                icon="plus"
-                onClick={() => setModal('choice')}
-              >
+            {/* Top-right action cluster: search, the collapsed Filter control, then the primary
+                action — the same anatomy as the reference card. Buttons are the STANDARD outlined
+                register (no accent fill, no pill) so the row reads as one set of controls. */}
+            <div className="iv-panel__actions">
+              <FilterMenu
+                productOpts={productOpts}
+                owners={owners}
+                fProduct={fProduct} setFProduct={setFProduct}
+                fStage={fStage} setFStage={setFStage}
+                fOwner={fOwner} setFOwner={setFOwner}
+                fType={fType} setFType={setFType}
+                hasValidation={hasValidation} setHasValidation={setHasValidation}
+                needsVal={sidebarNeedsVal} setNeedsVal={setSidebarNeedsVal}
+                stale={sidebarStale} setStale={setSidebarStale}
+                showArchived={showArchived} setShowArchived={setShowArchived}
+              />
+              <Button icon="plus" onClick={() => setModal('choice')}>
                 New initiative
               </Button>
             </div>
           </div>
 
-          {/* slim single-row toolbar */}
-          <div className="filterbar">
-            <div className="search grow" style={{ maxWidth: 280 }}>
-              <Ic k="search" size={14} />
-              <input
-                className="input"
-                placeholder="Search initiatives…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            <Select
-              label="Product"
-              value={fProduct}
-              onChange={setFProduct}
-              options={[
-                { value: "all", label: "All products" },
-                ...productOpts.map(([id, name]) => ({ value: id, label: name })),
-              ]}
-            />
-            <Select
-              label="Stage"
-              value={fStage}
-              onChange={(v) => {
-                setFStage(v);
-                setSidebarView(v !== "all" ? `stage:${v}` : "all");
-              }}
-              options={[
-                { value: "all", label: "All stages" },
-                ...STAGES.map((s) => ({ value: s, label: STAGE_META[s].label })),
-              ]}
-            />
-            <Select
-              label="Owner"
-              value={fOwner}
-              onChange={setFOwner}
-              options={[
-                { value: "all", label: "All owners" },
-                ...owners,
-              ]}
-            />
-            <Select
-              label="Type"
-              value={fType}
-              onChange={setFType}
-              options={[
-                { value: "all", label: "All types" },
-                ...TYPES.map((t) => ({ value: t, label: TYPE_META[t].label })),
-              ]}
-            />
-            <div className="row gap2" style={{ marginLeft: 4 }}>
-              <Switch
-                checked={hasValidation}
-                onChange={() => setHasValidation((v) => !v)}
-                aria-label="Has validation"
-              />
-              <span className="faint" style={{ fontSize: "var(--t-xs)" }}>
-                Has validation
-              </span>
-            </div>
-            {showArchived && (
+          {/* The filter row is gone — every filter now lives in the Filter dropdown above. Only the
+              ARCHIVED scope chip remains, because it is a mode the list is IN, not a filter you set. */}
+          {showArchived && (
+            <div className="iv-panel__scope">
               <Chip
                 accent
                 mono
-                onClose={() => {
-                  setShowArchived(false);
-                  setSidebarView("all");
-                }}
-                style={{ marginLeft: "auto" }}
+                onClose={() => setShowArchived(false)}
               >
                 ARCHIVED ({counts.archived})
               </Chip>
-            )}
-          </div>
+            </div>
+          )}
 
           {error && (
             <div className="banner banner--danger" role="alert">
@@ -1075,22 +783,18 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
           )}
 
           {/* body */}
-          {view === "table" && (
-            <LTableView
-              rows={filtered}
-              products={productOpts}
-              members={memberOpts}
-              onUpdate={onUpdate}
-              onDelete={onDelete}
-              onOpen={setOpenId}
-              onOpenSource={(it) =>
-                onNavigate && it.source?.thread_id && onNavigate("chat")
-              }
-            />
-          )}
-          {view === "kanban" && (
-            <KanbanView rows={filtered} onOpen={setOpenId} members={memberOpts} />
-          )}
+          <div className="iv-panel__body">
+          <LTableView
+            rows={filtered}
+            products={productOpts}
+            members={memberOpts}
+            onUpdate={onUpdate}
+            onDelete={onDelete}
+            onOpen={setOpenId}
+            onOpenSource={(it) =>
+              onNavigate && it.source?.thread_id && onNavigate("chat")
+            }
+          />
 
           {filtered.length === 0 && !showArchived && (
             <EmptyState
@@ -1106,6 +810,8 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
                 : "Adjust or clear the filters above."}
             </EmptyState>
           )}
+          </div>{/* /iv-panel__body */}
+          </div>{/* /iv-panel */}
         </div>
       </div>
 
@@ -1247,31 +953,38 @@ function Row({
           <Ic k={cm.icon} size={12} /> {cm.label}
         </span>
       </div>
+      {/* Impact reads as a GLYPH + colour (ascending signal bars), not a bare colour dot — the
+          shape carries the meaning so the level survives greyscale and colour-blind viewing. */}
       <div className="iv-td iv-c-impact">
-        <span className="iv-impact">
-          <span className="iv-dot" style={{ background: im.color }} />{" "}
+        <span className="iv-impact" style={{ color: im.color }}>
+          <Ic k="priority" size={13} />
           {im.label}
         </span>
       </div>
+      {/* Product is identified by its own mark (tinted product glyph), matching how the rest of
+          the app shows a product, instead of an anonymous colour dot. */}
       <div className="iv-td iv-c-product">
         {it.product_name ? (
           <span className="iv-product">
             <span
-              className="iv-product-dot"
-              style={{ background: colorFor(it.product_id || it.product_name) }}
-            />{" "}
-            {it.product_name}
+              className="iv-product-mark"
+              style={{ color: colorFor(it.product_id || it.product_name) }}
+            >
+              <Ic k="grid" size={12} />
+            </span>
+            <span className="iv-product-name">{it.product_name}</span>
           </span>
         ) : (
           <span className="iv-muted"></span>
         )}
       </div>
+      {/* Stage is already a tinted pill — the dot inside it was redundant (the pill's own colour
+          says the same thing twice), so it's gone. Matches the reference status pills. */}
       <div className="iv-td iv-c-stage">
         <span
           className="iv-stage"
           style={{ color: sm.color, background: `${sm.color}16` }}
         >
-          <span className="iv-dot" style={{ background: sm.color }} />{" "}
           {sm.label}
         </span>
       </div>
@@ -1361,9 +1074,11 @@ function Row({
                         }}
                       >
                         <span
-                          className="iv-product-dot"
-                          style={{ background: colorFor(pid) }}
-                        />{" "}
+                          className="iv-product-mark"
+                          style={{ color: colorFor(pid) }}
+                        >
+                          <Ic k="grid" size={12} />
+                        </span>{" "}
                         {pname}
                         {pid === it.product_id ? " ✓" : ""}
                       </button>
@@ -1513,17 +1228,32 @@ function Row({
 
 // Fixed, resolution-independent column grid — one source of truth for BOTH the header and every
 // row so the columns line up exactly at any width (the widths govern the whole <table> via <col>).
+// SINGLE SOURCE OF TRUTH for the initiative list layout. Keep this array's length in step with
+// LIThead and the row's <td> count — a mismatched colgroup breaks column alignment silently.
+//
+// The eight visible columns share ONE 97% budget (actions takes the remaining 3%). Each column
+// is proportioned to what it actually contains: Initiative (the meaningful column) gets the most,
+// then Product/Team/Updated for typical two-line content, and the compact glyph-tag cells
+// (Type/Impact/Phase/Confidence) get equal slices so they all look aligned side by side.
+//
+// The old responsive scheme (multiple @media blocks with !important widths and display:none) was
+// removed — it forced hides on classes shared with the legacy .iv-tr grid, silently vanishing
+// Confidence at some viewports. There is now ONE layout that works at every width.
 const LI_COLS = [
-  ["initiative", "26%"],
-  ["type", "8%"],
-  ["impact", "7%"],
+  ["initiative", "25%"],
+  // The seven data columns are EQUAL (10% each = 70%). Equal widths are what make the row read as
+  // a grid rather than a ragged list — every pill sits in an identically sized slot, so their
+  // centres line up down the column and across the row.
+  // Type is 12%, not 10%: "Opportunity" + its icon needs ~110px, and a 10% slice cannot hold that
+  // at the table's 1080px floor. A clipped label is a bug; 2% of extra width is imperceptible when
+  // the chip is centred in its column.
+  ["type", "12%"],
+  ["impact", "10%"],
   ["product", "10%"],
-  ["phase", "7%"],
-  ["lifecycle", "9%"],
-  ["signals", "7%"],
+  ["phase", "10%"],
   ["confidence", "10%"],
-  ["team", "7%"],
-  ["updated", "6%"],
+  ["team", "10%"],
+  ["updated", "10%"],
   ["actions", "3%"],
 ];
 function LIColgroup() {
@@ -1544,8 +1274,6 @@ function LIThead() {
         <th className="iv-c-impact">Impact</th>
         <th className="iv-c-prod">Product</th>
         <th className="iv-c-phase">Phase</th>
-        <th className="iv-c-mode">Mode</th>
-        <th className="iv-c-sig">Signals</th>
         <th className="iv-c-conf">Confidence</th>
         <th className="iv-c-team">Team</th>
         <th className="iv-c-updated">Updated</th>
@@ -1554,6 +1282,282 @@ function LIThead() {
     </thead>
   );
 }
+/* ── Filter dropdown ──────────────────────────────────────────────────────────
+   Every list filter (product · stage · owner · type · has-validation) collapsed behind ONE
+   control in the panel header, so the card shows a title row and a table and nothing else.
+   The trigger carries a count of how many filters are actually narrowing the list, because a
+   collapsed filter set is otherwise invisible — you could be staring at a filtered list with no
+   indication why rows are missing.
+   Positioned `fixed` from the trigger's rect (the same approach .iv-menu uses) so the panel's
+   `overflow:hidden` can't clip it. */
+/* Portals a section-owned control into the breadcrumb bar's right-hand slot (#atmos-topbar-slot).
+   The slot only exists while TopBar is mounted, so this renders nothing if the bar is absent
+   (e.g. a self-layout section) instead of throwing. */
+function TopBarSearch({ value, onChange }) {
+  const [slot, setSlot] = useState(null);
+  useEffect(() => {
+    // The bar mounts in the same commit as the page, so resolve the node after paint.
+    setSlot(document.getElementById("atmos-topbar-slot"));
+  }, []);
+  if (!slot) return null;
+  return createPortal(
+    <div className="search topbar__search">
+      <Ic k="search" size={14} />
+      <input
+        className="input"
+        placeholder="Search initiatives…"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label="Search initiatives"
+      />
+    </div>,
+    slot,
+  );
+}
+
+function FilterMenu({
+  productOpts, owners,
+  fProduct, setFProduct, fStage, setFStage, fOwner, setFOwner,
+  fType, setFType, hasValidation, setHasValidation,
+  needsVal, setNeedsVal, stale, setStale, showArchived, setShowArchived,
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const btnRef = useRef(null);
+  const popRef = useRef(null);
+  // The app shell applies `zoom`, and a position:fixed element inside a zoomed ancestor is
+  // DOUBLE-ZOOMED — getBoundingClientRect() returns real viewport pixels, but the fixed panel is
+  // then scaled again, so it lands nowhere near the trigger (the button looked like it did nothing).
+  // Portal to the same unzoomed body host the shared Menu uses; then fixed + raw rect coords agree.
+  const { host } = useAtmos();
+
+  const active =
+    (fProduct !== "all" ? 1 : 0) + (fStage !== "all" ? 1 : 0) +
+    (fOwner !== "all" ? 1 : 0) + (fType !== "all" ? 1 : 0) + (hasValidation ? 1 : 0) +
+    (needsVal ? 1 : 0) + (stale ? 1 : 0) + (showArchived ? 1 : 0);
+
+  const place = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    // Anchor to the trigger's right edge. Width matches .iv-filterpop (see initiatives.css) — if
+    // you change the popover width, change it here too so the alignment stays clean.
+    if (r) setPos({ top: r.bottom + 6, left: Math.max(8, r.right - 268) });
+  };
+  const toggle = () => {
+    if (open) { setOpen(false); return; }
+    place();
+    setOpen(true);
+  };
+
+  // Which submenu (Product/Stage/Owner/Type) is currently open. Only one at a time.
+  const [sub, setSub] = useState(null);
+  const [subPos, setSubPos] = useState({ top: 0, left: 0 });
+  const rowRefs = useRef({});
+
+  // Close on outside click / Escape; re-anchor on scroll or resize.
+  //
+  // ANY click inside `#atmos-overlay-root` counts as INSIDE — every atmos-ui portalled overlay
+  // (menus, tooltips, our own submenus) lives there. Without this whitelist, clicking a Select
+  // item closed the whole filter popover before the value could commit, which was the bug where
+  // "selecting inner filters closes the drop-down".
+  useEffect(() => {
+    if (!open) return undefined;
+    const overlayHost = typeof document !== "undefined"
+      ? document.getElementById("atmos-overlay-root") : null;
+    const onDown = (e) => {
+      if (popRef.current?.contains(e.target)) return;
+      if (btnRef.current?.contains(e.target)) return;
+      if (overlayHost?.contains(e.target)) return;
+      setOpen(false); setSub(null);
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      if (sub) { setSub(null); return; }   // close the submenu first
+      setOpen(false);
+    };
+    const dismiss = () => { setOpen(false); setSub(null); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [open, sub]);
+
+  // Open a submenu anchored to its row's RIGHT edge, opening to the right of the popover.
+  const openSub = (key) => {
+    const rect = rowRefs.current[key]?.getBoundingClientRect();
+    if (!rect) return;
+    // Try to the right; if there is no room, fall back to the left. Keep it aligned to the row.
+    const width = 240;
+    const gap = 6;
+    const roomRight = window.innerWidth - rect.right;
+    const left = roomRight >= width + 16 ? rect.right + gap : rect.left - width - gap;
+    setSubPos({ top: rect.top, left: Math.max(8, left) });
+    setSub(key);
+  };
+
+  const clearAll = () => {
+    setFProduct("all"); setFStage("all"); setFOwner("all"); setFType("all");
+    setHasValidation(false); setNeedsVal(false); setStale(false); setShowArchived(false);
+  };
+
+  const popTree = (
+    <div ref={popRef} className="iv-filterpop atmos-ui" role="dialog" aria-label="Filter initiatives"
+         style={{ position: "fixed", top: pos.top, left: pos.left }}>
+      {/* Header: title + Clear all. Bigger and quieter than the old eyebrow so the popover reads
+          like a small dialog, not a metadata caption. */}
+      <div className="iv-filterpop__hd">
+        <span className="iv-filterpop__title">Filter</span>
+        {active > 0 && (
+          <button type="button" className="iv-filterpop__clear" onClick={clearAll}>Reset</button>
+        )}
+      </div>
+
+      {/* Each row is a BUTTON showing the current value on the right + a chevron; clicking opens
+          a submenu (like Linear/Jira). The submenu commits and closes ONLY itself — the outer
+          popover stays open so multiple filters can be tuned in one visit. */}
+      <div className="iv-filterpop__grid">
+        {(() => {
+          const productLabel = fProduct === "all"
+            ? "All products"
+            : (productOpts.find(([id]) => id === fProduct)?.[1] || "All products");
+          const stageLabel = fStage === "all" ? "All stages" : (STAGE_META[fStage]?.label || "All stages");
+          const ownerLabel = fOwner === "all" ? "All owners" : (owners.find((o) => o.value === fOwner)?.label || "All owners");
+          const typeLabel  = fType  === "all" ? "All types"  : (TYPE_META[fType]?.label || "All types");
+          const rows = [
+            ["product", "Product", productLabel, fProduct !== "all"],
+            ["stage",   "Stage",   stageLabel,   fStage !== "all"],
+            ["owner",   "Owner",   ownerLabel,   fOwner !== "all"],
+            ["type",    "Type",    typeLabel,    fType !== "all"],
+          ];
+          return rows.map(([k, label, value, on]) => (
+            <button
+              key={k}
+              type="button"
+              ref={(el) => { rowRefs.current[k] = el; }}
+              className={`iv-filterpop__rowbtn${sub === k ? " is-open" : ""}${on ? " is-on" : ""}`}
+              onClick={(e) => { e.stopPropagation(); openSub(sub === k ? null : k); }}
+              aria-haspopup="menu"
+              aria-expanded={sub === k}
+            >
+              <span className="iv-filterpop__k">{label}</span>
+              <span className="iv-filterpop__v">{value}</span>
+              <span className="iv-filterpop__chev"><Ic k="chev" size={12} /></span>
+            </button>
+          ));
+        })()}
+      </div>
+
+      {/* SWITCHES — grouped under a caption so they read as one section (four related toggles)
+          rather than four separate labeled rows. */}
+      <div className="iv-filterpop__group">
+        <div className="iv-filterpop__caption">Show</div>
+        <label className="iv-filterpop__sw">
+          <span>Has validation</span>
+          <Switch checked={hasValidation} onChange={() => setHasValidation((v) => !v)}
+                  aria-label="Has validation" />
+        </label>
+        <label className="iv-filterpop__sw">
+          <span>Needs validation</span>
+          <Switch checked={!!needsVal} onChange={() => setNeedsVal((v) => !v)}
+                  aria-label="Needs validation" />
+        </label>
+        <label className="iv-filterpop__sw">
+          <span>Stale</span>
+          <Switch checked={!!stale} onChange={() => setStale((v) => !v)} aria-label="Stale" />
+        </label>
+        <label className="iv-filterpop__sw">
+          <span>Archived</span>
+          <Switch checked={!!showArchived} onChange={() => setShowArchived((v) => !v)}
+                  aria-label="Archived" />
+        </label>
+      </div>
+    </div>
+  );
+
+  // The submenu — a single overlay that renders the option list for the currently open key.
+  // Portalled through the same host as the outer popover.
+  const subTree = sub && (
+    <div className="iv-filterpop__sub atmos-ui" role="menu"
+         style={{ position: "fixed", top: subPos.top, left: subPos.left }}>
+      {(() => {
+        const commit = (setter) => (val) => { setter(val); setSub(null); };
+        if (sub === "product") {
+          const opts = [{ value: "all", label: "All products" },
+                        ...productOpts.map(([id, name]) => ({ value: id, label: name }))];
+          return opts.map((o) => (
+            <button key={o.value} type="button"
+              className={`iv-filterpop__opt${fProduct === o.value ? " is-sel" : ""}`}
+              onClick={() => commit(setFProduct)(o.value)}>
+              <span>{o.label}</span>
+              {fProduct === o.value && <Ic k="check" size={13} />}
+            </button>
+          ));
+        }
+        if (sub === "stage") {
+          const opts = [{ value: "all", label: "All stages" },
+                        ...STAGES.map((st) => ({ value: st, label: STAGE_META[st].label }))];
+          return opts.map((o) => (
+            <button key={o.value} type="button"
+              className={`iv-filterpop__opt${fStage === o.value ? " is-sel" : ""}`}
+              onClick={() => commit(setFStage)(o.value)}>
+              <span>{o.label}</span>
+              {fStage === o.value && <Ic k="check" size={13} />}
+            </button>
+          ));
+        }
+        if (sub === "owner") {
+          const opts = [{ value: "all", label: "All owners" }, ...owners];
+          return opts.map((o) => (
+            <button key={o.value} type="button"
+              className={`iv-filterpop__opt${fOwner === o.value ? " is-sel" : ""}`}
+              onClick={() => commit(setFOwner)(o.value)}>
+              <span>{o.label}</span>
+              {fOwner === o.value && <Ic k="check" size={13} />}
+            </button>
+          ));
+        }
+        if (sub === "type") {
+          const opts = [{ value: "all", label: "All types" },
+                        ...TYPES.map((t) => ({ value: t, label: TYPE_META[t].label }))];
+          return opts.map((o) => (
+            <button key={o.value} type="button"
+              className={`iv-filterpop__opt${fType === o.value ? " is-sel" : ""}`}
+              onClick={() => commit(setFType)(o.value)}>
+              <span>{o.label}</span>
+              {fType === o.value && <Ic k="check" size={13} />}
+            </button>
+          ));
+        }
+        return null;
+      })()}
+    </div>
+  );
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={`btn iv-filterbtn${active ? " iv-filterbtn--on" : ""}`}
+        onClick={toggle}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+      >
+        <Ic k="filter" size={14} />
+        Filter
+        {active > 0 && <span className="iv-filterbtn__n">{active}</span>}
+      </button>
+      {open && (host ? createPortal(popTree, host) : popTree)}
+      {open && sub && (host ? createPortal(subTree, host) : subTree)}
+    </>
+  );
+}
+
 function LTableView({
   rows,
   products,
@@ -1604,11 +1608,8 @@ function LRow({
   const im = IMPACT_META[it.impact] || IMPACT_META.medium;
   const stage = normStage(it.stage);
   const sm = STAGE_META[stage];
-  const stageIdx = Math.max(0, STAGES.indexOf(stage));
   const nextStage = STAGES[(STAGES.indexOf(stage) + 1) % STAGES.length];
-  const isProblem = tm.tone === "rose";
   const pct = Math.max(0, Math.min(100, it.confidence_pct || 0));
-  const lifecycle = lifecycleMeta(it.lifecycle_status);
   const confCls =
     pct >= 70 ? " ini-conf__n--ready" : pct < 50 ? " ini-conf__n--low" : "";
 
@@ -1698,32 +1699,35 @@ function LRow({
         </div>
       </td>
 
-      {/* Type — problem / opportunity */}
+      {/* Type — Problem (alert-triangle) or Opportunity (zap). Icon is TINTED by the tone token
+          (rose/cobalt) so the meaning survives greyscale and colour-blind viewing. */}
       <td data-label="Type" className="iv-c-type">
-        <span className="iv-celltag" title={tm.label}>
-          <span className={`dot ${isProblem ? "dot--danger" : "dot--info"}`} />
+        <span className={`iv-celltag iv-typetag iv-typetag--${tm.tone}`} title={tm.label}>
+          <Ic k={tm.icon} size={13} />
           <span className="iv-celltag__t">{tm.label}</span>
         </span>
       </td>
 
-      {/* Impact — the 3-bar logo + label (same visual as the detail header) */}
+      {/* Impact — trending-up arrow (direction of lift), tinted by impact level. Replaces the
+          3-bar chart, which read as "signal" rather than "impact". */}
       <td data-label="Impact" className="iv-c-impact">
-        <span className="iv-celltag" title={`${im.label} impact`}>
-          <ImpactBars impact={it.impact} />
+        <span className="iv-celltag iv-impacttag" style={{ color: im.color }} title={`${im.label} impact`}>
+          <Ic k="priority" size={13} />
           <span className="iv-celltag__t">{im.label}</span>
         </span>
       </td>
 
-      {/* Product — a dedicated column; unbound initiatives read "Unknown product" */}
+      {/* Product — the tinted product mark (same idiom the older grid table uses in
+          .iv-product-mark), replacing the anonymous colour square. */}
       <td data-label="Product" className="iv-c-prod">
         {it.product_name ? (
           <span className="iv-celltag" title={it.product_name}>
             <span
-              className="iv-pdot"
-              style={{
-                background: colorFor(it.product_id || it.product_name),
-              }}
-            />
+              className="iv-product-mark"
+              style={{ color: colorFor(it.product_id || it.product_name) }}
+            >
+              <Ic k="grid" size={12} />
+            </span>
             <span className="iv-celltag__t">{it.product_name}</span>
           </span>
         ) : (
@@ -1731,57 +1735,39 @@ function LRow({
         )}
       </td>
 
-      {/* Phase — ladder motif (done/current segments) + mono stage label */}
-      <td data-label="Phase">
-        <div className="col gap1">
-          <Ladder done={['shipped', 'rolled_back'].includes(it.lifecycle_status) ? STAGES.length : stageIdx} total={STAGES.length} current={!['shipped', 'rolled_back'].includes(it.lifecycle_status)} />
-          <span className="label" style={{ letterSpacing: ".08em" }}>
-            {['shipped', 'rolled_back'].includes(it.lifecycle_status) ? 'Complete' : sm.label}
-          </span>
-        </div>
-      </td>
-
-      {/* Portfolio lifecycle is independent of the working phase. Until a Measure baseline is locked the item
-          remains In progress; Measure controls then materialize Tracking, Shipped, or Rolled back here. */}
-      <td data-label="Mode">
-        <span className="iv-celltag" title={lifecycle.label}>
-          <span className="dot" style={{ background: lifecycle.color }} />
-          <span className="iv-celltag__t">{lifecycle.label}</span>
+      {/* Phase — stage NAME only. The ladder bars used to sit above the label; per the reference
+          they were removed so the column reads as one word rather than a chart + caption. */}
+      <td data-label="Phase" className="iv-c-phase">
+        <span className="iv-phasetag">
+          {['shipped', 'rolled_back'].includes(it.lifecycle_status) ? 'Complete' : sm.label}
         </span>
       </td>
 
-      {/* Signals — same count the detail page shows (signals_total || signals); left-aligned so the
-          header label and the number line up (the old td-right header was overridden to the left by the
-          table's base thead rule, leaving them misaligned). */}
-      <td data-label="Signals" className="iv-c-sig td-num muted">
-        {(it.signals_total || it.signals || 0).toLocaleString()}
-      </td>
-
-      {/* Confidence — number then bar */}
-      <td data-label="Confidence">
+      {/* Confidence — score only (0.00 – 1.00). The horizontal progress bar sat next to the
+          number and duplicated it as chart-chrome; the number carries the meaning cleanly. */}
+      <td data-label="Confidence" className="iv-c-conf">
         {it.confidence_pct ? (
-          <div className="ini-conf">
-            <span className={`ini-conf__n${confCls}`}>
-              {(pct / 100).toFixed(2)}
-            </span>
-            <span className="bar ini-conf__bar">
-              <span className="bar__fill" style={{ width: `${pct}%` }} />
-            </span>
-          </div>
+          <span className={`ini-conf__n${confCls}`}>
+            {(pct / 100).toFixed(2)}
+          </span>
         ) : (
           <span className="faint">—</span>
         )}
       </td>
 
-      {/* Team — owner (reassignable) + reporter (fixed; shown only when it differs from the owner) */}
-      <td data-label="Team">
+      {/* Team — owner (reassignable) + reporter (fixed; shown only when it differs from the owner).
+          Avatar 20 → 28 px so the picture is readable at row height; the presence dot is fixed at
+          7 px (the auto-scale would be 9 px on a 28 px avatar — a bit loud for a table row) so it
+          reads as a fine indicator rather than a badge. */}
+      <td data-label="Team" className="iv-c-team">
         <AvatarStack>
           {it.owner?.name && (
             <Avatar
               name={it.owner.name}
               person={it.owner}
               members={members}
-              size={20}
+              size={28}
+              dotSize={7}
             />
           )}
           {it.reporter?.name && it.reporter?.id !== it.owner?.id && (
@@ -1789,14 +1775,15 @@ function LRow({
               name={it.reporter.name}
               person={it.reporter}
               members={members}
-              size={20}
+              size={28}
+              dotSize={7}
             />
           )}
         </AvatarStack>
       </td>
 
       {/* Updated */}
-      <td data-label="Updated" className="mono faint" style={{ fontSize: "var(--t-xs)" }}>
+      <td data-label="Updated" className="iv-c-updated mono faint" style={{ fontSize: "var(--t-xs)" }}>
         {relTime(it.updated_at)}
       </td>
 
@@ -1811,103 +1798,6 @@ function LRow({
         />
       </td>
     </tr>
-  );
-}
-
-// ── Kanban view (group by stage) ──────────────────────────────────────────────
-function KanbanView({ rows, onOpen, members }) {
-  return (
-    <div className="kanban">
-      {STAGES.map((st) => {
-        const col = rows.filter((r) => normStage(r.stage) === st);
-        const sm = STAGE_META[st];
-        return (
-          <div className="kcol" key={st}>
-            <div className="kcol__head">
-              <span
-                className="kcol__ico"
-                style={{ color: sm.color }}
-              >
-                <AtmosIcon name={STAGE_ICON[st]} size={14} />
-              </span>
-              <span className="kcol__name">{sm.label}</span>
-              <span className="kcol__n">{col.length}</span>
-            </div>
-            <div className="col gap2">
-              {col.map((it) => {
-                const tm = TYPE_META[it.type] || TYPE_META.problem;
-                const isProblem = tm.tone === "rose";
-                return (
-                  <div
-                    className="kcard"
-                    key={it.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpen(it.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") onOpen(it.id);
-                    }}
-                  >
-                    <div className="row between gap2">
-                      <span className="ini-name__m">
-                        <span
-                          className={`dot ${isProblem ? "dot--danger" : "dot--info"}`}
-                        />
-                        {tm.label}
-                      </span>
-                      {it.confidence_pct ? (
-                        <span
-                          className={`ini-conf__n${it.confidence_pct >= 70 ? " ini-conf__n--ready" : it.confidence_pct < 50 ? " ini-conf__n--low" : ""}`}
-                          style={{ fontSize: 13 }}
-                        >
-                          {(it.confidence_pct / 100).toFixed(2)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="kcard__t">
-                      {it.human_id ? (
-                        <span className="ent-code" style={{ marginRight: 6 }}>
-                          {it.human_id}
-                        </span>
-                      ) : null}
-                      {it.name}
-                    </div>
-                    <div className="kcard__foot">
-                      <span className="ini-name__m">
-                        {it.product_name || ""}
-                      </span>
-                      <AvatarStack>
-                        {it.owner?.name && (
-                          <Avatar
-                            name={it.owner.name}
-                            person={it.owner}
-                            members={members}
-                            size={20}
-                          />
-                        )}
-                        {it.reporter?.name && it.reporter?.id !== it.owner?.id && (
-                          <Avatar
-                            name={it.reporter.name}
-                            person={it.reporter}
-                            members={members}
-                            size={20}
-                          />
-                        )}
-                      </AvatarStack>
-                    </div>
-                  </div>
-                );
-              })}
-              {col.length === 0 && (
-                <div className="faint" style={{ fontSize: "var(--t-xs)", padding: "8px 4px" }}>
-                  No initiatives
-                </div>
-              )}
-            </div>
-          </div>
-        );
-      })}
-    </div>
   );
 }
 
