@@ -48,7 +48,7 @@
 .ws__tile svg{ display:block; width:36px; height:36px; }
 .ws__id{ display:flex; flex-direction:column; justify-content:center; gap:1px; }
 .ws__name{ font-size:var(--t-sm); font-weight:600; color:var(--text-strong); line-height:1.3; letter-spacing:-.006em; }
-.ws__plan{ display:block; font-size:var(--t-2xs); color:var(--text-3); line-height:1.3; }
+.ws__plan{ display:block; font-size:var(--t-2xs); color:var(--text-2); line-height:1.3; }
 .ws__chev{ margin-left:auto; color:var(--text-3); display:flex; flex:none; transition:transform var(--d1), color var(--d1); }
 .ws:hover .ws__chev{ color:var(--text-2); }
 .ws[data-open="true"] .ws__chev{ transform:rotate(180deg); color:var(--text-2); }
@@ -89,14 +89,14 @@
 /* nav */
 .nav{ flex:1; padding:2px 10px 6px; overflow-y:auto; }
 .nav-group{ margin-bottom:4px; }
-.nav-group__title{ height:22px; padding:7px 9px 3px; font-family:var(--mono); font-size:9px; font-weight:500; text-transform:uppercase; letter-spacing:.14em; color:var(--text-3); }
+.nav-group__title{ height:22px; padding:7px 9px 3px; font-family:var(--mono); font-size:9px; font-weight:600; text-transform:uppercase; letter-spacing:.14em; color:var(--text-2); }
 .nav-item{
   position:relative; display:flex; align-items:center; gap:10px; height:30px; padding:0 9px; border-radius:var(--r-sm);
-  color:var(--text-2); font-size:var(--t-sm); font-weight:500; cursor:pointer; transition:background var(--d1), color var(--d1);
+  color:var(--text-strong); font-size:var(--t-sm); font-weight:500; cursor:pointer; transition:background var(--d1), color var(--d1);
 }
-.nav-item:hover{ background:var(--hover); color:var(--text); }
-.nav-item__icon{ position:relative; width:16px; height:16px; flex:none; display:flex; color:var(--text-3); }
-.nav-item:hover .nav-item__icon{ color:var(--text-2); }
+.nav-item:hover{ background:var(--hover); color:var(--text-strong); }
+.nav-item__icon{ position:relative; width:16px; height:16px; flex:none; display:flex; color:var(--text-2); }
+.nav-item:hover .nav-item__icon{ color:var(--text-strong); }
 .nav-item__label{ flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .nav-item__badge{ font-family:var(--mono); font-size:9px; min-width:16px; height:15px; padding:0 4px; border-radius:999px; background:var(--accent); color:var(--on-accent); display:inline-flex; align-items:center; justify-content:center; }
 /* collapsed-rail unread indicator — a small accent dot on the nav icon (the count doesn't fit) */
@@ -112,12 +112,12 @@
 /* .acct__pres removed — StatusDot now renders directly on the .acct__av corner (draws its own disc+ring). */
 .acct__meta{ display:flex; flex-direction:column; line-height:1.15; min-width:0; }
 .acct__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.acct__status{ font-size:var(--t-xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.acct__status{ font-size:var(--t-xs); color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
    COLLAPSED RAIL — one unified 36×32 icon-tile language for EVERY element
    (nav · active · profile · workspace · collapse toggle). Shared states:
-   rest transparent (icon --text-3) → hover --fill-2 (icon --text-2) → active
+   rest transparent (icon --text-2) → hover --fill-2 (icon --text-strong) → active
    grey --fill-2 fill (the base .nav-item--active rule above — unchanged from the original).
    Kills the mismatched backgrounds: the bordered
    workspace card, and the radius-7 avatar box. One .side-foot hairline replaces the
@@ -129,8 +129,8 @@
 .side[data-collapsed="1"] .nav-item{
   width:36px; height:32px; margin:2px auto; padding:0; border-radius:var(--r); justify-content:center;
 }
-.side[data-collapsed="1"] .nav-item:hover{ background:var(--fill-2); color:var(--text); }
-.side[data-collapsed="1"] .nav-item:hover .nav-item__icon{ color:var(--text-2); }
+.side[data-collapsed="1"] .nav-item:hover{ background:var(--fill-2); color:var(--text-strong); }
+.side[data-collapsed="1"] .nav-item:hover .nav-item__icon{ color:var(--text-strong); }
 
 /* footer — ONE hairline above the whole cluster (profile · workspace · toggle) */
 .side[data-collapsed="1"] .side-foot{ border-top:1px solid var(--hairline); padding:5px 0 7px; }
@@ -298,6 +298,79 @@
    (.hyplist) and Decide (.sol-list) are boxed to match the Act tasks table (.ag-list). */
 .cluster-list, .corr-item{ background:var(--over); }
 .view__pad--wide{ max-width:none; }
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   PAGE PANEL — every standard section is ONE rounded card on the grey canvas
+   ───────────────────────────────────────────────────────────────────────────────
+   The hero (.phead) and the page body share a single surface, exactly like the
+   Initiatives listing panel (.iv-panel, which already ships this and is therefore
+   left alone). Applied with :has(> .phead) rather than a wrapper class so it hits
+   every page that uses the shared hero WITHOUT restructuring a dozen components —
+   and so a bespoke full-bleed layout (chat, live chat, graph, pages editor) that
+   has no .phead is untouched by construction.
+
+   The pad's own 28px side padding becomes the card's OUTER margin, so the card's
+   left edge still lines up with the breadcrumb above it; the card then supplies
+   its own inner padding. No overflow:hidden here (unlike .iv-panel) — these pages
+   carry sticky table heads and popovers that a clipping ancestor would cut off.
+   ═══════════════════════════════════════════════════════════════════════════════ */
+.view__pad:has(> .phead){
+  margin:0 28px 40px;
+  padding:20px 22px 22px;
+  background:var(--over);
+  border:1px solid var(--hairline);
+  border-radius:var(--r-xl);
+  box-shadow:var(--shadow-sm);
+}
+/* The hero sits at the top of the card, so it drops the page-level bottom margin
+   down to a single rule of air, and its actions ride the h1's line (flex-start)
+   instead of being pinned to the bottom of the title block by the base flex-end. */
+.view__pad:has(> .phead) > .phead{
+  align-items:flex-start;
+  margin-bottom:14px;
+  padding-bottom:14px;
+  border-bottom:1px solid var(--hairline);
+}
+/* A hero whose title block is the ONLY child (no action cluster) needs no divider —
+   it reads as a heading, not as a header band. */
+.view__pad:has(> .phead) > .phead:not(:has(> * + *)){ border-bottom:0; padding-bottom:0; }
+
+/* NOTE: tables stay INSET inside the panel padding rather than bleeding to its
+   edges. A flush row divider was tried and rejected: this panel deliberately has no
+   overflow:hidden (see above), so a full-bleed hairline overshoots the 16px corner —
+   and any table carrying its own width beat the negative-margin trick anyway. */
+
+/* Nested cards would otherwise be white-on-white. Inside the panel they step DOWN
+   to the fill tint and drop their shadow, so the panel stays the only lifted surface.
+   The variants that OWN their surface are excluded — this selector outranks them
+   (:has() carries its argument's specificity, so it is (0,3,0) vs a modifier's
+   (0,1,0)), and without the guard .card--panel would render white-on-white with
+   its --on-panel text, i.e. invisible. */
+.view__pad:has(> .phead) .card:not(.card--panel):not(.card--frame):not(.card--danger):not(.card--fill){
+  background:var(--fill); box-shadow:none;
+}
+
+/* ── the two bespoke section layouts ──────────────────────────────────────────
+   Settings and Storage don't put their hero directly under .view__pad — each owns
+   a rail + main column — so they carry the same recipe on their own main column.
+   No outer margin here: their parent grid already positions the column. */
+.set-main:has(> .phead),
+.stg-main:has(> .phead){
+  padding:20px 22px 22px;
+  background:var(--over);
+  border:1px solid var(--hairline);
+  border-radius:var(--r-xl);
+  box-shadow:var(--shadow-sm);
+}
+.set-main:has(> .phead) > .phead,
+.stg-main:has(> .phead) > .phead{
+  align-items:flex-start;
+  padding-bottom:14px;
+  border-bottom:1px solid var(--hairline);
+}
+/* .set-main is a gap:22px flex column, so its hero keeps margin-bottom:0 (set by the
+   settings/billing route rule further down) and the gap supplies the air below. */
+.stg-main:has(> .phead) > .phead{ margin-bottom:14px; }
 
 /* =============================================================================
    RAIL CUTS THROUGH THE TOP BAR  (Products · Initiatives · Launches · Live chat ·

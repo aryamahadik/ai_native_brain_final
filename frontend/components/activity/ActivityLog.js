@@ -299,7 +299,9 @@ export default function ActivityLog() {
     <>
       <div className="view__pad view__pad--wide" style={{ paddingLeft: 0, paddingRight: 0 }}>
         {/* page header */}
-        <div className="phead" style={{ padding: '0 30px' }}>
+        {/* 30px side gutter matches every other child in this view (the pad itself is
+            zero-padded); the bottom pad keeps the page-panel's hero divider off the text. */}
+        <div className="phead" style={{ padding: '0 30px 14px' }}>
           <div className="phead__title">
             <div className="eyebrow">AUDIT</div>
             <h1>Activity log</h1>
