@@ -50,12 +50,12 @@ export function presDotClass(status) {
 export function Avatar({ name, id, avatar, src, seed, size = 40, status, userId, group, dotRing }) {
   const bg = colorFor(id || name);
   const inner = (
-    <div className="avatar" style={{ position: 'relative', width: size, height: size, background: (src || !group) ? 'transparent' : bg, fontSize: Math.round(size * 0.4), border: 'none', borderRadius: '50%' }}>
+    <span className="avatar" style={{ position: 'relative', width: size, height: size, background: (src || !group) ? 'transparent' : bg, fontSize: Math.round(size * 0.4), border: 'none', borderRadius: '50%' }}>
       {src ? <img className="avatar__img" src={src} alt={name || ''} />
         : group
           ? <svg width={Math.round(size * 0.56)} height={Math.round(size * 0.56)} viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19c0-3 2.5-5.5 5.5-5.5" /><path d="M16 5.4a3.3 3.3 0 0 1 0 6.4M16.5 13.6c2.2.5 3.9 2.4 3.9 5.4" /></svg>
           : <RealAvatar id={avatar} seed={seed || name || id || 'user'} size={size} rounded={false} title={name} style={{ borderRadius: '50%' }} />}
-    </div>
+    </span>
   );
   if (group || !(userId || status)) return inner;
   // Give the wrapper the avatar's EXACT definite box (width/height + flex:none) — like the bare

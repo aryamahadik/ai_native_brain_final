@@ -1196,7 +1196,7 @@ const WIDGET_TOKENS_CSS = `
   --grad:linear-gradient(90deg,var(--accent),var(--accent-bright));
   --shadow:0 1px 2px rgba(0,0,0,.04);
   --font:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --mono:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
 }
 [data-theme="dark"]{
   --accent:#ff7a33;--accent-bright:#ff9152;--accent-weak:rgba(255,122,51,.16);--accent-line:rgba(255,122,51,.34);

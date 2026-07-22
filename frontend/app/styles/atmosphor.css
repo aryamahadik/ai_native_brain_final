@@ -5,7 +5,7 @@
    ============================================================================= */
 
 /* ----------------------------------------------------------------- fonts ---- */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
 
 /* ----------------------------------------------------------------- tokens --- */
 :root{
@@ -39,7 +39,7 @@
   --scrim:rgba(28,23,15,.34); --code-bg:#f4f1ee;
   /* type */
   --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
-  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --mono:var(--sans);
   --t-display:46px; --t-h1:34px; --t-h2:28px; --t-h3:20px; --t-subtitle:17px;
   --t-lg:15px; --t-body:13.5px; --t-sm:12.5px; --t-xs:11.5px; --t-2xs:10.5px; --t-micro:9.5px;
   /* spacing — 8px rhythm */

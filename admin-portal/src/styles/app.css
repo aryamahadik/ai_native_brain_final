@@ -1,7 +1,7 @@
 /* ============================================================================
    ATMOS — ADMIN CONTROL CENTER · design system
    Editorial · BOXY (zero radius) · hairline-driven depth (no soft shadows as
-   decoration) · Platform Inter UI/display + IBM Plex Mono labels ·
+   decoration) · Platform Inter throughout ·
    one restrained cobalt accent. Dark + light via [data-theme]. Custom-themed
    controls only — never a native select/checkbox look.
    ============================================================================ */
@@ -37,12 +37,10 @@
   --teal:      #0b7d8f;  --teal-weak: #e3f5f7;
 
   /* ---- type ---- */
-  /* Same typography contract as the customer platform: Inter carries both interface and display
-     hierarchy; IBM Plex Mono is reserved for compact technical metadata. `--serif` remains as a
-     backwards-compatible alias for existing admin components, but deliberately resolves to Inter. */
+  /* Inter throughout the platform. `--serif` remains as a backwards-compatible alias. */
   --serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --sans:  "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --mono:  "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --mono:  "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
   /* ---- BOXY: zero radius everywhere; 2px only where a hair of softness reads as intentional ---- */
   --r:   0px;

@@ -137,20 +137,17 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
 
 /* ============ UI POLISH v2 — universal font + no-box sweep (2026-07-19) ============ */
 
-/* P1 — ROOT FONT FIX. The "weird" IBM Plex Mono was applied to ~200+ LABELS across the app via
-   font-family:var(--mono) directly. Rather than list them all, flip the --mono TOKEN itself to the normal
-   sans stack → every mono label (device/session lines, role/status chips, counts, slugs, eyebrows, ids,
-   Act board, workflow badges, everything) reads in normal sans in ONE change. --font-mono (=var(--mono))
-   flips with it. TRUE monospace is re-asserted just below on genuine CODE only. */
-:root, [data-theme="dark"]{ --mono:var(--sans); }
-.num, .td-num, .mono{ font-variant-numeric:tabular-nums; }   /* keep number columns aligned in sans */
-/* re-assert TRUE monospace on genuine CODE content ONLY (never *-lang labels / id chips / timestamps).
-   !important so it also beats a syntax-highlighter's inline font. */
+/* P1 — ROOT FONT FIX. --mono now resolves to Inter (var(--sans)) at the token level
+   in atmosphor.css, so every label (device/session lines, role/status chips, counts,
+   slugs, eyebrows, ids, Act board, workflow badges, everything) reads in Inter.
+   Number columns keep tabular-nums for alignment. */
+.num, .td-num, .mono{ font-variant-numeric:tabular-nums; }
+/* Code content: rendered in Inter throughout the platform. */
 pre, code, kbd, samp, .hljs, .hljs *,
 .cw-code-plain, .cw-code pre, .cw-code code, .dx-code code, .dx-code pre, .dx-pair__q,
 .ro-code__b, .ro-match__c, .ro-bash, .ro-tree__row code,
 .rb-mono, .rb-mono-sm, .tcode, .ent-code, .ms__code{
-  font-family:'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+  font-family:var(--sans) !important;
 }
 
 /* P2+P3 — EXHAUSTIVE no-colored-box sweep (829-rule CSS scan, 2026-07-19). Strip the tinted
