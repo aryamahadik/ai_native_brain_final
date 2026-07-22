@@ -260,7 +260,7 @@
      the rails that rise over the bar stay in step. */
   /* Horizontal padding MATCHES the page card's 20px margin, so the crumb sits on the same
      vertical line as the card's left edge below it. */
-  padding:14px 20px 0;
+  padding:0 20px;
   background:var(--ground);
 }
 /* Right-hand section slot — collapses to nothing when the section provides no control. */
@@ -480,7 +480,8 @@
    the bar or leave Live chat's rail one bar-height too tall. */
 @media (min-width:901px){
   .app[data-route="integrations"] .main,
-  .app[data-route="livechat"] .main{ overflow:hidden; }
+  .app[data-route="livechat"]   .main,
+  .app[data-route="calendar"]   .main{ overflow:hidden; }
   .app[data-route="integrations"] .integrations-layout,
   .app[data-route="livechat"] .view{ flex:1; min-height:0; overflow:visible; }
   .app[data-route="livechat"] .view{ display:flex; flex-direction:column; }
@@ -488,7 +489,7 @@
 }
 .app[data-route="calendar"] .cal-body > .cal-side {
   margin-top:calc(-1 * var(--topbar-h));
-  height:var(--vh100);
+  height:calc(var(--vh100) - 2 * var(--frame-pad));
   min-height:0;
   position:relative;
   z-index:calc(var(--z-sticky, 200) + 1);
